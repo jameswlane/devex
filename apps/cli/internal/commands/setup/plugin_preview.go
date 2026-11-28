@@ -25,7 +25,7 @@ type pluginStep struct {
 }
 
 func (s pluginStep) key() string {
-	return strings.Join(append([]string{s.plugin, s.command}, s.args...), "\x00")
+	return strings.Join(append([]string{s.plugin + "@" + s.minVersion, s.command}, s.args...), "\x00")
 }
 
 func (s pluginStep) String() string {
@@ -52,7 +52,7 @@ var describePluginStep = func(ctx context.Context, plugins *bootstrap.PluginBoot
 var errPluginsNotReady = errors.New("plugins are not installed yet")
 
 // pluginInstallTimeout bounds installing or updating one plugin for a preview.
-const pluginInstallTimeout = 2 * time.Minute
+const pluginInstallTimeout = 30 * time.Second
 
 // ensurePreviewPlugin installs a step's plugin, or updates one older than the
 // step needs, so the Confirmation screen can preview it; tests replace it.
@@ -78,19 +78,28 @@ func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem)
 		if !viper.GetBool("dry-run") {
 			// A dry run changes nothing, not even the plugin directory; the
 			// preview then says the plugin is not installed yet.
-			m.ensurePreviewPlugin(ctx, *item.pluginStep)
+			if preview, failed := m.ensurePreviewPlugin(ctx, *item.pluginStep); failed {
+				previews[key] = preview
+				continue
+			}
 		}
 		previews[key] = m.describePluginStep(ctx, *item.pluginStep)
 	}
 	m.selections.pluginPreviews = previews
 }
 
-func (m *SetupModel) ensurePreviewPlugin(ctx context.Context, step pluginStep) {
+// ensurePreviewPlugin installs or updates a step's plugin. When that fails,
+// it returns the preview to show instead: describing an older plugin could
+// show changes from a version the install will refuse to run.
+func (m *SetupModel) ensurePreviewPlugin(ctx context.Context, step pluginStep) (pluginPreview, bool) {
 	ctx, cancel := context.WithTimeout(ctx, pluginInstallTimeout)
 	defer cancel()
-	if err := ensurePreviewPlugin(ctx, m.pluginBootstrap, step); err != nil && !errors.Is(err, errPluginsNotReady) {
-		log.Warn("Could not install the plugin to preview its step", "plugin", step.plugin, "error", err)
+	err := ensurePreviewPlugin(ctx, m.pluginBootstrap, step)
+	if err == nil || errors.Is(err, errPluginsNotReady) {
+		return pluginPreview{}, false
 	}
+	log.Warn("Could not install the plugin to preview its step", "plugin", step.plugin, "error", err)
+	return previewFailure("the plugin could not be installed or updated", err), true
 }
 
 func (m *SetupModel) describePluginStep(ctx context.Context, step pluginStep) pluginPreview {
@@ -107,12 +116,17 @@ func (m *SetupModel) describePluginStep(ctx context.Context, step pluginStep) pl
 	case errors.Is(err, context.DeadlineExceeded):
 		return pluginPreview{reason: "the preview timed out"}
 	default:
-		reason, _, _ := strings.Cut(err.Error(), "\n")
-		if runes := []rune(reason); len(runes) > maxPreviewReason {
-			reason = string(runes[:maxPreviewReason]) + "…"
-		}
-		return pluginPreview{reason: "the preview failed: " + reason}
+		return previewFailure("the preview failed", err)
 	}
+}
+
+// previewFailure is a preview that shows err's first line, bounded.
+func previewFailure(prefix string, err error) pluginPreview {
+	reason, _, _ := strings.Cut(err.Error(), "\n")
+	if runes := []rune(reason); len(runes) > maxPreviewReason {
+		reason = string(runes[:maxPreviewReason]) + "…"
+	}
+	return pluginPreview{reason: prefix + ": " + reason}
 }
 
 // maxPreviewReason bounds the failure reason shown on one Confirmation line.

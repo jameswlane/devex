@@ -60,8 +60,10 @@ devex plugin exec package-manager-docker status
 # packages); --add-user also adds you to the docker group
 devex plugin run package-manager-docker ensure-installed --add-user
 
-# Preview what ensure-installed would change, as JSON, without changing anything
-~/.local/share/devex/plugins/devex-plugin-package-manager-docker --describe ensure-installed --add-user
+# Preview what ensure-installed would change, as JSON, without changing anything.
+# Run the plugin binary directly; `devex plugin info package-manager-docker`
+# shows where it is installed.
+devex-plugin-package-manager-docker --describe ensure-installed --add-user
 
 # Remove the Docker Engine packages, keeping images, containers and volumes
 devex plugin run package-manager-docker remove-engine

@@ -187,22 +187,39 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		}
 	})
 
-	It("adds the invoking user, not root, under sudo", func() {
-		original := sdk.NewPrivilegeResolver
-		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
-		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
-			return sdk.PrivilegeResolver{Elevated: true,
-				Getenv:      func(name string) string { return map[string]string{"SUDO_USER": "alice"}[name] },
-				CurrentUser: func() (*user.User, error) { return &user.User{Uid: "0", Username: "root", HomeDir: "/root"}, nil },
-				LookupUser: func(string) (*user.User, error) {
-					return &user.User{Uid: "1000", Username: "alice", HomeDir: "/home/alice"}, nil
-				},
+	DescribeTable("adds the invoking user, not root, under sudo",
+		func(dockerRunning bool) {
+			commands := managers
+			if dockerRunning {
+				commands = append(managers, "docker")
 			}
-		}
-		GinkgoT().Setenv("USER", "root")
+			recorder = sdktest.NewRecorder(GinkgoT(), commands...)
+			recorder.Script("id", []string{"-nG", "alice"}, sdktest.Response{Stdout: "alice sudo\n"})
+			original := sdk.NewPrivilegeResolver
+			DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
+			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+				return sdk.PrivilegeResolver{Elevated: true,
+					Getenv:      func(name string) string { return map[string]string{"SUDO_USER": "alice"}[name] },
+					CurrentUser: func() (*user.User, error) { return &user.User{Uid: "0", Username: "root", HomeDir: "/root"}, nil },
+					LookupUser: func(string) (*user.User, error) {
+						return &user.User{Uid: "1000", Username: "alice", HomeDir: "/home/alice"}, nil
+					},
+				}
+			}
+			GinkgoT().Setenv("USER", "root")
 
-		Expect(newInstaller("ID=arch\n").addUserToDockerGroup(context.Background(), sdk.NewChanges(false))).To(Succeed())
-		Expect(recorder.Calls("usermod")).To(HaveLen(1))
-		Expect(recorder.Calls("usermod")[0].Args).To(Equal([]string{"-aG", "docker", "alice"}))
-	})
+			err := newInstaller("ID=arch\n").ExecuteContext(context.Background(), "ensure-installed", []string{"--add-user"})
+			if !dockerRunning {
+				// The fake pacman installs no docker binary.
+				Expect(err).To(MatchError(ContainSubstring("verification failed")))
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(recorder.Calls("usermod")).To(HaveLen(1))
+			Expect(recorder.Calls("usermod")[0].Args).To(Equal([]string{"-aG", "docker", "alice"}))
+		},
+		Entry("on a fresh install", false),
+		// Sudo reaches a running daemon's socket, so the invoking user's groups decide.
+		Entry("when Docker already runs", true),
+	)
 })

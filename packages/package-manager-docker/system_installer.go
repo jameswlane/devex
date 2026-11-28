@@ -107,7 +107,16 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 // addUserIfSocketDenied adds the user to the docker group when Docker was
 // already installed but this user can reach it only through sudo.
 func (d *DockerInstaller) addUserIfSocketDenied(ctx context.Context, changes *sdk.Changes, addUser bool) error {
-	if !addUser || !d.dockerNeedsSudo(ctx) {
+	if !addUser {
+		return nil
+	}
+	// Under sudo the socket is always reachable, so check the invoking
+	// user's groups instead.
+	if sdk.NewPrivilegeResolver().Elevated {
+		if d.userInDockerGroup(ctx) {
+			return nil
+		}
+	} else if !d.dockerNeedsSudo(ctx) {
 		return nil
 	}
 	return d.addUserToDockerGroup(ctx, changes)
