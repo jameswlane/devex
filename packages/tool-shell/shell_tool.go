@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 // Execute handles command execution
@@ -16,6 +18,11 @@ func (p *ShellPlugin) Execute(command string, args []string) error {
 // ExecuteContext handles command execution; the SDK cancels ctx on SIGINT or
 // SIGTERM, so an interrupted Oh My Zsh clone still removes itself.
 func (p *ShellPlugin) ExecuteContext(ctx context.Context, command string, args []string) error {
+	if command != ohMyZshCommand {
+		// Only oh-my-zsh observes ctx; the other commands keep the default
+		// behavior of exiting on SIGINT and SIGTERM.
+		signal.Reset(os.Interrupt, syscall.SIGTERM)
+	}
 
 	// oh-my-zsh validates its own arguments strictly: plugin names against
 	// an allowlist and the theme as a single-quoted rc value.

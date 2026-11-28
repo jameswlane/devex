@@ -39,6 +39,8 @@ type pluginPreview struct {
 	// failed means the plugin rejected the step or could not be prepared,
 	// rather than being unable to preview it.
 	failed bool
+	// notReady means plugins were not installed, so nothing was asked.
+	notReady bool
 }
 
 // pluginPreviewTimeout bounds one describe call.
@@ -123,7 +125,7 @@ func (m *SetupModel) describePluginStep(ctx context.Context, step pluginStep) pl
 	case errors.Is(err, sdk.ErrDescribeUnsupported):
 		return pluginPreview{reason: "the plugin can't preview this step"}
 	case errors.Is(err, errPluginsNotReady):
-		return pluginPreview{reason: err.Error()}
+		return pluginPreview{reason: err.Error(), notReady: true}
 	case errors.Is(err, context.DeadlineExceeded):
 		return pluginPreview{reason: "the preview timed out"}
 	default:

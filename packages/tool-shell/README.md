@@ -65,7 +65,8 @@ directory.
 `--describe oh-my-zsh install ...` prints the same changes as JSON without making
 them, and setup shows them on its Confirmation screen. On success the command
 prints an SDK setup result whose `data.undo` lists the clone and files it
-created, so `devex undo` can remove exactly those.
+created. `devex setup` records those with its rc snapshot, so `devex undo` can
+remove exactly those; running the plugin directly records nothing to undo.
 
 ## 🚀 Platform Support
 

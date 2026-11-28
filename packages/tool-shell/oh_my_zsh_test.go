@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -22,6 +24,9 @@ func readTestFile(path string) string {
 	Expect(err).NotTo(HaveOccurred())
 	return string(data)
 }
+
+// previousGit is the real git runner, saved before each spec replaces it.
+var previousGit func(context.Context, ...string) error
 
 var defaultOptions = ohMyZshOptions{theme: defaultOhMyZshTheme, plugins: []string{"git"}}
 
@@ -46,10 +51,18 @@ var _ = Describe("oh-my-zsh install", func() {
 	BeforeEach(func() {
 		home = GinkgoT().TempDir()
 		GinkgoT().Setenv("HOME", home)
+		// Resolve HOME as an unelevated user even when the suite runs as root.
+		resolver := sdk.NewPrivilegeResolver
+		DeferCleanup(func() { sdk.NewPrivilegeResolver = resolver })
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			account := func() (*user.User, error) { return &user.User{Username: "tester", Uid: "1000", HomeDir: home}, nil }
+			return sdk.PrivilegeResolver{CurrentUser: account, LookupUser: func(string) (*user.User, error) { return account() }, Getenv: os.Getenv}
+		}
 		GinkgoT().Setenv("DEVEX_DATA_DIR", "")
 		GinkgoT().Setenv("XDG_DATA_HOME", "")
 		calls = nil
 		previous := ohMyZshGit
+		previousGit = previous
 		ohMyZshGit = func(_ context.Context, args ...string) error {
 			calls = append(calls, append([]string(nil), args...))
 			if len(args) > 1 && args[len(args)-2] == "--detach" {
@@ -71,6 +84,12 @@ var _ = Describe("oh-my-zsh install", func() {
 			Expect(options).To(Equal(ohMyZshOptions{theme: "agnoster", plugins: []string{"git", "docker", "kubectl"}}))
 		})
 
+		It("accepts a theme starting with dashes in the equals form", func() {
+			options, err := parseOhMyZshInstall([]string{"install", "--theme=--odd"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(options.theme).To(Equal("--odd"))
+		})
+
 		It("accepts an empty plugin list", func() {
 			options, err := parseOhMyZshInstall([]string{"install", "--plugins", ""})
 			Expect(err).NotTo(HaveOccurred())
@@ -86,6 +105,7 @@ var _ = Describe("oh-my-zsh install", func() {
 			Entry("other subcommand", []string{"remove"}),
 			Entry("missing value", []string{"install", "--theme"}),
 			Entry("unknown option", []string{"install", "--force"}),
+			Entry("flag as a value", []string{"install", "--theme", "--plugins=git"}),
 		)
 	})
 
@@ -437,6 +457,23 @@ var _ = Describe("oh-my-zsh install", func() {
 		Expect(second.AlreadySatisfied).To(BeTrue(), "%v", second.Actions)
 	})
 
+	It("runs git without variables that point it at another repository", func() {
+		if runtime.GOOS == "windows" {
+			Skip("the fake git is a POSIX shell script")
+		}
+		ohMyZshGit = previousGit
+		bin := GinkgoT().TempDir()
+		seen := filepath.Join(bin, "seen")
+		Expect(os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho \"GIT_DIR=$GIT_DIR GIT_WORK_TREE=$GIT_WORK_TREE\" >> "+seen+"\n"), 0o700)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		GinkgoT().Setenv("GIT_DIR", filepath.Join(home, "other", ".git"))
+		GinkgoT().Setenv("GIT_WORK_TREE", filepath.Join(home, "other"))
+
+		Expect(ohMyZshGit(context.Background(), "-C", home, "init")).To(Succeed())
+
+		Expect(readTestFile(seen)).To(Equal("GIT_DIR= GIT_WORK_TREE=\n"))
+	})
+
 	It("refuses a framework path that is not a directory", func() {
 		Expect(os.WriteFile(filepath.Join(home, ".oh-my-zsh"), []byte("collision"), 0o600)).To(Succeed())
 		_, err := install(defaultOptions)
@@ -633,9 +670,10 @@ var _ = Describe("oh-my-zsh install", func() {
 func captureStdout(run func()) []byte {
 	reader, writer, err := os.Pipe()
 	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() { _ = reader.Close(); _ = writer.Close() })
 	previous := os.Stdout
 	os.Stdout = writer
-	done := make(chan []byte)
+	done := make(chan []byte, 1)
 	go func() {
 		data, _ := io.ReadAll(reader)
 		done <- data

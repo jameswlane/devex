@@ -95,6 +95,11 @@ func (m *SetupModel) preflightOhMyZsh(ctx context.Context) error {
 	if preview.failed {
 		return errors.New(preview.reason)
 	}
+	if preview.notReady {
+		// Without the plugin nothing has checked the choice, and the step
+		// would fail only after the applications are installed.
+		return fmt.Errorf("the %s plugin is not available to check the Oh My Zsh setup: %s", step.plugin, preview.reason)
+	}
 	return nil
 }
 

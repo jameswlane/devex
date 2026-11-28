@@ -185,6 +185,16 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		Expect(updated.systemUndo.changes).To(BeEmpty())
 	})
 
+	It("stops before installing when plugins are not ready to check the choice", func() {
+		reply = func(pluginStep) (sdk.Description, error) { return sdk.Description{}, errPluginsNotReady }
+		model := newOhMyZshTestModel(home, "zsh", true)
+
+		Expect(model.preflightOhMyZsh(context.Background())).To(MatchError(ContainSubstring("tool-shell plugin is not available")))
+		model.installSelectedApps()
+		Expect(model.installation.getErrors()).To(ContainElement(ContainSubstring("tool-shell plugin is not available")))
+		Expect(ran).To(BeEmpty())
+	})
+
 	It("does not block Confirmation when the step only could not be previewed", func() {
 		reply = func(pluginStep) (sdk.Description, error) { return sdk.Description{}, sdk.ErrDescribeUnsupported }
 		model := newOhMyZshTestModel(home, "zsh", true)
@@ -228,6 +238,13 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		originalInit := initializeAutomatedPlugins
 		initializeAutomatedPlugins = func(context.Context, *SetupModel) error { return nil }
 		DeferCleanup(func() { initializeAutomatedPlugins = originalInit })
+		var installed []string
+		originalInstall := installAutomatedApp
+		DeferCleanup(func() { installAutomatedApp = originalInstall })
+		installAutomatedApp = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			installed = append(installed, app.Name)
+			return nil
+		}
 		reply = func(pluginStep) (sdk.Description, error) {
 			return sdk.Description{}, errors.New(`invalid Oh My Zsh plugin "bad;name": use letters, digits, dots, underscores, or hyphens`)
 		}
@@ -252,6 +269,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		})
 
 		Expect(err).To(MatchError(ContainSubstring(`invalid Oh My Zsh plugin "bad;name"`)))
+		Expect(installed).To(BeEmpty())
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 		Expect(ran).To(BeEmpty())
 	})

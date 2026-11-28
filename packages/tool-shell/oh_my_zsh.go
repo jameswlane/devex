@@ -40,11 +40,23 @@ const (
 
 var (
 	ohMyZshPluginName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	gitRepositoryVars = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"}
 	// ohMyZshGit runs git; tests replace it. The SDK command stops git with
 	// SIGTERM and bounds the wait for its output, so a cancelled clone is
 	// removed well before setup's own grace period ends.
 	ohMyZshGit = func(ctx context.Context, args ...string) error {
-		output, err := sdk.NewCommandContext(ctx, "git", args...).CombinedOutput()
+		cmd := sdk.NewCommandContext(ctx, "git", args...)
+		env := cmd.Env
+		if env == nil {
+			env = os.Environ()
+		}
+		// Variables that point git at another repository would make the
+		// clone change that repository instead of ~/.oh-my-zsh.
+		cmd.Env = slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			return slices.Contains(gitRepositoryVars, name)
+		})
+		output, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
 		}
@@ -69,7 +81,7 @@ func parseOhMyZshInstall(args []string) (ohMyZshOptions, error) {
 	for i := 0; i < len(rest); i++ {
 		name, value, inline := strings.Cut(rest[i], "=")
 		if !inline {
-			if i+1 >= len(rest) {
+			if i+1 >= len(rest) || strings.HasPrefix(rest[i+1], "--") {
 				return ohMyZshOptions{}, fmt.Errorf("%s needs a value; %w", name, usage)
 			}
 			i++
@@ -488,7 +500,11 @@ func installOhMyZsh(ctx context.Context, home string, options ohMyZshOptions, ch
 				return result, err
 			}
 		}
-		changes.Note(fmt.Sprintf("Before the first rc write, an existing %s is backed up as %s.devex-bak-*.", plan.rcFile, plan.rcFile))
+		backup := plan.rcFile
+		if target, err := filepath.EvalSymlinks(plan.rcFile); err == nil {
+			backup = target // managed.Apply edits, and backs up, the link's target
+		}
+		changes.Note(fmt.Sprintf("Before the first rc write, an existing %s is backed up as %s.devex-bak-*.", plan.rcFile, backup))
 	}
 	changes.Note(loginShellNote)
 	return result, nil
