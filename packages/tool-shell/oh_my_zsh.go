@@ -476,6 +476,10 @@ func installOhMyZsh(ctx context.Context, home string, options ohMyZshOptions, ch
 		changes.Note("Bundled Zsh and Oh My Zsh rc configuration is already up to date.")
 		result.changes = append(result.changes, "Bundled Zsh and Oh My Zsh rc configuration already up to date")
 	} else {
+		backup := plan.rcFile
+		if target, err := filepath.EvalSymlinks(plan.rcFile); err == nil {
+			backup = target // managed.Apply edits, and backs up, the link's target
+		}
 		entries := effectiveRCEntries(plan.rcOutside, plan.rcEntries())
 		for i, entry := range entries {
 			var run func() error
@@ -486,7 +490,7 @@ func installOhMyZsh(ctx context.Context, home string, options ohMyZshOptions, ch
 						return fmt.Errorf("configure Oh My Zsh in %s: %w", plan.rcFile, err)
 					}
 					if changed {
-						result.changes = append(result.changes, fmt.Sprintf("Updated the DevEx block in %s with bundled Zsh and Oh My Zsh setup; first-write backup uses %s.devex-bak-*", plan.rcFile, plan.rcFile))
+						result.changes = append(result.changes, fmt.Sprintf("Updated the DevEx block in %s with bundled Zsh and Oh My Zsh setup; first-write backup uses %s.devex-bak-*", plan.rcFile, backup))
 					} else {
 						result.changes = append(result.changes, "Bundled Zsh and Oh My Zsh rc configuration already up to date")
 					}
@@ -499,10 +503,6 @@ func installOhMyZsh(ctx context.Context, home string, options ohMyZshOptions, ch
 			}, run); err != nil {
 				return result, err
 			}
-		}
-		backup := plan.rcFile
-		if target, err := filepath.EvalSymlinks(plan.rcFile); err == nil {
-			backup = target // managed.Apply edits, and backs up, the link's target
 		}
 		changes.Note(fmt.Sprintf("Before the first rc write, an existing %s is backed up as %s.devex-bak-*.", plan.rcFile, backup))
 	}

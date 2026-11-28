@@ -474,6 +474,26 @@ var _ = Describe("oh-my-zsh install", func() {
 		Expect(readTestFile(seen)).To(Equal("GIT_DIR= GIT_WORK_TREE=\n"))
 	})
 
+	It("names the symlink target as the backup location for a linked .zshrc", func() {
+		target := filepath.Join(home, "dotfiles", "zshrc")
+		Expect(os.MkdirAll(filepath.Dir(target), 0o700)).To(Succeed())
+		Expect(os.WriteFile(target, []byte("export MINE=1\n"), 0o600)).To(Succeed())
+		Expect(os.Symlink(target, filepath.Join(home, ".zshrc"))).To(Succeed())
+		resolved, err := filepath.EvalSymlinks(target)
+		Expect(err).NotTo(HaveOccurred())
+
+		description, err := describe(defaultOptions)
+		Expect(err).NotTo(HaveOccurred())
+		result, err := install(defaultOptions)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(description.Notes).To(ContainElement(ContainSubstring("backed up as " + resolved + ".devex-bak-*")))
+		Expect(result.changes).To(ContainElement(ContainSubstring("first-write backup uses " + resolved + ".devex-bak-*")))
+		backups, err := filepath.Glob(resolved + ".devex-bak-*")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(backups).To(HaveLen(1))
+	})
+
 	It("refuses a framework path that is not a directory", func() {
 		Expect(os.WriteFile(filepath.Join(home, ".oh-my-zsh"), []byte("collision"), 0o600)).To(Succeed())
 		_, err := install(defaultOptions)
