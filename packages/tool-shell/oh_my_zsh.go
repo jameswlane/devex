@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -41,9 +40,11 @@ const (
 
 var (
 	ohMyZshPluginName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	// ohMyZshGit runs git; tests replace it.
+	// ohMyZshGit runs git; tests replace it. The SDK command stops git with
+	// SIGTERM and bounds the wait for its output, so a cancelled clone is
+	// removed well before setup's own grace period ends.
 	ohMyZshGit = func(ctx context.Context, args ...string) error {
-		output, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+		output, err := sdk.NewCommandContext(ctx, "git", args...).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
 		}
