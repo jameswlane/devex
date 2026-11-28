@@ -83,6 +83,11 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 			"      plugin: Run package-manager-docker ensure-installed — not previewed (the plugin could not be installed or updated: plugin package-manager-docker 0.1.8 is older than the required 0.1.9)",
 		}))
 
+		ensurePreviewPlugin = func(_ context.Context, _ *bootstrap.PluginBootstrap, s pluginStep) error {
+			ensured = append(ensured, s)
+			return nil
+		}
+		ensured = nil
 		viper.Set("dry-run", true)
 		DeferCleanup(viper.Set, "dry-run", false)
 		model.refreshPluginPreviews(context.Background(), []planItem{item})

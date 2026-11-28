@@ -48,13 +48,15 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 		d.logger.Printf("Checking if Docker Engine is installed...\n")
 	}
 
-	if d.isDockerAvailable() {
-		if d.daemonRunning(ctx, describing) {
-			if !describing {
-				d.logger.Success("Docker Engine is already installed and running")
-			}
-			return d.addUserIfSocketDenied(ctx, changes, addUser)
+	if d.isDockerAvailable() && d.daemonRunning(ctx, describing) {
+		if !describing {
+			d.logger.Success("Docker Engine is already installed and running")
 		}
+		return d.addUserIfSocketDenied(ctx, changes, addUser)
+	}
+	// A host with only the Docker CLI (such as docker-ce-cli) has no dockerd
+	// to start, so it gets the engine installed.
+	if d.isDockerAvailable() && sdk.CommandExists("dockerd") {
 		if !describing {
 			d.logger.Printf("Docker is installed but daemon is not running. Starting Docker service...\n")
 		}
@@ -113,10 +115,6 @@ func (d *DockerInstaller) addUserIfSocketDenied(ctx context.Context, changes *sd
 	// Under sudo the socket is always reachable, so check the invoking
 	// user's groups instead.
 	if sdk.NewPrivilegeResolver().Elevated {
-		// Root itself (no SUDO_USER) always reaches the socket.
-		if user, err := currentUser(); err == nil && user == "root" {
-			return nil
-		}
 		if d.userInDockerGroup(ctx) {
 			return nil
 		}
@@ -398,6 +396,16 @@ func (d *DockerInstaller) installDockerEngineFedora(ctx context.Context, changes
 		d.logger.Printf("Installing Docker Engine on %s...\n", distro)
 	}
 
+	prerequisites := []string{"ca-certificates", "curl"}
+	if err := systemPackages(changes, "dnf", prerequisites, func() error {
+		if err := sdk.ExecCommandWithContext(ctx, true, "dnf", append([]string{"install", "-y"}, prerequisites...)...); err != nil {
+			return fmt.Errorf("failed to install Docker prerequisites ca-certificates and curl: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+
 	repoURL := fmt.Sprintf("https://download.docker.com/linux/%s/docker-ce.repo", distro)
 	if err := changes.Do(sdk.PlannedAction{
 		Kind:   sdk.ActionRepository,
@@ -405,9 +413,6 @@ func (d *DockerInstaller) installDockerEngineFedora(ctx context.Context, changes
 		Scope:  sdk.ScopeSystem,
 		Detail: "Docker's repository from " + repoURL,
 	}, func() error {
-		if err := sdk.ExecCommandWithContext(ctx, true, "dnf", "install", "-y", "ca-certificates", "curl"); err != nil {
-			return fmt.Errorf("failed to install Docker prerequisites ca-certificates and curl: %w", err)
-		}
 		if err := sdk.ExecCommandWithContext(ctx, true, "install", "-m", "0755", "-d", "/etc/yum.repos.d"); err != nil {
 			return fmt.Errorf("failed to create /etc/yum.repos.d: %w", err)
 		}
@@ -469,6 +474,19 @@ func (d *DockerInstaller) startDockerService(ctx context.Context, changes *sdk.C
 		runDir = systemdRunDir
 	}
 	if _, err := os.Stat(runDir); err != nil {
+		if sdk.CommandExists("service") {
+			return changes.Do(sdk.PlannedAction{
+				Kind:   sdk.ActionService,
+				Target: "docker",
+				Scope:  sdk.ScopeSystem,
+				Detail: "start with service",
+			}, func() error {
+				if err := sdk.ExecCommandWithContext(ctx, true, "service", "docker", "start"); err != nil {
+					return fmt.Errorf("failed to start the docker service; check `service docker status`: %w", err)
+				}
+				return nil
+			})
+		}
 		changes.Note("The Docker service is not started: systemd is not running. Start dockerd with your service manager.")
 		if !changes.Describing() {
 			d.logger.Warning("Docker service was not started: systemd is unavailable. Start dockerd with your service manager.")
@@ -556,6 +574,10 @@ func (d *DockerInstaller) addUserToDockerGroup(ctx context.Context, changes *sdk
 	user, err := currentUser()
 	if err != nil {
 		return err
+	}
+	if user == "root" {
+		// Root reaches the socket without the group.
+		return nil
 	}
 	if err := changes.Do(sdk.PlannedAction{
 		Kind:   sdk.ActionGroup,

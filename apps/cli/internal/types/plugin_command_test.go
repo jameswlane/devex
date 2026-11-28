@@ -34,6 +34,8 @@ var _ = Describe("ParsePluginCommand", func() {
 		Expect(request.Packages).NotTo(ContainElement(HavePrefix("-")))
 		_, err = types.ResolvePackageInstall(types.InstallMethodPlugin, "package-manager-docker ensure-installed --add-user=root", nil, nil)
 		Expect(err).To(HaveOccurred())
+		_, err = types.ResolvePackageInstall(types.InstallMethodPlugin, "package-manager-docker ensure-installed", nil, []string{"--add-user"})
+		Expect(err).To(MatchError(ContainSubstring("take their arguments in install_command")))
 	})
 
 	It("reads a minimum plugin version from the plugin name", func() {

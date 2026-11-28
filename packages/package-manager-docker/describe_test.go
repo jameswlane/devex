@@ -66,10 +66,12 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			expectNothingRan()
 		},
 		Entry("Fedora", "ID=fedora\n", []sdk.PlannedAction{
+			{Kind: sdk.ActionPackage, Target: "ca-certificates curl", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
 			{Kind: sdk.ActionRepository, Target: dockerRPMRepoPath, Scope: sdk.ScopeSystem, Detail: "Docker's repository from https://download.docker.com/linux/fedora/docker-ce.repo"},
 			{Kind: sdk.ActionPackage, Target: "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
 		}),
 		Entry("RHEL derivative", "ID=rocky\nID_LIKE=\"rhel centos fedora\"\n", []sdk.PlannedAction{
+			{Kind: sdk.ActionPackage, Target: "ca-certificates curl", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
 			{Kind: sdk.ActionRepository, Target: dockerRPMRepoPath, Scope: sdk.ScopeSystem, Detail: "Docker's repository from https://download.docker.com/linux/rhel/docker-ce.repo"},
 			{Kind: sdk.ActionPackage, Target: "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
 		}),
@@ -92,7 +94,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 	})
 
 	It("previews starting a stopped daemon and adding a user outside the group", func() {
-		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
+		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker", "dockerd")...)
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
 		recorder.Script("id", []string{"-nG", "devex-test-user"}, sdktest.Response{Stdout: "devex-test-user sudo\n"})
 
@@ -103,6 +105,42 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add devex-test-user to the group"},
 		}))
 		expectNothingRan()
+	})
+
+	It("installs the engine on a host with only the Docker CLI", func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
+		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
+
+		description, err := newInstaller("ID=arch\n").Describe(context.Background(), "ensure-installed", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Actions[0]).To(Equal(sdk.PlannedAction{Kind: sdk.ActionPackage, Target: "docker docker-buildx docker-compose", Scope: sdk.ScopeSystem, Detail: "installed with pacman"}))
+	})
+
+	It("starts Docker with service where systemd isn't running", func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "service")...)
+		installer := newInstaller("ID=debian\nVERSION_CODENAME=bookworm\n")
+		installer.systemdRunDir = filepath.Join(GinkgoT().TempDir(), "missing")
+
+		Expect(installer.startDockerService(context.Background(), sdk.NewChanges(false))).To(Succeed())
+		Expect(recorder.Calls("service")).To(Equal([]sdktest.Call{{Args: []string{"docker", "start"}, ElevationRequested: true}}))
+	})
+
+	It("skips the group change for root on a fresh install", func() {
+		original := sdk.NewPrivilegeResolver
+		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			return sdk.PrivilegeResolver{Elevated: true,
+				Getenv:      func(string) string { return "" },
+				CurrentUser: func() (*user.User, error) { return &user.User{Uid: "0", Username: "root", HomeDir: "/root"}, nil },
+				LookupUser:  user.Lookup,
+			}
+		}
+
+		description, err := newInstaller("ID=arch\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		Expect(err).NotTo(HaveOccurred())
+		for _, action := range description.Actions {
+			Expect(action.Kind).NotTo(Equal(sdk.ActionGroup))
+		}
 	})
 
 	It("notes that the service is left alone without systemd", func() {
