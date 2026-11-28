@@ -17,6 +17,9 @@ type PackageInstallRequest struct {
 // install_command strings. Mixing representations is rejected to avoid ambiguity.
 func ResolvePackageInstall(method, command string, packages, options []string) (PackageInstallRequest, error) {
 	request := PackageInstallRequest{Packages: append([]string{}, packages...)}
+	if method == InstallMethodPlugin && (len(packages) > 0 || len(options) > 0) {
+		return request, fmt.Errorf("plugin steps take their arguments in install_command, such as \"package-manager-docker ensure-installed --add-user\", not in packages or options")
+	}
 	if len(packages) > 0 && command != "" {
 		return request, fmt.Errorf("use packages or install_command, not both")
 	}
@@ -123,6 +126,10 @@ func packageOption(method, name string) (takesValue, supported bool) {
 		return false, true
 	}
 	switch method {
+	case InstallMethodPlugin:
+		// A plugin step's own flags, such as `ensure-installed --add-user`;
+		// the plugin validates them itself.
+		return false, pluginFlagPattern.MatchString(name)
 	case "appimage":
 		if name == "--cli" || name == "--gui" {
 			return false, true

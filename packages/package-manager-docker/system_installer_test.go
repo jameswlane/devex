@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -32,7 +34,7 @@ var _ = Describe("Docker Engine apt installation", func() {
 			teeArgs := []string{dockerAptSourcePath}
 			recorder.CaptureStdin("tee", teeArgs)
 
-			Expect(newInstaller(writeRelease(release)).installDockerEngineDebian(context.Background())).To(Succeed())
+			Expect(newInstaller(writeRelease(release)).installDockerEngineDebian(context.Background(), sdk.NewChanges(false))).To(Succeed())
 
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 				{Args: []string{"update"}, ElevationRequested: true},
@@ -69,7 +71,7 @@ var _ = Describe("Docker Engine apt installation", func() {
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 
-		Expect(newInstaller(writeRelease("ID=debian\nVERSION_CODENAME=bookworm\n")).installDockerEngineDebian(context.Background())).To(Succeed())
+		Expect(newInstaller(writeRelease("ID=debian\nVERSION_CODENAME=bookworm\n")).installDockerEngineDebian(context.Background(), sdk.NewChanges(false))).To(Succeed())
 
 		Expect(recorder.Stdin("tee", teeArgs)).To(Equal([]string{
 			"deb [arch=amd64 signed-by=" + dockerAptKeyPath + "] https://download.docker.com/linux/debian bookworm stable\n",
@@ -80,17 +82,29 @@ var _ = Describe("Docker Engine apt installation", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "apt-get")
 		installer := newInstaller(writeRelease("ID=fedora\nVERSION_CODENAME=fedora\n"))
 
-		err := installer.installDockerEngine(context.Background())
+		err := installer.installDockerEngineDebian(context.Background(), sdk.NewChanges(false))
 
 		Expect(err).To(MatchError(ContainSubstring("requires Debian, Ubuntu, or a derivative with ID_LIKE")))
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+	})
+
+	It("rejects a distribution Docker Engine has no install for", func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), "apt-get", "dnf", "pacman", "zypper")
+		installer := newInstaller(writeRelease("ID=gentoo\n"))
+
+		err := installer.installDockerEngine(context.Background(), sdk.NewChanges(false))
+
+		Expect(err).To(MatchError(ContainSubstring(`names ID="gentoo"`)))
+		for _, manager := range []string{"apt-get", "dnf", "pacman", "zypper"} {
+			Expect(recorder.Calls(manager)).To(BeEmpty())
+		}
 	})
 
 	It("rejects a supported distribution without a codename", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "apt-get")
 		installer := newInstaller(writeRelease("ID=debian\n"))
 
-		err := installer.installDockerEngineDebian(context.Background())
+		err := installer.installDockerEngineDebian(context.Background(), sdk.NewChanges(false))
 
 		Expect(err).To(MatchError(ContainSubstring("requires UBUNTU_CODENAME or VERSION_CODENAME")))
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
@@ -102,7 +116,7 @@ var _ = Describe("Docker Engine apt installation", func() {
 		recorder.Script("apt-get", prerequisites, sdktest.Response{ExitCode: 42, Stderr: "repository unavailable\n"})
 		installer := newInstaller(writeRelease("ID=debian\nVERSION_CODENAME=bookworm\n"))
 
-		err := installer.installDockerEngineDebian(context.Background())
+		err := installer.installDockerEngineDebian(context.Background(), sdk.NewChanges(false))
 
 		Expect(err).To(MatchError(ContainSubstring("failed to install Docker prerequisites ca-certificates and curl")))
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{

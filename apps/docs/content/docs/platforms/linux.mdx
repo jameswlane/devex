@@ -29,15 +29,23 @@ APT.
 
 ### Databases and Docker
 
-Choosing a database in `devex setup` adds Docker as a dependency. Setup uses the
-catalog's Docker entry, and the confirmation lists everything it does: add
-Docker's apt repository and signing key for Debian or Ubuntu, install Docker
-Engine, enable `docker.service` and add you to the `docker` group. If a `docker`
-executable already exists (for example the distribution's `docker.io`), setup
-skips Docker. Each database runs as a container bound to `127.0.0.1`
-(`postgres16`, `mysql8`, `redis`). If a container with that name already
-exists, setup leaves it as it is. Until you log out and back in, your session
-isn't in the `docker` group yet, so setup creates the containers with `sudo`.
+Choosing a database in `devex setup` adds Docker as a dependency, because each
+database entry lists `dependencies: [docker]`. The Docker plugin installs Docker
+Engine (`package-manager-docker ensure-installed --add-user`, which is also what
+`devex install docker` runs), following Docker's documented install for Debian,
+Ubuntu, Fedora and RHEL, or Arch's own packages. The confirmation lists
+everything it will do: add Docker's apt or dnf repository and signing key,
+install the packages, enable `docker.service` and add you to the `docker`
+group. If Docker is already running and you can reach it, setup skips Docker.
+Each database runs as a container bound to `127.0.0.1` (`postgres16`, `mysql8`,
+`redis`, `mongodb`), defined by its `install_command` in
+`config/applications/databases/`. If a container with that name already exists,
+setup leaves it as it is. Until you log out and back in, your session isn't in
+the `docker` group yet, so setup creates the containers with `sudo`.
+
+`devex uninstall --app Docker` removes the Docker Engine packages and keeps images,
+containers and volumes; add `--remove-docker-data` to delete
+`/var/lib/docker` and `/var/lib/containerd` as well.
 
 ## Other distributions: experimental
 

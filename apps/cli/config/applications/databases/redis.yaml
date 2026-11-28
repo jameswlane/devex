@@ -4,4 +4,7 @@ category: Databases
 default: false
 all_platforms:
   install_method: docker
-  install_command: redis:7
+  # The container listens on localhost only.
+  install_command: docker run -d --name redis --restart unless-stopped -p 127.0.0.1:6379:6379 redis:7
+  dependencies:
+    - docker

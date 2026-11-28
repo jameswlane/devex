@@ -2,6 +2,9 @@ package installers
 
 import (
 	"context"
+	"errors"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -35,4 +38,31 @@ var _ = Describe("plugin install method (#757)", func() {
 		}
 		Expect(executor.name).To(BeEmpty())
 	})
+
+	It("updates a plugin older than the step's minimum version before running it", func() {
+		executor := &versionedPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "plugin", pluginBootstrap: executor, ctx: context.Background()}
+
+		Expect(installer.Uninstall("package-manager-docker@0.1.9 remove-engine", nil)).To(Succeed())
+		Expect(executor.ensured).To(Equal([]string{"package-manager-docker@0.1.9"}))
+		Expect(executor.name).To(Equal("package-manager-docker"))
+		Expect(executor.args).To(Equal([]string{"remove-engine"}))
+
+		executor = &versionedPluginExecutor{ensureErr: errors.New("plugin package-manager-docker 0.1.8 is older than the required 0.1.9")}
+		installer.pluginBootstrap = executor
+		Expect(installer.Install("package-manager-docker@0.1.9 ensure-installed --add-user", nil)).To(MatchError(ContainSubstring("older than the required 0.1.9")))
+		Expect(executor.name).To(BeEmpty())
+	})
 })
+
+// versionedPluginExecutor records plugin runs and minimum-version checks.
+type versionedPluginExecutor struct {
+	recordingPluginExecutor
+	ensured   []string
+	ensureErr error
+}
+
+func (e *versionedPluginExecutor) EnsurePluginVersionWithContext(_ context.Context, name, minVersion string) (sdk.PluginMetadata, error) {
+	e.ensured = append(e.ensured, name+"@"+minVersion)
+	return sdk.PluginMetadata{}, e.ensureErr
+}
