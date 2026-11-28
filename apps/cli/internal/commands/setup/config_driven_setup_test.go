@@ -226,6 +226,56 @@ steps:
 		Expect(languages.labels).To(BeEmpty())
 	})
 
+	It("reads a variable's choices from the question visible on this platform", func() {
+		useFlow(`
+metadata: {name: "Per platform", version: "1.0.0"}
+steps:
+  - id: languages_macos
+    title: Languages
+    type: question
+    show_if: {system: {os: darwin}}
+    question:
+      type: multiselect
+      variable: selected_languages
+      prompt: "Languages"
+      options: [{label: "Python", value: "Python", default: true}]
+  - id: languages_linux
+    title: Languages
+    type: question
+    show_if: {system: {os: linux}}
+    question:
+      type: multiselect
+      variable: selected_languages
+      prompt: "Languages"
+      options: [{label: "Go", value: "Go", default: true}]
+`)
+		languages, _ := defaultFlowChoices(shippedSettings(), ubuntu)
+		Expect(languages.labels).To(Equal([]string{"Go"}))
+		Expect(languages.defaults).To(HaveKey("Go"))
+	})
+
+	It("makes a selection that is already a default tool wait for its prerequisites", func() {
+		settings := shippedSettings()
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
+			Name: "GoDB", Category: "Databases", Default: true,
+			AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "godb", Dependencies: []string{"Go"}},
+		})
+		model := NewSetupModel(nil, settings, ubuntu)
+		model.system.databases = []string{"GoDB"}
+		model.selections.selectedDBs = map[int]bool{0: true}
+
+		plan := model.installPlan()
+		var godb []planItem
+		for _, item := range plan {
+			if item.app.Name == "GoDB" {
+				godb = append(godb, item)
+			}
+		}
+		Expect(godb).To(HaveLen(1))
+		Expect(godb[0].app.GetOSConfig().Dependencies).To(ContainElement("mise"))
+		Expect(planNames(plan)).To(ContainElement("mise"))
+	})
+
 	It("plans a database that is also a default tool once", func() {
 		settings := shippedSettings()
 		for i := range settings.ApplicationOverrides {

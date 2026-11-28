@@ -46,14 +46,18 @@ func defaultFlowChoices(settings config.CrossPlatformSettings, detectedPlatform 
 }
 
 // questionChoices loads the options of the flow question that stores variable.
+// A question whose step is hidden on this platform offers nothing; when every
+// such question is hidden, there are no choices.
 func questionChoices(executor *SetupExecutor, variable string) (flowChoices, bool) {
+	hidden := false
 	for _, step := range executor.config.Steps {
 		if step.Question == nil || step.Question.Variable != variable {
 			continue
 		}
 		if step.ShowIf != nil {
 			if shown, err := executor.conditionEval.Evaluate(step.ShowIf); err != nil || !shown {
-				return flowChoices{}, true
+				hidden = true
+				continue
 			}
 		}
 		options, err := executor.LoadOptions(step.Question)
@@ -80,7 +84,7 @@ func questionChoices(executor *SetupExecutor, variable string) (flowChoices, boo
 		}
 		return choices, true
 	}
-	return flowChoices{}, false
+	return flowChoices{}, hidden
 }
 
 // defaultSelection returns the indexes of the labels selected by default.

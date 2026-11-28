@@ -56,13 +56,7 @@ func (m *SetupModel) installPlan() []planItem {
 		}
 		plan = append(plan, dependencies.items("languages: ", existing)...)
 		for _, app := range m.getLanguageApps() {
-			if existing[dependencyKey(app.Name)] {
-				continue
-			}
-			existing[dependencyKey(app.Name)] = true
-			app = withDependsOn(app, dependencies.prerequisitesOf(app.Name))
-			resolved, chErr := m.resolvePlanApp(app, false)
-			plan = append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
+			plan = m.appendSelection(plan, existing, app, dependencies.prerequisitesOf(app.Name))
 		}
 	}
 
@@ -73,13 +67,7 @@ func (m *SetupModel) installPlan() []planItem {
 		}
 		plan = append(plan, dependencies.items("databases: ", existing)...)
 		for _, app := range databases {
-			if existing[dependencyKey(app.Name)] {
-				continue
-			}
-			existing[dependencyKey(app.Name)] = true
-			app = withDependsOn(app, dependencies.prerequisitesOf(app.Name))
-			resolved, chErr := m.resolvePlanApp(app, false)
-			plan = append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
+			plan = m.appendSelection(plan, existing, app, dependencies.prerequisitesOf(app.Name))
 		}
 	}
 
@@ -103,6 +91,24 @@ func (m *SetupModel) installPlan() []planItem {
 		plan[i] = m.withPluginStep(plan[i])
 	}
 	return plan
+}
+
+// appendSelection adds a selected app that waits for prerequisites. An app
+// the plan already holds, such as a default tool, is kept once and waits for
+// them too.
+func (m *SetupModel) appendSelection(plan []planItem, existing map[string]bool, app types.CrossPlatformApp, prerequisites []string) []planItem {
+	key := dependencyKey(app.Name)
+	if existing[key] {
+		for i := range plan {
+			if dependencyKey(plan[i].app.Name) == key {
+				plan[i].app = withDependsOn(plan[i].app, prerequisites)
+			}
+		}
+		return plan
+	}
+	existing[key] = true
+	resolved, chErr := m.resolvePlanApp(withDependsOn(app, prerequisites), false)
+	return append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
 }
 
 // planApps returns the apps of a plan in install order.
