@@ -113,6 +113,10 @@ func (d *DockerInstaller) addUserIfSocketDenied(ctx context.Context, changes *sd
 	// Under sudo the socket is always reachable, so check the invoking
 	// user's groups instead.
 	if sdk.NewPrivilegeResolver().Elevated {
+		// Root itself (no SUDO_USER) always reaches the socket.
+		if user, err := currentUser(); err == nil && user == "root" {
+			return nil
+		}
 		if d.userInDockerGroup(ctx) {
 			return nil
 		}

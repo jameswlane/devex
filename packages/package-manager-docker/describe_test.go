@@ -187,6 +187,22 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		}
 	})
 
+	It("leaves root alone when run as root with Docker already running", func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
+		original := sdk.NewPrivilegeResolver
+		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			return sdk.PrivilegeResolver{Elevated: true,
+				Getenv:      func(string) string { return "" },
+				CurrentUser: func() (*user.User, error) { return &user.User{Uid: "0", Username: "root", HomeDir: "/root"}, nil },
+				LookupUser:  user.Lookup,
+			}
+		}
+
+		Expect(newInstaller("ID=arch\n").ExecuteContext(context.Background(), "ensure-installed", []string{"--add-user"})).To(Succeed())
+		Expect(recorder.Calls("usermod")).To(BeEmpty())
+	})
+
 	DescribeTable("adds the invoking user, not root, under sudo",
 		func(dockerRunning bool) {
 			commands := managers
