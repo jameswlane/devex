@@ -93,15 +93,20 @@ func (m *SetupModel) installPlan() []planItem {
 	return plan
 }
 
-// appendSelection adds a selected app that waits for prerequisites. An app
-// the plan already holds, such as a default tool, is kept once and waits for
-// them too.
+// appendSelection adds a selected app after the prerequisites it waits for.
+// An app the plan already holds, such as a default tool, is kept once: it
+// moves after those prerequisites and waits for them too.
 func (m *SetupModel) appendSelection(plan []planItem, existing map[string]bool, app types.CrossPlatformApp, prerequisites []string) []planItem {
 	key := dependencyKey(app.Name)
 	if existing[key] {
+		if len(prerequisites) == 0 {
+			return plan
+		}
 		for i := range plan {
 			if dependencyKey(plan[i].app.Name) == key {
-				plan[i].app = withDependsOn(plan[i].app, prerequisites)
+				item := plan[i]
+				item.app = withDependsOn(item.app, prerequisites)
+				return append(append(plan[:i:i], plan[i+1:]...), item)
 			}
 		}
 		return plan

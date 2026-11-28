@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -273,7 +274,10 @@ steps:
 		}
 		Expect(godb).To(HaveLen(1))
 		Expect(godb[0].app.GetOSConfig().Dependencies).To(ContainElement("mise"))
-		Expect(planNames(plan)).To(ContainElement("mise"))
+		// Automated setup installs in plan order, so the prerequisite comes first.
+		names := planNames(plan)
+		Expect(names).To(ContainElement("mise"))
+		Expect(slices.Index(names, "mise")).To(BeNumerically("<", slices.Index(names, "GoDB")))
 	})
 
 	It("plans a database that is also a default tool once", func() {
