@@ -292,17 +292,15 @@ func (m *DynamicSetupModel) CompletionError() error { return m.err }
 func (m *DynamicSetupModel) executeAction(step *types.SetupStep) tea.Cmd {
 	// Release the wizard terminal before the shared installation TUI takes over.
 	if step.Action != nil && step.Action.Type == types.ActionTypeInstall {
-		if _, ok := step.Action.Params["install_desktop_apps"]; ok {
-			var actionErr error
-			return tea.Exec(&foregroundInstallation{run: func() {
-				actionErr = m.actionExecutor.Execute(m.ctx, step.Action, m.executor.GetState())
-			}}, func(err error) tea.Msg {
-				if err != nil {
-					return ActionCompleteMsg{err: err}
-				}
-				return ActionCompleteMsg{err: actionErr}
-			})
-		}
+		var actionErr error
+		return tea.Exec(&foregroundInstallation{run: func() {
+			actionErr = m.actionExecutor.Execute(m.ctx, step.Action, m.executor.GetState())
+		}}, func(err error) tea.Msg {
+			if err != nil {
+				return ActionCompleteMsg{err: err}
+			}
+			return ActionCompleteMsg{err: actionErr}
+		})
 	}
 	return func() tea.Msg {
 		err := m.actionExecutor.Execute(m.ctx, step.Action, m.executor.GetState())

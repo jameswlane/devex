@@ -51,13 +51,15 @@ func (m *SetupModel) installPlan() []planItem {
 	if languages := m.getSelectedLanguages(); len(languages) > 0 {
 		dependencies := m.newPlanDependencies()
 		for _, language := range languages {
-			dependencies.add(language, m.languageDependencies(language))
+			name := catalogName(m.system.languageNames, language)
+			dependencies.add(name, m.languageDependencies(name))
 		}
 		plan = append(plan, dependencies.items("languages: ", existing)...)
 		for _, app := range m.getLanguageApps() {
 			if existing[dependencyKey(app.Name)] {
 				continue
 			}
+			existing[dependencyKey(app.Name)] = true
 			app = withDependsOn(app, dependencies.prerequisitesOf(app.Name))
 			resolved, chErr := m.resolvePlanApp(app, false)
 			plan = append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
@@ -71,6 +73,10 @@ func (m *SetupModel) installPlan() []planItem {
 		}
 		plan = append(plan, dependencies.items("databases: ", existing)...)
 		for _, app := range databases {
+			if existing[dependencyKey(app.Name)] {
+				continue
+			}
+			existing[dependencyKey(app.Name)] = true
 			app = withDependsOn(app, dependencies.prerequisitesOf(app.Name))
 			resolved, chErr := m.resolvePlanApp(app, false)
 			plan = append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})

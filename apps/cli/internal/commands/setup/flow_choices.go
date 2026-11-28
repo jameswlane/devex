@@ -51,6 +51,11 @@ func questionChoices(executor *SetupExecutor, variable string) (flowChoices, boo
 		if step.Question == nil || step.Question.Variable != variable {
 			continue
 		}
+		if step.ShowIf != nil {
+			if shown, err := executor.conditionEval.Evaluate(step.ShowIf); err != nil || !shown {
+				return flowChoices{}, true
+			}
+		}
 		options, err := executor.LoadOptions(step.Question)
 		if err != nil {
 			log.Warn("Could not load setup options", "variable", variable, "error", err)

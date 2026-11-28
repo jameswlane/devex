@@ -187,7 +187,9 @@ type PluginState struct {
 type SystemInfo struct {
 	shells    []string
 	languages []string
-	databases []string
+	// languageNames maps a language label to the catalog entry it installs.
+	languageNames map[string]string
+	databases     []string
 	// databaseNames maps a database label to the catalog entry it installs.
 	databaseNames     map[string]string
 	desktopApps       []string
@@ -292,6 +294,7 @@ func NewSetupModel(repo types.Repository, settings config.CrossPlatformSettings,
 		system: SystemInfo{
 			shells:            shells,
 			languages:         languageChoices.labels,
+			languageNames:     languageChoices.names,
 			databases:         databaseChoices.labels,
 			databaseNames:     databaseChoices.names,
 			desktopApps:       desktopApps,

@@ -186,6 +186,66 @@ steps:
 		})
 	})
 
+	It("installs the catalog entry an option's value names, not its label", func() {
+		useFlow(`
+metadata: {name: "Labels", version: "1.0.0"}
+steps:
+  - id: languages
+    title: Languages
+    type: question
+    question:
+      type: multiselect
+      variable: selected_languages
+      prompt: "Languages"
+      options:
+        - {label: "JavaScript runtime", value: "Node.js", default: true}
+`)
+		model, err := createAutomatedSetupModel(mocks.NewMockRepository(), shippedSettings())
+		Expect(err).NotTo(HaveOccurred())
+		model.system.detectedPlatform = ubuntu
+		model.selections.skipDefaultApps = true
+		Expect(planNames(model.installPlan())).To(Equal([]string{"mise", "Node.js"}))
+	})
+
+	It("offers nothing from a question whose step is hidden on this platform", func() {
+		useFlow(`
+metadata: {name: "macOS only", version: "1.0.0"}
+steps:
+  - id: languages
+    title: Languages
+    type: question
+    show_if: {system: {os: darwin}}
+    question:
+      type: multiselect
+      variable: selected_languages
+      prompt: "Languages"
+      options_source: {type: config, transform: get_language_names}
+      default: ["Go"]
+`)
+		languages, _ := defaultFlowChoices(shippedSettings(), ubuntu)
+		Expect(languages.labels).To(BeEmpty())
+	})
+
+	It("plans a database that is also a default tool once", func() {
+		settings := shippedSettings()
+		for i := range settings.ApplicationOverrides {
+			if settings.ApplicationOverrides[i].Name == "PostgreSQL" {
+				settings.ApplicationOverrides[i].Default = true
+			}
+		}
+		model := NewSetupModel(nil, settings, ubuntu)
+		model.selections.selectedDBs[0] = true
+		names := planNames(model.installPlan())
+		Expect(names).To(ContainElement("PostgreSQL"))
+		count := 0
+		for _, name := range names {
+			if name == "PostgreSQL" {
+				count++
+			}
+		}
+		Expect(count).To(Equal(1))
+	})
+
 	It("installs a --config selection's prerequisites first, from the same YAML", func() {
 		executor := NewActionExecutor(nil, shippedSettings(), ubuntu, mocks.NewMockRepository())
 		var installed []string

@@ -103,11 +103,12 @@ func (m *SetupModel) getLanguageApps() []types.CrossPlatformApp {
 		apps = append(apps, language)
 	}
 	for _, language := range m.getSelectedLanguages() {
-		if _, ok := entries[dependencyKey(language)]; !ok {
+		name := catalogName(m.system.languageNames, language)
+		if _, ok := entries[dependencyKey(name)]; !ok {
 			log.Warn("No configuration for the selected language; skipping it", "language", language)
 			continue
 		}
-		addLanguage(language)
+		addLanguage(name)
 	}
 	return apps
 }

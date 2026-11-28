@@ -62,6 +62,7 @@ func createAutomatedSetupModel(repo types.Repository, settings config.CrossPlatf
 		system: SystemInfo{
 			shells:           shells,
 			languages:        languageChoices.labels,
+			languageNames:    languageChoices.names,
 			detectedPlatform: detectedPlatform,
 			databases:        databaseChoices.labels,
 			databaseNames:    databaseChoices.names,
