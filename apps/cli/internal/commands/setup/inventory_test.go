@@ -39,7 +39,7 @@ var _ = Describe("Completion change inventory", func() {
 		outcomes.Record("gh", tui.OutcomeSkipped, nil)
 		outcomes.Record("plocate", tui.OutcomeFailed, errors.New("boom"))
 		outcomes.Record("mise", tui.OutcomeInstalled, nil)
-		outcomes.Record("mise-go", tui.OutcomeCanceled, context.Canceled)
+		outcomes.Record("Go", tui.OutcomeCanceled, context.Canceled)
 		model.installation.addChange("Shell configuration applied for bash")
 		model.installation.addChange("Git identity kept: Ada <ada@example.com>")
 
@@ -48,7 +48,7 @@ var _ = Describe("Completion change inventory", func() {
 		Expect(view).To(ContainSubstring("Installed (2): bat, mise"))
 		Expect(view).To(ContainSubstring("Already installed, skipped (1): gh"))
 		Expect(view).To(ContainSubstring("Failed (1): plocate"))
-		Expect(view).To(ContainSubstring("Canceled (1): mise-go"))
+		Expect(view).To(ContainSubstring("Canceled (1): Go"))
 		Expect(view).To(ContainSubstring("Shell configuration applied for bash"))
 		Expect(view).To(ContainSubstring("Git identity kept: Ada <ada@example.com>"))
 		Expect(view).NotTo(ContainSubstring("Essential development tools"))
@@ -60,7 +60,7 @@ var _ = Describe("Completion change inventory", func() {
 
 		inventory := model.renderChangeInventory()
 		Expect(inventory).To(ContainSubstring("Already installed, skipped (1): gh"))
-		Expect(inventory).To(ContainSubstring("Not run (3): plocate, mise, mise-go"))
+		Expect(inventory).To(ContainSubstring("Not run (3): plocate, mise, Go"))
 		Expect(inventory).To(ContainSubstring("No configuration changes"))
 	})
 
@@ -68,7 +68,7 @@ var _ = Describe("Completion change inventory", func() {
 		model.selections.excludedDefaults = map[string]bool{"gh": true}
 		inventory := model.renderChangeInventory()
 		Expect(inventory).To(ContainSubstring("Skipped by your choice (1): gh"))
-		Expect(inventory).To(ContainSubstring("Not run (4): bat, plocate, mise, mise-go"))
+		Expect(inventory).To(ContainSubstring("Not run (4): bat, plocate, mise, Go"))
 
 		model.selections.skipDefaultApps = true
 		Expect(model.renderChangeInventory()).To(ContainSubstring("Skipped by your choice (3): bat, gh, plocate"))

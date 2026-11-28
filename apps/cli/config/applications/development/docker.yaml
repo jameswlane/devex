@@ -4,6 +4,7 @@ category: Development Tools
 default: false
 desktop_environments:
   - all
+setup_hint: "Check Docker with 'docker ps'. If permission is denied, run 'newgrp docker' or log out and back in."
 macos:
   install_method: brew
   install_command: --cask docker

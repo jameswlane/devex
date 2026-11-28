@@ -3,16 +3,15 @@ package setup
 import (
 	"strings"
 
-	"github.com/jameswlane/devex/apps/cli/internal/constants"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 // planDependencies collects the prerequisite tools that selected items declare
 // in their YAML dependencies. A prerequisite is a catalog app that installs
-// through a plugin step (install_method: plugin), such as the mise entry.
+// through a plugin step (install_method: plugin), such as a version manager.
 // Programming languages are walked through but never added: a language is the
-// user's own choice on the Languages screen, so an AI agent that depends on
-// Node.js pulls in Node.js's prerequisites, not Node.js itself.
+// user's own choice on the Languages screen, so an AI agent that depends on a
+// language pulls in that language's prerequisites, not the language itself.
 type planDependencies struct {
 	m          *SetupModel
 	catalog    map[string]types.CrossPlatformApp
@@ -46,22 +45,9 @@ func (m *SetupModel) newPlanDependencies() *planDependencies {
 	return d
 }
 
-// languageEntries returns the configured programming languages, followed by
-// the catalog's languages that configuration doesn't define (all of them
-// before a first run writes the configuration).
+// languageEntries returns the programming languages setup can install.
 func (m *SetupModel) languageEntries() []types.CrossPlatformApp {
-	languages := append([]types.CrossPlatformApp(nil), m.settings.ProgrammingLanguages...)
-	configured := make(map[string]bool, len(languages))
-	for _, language := range languages {
-		configured[dependencyKey(language.Name)] = true
-	}
-	for _, app := range m.settings.GetAllApps() {
-		if strings.EqualFold(app.Category, constants.CategoryLanguages) && !configured[dependencyKey(app.Name)] {
-			configured[dependencyKey(app.Name)] = true
-			languages = append(languages, app)
-		}
-	}
-	return languages
+	return languageEntriesFor(m.settings)
 }
 
 func dependencyKey(name string) string {

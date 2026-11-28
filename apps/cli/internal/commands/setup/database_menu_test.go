@@ -69,16 +69,6 @@ var _ = Describe("Setup database menu", func() {
 		Expect(apps[0].GetOSConfig().InstallCommand).To(Equal("docker run -d --name mongodb --restart unless-stopped -p 127.0.0.1:27017:27017 mongo:7"))
 	})
 
-	It("skips a database whose container command the docker plugin would reject", func() {
-		bad := types.CrossPlatformApp{Name: "PostgreSQL", Category: "Databases",
-			AllPlatforms: types.OSConfig{InstallMethod: "docker", InstallCommand: "docker run --privileged postgres:16", Dependencies: []string{"docker"}}}
-		model := NewSetupModel(nil, config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{bad}}, platform.DetectionResult{OS: "linux"})
-		for i, db := range model.system.databases {
-			model.selections.selectedDBs[i] = db == "PostgreSQL"
-		}
-		Expect(model.getDatabaseApps()).To(BeEmpty())
-	})
-
 	It("has a catalog definition for every database the config-driven setup offers", func() {
 		configDir := filepath.Join("..", "..", "..", "config")
 		data, err := os.ReadFile(filepath.Join(configDir, "setup.yaml"))

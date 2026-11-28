@@ -16,6 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -63,7 +64,11 @@ func (l *SetupConfigLoader) Load() (*types.SetupConfig, error) {
 		}
 	}
 
-	// Parse configuration based on format
+	return l.parse(data, isJSON)
+}
+
+// parse decodes, validates and completes a setup configuration.
+func (l *SetupConfigLoader) parse(data []byte, isJSON bool) (*types.SetupConfig, error) {
 	var config types.SetupConfig
 	if isJSON {
 		if err := json.Unmarshal(data, &config); err != nil {
@@ -129,52 +134,27 @@ func (l *SetupConfigLoader) loadDefaultConfig() ([]byte, error) {
 		}
 	}
 
-	// If no default config found, return a minimal fallback
-	return []byte(getMinimalFallbackConfig()), nil
+	// Without an installed copy, use the flow shipped in the binary.
+	return shipconfig.SetupYAML, nil
 }
 
-// getMinimalFallbackConfig returns a minimal working config when no default is found
-func getMinimalFallbackConfig() string {
-	return `metadata:
-  name: "DevEx Fallback Setup"
-  description: "Minimal fallback configuration"
-  version: "1.0.0"
-
-timeouts:
-  plugin_install: 300s
-  plugin_verify: 30s
-  plugin_download: 120s
-  network_operation: 30s
-
-steps:
-  - id: welcome
-    title: "Welcome to DevEx"
-    type: info
-    info:
-      message: |
-        Welcome to DevEx!
-
-        Note: Default configuration not found. Using minimal fallback.
-        To customize, use: devex setup --config=/path/to/config.yaml
-
-        Press Enter to continue.
-      style: warning
-    navigation:
-      allow_back: false
-
-  - id: complete
-    title: "Setup"
-    type: info
-    info:
-      message: |
-        Please provide a custom configuration file using:
-        devex setup --config=/path/to/config.yaml
-
-        Or reinstall DevEx to restore default configuration.
-      style: info
-    navigation:
-      allow_back: false
-`
+// LoadDefaultSetupConfig loads the flow plain `devex setup` follows: the
+// user's setup.yaml in the DevEx configuration directory when there is one,
+// otherwise the flow shipped in the binary.
+func LoadDefaultSetupConfig() (*types.SetupConfig, error) {
+	loader := NewSetupConfigLoader("")
+	if home, err := devexHomeDir(); err == nil {
+		paths := devexpaths.ForHome(home)
+		path := paths.ReadPath(filepath.Join(paths.Config, "config", "setup.yaml"))
+		if data, err := os.ReadFile(path); err == nil {
+			config, err := loader.parse(data, false)
+			if err != nil {
+				return nil, fmt.Errorf("invalid setup flow %s: %w", path, err)
+			}
+			return config, nil
+		}
+	}
+	return loader.parse(shipconfig.SetupYAML, false)
 }
 
 // Validate validates the setup configuration

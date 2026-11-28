@@ -110,29 +110,15 @@ func convertThemesToInterface(themes []types.Theme) []interface{} {
 	return result
 }
 
-// getProgrammingLanguageNames extracts programming language names from environment configuration
+// getProgrammingLanguageNames returns the names of the programming languages
+// setup can install, from configuration or the catalog.
 func getProgrammingLanguageNames(settings config.CrossPlatformSettings) []string {
-	if len(settings.ProgrammingLanguages) == 0 {
-		log.Warn("No programming languages found in environment configuration, using fallback")
-		// Fallback to default languages if none found in configuration
-		return []string{
-			"Node.js",
-			"Python",
-			"Go",
-			"Ruby",
-			"Java",
-			"Rust",
-		}
+	languages := languageEntriesFor(settings)
+	names := make([]string, 0, len(languages))
+	for _, language := range languages {
+		names = append(names, language.Name)
 	}
-
-	// Performance optimization: Pre-allocate slice with known capacity to avoid reallocations
-	languageNames := make([]string, 0, len(settings.ProgrammingLanguages))
-	for _, lang := range settings.ProgrammingLanguages {
-		languageNames = append(languageNames, lang.Name)
-	}
-
-	log.Debug("Loaded programming languages from environment configuration", "count", len(languageNames), "languages", languageNames)
-	return languageNames
+	return names
 }
 
 // getDesktopAppNames returns filtered desktop application names from settings

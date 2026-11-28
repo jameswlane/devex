@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -22,7 +21,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
-	"gopkg.in/yaml.v3"
 )
 
 // ActionExecutor executes actions defined in setup steps
@@ -163,72 +161,102 @@ func (ae *ActionExecutor) executeCommand(ctx context.Context, action *types.Step
 	return cmd.Run()
 }
 
-// installLanguages installs programming languages via mise plugin
+// installLanguages installs the selected programming languages from their
+// catalog entries, after the prerequisites they list in their dependencies.
 func (ae *ActionExecutor) installLanguages(ctx context.Context, items interface{}, state *types.SetupState) error {
-	// Convert items to string slice
-	languages, err := ae.toStringSlice(items)
+	names, err := ae.selectionNames(items, state)
 	if err != nil {
 		return fmt.Errorf("invalid install_languages format: %w", err)
 	}
-
-	// For each language, load its config and install via mise
-	for _, lang := range languages {
-		configPath := filepath.Join("config/environments/programming-languages", lang+".yaml")
-
-		// Read config file
-		configData, err := ae.loadConfigFile(configPath)
-		if err != nil {
-			log.Warn("Failed to load config for language", "language", lang, "error", err)
-			continue
-		}
-
-		// Execute mise plugin with config
-		if err := ae.executePluginWithSetup(ctx, "mise", "install", configData, state); err != nil {
-			return fmt.Errorf("failed to install %s: %w", lang, err)
-		}
-	}
-
-	return nil
+	model := ae.planningModel(ctx)
+	model.system.languages = names
+	model.selections.selectedLangs = selectAll(names)
+	return ae.installPlanned(ctx, model, state)
 }
 
-// installDatabases installs databases via docker plugin
+// installDatabases installs the selected databases from their catalog
+// entries, after the prerequisites they list in their dependencies.
 func (ae *ActionExecutor) installDatabases(ctx context.Context, items interface{}, state *types.SetupState) error {
-	databases, err := ae.toStringSlice(items)
+	names, err := ae.selectionNames(items, state)
 	if err != nil {
 		return fmt.Errorf("invalid install_databases format: %w", err)
 	}
-
-	// For each database, load its config and install via docker
-	for _, db := range databases {
-		configPath := filepath.Join("config/applications/databases", db+".yaml")
-
-		configData, err := ae.loadConfigFile(configPath)
-		if err != nil {
-			log.Warn("Failed to load config for database", "database", db, "error", err)
-			continue
-		}
-
-		// Execute docker plugin with config
-		if err := ae.executePluginWithSetup(ctx, "docker", "install", configData, state); err != nil {
-			return fmt.Errorf("failed to install %s: %w", db, err)
-		}
-	}
-
-	return nil
+	model := ae.planningModel(ctx)
+	model.system.databases = names
+	model.selections.selectedDBs = selectAll(names)
+	return ae.installPlanned(ctx, model, state)
 }
 
-// installDesktopApps installs desktop applications
-func (ae *ActionExecutor) installDesktopApps(ctx context.Context, items interface{}, state *types.SetupState) error {
-	// Preserve typed multiselect answers rather than stringifying a slice.
+// planningModel is a setup model with nothing selected, used to plan one
+// action's selections the way the default setup plans them.
+func (ae *ActionExecutor) planningModel(ctx context.Context) *SetupModel {
+	return &SetupModel{
+		ctx:      ctx,
+		repo:     ae.repo,
+		settings: ae.settings,
+		system:   SystemInfo{detectedPlatform: ae.platform},
+		selections: UISelections{
+			skipDefaultApps:  true,
+			selectedLangs:    map[int]bool{},
+			selectedDBs:      map[int]bool{},
+			selectedAIAgents: map[string]bool{},
+			selectedChannels: map[string]string{},
+		},
+	}
+}
+
+// installPlanned installs the model's plan: prerequisites first, then the
+// selections. The shared installer skips what is already installed.
+func (ae *ActionExecutor) installPlanned(ctx context.Context, model *SetupModel, state *types.SetupState) error {
+	plan := model.installPlan()
+	if err := joinPlanChannelErrors(plan); err != nil {
+		return err
+	}
+	apps := planApps(plan)
+	if len(apps) == 0 {
+		return nil
+	}
+	if shell, ok := state.Answers["selected_shell"].(string); ok {
+		ctx = shellrc.WithShell(ctx, shell)
+	}
+	return ae.installApps(ctx, apps, ae.repo, ae.settings)
+}
+
+func selectAll(names []string) map[int]bool {
+	selected := make(map[int]bool, len(names))
+	for i := range names {
+		selected[i] = true
+	}
+	return selected
+}
+
+// selectionNames returns the names an install action lists, reading a
+// "{{.variable}}" reference from the typed answer rather than its string form.
+func (ae *ActionExecutor) selectionNames(items interface{}, state *types.SetupState) ([]string, error) {
 	if reference, ok := items.(string); ok && strings.HasPrefix(reference, "{{.") && strings.HasSuffix(reference, "}}") {
 		variable := strings.TrimSpace(reference[3 : len(reference)-2])
 		var exists bool
 		items, exists = state.Answers[variable]
 		if !exists {
-			return fmt.Errorf("desktop app selection %q is missing", variable)
+			return nil, fmt.Errorf("selection %q is missing", variable)
 		}
 	}
 	names, err := ae.toStringSlice(items)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := make([]string, 0, len(names))
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			trimmed = append(trimmed, name)
+		}
+	}
+	return trimmed, nil
+}
+
+// installDesktopApps installs desktop applications
+func (ae *ActionExecutor) installDesktopApps(ctx context.Context, items interface{}, state *types.SetupState) error {
+	names, err := ae.selectionNames(items, state)
 	if err != nil {
 		return fmt.Errorf("invalid install_desktop_apps format: %w", err)
 	}
@@ -428,21 +456,6 @@ func (ae *ActionExecutor) resolveConfigMapping(mapping interface{}, state *types
 	}
 
 	return result
-}
-
-// loadConfigFile loads a YAML config file
-func (ae *ActionExecutor) loadConfigFile(path string) (map[string]interface{}, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
-	}
-
-	var config map[string]interface{}
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
-	}
-
-	return config, nil
 }
 
 // toStringSlice converts various types to []string

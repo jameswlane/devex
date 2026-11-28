@@ -1,0 +1,205 @@
+package setup
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
+
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+)
+
+// Setup reads its choices and their prerequisites from YAML (#763).
+var _ = Describe("Config-driven setup (#763)", func() {
+	ubuntu := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}
+
+	BeforeEach(func() { DeferCleanup(types.PinCatalogOSForTesting("linux")) })
+
+	// shipped reads a catalog or language entry from apps/cli/config.
+	shipped := func(path string) types.CrossPlatformApp {
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", path))
+		Expect(err).NotTo(HaveOccurred())
+		var node yaml.Node
+		Expect(yaml.Unmarshal(data, &node)).To(Succeed())
+		var app types.CrossPlatformApp
+		Expect(node.Decode(&app)).To(Succeed())
+		if app.AllPlatforms.InstallMethod == "" && app.Linux.InstallMethod == "" {
+			var legacy types.AppConfig
+			Expect(node.Decode(&legacy)).To(Succeed())
+			app = config.CrossPlatformAppFromLegacy(legacy)
+		}
+		return app
+	}
+	shippedSettings := func() config.CrossPlatformSettings {
+		return config.CrossPlatformSettings{
+			ApplicationOverrides: []types.CrossPlatformApp{
+				shipped("applications/development/mise.yaml"),
+				shipped("applications/development/docker.yaml"),
+				shipped("applications/databases/postgresql.yaml"),
+				shipped("applications/databases/mysql.yaml"),
+			},
+			ProgrammingLanguages: []types.CrossPlatformApp{
+				shipped("environments/programming-languages/node.js.yaml"),
+				shipped("environments/programming-languages/python.yaml"),
+				shipped("environments/programming-languages/go.yaml"),
+			},
+		}
+	}
+	planNames := func(plan []planItem) []string {
+		names := make([]string, 0, len(plan))
+		for _, item := range plan {
+			names = append(names, item.app.Name)
+		}
+		return names
+	}
+	// useFlow makes plain setup follow flow instead of the shipped setup.yaml.
+	useFlow := func(flow string) {
+		original := loadDefaultFlow
+		DeferCleanup(func() { loadDefaultFlow = original })
+		path := filepath.Join(GinkgoT().TempDir(), "setup.yaml")
+		Expect(os.WriteFile(path, []byte(flow), 0o600)).To(Succeed())
+		loaded, err := config.LoadSetupConfig(path)
+		Expect(err).NotTo(HaveOccurred())
+		loadDefaultFlow = func() (*types.SetupConfig, error) { return loaded, nil }
+	}
+
+	Context("with the shipped setup flow", func() {
+		It("selects the languages and databases setup.yaml marks as defaults", func() {
+			model, err := createAutomatedSetupModel(mocks.NewMockRepository(), shippedSettings())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(model.getSelectedLanguages()).To(Equal([]string{"Node.js", "Python"}))
+			Expect(model.getSelectedDatabases()).To(Equal([]string{"PostgreSQL"}))
+		})
+
+		It("plans each prerequisite the selections' YAML dependencies name, before them", func() {
+			model, err := createAutomatedSetupModel(mocks.NewMockRepository(), shippedSettings())
+			Expect(err).NotTo(HaveOccurred())
+			model.system.detectedPlatform = ubuntu
+			model.selections.skipDefaultApps = true
+
+			plan := model.installPlan()
+			Expect(planNames(plan)).To(Equal([]string{"mise", "Node.js", "Python", "Docker", "PostgreSQL"}))
+			Expect(plan[0].group).To(Equal(planDependency))
+			Expect(plan[0].reason).To(Equal("languages: Node.js, Python"))
+			Expect(plan[3].group).To(Equal(planDependency))
+			Expect(plan[3].reason).To(Equal("databases: PostgreSQL"))
+			Expect(plan[1].app.GetOSConfig().InstallCommand).To(Equal("node@lts"))
+			Expect(plan[1].app.GetOSConfig().Dependencies).To(ContainElement("mise"))
+		})
+
+		It("offers the databases the flow lists and installs each one's catalog entry", func() {
+			model := NewSetupModel(nil, shippedSettings(), ubuntu)
+			Expect(model.system.databases).To(Equal([]string{"PostgreSQL", "MySQL", "Redis", "MongoDB"}))
+			Expect(model.selections.selectedDBs).To(BeEmpty(), "the interactive flow starts with nothing selected")
+			model.selections.selectedDBs[1] = true
+			apps := model.getDatabaseApps()
+			Expect(apps).To(HaveLen(1))
+			Expect(apps[0].Name).To(Equal("MySQL"))
+		})
+
+		It("shows the catalog's setup hints for planned prerequisites", func() {
+			model, err := createAutomatedSetupModel(mocks.NewMockRepository(), shippedSettings())
+			Expect(err).NotTo(HaveOccurred())
+			model.system.detectedPlatform = ubuntu
+			model.selections.skipDefaultApps = true
+
+			hints := model.renderSetupHints()
+			Expect(hints).To(ContainSubstring("mise doctor"))
+			Expect(hints).To(ContainSubstring("docker ps"))
+		})
+
+		It("shows a prerequisite that is already installed as already present", func() {
+			original := installedAppsCheck
+			DeferCleanup(func() { installedAppsCheck = original })
+			installedAppsCheck = func(_ context.Context, apps []types.CrossPlatformApp) map[string]bool {
+				return map[string]bool{"mise": true}
+			}
+			model, err := createAutomatedSetupModel(mocks.NewMockRepository(), shippedSettings())
+			Expect(err).NotTo(HaveOccurred())
+			model.system.detectedPlatform = ubuntu
+			model.system.shells = []string{"bash"}
+			model.selections.skipDefaultApps = true
+			model.selections.selectedDBs = map[int]bool{}
+			model.step = StepConfirmation
+			model.refreshInstalledApps()
+
+			Expect(model.renderInstallPlan()).To(MatchRegexp(`• mise \[[^\n]*\(for languages: Node\.js, Python\) — already installed, will skip`))
+		})
+	})
+
+	Context("with a flow whose languages install without mise", func() {
+		flow := `
+metadata: {name: "Apt languages", version: "1.0.0"}
+steps:
+  - id: languages
+    title: Languages
+    type: question
+    question:
+      type: multiselect
+      variable: selected_languages
+      prompt: "Languages"
+      options_source: {type: config, transform: get_language_names}
+      default: ["Go"]
+`
+		aptSettings := func() config.CrossPlatformSettings {
+			settings := shippedSettings()
+			settings.ProgrammingLanguages = []types.CrossPlatformApp{{
+				Name:     "Go",
+				Category: "Programming Languages",
+				Linux:    types.OSConfig{InstallMethod: "apt", InstallCommand: "golang-go"},
+			}}
+			return settings
+		}
+
+		It("never plans mise in the default setup", func() {
+			useFlow(flow)
+			model, err := createAutomatedSetupModel(mocks.NewMockRepository(), aptSettings())
+			Expect(err).NotTo(HaveOccurred())
+			model.system.detectedPlatform = ubuntu
+			model.selections.skipDefaultApps = true
+
+			Expect(model.getSelectedLanguages()).To(Equal([]string{"Go"}))
+			Expect(model.getSelectedDatabases()).To(BeEmpty())
+			Expect(planNames(model.installPlan())).To(Equal([]string{"Go"}))
+			Expect(model.renderSetupHints()).NotTo(ContainSubstring("mise"))
+		})
+
+		It("never installs mise from a --config install_languages action", func() {
+			executor := NewActionExecutor(nil, aptSettings(), ubuntu, mocks.NewMockRepository())
+			var installed []string
+			executor.installApps = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings) error {
+				for _, app := range apps {
+					installed = append(installed, app.Name)
+				}
+				return nil
+			}
+			state := &types.SetupState{Answers: map[string]interface{}{"selected_languages": []interface{}{"Go"}}}
+			action := &types.StepAction{Type: types.ActionTypeInstall, Params: map[string]interface{}{"install_languages": "{{.selected_languages}}"}}
+			Expect(executor.Execute(context.Background(), action, state)).To(Succeed())
+			Expect(installed).To(Equal([]string{"Go"}))
+		})
+	})
+
+	It("installs a --config selection's prerequisites first, from the same YAML", func() {
+		executor := NewActionExecutor(nil, shippedSettings(), ubuntu, mocks.NewMockRepository())
+		var installed []string
+		executor.installApps = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings) error {
+			for _, app := range apps {
+				installed = append(installed, app.Name)
+			}
+			return nil
+		}
+		state := &types.SetupState{Answers: map[string]interface{}{"selected_languages": []interface{}{"Go"}, "selected_databases": []interface{}{"postgresql"}}}
+		languages := &types.StepAction{Type: types.ActionTypeInstall, Params: map[string]interface{}{"install_languages": "{{.selected_languages}}"}}
+		databases := &types.StepAction{Type: types.ActionTypeInstall, Params: map[string]interface{}{"install_databases": "{{.selected_databases}}"}}
+		Expect(executor.Execute(context.Background(), languages, state)).To(Succeed())
+		Expect(executor.Execute(context.Background(), databases, state)).To(Succeed())
+		Expect(installed).To(Equal([]string{"mise", "Go", "Docker", "PostgreSQL"}))
+	})
+})

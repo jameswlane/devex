@@ -51,6 +51,7 @@ func createAutomatedSetupModel(repo types.Repository, settings config.CrossPlatf
 	if err != nil {
 		return nil, err
 	}
+	languageChoices, databaseChoices := defaultFlowChoices(settings, detectedPlatform)
 
 	return &SetupModel{
 		step:          0,
@@ -60,17 +61,14 @@ func createAutomatedSetupModel(repo types.Repository, settings config.CrossPlatf
 		// System information
 		system: SystemInfo{
 			shells:           shells,
-			languages:        getProgrammingLanguageNames(settings),
+			languages:        languageChoices.labels,
 			detectedPlatform: detectedPlatform,
-			databases: []string{
-				"PostgreSQL",
-				"MySQL",
-				"Redis",
-			},
-			desktopApps: []string{},
-			aiAgentApps: aiAgentApps,
-			themes:      []string{},
-			hasDesktop:  false,
+			databases:        databaseChoices.labels,
+			databaseNames:    databaseChoices.names,
+			desktopApps:      []string{},
+			aiAgentApps:      aiAgentApps,
+			themes:           []string{},
+			hasDesktop:       false,
 		},
 
 		// User selections
@@ -78,13 +76,9 @@ func createAutomatedSetupModel(repo types.Repository, settings config.CrossPlatf
 			skipDefaultApps:  viper.GetBool("no-defaults"),
 			excludedDefaults: excludedDefaults,
 			selectedShell:    defaultShellIdx,
-			selectedLangs: map[int]bool{
-				DefaultNodeJSIndex: true, // Node.js
-				DefaultPythonIndex: true, // Python
-			},
-			selectedDBs: map[int]bool{
-				DefaultPostgreSQLIndex: true, // PostgreSQL
-			},
+			// The setup flow's defaults (config/setup.yaml).
+			selectedLangs:    languageChoices.defaultSelection(),
+			selectedDBs:      databaseChoices.defaultSelection(),
 			selectedApps:     make(map[int]bool), // No desktop apps for automated setup
 			selectedAIAgents: selectedAIAgents,
 			selectedChannels: make(map[string]string),
@@ -166,8 +160,9 @@ func printAutomatedSetupCompletion(model *SetupModel) {
 		fmt.Printf("\nYour environment is configured for %s.\n", selectedShell)
 	}
 
-	fmt.Printf("\nTo verify mise is working: 'mise list' or 'mise doctor'\n")
-	fmt.Printf("To check Docker: 'docker ps' (if permission denied, run 'newgrp docker' or log out/in)\n")
+	if hints := model.renderSetupHints(); hints != "" {
+		fmt.Printf("\n%s", hints)
+	}
 
 	if logFile := log.GetLogFile(); logFile != "" {
 		fmt.Printf("\n📋 Installation logs: %s\n", logFile)

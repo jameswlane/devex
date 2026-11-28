@@ -435,9 +435,12 @@ type CrossPlatformApp struct {
 	MacOS               OSConfig `mapstructure:"macos" yaml:"macos,omitempty"`
 	Windows             OSConfig `mapstructure:"windows" yaml:"windows,omitempty"`
 	AllPlatforms        OSConfig `mapstructure:"all_platforms" yaml:"all_platforms,omitempty"`
-	defaultChannel      string
-	selectedChannel     string
-	catalogOrder        []string
+	// SetupHint is a next step `devex setup` shows when it installs the app,
+	// such as how to check that the tool works.
+	SetupHint       string `mapstructure:"setup_hint" yaml:"setup_hint,omitempty"`
+	defaultChannel  string
+	selectedChannel string
+	catalogOrder    []string
 }
 
 var catalogPlatform = sync.OnceValue(platform.DetectPlatform)

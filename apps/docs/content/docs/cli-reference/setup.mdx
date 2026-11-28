@@ -323,6 +323,12 @@ The setup command works with your configuration files in `~/.local/share/devex/c
   </Tab>
 </Tabs>
 
+### Setup flow and prerequisites
+
+The questions setup asks, their options and their defaults come from `setup.yaml`. DevEx ships one, and you can replace it with your own at `~/.config/devex/config/setup.yaml`. The Languages question offers the configured programming languages. The Databases question lists catalog entries by name. `default` marks what non-interactive setup selects. The shipped flow selects Node.js, Python and PostgreSQL.
+
+Setup knows nothing about specific tools. Each language or database entry says how it installs (`install_method`) and what it needs first (`dependencies`). Setup installs those prerequisites first when they are missing, and the Confirmation screen lists them under "Required by your selections". It marks the ones you already have as already installed. In the shipped catalog, languages install through mise and list `dependencies: [mise]`, and databases run in containers and list `dependencies: [docker]`. If your languages install some other way, for example `install_method: apt` with no mise dependency, setup never installs mise.
+
 ## Error Handling
 
 <Callout type="warn">
