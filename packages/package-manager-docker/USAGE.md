@@ -58,13 +58,13 @@ devex plugin exec package-manager-docker status
 # Ensure Docker Engine is installed and running, using Docker's documented
 # install for Debian, Ubuntu, Fedora and RHEL (Arch and openSUSE use their own
 # packages); --add-user also adds you to the docker group
-devex plugin exec package-manager-docker ensure-installed --add-user
+devex plugin run package-manager-docker ensure-installed --add-user
 
 # Preview what ensure-installed would change, as JSON, without changing anything
-package-manager-docker --describe ensure-installed --add-user
+~/.local/share/devex/plugins/devex-plugin-package-manager-docker --describe ensure-installed --add-user
 
 # Remove the Docker Engine packages, keeping images, containers and volumes
-devex plugin exec package-manager-docker remove-engine
+devex plugin run package-manager-docker remove-engine
 ```
 
 ## Container Management

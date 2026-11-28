@@ -738,8 +738,11 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 		if osConfig.InstallMethod == "curlpipe" && osConfig.InstallScope == "user" {
 			installArgs = append(installArgs, "--user")
 		}
-		if request, reqErr := types.ResolvePackageInstall(osConfig.InstallMethod, osConfig.InstallCommand, osConfig.Packages, osConfig.Options); reqErr == nil {
-			installArgs = append(installArgs, request.Options...)
+		// A plugin step's flags are already in installArgs.
+		if osConfig.InstallMethod != types.InstallMethodPlugin {
+			if request, reqErr := types.ResolvePackageInstall(osConfig.InstallMethod, osConfig.InstallCommand, osConfig.Packages, osConfig.Options); reqErr == nil {
+				installArgs = append(installArgs, request.Options...)
+			}
 		}
 		privilege := sdk.PluginOperationPrivilege(plugins[pluginName].PluginInfo, installArgs)
 		channelDetail := formatDryRunChannelDetail(app)

@@ -43,7 +43,7 @@ Each database runs as a container bound to `127.0.0.1` (`postgres16`, `mysql8`,
 setup leaves it as it is. Until you log out and back in, your session isn't in
 the `docker` group yet, so setup creates the containers with `sudo`.
 
-`devex uninstall docker` removes the Docker Engine packages and keeps images,
+`devex uninstall --app Docker` removes the Docker Engine packages and keeps images,
 containers and volumes; add `--remove-docker-data` to delete
 `/var/lib/docker` and `/var/lib/containerd` as well.
 

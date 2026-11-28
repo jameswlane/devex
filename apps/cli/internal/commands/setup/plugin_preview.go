@@ -9,7 +9,9 @@ import (
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/spf13/viper"
 )
 
 // pluginStep is a plan item that installs by running a plugin command, such as
@@ -18,6 +20,8 @@ type pluginStep struct {
 	plugin  string
 	command string
 	args    []string
+	// minVersion is the oldest plugin release the step needs, if any.
+	minVersion string
 }
 
 func (s pluginStep) key() string {
@@ -47,6 +51,19 @@ var describePluginStep = func(ctx context.Context, plugins *bootstrap.PluginBoot
 
 var errPluginsNotReady = errors.New("plugins are not installed yet")
 
+// pluginInstallTimeout bounds installing or updating one plugin for a preview.
+const pluginInstallTimeout = 2 * time.Minute
+
+// ensurePreviewPlugin installs a step's plugin, or updates one older than the
+// step needs, so the Confirmation screen can preview it; tests replace it.
+var ensurePreviewPlugin = func(ctx context.Context, plugins *bootstrap.PluginBootstrap, step pluginStep) error {
+	if plugins == nil {
+		return errPluginsNotReady
+	}
+	_, err := plugins.EnsurePluginVersionWithContext(ctx, step.plugin, step.minVersion)
+	return err
+}
+
 // refreshPluginPreviews describes every plugin step in plan that will run.
 func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem) {
 	previews := map[string]pluginPreview{}
@@ -58,9 +75,22 @@ func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem)
 		if _, done := previews[key]; done {
 			continue
 		}
+		if !viper.GetBool("dry-run") {
+			// A dry run changes nothing, not even the plugin directory; the
+			// preview then says the plugin is not installed yet.
+			m.ensurePreviewPlugin(ctx, *item.pluginStep)
+		}
 		previews[key] = m.describePluginStep(ctx, *item.pluginStep)
 	}
 	m.selections.pluginPreviews = previews
+}
+
+func (m *SetupModel) ensurePreviewPlugin(ctx context.Context, step pluginStep) {
+	ctx, cancel := context.WithTimeout(ctx, pluginInstallTimeout)
+	defer cancel()
+	if err := ensurePreviewPlugin(ctx, m.pluginBootstrap, step); err != nil && !errors.Is(err, errPluginsNotReady) {
+		log.Warn("Could not install the plugin to preview its step", "plugin", step.plugin, "error", err)
+	}
 }
 
 func (m *SetupModel) describePluginStep(ctx context.Context, step pluginStep) pluginPreview {

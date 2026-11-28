@@ -217,6 +217,6 @@ func (m *SetupModel) withPluginStep(item planItem) planItem {
 	if err != nil || len(args) == 0 {
 		return item
 	}
-	item.pluginStep = &pluginStep{plugin: plugin, command: args[0], args: args[1:]}
+	item.pluginStep = &pluginStep{plugin: plugin, command: args[0], args: args[1:], minVersion: types.PluginCommandMinVersion(cfg.InstallCommand)}
 	return item
 }

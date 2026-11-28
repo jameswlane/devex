@@ -121,6 +121,12 @@ type pluginExecutor interface {
 	ExecutePluginWithContext(context.Context, string, []string) error
 }
 
+// pluginVersionEnsurer is implemented by executors that can update a plugin
+// older than a step's minimum version.
+type pluginVersionEnsurer interface {
+	EnsurePluginVersionWithContext(context.Context, string, string) (sdk.PluginMetadata, error)
+}
+
 // pluginIOExecutor is implemented by executors that accept caller-owned streams.
 type pluginIOExecutor interface {
 	ExecutePluginWithIO(context.Context, string, []string, sdk.OperationIO) error
@@ -311,6 +317,13 @@ func runPluginCommand(ctx context.Context, executor pluginExecutor, command stri
 	plugin, args, err := types.ParsePluginCommand(command)
 	if err != nil {
 		return err
+	}
+	if minVersion := types.PluginCommandMinVersion(command); minVersion != "" {
+		if ensurer, ok := executor.(pluginVersionEnsurer); ok {
+			if _, err := ensurer.EnsurePluginVersionWithContext(ctx, plugin, minVersion); err != nil {
+				return err
+			}
+		}
 	}
 	if io, ok := executor.(pluginIOExecutor); ok {
 		return io.ExecutePluginWithIO(ctx, plugin, args, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr})

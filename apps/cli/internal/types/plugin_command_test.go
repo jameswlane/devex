@@ -35,4 +35,16 @@ var _ = Describe("ParsePluginCommand", func() {
 		_, err = types.ResolvePackageInstall(types.InstallMethodPlugin, "package-manager-docker ensure-installed --add-user=root", nil, nil)
 		Expect(err).To(HaveOccurred())
 	})
+
+	It("reads a minimum plugin version from the plugin name", func() {
+		plugin, args, err := types.ParsePluginCommand("package-manager-docker@0.1.9 ensure-installed --add-user")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plugin).To(Equal("package-manager-docker"))
+		Expect(args).To(Equal([]string{"ensure-installed", "--add-user"}))
+		Expect(types.PluginCommandMinVersion("package-manager-docker@0.1.9 ensure-installed")).To(Equal("0.1.9"))
+		Expect(types.PluginCommandMinVersion("package-manager-mise ensure-installed")).To(BeEmpty())
+		Expect(types.InstallPluginName(types.InstallMethodPlugin, "package-manager-docker@0.1.9 ensure-installed")).To(Equal("package-manager-docker"))
+		_, _, err = types.ParsePluginCommand("package-manager-docker@latest ensure-installed")
+		Expect(err).To(MatchError(ContainSubstring("invalid minimum version")))
+	})
 })

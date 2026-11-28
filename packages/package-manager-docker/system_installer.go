@@ -49,7 +49,7 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 	}
 
 	if d.isDockerAvailable() {
-		if d.isDockerDaemonRunning(ctx) {
+		if d.daemonRunning(ctx, describing) {
 			if !describing {
 				d.logger.Success("Docker Engine is already installed and running")
 			}
@@ -58,7 +58,9 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 		if !describing {
 			d.logger.Printf("Docker is installed but daemon is not running. Starting Docker service...\n")
 		}
-		d.startDockerService(ctx, changes)
+		if err := d.startDockerService(ctx, changes); err != nil {
+			return err
+		}
 		if describing {
 			// The daemon is down, so the socket can't be probed: preview the
 			// group change unless the user is already in the group.
@@ -67,10 +69,11 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 			}
 			return nil
 		}
-		if d.waitForDockerDaemon(ctx) {
-			d.logger.Success("Docker service started successfully")
-			return d.addUserIfSocketDenied(ctx, changes, addUser)
+		if !d.waitForDockerDaemon(ctx) {
+			return fmt.Errorf("docker is installed but its daemon did not start; check `systemctl status docker` and `journalctl -u docker`")
 		}
+		d.logger.Success("Docker service started successfully")
+		return d.addUserIfSocketDenied(ctx, changes, addUser)
 	}
 
 	if !describing {
@@ -79,14 +82,12 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 	if err := d.installDockerEngine(ctx, changes); err != nil {
 		return fmt.Errorf("failed to install Docker Engine: %w", err)
 	}
-	d.startDockerService(ctx, changes)
-
+	if err := d.startDockerService(ctx, changes); err != nil {
+		return err
+	}
 	if addUser {
 		if err := d.addUserToDockerGroup(ctx, changes); err != nil {
-			if describing {
-				return err
-			}
-			d.logger.Warning("Failed to add user to docker group: %v", err)
+			return err
 		}
 	}
 
@@ -109,13 +110,18 @@ func (d *DockerInstaller) addUserIfSocketDenied(ctx context.Context, changes *sd
 	if !addUser || !d.dockerNeedsSudo(ctx) {
 		return nil
 	}
-	if err := d.addUserToDockerGroup(ctx, changes); err != nil {
-		if changes.Describing() {
-			return err
-		}
-		d.logger.Warning("Failed to add user to docker group: %v", err)
+	return d.addUserToDockerGroup(ctx, changes)
+}
+
+// daemonRunning reports whether the Docker daemon answers. A preview never
+// elevates, so while describing a socket permission error counts as running:
+// the daemon is up, and the user just isn't in the docker group yet.
+func (d *DockerInstaller) daemonRunning(ctx context.Context, describing bool) bool {
+	if !describing {
+		return d.isDockerDaemonRunning(ctx)
 	}
-	return nil
+	output, err := sdk.NewCommandContext(ctx, "docker", "info").CombinedOutput()
+	return err == nil || dockerSocketPermissionDenied(string(output))
 }
 
 // dockerEnginePackages are the packages Docker's install guides name for
@@ -442,9 +448,9 @@ func (d *DockerInstaller) installDockerEngineSUSE(ctx context.Context, changes *
 // systemdRunDir exists while systemd is the running service manager.
 const systemdRunDir = "/run/systemd/system"
 
-// startDockerService enables and starts the Docker service. A failure is a
-// warning: Docker is installed, and the user can start it themselves.
-func (d *DockerInstaller) startDockerService(ctx context.Context, changes *sdk.Changes) {
+// startDockerService enables and starts the Docker service. Without systemd it
+// only notes that the user must start dockerd.
+func (d *DockerInstaller) startDockerService(ctx context.Context, changes *sdk.Changes) error {
 	runDir := d.systemdRunDir
 	if runDir == "" {
 		runDir = systemdRunDir
@@ -454,9 +460,9 @@ func (d *DockerInstaller) startDockerService(ctx context.Context, changes *sdk.C
 		if !changes.Describing() {
 			d.logger.Warning("Docker service was not started: systemd is unavailable. Start dockerd with your service manager.")
 		}
-		return
+		return nil
 	}
-	_ = changes.Do(sdk.PlannedAction{
+	return changes.Do(sdk.PlannedAction{
 		Kind:   sdk.ActionService,
 		Target: "docker.service",
 		Scope:  sdk.ScopeSystem,
@@ -464,7 +470,7 @@ func (d *DockerInstaller) startDockerService(ctx context.Context, changes *sdk.C
 	}, func() error {
 		d.logger.Printf("Starting Docker service...\n")
 		if err := sdk.ExecCommandWithContext(ctx, true, "systemctl", "enable", "--now", "docker.service"); err != nil {
-			d.logger.Warning("Failed to start Docker service: %v", err)
+			return fmt.Errorf("failed to enable and start docker.service; check `systemctl status docker`: %w", err)
 		}
 		return nil
 	})
@@ -494,8 +500,16 @@ func (d *DockerInstaller) waitForDockerDaemon(ctx context.Context) bool {
 	return false
 }
 
-// currentUser returns the user ensure-installed runs for.
+// currentUser returns the user ensure-installed runs for: the invoking user
+// under sudo, otherwise the current one.
 func currentUser() (string, error) {
+	if resolver := sdk.NewPrivilegeResolver(); resolver.Elevated {
+		account, err := resolver.ResolveUser(nil)
+		if err != nil {
+			return "", fmt.Errorf("unable to determine the invoking user: %w", err)
+		}
+		return account.Username, nil
+	}
 	for _, name := range []string{"USER", "LOGNAME"} {
 		user, err := sdk.SafeGetEnv(name)
 		if err == nil && user != "" {

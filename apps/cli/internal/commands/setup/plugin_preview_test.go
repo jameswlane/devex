@@ -10,13 +10,15 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/spf13/viper"
 )
 
 var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 	var (
-		model *SetupModel
-		calls []pluginStep
-		reply func(pluginStep) (sdk.Description, error)
+		model   *SetupModel
+		calls   []pluginStep
+		ensured []pluginStep
+		reply   func(pluginStep) (sdk.Description, error)
 	)
 
 	step := pluginStep{plugin: "package-manager-docker", command: "ensure-installed"}
@@ -53,7 +55,28 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 			return reply(s)
 		}
 		DeferCleanup(func() { describePluginStep = original })
+		originalEnsure := ensurePreviewPlugin
+		ensured = nil
+		ensurePreviewPlugin = func(_ context.Context, _ *bootstrap.PluginBootstrap, s pluginStep) error {
+			ensured = append(ensured, s)
+			return nil
+		}
+		DeferCleanup(func() { ensurePreviewPlugin = originalEnsure })
 		model = &SetupModel{}
+	})
+
+	It("installs or updates the step's plugin before previewing it, except in a dry run", func() {
+		item := dockerItem()
+		item.pluginStep.minVersion = "0.1.9"
+		model.refreshPluginPreviews(context.Background(), []planItem{item})
+		Expect(ensured).To(Equal([]pluginStep{*item.pluginStep}))
+		Expect(calls).To(HaveLen(1))
+
+		ensured = nil
+		viper.Set("dry-run", true)
+		DeferCleanup(viper.Set, "dry-run", false)
+		model.refreshPluginPreviews(context.Background(), []planItem{item})
+		Expect(ensured).To(BeEmpty())
 	})
 
 	It("lists every change the plugin describes, with downloads, scope and notes", func() {

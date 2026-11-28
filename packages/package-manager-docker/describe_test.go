@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"os/user"
 	"path/filepath"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -136,7 +137,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		installer := newInstaller("ID=arch\n")
 		changes := sdk.NewChanges(false)
 
-		installer.startDockerService(context.Background(), changes)
+		Expect(installer.startDockerService(context.Background(), changes)).To(Succeed())
 		Expect(installer.addUserToDockerGroup(context.Background(), changes)).To(Succeed())
 
 		Expect(recorder.Calls("systemctl")).To(Equal([]sdktest.Call{{Args: []string{"enable", "--now", "docker.service"}, ElevationRequested: true}}))
@@ -153,4 +154,55 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		Entry("Fedora", "ID=fedora\n", "dnf", []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}),
 		Entry("Arch Linux", "ID=arch\n", "pacman", []string{"-R", "--noconfirm", "docker", "docker-buildx", "docker-compose"}),
 	)
+
+	It("fails ensure-installed when docker.service does not start", func() {
+		recorder.Script("systemctl", []string{"enable", "--now", "docker.service"}, sdktest.Response{ExitCode: 1, Stderr: "Job for docker.service failed\n"})
+
+		err := newInstaller("ID=arch\n").ExecuteContext(context.Background(), "ensure-installed", []string{"--add-user"})
+
+		Expect(err).To(MatchError(ContainSubstring("failed to enable and start docker.service")))
+		Expect(recorder.Calls("usermod")).To(BeEmpty())
+	})
+
+	It("fails ensure-installed when the requested group change fails", func() {
+		recorder.Script("usermod", []string{"-aG", "docker", "devex-test-user"}, sdktest.Response{ExitCode: 6})
+
+		err := newInstaller("ID=arch\n").ExecuteContext(context.Background(), "ensure-installed", []string{"--add-user"})
+
+		Expect(err).To(MatchError(ContainSubstring("failed to add user to docker group")))
+	})
+
+	It("never elevates while describing a daemon only sudo can reach", func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
+		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n"})
+
+		description, err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
+			{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add devex-test-user to the group"},
+		}))
+		Expect(recorder.Calls("docker")).NotTo(BeEmpty())
+		for _, call := range recorder.Calls("docker") {
+			Expect(call.ElevationRequested).To(BeFalse())
+		}
+	})
+
+	It("adds the invoking user, not root, under sudo", func() {
+		original := sdk.NewPrivilegeResolver
+		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			return sdk.PrivilegeResolver{Elevated: true,
+				Getenv:      func(name string) string { return map[string]string{"SUDO_USER": "alice"}[name] },
+				CurrentUser: func() (*user.User, error) { return &user.User{Uid: "0", Username: "root", HomeDir: "/root"}, nil },
+				LookupUser: func(string) (*user.User, error) {
+					return &user.User{Uid: "1000", Username: "alice", HomeDir: "/home/alice"}, nil
+				},
+			}
+		}
+		GinkgoT().Setenv("USER", "root")
+
+		Expect(newInstaller("ID=arch\n").addUserToDockerGroup(context.Background(), sdk.NewChanges(false))).To(Succeed())
+		Expect(recorder.Calls("usermod")).To(HaveLen(1))
+		Expect(recorder.Calls("usermod")[0].Args).To(Equal([]string{"-aG", "docker", "alice"}))
+	})
 })

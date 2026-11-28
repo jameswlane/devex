@@ -26,21 +26,24 @@ windows:
 # screen. Databases list `dependencies: [docker]`, which is what puts this
 # entry in setup's plan.
 #
+# @0.1.9 is the first plugin release with --describe, remove-engine and the
+# dnf5-compatible Fedora install; an older installed plugin is updated first.
+#
 # The packages come from Docker's repository or the distribution's, so the
 # system package manager keeps them up to date (self_updating).
 #
 # remove-engine removes the packages but keeps /var/lib/docker and
-# /var/lib/containerd; `devex uninstall docker --remove-docker-data` deletes
+# /var/lib/containerd; `devex uninstall --app Docker --remove-docker-data` deletes
 # them. The channel names are the ones earlier DevEx versions recorded when
 # this entry installed through apt, dnf and pacman directly, so those installs
 # don't read as a channel switch.
 linux:
   channel: apt
   install_method: plugin
-  install_command: package-manager-docker ensure-installed --add-user
+  install_command: package-manager-docker@0.1.9 ensure-installed --add-user
   # Any existing Docker CLI (docker.io, docker-ce or a manual install) counts as installed.
   installed_binary: docker
-  uninstall_command: package-manager-docker remove-engine
+  uninstall_command: package-manager-docker@0.1.9 remove-engine
   self_updating: true
   official_support: true
   platform_requirements:
@@ -49,8 +52,8 @@ linux:
   alternatives:
     - channel: dnf
       install_method: plugin
-      install_command: package-manager-docker ensure-installed --add-user
-      uninstall_command: package-manager-docker remove-engine
+      install_command: package-manager-docker@0.1.9 ensure-installed --add-user
+      uninstall_command: package-manager-docker@0.1.9 remove-engine
       self_updating: true
       installed_binary: docker
       official_support: true
@@ -58,8 +61,8 @@ linux:
         - os: fedora
     - channel: dnf-rhel
       install_method: plugin
-      install_command: package-manager-docker ensure-installed --add-user
-      uninstall_command: package-manager-docker remove-engine
+      install_command: package-manager-docker@0.1.9 ensure-installed --add-user
+      uninstall_command: package-manager-docker@0.1.9 remove-engine
       self_updating: true
       installed_binary: docker
       official_support: true
@@ -67,8 +70,8 @@ linux:
         - os: rhel
     - channel: pacman
       install_method: plugin
-      install_command: package-manager-docker ensure-installed --add-user
-      uninstall_command: package-manager-docker remove-engine
+      install_command: package-manager-docker@0.1.9 ensure-installed --add-user
+      uninstall_command: package-manager-docker@0.1.9 remove-engine
       self_updating: true
       installed_binary: docker
       official_support: true
