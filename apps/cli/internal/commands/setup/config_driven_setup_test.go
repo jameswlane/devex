@@ -280,6 +280,23 @@ steps:
 		Expect(slices.Index(names, "mise")).To(BeNumerically("<", slices.Index(names, "GoDB")))
 	})
 
+	It("installs a retained default tool before a selection that needs it", func() {
+		settings := shippedSettings()
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+			types.CrossPlatformApp{Name: "DBClient", Category: "Databases",
+				AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "dbclient", Dependencies: []string{"DBProvider"}}},
+			types.CrossPlatformApp{Name: "DBProvider", Category: "Databases", Default: true,
+				AllPlatforms: types.OSConfig{InstallMethod: types.InstallMethodPlugin, InstallCommand: "package-manager-dbprovider ensure-installed", Dependencies: []string{"mise"}}},
+		)
+		model := NewSetupModel(nil, settings, ubuntu)
+		model.system.databases = []string{"DBClient", "DBProvider"}
+		model.selections.selectedDBs = map[int]bool{0: true, 1: true}
+
+		names := planNames(model.installPlan())
+		Expect(slices.Index(names, "mise")).To(BeNumerically("<", slices.Index(names, "DBProvider")))
+		Expect(slices.Index(names, "DBProvider")).To(BeNumerically("<", slices.Index(names, "DBClient")))
+	})
+
 	It("plans a database that is also a default tool once", func() {
 		settings := shippedSettings()
 		for i := range settings.ApplicationOverrides {

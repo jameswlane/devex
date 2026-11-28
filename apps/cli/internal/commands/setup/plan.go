@@ -90,12 +90,44 @@ func (m *SetupModel) installPlan() []planItem {
 	for i := range plan {
 		plan[i] = m.withPluginStep(plan[i])
 	}
-	return plan
+	return m.orderByDependencies(plan)
 }
 
-// appendSelection adds a selected app after the prerequisites it waits for.
-// An app the plan already holds, such as a default tool, is kept once: it
-// moves after those prerequisites and waits for them too.
+// orderByDependencies moves each item after the planned items its
+// dependencies name, keeping the plan's order otherwise. Automated setup
+// installs in this order.
+func (m *SetupModel) orderByDependencies(plan []planItem) []planItem {
+	index := make(map[string]int, len(plan))
+	for i, item := range plan {
+		if _, seen := index[dependencyKey(item.app.Name)]; !seen {
+			index[dependencyKey(item.app.Name)] = i
+		}
+	}
+	ordered := make([]planItem, 0, len(plan))
+	state := make([]int, len(plan)) // 0 unvisited, 1 visiting, 2 placed
+	var visit func(int)
+	visit = func(i int) {
+		if state[i] != 0 {
+			return
+		}
+		state[i] = 1
+		for _, dependency := range m.platformConfig(plan[i].app).Dependencies {
+			if j, ok := index[dependencyKey(dependency)]; ok && j != i {
+				visit(j)
+			}
+		}
+		state[i] = 2
+		ordered = append(ordered, plan[i])
+	}
+	for i := range plan {
+		visit(i)
+	}
+	return ordered
+}
+
+// appendSelection adds a selected app that waits for prerequisites. An app
+// the plan already holds, such as a default tool, is kept once and waits for
+// them too; installPlan then orders it after them.
 func (m *SetupModel) appendSelection(plan []planItem, existing map[string]bool, app types.CrossPlatformApp, prerequisites []string) []planItem {
 	key := dependencyKey(app.Name)
 	if existing[key] {
@@ -104,9 +136,7 @@ func (m *SetupModel) appendSelection(plan []planItem, existing map[string]bool, 
 		}
 		for i := range plan {
 			if dependencyKey(plan[i].app.Name) == key {
-				item := plan[i]
-				item.app = withDependsOn(item.app, prerequisites)
-				return append(append(plan[:i:i], plan[i+1:]...), item)
+				plan[i].app = withDependsOn(plan[i].app, prerequisites)
 			}
 		}
 		return plan
