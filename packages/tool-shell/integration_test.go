@@ -189,7 +189,7 @@ var _ = Describe("Shell Tool Integration Tests", func() {
 				Expect(err).ToNot(HaveOccurred())
 			})
 
-			It("should validate shell availability before switching", func() {
+			It("should reject a shell outside the allowlist", func() {
 				err := plugin.Execute("switch", []string{"nonexistent-shell"})
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid shell"))
@@ -613,7 +613,7 @@ alias grep='grep --color=auto'
 		})
 
 		Context("system shell changes", func() {
-			It("should handle missing shell binaries gracefully", func() {
+			It("should reject an unsupported shell before looking up its binary", func() {
 				err := plugin.Execute("switch", []string{"nonexistent-shell"})
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid shell"))
