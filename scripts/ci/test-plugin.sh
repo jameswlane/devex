@@ -62,3 +62,25 @@ else
   echo "No Go module for $plugin"
 fi
 echo "::endgroup::"
+
+# Specs behind the integration build tag never run in CI, so at least make
+# sure they compile; otherwise they rot unnoticed (#783).
+if [ -f go.mod ] && grep -rlq --include='*_test.go' '^//go:build integration' .; then
+  echo "::group::Building integration-tagged specs"
+  case "$plugin" in
+    # These suites don't compile yet; drop an entry once its issue is fixed.
+    package-manager-apt | package-manager-flatpak | package-manager-pip)
+      echo "Skipped: see #786 (apt), #636 (flatpak), #787 (pip)"
+      ;;
+    *)
+      # Build and link the test binaries without running them.
+      out=$(mktemp -d)
+      go test -c -tags integration -o "$out/" ./... || {
+        rm -rf "$out"
+        fail "integration specs do not compile" "run 'go test -c -tags integration -o /tmp/ ./...' in that directory"
+      }
+      rm -rf "$out"
+      ;;
+  esac
+  echo "::endgroup::"
+fi
