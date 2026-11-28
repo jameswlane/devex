@@ -93,9 +93,10 @@ func (m *SetupModel) installPlan() []planItem {
 	return m.orderByDependencies(plan)
 }
 
-// orderByDependencies moves each item after the planned items its
-// dependencies name, keeping the plan's order otherwise. Automated setup
-// installs in this order.
+// orderByDependencies places each item after the planned items its
+// dependencies name: it visits items in plan order and each item's
+// dependencies in the order they are declared. Automated setup installs in
+// this order.
 func (m *SetupModel) orderByDependencies(plan []planItem) []planItem {
 	index := make(map[string]int, len(plan))
 	for i, item := range plan {
