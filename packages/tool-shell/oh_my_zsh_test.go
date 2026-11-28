@@ -375,6 +375,68 @@ var _ = Describe("oh-my-zsh install", func() {
 		Entry("theme with a newline", ohMyZshOptions{theme: "a\nb"}, "setup.oh_my_zsh.theme must not contain newlines"),
 	)
 
+	It("reports the clone it made when a later step fails, so undo can remove it", func() {
+		clone := ohMyZshGit
+		ohMyZshGit = func(ctx context.Context, args ...string) error {
+			if err := clone(ctx, args...); err != nil || args[len(args)-2] != "--detach" {
+				return err
+			}
+			// Something takes the defaults directory while the clone runs.
+			Expect(os.MkdirAll(filepath.Dir(defaultsDir()), 0o700)).To(Succeed())
+			return os.WriteFile(defaultsDir(), []byte("not a directory"), 0o600)
+		}
+
+		stdout := captureStdout(func() {
+			err := NewShellPlugin().Execute(ohMyZshCommand, []string{"install"})
+			Expect(err).To(MatchError(ContainSubstring("create bundled Zsh directory")))
+		})
+
+		var output sdk.PluginSetupOutput
+		Expect(json.Unmarshal(bytes.TrimSpace(stdout), &output)).To(Succeed())
+		Expect(output.Status).To(Equal(string(sdk.SetupStatusError)))
+		Expect(output.Error).To(ContainSubstring("create bundled Zsh directory"))
+		undo, ok := output.Data["undo"].([]interface{})
+		Expect(ok).To(BeTrue())
+		Expect(undo).To(HaveLen(1))
+		Expect(undo[0]).To(HaveKeyWithValue("kind", undoKindOhMyZsh))
+		Expect(filepath.Join(home, ".oh-my-zsh", sdk.CreatedMarker)).To(BeAnExistingFile())
+	})
+
+	It("removes an interrupted clone when its context is cancelled", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		ohMyZshGit = func(gitCtx context.Context, args ...string) error {
+			if args[2] == "fetch" {
+				cancel()
+				<-gitCtx.Done()
+				return gitCtx.Err()
+			}
+			return nil
+		}
+		err := NewShellPlugin().ExecuteContext(ctx, ohMyZshCommand, []string{"install"})
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(filepath.Join(home, ".oh-my-zsh")).NotTo(BeADirectory())
+	})
+
+	It("does not preview rc edits the user's own lines already make", func() {
+		framework := filepath.Join(home, ".oh-my-zsh")
+		Expect(os.MkdirAll(framework, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(framework, "oh-my-zsh.sh"), []byte("existing\n"), 0o600)).To(Succeed())
+		zshrc := filepath.Join(home, ".zshrc")
+		Expect(os.WriteFile(zshrc, []byte(`export ZSH="$HOME/.oh-my-zsh"`+"\n"), 0o600)).To(Succeed())
+
+		first, err := describe(defaultOptions)
+		Expect(err).NotTo(HaveOccurred())
+		for _, action := range first.Actions {
+			Expect(action.Detail).NotTo(ContainSubstring("export ZSH="))
+		}
+		_, err = install(defaultOptions)
+		Expect(err).NotTo(HaveOccurred())
+		second, err := describe(defaultOptions)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second.AlreadySatisfied).To(BeTrue(), "%v", second.Actions)
+	})
+
 	It("refuses a framework path that is not a directory", func() {
 		Expect(os.WriteFile(filepath.Join(home, ".oh-my-zsh"), []byte("collision"), 0o600)).To(Succeed())
 		_, err := install(defaultOptions)

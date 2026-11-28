@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
@@ -124,19 +126,32 @@ var runOhMyZshStep = func(ctx context.Context, plugins *bootstrap.PluginBootstra
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, plugin.Path, append([]string{step.command}, step.args...)...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// Ask the plugin to stop rather than killing it, so an interrupted clone
+	// can remove itself; kill it only if it does not exit in time.
+	cmd.Cancel = func() error {
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = pluginStopTimeout
 	runErr := cmd.Run()
-	output, err := readPluginSetupResult(&stdout, step.plugin+" "+step.command)
-	if err != nil {
-		return pluginStepResult{}, err
+	output, readErr := readPluginSetupResult(&stdout, step.plugin+" "+step.command)
+	// A failed step still reports what it created, so undo can remove it.
+	result, decodeErr := decodePluginStepResult(output.Data)
+	switch {
+	case readErr != nil:
+		return result, readErr
+	case runErr != nil:
+		return result, fmt.Errorf("%s %s failed: %w; %s", step.plugin, step.command, runErr, strings.TrimSpace(stderr.String()))
+	case output.Status != string(sdk.SetupStatusSuccess):
+		return result, fmt.Errorf("%s %s did not report success; check the plugin installation", step.plugin, step.command)
 	}
-	if runErr != nil {
-		return pluginStepResult{}, fmt.Errorf("%s %s failed: %w; %s", step.plugin, step.command, runErr, strings.TrimSpace(stderr.String()))
-	}
-	if output.Status != string(sdk.SetupStatusSuccess) {
-		return pluginStepResult{}, fmt.Errorf("%s %s did not report success; check the plugin installation", step.plugin, step.command)
-	}
-	return decodePluginStepResult(output.Data)
+	return result, decodeErr
 }
+
+// pluginStopTimeout is how long a cancelled plugin step may take to clean up.
+const pluginStopTimeout = 10 * time.Second
 
 // pluginUndoKinds are the undo records a plugin step may hand to setup.
 // `devex undo` checks each one again before it removes anything.
@@ -176,12 +191,12 @@ func (m *SetupModel) applyOhMyZsh(ctx context.Context, plugins *bootstrap.Plugin
 		return nil
 	}
 	result, err := runOhMyZshStep(ctx, plugins, *step)
-	if err != nil {
-		return fmt.Errorf("set up Oh My Zsh: %w", err)
-	}
 	for _, change := range result.changes {
 		m.installation.addChange(displayText(change))
 	}
 	m.systemUndo.changes = append(m.systemUndo.changes, result.undo...)
+	if err != nil {
+		return fmt.Errorf("set up Oh My Zsh: %w", err)
+	}
 	return nil
 }

@@ -274,14 +274,27 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		Expect(model.systemUndo.changes).To(Equal(result.undo))
 	})
 
-	It("fails the shell step when the plugin fails", func() {
+	It("fails the shell step when the plugin fails, keeping what it created for undo", func() {
+		clone := setupundo.Change{Kind: setupundo.KindOhMyZsh, Path: filepath.Join(home, ".oh-my-zsh"), Value: strings.Repeat("a", 40)}
 		runOhMyZshStep = func(context.Context, *bootstrap.PluginBootstrap, pluginStep) (pluginStepResult, error) {
-			return pluginStepResult{}, errors.New("tool-shell oh-my-zsh failed: conflicting ZSH assignment")
+			return pluginStepResult{changes: []string{"Oh My Zsh installed"}, undo: []setupundo.Change{clone}}, errors.New("tool-shell oh-my-zsh failed: create bundled Zsh directory")
 		}
 		model := newOhMyZshTestModel(home, "zsh", true)
 
-		Expect(model.applyOhMyZsh(context.Background(), nil)).To(MatchError("set up Oh My Zsh: tool-shell oh-my-zsh failed: conflicting ZSH assignment"))
-		Expect(model.systemUndo.changes).To(BeEmpty())
+		Expect(model.applyOhMyZsh(context.Background(), nil)).To(MatchError("set up Oh My Zsh: tool-shell oh-my-zsh failed: create bundled Zsh directory"))
+		Expect(model.systemUndo.changes).To(Equal([]setupundo.Change{clone}))
+		Expect(model.installation.getChanges()).To(Equal([]string{"Oh My Zsh installed"}))
+	})
+
+	It("keeps the data of a plugin's error result", func() {
+		output, err := readPluginSetupResult(strings.NewReader(`progress text
+{"status":"error","message":"Oh My Zsh setup failed","error":"disk full","data":{"undo":[{"kind":"oh-my-zsh","path":"/h/.oh-my-zsh","value":"`+strings.Repeat("e", 40)+`"}]}}
+`), "tool-shell oh-my-zsh")
+
+		Expect(err).To(MatchError("tool-shell oh-my-zsh failed: disk full"))
+		decoded, err := decodePluginStepResult(output.Data)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(decoded.undo).To(HaveLen(1))
 	})
 
 	It("accepts only clone and created-file undo records from the plugin", func() {

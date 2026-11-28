@@ -10,7 +10,12 @@ import (
 
 // Execute handles command execution
 func (p *ShellPlugin) Execute(command string, args []string) error {
-	ctx := context.Background()
+	return p.ExecuteContext(context.Background(), command, args)
+}
+
+// ExecuteContext handles command execution; the SDK cancels ctx on SIGINT or
+// SIGTERM, so an interrupted Oh My Zsh clone still removes itself.
+func (p *ShellPlugin) ExecuteContext(ctx context.Context, command string, args []string) error {
 
 	// oh-my-zsh validates its own arguments strictly: plugin names against
 	// an allowlist and the theme as a single-quoted rc value.

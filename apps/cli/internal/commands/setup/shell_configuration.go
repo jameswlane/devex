@@ -58,7 +58,8 @@ func runShellSetup(ctx context.Context, path, shell string) error {
 	return nil
 }
 
-// readPluginSetupResult reads the last SDK setup result a plugin printed.
+// readPluginSetupResult reads the last SDK setup result a plugin printed. An
+// error result is returned with the error, since it can still carry data.
 // Plugins emit newline-delimited SDK progress and results interspersed with
 // human-readable lines, and an SDK error can accompany exit status zero.
 func readPluginSetupResult(stdout io.Reader, label string) (sdk.PluginSetupOutput, error) {
@@ -76,7 +77,7 @@ func readPluginSetupResult(stdout io.Reader, label string) (sdk.PluginSetupOutpu
 			if reason == "" {
 				reason = output.Message
 			}
-			return sdk.PluginSetupOutput{}, fmt.Errorf("%s failed: %s", label, reason)
+			return output, fmt.Errorf("%s failed: %s", label, reason)
 		}
 	}
 	if err := scanner.Err(); err != nil {

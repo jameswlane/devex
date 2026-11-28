@@ -236,6 +236,10 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	if err := model.preflightOhMyZsh(ctx); err != nil {
 		return fmt.Errorf("oh-my-zsh setup: %w", err)
 	}
+	if preview := model.renderOhMyZshPreview(); preview != "" {
+		// The plan above was printed before plugins were ready.
+		fmt.Print("Oh My Zsh, as previewed by the plugin:\n" + preview)
+	}
 	// Use the regular installer system for non-interactive mode
 	model.beginSystemUndo()
 	errors, err := installAutomatedApps(ctx, apps, model.selections.alreadyInstalled, model.installation.outcomeRecorder(), settings, repo)

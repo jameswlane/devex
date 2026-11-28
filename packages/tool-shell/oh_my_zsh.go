@@ -102,7 +102,9 @@ type ohMyZshPlan struct {
 	clone             bool
 	alreadyLoads      bool
 	existingRCEntries []string
-	assets            []ohMyZshAssetPlan
+	// rcOutside is the rc content outside the DevEx block.
+	rcOutside string
+	assets    []ohMyZshAssetPlan
 }
 
 // undoRecord is one change `devex undo` can reverse; its JSON matches the
@@ -251,6 +253,7 @@ func planOhMyZsh(home string, options ohMyZshOptions) (*ohMyZshPlan, error) {
 			return nil, fmt.Errorf("conflicting ZSH assignment in %s: Oh My Zsh is managed at %s; remove the existing assignment or point it to that directory before opting in", plan.rcFile, plan.frameworkDir)
 		}
 		plan.alreadyLoads = sourcesOhMyZshOutsideBlock(string(content))
+		plan.rcOutside = outsideBlock(string(content))
 	}
 
 	info, err := os.Lstat(plan.frameworkDir)
@@ -311,6 +314,38 @@ func (p *ohMyZshPlan) rcEntries() []string {
 		"plugins=(" + strings.Join(p.plugins, " ") + ")",
 		`source "$ZSH/oh-my-zsh.sh"`,
 	}
+}
+
+// outsideBlock returns content without the DevEx block.
+func outsideBlock(content string) string {
+	var outside []string
+	inBlock := false
+	for _, line := range strings.Split(content, "\n") {
+		switch strings.TrimSpace(line) {
+		case managed.Start:
+			inBlock = true
+			continue
+		case managed.End:
+			inBlock = false
+			continue
+		}
+		if !inBlock {
+			outside = append(outside, line)
+		}
+	}
+	return strings.Join(outside, "\n")
+}
+
+// effectiveRCEntries drops the entries managed.Apply drops: duplicates and
+// settings the user's own rc lines already define.
+func effectiveRCEntries(outside string, entries []string) []string {
+	kept := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !slices.Contains(kept, entry) && !managed.Conflicts(outside, entry) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 // desiredRCEntries is the managed block after the install: the entries other
@@ -374,7 +409,7 @@ func installOhMyZsh(ctx context.Context, home string, options ohMyZshOptions, ch
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return result, err
 		}
 	} else if !plan.alreadyLoads {
 		changes.Note(fmt.Sprintf("Reuse Oh My Zsh at %s; do not modify it.", plan.frameworkDir))
@@ -414,7 +449,7 @@ func installOhMyZsh(ctx context.Context, home string, options ohMyZshOptions, ch
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return result, err
 		}
 	}
 	if creates {
@@ -424,11 +459,11 @@ func installOhMyZsh(ctx context.Context, home string, options ohMyZshOptions, ch
 	}
 
 	desired := plan.desiredRCEntries()
-	if slices.Equal(desired, plan.existingRCEntries) {
+	if slices.Equal(effectiveRCEntries(plan.rcOutside, desired), plan.existingRCEntries) {
 		changes.Note("Bundled Zsh and Oh My Zsh rc configuration is already up to date.")
 		result.changes = append(result.changes, "Bundled Zsh and Oh My Zsh rc configuration already up to date")
 	} else {
-		entries := plan.rcEntries()
+		entries := effectiveRCEntries(plan.rcOutside, plan.rcEntries())
 		for i, entry := range entries {
 			var run func() error
 			if i == 0 {
@@ -449,7 +484,7 @@ func installOhMyZsh(ctx context.Context, home string, options ohMyZshOptions, ch
 				Kind: sdk.ActionFile, Target: plan.rcFile, Scope: user,
 				Detail: "set in the DevEx block: " + entry,
 			}, run); err != nil {
-				return nil, err
+				return result, err
 			}
 		}
 		changes.Note(fmt.Sprintf("Before the first rc write, an existing %s is backed up as %s.devex-bak-*.", plan.rcFile, plan.rcFile))
@@ -530,19 +565,24 @@ func deployZshDefault(asset ohMyZshAssetPlan, root string) (record *undoRecord, 
 }
 
 // handleOhMyZsh runs `oh-my-zsh install`. It reports what changed, and the
-// undo records for what it created, as an SDK setup result on stdout.
+// undo records for what it created, as an SDK setup result on stdout; a
+// failure still reports what it created before failing.
 func (p *ShellPlugin) handleOhMyZsh(ctx context.Context, args []string) error {
 	options, err := parseOhMyZshInstall(args)
 	if err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("resolve home directory for Oh My Zsh: %w", err)
-	}
-	result, err := installOhMyZsh(ctx, home, options, sdk.NewChanges(false))
+	home, err := ohMyZshHome()
 	if err != nil {
 		return err
+	}
+	result, err := installOhMyZsh(ctx, home, options, sdk.NewChanges(false))
+	output := &sdk.PluginSetupOutput{Status: string(sdk.SetupStatusSuccess), Progress: 100, Message: "Oh My Zsh configured"}
+	if err != nil {
+		if result == nil || (len(result.changes) == 0 && len(result.undo) == 0) {
+			return err
+		}
+		output = &sdk.PluginSetupOutput{Status: string(sdk.SetupStatusError), Message: "Oh My Zsh setup failed", Error: err.Error()}
 	}
 	undo := make([]interface{}, 0, len(result.undo))
 	for _, record := range result.undo {
@@ -552,7 +592,21 @@ func (p *ShellPlugin) handleOhMyZsh(ctx context.Context, args []string) error {
 	for _, change := range result.changes {
 		changes = append(changes, change)
 	}
-	return sdk.SendSuccess("Oh My Zsh configured", map[string]interface{}{"changes": changes, "undo": undo})
+	output.Data = map[string]interface{}{"changes": changes, "undo": undo}
+	if writeErr := sdk.WriteSetupOutput(output); writeErr != nil && err == nil {
+		err = writeErr
+	}
+	return err
+}
+
+// ohMyZshHome is the invoking user's home, resolved the way DevEx resolves
+// it, so a run under sudo still targets that user's ~/.zshrc.
+func ohMyZshHome() (string, error) {
+	dirs, err := devexpaths.Resolve()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory for Oh My Zsh: %w", err)
+	}
+	return dirs.Home, nil
 }
 
 // Describe previews `oh-my-zsh install` without changing anything.
@@ -564,9 +618,9 @@ func (p *ShellPlugin) Describe(ctx context.Context, command string, args []strin
 	if err != nil {
 		return sdk.Description{}, err
 	}
-	home, err := os.UserHomeDir()
+	home, err := ohMyZshHome()
 	if err != nil {
-		return sdk.Description{}, fmt.Errorf("resolve home directory for Oh My Zsh: %w", err)
+		return sdk.Description{}, err
 	}
 	changes := sdk.NewChanges(true)
 	if _, err := installOhMyZsh(ctx, home, options, changes); err != nil {
