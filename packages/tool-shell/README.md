@@ -46,6 +46,27 @@ devex tool shell prompt --theme "starship" --style "pastel"
 devex tool shell aliases --development --git --system
 ```
 
+## Oh My Zsh
+
+`devex setup` runs this command when you choose Zsh and opt in to Oh My Zsh:
+
+```bash
+devex-plugin-tool-shell oh-my-zsh install --theme robbyrussell --plugins git,docker
+```
+
+It clones Oh My Zsh at a pinned commit into `~/.oh-my-zsh` if it isn't there,
+creates the bundled Zsh defaults (`rc`, `shell`, `aliases`, `init`) under
+`$DEVEX_DATA_DIR/defaults/zsh` if they are missing, and loads both from the DevEx
+block in `~/.zshrc`. It never runs the Oh My Zsh install script and never
+changes your login shell. When your own `~/.zshrc` lines already load Oh My Zsh,
+it leaves the file alone. It refuses to run when `~/.zshrc` sets `ZSH` to another
+directory.
+
+`--describe oh-my-zsh install ...` prints the same changes as JSON without making
+them, and setup shows them on its Confirmation screen. On success the command
+prints an SDK setup result whose `data.undo` lists the clone and files it
+created, so `devex undo` can remove exactly those.
+
 ## 🚀 Platform Support
 
 - **Linux**: All distributions

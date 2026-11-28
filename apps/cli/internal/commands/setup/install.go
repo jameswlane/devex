@@ -30,7 +30,11 @@ func (m *SetupModel) startInstallation() tea.Cmd {
 }
 
 func (m *SetupModel) installSelectedApps() {
-	if _, err := m.getOhMyZshPlan(); err != nil {
+	preflightCtx := m.ctx
+	if preflightCtx == nil {
+		preflightCtx = context.Background()
+	}
+	if err := m.preflightOhMyZsh(preflightCtx); err != nil {
 		m.installation.addError("Oh My Zsh configuration: " + err.Error())
 		return
 	}
@@ -186,7 +190,7 @@ func (m *SetupModel) handleShellConfiguration(ctx context.Context, pluginBootstr
 	if err := runShellSetup(ctx, plugin.Path, selectedShell); err != nil {
 		return err
 	}
-	if err := m.applyOhMyZsh(ctx); err != nil {
+	if err := m.applyOhMyZsh(ctx, pluginBootstrap); err != nil {
 		return err
 	}
 

@@ -12,6 +12,12 @@ import (
 func (p *ShellPlugin) Execute(command string, args []string) error {
 	ctx := context.Background()
 
+	// oh-my-zsh validates its own arguments strictly: plugin names against
+	// an allowlist and the theme as a single-quoted rc value.
+	if command == ohMyZshCommand {
+		return p.handleOhMyZsh(ctx, args)
+	}
+
 	// Validate inputs for security
 	if err := p.validateInputs(command, args); err != nil {
 		return err

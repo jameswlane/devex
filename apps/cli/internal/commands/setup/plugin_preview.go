@@ -36,6 +36,9 @@ func (s pluginStep) String() string {
 type pluginPreview struct {
 	description *sdk.Description
 	reason      string
+	// failed means the plugin rejected the step or could not be prepared,
+	// rather than being unable to preview it.
+	failed bool
 }
 
 // pluginPreviewTimeout bounds one describe call.
@@ -75,17 +78,25 @@ func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem)
 		if _, done := previews[key]; done {
 			continue
 		}
-		if !viper.GetBool("dry-run") {
-			// A dry run changes nothing, not even the plugin directory; the
-			// preview then says the plugin is not installed yet.
-			if preview, failed := m.ensurePreviewPlugin(ctx, *item.pluginStep); failed {
-				previews[key] = preview
-				continue
-			}
-		}
-		previews[key] = m.describePluginStep(ctx, *item.pluginStep)
+		previews[key] = m.previewPluginStep(ctx, *item.pluginStep)
+	}
+	if step := m.ohMyZshStep(); step != nil {
+		previews[step.key()] = m.previewPluginStep(ctx, *step)
 	}
 	m.selections.pluginPreviews = previews
+}
+
+// previewPluginStep installs or updates the step's plugin, then describes the
+// step.
+func (m *SetupModel) previewPluginStep(ctx context.Context, step pluginStep) pluginPreview {
+	if !viper.GetBool("dry-run") {
+		// A dry run changes nothing, not even the plugin directory; the
+		// preview then says the plugin is not installed yet.
+		if preview, failed := m.ensurePreviewPlugin(ctx, step); failed {
+			return preview
+		}
+	}
+	return m.describePluginStep(ctx, step)
 }
 
 // ensurePreviewPlugin installs or updates a step's plugin. When that fails,
@@ -126,7 +137,7 @@ func previewFailure(prefix string, err error) pluginPreview {
 	if runes := []rune(reason); len(runes) > maxPreviewReason {
 		reason = string(runes[:maxPreviewReason]) + "…"
 	}
-	return pluginPreview{reason: prefix + ": " + reason}
+	return pluginPreview{reason: prefix + ": " + reason, failed: true}
 }
 
 // maxPreviewReason bounds the failure reason shown on one Confirmation line.

@@ -7,18 +7,21 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // OhMyZshMarker marks a framework clone created by DevEx setup.
-const OhMyZshMarker = ".devex-created"
+const OhMyZshMarker = sdk.CreatedMarker
 
 var (
 	createdChecksum = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	ohMyZshRevision = regexp.MustCompile(`^[a-f0-9]{40}$`)
 )
 
+// OhMyZshMarkerContent is the marker content of a clone created at revision.
 func OhMyZshMarkerContent(revision string) string {
-	return "created by devex setup\nrevision: " + revision + "\n"
+	return sdk.CreatedMarkerContent(revision)
 }
 
 func restoreCreatedFile(_ string, change Change) error {

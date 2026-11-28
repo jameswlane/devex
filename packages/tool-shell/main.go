@@ -48,6 +48,15 @@ func NewShellPlugin() *ShellPlugin {
 				Description: "Backup shell configurations",
 				Usage:       "Create timestamped backup of shell configuration files",
 			},
+			{
+				Name:        "oh-my-zsh",
+				Description: "Install Oh My Zsh with the bundled DevEx Zsh defaults",
+				Usage:       "oh-my-zsh install [--theme NAME] [--plugins name,name]: clone pinned Oh My Zsh into ~/.oh-my-zsh if absent, deploy the bundled defaults, and load both from the DevEx block in ~/.zshrc. Supports --describe.",
+				Flags: map[string]string{
+					"theme":   "Oh My Zsh theme (default robbyrussell)",
+					"plugins": "Comma-separated Oh My Zsh plugins (default git)",
+				},
+			},
 		},
 	}
 

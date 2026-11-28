@@ -47,7 +47,7 @@ func (m *SetupModel) handleEnter() (*SetupModel, tea.Cmd) {
 		}
 		return m, nil
 	case StepConfirmation:
-		if _, err := m.getOhMyZshPlan(); err != nil {
+		if m.ohMyZshPreviewFailed() {
 			return m, nil
 		}
 		if err := m.validatePlanChannels(); err != nil {

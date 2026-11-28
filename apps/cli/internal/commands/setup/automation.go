@@ -218,9 +218,6 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	if viper.GetBool("dry-run") {
 		return nil
 	}
-	if _, err := model.getOhMyZshPlan(); err != nil {
-		return err
-	}
 
 	ctx = shellrc.WithShell(ctx, model.getSelectedShell())
 	if err := tui.AuthorizeInstallation(ctx, apps, false); err != nil {
@@ -233,6 +230,11 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	if err := initializeAutomatedPlugins(ctx, model); err != nil {
 		log.Warn("Plugin initialization failed", "error", err)
 		model.installation.addError(fmt.Sprintf("Plugin setup: %v", err))
+	}
+	// The plugins are ready only now, so this is where an unattended run
+	// first asks tool-shell whether the Oh My Zsh choice can be applied.
+	if err := model.preflightOhMyZsh(ctx); err != nil {
+		return fmt.Errorf("oh-my-zsh setup: %w", err)
 	}
 	// Use the regular installer system for non-interactive mode
 	model.beginSystemUndo()
