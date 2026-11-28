@@ -73,7 +73,13 @@ if [ -f go.mod ] && grep -rlq --include='*_test.go' '^//go:build integration' .;
       echo "Skipped: see #786 (apt), #636 (flatpak), #787 (pip)"
       ;;
     *)
-      go vet -tags integration ./... || fail "integration specs do not compile" "run 'go vet -tags integration ./...' in that directory"
+      # Build and link the test binaries without running them.
+      out=$(mktemp -d)
+      go test -c -tags integration -o "$out/" ./... || {
+        rm -rf "$out"
+        fail "integration specs do not compile" "run 'go test -c -tags integration -o /tmp/ ./...' in that directory"
+      }
+      rm -rf "$out"
       ;;
   esac
   echo "::endgroup::"

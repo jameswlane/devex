@@ -137,10 +137,11 @@ describe("test-plugin.sh", () => {
 		);
 		const result = run("nested-only");
 		assert.equal(result.status, 0, result.stdout + result.stderr);
-		assert.deepEqual(result.calls.slice(-2), [
-			"go test -v ./...",
-			"go vet -tags integration ./...",
-		]);
+		assert.equal(result.calls.at(-2), "go test -v ./...");
+		assert.match(
+			result.calls.at(-1),
+			/^go test -c -tags integration -o \S+\/ \.\/\.\.\.$/,
+		);
 	});
 
 	it("fails with an annotation when integration specs do not compile", () => {
@@ -148,18 +149,29 @@ describe("test-plugin.sh", () => {
 			"packages/nested-only/integration_test.go",
 			"//go:build integration\n\npackage main_test\n",
 		);
-		const result = run("nested-only", { FAKE_GO_vet_EXIT: "1" });
+		// Fail only the integration build, not the earlier go test -v run.
+		write(
+			"bin/go",
+			`#!/bin/sh
+printf '%s\\n' "go $*" >> "$FAKE_LOG"
+[ "$2" = "-c" ] && exit 1
+exit 0
+`,
+			0o755,
+		);
+		const result = run("nested-only");
 		assert.equal(result.status, 1);
+		assert.ok(result.calls.includes("go test -v ./..."));
 		assert.match(
 			result.stdout,
-			/::error title=integration specs do not compile::packages\/nested-only: run 'go vet -tags integration \.\/\.\.\.' in that directory/,
+			/::error title=integration specs do not compile::packages\/nested-only: run 'go test -c -tags integration -o \/tmp\/ \.\/\.\.\.' in that directory/,
 		);
 	});
 
 	it("skips the integration build for modules without tagged specs", () => {
 		const result = run("nested-only");
 		assert.equal(result.status, 0, result.stdout + result.stderr);
-		assert.ok(!result.calls.some((call) => call.startsWith("go vet")));
+		assert.ok(!result.calls.some((call) => call.startsWith("go test -c")));
 	});
 
 	it("skips the integration build for suites with an open compile issue", () => {
@@ -170,7 +182,7 @@ describe("test-plugin.sh", () => {
 		);
 		const result = run("package-manager-pip");
 		assert.equal(result.status, 0, result.stdout + result.stderr);
-		assert.ok(!result.calls.some((call) => call.startsWith("go vet")));
+		assert.ok(!result.calls.some((call) => call.startsWith("go test -c")));
 		assert.match(result.stdout, /#787 \(pip\)/);
 	});
 
