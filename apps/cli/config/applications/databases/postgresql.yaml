@@ -4,4 +4,7 @@ category: Databases
 default: false
 all_platforms:
   install_method: docker
-  install_command: postgres:16
+  # The container listens on localhost only.
+  install_command: docker run -d --name postgres16 --restart unless-stopped -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16
+  dependencies:
+    - docker

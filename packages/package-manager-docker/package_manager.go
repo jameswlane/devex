@@ -26,6 +26,8 @@ type DockerInstaller struct {
 	*sdk.PackageManagerPlugin
 	logger        sdk.Logger
 	osReleasePath string
+	// systemdRunDir overrides /run/systemd/system in tests.
+	systemdRunDir string
 	// dockerSudo caches whether this session must run docker through sudo.
 	dockerSudo *bool
 }
@@ -39,6 +41,8 @@ func (d *DockerInstaller) ExecuteContext(ctx context.Context, command string, ar
 	switch command {
 	case "ensure-installed":
 		return d.handleEnsureInstalled(ctx, args)
+	case "remove-engine":
+		return d.handleRemoveEngine(ctx, args)
 	case "status":
 		return d.handleStatus(ctx, args)
 	}

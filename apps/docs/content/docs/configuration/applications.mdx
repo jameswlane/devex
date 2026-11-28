@@ -206,7 +206,7 @@ linux:
 
 Set `installed_binary` so `devex status` and `devex setup` can tell whether the app is already present. Removal needs an explicit `uninstall_command` in the same form; without one, DevEx reports that the app must be removed manually instead of running the install command again. When a plugin can preview a command, the `devex setup` Confirmation screen shows the changes it will make.
 
-`devex setup` adds these entries to its plan for you: when a selected language or AI agent lists one in `dependencies` (directly, or through a language it depends on), the entry is installed first and shown under "Required by your selections". For example, every language installed through mise lists `dependencies: [mise]`.
+`devex setup` adds these entries to its plan for you: when a selected language, database or AI agent lists one in `dependencies` (directly, or through a language it depends on), the entry is installed first and shown under "Required by your selections". For example, every language installed through mise lists `dependencies: [mise]`, and every database that runs in a container lists `dependencies: [docker]`.
 
 ## Custom install hooks
 

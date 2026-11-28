@@ -123,6 +123,10 @@ func packageOption(method, name string) (takesValue, supported bool) {
 		return false, true
 	}
 	switch method {
+	case InstallMethodPlugin:
+		// A plugin step's own flags, such as `ensure-installed --add-user`;
+		// the plugin validates them itself.
+		return false, pluginFlagPattern.MatchString(name)
 	case "appimage":
 		if name == "--cli" || name == "--gui" {
 			return false, true

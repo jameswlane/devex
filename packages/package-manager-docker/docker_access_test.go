@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -68,12 +70,12 @@ var _ = Describe("Docker socket access", func() {
 
 	Context("when Docker is already running but only sudo reaches it", func() {
 		It("still adds the user to the docker group for --add-user", func() {
-			recorder = sdktest.NewRecorder(GinkgoT(), "docker", "usermod")
+			recorder = sdktest.NewRecorder(GinkgoT(), "docker", "usermod", "getent")
 			plugin := NewDockerPlugin()
 			needs := true
 			plugin.dockerSudo = &needs
 
-			plugin.addUserIfSocketDenied(context.Background(), true)
+			Expect(plugin.addUserIfSocketDenied(context.Background(), sdk.NewChanges(false), true)).To(Succeed())
 
 			Expect(recorder.Calls("usermod")).To(Equal([]sdktest.Call{{Args: []string{"-aG", "docker", "devex-test-user"}, ElevationRequested: true}}))
 		})

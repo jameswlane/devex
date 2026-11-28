@@ -13,6 +13,9 @@ const InstallMethodPlugin = "plugin"
 
 var pluginNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
+// pluginFlagPattern matches a valueless long flag in a plugin step's command.
+var pluginFlagPattern = regexp.MustCompile(`^--[a-z][a-z0-9-]*$`)
+
 // ParsePluginCommand splits a plugin install method command into the plugin
 // name and the arguments to run it with.
 func ParsePluginCommand(command string) (plugin string, args []string, err error) {

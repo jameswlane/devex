@@ -38,23 +38,14 @@ devex plugin exec package-manager-docker status
 
 ### Docker Installation via DevEx
 
-If Docker is not installed, you can install it using DevEx with the APT plugin:
+If Docker is not installed, install Docker Engine with DevEx. This runs the
+Docker plugin's `ensure-installed --add-user`:
 
 ```bash
-# Install Docker on Ubuntu/Debian
-devex plugin exec package-manager-apt add-repository \
-  "https://download.docker.com/linux/ubuntu/gpg" \
-  "/usr/share/keyrings/docker-archive-keyring.gpg" \
-  "deb [arch=amd64 signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" \
-  "/etc/apt/sources.list.d/docker.list"
-
-devex plugin exec package-manager-apt update
-devex plugin exec package-manager-apt install docker-ce docker-ce-cli containerd.io
-
-# Add user to docker group
-sudo usermod -aG docker $USER
-newgrp docker
+devex install docker
 ```
+
+Log out and back in afterwards to use docker without sudo.
 
 ## Basic Usage
 
@@ -64,8 +55,16 @@ newgrp docker
 # Check Docker daemon status
 devex plugin exec package-manager-docker status
 
-# Ensure Docker is installed and running
-devex plugin exec package-manager-docker ensure-installed
+# Ensure Docker Engine is installed and running, using Docker's documented
+# install for Debian, Ubuntu, Fedora and RHEL (Arch and openSUSE use their own
+# packages); --add-user also adds you to the docker group
+devex plugin exec package-manager-docker ensure-installed --add-user
+
+# Preview what ensure-installed would change, as JSON, without changing anything
+package-manager-docker --describe ensure-installed --add-user
+
+# Remove the Docker Engine packages, keeping images, containers and volumes
+devex plugin exec package-manager-docker remove-engine
 ```
 
 ## Container Management

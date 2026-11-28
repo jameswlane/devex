@@ -26,4 +26,13 @@ var _ = Describe("ParsePluginCommand", func() {
 		Entry("upper case name", "Package-Manager-Mise ensure-installed", "invalid plugin name"),
 		Entry("flag before the command", "package-manager-mise --describe ensure-installed", "must name a command before any flags"),
 	)
+
+	It("parses a plugin step's flags as options, not packages", func() {
+		request, err := types.ResolvePackageInstall(types.InstallMethodPlugin, "package-manager-docker ensure-installed --add-user", nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(request.Options).To(Equal([]string{"--add-user"}))
+		Expect(request.Packages).NotTo(ContainElement(HavePrefix("-")))
+		_, err = types.ResolvePackageInstall(types.InstallMethodPlugin, "package-manager-docker ensure-installed --add-user=root", nil, nil)
+		Expect(err).To(HaveOccurred())
+	})
 })

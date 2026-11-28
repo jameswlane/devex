@@ -132,6 +132,11 @@ func NewDockerPlugin() *DockerInstaller {
 				},
 			},
 			{
+				Name:        "remove-engine",
+				Description: "Remove the Docker Engine packages ensure-installed installs",
+				Usage:       "Remove Docker Engine, keeping images, containers and volumes",
+			},
+			{
 				Name:        "compose",
 				Description: "Docker Compose operations",
 				Usage:       "Manage multi-container applications with Docker Compose",

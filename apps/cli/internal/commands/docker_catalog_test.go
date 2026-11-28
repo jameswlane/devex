@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -54,47 +52,27 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(apps).To(ContainElement(HaveField("Name", "LazyDocker")))
 	})
 
-	DescribeTable("selects the appropriate Linux packages and repository",
-		func(distribution, method, repository string) {
-			config := docker.LinuxConfigForDistribution(distribution)
-			Expect(config.InstallMethod).To(Equal(method))
-			if repository != "" {
-				Expect(config.PreInstall).To(HaveLen(1))
-				Expect(config.PreInstall[0].Shell).To(ContainSubstring(repository))
-				Expect(strings.Fields(config.InstallCommand)).To(ContainElements("docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"))
-			} else {
-				Expect(strings.Fields(config.InstallCommand)).To(ContainElement("docker"))
-			}
-			Expect(config.UninstallCommand).To(Equal(config.InstallCommand))
+	DescribeTable("hands Docker Engine to the Docker plugin on each Linux distribution",
+		func(distribution string, parents []string, channel string) {
+			config := docker.LinuxConfigForDistribution(distribution, parents...)
+			Expect(config.ChannelName()).To(Equal(channel))
+			Expect(config.InstallMethod).To(Equal(types.InstallMethodPlugin))
+			Expect(config.InstallCommand).To(Equal("package-manager-docker ensure-installed --add-user"))
+			Expect(config.UninstallCommand).To(Equal("package-manager-docker remove-engine"))
+			Expect(config.InstalledBinary).To(Equal("docker"))
+			Expect(config.SelfUpdating).To(BeTrue())
+			Expect(config.PreInstall).To(BeEmpty())
+			Expect(config.PostInstall).To(BeEmpty())
 			Expect(config.CleanupFiles).To(BeEmpty())
-			Expect(config.PostInstall).NotTo(BeEmpty())
-			Expect(config.PostInstall[0].Scope).To(Equal("system"))
-			Expect(config.PostInstall[0].Shell).To(ContainSubstring(`usermod -aG docker "$DEVEX_INVOKING_USER"`))
-			Expect(config.PostInstall[0].Shell).To(ContainSubstring("systemctl enable --now docker.service"))
-			Expect(config.PostInstall[0].Shell).To(ContainSubstring("Log out and log back in"))
-			for _, hook := range append(config.PreInstall, config.PostInstall...) {
-				Expect(hook.Scope).To(Equal("system"))
-				if runtime.GOOS != "windows" {
-					command := exec.CommandContext(context.Background(), "bash", "-n")
-					command.Stdin = strings.NewReader(hook.Shell)
-					output, err := command.CombinedOutput()
-					Expect(err).NotTo(HaveOccurred(), "%s hook syntax: %s", distribution, output)
-				}
-			}
 		},
-		Entry("Debian", "debian", "apt", "https://download.docker.com/linux/$docker_distro"),
-		Entry("Ubuntu", "ubuntu", "apt", "https://download.docker.com/linux/$docker_distro"),
-		Entry("Fedora", "fedora", "dnf", "https://download.docker.com/linux/fedora/docker-ce.repo"),
-		Entry("RHEL", "rhel", "dnf", "https://download.docker.com/linux/rhel/docker-ce.repo"),
-		Entry("Arch", "arch", "pacman", ""),
-	)
-
-	DescribeTable("selects Docker packages for distribution families", func(id string, parents []string, method string) {
-		Expect(docker.LinuxConfigForDistribution(id, parents...).InstallMethod).To(Equal(method))
-	},
+		Entry("Debian", "debian", nil, "apt"),
+		Entry("Ubuntu", "ubuntu", nil, "apt"),
+		Entry("Fedora", "fedora", nil, "dnf"),
+		Entry("RHEL", "rhel", nil, "dnf-rhel"),
+		Entry("Arch", "arch", nil, "pacman"),
 		Entry("Mint", "linuxmint", []string{"ubuntu", "debian"}, "apt"),
-		Entry("Rocky", "rocky", []string{"rhel", "centos", "fedora"}, "dnf"),
-		Entry("AlmaLinux", "almalinux", []string{"rhel", "centos", "fedora"}, "dnf"),
+		Entry("Rocky", "rocky", []string{"rhel", "centos", "fedora"}, "dnf-rhel"),
+		Entry("AlmaLinux", "almalinux", []string{"rhel", "centos", "fedora"}, "dnf-rhel"),
 		Entry("Manjaro", "manjaro", []string{"arch"}, "pacman"),
 	)
 
@@ -136,36 +114,6 @@ var _ = Describe("Docker application catalog", func() {
 		Entry("lazygit Ubuntu 22.04", "lazygit", "ubuntu", "22.04"),
 		Entry("lazygit Ubuntu 24.04", "lazygit", "ubuntu", "24.04"),
 		Entry("lazygit Debian 12", "lazygit", "debian", "12"),
-	)
-
-	DescribeTable("configures the parent apt repository and rejects unsupported systems before running apt", func(release, repository, codename string) {
-		if runtime.GOOS == "windows" {
-			Skip("Linux apt repository hook execution requires bash")
-		}
-		// Replace only the os-release read; stub all commands so no host changes occur.
-		script := strings.Replace(docker.Linux.PreInstall[0].Shell, ". /etc/os-release", release, 1)
-		script = strings.Replace(script, "> /etc/apt/sources.list.d/docker.list", "", 1)
-		script = `apt-get() { :; }
-install() { :; }
-curl() { echo "curl $*"; }
-chmod() { :; }
-dpkg() { echo amd64; }
-` + script
-		command := exec.CommandContext(context.Background(), "bash", "-c", script)
-		output, err := command.CombinedOutput()
-		if repository == "" {
-			Expect(err).To(HaveOccurred())
-			Expect(string(output)).To(ContainSubstring("requires Debian, Ubuntu, or a derivative"))
-			Expect(string(output)).NotTo(ContainSubstring("curl"))
-		} else {
-			Expect(err).NotTo(HaveOccurred(), string(output))
-			Expect(string(output)).To(ContainSubstring("https://download.docker.com/linux/" + repository + "/gpg"))
-			Expect(string(output)).To(ContainSubstring("/" + repository + " " + codename + " stable"))
-		}
-	},
-		Entry("Mint", `ID=linuxmint; ID_LIKE="ubuntu debian"; UBUNTU_CODENAME=noble; VERSION_CODENAME=wilma`, "ubuntu", "noble"),
-		Entry("Debian derivative", `ID=example; ID_LIKE=debian; VERSION_CODENAME=bookworm`, "debian", "bookworm"),
-		Entry("unsupported", `ID=alpine; ID_LIKE=; VERSION_CODENAME=unknown`, "", ""),
 	)
 
 	DescribeTable("removes Docker data only with explicit opt-in after successful uninstall", func(flags []string, uninstallFails, cleanupFails bool, expectedCalls int) {

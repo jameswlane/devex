@@ -2,7 +2,6 @@ package setup
 
 import (
 	"context"
-	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -69,12 +68,14 @@ func (m *SetupModel) installPlan() []planItem {
 		}
 	}
 
-	if databases := m.getSelectedDatabases(); len(databases) > 0 {
-		if dockerApp := m.getDockerApp(); dockerApp != nil {
-			resolved, chErr := m.resolvePlanApp(*dockerApp, true)
-			plan = append(plan, planItem{app: resolved, group: planDependency, reason: "databases: " + strings.Join(databases, ", "), channelErr: chErr})
+	if databases := m.getDatabaseApps(); len(databases) > 0 {
+		dependencies := m.newPlanDependencies()
+		for _, app := range databases {
+			dependencies.add(app.Name, m.platformConfig(app).Dependencies)
 		}
-		for _, app := range m.getDatabaseApps() {
+		plan = append(plan, dependencies.items("databases: ", existing)...)
+		for _, app := range databases {
+			app = withDependsOn(app, dependencies.prerequisitesOf(app.Name))
 			resolved, chErr := m.resolvePlanApp(app, false)
 			plan = append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
 		}

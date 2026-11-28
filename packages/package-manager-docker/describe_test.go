@@ -1,0 +1,156 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("Docker Engine ensure-installed", func() {
+	var recorder *sdktest.Recorder
+
+	managers := []string{"apt-get", "install", "curl", "chmod", "dpkg", "tee", "dnf", "pacman", "zypper", "systemctl", "getent", "groupadd", "usermod", "id"}
+
+	newInstaller := func(release string) *DockerInstaller {
+		path := filepath.Join(GinkgoT().TempDir(), "os-release")
+		Expect(os.WriteFile(path, []byte(release), 0o600)).To(Succeed())
+		installer := NewDockerPlugin()
+		installer.osReleasePath = path
+		installer.systemdRunDir = GinkgoT().TempDir()
+		return installer
+	}
+
+	expectNothingRan := func() {
+		for _, command := range managers {
+			if command == "dpkg" || command == "id" {
+				continue
+			}
+			Expect(recorder.Calls(command)).To(BeEmpty(), "%s ran while describing", command)
+		}
+	}
+
+	BeforeEach(func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), managers...)
+		recorder.Script("dpkg", []string{"--print-architecture"}, sdktest.Response{Stdout: "amd64\n"})
+	})
+
+	It("describes Docker's documented Ubuntu install without making it", func() {
+		description, err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Validate()).To(Succeed())
+		Expect(description.AlreadySatisfied).To(BeFalse())
+		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
+			{Kind: sdk.ActionPackage, Target: "ca-certificates curl", Scope: sdk.ScopeSystem, Detail: "installed with apt-get"},
+			{Kind: sdk.ActionFile, Target: dockerAptKeyPath, Scope: sdk.ScopeSystem, Detail: "Docker's apt signing key from https://download.docker.com/linux/ubuntu/gpg"},
+			{Kind: sdk.ActionRepository, Target: dockerAptSourcePath, Scope: sdk.ScopeSystem, Detail: "deb [arch=amd64 signed-by=" + dockerAptKeyPath + "] https://download.docker.com/linux/ubuntu noble stable"},
+			{Kind: sdk.ActionPackage, Target: "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin", Scope: sdk.ScopeSystem, Detail: "installed with apt-get"},
+			{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"},
+			{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add devex-test-user to the group"},
+		}))
+		Expect(description.Notes).To(Equal([]string{"Log out and back in to run docker without sudo."}))
+		expectNothingRan()
+	})
+
+	DescribeTable("describes each distribution's documented install",
+		func(release string, want []sdk.PlannedAction) {
+			description, err := newInstaller(release).Describe(context.Background(), "ensure-installed", nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(description.Actions).To(Equal(append(want,
+				sdk.PlannedAction{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"})))
+			expectNothingRan()
+		},
+		Entry("Fedora", "ID=fedora\n", []sdk.PlannedAction{
+			{Kind: sdk.ActionRepository, Target: dockerRPMRepoPath, Scope: sdk.ScopeSystem, Detail: "Docker's repository from https://download.docker.com/linux/fedora/docker-ce.repo"},
+			{Kind: sdk.ActionPackage, Target: "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
+		}),
+		Entry("RHEL derivative", "ID=rocky\nID_LIKE=\"rhel centos fedora\"\n", []sdk.PlannedAction{
+			{Kind: sdk.ActionRepository, Target: dockerRPMRepoPath, Scope: sdk.ScopeSystem, Detail: "Docker's repository from https://download.docker.com/linux/rhel/docker-ce.repo"},
+			{Kind: sdk.ActionPackage, Target: "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
+		}),
+		Entry("Arch Linux", "ID=arch\n", []sdk.PlannedAction{
+			{Kind: sdk.ActionPackage, Target: "docker docker-buildx docker-compose", Scope: sdk.ScopeSystem, Detail: "installed with pacman"},
+		}),
+		Entry("openSUSE", "ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n", []sdk.PlannedAction{
+			{Kind: sdk.ActionPackage, Target: "docker docker-compose", Scope: sdk.ScopeSystem, Detail: "installed with zypper"},
+		}),
+	)
+
+	It("is already satisfied when Docker runs and the user reaches its socket", func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
+
+		description, err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Validate()).To(Succeed())
+		Expect(description.AlreadySatisfied).To(BeTrue())
+		Expect(recorder.Calls("usermod")).To(BeEmpty())
+	})
+
+	It("previews starting a stopped daemon and adding a user outside the group", func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
+		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
+		recorder.Script("id", []string{"-nG", "devex-test-user"}, sdktest.Response{Stdout: "devex-test-user sudo\n"})
+
+		description, err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
+			{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"},
+			{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add devex-test-user to the group"},
+		}))
+		expectNothingRan()
+	})
+
+	It("notes that the service is left alone without systemd", func() {
+		installer := newInstaller("ID=arch\n")
+		installer.systemdRunDir = filepath.Join(GinkgoT().TempDir(), "missing")
+
+		description, err := installer.Describe(context.Background(), "ensure-installed", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Actions).To(HaveLen(1))
+		Expect(description.Notes).To(ConsistOf(ContainSubstring("systemd is not running")))
+	})
+
+	It("refuses to describe other commands", func() {
+		_, err := NewDockerPlugin().Describe(context.Background(), "install", []string{"postgres:16"})
+		Expect(err).To(MatchError(sdk.ErrDescribeUnsupported))
+	})
+
+	It("installs on Fedora from Docker's repo file, which works with dnf5", func() {
+		Expect(newInstaller("ID=fedora\n").installDockerEngine(context.Background(), sdk.NewChanges(false))).To(Succeed())
+
+		Expect(recorder.Calls("curl")).To(Equal([]sdktest.Call{{
+			Args: []string{"-fsSL", "https://download.docker.com/linux/fedora/docker-ce.repo", "-o", dockerRPMRepoPath}, ElevationRequested: true,
+		}}))
+		Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{
+			{Args: []string{"install", "-y", "ca-certificates", "curl"}, ElevationRequested: true},
+			{Args: []string{"install", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}, ElevationRequested: true},
+		}))
+	})
+
+	It("starts the service and adds the user, creating the group if it is missing", func() {
+		recorder.Script("getent", []string{"group", "docker"}, sdktest.Response{ExitCode: 2})
+		installer := newInstaller("ID=arch\n")
+		changes := sdk.NewChanges(false)
+
+		installer.startDockerService(context.Background(), changes)
+		Expect(installer.addUserToDockerGroup(context.Background(), changes)).To(Succeed())
+
+		Expect(recorder.Calls("systemctl")).To(Equal([]sdktest.Call{{Args: []string{"enable", "--now", "docker.service"}, ElevationRequested: true}}))
+		Expect(recorder.Calls("groupadd")).To(Equal([]sdktest.Call{{Args: []string{"--system", "docker"}, ElevationRequested: true}}))
+		Expect(recorder.Calls("usermod")).To(Equal([]sdktest.Call{{Args: []string{"-aG", "docker", "devex-test-user"}, ElevationRequested: true}}))
+	})
+
+	DescribeTable("remove-engine removes the packages ensure-installed installed",
+		func(release, manager string, args []string) {
+			Expect(newInstaller(release).ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			Expect(recorder.Calls(manager)).To(Equal([]sdktest.Call{{Args: args, ElevationRequested: true}}))
+		},
+		Entry("Debian", "ID=debian\nVERSION_CODENAME=bookworm\n", "apt-get", []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}),
+		Entry("Fedora", "ID=fedora\n", "dnf", []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}),
+		Entry("Arch Linux", "ID=arch\n", "pacman", []string{"-R", "--noconfirm", "docker", "docker-buildx", "docker-compose"}),
+	)
+})
