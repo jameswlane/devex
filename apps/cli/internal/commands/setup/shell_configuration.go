@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -44,9 +45,26 @@ func runShellSetup(ctx context.Context, path, shell string) error {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
 
-	// The plugin emits newline-delimited SDK progress/results interspersed with
-	// human-readable file updates. An SDK error can accompany exit status zero.
-	scanner := bufio.NewScanner(&stdout)
+	result, err := readPluginSetupResult(&stdout, "tool-shell setup")
+	if err != nil {
+		return err
+	}
+	if runErr != nil {
+		return fmt.Errorf("tool-shell setup failed: %w; %s", runErr, strings.TrimSpace(stderr.String()))
+	}
+	if result.Status != string(sdk.SetupStatusSuccess) {
+		return fmt.Errorf("tool-shell setup did not report success; check the plugin installation")
+	}
+	return nil
+}
+
+// readPluginSetupResult reads the last SDK setup result a plugin printed. An
+// error result is returned with the error, since it can still carry data.
+// Plugins emit newline-delimited SDK progress and results interspersed with
+// human-readable lines, and an SDK error can accompany exit status zero.
+func readPluginSetupResult(stdout io.Reader, label string) (sdk.PluginSetupOutput, error) {
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	var result sdk.PluginSetupOutput
 	for scanner.Scan() {
 		var output sdk.PluginSetupOutput
@@ -59,19 +77,13 @@ func runShellSetup(ctx context.Context, path, shell string) error {
 			if reason == "" {
 				reason = output.Message
 			}
-			return fmt.Errorf("tool-shell setup failed: %s", reason)
+			return output, fmt.Errorf("%s failed: %s", label, reason)
 		}
 	}
-	if runErr != nil {
-		return fmt.Errorf("tool-shell setup failed: %w; %s", runErr, strings.TrimSpace(stderr.String()))
-	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read tool-shell setup output: %w", err)
+		return sdk.PluginSetupOutput{}, fmt.Errorf("read %s output: %w", label, err)
 	}
-	if result.Status != string(sdk.SetupStatusSuccess) {
-		return fmt.Errorf("tool-shell setup did not report success; check the plugin installation")
-	}
-	return nil
+	return result, nil
 }
 
 func (m *SetupModel) recordShellConfigurationFailure(shell string, err error) {

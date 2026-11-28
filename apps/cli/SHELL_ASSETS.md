@@ -23,15 +23,11 @@ assets/
 │   ├── zshrc              → ~/.zshrc
 │   ├── inputrc            → ~/.inputrc (alternative)
 │   └── zsh/               # modular components
-│       ├── aliases
 │       ├── extra
-│       ├── init
 │       ├── inputrc
 │       ├── oh-my-zsh
 │       ├── prompt
-│       ├── rc
-│       ├── shell
-│       └── zplug
+│       └── zplug         # rc, shell, aliases, init: see packages/tool-shell
 └── fish/
     ├── config.fish        → ~/.config/fish/config.fish
     ├── aliases            → ~/.config/fish/conf.d/aliases.fish
@@ -118,8 +114,9 @@ Additional files that enhance functionality:
 
 ## Integration with DevEx CLI
 
-Interactive and unattended setup embeds and deploys the modular Zsh files `rc`,
-`shell`, `aliases`, and `init` only after the explicit Oh My Zsh opt-in. They are
+The modular Zsh files `rc`, `shell`, `aliases`, and `init` now live in the
+`tool-shell` plugin (`packages/tool-shell/assets/zsh`), which embeds them and
+deploys them only after setup's explicit Oh My Zsh opt-in. They are
 written under `defaults/zsh` in the resolved DevEx data directory, respecting
 `XDG_DATA_HOME` and `DEVEX_DATA_DIR`; existing files are kept unchanged. The
 managed `~/.zshrc` block sources `rc` before Oh My Zsh so the selected framework

@@ -2,14 +2,23 @@ package setup
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -38,127 +47,83 @@ func newOhMyZshTestModel(home, shell string, enabled bool) *SetupModel {
 	}
 }
 
-func readOhMyZshTestFile(path string) string {
-	data, err := os.ReadFile(path)
-	Expect(err).NotTo(HaveOccurred())
-	return string(data)
-}
-
-var _ = Describe("Opt-in Oh My Zsh setup", func() {
+var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 	var (
-		home  string
-		calls [][]string
+		home      string
+		described []pluginStep
+		ensured   []pluginStep
+		reply     func(pluginStep) (sdk.Description, error)
+		ran       []pluginStep
+		result    pluginStepResult
 	)
+
+	ohMyZshDescription := func(step pluginStep) sdk.Description {
+		return sdk.Description{
+			SchemaVersion: sdk.DescriptionSchemaVersion,
+			Plugin:        step.plugin, Command: step.command, Args: step.args,
+			Actions: []sdk.PlannedAction{
+				{Kind: sdk.ActionDownload, Target: filepath.Join(home, ".oh-my-zsh"), Scope: sdk.ScopeUser, Detail: "clone https://github.com/ohmyzsh/ohmyzsh.git at pinned commit 6010fb6260f359e71d99ba25f05f9215809b3ed2"},
+				{Kind: sdk.ActionFile, Target: filepath.Join(home, ".zshrc"), Scope: sdk.ScopeUser, Detail: "set in the DevEx block: plugins=(git)"},
+			},
+			Notes: []string{"Login shell remains unchanged."},
+		}
+	}
 
 	BeforeEach(func() {
 		home = GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		GinkgoT().Setenv("DEVEX_DATA_DIR", "")
 		GinkgoT().Setenv("XDG_DATA_HOME", "")
-		calls = nil
-		previous := ohMyZshGit
-		ohMyZshGit = func(_ context.Context, args ...string) error {
-			calls = append(calls, append([]string(nil), args...))
-			if len(args) > 1 && args[len(args)-2] == "--detach" {
-				return os.WriteFile(filepath.Join(home, ".oh-my-zsh", "oh-my-zsh.sh"), []byte("fake framework\n"), 0o600)
-			}
+		described, ensured, ran = nil, nil, nil
+		result = pluginStepResult{}
+		reply = func(step pluginStep) (sdk.Description, error) { return ohMyZshDescription(step), nil }
+		originalDescribe, originalEnsure, originalRun := describePluginStep, ensurePreviewPlugin, runOhMyZshStep
+		describePluginStep = func(_ context.Context, _ *bootstrap.PluginBootstrap, step pluginStep) (sdk.Description, error) {
+			described = append(described, step)
+			return reply(step)
+		}
+		ensurePreviewPlugin = func(_ context.Context, _ *bootstrap.PluginBootstrap, step pluginStep) error {
+			ensured = append(ensured, step)
 			return nil
 		}
-		DeferCleanup(func() { ohMyZshGit = previous })
+		runOhMyZshStep = func(_ context.Context, _ *bootstrap.PluginBootstrap, step pluginStep) (pluginStepResult, error) {
+			ran = append(ran, step)
+			return result, nil
+		}
+		DeferCleanup(func() {
+			describePluginStep, ensurePreviewPlugin, runOhMyZshStep = originalDescribe, originalEnsure, originalRun
+		})
 	})
 
-	It("installs a pinned clone through the fake runner, writes one block, and backs up the rc file", func() {
-		zshrc := filepath.Join(home, ".zshrc")
-		original := "export EDITOR=vim\nalias mine='echo keep'\n"
-		Expect(os.WriteFile(zshrc, []byte(original), 0o600)).To(Succeed())
+	It("runs tool-shell's oh-my-zsh install with the chosen theme and plugins", func() {
 		model := newOhMyZshTestModel(home, "zsh", true)
+		model.selections.ohMyZsh.theme = "agnoster"
+		model.selections.ohMyZsh.plugins = []string{"git", "docker"}
 
-		Expect(model.applyOhMyZsh(context.Background())).To(Succeed())
-
-		framework := filepath.Join(home, ".oh-my-zsh")
-		Expect(calls).To(Equal([][]string{
-			{"-C", framework, "init"},
-			{"-C", framework, "remote", "add", "origin", ohMyZshRepository},
-			{"-C", framework, "fetch", "--depth", "1", "origin", ohMyZshRevision},
-			{"-C", framework, "checkout", "--detach", "FETCH_HEAD"},
+		Expect(model.ohMyZshStep()).To(Equal(&pluginStep{
+			plugin: "tool-shell", command: "oh-my-zsh",
+			args:       []string{"install", "--theme", "agnoster", "--plugins", "git,docker"},
+			minVersion: ohMyZshPluginMinVersion,
 		}))
-		Expect(readOhMyZshTestFile(filepath.Join(framework, setupundo.OhMyZshMarker))).To(Equal(setupundo.OhMyZshMarkerContent(ohMyZshRevision)))
-		content := readOhMyZshTestFile(zshrc)
-		Expect(strings.Count(content, managed.Start)).To(Equal(1))
-		Expect(content).To(HavePrefix(original))
-		Expect(strings.Index(content, zshSourceEntry(filepath.Join(devexpaths.ForHome(home).Data, "defaults", "zsh", "rc"), home))).To(BeNumerically("<", strings.Index(content, `source "$ZSH/oh-my-zsh.sh"`)))
-		Expect(content).To(ContainSubstring(`export ZSH="$HOME/.oh-my-zsh"`))
-		Expect(content).To(ContainSubstring("ZSH_THEME='robbyrussell'"))
-		Expect(content).To(ContainSubstring("plugins=(git)"))
-		backups, err := filepath.Glob(zshrc + ".devex-bak-*")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(backups).To(HaveLen(1))
-		Expect(readOhMyZshTestFile(backups[0])).To(Equal(original))
-		for _, name := range []string{"rc", "shell", "aliases", "init"} {
-			Expect(filepath.Join(devexpaths.ForHome(home).Data, "defaults", "zsh", name)).To(BeAnExistingFile())
-		}
-		Expect(model.systemUndo.changes).To(HaveLen(5))
 	})
 
-	It("reuses an existing framework and user defaults without modifying them", func() {
-		framework := filepath.Join(home, ".oh-my-zsh")
-		Expect(os.MkdirAll(framework, 0o700)).To(Succeed())
-		frameworkFile := filepath.Join(framework, "oh-my-zsh.sh")
-		Expect(os.WriteFile(frameworkFile, []byte("user framework\n"), 0o600)).To(Succeed())
-		defaultFile := filepath.Join(devexpaths.ForHome(home).Data, "defaults", "zsh", "aliases")
-		Expect(os.MkdirAll(filepath.Dir(defaultFile), 0o700)).To(Succeed())
-		Expect(os.WriteFile(defaultFile, []byte("user aliases\n"), 0o600)).To(Succeed())
-		model := newOhMyZshTestModel(home, "zsh", true)
-
-		Expect(model.applyOhMyZsh(context.Background())).To(Succeed())
-
-		Expect(calls).To(BeEmpty())
-		Expect(readOhMyZshTestFile(frameworkFile)).To(Equal("user framework\n"))
-		Expect(readOhMyZshTestFile(defaultFile)).To(Equal("user aliases\n"))
-		Expect(filepath.Join(framework, setupundo.OhMyZshMarker)).NotTo(BeAnExistingFile())
-		Expect(model.systemUndo.changes).To(HaveLen(3))
-		for _, change := range model.systemUndo.changes {
-			Expect(change.Kind).To(Equal(setupundo.KindCreatedFile))
-			Expect(change.Path).NotTo(Equal(defaultFile))
-		}
-	})
-
-	It("makes no changes, backup, or duplicate block on a second run", func() {
-		zshrc := filepath.Join(home, ".zshrc")
-		Expect(os.WriteFile(zshrc, []byte("export MINE=1\n"), 0o600)).To(Succeed())
-		model := newOhMyZshTestModel(home, "zsh", true)
-		Expect(model.applyOhMyZsh(context.Background())).To(Succeed())
-		first := readOhMyZshTestFile(zshrc)
-		firstChanges := len(model.systemUndo.changes)
-		calls = nil
-
-		Expect(model.applyOhMyZsh(context.Background())).To(Succeed())
-
-		Expect(calls).To(BeEmpty())
-		Expect(readOhMyZshTestFile(zshrc)).To(Equal(first))
-		Expect(strings.Count(first, managed.Start)).To(Equal(1))
-		backups, err := filepath.Glob(zshrc + ".devex-bak-*")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(backups).To(HaveLen(1))
-		Expect(model.systemUndo.changes).To(HaveLen(firstChanges))
-	})
-
-	It("does nothing for Zsh without opt-in or for Bash and Fish", func() {
+	It("has no step for Zsh without opt-in or for Bash and Fish", func() {
 		for _, test := range []struct {
 			shell   string
 			enabled bool
 		}{{"zsh", false}, {"bash", true}, {"fish", true}} {
 			model := newOhMyZshTestModel(home, test.shell, test.enabled)
-			Expect(model.applyOhMyZsh(context.Background())).To(Succeed())
-			Expect(model.getOhMyZshPlan()).To(BeNil())
+			Expect(model.ohMyZshStep()).To(BeNil())
+			model.refreshPluginPreviews(context.Background(), nil)
 			Expect(model.renderOhMyZshPreview()).To(BeEmpty())
+			Expect(model.preflightOhMyZsh(context.Background())).To(Succeed())
+			Expect(model.applyOhMyZsh(context.Background(), nil)).To(Succeed())
 		}
-		Expect(calls).To(BeEmpty())
-		Expect(filepath.Join(home, ".oh-my-zsh")).NotTo(BeADirectory())
-		Expect(filepath.Join(home, ".zshrc")).NotTo(BeAnExistingFile())
+		Expect(described).To(BeEmpty())
+		Expect(ran).To(BeEmpty())
 	})
 
-	It("uses the same unattended config and environment plan without switching the login shell", func() {
+	It("builds the same step from unattended config and environment, without switching the login shell", func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		viper.SetEnvPrefix("DEVEX")
@@ -170,44 +135,235 @@ var _ = Describe("Opt-in Oh My Zsh setup", func() {
 		GinkgoT().Setenv("DEVEX_SETUP_OH_MY_ZSH_PLUGINS", "git,docker")
 		fromEnv, err := createAutomatedSetupModel(nil, config.CrossPlatformSettings{HomeDir: home})
 		Expect(err).NotTo(HaveOccurred())
-		envPlan, err := fromEnv.getOhMyZshPlan()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(envPlan).NotTo(BeNil())
 
+		viper.Reset()
 		viper.Set("setup.shell", "zsh")
 		viper.Set("setup.oh_my_zsh.enabled", true)
 		viper.Set("setup.oh_my_zsh.theme", "agnoster")
 		viper.Set("setup.oh_my_zsh.plugins", []string{"git", "docker"})
 		fromConfig, err := createAutomatedSetupModel(nil, config.CrossPlatformSettings{HomeDir: home})
 		Expect(err).NotTo(HaveOccurred())
-		configPlan, err := fromConfig.getOhMyZshPlan()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(configPlan).NotTo(BeNil())
 
-		Expect(envPlan.rcEntries()).To(Equal(configPlan.rcEntries()))
-		Expect(envPlan.clone).To(Equal(configPlan.clone))
-		Expect(envPlan.frameworkDir).To(Equal(configPlan.frameworkDir))
+		Expect(fromEnv.ohMyZshStep()).NotTo(BeNil())
+		Expect(fromEnv.ohMyZshStep()).To(Equal(fromConfig.ohMyZshStep()))
+		Expect(fromEnv.ohMyZshStep().args).To(Equal([]string{"install", "--theme", "agnoster", "--plugins", "git,docker"}))
+		Expect(fromEnv.applyOhMyZsh(context.Background(), nil)).To(Succeed())
 		Expect(fromEnv.shellSwitched).To(BeFalse())
-		Expect(fromEnv.applyOhMyZsh(context.Background())).To(Succeed())
-		Expect(fromEnv.shellSwitched).To(BeFalse())
-		Expect(calls).To(HaveLen(4))
-		for _, call := range calls {
-			Expect(call).NotTo(ContainElement("chsh"))
-		}
 	})
 
-	It("renders the clone, destinations, managed entries, backup, and unchanged login shell on Confirmation", func() {
+	It("installs the plugin and shows its description on Confirmation", func() {
 		model := newOhMyZshTestModel(home, "zsh", true)
 		model.step = StepConfirmation
+		model.refreshPluginPreviews(context.Background(), nil)
+
+		Expect(ensured).To(Equal([]pluginStep{*model.ohMyZshStep()}))
 		view := model.renderInstallPlan()
-		Expect(view).To(ContainSubstring("Install Oh My Zsh in " + filepath.Join(home, ".oh-my-zsh")))
-		Expect(view).To(ContainSubstring(ohMyZshRevision))
-		Expect(view).To(ContainSubstring("git fetch --depth 1"))
-		Expect(view).To(ContainSubstring(filepath.Join(devexpaths.ForHome(home).Data, "defaults", "zsh", "rc")))
-		Expect(view).To(ContainSubstring("Merge into the DevEx block in " + filepath.Join(home, ".zshrc")))
-		Expect(view).To(ContainSubstring("plugins=(git)"))
-		Expect(view).To(ContainSubstring(".zshrc.devex-bak-*"))
-		Expect(view).To(ContainSubstring("Login shell remains unchanged"))
+		Expect(view).To(ContainSubstring("Oh My Zsh:"))
+		Expect(view).To(ContainSubstring("plugin: tool-shell oh-my-zsh install --theme robbyrussell --plugins git"))
+		Expect(view).To(ContainSubstring("Download: " + filepath.Join(home, ".oh-my-zsh") + " — clone https://github.com/ohmyzsh/ohmyzsh.git at pinned commit"))
+		Expect(view).To(ContainSubstring("File: " + filepath.Join(home, ".zshrc") + " — set in the DevEx block: plugins=(git) (user)"))
+		Expect(view).To(ContainSubstring("Note: Login shell remains unchanged."))
+		Expect(os.ReadDir(home)).To(BeEmpty())
+	})
+
+	It("keeps a rejected plan on Confirmation without scheduling installation", func() {
+		reply = func(pluginStep) (sdk.Description, error) {
+			return sdk.Description{}, errors.New(`invalid Oh My Zsh plugin "bad;name": use letters, digits, dots, underscores, or hyphens`)
+		}
+		model := newOhMyZshTestModel(home, "zsh", true)
+		model.selections.ohMyZsh.plugins = []string{"git", "bad;name"}
+		model.step = StepConfirmation
+		model.refreshPluginPreviews(context.Background(), nil)
+
+		updated, cmd := model.handleEnter()
+
+		Expect(updated.step).To(Equal(StepConfirmation))
+		Expect(cmd).To(BeNil())
+		Expect(updated.installation.isInstalling()).To(BeFalse())
+		Expect(updated.View()).To(ContainSubstring(`invalid Oh My Zsh plugin "bad;name"`))
+		Expect(ran).To(BeEmpty())
+		Expect(updated.systemUndo.changes).To(BeEmpty())
+	})
+
+	It("stops before installing when plugins are not ready to check the choice", func() {
+		reply = func(pluginStep) (sdk.Description, error) { return sdk.Description{}, errPluginsNotReady }
+		model := newOhMyZshTestModel(home, "zsh", true)
+
+		Expect(model.preflightOhMyZsh(context.Background())).To(MatchError(ContainSubstring("tool-shell plugin is not available")))
+		model.installSelectedApps()
+		Expect(model.installation.getErrors()).To(ContainElement(ContainSubstring("tool-shell plugin is not available")))
+		Expect(ran).To(BeEmpty())
+	})
+
+	It("does not block Confirmation when the step only could not be previewed", func() {
+		reply = func(pluginStep) (sdk.Description, error) { return sdk.Description{}, sdk.ErrDescribeUnsupported }
+		model := newOhMyZshTestModel(home, "zsh", true)
+		model.refreshPluginPreviews(context.Background(), nil)
+
+		Expect(model.ohMyZshPreviewFailed()).To(BeFalse())
+		Expect(model.renderOhMyZshPreview()).To(ContainSubstring("not previewed (the plugin can't preview this step)"))
+	})
+
+	It("blocks Confirmation when the plugin cannot be installed or updated", func() {
+		ensurePreviewPlugin = func(context.Context, *bootstrap.PluginBootstrap, pluginStep) error {
+			return errors.New("plugin tool-shell 0.2.4 is older than the required 0.2.5")
+		}
+		model := newOhMyZshTestModel(home, "zsh", true)
+		model.refreshPluginPreviews(context.Background(), nil)
+
+		Expect(model.ohMyZshPreviewFailed()).To(BeTrue())
+		Expect(described).To(BeEmpty())
+		Expect(model.renderOhMyZshPreview()).To(ContainSubstring("older than the required 0.2.5"))
+	})
+
+	It("asks the plugin again before installing, so changed state stops setup", func() {
+		model := newOhMyZshTestModel(home, "zsh", true)
+		model.refreshPluginPreviews(context.Background(), nil)
+		Expect(model.ohMyZshPreviewFailed()).To(BeFalse())
+		reply = func(pluginStep) (sdk.Description, error) {
+			return sdk.Description{}, errors.New(filepath.Join(home, ".oh-my-zsh") + " exists but is not an Oh My Zsh directory; move it before opting in")
+		}
+
+		model.installSelectedApps()
+
+		Expect(model.installation.getErrors()).To(ContainElement(ContainSubstring("exists but is not an Oh My Zsh directory")))
+		Expect(ran).To(BeEmpty())
+		Expect(model.systemUndo.changes).To(BeEmpty())
+	})
+
+	It("rejects an invalid unattended choice before installing any application", func() {
+		if runtime.GOOS == "windows" {
+			Skip("the sudo and apt-get recorder needs a POSIX shell")
+		}
+		originalInit := initializeAutomatedPlugins
+		initializeAutomatedPlugins = func(context.Context, *SetupModel) error { return nil }
+		DeferCleanup(func() { initializeAutomatedPlugins = originalInit })
+		var installed []string
+		originalInstall := installAutomatedApp
+		DeferCleanup(func() { installAutomatedApp = originalInstall })
+		installAutomatedApp = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			installed = append(installed, app.Name)
+			return nil
+		}
+		reply = func(pluginStep) (sdk.Description, error) {
+			return sdk.Description{}, errors.New(`invalid Oh My Zsh plugin "bad;name": use letters, digits, dots, underscores, or hyphens`)
+		}
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get")
+		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{})
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		viper.Set("setup.shell", "zsh")
+		viper.Set("setup.oh_my_zsh.enabled", true)
+		viper.Set("setup.oh_my_zsh.plugins", []string{"git", "bad;name"})
+		settings := config.CrossPlatformSettings{
+			HomeDir: home,
+			ApplicationOverrides: []types.CrossPlatformApp{{
+				Name: "git", Default: true,
+				AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"},
+			}},
+		}
+
+		var err error
+		sdktest.CaptureStdout(GinkgoT(), func() {
+			err = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)
+		})
+
+		Expect(err).To(MatchError(ContainSubstring(`invalid Oh My Zsh plugin "bad;name"`)))
+		Expect(installed).To(BeEmpty())
+		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		Expect(ran).To(BeEmpty())
+	})
+
+	It("reports the plugin's changes and records its undo records", func() {
+		created := filepath.Join(home, "data", "defaults", "zsh", "rc")
+		result = pluginStepResult{
+			changes: []string{"Oh My Zsh installed at " + filepath.Join(home, ".oh-my-zsh"), "Deployed bundled Zsh default: " + created},
+			undo: []setupundo.Change{
+				{Kind: setupundo.KindOhMyZsh, Path: filepath.Join(home, ".oh-my-zsh"), Value: strings.Repeat("a", 40)},
+				{Kind: setupundo.KindCreatedFile, Path: created},
+			},
+		}
+		model := newOhMyZshTestModel(home, "zsh", true)
+
+		Expect(model.applyOhMyZsh(context.Background(), nil)).To(Succeed())
+
+		Expect(ran).To(Equal([]pluginStep{*model.ohMyZshStep()}))
+		Expect(model.installation.getChanges()).To(Equal(result.changes))
+		Expect(model.systemUndo.changes).To(Equal(result.undo))
+	})
+
+	It("fails the shell step when the plugin fails, keeping what it created for undo", func() {
+		clone := setupundo.Change{Kind: setupundo.KindOhMyZsh, Path: filepath.Join(home, ".oh-my-zsh"), Value: strings.Repeat("a", 40)}
+		runOhMyZshStep = func(context.Context, *bootstrap.PluginBootstrap, pluginStep) (pluginStepResult, error) {
+			return pluginStepResult{changes: []string{"Oh My Zsh installed"}, undo: []setupundo.Change{clone}}, errors.New("tool-shell oh-my-zsh failed: create bundled Zsh directory")
+		}
+		model := newOhMyZshTestModel(home, "zsh", true)
+
+		Expect(model.applyOhMyZsh(context.Background(), nil)).To(MatchError("set up Oh My Zsh: tool-shell oh-my-zsh failed: create bundled Zsh directory"))
+		Expect(model.systemUndo.changes).To(Equal([]setupundo.Change{clone}))
+		Expect(model.installation.getChanges()).To(Equal([]string{"Oh My Zsh installed"}))
+	})
+
+	It("keeps the data of a plugin's error result", func() {
+		output, err := readPluginSetupResult(strings.NewReader(`progress text
+{"status":"error","message":"Oh My Zsh setup failed","error":"disk full","data":{"undo":[{"kind":"oh-my-zsh","path":"/h/.oh-my-zsh","value":"`+strings.Repeat("e", 40)+`"}]}}
+`), "tool-shell oh-my-zsh")
+
+		Expect(err).To(MatchError("tool-shell oh-my-zsh failed: disk full"))
+		decoded, err := decodePluginStepResult(output.Data)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(decoded.undo).To(HaveLen(1))
+	})
+
+	It("accepts only clone and created-file undo records from the plugin", func() {
+		decoded, err := decodePluginStepResult(map[string]interface{}{
+			"changes": []interface{}{"one"},
+			"undo": []interface{}{
+				map[string]interface{}{"kind": "oh-my-zsh", "path": "/home/dev/.oh-my-zsh", "value": strings.Repeat("b", 40)},
+				map[string]interface{}{"kind": "created-file", "path": "/d/rc", "checksum": strings.Repeat("c", 64), "root": "/d", "target": "/d/rc"},
+				map[string]interface{}{"kind": "git-config", "key": "user.name", "value": "x"},
+			},
+		})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(decoded.changes).To(Equal([]string{"one"}))
+		Expect(decoded.undo).To(Equal([]setupundo.Change{
+			{Kind: setupundo.KindOhMyZsh, Path: "/home/dev/.oh-my-zsh", Value: strings.Repeat("b", 40)},
+			{Kind: setupundo.KindCreatedFile, Path: "/d/rc", Checksum: strings.Repeat("c", 64), Root: "/d", Target: "/d/rc"},
+		}))
+	})
+
+	It("undoes the plugin's clone and new defaults with the setup rc snapshot", func() {
+		zshrc := filepath.Join(home, ".zshrc")
+		original := "export EDITOR=vim\n"
+		Expect(os.WriteFile(zshrc, []byte(original), 0o600)).To(Succeed())
+		framework := filepath.Join(home, ".oh-my-zsh")
+		defaults := filepath.Join(devexpaths.ForHome(home).Data, "defaults", "zsh")
+		revision := strings.Repeat("d", 40)
+		model := newOhMyZshTestModel(home, "zsh", true)
+		model.beginSystemUndo()
+		// What the plugin does and reports, without running git.
+		Expect(os.MkdirAll(framework, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(framework, sdk.CreatedMarker), []byte(sdk.CreatedMarkerContent(revision)), 0o600)).To(Succeed())
+		Expect(os.MkdirAll(defaults, 0o700)).To(Succeed())
+		rc := filepath.Join(defaults, "rc")
+		Expect(os.WriteFile(rc, []byte("bundled\n"), 0o600)).To(Succeed())
+		_, err := managed.Apply(zshrc, []string{`source "$HOME/x"`})
+		Expect(err).NotTo(HaveOccurred())
+		result = pluginStepResult{undo: []setupundo.Change{
+			{Kind: setupundo.KindOhMyZsh, Path: framework, Value: revision},
+			{Kind: setupundo.KindCreatedFile, Path: rc, Root: defaults, Target: rc, Checksum: fmt.Sprintf("%x", sha256.Sum256([]byte("bundled\n")))},
+		}}
+		Expect(model.applyOhMyZsh(context.Background(), nil)).To(Succeed())
+		changes := append(model.systemUndo.rc.Changes(), model.systemUndo.changes...)
+
+		Expect(setupundo.Restore(context.Background(), nil, home, changes)).To(Succeed())
+
+		Expect(framework).NotTo(BeADirectory())
+		Expect(rc).NotTo(BeAnExistingFile())
+		content, err := os.ReadFile(zshrc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(content)).To(Equal(original))
 	})
 
 	It("offers the explicit step only for Zsh and leaves it off by default", func() {
@@ -230,22 +386,16 @@ var _ = Describe("Opt-in Oh My Zsh setup", func() {
 		}
 	})
 
-	It("undoes only the clone, new defaults, and managed rc entries DevEx added", func() {
-		zshrc := filepath.Join(home, ".zshrc")
-		original := "export EDITOR=vim\n"
-		Expect(os.WriteFile(zshrc, []byte(original), 0o600)).To(Succeed())
-		model := newOhMyZshTestModel(home, "zsh", true)
-		model.beginSystemUndo()
-		Expect(model.applyOhMyZsh(context.Background())).To(Succeed())
-		Expect(os.WriteFile(zshrc, []byte(readOhMyZshTestFile(zshrc)+"alias later='keep me'\n"), 0o600)).To(Succeed())
-		changes := append(model.systemUndo.rc.Changes(), model.systemUndo.changes...)
+	It("says what opting in can change and that Confirmation lists every file", func() {
+		model := newOhMyZshTestModel(home, "zsh", false)
+		model.step = StepOhMyZsh
 
-		Expect(setupundo.Restore(context.Background(), nil, home, changes)).To(Succeed())
+		view := model.View()
 
-		Expect(readOhMyZshTestFile(zshrc)).To(Equal(original + "alias later='keep me'\n"))
-		Expect(filepath.Join(home, ".oh-my-zsh")).NotTo(BeADirectory())
-		for _, name := range []string{"rc", "shell", "aliases", "init"} {
-			Expect(filepath.Join(devexpaths.ForHome(home).Data, "defaults", "zsh", name)).NotTo(BeAnExistingFile())
-		}
+		Expect(view).To(ContainSubstring("tool-shell plugin's Oh My Zsh setup"))
+		Expect(view).To(ContainSubstring("~/.zshrc"))
+		Expect(view).To(ContainSubstring("The Confirmation screen lists every file"))
+		Expect(view).To(ContainSubstring("It never changes your login shell."))
+		Expect(view).To(ContainSubstring("Theme: robbyrussell; plugins: git"))
 	})
 })
