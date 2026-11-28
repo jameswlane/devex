@@ -130,6 +130,50 @@ describe("test-plugin.sh", () => {
 		assert.ok(!result.calls.some((call) => call.startsWith("go test")));
 	});
 
+	it("compiles integration-tagged specs after the tests", () => {
+		write(
+			"packages/nested-only/integration_test.go",
+			"//go:build integration\n\npackage main_test\n",
+		);
+		const result = run("nested-only");
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		assert.deepEqual(result.calls.slice(-2), [
+			"go test -v ./...",
+			"go vet -tags integration ./...",
+		]);
+	});
+
+	it("fails with an annotation when integration specs do not compile", () => {
+		write(
+			"packages/nested-only/integration_test.go",
+			"//go:build integration\n\npackage main_test\n",
+		);
+		const result = run("nested-only", { FAKE_GO_vet_EXIT: "1" });
+		assert.equal(result.status, 1);
+		assert.match(
+			result.stdout,
+			/::error title=integration specs do not compile::packages\/nested-only: run 'go vet -tags integration \.\/\.\.\.' in that directory/,
+		);
+	});
+
+	it("skips the integration build for modules without tagged specs", () => {
+		const result = run("nested-only");
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		assert.ok(!result.calls.some((call) => call.startsWith("go vet")));
+	});
+
+	it("skips the integration build for suites with an open compile issue", () => {
+		write("packages/package-manager-pip/go.mod", "module example.com/pip\n");
+		write(
+			"packages/package-manager-pip/integration_test.go",
+			"//go:build integration\n\npackage main_test\n",
+		);
+		const result = run("package-manager-pip");
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		assert.ok(!result.calls.some((call) => call.startsWith("go vet")));
+		assert.match(result.stdout, /#787 \(pip\)/);
+	});
+
 	it("rejects names that would leave the packages directory", () => {
 		for (const name of ["", ".", "..", "../escape", "a/b"]) {
 			const result = run(name);
