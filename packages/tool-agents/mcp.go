@@ -539,10 +539,17 @@ func isAnySafeEnvRef(val string, allowBearer bool) bool {
 // "***", including context lines, while leaving safe environment variable
 // references intact. It is only used for display diffs, never for written files.
 func redactDiffContent(content string) string {
+	return redactDiffContentFor(content, false)
+}
+
+// redactDiffContentFor is redactDiffContent with JSONC comment handling turned
+// on for JSONC files only, so `//` and `/*` in Markdown or TOML still scan as
+// plain text.
+func redactDiffContentFor(content string, jsonc bool) string {
 	if content == "" {
 		return ""
 	}
-	content = redactDiffSecretArgArrays(content)
+	content = redactDiffSecretArgArrays(content, jsonc)
 	lines := splitLinesPreserve(content)
 	for i, line := range lines {
 		lines[i] = redactDiffLine(line)
@@ -567,7 +574,7 @@ type diffArrayElem struct {
 // multi-line) and reuses scanArgSliceForSecrets to redact both `--flag=literal`
 // and separate `["--flag", "literal"]` argument elements while preserving safe
 // environment variable references.
-func redactDiffSecretArgArrays(content string) string {
+func redactDiffSecretArgArrays(content string, jsonc bool) string {
 	var edits []diffStringEdit
 	isSafeRef := func(s string) bool { return isAnySafeEnvRef(s, false) }
 
@@ -576,6 +583,12 @@ func redactDiffSecretArgArrays(content string) string {
 		switch content[pos] {
 		case '#':
 			pos = skipToEndOfLine(content, pos)
+		case '/':
+			if next, ok := skipJSONCComment(content, pos, jsonc); ok {
+				pos = next
+			} else {
+				pos++
+			}
 		case '"', '\'':
 			if _, _, _, next, ok := scanQuotedString(content, pos); ok {
 				pos = next
@@ -583,7 +596,7 @@ func redactDiffSecretArgArrays(content string) string {
 				pos++
 			}
 		case '[':
-			pos = scanDiffArray(content, pos, isSafeRef, &edits)
+			pos = scanDiffArray(content, pos, isSafeRef, &edits, jsonc)
 		default:
 			pos++
 		}
@@ -616,18 +629,45 @@ func skipToEndOfLine(s string, pos int) int {
 	return pos
 }
 
-func skipDiffWSAndComments(s string, pos int) int {
+func skipDiffWSAndComments(s string, pos int, jsonc bool) int {
 	for pos < len(s) {
 		switch s[pos] {
 		case ' ', '\t', '\r', '\n':
 			pos++
 		case '#':
 			pos = skipToEndOfLine(s, pos)
+		case '/':
+			next, ok := skipJSONCComment(s, pos, jsonc)
+			if !ok {
+				return pos
+			}
+			pos = next
 		default:
 			return pos
 		}
 	}
 	return pos
+}
+
+// skipJSONCComment skips a `//` or `/* */` comment starting at pos, so text
+// inside it (such as `#` or `[`) is not read as TOML comments or arrays.
+func skipJSONCComment(s string, pos int, jsonc bool) (int, bool) {
+	if !jsonc {
+		return pos, false
+	}
+	switch {
+	case strings.HasPrefix(s[pos:], "//"):
+		return skipToEndOfLine(s, pos), true
+	case strings.HasPrefix(s[pos:], "/*"):
+		end := strings.Index(s[pos+2:], "*/")
+		if end < 0 {
+			// Unclosed: keep scanning so later arrays are still redacted.
+			return pos, false
+		}
+		return pos + 2 + end + 2, true
+	default:
+		return pos, false
+	}
 }
 
 func scanQuotedString(s string, pos int) (val string, innerStart, innerEnd, next int, ok bool) {
@@ -694,13 +734,13 @@ func scanQuotedString(s string, pos int) (val string, innerStart, innerEnd, next
 	return "", 0, 0, pos, false
 }
 
-func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits *[]diffStringEdit) int {
+func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits *[]diffStringEdit, jsonc bool) int {
 	pos := openBracket + 1
 	var elems []diffArrayElem
 	closed := false
 
 	for pos < len(s) {
-		pos = skipDiffWSAndComments(s, pos)
+		pos = skipDiffWSAndComments(s, pos, jsonc)
 		if pos >= len(s) {
 			break
 		}
@@ -716,7 +756,7 @@ func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits
 
 		if s[pos] == '"' || s[pos] == '\'' {
 			if val, innerStart, innerEnd, next, ok := scanQuotedString(s, pos); ok {
-				afterStr := skipDiffWSAndComments(s, next)
+				afterStr := skipDiffWSAndComments(s, next, jsonc)
 				if afterStr < len(s) && (s[afterStr] == ',' || s[afterStr] == ']') {
 					elems = append(elems, diffArrayElem{
 						isStr:      true,
@@ -741,6 +781,10 @@ func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits
 				pos = skipToEndOfLine(s, pos)
 				continue
 			}
+			if next, ok := skipJSONCComment(s, pos, jsonc); ok {
+				pos = next
+				continue
+			}
 			if ch == '"' || ch == '\'' {
 				if _, _, _, next, ok := scanQuotedString(s, pos); ok {
 					pos = next
@@ -750,7 +794,7 @@ func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits
 				continue
 			}
 			if ch == '[' {
-				pos = scanDiffArray(s, pos, isSafeRef, edits)
+				pos = scanDiffArray(s, pos, isSafeRef, edits, jsonc)
 				continue
 			}
 			if ch == '{' {

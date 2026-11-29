@@ -14,6 +14,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/tailscale/hujson"
 )
 
 type fileSnap struct {
@@ -485,11 +486,92 @@ var _ = Describe("tool-agents plugin", func() {
 			Expect(snapshotTree(home)).To(Equal(before))
 		})
 
-		It("fails clearly instead of stripping comments in existing OpenCode opencode.jsonc", func() {
+		It("edits an existing OpenCode opencode.jsonc in place and keeps its comments", func() {
 			env := newTestEnv(home, nil, "opencode")
 			path := filepath.Join(home, ".config", "opencode", "opencode.jsonc")
 			Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
-			Expect(os.WriteFile(path, []byte("{\n  /* comment */\n  \"model\": \"anthropic/claude-sonnet-4-5\"\n}\n"), 0o600)).To(Succeed())
+			original := "/*\n" +
+				" * OpenCode config\n" +
+				"   \"example\": \"quoted inside a comment\"\n" +
+				" */\n" +
+				"{ /* inline */ \"$schema\": \"https://opencode.ai/config.json\",\n" +
+				"    // pick the default model\n" +
+				"    \"model\": \"anthropic/claude-sonnet-4-5\",\n" +
+				"    /* user theme */\n" +
+				"    \"theme\": \"tokyonight\",\n" +
+				"    \"permissions\": [\n" +
+				"        // my own rule\n" +
+				"        {\"action\": \"shell\", \"resource\": \"make *\", \"effect\": \"allow\"},\n" +
+				"    ],\n" +
+				"    \"mcp\": {\n" +
+				"        // hand-managed server\n" +
+				"        \"mine\": {\"type\": \"local\", \"command\": [\"my-mcp\"], \"enabled\": true},\n" +
+				"    },\n" +
+				"}\n" +
+				"// trailing comment without a final newline"
+			Expect(os.WriteFile(path, []byte(original), 0o600)).To(Succeed())
+
+			apply := func(spec Spec) string {
+				var out bytes.Buffer
+				specPath := writeSpecFile(specDir, spec)
+				Expect(NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+				return out.String()
+			}
+			readStandard := func() (string, map[string]any) {
+				raw, err := os.ReadFile(path)
+				Expect(err).NotTo(HaveOccurred())
+				std, err := hujson.Standardize(bytes.Clone(raw))
+				Expect(err).NotTo(HaveOccurred())
+				var parsed map[string]any
+				Expect(json.Unmarshal(std, &parsed)).To(Succeed())
+				return string(raw), parsed
+			}
+			comments := []string{"/* inline */", "// pick the default model", "/* user theme */", "// hand-managed server", "// my own rule", "// trailing comment"}
+
+			full := Spec{Agents: []AgentSpec{{
+				Name:            AgentOpenCode,
+				Model:           "anthropic/claude-opus-4-6",
+				AllowedCommands: []string{"git status"},
+				MCPServers: []MCPServerSpec{{
+					Name: "github", Transport: MCPTransportStdio, Command: "github-mcp",
+				}},
+			}}}
+			apply(full)
+			raw, parsed := readStandard()
+			for _, c := range comments {
+				Expect(raw).To(ContainSubstring(c))
+			}
+			Expect(raw).NotTo(ContainSubstring("\t"))
+			Expect(raw).To(ContainSubstring("\n    \"theme\": "))
+			Expect(parsed["permissions"]).To(ContainElement(HaveKeyWithValue("resource", "make *")))
+			Expect(parsed).To(HaveKeyWithValue("model", "anthropic/claude-opus-4-6"))
+			Expect(parsed).To(HaveKeyWithValue("theme", "tokyonight"))
+			Expect(parsed["permissions"]).To(ContainElement(HaveKeyWithValue("resource", "git status *")))
+			Expect(parsed["mcp"]).To(HaveKey("github"))
+			Expect(parsed["mcp"]).To(HaveKey("mine"))
+
+			afterFirst := raw
+			Expect(apply(full)).To(ContainSubstring("unchanged: " + path))
+			raw, _ = readStandard()
+			Expect(raw).To(Equal(afterFirst))
+
+			apply(Spec{Agents: []AgentSpec{{Name: AgentOpenCode, Model: "anthropic/claude-opus-4-6"}}})
+			raw, parsed = readStandard()
+			for _, c := range comments {
+				Expect(raw).To(ContainSubstring(c))
+			}
+			Expect(parsed["mcp"]).NotTo(HaveKey("github"))
+			Expect(parsed["mcp"]).To(HaveKey("mine"))
+			Expect(raw).NotTo(ContainSubstring("git status"))
+			Expect(parsed["permissions"]).To(ContainElement(HaveKeyWithValue("resource", "make *")))
+			Expect(parsed).To(HaveKeyWithValue("theme", "tokyonight"))
+		})
+
+		It("fails clearly with no writes when opencode.jsonc is not valid JSONC", func() {
+			env := newTestEnv(home, nil, "opencode")
+			path := filepath.Join(home, ".config", "opencode", "opencode.jsonc")
+			Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
+			Expect(os.WriteFile(path, []byte("{\n  // comment\n  \"model\": \n}\n"), 0o600)).To(Succeed())
 			before := snapshotTree(home)
 
 			specPath := writeSpecFile(specDir, Spec{
@@ -497,7 +579,7 @@ var _ = Describe("tool-agents plugin", func() {
 			})
 			var out bytes.Buffer
 			err := NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})
-			Expect(err).To(MatchError(ContainSubstring("comments")))
+			Expect(err).To(MatchError(ContainSubstring("opencode.jsonc")))
 			Expect(snapshotTree(home)).To(Equal(before))
 		})
 
