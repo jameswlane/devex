@@ -43,6 +43,7 @@ var _ = Describe("macOS Dock management", func() {
 		live        []byte
 		dockReverts int
 		lateReverts int
+		killErr     error
 		exports     int
 		existing    map[string]bool
 		oldAdapter  sdk.PrivilegeAdapter
@@ -102,11 +103,11 @@ var _ = Describe("macOS Dock management", func() {
 			return plist.MarshalIndent(current, plist.XMLFormat, "\t")
 		}
 		plugin.dockSettle = time.Nanosecond
-		live, dockReverts, lateReverts, exports = nil, 0, 0, 0
+		live, dockReverts, lateReverts, exports, killErr = nil, 0, 0, 0, nil
 		adapter = &recordingPrivilegeAdapter{}
 		oldAdapter = sdk.DefaultPrivilegeAdapter
 		oldResolver = sdk.NewPrivilegeResolver
-		sdk.DefaultPrivilegeAdapter = &importCapturingAdapter{inner: adapter, imported: &imported, onRestart: func() {
+		sdk.DefaultPrivilegeAdapter = &importCapturingAdapter{inner: adapter, imported: &imported, killErr: &killErr, onRestart: func() {
 			// The restarted Dock keeps the import unless a revert is queued.
 			exports = 0
 			if dockReverts > 0 {
@@ -353,6 +354,13 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(imported).To(HaveLen(imports))
 	})
 
+	It("checks the kept Dock instead of failing when the Dock is between restarts", func() {
+		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
+		killErr = errors.New("No matching processes belonging to you were found")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(imported).To(HaveLen(1))
+	})
+
 	It("fails instead of reporting success when the Dock never keeps the import", func() {
 		backup := filepath.Join(home, "dock.plist")
 		data, err := plist.MarshalIndent(current, plist.XMLFormat, "\t")
@@ -377,6 +385,7 @@ type importCapturingAdapter struct {
 	inner     *recordingPrivilegeAdapter
 	imported  *[][]byte
 	onRestart func()
+	killErr   *error
 }
 
 func (a *importCapturingAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan, io sdk.OperationIO) error {
@@ -389,6 +398,10 @@ func (a *importCapturingAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan
 	}
 	if plan.Name == "killall" && a.onRestart != nil {
 		a.onRestart()
+	}
+	if plan.Name == "killall" && a.killErr != nil && *a.killErr != nil {
+		_ = a.inner.Run(ctx, plan, io)
+		return *a.killErr
 	}
 	return a.inner.Run(ctx, plan, io)
 }

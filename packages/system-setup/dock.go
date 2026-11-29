@@ -450,7 +450,9 @@ func (p *SystemSetupPlugin) importDock(ctx context.Context, encoded []byte) erro
 		if err := sdk.ExecOperationWithContext(ctx, user, "defaults", "import", dockDomain, file.Name()); err != nil {
 			return fmt.Errorf("write Dock preferences with defaults import: %w", err)
 		}
-		if err := sdk.ExecOperationWithContext(ctx, user, "killall", "Dock"); err != nil {
+		// killall fails when the Dock is between restarts; launchd starts it
+		// with the new preferences, and the check below confirms them.
+		if err := sdk.ExecOperationWithContext(ctx, user, "killall", "Dock"); err != nil && ctx.Err() != nil {
 			return fmt.Errorf("restart the Dock: %w", err)
 		}
 		if p.dockKept(ctx, want) {
