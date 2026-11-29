@@ -149,7 +149,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 
 	It("applies indexing and exclusions as root in one authorization and records what changed", func() {
 		writeConfig("spotlight:\n  indexing:\n    /: false\n  exclude:\n    - ~/Projects\n")
-		adapter.stdout = "DEVEX_SPOTLIGHT index-off /\rDEVEX_SPOTLIGHT excluded " + projects + "\rDEVEX_SPOTLIGHT restarted mds"
+		adapter.stdout = "DEVEX_SPOTLIGHT index-off /\rDEVEX_SPOTLIGHT excluded " + projects + "\rDEVEX_SPOTLIGHT restarted mds\rDEVEX_SPOTLIGHT exit 0"
 		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
 
 		Expect(adapter.plans).To(HaveLen(1))
@@ -158,12 +158,13 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/", "off", "exclude", projects}))
 
 		Expect(records()).To(HaveLen(1))
-		Expect(readRecord(records()[0])).To(Equal(spotlightRecord{Version: 1, Indexing: map[string]bool{"/": true}, Excluded: []string{projects}}))
+		enabled := true
+		Expect(readRecord(records()[0])).To(Equal(spotlightRecord{Version: 1, Indexing: map[string]*bool{"/": &enabled}, Excluded: []string{projects}}))
 	})
 
 	It("does not record directories that were already excluded", func() {
 		writeConfig("spotlight:\n  exclude:\n    - " + projects + "\n")
-		adapter.stdout = "DEVEX_SPOTLIGHT present " + projects + "\n"
+		adapter.stdout = "DEVEX_SPOTLIGHT present " + projects + "\nDEVEX_SPOTLIGHT exit 0\n"
 		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
 		Expect(adapter.plans).To(HaveLen(1))
 		Expect(records()).To(BeEmpty())
@@ -193,25 +194,49 @@ var _ = Describe("macOS Spotlight configuration", func() {
 	It("reads disabled volumes and turns them back on", func() {
 		indexing["/Volumes/Work"] = "/Volumes/Work:\n\tIndexing and searching disabled.\n"
 		writeConfig("spotlight:\n  indexing:\n    /Volumes/Work: true\n")
-		adapter.stdout = "DEVEX_SPOTLIGHT index-on /Volumes/Work\n"
+		adapter.stdout = "DEVEX_SPOTLIGHT index-on /Volumes/Work\nDEVEX_SPOTLIGHT exit 0\n"
 		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
 		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/Volumes/Work", "on"}))
-		Expect(readRecord(records()[0]).Indexing).To(Equal(map[string]bool{"/Volumes/Work": false}))
+		disabled := false
+		Expect(readRecord(records()[0]).Indexing).To(Equal(map[string]*bool{"/Volumes/Work": &disabled}))
 	})
 
 	It("records the changes made before a failure so they can be restored", func() {
 		other := filepath.Join(home, "Code")
 		Expect(os.MkdirAll(other, 0o755)).To(Succeed())
 		writeConfig("spotlight:\n  exclude:\n    - ~/Projects\n    - ~/Code\n")
-		adapter.stdout = "DEVEX_SPOTLIGHT excluded " + projects + "\n"
-		adapter.stderr = "add " + other + " to the Privacy list failed\n"
-		adapter.err = errors.New("exit status 1")
+		// The script reports a failure on stdout and exits 0, as it must for
+		// the macOS adapter to pass its output on.
+		adapter.stdout = "DEVEX_SPOTLIGHT excluded " + projects + "\radd " + other + " to the Privacy list failed\rDEVEX_SPOTLIGHT restarted mds\rDEVEX_SPOTLIGHT exit 1"
 
 		err := plugin.Execute("spotlight", []string{"--apply"})
 		Expect(err).To(MatchError(ContainSubstring("to the Privacy list failed")))
 		Expect(err).To(MatchError(ContainSubstring("changes made so far are recorded in")))
 		Expect(records()).To(HaveLen(1))
 		Expect(readRecord(records()[0]).Excluded).To(Equal([]string{projects}))
+	})
+
+	It("does not record a volume the script found already switched", func() {
+		writeConfig("spotlight:\n  indexing:\n    /: false\n")
+		adapter.stdout = "DEVEX_SPOTLIGHT index-same /\nDEVEX_SPOTLIGHT exit 0\n"
+		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(records()).To(BeEmpty())
+	})
+
+	It("fails when the script reports no result", func() {
+		writeConfig("spotlight:\n  indexing:\n    /: false\n")
+		adapter.stdout = "DEVEX_SPOTLIGHT index-off /\n"
+		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("reported no result")))
+		Expect(records()).To(HaveLen(1))
+	})
+
+	It("changes nothing when it cannot write the restore record", func() {
+		writeConfig("spotlight:\n  indexing:\n    /: false\n")
+		backups := filepath.Join(home, ".local", "share", "devex", "backups")
+		Expect(os.MkdirAll(filepath.Dir(backups), 0o755)).To(Succeed())
+		Expect(os.WriteFile(backups, nil, 0o644)).To(Succeed())
+		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("create backup directory")))
+		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("explains a denied administrator prompt", func() {
@@ -237,6 +262,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Entry("missing volume", "  indexing:\n    /Volumes/Gone: true\n", "/Volumes/Gone does not exist"),
 		Entry("unclean volume", "  indexing:\n    /Volumes/Work/: true\n", "clean absolute mount point"),
 		Entry("non-boolean", "  indexing:\n    /: maybe\n", "parse spotlight section"),
+		Entry("empty volume value", "  indexing:\n    /:\n", "needs true or false"),
 	)
 
 	It("rejects a directory that is not on the startup disk", func() {
@@ -266,6 +292,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		odd := filepath.Join(home, `My "dev" $HOME; projects`)
 		Expect(os.MkdirAll(odd, 0o755)).To(Succeed())
 		writeConfig("spotlight:\n  exclude:\n    - '" + odd + "'\n")
+		adapter.stdout = "DEVEX_SPOTLIGHT present " + odd + "\nDEVEX_SPOTLIGHT exit 0\n"
 		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
 		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"exclude", odd}))
 	})
@@ -296,7 +323,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 
 		It("switches volumes back and removes only the recorded exclusions", func() {
 			path := writeRecord(`{"version":1,"indexing":{"/":true},"excluded":["` + projects + `"]}`)
-			adapter.stdout = "DEVEX_SPOTLIGHT index-on /\nDEVEX_SPOTLIGHT included " + projects + "\n"
+			adapter.stdout = "DEVEX_SPOTLIGHT index-on /\nDEVEX_SPOTLIGHT included " + projects + "\nDEVEX_SPOTLIGHT exit 0\n"
 			Expect(plugin.Execute("spotlight", []string{"--restore", path})).To(Succeed())
 			Expect(adapter.plans).To(HaveLen(1))
 			Expect(adapter.plans[0].Elevate).To(BeTrue())
@@ -320,6 +347,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 			Entry("unknown fields", `{"version":1,"apps":[]}`),
 			Entry("relative path", `{"version":1,"excluded":["Projects"]}`),
 			Entry("line break", `{"version":1,"excluded":["/a\nb"]}`),
+			Entry("null state", `{"version":1,"indexing":{"/":null}}`),
 		)
 	})
 
