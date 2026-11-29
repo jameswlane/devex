@@ -62,7 +62,7 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, _ []string) er
 	if err := sdk.ExecCommandWithContext(ctx, true, name, append(args, installed...)...); err != nil {
 		return fmt.Errorf("failed to remove Docker Engine packages: %w", err)
 	}
-	d.logger.Success("Docker Engine removed; its data in /var/lib/docker and /var/lib/containerd was kept")
+	d.logger.Success("Docker packages removed; Docker data in /var/lib/docker and /var/lib/containerd was kept")
 	return nil
 }
 
