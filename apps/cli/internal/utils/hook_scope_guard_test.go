@@ -111,6 +111,23 @@ var _ = Describe("Install hook scope guard", func() {
 		Expect(os.ReadFile(filepath.Join(other, "zshrc"))).To(Equal([]byte("unrelated\n")))
 	})
 
+	It("resolves '..' after a symlinked directory the way the kernel does", func() {
+		// ~/.zshrc -> alias/../real-zshrc with alias -> nested/deep writes
+		// ~/nested/real-zshrc, not ~/real-zshrc.
+		for _, dir := range []string{"nested/deep", "other/deep"} {
+			Expect(os.MkdirAll(filepath.Join(home, dir), 0o755)).To(Succeed())
+		}
+		Expect(os.WriteFile(filepath.Join(home, "nested", "real-zshrc"), []byte("# dotfiles\n"), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(home, "other", "real-zshrc"), []byte("unrelated\n"), 0o644)).To(Succeed())
+		Expect(os.Symlink("nested/deep", filepath.Join(home, "alias"))).To(Succeed())
+		Expect(os.Symlink("alias/../real-zshrc", filepath.Join(home, ".zshrc"))).To(Succeed())
+
+		_, err := run(`ln -sfn other/deep "$HOME/alias"`)
+		Expect(err).To(MatchError(And(ContainSubstring("~/.zshrc"), ContainSubstring("resolves elsewhere"))))
+		Expect(os.ReadFile(filepath.Join(home, "other", "real-zshrc"))).To(Equal([]byte("unrelated\n")))
+		Expect(filepath.Join(home, "real-zshrc")).NotTo(BeAnExistingFile())
+	})
+
 	It("refuses to restore through a link the hook made dangling elsewhere", func() {
 		real := filepath.Join(home, "real-zshrc")
 		Expect(os.WriteFile(real, []byte("# dotfiles\n"), 0o644)).To(Succeed())
