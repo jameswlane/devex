@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -41,6 +42,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		projects    string
 		indexing    map[string]string
 		mounts      map[string]string
+		transitions int
 		oldAdapter  sdk.PrivilegeAdapter
 		oldResolver func() sdk.PrivilegeResolver
 	)
@@ -80,12 +82,18 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		indexing = map[string]string{"/": "/:\n\tIndexing enabled. \n"}
 		mounts = map[string]string{}
 
+		transitions = 0
 		plugin = NewSystemSetupPlugin()
 		plugin.goos = "darwin"
+		plugin.dockSettle = time.Nanosecond
 		plugin.commandOutput = func(_ context.Context, name string, args ...string) ([]byte, error) {
 			Expect(name).To(Equal("mdutil"))
 			Expect(args).To(HaveLen(2))
 			Expect(args[0]).To(Equal("-s"))
+			if transitions > 0 {
+				transitions--
+				return []byte(args[1] + ":\n\tError: unexpected indexing state.  kMDConfigSearchLevelTransitioning\n"), nil
+			}
 			if out, ok := indexing[args[1]]; ok {
 				return []byte(out), nil
 			}
@@ -166,6 +174,20 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 		Expect(records()).To(BeEmpty())
+	})
+
+	It("waits out the transitioning state mdutil reports after mds restarts", func() {
+		transitions = 3
+		writeConfig("spotlight:\n  indexing:\n    /: true\n")
+		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(transitions).To(BeZero())
+		Expect(adapter.plans).To(BeEmpty())
+	})
+
+	It("gives up on a volume that stays in transition", func() {
+		transitions = spotlightStatusAttempts
+		writeConfig("spotlight:\n  indexing:\n    /: true\n")
+		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("kMDConfigSearchLevelTransitioning")))
 	})
 
 	It("reads disabled volumes and turns them back on", func() {

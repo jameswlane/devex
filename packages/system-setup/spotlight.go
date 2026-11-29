@@ -86,12 +86,15 @@ find_index() {
 }
 restart() {
 	if [ "$changed" = 1 ]; then
+		# plutil rewrites the file as root:wheel; mds owns it as _mds_stores.
+		/usr/sbin/chown "$owner" "$plist" && /bin/chmod "$mode" "$plist" || { echo "restore the owner of $plist failed" >&2; exit 1; }
 		/bin/launchctl kickstart -k system/com.apple.metadata.mds || { echo "restart mds failed" >&2; exit 1; }
 		echo "DEVEX_SPOTLIGHT restarted mds"
 	fi
 }
-trap restart EXIT
 [ -f "$plist" ] || { echo "$plist does not exist" >&2; exit 1; }
+owner=$(/usr/bin/stat -f %u:%g "$plist") && mode=$(/usr/bin/stat -f %Lp "$plist") || { echo "read the owner of $plist failed" >&2; exit 1; }
+trap restart EXIT
 while [ $# -gt 0 ]; do
 	op=$1
 	shift
@@ -349,14 +352,31 @@ func (p *SystemSetupPlugin) normalizeSpotlightExcludes(list []string, home strin
 
 // spotlightIndexing reads a volume's indexing state with mdutil -s, which
 // needs no administrator rights.
+// Right after mds restarts, mdutil -s reports a transitioning state for a
+// few seconds, so that state is read again.
 func (p *SystemSetupPlugin) spotlightIndexing(ctx context.Context, volume string) (bool, error) {
-	out, err := p.combinedOutput(ctx, "mdutil", "-s", volume)
-	text := strings.TrimSpace(string(out))
-	if err != nil {
-		return false, fmt.Errorf("read the indexing state of %s with mdutil -s: %w", volume, err)
+	wait := p.dockSettle
+	if wait == 0 {
+		wait = time.Second
 	}
-	return parseMdutilStatus(volume, text)
+	for attempt := 1; ; attempt++ {
+		out, err := p.combinedOutput(ctx, "mdutil", "-s", volume)
+		text := strings.TrimSpace(string(out))
+		if err != nil {
+			return false, fmt.Errorf("read the indexing state of %s with mdutil -s: %w", volume, err)
+		}
+		if !strings.Contains(text, "Transitioning") || attempt == spotlightStatusAttempts {
+			return parseMdutilStatus(volume, text)
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
 }
+
+const spotlightStatusAttempts = 15
 
 func parseMdutilStatus(volume, text string) (bool, error) {
 	switch {
