@@ -349,6 +349,10 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "<<"`)))
 		Expect(imported).To(HaveLen(imports))
 
+		writeConfig(userConfig(), "dock:\n  !!merge app: [/Applications/Ghostty.app]\n  replace: true\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "app"`)))
+		Expect(imported).To(HaveLen(imports))
+
 		writeConfig(userConfig(), "a: &a\n  <<: *a\ndock: *a\n")
 		Expect(plugin.Execute("dock", []string{"--apply"})).To(HaveOccurred())
 		Expect(imported).To(HaveLen(imports))

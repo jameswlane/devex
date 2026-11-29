@@ -216,7 +216,7 @@ func checkDockKeysDepth(node *yaml.Node, depth int) error {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key := node.Content[i]
 		// Only a plain << is a merge; a quoted "<<" is an ordinary key.
-		if key.Tag == "!!merge" {
+		if key.Kind == yaml.ScalarNode && key.Tag == "!!merge" && key.Value == "<<" {
 			merged := node.Content[i+1]
 			for merged.Kind == yaml.AliasNode && merged.Alias != nil {
 				merged = merged.Alias
