@@ -67,55 +67,86 @@ type hookScopeSnapshot struct {
 	files map[string]protectedFileState
 }
 
-// resolvedDir resolves the deepest existing ancestor of dir and appends the
-// missing components, so a parent the hook creates or swaps can be compared. A
-// dangling symlink is followed, not treated as a missing component.
+// resolvedDir resolves where dir points, so a parent the hook creates or swaps
+// can be compared. Missing components are kept, and a dangling symlink is
+// followed, not treated as a missing component.
 func resolvedDir(dir string) (string, error) {
-	return resolvePath(dir, 0)
+	return resolvePath(dir)
 }
 
-func resolvePath(dir string, depth int) (string, error) {
-	if depth > 40 {
-		return "", fmt.Errorf("too many levels of symbolic links")
-	}
-	var missing []string
-	for current := dir; ; current = filepath.Dir(current) {
-		resolved, err := filepath.EvalSymlinks(current)
-		if err == nil {
-			return filepath.Join(append([]string{resolved}, missing...)...), nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(current) == current {
+// resolvePath resolves path one component at a time, in the order the kernel
+// does: a symlink is expanded before a following ".." is applied, so
+// "alias/../x" with alias -> nested/deep resolves to nested/x. filepath.Join
+// and filepath.Dir would clean the ".." first and compare the wrong file.
+// Components after the first missing one are kept as written (minus "."), ".." included:
+// the kernel cannot step back out of a missing directory, so such a path must
+// not compare equal to a reachable one.
+func resolvePath(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		wd, err := os.Getwd()
+		if err != nil {
 			return "", err
 		}
-		if info, lerr := os.Lstat(current); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
-			target, err := os.Readlink(current)
-			if err != nil {
-				return "", err
-			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(current), target)
-			}
-			resolved, err := resolvePath(target, depth+1)
-			if err != nil {
-				return "", err
-			}
-			return filepath.Join(append([]string{resolved}, missing...)...), nil
-		}
-		missing = append([]string{filepath.Base(current)}, missing...)
+		path = wd + string(filepath.Separator) + path
 	}
+	volume := filepath.VolumeName(path)
+	resolved := volume + string(filepath.Separator)
+	pending := splitPath(path[len(volume):])
+	links := 0
+	for len(pending) > 0 {
+		name := pending[0]
+		pending = pending[1:]
+		switch name {
+		case ".":
+			continue
+		case "..":
+			// resolved holds no symlinks, so dropping its last component is exact.
+			resolved = filepath.Dir(resolved)
+			continue
+		}
+		next := filepath.Join(resolved, name)
+		info, err := os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) {
+			parts := []string{next}
+			for _, rest := range pending {
+				if rest != "." {
+					parts = append(parts, rest)
+				}
+			}
+			return strings.Join(parts, string(filepath.Separator)), nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			resolved = next
+			continue
+		}
+		if links++; links > 40 {
+			return "", fmt.Errorf("too many levels of symbolic links")
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		if filepath.IsAbs(target) {
+			volume = filepath.VolumeName(target)
+			resolved = volume + string(filepath.Separator)
+			target = target[len(volume):]
+		}
+		pending = append(splitPath(target), pending...)
+	}
+	return resolved, nil
+}
+
+func splitPath(path string) []string {
+	return strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == filepath.Separator })
 }
 
 // linkDestination resolves where a symlink at path writes, also when its target
 // does not exist.
 func linkDestination(path string) (string, error) {
-	target, err := os.Readlink(path)
-	if err != nil {
-		return "", err
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(path), target)
-	}
-	return resolvedDir(target)
+	return resolvePath(path)
 }
 
 func readProtectedFile(path string) (protectedFileState, error) {

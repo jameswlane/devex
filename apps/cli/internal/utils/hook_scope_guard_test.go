@@ -111,6 +111,44 @@ var _ = Describe("Install hook scope guard", func() {
 		Expect(os.ReadFile(filepath.Join(other, "zshrc"))).To(Equal([]byte("unrelated\n")))
 	})
 
+	It("resolves '..' after a symlinked directory the way the kernel does", func() {
+		// ~/.zshrc -> alias/../real-zshrc with alias -> nested/deep writes
+		// ~/nested/real-zshrc, not ~/real-zshrc.
+		for _, dir := range []string{"nested/deep", "other/deep"} {
+			Expect(os.MkdirAll(filepath.Join(home, dir), 0o755)).To(Succeed())
+		}
+		Expect(os.WriteFile(filepath.Join(home, "nested", "real-zshrc"), []byte("# dotfiles\n"), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(home, "other", "real-zshrc"), []byte("unrelated\n"), 0o644)).To(Succeed())
+		Expect(os.Symlink("nested/deep", filepath.Join(home, "alias"))).To(Succeed())
+		Expect(os.Symlink("alias/../real-zshrc", filepath.Join(home, ".zshrc"))).To(Succeed())
+
+		_, err := run(`ln -sfn other/deep "$HOME/alias"`)
+		Expect(err).To(MatchError(And(ContainSubstring("~/.zshrc"), ContainSubstring("resolves elsewhere"))))
+		Expect(os.ReadFile(filepath.Join(home, "other", "real-zshrc"))).To(Equal([]byte("unrelated\n")))
+		Expect(filepath.Join(home, "real-zshrc")).NotTo(BeAnExistingFile())
+	})
+
+	It("does not step '..' back out of a missing directory", func() {
+		// ~/.ssh -> alias/../ssh-dir with alias -> nested/missing is unreachable
+		// until the hook creates nested/missing; then it reaches a real file.
+		existing := filepath.Join(home, "nested", "ssh-dir", "config")
+		Expect(os.MkdirAll(filepath.Dir(existing), 0o755)).To(Succeed())
+		Expect(os.WriteFile(existing, []byte("# mine\n"), 0o600)).To(Succeed())
+		Expect(os.Symlink("nested/missing", filepath.Join(home, "alias"))).To(Succeed())
+		Expect(os.Symlink("alias/../ssh-dir", filepath.Join(home, ".ssh"))).To(Succeed())
+
+		_, err := run(`mkdir "$HOME/nested/missing"`)
+		Expect(err).To(MatchError(And(ContainSubstring("~/.ssh/config"), ContainSubstring("parent directory changed"))))
+		Expect(os.ReadFile(existing)).To(Equal([]byte("# mine\n")))
+	})
+
+	It("allows a hook to create the missing ancestor of a link target with '.'", func() {
+		Expect(os.Symlink("new/./ssh-dir", filepath.Join(home, ".ssh"))).To(Succeed())
+
+		_, err := run(`mkdir "$HOME/new"`)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	It("refuses to restore through a link the hook made dangling elsewhere", func() {
 		real := filepath.Join(home, "real-zshrc")
 		Expect(os.WriteFile(real, []byte("# dotfiles\n"), 0o644)).To(Succeed())
