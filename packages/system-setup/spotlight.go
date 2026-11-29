@@ -86,8 +86,8 @@ oldifs=$IFS
 # load reads the Privacy list's owner once, before the first change to it.
 load() {
 	[ "$loaded" = 1 ] && return 0
-	[ -f "$plist" ] || { echo "$plist does not exist"; exit 1; }
-	owner=$(/usr/bin/stat -f %u:%g "$plist") && mode=$(/usr/bin/stat -f %Lp "$plist") || { echo "read the owner of $plist failed"; exit 1; }
+	[ -f "$plist" ] || { printf '%s\n' "$plist does not exist"; exit 1; }
+	owner=$(/usr/bin/stat -f %u:%g "$plist") && mode=$(/usr/bin/stat -f %Lp "$plist") || { printf '%s\n' "read the owner of $plist failed"; exit 1; }
 	loaded=1
 }
 # find_index prints the index of $1 and returns 0, returns 1 when absent and
@@ -104,7 +104,7 @@ find_index() {
 	while [ "$i" -lt "$n" ]; do
 		v=$($pl -extract "Exclusions.$i" raw -o - "$plist") || return 2
 		if [ "$v" = "$1" ]; then
-			echo "$i"
+			printf '%s\n' "$i"
 			return 0
 		fi
 		i=$((i + 1))
@@ -171,13 +171,13 @@ report() {
 		find_index "$path" >/dev/null
 		rc=$?
 		[ "$rc" = 1 ] && missing=1
-		[ "$rc" = 1 ] || echo "DEVEX_SPOTLIGHT excluded $path"
+		[ "$rc" = 1 ] || printf '%s\n' "DEVEX_SPOTLIGHT excluded $path"
 	done
 	for path in $removed; do
 		if find_index "$path" >/dev/null; then
 			missing=1
 		else
-			echo "DEVEX_SPOTLIGHT included $path"
+			printf '%s\n' "DEVEX_SPOTLIGHT included $path"
 		fi
 	done
 	IFS=$oldifs
@@ -227,7 +227,7 @@ finish() {
 			check=$((check + 1))
 		done
 		if [ "$check" = 3 ]; then
-			echo "DEVEX_SPOTLIGHT restarted mds"
+			printf '%s\n' "DEVEX_SPOTLIGHT restarted mds"
 			break
 		fi
 		[ "$rc" = 2 ] && { failed="read the Privacy list failed"; break; }
@@ -246,7 +246,7 @@ finish() {
 	if [ -z "$failed" ] && [ "$missing" = 1 ]; then
 		failed="mds dropped a Privacy list change after restarting; run the command again"
 	fi
-	[ -z "$failed" ] || { echo "$failed"; exit 1; }
+	[ -z "$failed" ] || { printf '%s\n' "$failed"; exit 1; }
 }
 trap finish EXIT
 while [ $# -gt 0 ]; do
@@ -255,22 +255,22 @@ while [ $# -gt 0 ]; do
 	case $op in
 	index)
 		read_state "$1"
-		[ -n "$current" ] || { echo "read the indexing state of $1 failed: $state"; exit 1; }
+		[ -n "$current" ] || { printf '%s\n' "read the indexing state of $1 failed: $state"; exit 1; }
 		if [ "$current" = "$2" ]; then
-			echo "DEVEX_SPOTLIGHT index-same $1"
+			printf '%s\n' "DEVEX_SPOTLIGHT index-same $1"
 		else
-			/usr/bin/mdutil -i "$2" "$1" >/dev/null || { echo "mdutil -i $2 $1 failed"; exit 1; }
+			/usr/bin/mdutil -i "$2" "$1" >/dev/null || { printf '%s\n' "mdutil -i $2 $1 failed"; exit 1; }
 			# mdutil can report success and leave the state unchanged, for
 			# example for a disk image on macOS 15.
 			read_state "$1" "$2"
 			if [ -z "$current" ]; then
 				# Record it: mdutil may have switched it.
-				echo "DEVEX_SPOTLIGHT index-$2 $1"
-				echo "could not confirm indexing of $1 after mdutil -i $2: $state"
+				printf '%s\n' "DEVEX_SPOTLIGHT index-$2 $1"
+				printf '%s\n' "could not confirm indexing of $1 after mdutil -i $2: $state"
 				exit 1
 			fi
-			[ "$current" = "$2" ] || { echo "macOS kept indexing of $1 $current after mdutil -i $2: $state"; exit 1; }
-			echo "DEVEX_SPOTLIGHT index-$2 $1"
+			[ "$current" = "$2" ] || { printf '%s\n' "macOS kept indexing of $1 $current after mdutil -i $2: $state"; exit 1; }
+			printf '%s\n' "DEVEX_SPOTLIGHT index-$2 $1"
 		fi
 		shift 2
 		;;
@@ -279,28 +279,28 @@ while [ $# -gt 0 ]; do
 		find_index "$1" >/dev/null
 		rc=$?
 		if [ "$rc" = 0 ]; then
-			echo "DEVEX_SPOTLIGHT present $1"
+			printf '%s\n' "DEVEX_SPOTLIGHT present $1"
 		elif [ "$rc" = 1 ]; then
-			add_entry "$1" || { echo "$err"; exit 1; }
+			add_entry "$1" || { printf '%s\n' "$err"; exit 1; }
 		else
-			echo "read the Privacy list failed"
+			printf '%s\n' "read the Privacy list failed"
 			exit 1
 		fi
 		shift
 		;;
 	include)
 		load
-		remove_entry "$1" || { echo "$err"; exit 1; }
+		remove_entry "$1" || { printf '%s\n' "$err"; exit 1; }
 		shift
 		;;
 	*)
-		echo "unknown operation $op"
+		printf '%s\n' "unknown operation $op"
 		exit 1
 		;;
 	esac
 done
 ) 2>&1
-echo "DEVEX_SPOTLIGHT exit $?"
+printf '%s\n' "DEVEX_SPOTLIGHT exit $?"
 `
 
 const spotlightMarker = "DEVEX_SPOTLIGHT "
