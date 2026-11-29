@@ -183,15 +183,74 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		Expect(recorder.Calls("usermod")).To(Equal([]sdktest.Call{{Args: []string{"-aG", "docker", "devex-test-user"}, ElevationRequested: true}}))
 	})
 
-	DescribeTable("remove-engine removes the packages ensure-installed installed",
-		func(release, manager string, args []string) {
-			Expect(newInstaller(release).ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
-			Expect(recorder.Calls(manager)).To(Equal([]sdktest.Call{{Args: args, ElevationRequested: true}}))
-		},
-		Entry("Debian", "ID=debian\nVERSION_CODENAME=bookworm\n", "apt-get", []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}),
-		Entry("Fedora", "ID=fedora\n", "dnf", []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}),
-		Entry("Arch Linux", "ID=arch\n", "pacman", []string{"-R", "--noconfirm", "docker", "docker-buildx", "docker-compose"}),
-	)
+	Describe("remove-engine", func() {
+		BeforeEach(func() {
+			recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "dpkg-query", "rpm")...)
+		})
+
+		dpkgInstalled := func(packages ...string) {
+			for _, pkg := range packages {
+				recorder.Script("dpkg-query", []string{"-W", "-f=${db:Status-Status}", pkg}, sdktest.Response{Stdout: "installed"})
+			}
+		}
+
+		DescribeTable("removes the packages ensure-installed installed",
+			func(release, manager string, args []string) {
+				dpkgInstalled(dockerEnginePackages...)
+				Expect(newInstaller(release).ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+				Expect(recorder.Calls(manager)).To(ContainElement(sdktest.Call{Args: args, ElevationRequested: true}))
+			},
+			Entry("Debian", "ID=debian\nVERSION_CODENAME=bookworm\n", "apt-get", []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}),
+			Entry("Fedora", "ID=fedora\n", "dnf", []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}),
+			Entry("Arch Linux", "ID=arch\n", "pacman", []string{"-R", "--noconfirm", "docker", "docker-buildx", "docker-compose"}),
+		)
+
+		It("checks each package without elevation", func() {
+			dpkgInstalled(dockerEnginePackages...)
+			Expect(newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			Expect(recorder.Calls("dpkg-query")).To(HaveLen(len(dockerEnginePackages)))
+			for _, call := range recorder.Calls("dpkg-query") {
+				Expect(call.ElevationRequested).To(BeFalse())
+			}
+		})
+
+		It("removes only the packages that are installed", func() {
+			dpkgInstalled("docker-ce", "docker-ce-cli", "containerd.io")
+			recorder.Script("dpkg-query", []string{"-W", "-f=${db:Status-Status}", "docker-compose-plugin"}, sdktest.Response{Stdout: "config-files"})
+
+			Expect(newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io"}, ElevationRequested: true}}))
+		})
+
+		It("removes only the Arch packages that are installed", func() {
+			recorder.Script("pacman", []string{"-Q", "docker-compose"}, sdktest.Response{ExitCode: 1, Stderr: "error: package 'docker-compose' was not found\n"})
+
+			Expect(newInstaller("ID=arch\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			Expect(recorder.Calls("pacman")).To(ContainElement(sdktest.Call{Args: []string{"-R", "--noconfirm", "docker", "docker-buildx"}, ElevationRequested: true}))
+		})
+
+		DescribeTable("fails without removing anything when another Docker engine is installed",
+			func(release, manager, binary string) {
+				recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "dpkg-query", binary)...)
+				recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching docker-ce\n"})
+
+				err := newInstaller(release).ExecuteContext(context.Background(), "remove-engine", nil)
+
+				Expect(err).To(MatchError(And(ContainSubstring(binary+" is installed"), ContainSubstring("docker.io"), ContainSubstring("/var/lib/docker"))))
+				for _, call := range recorder.Calls(manager) {
+					Expect(call.Args).NotTo(ContainElement(BeElementOf("remove", "-R")))
+				}
+			},
+			Entry("docker.io on Ubuntu", "ID=ubuntu\nVERSION_CODENAME=noble\n", "apt-get", "docker"),
+			Entry("a daemon without the CLI on Debian", "ID=debian\nVERSION_CODENAME=trixie\n", "apt-get", "dockerd"),
+			Entry("moby-engine on Fedora", "ID=fedora\n", "dnf", "docker"),
+		)
+
+		It("succeeds without removing anything when Docker is not installed", func() {
+			Expect(newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		})
+	})
 
 	It("fails ensure-installed when docker.service does not start", func() {
 		recorder.Script("systemctl", []string{"enable", "--now", "docker.service"}, sdktest.Response{ExitCode: 1, Stderr: "Job for docker.service failed\n"})
