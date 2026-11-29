@@ -122,6 +122,17 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		Expect(selectNames(repo, "amux")).To(Equal([]string{"tmux", "amux"}))
 	})
 
+	It("keeps a sandbox prerequisite after its own dependencies", func() {
+		helper := apt("Helper", "helper", "Runtime")
+		agent := apt("Agent", "agent", "Helper")
+		agent.Linux.SandboxPrerequisites = []string{"Helper"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Runtime", "runtime"), helper, agent)
+		Expect(selectNames(nil, "Agent")).To(Equal([]string{"Runtime", "Helper", "Agent"}))
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Agent"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"Runtime", "Helper", "Agent"}))
+	})
+
 	It("does not take the runtime of a multi-tool mise command for the app itself", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
 			types.CrossPlatformApp{Name: "Wrapped Agent", Category: "AI Coding Agents", Linux: types.OSConfig{
