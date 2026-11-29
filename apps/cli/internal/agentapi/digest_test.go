@@ -54,12 +54,13 @@ var _ = Describe("Plan digests", func() {
 	)
 
 	It("binds the selected roots, not only the planned order", func() {
-		confirmed := resolve(base(), []string{"app"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
-		widened := resolve(base(), []string{"base", "lib", "app"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
-		Expect(widened.Plan).To(Equal(confirmed.Plan), "both requests plan the same dependency order")
-		Expect(confirmed.RootNames()).To(Equal([]string{"app"}))
-		Expect(widened.RootNames()).To(Equal([]string{"base", "lib", "app"}))
-		Expect(widened.Digest).NotTo(Equal(confirmed.Digest))
+		confirmed := resolve(base(), []string{"app", "lib"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
+		reordered := resolve(base(), []string{"base", "lib", "app"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
+		Expect(reordered.Plan).To(Equal(confirmed.Plan), "both requests plan the same dependency order")
+		// The missing dependency base installs first (#721).
+		Expect(confirmed.RootNames()).To(Equal([]string{"base", "app", "lib"}))
+		Expect(reordered.RootNames()).To(Equal([]string{"base", "lib", "app"}))
+		Expect(reordered.Digest).NotTo(Equal(confirmed.Digest))
 	})
 
 	DescribeTable("binds the execution policy",
@@ -77,7 +78,8 @@ var _ = Describe("Plan digests", func() {
 
 	It("returns the selected roots and merged settings it was computed from", func() {
 		snapshot := resolve(base(), []string{"APP"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
-		Expect(snapshot.Roots).To(Equal([]types.CrossPlatformApp{base()[2]}))
+		// Missing catalog dependencies are roots too, installed first (#721).
+		Expect(snapshot.Roots).To(Equal(base()))
 		Expect(snapshot.Settings.GetAllApps()).To(ContainElement(base()[0]))
 	})
 

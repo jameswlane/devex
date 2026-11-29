@@ -5,11 +5,9 @@ import (
 	"context"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"sort"
-	"time"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -122,11 +120,6 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(ContainElement(name))
-			for _, dep := range wantDeps {
-				if dep != "mise" {
-					Expect(plan.DependencyOrder).To(ContainElement(dep))
-				}
-			}
 
 			var out bytes.Buffer
 			cmd := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
@@ -146,29 +139,28 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 		Entry("amp-acp", "amp-acp", "mise", "github:tao12345666333/amp-acp@latest", "github:tao12345666333/amp-acp", []string{"mise", "Amp"}),
 	)
 
-	DescribeTable("points each wrapping connector at its agent only when it is missing (#721)",
+	DescribeTable("installs each wrapped agent before its connector, only when it is missing (#721)",
 		func(name, binary, agent string) {
-			if runtime.GOOS == "windows" {
-				Skip("the hooks run under sh")
-			}
-			for platform, cfg := range map[string]types.OSConfig{"linux": connectors[name].Linux, "macos": connectors[name].MacOS} {
-				Expect(cfg.PostInstall).To(HaveLen(1), "%s %s", name, platform)
-				run := func(home string) string {
-					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-					DeferCleanup(cancel)
-					cmd := exec.CommandContext(ctx, "sh", "-c", cfg.PostInstall[0].Shell)
-					cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
-					out, err := cmd.CombinedOutput()
-					Expect(err).NotTo(HaveOccurred(), string(out))
-					return string(out)
+			for _, platform := range []string{"linux", "macos"} {
+				Expect(connectors[name].Linux.PostInstall).To(BeEmpty(), name)
+				Expect(connectors[name].MacOS.PostInstall).To(BeEmpty(), name)
+				if platform == "macos" {
+					DeferCleanup(types.PinCatalogOSForTesting("darwin"))
 				}
-				missing := GinkgoT().TempDir()
-				Expect(run(missing)).To(Equal(name+" runs "+agent+", which is not installed: run 'devex install \""+agent+"\"'.\n"), platform)
+				bin := GinkgoT().TempDir()
+				GinkgoT().Setenv("PATH", bin)
+				plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
+				Expect(err).NotTo(HaveOccurred(), platform)
+				Expect(plan.DependencyOrder).To(ContainElement(agent), platform)
+				Expect(slices.Index(plan.DependencyOrder, agent)).To(BeNumerically("<", slices.Index(plan.DependencyOrder, name)), platform)
+				// The connector's own mise command installs node@24.
+				Expect(plan.DependencyOrder).NotTo(ContainElement("Node.js"), platform)
 
-				present := GinkgoT().TempDir()
-				Expect(os.MkdirAll(filepath.Join(present, ".local", "share", "mise", "shims"), 0o755)).To(Succeed())
-				Expect(os.WriteFile(filepath.Join(present, ".local", "share", "mise", "shims", binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
-				Expect(run(present)).To(BeEmpty(), platform)
+				Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+				plan, err = agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
+				Expect(err).NotTo(HaveOccurred(), platform)
+				Expect(plan.DependencyOrder).NotTo(ContainElement(agent), platform)
+				Expect(plan.DependencyOrder).To(ContainElement(name), platform)
 			}
 		},
 		Entry("pi-acp", "pi-acp", "pi", "Pi"),

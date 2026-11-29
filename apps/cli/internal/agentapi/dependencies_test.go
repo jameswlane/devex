@@ -1,0 +1,127 @@
+package agentapi_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+)
+
+var _ = Describe("Catalog dependency expansion (#721)", func() {
+	var (
+		settings config.CrossPlatformSettings
+		bin      string
+	)
+
+	appNames := func(apps []types.CrossPlatformApp) []string {
+		names := make([]string, 0, len(apps))
+		for _, app := range apps {
+			names = append(names, app.Name)
+		}
+		return names
+	}
+	apt := func(name, pkg string, deps ...string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{Name: name, Category: "Dependency", Linux: types.OSConfig{
+			InstallMethod: "apt", InstallCommand: pkg, UninstallCommand: pkg, Dependencies: deps,
+		}}
+	}
+	onPath := func(binary string) {
+		Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+	}
+	selectNames := func(repo types.Repository, names ...string) []string {
+		apps, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{Names: names, Repo: repo})
+		Expect(err).NotTo(HaveOccurred())
+		return appNames(apps)
+	}
+
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		bin = GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", bin)
+
+		settings = config.CrossPlatformSettings{
+			HomeDir: home,
+			ApplicationOverrides: []types.CrossPlatformApp{
+				apt("tmux", "tmux"),
+				apt("Git", "git"),
+				apt("GitHub CLI", "gh", "curl"),
+				apt("curl", "curl"),
+				apt("Rust", "rustc"),
+				{Name: "MacHelper", Category: "Dependency", MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "mac-helper", UninstallCommand: "mac-helper"}},
+				{Name: "Node.js", Category: "Programming Languages", Linux: types.OSConfig{
+					InstallMethod: "mise", InstallCommand: "node@lts", UninstallCommand: "node", Dependencies: []string{"mise"},
+				}},
+				apt("mise", "mise"),
+				apt("Claude Squad", "claude-squad", "tmux", "Git", "gh", "MacHelper"),
+				apt("amux", "amux", "tmux", "Rust"),
+				{Name: "Gemini CLI", Category: "AI Coding Agents", Linux: types.OSConfig{
+					InstallMethod: "mise", InstallCommand: "node@24 npm:@google/gemini-cli@latest", UninstallCommand: "npm:@google/gemini-cli", Dependencies: []string{"Node.js"},
+				}},
+				{Name: "Node Tool", Category: "AI Coding Agents", Linux: types.OSConfig{
+					InstallMethod: "apt", InstallCommand: "node-tool", UninstallCommand: "node-tool", Dependencies: []string{"Node.js"},
+				}},
+			},
+		}
+	})
+
+	It("installs missing dependencies, transitively and by name or install command, before the app that needs them", func() {
+		Expect(selectNames(nil, "Claude Squad")).To(Equal([]string{"tmux", "Git", "curl", "GitHub CLI", "Claude Squad"}))
+
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Claude Squad"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"tmux", "Git", "curl", "GitHub CLI", "Claude Squad"}))
+
+		snapshot, err := agentapi.ResolveExecution(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Claude Squad"}}, agentapi.ExecutionPolicy{}, agentapi.ExecutionTrust{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snapshot.RootNames()).To(Equal(plan.DependencyOrder))
+	})
+
+	It("adds a shared dependency once and keeps a requested dependency where the user put it", func() {
+		Expect(selectNames(nil, "Claude Squad", "amux")).To(Equal([]string{"tmux", "Git", "curl", "GitHub CLI", "Claude Squad", "Rust", "amux"}))
+		Expect(selectNames(nil, "amux", "tmux")).To(Equal([]string{"Rust", "amux", "tmux"}))
+	})
+
+	It("leaves out dependencies whose command is on PATH, so their hooks never run again", func() {
+		onPath("git")
+		onPath("gh")
+		Expect(selectNames(nil, "Claude Squad")).To(Equal([]string{"tmux", "Claude Squad"}))
+
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Claude Squad"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"tmux", "Claude Squad"}))
+		// The plan still lists what the app declares.
+		Expect(plan.Apps[1].Dependencies).To(Equal([]string{"tmux", "Git", "gh", "MacHelper"}))
+	})
+
+	It("leaves out dependencies DevEx already tracks", func() {
+		repo := mocks.NewMockRepository()
+		Expect(repo.AddApp("tmux")).To(Succeed())
+		Expect(repo.AddApp("Rust")).To(Succeed())
+		Expect(selectNames(repo, "amux")).To(Equal([]string{"amux"}))
+	})
+
+	It("leaves out a mise tool the dependent's own mise command installs", func() {
+		Expect(selectNames(nil, "Gemini CLI")).To(Equal([]string{"Gemini CLI"}))
+		// Without that, Node.js and its own dependencies install first.
+		Expect(selectNames(nil, "Node Tool")).To(Equal([]string{"mise", "Node.js", "Node Tool"}))
+		onPath("node")
+		Expect(selectNames(nil, "Node Tool")).To(Equal([]string{"Node Tool"}))
+	})
+
+	It("does not add dependencies for requested-only selections such as update", func() {
+		apps, _, err := agentapi.SelectRequestedApplications(context.Background(), settings, agentapi.PlanRequest{Names: []string{"amux"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(apps)).To(Equal([]string{"amux"}))
+	})
+})
