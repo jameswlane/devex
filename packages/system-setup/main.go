@@ -25,6 +25,9 @@ type SystemSetupPlugin struct {
 	sameFile      func(a, b string) bool
 	dockSettle    time.Duration
 	commandOutput func(context.Context, string, ...string) ([]byte, error)
+
+	// Test seams for Spotlight configuration.
+	mountPoint func(string) (string, error)
 }
 
 // SystemConfig represents a system configuration item
@@ -73,6 +76,17 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 				},
 			},
 			{
+				Name:        "spotlight",
+				Description: "Configure macOS Spotlight indexing",
+				Usage:       "spotlight [--apply] [--dry-run] [--config FILE] [--restore RECORD]",
+				Flags: map[string]string{
+					"apply":   "Apply the spotlight: section of system/macos/config.yaml",
+					"dry-run": "Show the planned changes without making them",
+					"config":  "Read the spotlight: section from this YAML file",
+					"restore": "Undo the changes recorded in this file",
+				},
+			},
+			{
 				Name:        "backup",
 				Description: "Backup system configuration",
 				Usage:       "Create backup of current system configuration",
@@ -100,6 +114,8 @@ func (p *SystemSetupPlugin) Execute(command string, args []string) error {
 		return p.handleBackup(ctx, args)
 	case "dock":
 		return p.handleDock(ctx, args)
+	case "spotlight":
+		return p.handleSpotlight(ctx, args)
 	default:
 		return fmt.Errorf("unknown command: %s", command)
 	}
