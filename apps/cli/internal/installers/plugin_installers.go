@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -234,11 +235,12 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 }
 
 // WithoutPackages returns command with the packages that probe found absent
-// left out, keeping its options, so removal can skip packages already absent.
-// It returns "" when every package probe names is absent. When command names
-// other packages or options than probe, absence under probe says nothing about
-// command's other packages, so a partial absence returns command unchanged; so
-// does any command for methods without an installed query.
+// left out, keeping its options and order, so removal can skip packages
+// already absent. It returns "" when every package probe names is absent.
+// When command names other packages or options than probe, absence under
+// probe says nothing about command's other packages, so a partial absence
+// returns command unchanged; so does any command for methods without an
+// installed query.
 func (p *PluginBasedInstaller) WithoutPackages(command, probe string, absent []string) (string, error) {
 	if !HasInstalledQuery(p.method) || len(absent) == 0 {
 		return command, nil
@@ -251,18 +253,11 @@ func (p *PluginBasedInstaller) WithoutPackages(command, probe string, absent []s
 	for _, pkg := range absent {
 		skip[pkg] = true
 	}
-	kept := make([]string, 0, len(probed))
 	remaining := 0
 	for _, arg := range probed {
-		if strings.HasPrefix(arg, "-") {
-			kept = append(kept, arg)
-			continue
+		if !strings.HasPrefix(arg, "-") && !skip[arg] {
+			remaining++
 		}
-		if skip[arg] {
-			continue
-		}
-		kept = append(kept, arg)
-		remaining++
 	}
 	if remaining == 0 {
 		return "", nil
@@ -271,13 +266,27 @@ func (p *PluginBasedInstaller) WithoutPackages(command, probe string, absent []s
 	if err != nil {
 		return "", err
 	}
-	if strings.Join(args, "\x00") != strings.Join(probed, "\x00") {
+	if !sameArguments(args, probed) {
 		return command, nil
 	}
-	for i, arg := range kept {
-		kept[i] = "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'"
+	kept := make([]string, 0, len(args))
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") || !skip[arg] {
+			kept = append(kept, "'"+strings.ReplaceAll(arg, "'", "'\"'\"'")+"'")
+		}
 	}
 	return p.method + " install " + strings.Join(kept, " "), nil
+}
+
+// sameArguments reports whether a and b hold the same arguments in any order.
+func sameArguments(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
 }
 
 // queryPackageNames returns the plugin arguments that name command's

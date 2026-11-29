@@ -102,6 +102,10 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(remaining).To(Equal("winget uninstall One Two --scope=machine"))
 
+		remaining, err = installer.WithoutPackages("winget uninstall Two One --scope=user", "winget install '--scope=user' 'One' 'Two'", []string{"Two"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(remaining).To(Equal("winget install '--scope=user' 'One'"))
+
 		remaining, err = installer.WithoutPackages("winget uninstall One Two --scope=machine", "winget install '--scope=user' 'One' 'Two'", []string{"One", "Two"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(remaining).To(BeEmpty())
