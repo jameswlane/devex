@@ -64,7 +64,8 @@ type spotlightRecord struct {
 // list when it starts, then checks that the changes survived the restart and
 // applies them again if mds saved an old copy over them. Entries are matched
 // by value: mds reorders the list.
-// Each completed change prints one "DEVEX_SPOTLIGHT <op> <arg>" line. The
+// Each change in effect at the end prints one "DEVEX_SPOTLIGHT <op> <arg>"
+// line. The
 // work runs in a subshell and the script itself always succeeds, printing
 // "DEVEX_SPOTLIGHT exit <status>" last: the macOS authorization adapter
 // drops a failed command's stdout, and the change lines are needed for the
@@ -76,6 +77,7 @@ set -u -f
 pl=/usr/bin/plutil
 changed=0
 loaded=0
+err=
 added=
 removed=
 nl='
@@ -109,44 +111,42 @@ find_index() {
 	done
 	return 1
 }
-# add_entry and remove_entry change the list and remember the change, so
-# finish can check that it survived the mds restart.
+# add_entry and remove_entry change the list and, once a write succeeded,
+# remember it, so finish can check that it survived the mds restart and
+# report it. On failure they set err and return 1.
 add_entry() {
 	changed=1
-	case $nl$added in *"$nl$1$nl"*) ;; *) added=$added$1$nl ;; esac
 	if ! $pl -extract Exclusions raw -o - "$plist" >/dev/null 2>&1; then
-		$pl -insert Exclusions -array "$plist" || { echo "create the Privacy list failed"; exit 1; }
+		$pl -insert Exclusions -array "$plist" || { err="create the Privacy list failed"; return 1; }
 	fi
-	$pl -insert Exclusions -string "$1" -append "$plist" || { echo "add $1 to the Privacy list failed"; exit 1; }
+	$pl -insert Exclusions -string "$1" -append "$plist" || { err="add $1 to the Privacy list failed"; return 1; }
+	case $nl$added in *"$nl$1$nl"*) ;; *) added=$added$1$nl ;; esac
 }
 remove_entry() {
-	case $nl$removed in *"$nl$1$nl"*) ;; *) removed=$removed$1$nl ;; esac
-	hits=0
 	while :; do
 		i=$(find_index "$1")
 		rc=$?
 		[ "$rc" = 1 ] && return 0
-		[ "$rc" = 0 ] || { echo "read the Privacy list failed"; exit 1; }
+		[ "$rc" = 0 ] || { err="read the Privacy list failed"; return 1; }
 		changed=1
-		$pl -remove "Exclusions.$i" "$plist" || { echo "remove $1 from the Privacy list failed"; exit 1; }
-		hits=$((hits + 1))
+		$pl -remove "Exclusions.$i" "$plist" || { err="remove $1 from the Privacy list failed"; return 1; }
+		case $nl$removed in *"$nl$1$nl"*) ;; *) removed=$removed$1$nl ;; esac
 	done
 }
-# kept reports whether every change is still in the list. An mds that was
-# still starting when the list changed can save its old copy over it.
+# kept returns 0 when every change is still in the list, 1 when one is gone
+# and 2 when the list cannot be read. An mds that was still starting when the
+# list changed can save its old copy over it.
 kept() {
 	IFS=$nl
 	for path in $added; do
 		find_index "$path" >/dev/null
 		rc=$?
-		[ "$rc" = 2 ] && { echo "read the Privacy list failed"; exit 1; }
-		[ "$rc" = 0 ] || { IFS=$oldifs; return 1; }
+		[ "$rc" = 0 ] || { IFS=$oldifs; return "$rc"; }
 	done
 	for path in $removed; do
 		find_index "$path" >/dev/null
 		rc=$?
-		[ "$rc" = 2 ] && { echo "read the Privacy list failed"; exit 1; }
-		[ "$rc" = 1 ] || { IFS=$oldifs; return 1; }
+		[ "$rc" = 1 ] || { IFS=$oldifs; [ "$rc" = 0 ] && return 1; return 2; }
 	done
 	IFS=$oldifs
 	return 0
@@ -154,10 +154,24 @@ kept() {
 reapply() {
 	IFS=$nl
 	for path in $added; do
-		find_index "$path" >/dev/null || add_entry "$path"
+		find_index "$path" >/dev/null || add_entry "$path" || { IFS=$oldifs; return 1; }
 	done
 	for path in $removed; do
-		remove_entry "$path"
+		remove_entry "$path" || { IFS=$oldifs; return 1; }
+	done
+	IFS=$oldifs
+}
+# report prints one line per change that is in effect now, so the restore
+# record never lists an exclusion that mds dropped. An unreadable list counts
+# as changed: undoing a change that is not there does nothing.
+report() {
+	IFS=$nl
+	for path in $added; do
+		find_index "$path" >/dev/null
+		[ "$?" = 1 ] || echo "DEVEX_SPOTLIGHT excluded $path"
+	done
+	for path in $removed; do
+		find_index "$path" >/dev/null || echo "DEVEX_SPOTLIGHT included $path"
 	done
 	IFS=$oldifs
 }
@@ -185,21 +199,37 @@ read_state() {
 }
 finish() {
 	[ "$changed" = 1 ] || return 0
+	failed=
 	attempt=1
 	while :; do
 		# plutil rewrites the file as root:wheel; mds owns it as _mds_stores.
-		/usr/sbin/chown "$owner" "$plist" && /bin/chmod "$mode" "$plist" || { echo "restore the owner of $plist failed"; exit 1; }
-		/bin/launchctl kickstart -k system/com.apple.metadata.mds || { echo "restart mds failed; the Privacy list changed but Spotlight reads it only after: sudo launchctl kickstart -k system/com.apple.metadata.mds"; exit 1; }
+		if ! /usr/sbin/chown "$owner" "$plist" || ! /bin/chmod "$mode" "$plist"; then
+			failed="restore the owner of $plist failed"
+			break
+		fi
+		if ! /bin/launchctl kickstart -k system/com.apple.metadata.mds; then
+			failed="restart mds failed; the Privacy list changed but Spotlight reads it only after: sudo launchctl kickstart -k system/com.apple.metadata.mds"
+			break
+		fi
 		check=0
-		while [ "$check" -lt 3 ] && sleep 2 && kept; do
+		rc=0
+		while [ "$check" -lt 3 ] && sleep 2; do
+			kept
+			rc=$?
+			[ "$rc" = 0 ] || break
 			check=$((check + 1))
 		done
-		[ "$check" = 3 ] && break
-		[ "$attempt" -ge 3 ] && { echo "mds kept replacing the Privacy list after $attempt restarts; run the command again"; exit 1; }
+		if [ "$check" = 3 ]; then
+			echo "DEVEX_SPOTLIGHT restarted mds"
+			break
+		fi
+		[ "$rc" = 2 ] && { failed="read the Privacy list failed"; break; }
+		[ "$attempt" -ge 3 ] && { failed="mds kept replacing the Privacy list after $attempt restarts; run the command again"; break; }
 		attempt=$((attempt + 1))
-		reapply
+		reapply || { failed=$err; break; }
 	done
-	echo "DEVEX_SPOTLIGHT restarted mds"
+	report
+	[ -z "$failed" ] || { echo "$failed"; exit 1; }
 }
 trap finish EXIT
 while [ $# -gt 0 ]; do
@@ -216,7 +246,13 @@ while [ $# -gt 0 ]; do
 			# mdutil can report success and leave the state unchanged, for
 			# example for a disk image on macOS 15.
 			read_state "$1" "$2"
-			[ "$current" = "$2" ] || { echo "macOS kept indexing of $1 ${current:-unknown} after mdutil -i $2: $state"; exit 1; }
+			if [ -z "$current" ]; then
+				# Record it: mdutil may have switched it.
+				echo "DEVEX_SPOTLIGHT index-$2 $1"
+				echo "could not confirm indexing of $1 after mdutil -i $2: $state"
+				exit 1
+			fi
+			[ "$current" = "$2" ] || { echo "macOS kept indexing of $1 $current after mdutil -i $2: $state"; exit 1; }
 			echo "DEVEX_SPOTLIGHT index-$2 $1"
 		fi
 		shift 2
@@ -228,8 +264,7 @@ while [ $# -gt 0 ]; do
 		if [ "$rc" = 0 ]; then
 			echo "DEVEX_SPOTLIGHT present $1"
 		elif [ "$rc" = 1 ]; then
-			add_entry "$1"
-			echo "DEVEX_SPOTLIGHT excluded $1"
+			add_entry "$1" || { echo "$err"; exit 1; }
 		else
 			echo "read the Privacy list failed"
 			exit 1
@@ -238,8 +273,7 @@ while [ $# -gt 0 ]; do
 		;;
 	include)
 		load
-		remove_entry "$1"
-		[ "$hits" = 0 ] || echo "DEVEX_SPOTLIGHT included $1"
+		remove_entry "$1" || { echo "$err"; exit 1; }
 		shift
 		;;
 	*)
