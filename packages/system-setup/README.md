@@ -150,6 +150,11 @@ spotlight:
   `mdutil -i on|off <volume>` and `plutil` on
   `/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist`, then
   restarts `mds` so it reads the new list. A denied prompt changes nothing.
+- After the restart DevEx checks that the list kept its changes (an `mds`
+  that is still starting can save its old copy) and applies them again, up
+  to three restarts. A volume switch counts only once `mdutil -s` shows the
+  new state: macOS 15 accepts `mdutil -i on` for a disk image but keeps
+  indexing off, and DevEx reports that as an error.
 - Reruns are safe: volumes that already match are skipped without a prompt,
   and directories already in the Privacy list are not added again or
   recorded. When the list did not change, `mds` is not restarted. Reading the
@@ -160,7 +165,9 @@ spotlight:
   added. `devex plugin run system-setup spotlight --restore <file>` switches
   those volumes back and removes only those directories. If an apply fails
   part way, the changes it made are still recorded.
-- Tested on macOS 15 and 26 (GitHub-hosted Apple silicon runners). Spotlight
+- Tested on macOS 15 and 26 (GitHub-hosted Apple silicon runners, with the
+  real binary and `mdfind`), and the preview, dry-run and denied-prompt paths
+  on macOS 27. Spotlight
   ignores `.metadata_never_index` files in directories on macOS 27, so DevEx
   does not use them.
 
