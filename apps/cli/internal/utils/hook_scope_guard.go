@@ -180,7 +180,7 @@ func readProtectedFile(path string) (protectedFileState, error) {
 	if err != nil {
 		return protectedFileState{}, err
 	}
-	state.dataExists, state.dataMode, state.dataOwner, state.dataID = true, target.Mode(), ownershipOf(target), identityOf(target)
+	state.dataExists, state.dataMode, state.dataOwner, state.dataID = true, target.Mode(), ownershipOf(target), identityOf(path, target)
 	if target.Mode().IsRegular() {
 		if state.data, err = os.ReadFile(path); err != nil {
 			return protectedFileState{}, err
@@ -312,7 +312,7 @@ func restoreContent(path string, data []byte, mode fs.FileMode, owner fileOwners
 			return fmt.Errorf("it is no longer a regular file; refusing to write it")
 		}
 		// Writing in place would also change every other name of a new inode.
-		if introducedHardLink(info, id) {
+		if introducedHardLink(path, info, id) {
 			return fmt.Errorf("it is now a hard link to another file; refusing to write it")
 		}
 		if err := os.Chmod(path, 0o600); err != nil {

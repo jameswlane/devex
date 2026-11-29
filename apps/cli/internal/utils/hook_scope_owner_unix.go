@@ -25,7 +25,7 @@ func ownershipOf(info os.FileInfo) fileOwnership {
 	return fileOwnership{uid: int(stat.Uid), gid: int(stat.Gid), known: true}
 }
 
-func identityOf(info os.FileInfo) fileIdentity {
+func identityOf(_ string, info os.FileInfo) fileIdentity {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return fileIdentity{}
@@ -34,12 +34,12 @@ func identityOf(info os.FileInfo) fileIdentity {
 }
 
 // introducedHardLink reports a different inode that has other names too.
-func introducedHardLink(info os.FileInfo, before fileIdentity) bool {
+func introducedHardLink(path string, info os.FileInfo, before fileIdentity) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !before.known {
 		return false
 	}
-	current := identityOf(info)
+	current := identityOf(path, info)
 	return current != before && uint64(stat.Nlink) > 1 //nolint:unconvert // Nlink is uint16 on darwin
 }
 
