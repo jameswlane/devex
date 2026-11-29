@@ -343,6 +343,14 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))[0]).To(Equal("/Applications/Ghostty.app"))
 		writeConfig(userConfig(), "base: &base {app: [/Applications/Ghostty.app]}\ndock:\n  <<: [*base]\n  replace: true\n")
 		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "app"`)))
+		imports := len(imported)
+		writeConfig(userConfig(), "dock:\n  \"<<\": {apps: [/Applications/Ghostty.app]}\n  replace: true\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "<<"`)))
+		Expect(imported).To(HaveLen(imports))
+
+		writeConfig(userConfig(), "a: &a\n  <<: *a\ndock: *a\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(HaveOccurred())
+		Expect(imported).To(HaveLen(imports))
 	})
 
 	It("fails instead of reporting success when the Dock never keeps the import", func() {

@@ -200,6 +200,13 @@ func loadDockConfig(explicit string, paths sdk.Paths) (*DockConfig, string, erro
 }
 
 func checkDockKeys(node *yaml.Node) error {
+	return checkDockKeysDepth(node, 0)
+}
+
+func checkDockKeysDepth(node *yaml.Node, depth int) error {
+	if depth > 16 {
+		return fmt.Errorf("line %d: YAML merges nest too deeply", node.Line)
+	}
 	for node.Kind == yaml.AliasNode && node.Alias != nil {
 		node = node.Alias
 	}
@@ -207,9 +214,9 @@ func checkDockKeys(node *yaml.Node) error {
 		return nil // Decode reports the type error
 	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		switch key := node.Content[i].Value; key {
-		case "replace", "apps", "folders", "remove":
-		case "<<": // YAML merge: check the merged mappings too
+		key := node.Content[i]
+		// Only a plain << is a merge; a quoted "<<" is an ordinary key.
+		if key.Tag == "!!merge" {
 			merged := node.Content[i+1]
 			for merged.Kind == yaml.AliasNode && merged.Alias != nil {
 				merged = merged.Alias
@@ -219,12 +226,16 @@ func checkDockKeys(node *yaml.Node) error {
 				sources = merged.Content
 			}
 			for _, source := range sources {
-				if err := checkDockKeys(source); err != nil {
+				if err := checkDockKeysDepth(source, depth+1); err != nil {
 					return err
 				}
 			}
+			continue
+		}
+		switch key.Value {
+		case "replace", "apps", "folders", "remove":
 		default:
-			return fmt.Errorf("line %d: unknown key %q; use replace, apps, folders or remove", node.Content[i].Line, key)
+			return fmt.Errorf("line %d: unknown key %q; use replace, apps, folders or remove", key.Line, key.Value)
 		}
 	}
 	return nil
