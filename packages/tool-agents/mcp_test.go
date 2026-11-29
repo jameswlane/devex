@@ -1344,6 +1344,19 @@ http_headers = { Authorization = "Bearer %s" }
 			Expect(redactedJSON).NotTo(ContainSubstring("json-next-line-secret"))
 			Expect(redactedJSON).To(ContainSubstring("\"--token\",\n        \"***\","))
 			Expect(redactedJSON).To(ContainSubstring(`"${SAFE_PASS}"`))
+
+			jsoncInput := "{\n  \"mcp\": {\"cli\": {\"command\": [\"mcp\", \"--token\", // the token\n    /* inline */ \"jsonc-comment-secret\"]}},\n}\n"
+			redactedJSONC := redactDiffContentFor(jsoncInput, true)
+			Expect(redactedJSONC).NotTo(ContainSubstring("jsonc-comment-secret"))
+			Expect(redactedJSONC).To(ContainSubstring("// the token"))
+
+			hashComment := "{\n  \"mcp\": {\"cli\": {/* see #123 */ \"command\": [\"mcp\", \"--token\", \"jsonc-hash-secret\"]}},\n}\n"
+			Expect(redactDiffContentFor(hashComment, true)).NotTo(ContainSubstring("jsonc-hash-secret"))
+
+			// Markdown keeps plain-text scanning: a URL's `//` or prose `/* */`
+			// must not hide a split flag value.
+			markdown := "See https://example.com/docs: `[\"--token\", \"md-split-secret\"]`\n"
+			Expect(redactDiffContentFor(markdown, false)).NotTo(ContainSubstring("md-split-secret"))
 		})
 
 		It("keys MCP ownership by resolved symlink destination so retargeting a symlinked config.toml reports conflict and does not delete unmanaged servers", func() {

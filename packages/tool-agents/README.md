@@ -56,7 +56,7 @@ DevEx tracks the list entries and MCP server names it added in `$DEVEX_STATE_DIR
 ## Rendering Guarantees
 
 - **Managed instructions block**: delimited by `<!-- >>> devex agents >>> -->` and `<!-- <<< devex agents <<< -->`. Every byte outside the block is preserved. Malformed markers return an error without writing.
-- **Order-preserving JSON merge**: preserves unknown keys, nested objects, and key order with 2-space indentation. Files containing JSON comments (`//`, `/* ... */`) or trailing commas return a clear error rather than silently stripping comments.
+- **Order-preserving JSON merge**: preserves unknown keys, nested objects, and key order with 2-space indentation. Strict `.json` files containing JSON comments (`//`, `/* ... */`) or trailing commas return a clear error rather than silently stripping comments. An existing OpenCode `opencode.jsonc` is edited in place instead: DevEx patches only the keys and array entries it changes, keeps comments, accepts trailing commas, and formats the result with the file's own indentation (trailing-comma placement may be normalized).
 - **Comment-preserving TOML editor**: updates only owned top-level scalar keys (`model`, `approval_policy`, `sandbox_mode`) and DevEx-managed `[mcp_servers.<name>]` tables (including `[mcp_servers.<name>.*]` subtables), preserving comments, ordering, and unmanaged tables byte-for-byte, and re-parses the result with a TOML parser before writing.
 - **Backups and idempotency**: creates one sibling `<file>.devex-bak-*` before the first modification of an existing file. Re-applying unchanged configuration is a byte-identical no-op (mtime unchanged, zero commands run, no new backup).
 

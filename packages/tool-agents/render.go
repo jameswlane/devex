@@ -11,6 +11,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/tailscale/hujson"
 )
 
 const (
@@ -624,7 +625,7 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 
 	// OpenCode reads both opencode.json and opencode.jsonc, with opencode.jsonc
 	// taking precedence when present. Target opencode.jsonc if it already exists
-	// (rejecting comments/trailing commas rather than stripping them), otherwise
+	// (editing it in place so comments and trailing commas survive), otherwise
 	// manage opencode.json.
 	jsonPath := filepath.Join(configDir, "opencode.json")
 	jsoncPath := filepath.Join(configDir, "opencode.jsonc")
@@ -683,12 +684,23 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 	}
 
 	var doc *jsonObject
-	if exists {
+	var jsoncAST *hujson.Value
+	switch {
+	case exists && isJSONCPath(settingsPath):
+		ast, parsed, parseErr := parseJSONCObject([]byte(before), settingsPath)
+		if parseErr != nil {
+			return AgentPlan{}, AgentManagedState{}, parseErr
+		}
+		doc = parsed
+		if !ast.IsStandard() {
+			jsoncAST = &ast
+		}
+	case exists:
 		doc, err = ParseJSONObject([]byte(before), settingsPath)
 		if err != nil {
 			return AgentPlan{}, AgentManagedState{}, err
 		}
-	} else {
+	default:
 		doc = &jsonObject{}
 	}
 	origDoc := doc.Clone()
@@ -726,6 +738,16 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 	plan.MCPConfigPath = resolvedSettingsPath
 
 	fp := buildJSONFilePlan(AgentOpenCode, settingsPath, before, exists, mode, origDoc, doc)
+	if jsoncAST != nil && fp.Action == actionUpdate {
+		after, patchErr := patchJSONC(*jsoncAST, before, origDoc, doc)
+		if patchErr != nil {
+			return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: %w", settingsPath, patchErr)
+		}
+		fp.After = after
+		if after == before {
+			fp.Action = actionUnchanged
+		}
+	}
 	fp.OwnsPermissions = true
 	fp.OwnsMCP = true
 	plan.Files = append(plan.Files, fp)
