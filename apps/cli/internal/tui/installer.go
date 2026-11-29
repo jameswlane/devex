@@ -1060,13 +1060,18 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	// keep the archive installer, as on the plain install path, and
 	// hook-driven definitions install through their own hooks.
 	userScript := osConfig.InstallMethod == "curlpipe" && osConfig.InstallScope == "user" && !installers.IsReleaseArchive(osConfig.DownloadURL) && !osConfig.IsHookDrivenCurlpipe()
-	if osConfig.InstallMethod == "deb" || osConfig.InstallMethod == "appimage" || userScript {
+	if osConfig.InstallMethod == "deb" || osConfig.InstallMethod == "appimage" || osConfig.InstallMethod == "winget" || userScript {
 		timeout := si.config.InstallationTimeout
 		if timeout <= 0 {
 			timeout = DefaultInstallerConfig().InstallationTimeout
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
+		if osConfig.InstallMethod == "winget" {
+			// winget has no shell form here: the plugin resolves the package
+			// ID and --scope, as on the plain install path.
+			return installPackagesWithPlugin(ctx, osConfig.InstallMethod, osConfig.InstallCommand, osConfig.Packages, osConfig.Options)
+		}
 		return installers.InstallArtifact(ctx, types.AppConfig{InstallMethod: osConfig.InstallMethod, InstallCommand: osConfig.InstallCommand, InstallScope: osConfig.InstallScope, SelfUpdating: osConfig.SelfUpdating, DownloadURL: osConfig.DownloadURL, Packages: osConfig.Packages, Options: osConfig.Options, Verification: osConfig.Verification})
 	}
 	if len(osConfig.Packages) > 0 || len(osConfig.Options) > 0 {
@@ -1106,6 +1111,16 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 
 // runPluginCommand runs a plugin install method step; tests replace it.
 var runPluginCommand = installers.RunPluginCommand
+
+// installPackagesWithPlugin sends a package request to the method's
+// package-manager plugin. Specs replace it to observe the request.
+var installPackagesWithPlugin = func(ctx context.Context, method, command string, packages, options []string) error {
+	plugin, ok := installers.GetInstaller(ctx, method).(*installers.PluginBasedInstaller)
+	if !ok {
+		return fmt.Errorf("required plugin package-manager-%s is unavailable", method)
+	}
+	return plugin.InstallPackages(ctx, command, packages, options)
+}
 
 // executeAptInstall handles APT package installation with GPG key validation
 func (si *StreamingInstaller) executeAptInstall(ctx context.Context, app types.CrossPlatformApp, osConfig *types.OSConfig) error {
