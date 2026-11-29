@@ -142,6 +142,13 @@ var _ = Describe("Install hook scope guard", func() {
 		Expect(os.ReadFile(existing)).To(Equal([]byte("# mine\n")))
 	})
 
+	It("allows a hook to create the missing ancestor of a link target with '.'", func() {
+		Expect(os.Symlink("new/./ssh-dir", filepath.Join(home, ".ssh"))).To(Succeed())
+
+		_, err := run(`mkdir "$HOME/new"`)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	It("refuses to restore through a link the hook made dangling elsewhere", func() {
 		real := filepath.Join(home, "real-zshrc")
 		Expect(os.WriteFile(real, []byte("# dotfiles\n"), 0o644)).To(Succeed())
