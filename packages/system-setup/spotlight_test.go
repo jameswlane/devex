@@ -269,6 +269,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Entry("duplicate", "  exclude:\n    - ~/Projects\n    - ~/Projects/\n", "listed twice"),
 		Entry("missing volume", "  indexing:\n    /Volumes/Gone: true\n", "/Volumes/Gone does not exist"),
 		Entry("unclean volume", "  indexing:\n    /Volumes/Work/: true\n", "clean absolute mount point"),
+		Entry("volume with a line break", "  indexing:\n    \"/Volumes/Work\\nArchive\": true\n", "clean absolute mount point"),
 		Entry("non-boolean", "  indexing:\n    /: maybe\n", "parse spotlight section"),
 		Entry("empty volume value", "  indexing:\n    /:\n", "needs true or false"),
 	)
@@ -355,6 +356,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 			Entry("relative path", `{"version":1,"excluded":["Projects"]}`),
 			Entry("line break", `{"version":1,"excluded":["/a\nb"]}`),
 			Entry("null state", `{"version":1,"indexing":{"/":null}}`),
+			Entry("volume with a line break", `{"version":1,"indexing":{"/Volumes/Work\nArchive":true}}`),
 		)
 	})
 

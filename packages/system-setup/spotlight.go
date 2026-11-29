@@ -61,7 +61,9 @@ type spotlightRecord struct {
 //	include <path>          remove path from the Privacy list if present
 //
 // It restarts mds only when the Privacy list changed, because mds reads the
-// list when it starts. Entries are matched by value: mds reorders the list.
+// list when it starts, then checks that the changes survived the restart and
+// applies them again if mds saved an old copy over them. Entries are matched
+// by value: mds reorders the list.
 // Each completed change prints one "DEVEX_SPOTLIGHT <op> <arg>" line. The
 // work runs in a subshell and the script itself always succeeds, printing
 // "DEVEX_SPOTLIGHT exit <status>" last: the macOS authorization adapter
@@ -70,10 +72,15 @@ type spotlightRecord struct {
 const spotlightScript = `plist=$1
 shift
 (
-set -u
+set -u -f
 pl=/usr/bin/plutil
 changed=0
 loaded=0
+added=
+removed=
+nl='
+'
+oldifs=$IFS
 # load reads the Privacy list's owner once, before the first change to it.
 load() {
 	[ "$loaded" = 1 ] && return 0
@@ -102,13 +109,75 @@ find_index() {
 	done
 	return 1
 }
+# add_entry and remove_entry change the list and remember the change, so
+# finish can check that it survived the mds restart.
+add_entry() {
+	changed=1
+	case $nl$added in *"$nl$1$nl"*) ;; *) added=$added$1$nl ;; esac
+	if ! $pl -extract Exclusions raw -o - "$plist" >/dev/null 2>&1; then
+		$pl -insert Exclusions -array "$plist" || { echo "create the Privacy list failed"; exit 1; }
+	fi
+	$pl -insert Exclusions -string "$1" -append "$plist" || { echo "add $1 to the Privacy list failed"; exit 1; }
+}
+remove_entry() {
+	case $nl$removed in *"$nl$1$nl"*) ;; *) removed=$removed$1$nl ;; esac
+	hits=0
+	while :; do
+		i=$(find_index "$1")
+		rc=$?
+		[ "$rc" = 1 ] && return 0
+		[ "$rc" = 0 ] || { echo "read the Privacy list failed"; exit 1; }
+		changed=1
+		$pl -remove "Exclusions.$i" "$plist" || { echo "remove $1 from the Privacy list failed"; exit 1; }
+		hits=$((hits + 1))
+	done
+}
+# kept reports whether every change is still in the list. An mds that was
+# still starting when the list changed can save its old copy over it.
+kept() {
+	IFS=$nl
+	for path in $added; do
+		find_index "$path" >/dev/null
+		rc=$?
+		[ "$rc" = 2 ] && { echo "read the Privacy list failed"; exit 1; }
+		[ "$rc" = 0 ] || { IFS=$oldifs; return 1; }
+	done
+	for path in $removed; do
+		find_index "$path" >/dev/null
+		rc=$?
+		[ "$rc" = 2 ] && { echo "read the Privacy list failed"; exit 1; }
+		[ "$rc" = 1 ] || { IFS=$oldifs; return 1; }
+	done
+	IFS=$oldifs
+	return 0
+}
+reapply() {
+	IFS=$nl
+	for path in $added; do
+		find_index "$path" >/dev/null || add_entry "$path"
+	done
+	for path in $removed; do
+		remove_entry "$path"
+	done
+	IFS=$oldifs
+}
 finish() {
-	if [ "$changed" = 1 ]; then
+	[ "$changed" = 1 ] || return 0
+	attempt=1
+	while :; do
 		# plutil rewrites the file as root:wheel; mds owns it as _mds_stores.
 		/usr/sbin/chown "$owner" "$plist" && /bin/chmod "$mode" "$plist" || { echo "restore the owner of $plist failed"; exit 1; }
 		/bin/launchctl kickstart -k system/com.apple.metadata.mds || { echo "restart mds failed; the Privacy list changed but Spotlight reads it only after: sudo launchctl kickstart -k system/com.apple.metadata.mds"; exit 1; }
-		echo "DEVEX_SPOTLIGHT restarted mds"
-	fi
+		check=0
+		while [ "$check" -lt 3 ] && sleep 2 && kept; do
+			check=$((check + 1))
+		done
+		[ "$check" = 3 ] && break
+		[ "$attempt" -ge 3 ] && { echo "mds kept replacing the Privacy list after $attempt restarts; run the command again"; exit 1; }
+		attempt=$((attempt + 1))
+		reapply
+	done
+	echo "DEVEX_SPOTLIGHT restarted mds"
 }
 trap finish EXIT
 while [ $# -gt 0 ]; do
@@ -146,11 +215,7 @@ while [ $# -gt 0 ]; do
 		if [ "$rc" = 0 ]; then
 			echo "DEVEX_SPOTLIGHT present $1"
 		elif [ "$rc" = 1 ]; then
-			changed=1
-			if ! $pl -extract Exclusions raw -o - "$plist" >/dev/null 2>&1; then
-				$pl -insert Exclusions -array "$plist" || { echo "create the Privacy list failed"; exit 1; }
-			fi
-			$pl -insert Exclusions -string "$1" -append "$plist" || { echo "add $1 to the Privacy list failed"; exit 1; }
+			add_entry "$1"
 			echo "DEVEX_SPOTLIGHT excluded $1"
 		else
 			echo "read the Privacy list failed"
@@ -160,15 +225,8 @@ while [ $# -gt 0 ]; do
 		;;
 	include)
 		load
-		while :; do
-			i=$(find_index "$1")
-			rc=$?
-			[ "$rc" = 1 ] && break
-			[ "$rc" = 0 ] || { echo "read the Privacy list failed"; exit 1; }
-			changed=1
-			$pl -remove "Exclusions.$i" "$plist" || { echo "remove $1 from the Privacy list failed"; exit 1; }
-			echo "DEVEX_SPOTLIGHT included $1"
-		done
+		remove_entry "$1"
+		[ "$hits" = 0 ] || echo "DEVEX_SPOTLIGHT included $1"
 		shift
 		;;
 	*)
@@ -313,7 +371,7 @@ func (p *SystemSetupPlugin) planSpotlight(ctx context.Context, cfg *SpotlightCon
 		fmt.Println("\nIndexing:")
 	}
 	for _, volume := range volumes {
-		if !filepath.IsAbs(volume) || filepath.Clean(volume) != volume {
+		if !filepath.IsAbs(volume) || filepath.Clean(volume) != volume || strings.ContainsAny(volume, "\x00\r\n") {
 			return nil, fmt.Errorf("indexing volume %q must be a clean absolute mount point such as /", volume)
 		}
 		if cfg.Indexing[volume] == nil {
@@ -552,7 +610,7 @@ func (p *SystemSetupPlugin) restoreSpotlight(ctx context.Context, path string, d
 	slices.Sort(volumes)
 	for _, volume := range volumes {
 		previous := record.Indexing[volume]
-		if !filepath.IsAbs(volume) || filepath.Clean(volume) != volume || previous == nil {
+		if !filepath.IsAbs(volume) || filepath.Clean(volume) != volume || strings.ContainsAny(volume, "\x00\r\n") || previous == nil {
 			return fmt.Errorf("%s is not a DevEx Spotlight record: bad volume %q", path, volume)
 		}
 		fmt.Printf("Indexing %s: back to %s\n", volume, onOff(*previous))
