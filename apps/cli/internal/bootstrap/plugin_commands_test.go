@@ -37,9 +37,9 @@ var _ = Describe("Registered plugin commands", func() {
 	var execute, executeRoot func(context.Context, ...string) error
 
 	script := func(name, version string) []byte {
-		info, err := json.Marshal(sdk.PluginInfo{Name: name, Version: version, Description: "recorder", Commands: []sdk.PluginCommand{{Name: "record"}, {Name: "fail"}, {Name: "wait"}}})
+		info, err := json.Marshal(sdk.PluginInfo{Name: name, Version: version, Description: "recorder", Commands: []sdk.PluginCommand{{Name: "record"}, {Name: "fail"}, {Name: "wait"}, {Name: "env"}}})
 		Expect(err).NotTo(HaveOccurred())
-		return []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\ncase \"$1\" in\n fail) echo failure >&2; exit 23;;\n wait) exec sleep 30;;\nesac\nprintf '%s\\n' \"$@\"\ncat\necho diagnostic >&2\n")
+		return []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\ncase \"$1\" in\n fail) echo failure >&2; exit 23;;\n wait) exec sleep 30;;\n env) echo \"DEVEX_DRY_RUN=$DEVEX_DRY_RUN\"; exit 0;;\nesac\nprintf '%s\\n' \"$@\"\ncat\necho diagnostic >&2\n")
 	}
 	install := func(name, version string) string {
 		path := filepath.Join(dir, "devex-plugin-"+name)
@@ -185,7 +185,7 @@ var _ = Describe("Registered plugin commands", func() {
 		Expect(stdout.String()).To(ContainSubstring("Would remove recorder"))
 		Expect(stdout.String()).To(ContainSubstring("Binary: " + path))
 		Expect(stdout.String()).To(ContainSubstring("Install record: " + recordPath))
-		Expect(stdout.String()).To(ContainSubstring("Commands that would stop working: devex plugin run recorder {record, fail, wait}"))
+		Expect(stdout.String()).To(ContainSubstring("Commands that would stop working: devex plugin run recorder {record, fail, wait, env}"))
 		Expect(path).To(BeAnExistingFile())
 		Expect(recordPath).To(BeAnExistingFile())
 		data, err := os.ReadFile(recordPath)
@@ -216,6 +216,15 @@ var _ = Describe("Registered plugin commands", func() {
 		Expect(stdout.String()).To(Equal("record\n--literal\ntwo words\n--\n-x\ninput\n"))
 		Expect(requests).To(BeEmpty())
 	})
+	It("passes the global dry-run setting to the plugin", func() {
+		install("recorder", "1.0.0")
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "")
+		Expect(executeRoot(context.Background(), "plugin", "run", "recorder", "env")).To(Succeed())
+		Expect(stdout.String()).To(Equal("DEVEX_DRY_RUN=\n"))
+		Expect(executeRoot(context.Background(), "--dry-run", "plugin", "run", "recorder", "env")).To(Succeed())
+		Expect(stdout.String()).To(Equal("DEVEX_DRY_RUN=true\n"))
+	})
+
 	It("shows run help instead of treating --help as a plugin name", func() {
 		Expect(execute(context.Background(), "run", "--help")).To(Succeed())
 		Expect(stdout.String()).To(ContainSubstring("run <name> <command> [args...]"))

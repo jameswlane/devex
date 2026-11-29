@@ -823,7 +823,12 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	if !interaction.IsInteractiveMode() {
 		ctx = sdk.WithUnattended(ctx)
 	}
-	return b.manager.ExecutePluginWithIO(ctx, args[0], args[1:], sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()})
+	opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}}
+	// The plugin cannot see a --dry-run flag DevEx consumed, so pass it on.
+	if viper.GetBool("dry-run") {
+		opts.Env = []string{"DEVEX_DRY_RUN=true"}
+	}
+	return b.manager.ExecutePluginWithOptions(ctx, args[0], args[1:], opts)
 }
 
 func (b *PluginBootstrap) handleRemovePlugin(cmd *cobra.Command, args []string) error {

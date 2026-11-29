@@ -2,4 +2,20 @@ platforms:
   - macos
 themes: null
 settings: null
+# Dock items, applied with `devex plugin run system-setup dock --apply` (preview without
+# --apply). Set this in ~/.config/devex/config/system/macos/config.yaml.
+# apps and folders are ordered absolute paths (~/ is expanded). The listed
+# items go first in this order; other Dock items stay after them in their
+# current order, except those under remove. replace: true keeps only the
+# listed items. Missing paths are skipped. Each apply backs up the Dock first.
+#
+# dock:
+#   replace: false
+#   apps:
+#     - /Applications/Safari.app
+#     - /System/Applications/Utilities/Terminal.app
+#   folders:
+#     - ~/Downloads
+#   remove:
+#     - /System/Applications/Music.app
 dock: null
