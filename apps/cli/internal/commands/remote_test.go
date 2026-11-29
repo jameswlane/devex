@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -360,7 +361,11 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 		// base appearing on PATH drops it from the roots, so its lifecycle
 		// (its post-install hook) would no longer run as confirmed.
 		bin := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(bin, "base"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		shim := "base"
+		if runtime.GOOS == "windows" {
+			shim += ".cmd"
+		}
+		Expect(os.WriteFile(filepath.Join(bin, shim), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
 		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		err := install(settings, "git", "--non-interactive", "--expect-plan", confirmed)
 		Expect(err).To(MatchError(ContainSubstring(agentapi.PlanChangedMessage)))

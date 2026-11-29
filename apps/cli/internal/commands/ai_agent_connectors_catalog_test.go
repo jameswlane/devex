@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 
@@ -149,6 +150,12 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 				}
 				bin := GinkgoT().TempDir()
 				GinkgoT().Setenv("PATH", bin)
+				// Node on PATH must not count as the wrapped npm agent.
+				node := "node"
+				if runtime.GOOS == "windows" {
+					node += ".cmd"
+				}
+				Expect(os.WriteFile(filepath.Join(bin, node), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
 				plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
 				Expect(err).NotTo(HaveOccurred(), platform)
 				Expect(plan.DependencyOrder).To(ContainElement(agent), platform)
@@ -156,7 +163,11 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 				// The connector's own mise command installs node@24.
 				Expect(plan.DependencyOrder).NotTo(ContainElement("Node.js"), platform)
 
-				Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+				shim := binary
+				if runtime.GOOS == "windows" {
+					shim += ".cmd"
+				}
+				Expect(os.WriteFile(filepath.Join(bin, shim), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
 				plan, err = agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
 				Expect(err).NotTo(HaveOccurred(), platform)
 				Expect(plan.DependencyOrder).NotTo(ContainElement(agent), platform)

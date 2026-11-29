@@ -53,14 +53,14 @@ var _ = Describe("Plan digests", func() {
 		Entry("the dependency order changes", func(c *types.OSConfig) { c.Dependencies = []string{"lib", "base"} }),
 	)
 
-	It("binds the selected roots, not only the planned order", func() {
+	It("runs the roots in the planned order, dependencies first", func() {
+		// The missing dependency base installs first, and lib moves before
+		// app, which depends on it (#721).
 		confirmed := resolve(base(), []string{"app", "lib"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
-		reordered := resolve(base(), []string{"base", "lib", "app"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
-		Expect(reordered.Plan).To(Equal(confirmed.Plan), "both requests plan the same dependency order")
-		// The missing dependency base installs first (#721).
-		Expect(confirmed.RootNames()).To(Equal([]string{"base", "app", "lib"}))
-		Expect(reordered.RootNames()).To(Equal([]string{"base", "lib", "app"}))
-		Expect(reordered.Digest).NotTo(Equal(confirmed.Digest))
+		Expect(confirmed.RootNames()).To(Equal([]string{"base", "lib", "app"}))
+		Expect(confirmed.RootNames()).To(Equal(confirmed.Plan.DependencyOrder))
+		narrowed := resolve(base(), []string{"lib"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
+		Expect(narrowed.Digest).NotTo(Equal(confirmed.Digest))
 	})
 
 	DescribeTable("binds the execution policy",

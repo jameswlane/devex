@@ -9,6 +9,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -36,7 +37,9 @@ func dependencyAliases(apps []types.CrossPlatformApp) map[string]string {
 // app, are unsupported on this platform, are already present (tracked by
 // DevEx or with their command on PATH), or are a mise tool the dependent's
 // own mise command installs are left out, so their hooks never run again.
-// Selected apps keep their order and chosen channel.
+// Selected apps keep their chosen channel and order, except that a selected
+// app another selected app depends on moves before it, so paths that run the
+// list in order (rollback batches) install dependencies first.
 func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prefs channels.Preferences, repo types.Repository) ([]types.CrossPlatformApp, error) {
 	if len(apps) == 0 {
 		return apps, nil
@@ -46,26 +49,38 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 	for _, app := range all {
 		catalog[normalizeInstallLookup(app.Name)] = app
 	}
-	aliases := dependencyAliases(all)
-	selected := make(map[string]bool, len(apps))
+	aliases := dependencyAliases(append(all, apps...))
+	selected := make(map[string]types.CrossPlatformApp, len(apps))
 	for _, app := range apps {
-		selected[normalizeInstallLookup(app.Name)] = true
+		key := normalizeInstallLookup(app.Name)
+		if _, seen := selected[key]; !seen {
+			selected[key] = app
+		}
 	}
 	var (
 		expanded []types.CrossPlatformApp
 		failures []error
 	)
-	added := map[string]bool{}
+	emitted := map[string]bool{}
 	visiting := map[string]bool{}
-	var visit func(dependent types.CrossPlatformApp)
-	visit = func(dependent types.CrossPlatformApp) {
-		cfg := dependent.GetOSConfig()
+	var visit func(app types.CrossPlatformApp)
+	visit = func(app types.CrossPlatformApp) {
+		key := normalizeInstallLookup(app.Name)
+		if emitted[key] || visiting[key] {
+			return
+		}
+		visiting[key] = true
+		cfg := app.GetOSConfig()
 		for _, name := range cfg.Dependencies {
-			key := aliases[normalizeInstallLookup(name)]
-			if key == "" || selected[key] || added[key] || visiting[key] {
+			depKey := aliases[normalizeInstallLookup(name)]
+			if depKey == "" || depKey == key || emitted[depKey] || visiting[depKey] {
 				continue
 			}
-			dependency, ok := catalog[key]
+			if chosen, requested := selected[depKey]; requested {
+				visit(chosen)
+				continue
+			}
+			dependency, ok := catalog[depKey]
 			if !ok || !dependency.IsSupported() {
 				continue
 			}
@@ -74,19 +89,17 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			}
 			resolved, _, err := channels.ResolveForInstall(dependency, prefs, channels.InstalledChannelForApp(repo, dependency))
 			if err != nil {
-				failures = append(failures, fmt.Errorf("dependency %s of %s: %w", dependency.Name, dependent.Name, err))
+				failures = append(failures, fmt.Errorf("dependency %s of %s: %w", dependency.Name, app.Name, err))
 				continue
 			}
-			visiting[key] = true
 			visit(resolved)
-			delete(visiting, key)
-			added[key] = true
-			expanded = append(expanded, resolved)
 		}
+		delete(visiting, key)
+		emitted[key] = true
+		expanded = append(expanded, app)
 	}
 	for _, app := range apps {
 		visit(app)
-		expanded = append(expanded, app)
 	}
 	if len(failures) > 0 {
 		return nil, errors.Join(failures...)
@@ -97,6 +110,11 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 // dependencyPresent reports whether a dependency is already on this host:
 // DevEx tracks it, or its declared binary or command is found.
 func dependencyPresent(repo types.Repository, app types.CrossPlatformApp) bool {
+	// A dependency whose last install failed partway (a post-install hook,
+	// say) runs again, even though its binary may already be there.
+	if repo != nil && tui.LifecycleUnfinished(repo, app.Name) {
+		return false
+	}
 	if repo != nil {
 		if existing, err := repo.GetApp(app.Name); err == nil && existing != nil {
 			return true
@@ -133,7 +151,10 @@ func dependencyCommands(name string, cfg types.OSConfig) []string {
 	}
 	add(strings.ToLower(name))
 	if cfg.InstallMethod == "mise" {
-		for _, tool := range miseTools(cfg.InstallCommand) {
+		// Only a single-tool command names the app's own binary: in
+		// "node@24 npm:pkg" node is the runtime, not the app.
+		if tools := miseTools(cfg.InstallCommand); len(tools) == 1 {
+			tool := tools[0]
 			if i := strings.LastIndexAny(tool, ":/"); i >= 0 {
 				tool = tool[i+1:]
 			}

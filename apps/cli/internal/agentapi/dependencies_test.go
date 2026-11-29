@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -33,6 +35,9 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		}}
 	}
 	onPath := func(binary string) {
+		if runtime.GOOS == "windows" {
+			binary += ".cmd"
+		}
 		Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
 	}
 	selectNames := func(repo types.Repository, names ...string) []string {
@@ -87,9 +92,11 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		Expect(snapshot.RootNames()).To(Equal(plan.DependencyOrder))
 	})
 
-	It("adds a shared dependency once and keeps a requested dependency where the user put it", func() {
+	It("adds a shared dependency once and moves a requested dependency before its dependent", func() {
 		Expect(selectNames(nil, "Claude Squad", "amux")).To(Equal([]string{"tmux", "Git", "curl", "GitHub CLI", "Claude Squad", "Rust", "amux"}))
-		Expect(selectNames(nil, "amux", "tmux")).To(Equal([]string{"Rust", "amux", "tmux"}))
+		// Rollback batches run the list in order, so tmux must come first.
+		Expect(selectNames(nil, "amux", "tmux")).To(Equal([]string{"tmux", "Rust", "amux"}))
+		Expect(selectNames(nil, "Git", "tmux")).To(Equal([]string{"Git", "tmux"}))
 	})
 
 	It("leaves out dependencies whose command is on PATH, so their hooks never run again", func() {
@@ -104,11 +111,26 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		Expect(plan.Apps[1].Dependencies).To(Equal([]string{"tmux", "Git", "gh", "MacHelper"}))
 	})
 
-	It("leaves out dependencies DevEx already tracks", func() {
+	It("leaves out dependencies DevEx already tracks, unless their last install did not finish", func() {
 		repo := mocks.NewMockRepository()
 		Expect(repo.AddApp("tmux")).To(Succeed())
 		Expect(repo.AddApp("Rust")).To(Succeed())
 		Expect(selectNames(repo, "amux")).To(Equal([]string{"amux"}))
+
+		onPath("tmux")
+		Expect(tui.RecordLifecycle(repo, "tmux", false)).To(Succeed())
+		Expect(selectNames(repo, "amux")).To(Equal([]string{"tmux", "amux"}))
+	})
+
+	It("does not take the runtime of a multi-tool mise command for the app itself", func() {
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+			types.CrossPlatformApp{Name: "Wrapped Agent", Category: "AI Coding Agents", Linux: types.OSConfig{
+				InstallMethod: "mise", InstallCommand: "node@24 npm:wrapped-agent@latest", UninstallCommand: "npm:wrapped-agent",
+			}},
+			apt("Wrapper", "wrapper", "Wrapped Agent"),
+		)
+		onPath("node")
+		Expect(selectNames(nil, "Wrapper")).To(Equal([]string{"Wrapped Agent", "Wrapper"}))
 	})
 
 	It("leaves out a mise tool the dependent's own mise command installs", func() {
