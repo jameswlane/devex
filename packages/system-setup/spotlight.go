@@ -165,13 +165,20 @@ reapply() {
 # record never lists an exclusion that mds dropped. An unreadable list counts
 # as changed: undoing a change that is not there does nothing.
 report() {
+	missing=0
 	IFS=$nl
 	for path in $added; do
 		find_index "$path" >/dev/null
-		[ "$?" = 1 ] || echo "DEVEX_SPOTLIGHT excluded $path"
+		rc=$?
+		[ "$rc" = 1 ] && missing=1
+		[ "$rc" = 1 ] || echo "DEVEX_SPOTLIGHT excluded $path"
 	done
 	for path in $removed; do
-		find_index "$path" >/dev/null || echo "DEVEX_SPOTLIGHT included $path"
+		if find_index "$path" >/dev/null; then
+			missing=1
+		else
+			echo "DEVEX_SPOTLIGHT included $path"
+		fi
 	done
 	IFS=$oldifs
 }
@@ -226,9 +233,19 @@ finish() {
 		[ "$rc" = 2 ] && { failed="read the Privacy list failed"; break; }
 		[ "$attempt" -ge 3 ] && { failed="mds kept replacing the Privacy list after $attempt restarts; run the command again"; break; }
 		attempt=$((attempt + 1))
-		reapply || { failed=$err; break; }
+		if ! reapply; then
+			# Leave what was written readable by mds, and let it load it.
+			failed=$err
+			/usr/sbin/chown "$owner" "$plist"
+			/bin/chmod "$mode" "$plist"
+			/bin/launchctl kickstart -k system/com.apple.metadata.mds
+			break
+		fi
 	done
 	report
+	if [ -z "$failed" ] && [ "$missing" = 1 ]; then
+		failed="mds dropped a Privacy list change after restarting; run the command again"
+	fi
 	[ -z "$failed" ] || { echo "$failed"; exit 1; }
 }
 trap finish EXIT
