@@ -170,12 +170,15 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 	if err != nil {
 		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 	}
-	// Prerequisites go first; order them after their own dependencies again.
-	withPrerequisites, err = expandDependencies(withPrerequisites, s, prereqPrefs, r.Repo)
+	withPrerequisites, prereqWarnings := filterHeadlessApplications(withPrerequisites)
+	// Prerequisites go first; order everything after its dependencies and
+	// sandbox prerequisites again, adding the prerequisites' own dependencies.
+	ordered, err := expandDependencies(withPrerequisites, s, prereqPrefs, r.Repo)
 	if err != nil {
 		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 	}
-	expanded, prereqWarnings := filterHeadlessApplications(withPrerequisites)
+	expanded, orderedWarnings := filterHeadlessApplications(ordered)
+	prereqWarnings = append(prereqWarnings, orderedWarnings...)
 	if r.RefuseChannelSwitch && r.Repo != nil {
 		if switchErr := channels.CheckRefusedChannelSwitches(r.Repo, expanded); switchErr != nil {
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: switchErr.Error(), cause: switchErr}

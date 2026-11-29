@@ -38,8 +38,9 @@ func dependencyAliases(apps []types.CrossPlatformApp) map[string]string {
 // DevEx or with their command on PATH), or are a mise tool the dependent's
 // own mise command installs are left out, so their hooks never run again.
 // Selected apps keep their chosen channel and order, except that a selected
-// app another selected app depends on moves before it, so paths that run the
-// list in order (rollback batches) install dependencies first.
+// app another selected app depends on, or lists as a sandbox prerequisite,
+// moves before it, so paths that run the list in order (rollback batches)
+// install those first.
 func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prefs channels.Preferences, repo types.Repository) ([]types.CrossPlatformApp, error) {
 	if len(apps) == 0 {
 		return apps, nil
@@ -93,6 +94,13 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 				continue
 			}
 			visit(resolved)
+		}
+		// Selected sandbox prerequisites order before the app too.
+		for _, name := range cfg.SandboxPrerequisites {
+			prereqKey := normalizeInstallLookup(name)
+			if chosen, requested := selected[prereqKey]; requested && prereqKey != key {
+				visit(chosen)
+			}
 		}
 		delete(visiting, key)
 		emitted[key] = true

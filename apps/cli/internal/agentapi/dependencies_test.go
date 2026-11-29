@@ -9,6 +9,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -131,6 +132,29 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Agent"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.DependencyOrder).To(Equal([]string{"Runtime", "Helper", "Agent"}))
+	})
+
+	It("orders apps after both their dependencies and their sandbox prerequisites", func() {
+		helper := apt("Helper", "helper", "Runtime")
+		runtimeApp := apt("Runtime", "runtime")
+		runtimeApp.Linux.SandboxPrerequisites = []string{"Booster"}
+		agent := apt("Agent", "agent")
+		agent.Linux.SandboxPrerequisites = []string{"Helper"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Booster", "booster"), runtimeApp, helper, agent)
+		Expect(selectNames(nil, "Agent", "Runtime")).To(Equal([]string{"Booster", "Runtime", "Helper", "Agent"}))
+	})
+
+	It("does not add the dependencies of a graphical sandbox prerequisite skipped on a headless host", func() {
+		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))
+		gui := apt("GUI Helper", "gui-helper", "Runtime")
+		gui.DesktopEnvironments = []string{"graphical"}
+		agent := apt("Terminal Agent", "terminal-agent")
+		agent.Linux.SandboxPrerequisites = []string{"GUI Helper"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Runtime", "runtime"), gui, agent)
+		result, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Terminal Agent"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(result.Apps)).To(Equal([]string{"Terminal Agent"}))
+		Expect(result.Warnings).To(Equal([]string{agentapi.HeadlessSkipMessage("GUI Helper")}))
 	})
 
 	It("does not take the runtime of a multi-tool mise command for the app itself", func() {
