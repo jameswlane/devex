@@ -84,7 +84,9 @@ load() {
 # find_index prints the index of $1 and returns 0, returns 1 when absent and
 # 2 when the list cannot be read.
 find_index() {
-	if ! n=$($pl -extract Exclusions raw -o - "$plist" 2>/dev/null); then
+	if ! n=$($pl -extract Exclusions raw -expect array -o - "$plist" 2>/dev/null); then
+		# Exclusions exists but is not an array, or the file is unreadable.
+		$pl -extract Exclusions raw -o /dev/null "$plist" >/dev/null 2>&1 && return 2
 		$pl -lint "$plist" >/dev/null 2>&1 || return 2
 		return 1
 	fi
@@ -114,16 +116,30 @@ while [ $# -gt 0 ]; do
 	shift
 	case $op in
 	index)
-		state=$(/usr/bin/mdutil -s "$1" 2>&1)
-		case $2:$state in
-		on:*"Indexing enabled"* | off:*"disabled"*)
-			echo "DEVEX_SPOTLIGHT index-same $1"
-			;;
+		# Skip the header line, which names the volume, and wait out the
+		# transitioning state mds reports for a few seconds after a restart.
+		tries=0
+		while :; do
+			state=$(/usr/bin/mdutil -s "$1" 2>&1 | /usr/bin/sed 1d)
+			case $state in *Transitioning*) ;; *) break ;; esac
+			tries=$((tries + 1))
+			[ "$tries" -ge 15 ] && break
+			sleep 1
+		done
+		case $state in
+		*"Indexing enabled."*) current=on ;;
+		*"Indexing disabled."* | *"Indexing and searching disabled."*) current=off ;;
 		*)
-			/usr/bin/mdutil -i "$2" "$1" >/dev/null || { echo "mdutil -i $2 $1 failed"; exit 1; }
-			echo "DEVEX_SPOTLIGHT index-$2 $1"
+			echo "read the indexing state of $1 failed: $state"
+			exit 1
 			;;
 		esac
+		if [ "$current" = "$2" ]; then
+			echo "DEVEX_SPOTLIGHT index-same $1"
+		else
+			/usr/bin/mdutil -i "$2" "$1" >/dev/null || { echo "mdutil -i $2 $1 failed"; exit 1; }
+			echo "DEVEX_SPOTLIGHT index-$2 $1"
+		fi
 		shift 2
 		;;
 	exclude)
@@ -251,6 +267,10 @@ func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, args []string) 
 		return nil
 	}
 	if _, err := writeSpotlightRecord(paths, backup, applied); err != nil {
+		// Print the record so the changes can still be undone by hand.
+		if data, marshalErr := json.Marshal(applied); marshalErr == nil {
+			fmt.Printf("Save this as a .json file and pass it to --restore: %s\n", data)
+		}
 		return errors.Join(runErr, err)
 	}
 	if runErr != nil {
@@ -409,10 +429,12 @@ func (p *SystemSetupPlugin) spotlightIndexing(ctx context.Context, volume string
 const spotlightStatusAttempts = 15
 
 func parseMdutilStatus(volume, text string) (bool, error) {
+	// The first line names the volume, which may contain any of the words.
+	_, status, _ := strings.Cut(text, "\n")
 	switch {
-	case strings.Contains(text, "Indexing enabled"):
+	case strings.Contains(status, "Indexing enabled."):
 		return true, nil
-	case strings.Contains(text, "Indexing disabled"), strings.Contains(text, "Indexing and searching disabled"):
+	case strings.Contains(status, "Indexing disabled."), strings.Contains(status, "Indexing and searching disabled."):
 		return false, nil
 	case strings.Contains(text, "invalid path"):
 		return false, fmt.Errorf("indexing volume %s does not exist", volume)

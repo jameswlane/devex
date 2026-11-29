@@ -364,6 +364,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Entry("enabled", "/:\n\tIndexing enabled. ", true, ""),
 		Entry("disabled", "/:\n\tIndexing disabled.", false, ""),
 		Entry("searching disabled", "/x:\n\tIndexing and searching disabled.", false, ""),
+		Entry("volume name with status words", "/Volumes/Indexing disabled. backup:\n\tIndexing enabled. ", true, ""),
 		Entry("transitioning", "/x:\n\tError: unexpected indexing state.  kMDConfigSearchLevelTransitioning", false, "unexpected mdutil -s output"),
 	)
 })
