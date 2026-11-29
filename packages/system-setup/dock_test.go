@@ -42,6 +42,8 @@ var _ = Describe("macOS Dock management", func() {
 		current     map[string]any
 		live        []byte
 		dockReverts int
+		lateReverts int
+		exports     int
 		existing    map[string]bool
 		oldAdapter  sdk.PrivilegeAdapter
 		oldResolver func() sdk.PrivilegeResolver
@@ -89,18 +91,24 @@ var _ = Describe("macOS Dock management", func() {
 		plugin.commandOutput = func(_ context.Context, name string, args ...string) ([]byte, error) {
 			Expect(name).To(Equal("defaults"))
 			Expect(args).To(Equal([]string{"export", "com.apple.dock", "-"}))
+			// A late revert: the Dock saves its old items after the first check.
+			if exports++; lateReverts > 0 && exports == 2 {
+				live = nil
+				lateReverts--
+			}
 			if live != nil {
 				return live, nil
 			}
 			return plist.MarshalIndent(current, plist.XMLFormat, "\t")
 		}
 		plugin.dockSettle = time.Nanosecond
-		live, dockReverts = nil, 0
+		live, dockReverts, lateReverts, exports = nil, 0, 0, 0
 		adapter = &recordingPrivilegeAdapter{}
 		oldAdapter = sdk.DefaultPrivilegeAdapter
 		oldResolver = sdk.NewPrivilegeResolver
 		sdk.DefaultPrivilegeAdapter = &importCapturingAdapter{inner: adapter, imported: &imported, onRestart: func() {
 			// The restarted Dock keeps the import unless a revert is queued.
+			exports = 0
 			if dockReverts > 0 {
 				dockReverts--
 				return
@@ -312,6 +320,29 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
 		Expect(imported).To(HaveLen(2))
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).NotTo(ContainElement("/System/Applications/Music.app"))
+	})
+
+	It("imports again when the Dock saves its old items after a first matching check", func() {
+		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
+		lateReverts = 1
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(imported).To(HaveLen(2))
+	})
+
+	It("compares the kept Dock by file identity", func() {
+		plugin.sameFile = func(a, b string) bool {
+			return (a == "/Applications/Safari.app") != (b == "/Applications/Safari.app") && (a == "/System/Cryptexes/App/System/Applications/Safari.app" || b == "/System/Cryptexes/App/System/Applications/Safari.app")
+		}
+		Expect(plugin.sameLayout([]string{"/Applications/Safari.app", "|"}, []string{"/System/Cryptexes/App/System/Applications/Safari.app", "|"})).To(BeTrue())
+		Expect(plugin.sameLayout([]string{"/Applications/Mail.app", "|"}, []string{"|", "/Applications/Mail.app"})).To(BeFalse())
+	})
+
+	It("checks keys merged into the dock section", func() {
+		writeConfig(userConfig(), "dock:\n  <<: {apps: [/Applications/Ghostty.app]}\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))[0]).To(Equal("/Applications/Ghostty.app"))
+		writeConfig(userConfig(), "base: &base {app: [/Applications/Ghostty.app]}\ndock:\n  <<: [*base]\n  replace: true\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "app"`)))
 	})
 
 	It("fails instead of reporting success when the Dock never keeps the import", func() {

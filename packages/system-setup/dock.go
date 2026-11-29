@@ -209,6 +209,20 @@ func checkDockKeys(node *yaml.Node) error {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		switch key := node.Content[i].Value; key {
 		case "replace", "apps", "folders", "remove":
+		case "<<": // YAML merge: check the merged mappings too
+			merged := node.Content[i+1]
+			for merged.Kind == yaml.AliasNode && merged.Alias != nil {
+				merged = merged.Alias
+			}
+			sources := []*yaml.Node{merged}
+			if merged.Kind == yaml.SequenceNode {
+				sources = merged.Content
+			}
+			for _, source := range sources {
+				if err := checkDockKeys(source); err != nil {
+					return err
+				}
+			}
 		default:
 			return fmt.Errorf("line %d: unknown key %q; use replace, apps, folders or remove", node.Content[i].Line, key)
 		}
@@ -437,11 +451,12 @@ func (p *SystemSetupPlugin) importDock(ctx context.Context, encoded []byte) erro
 
 const dockImportAttempts = 3
 
-// dockLayout summarizes the item order of a Dock plist for comparison.
-func dockLayout(data []byte) (string, error) {
+// dockLayout lists the items of a Dock plist in order: the file path of each
+// tile (or its label when it has none), with "|" between apps and others.
+func dockLayout(data []byte) ([]string, error) {
 	var domain map[string]any
 	if _, err := plist.Unmarshal(data, &domain); err != nil {
-		return "", fmt.Errorf("parse Dock preferences: %w", err)
+		return nil, fmt.Errorf("parse Dock preferences: %w", err)
 	}
 	apps := dockItems(domain["persistent-apps"])
 	others := dockItems(domain["persistent-others"])
@@ -453,16 +468,33 @@ func dockLayout(data []byte) (string, error) {
 	for _, item := range others {
 		layout = append(layout, dockItemLabel(item))
 	}
-	return strings.Join(layout, "\n"), nil
+	return layout, nil
 }
 
-// dockKept waits up to about three seconds for the exported Dock to match want.
-func (p *SystemSetupPlugin) dockKept(ctx context.Context, want string) bool {
+// sameLayout compares layouts by file identity, since the Dock may store an
+// added app under another path (such as Safari's Cryptex path).
+func (p *SystemSetupPlugin) sameLayout(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] && (!filepath.IsAbs(a[i]) || !filepath.IsAbs(b[i]) || !p.samePath(a[i], b[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+// dockKept waits up to about five seconds for the exported Dock to match want
+// on three checks in a row, so a Dock that saves its old items shortly after
+// restarting is caught.
+func (p *SystemSetupPlugin) dockKept(ctx context.Context, want []string) bool {
 	settle := p.dockSettle
 	if settle == 0 {
 		settle = 500 * time.Millisecond
 	}
-	for check := 0; check < 6; check++ {
+	matches := 0
+	for check := 0; check < 10; check++ {
 		select {
 		case <-ctx.Done():
 			return false
@@ -470,11 +502,16 @@ func (p *SystemSetupPlugin) dockKept(ctx context.Context, want string) bool {
 		}
 		raw, err := p.dockOutput(ctx, "defaults", "export", dockDomain, "-")
 		if err != nil {
+			matches = 0
 			continue
 		}
-		if got, err := dockLayout(raw); err == nil && got == want {
-			return true
+		if got, err := dockLayout(raw); err == nil && p.sameLayout(got, want) {
+			if matches++; matches == 3 {
+				return true
+			}
+			continue
 		}
+		matches = 0
 	}
 	return false
 }
