@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -91,8 +92,8 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error
 		domain = map[string]any{}
 	}
 
-	apps, appChange := planDockSection(dockItems(domain["persistent-apps"]), cfg.Apps, cfg.Remove, cfg.Replace, false, p.exists)
-	others, otherChange := planDockSection(dockItems(domain["persistent-others"]), cfg.Folders, cfg.Remove, cfg.Replace, true, p.exists)
+	apps, appChange := planDockSection(dockItems(domain["persistent-apps"]), cfg.Apps, cfg.Remove, cfg.Replace, false, p.exists, p.samePath)
+	others, otherChange := planDockSection(dockItems(domain["persistent-others"]), cfg.Folders, cfg.Remove, cfg.Replace, true, p.exists, p.samePath)
 
 	fmt.Printf("Dock configuration: %s\n", source)
 	printDockChange("Applications", appChange)
@@ -109,7 +110,7 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error
 		return nil
 	}
 	if !opts.apply {
-		fmt.Println("\nTo apply these changes, run: system-setup dock --apply")
+		fmt.Println("\nTo apply these changes, run: devex plugin run system-setup dock --apply")
 		return nil
 	}
 
@@ -128,7 +129,7 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error
 	if err := p.importDock(ctx, encoded); err != nil {
 		return err
 	}
-	fmt.Printf("✓ Dock updated. Restore with: system-setup dock --restore %s\n", backup)
+	fmt.Printf("✓ Dock updated. Restore with: devex plugin run system-setup dock --restore %s\n", backup)
 	return nil
 }
 
@@ -183,8 +184,16 @@ func loadDockConfig(explicit string, paths sdk.Paths) (*DockConfig, string, erro
 		if file.Dock.Kind == 0 || file.Dock.Tag == "!!null" {
 			continue
 		}
+		// Reject unknown keys: a typo such as app: with replace: true would
+		// otherwise empty the Dock.
+		section, err := yaml.Marshal(&file.Dock)
+		if err != nil {
+			return nil, "", fmt.Errorf("parse dock section in %s: %w", path, err)
+		}
 		var cfg DockConfig
-		if err := file.Dock.Decode(&cfg); err != nil {
+		decoder := yaml.NewDecoder(bytes.NewReader(section))
+		decoder.KnownFields(true)
+		if err := decoder.Decode(&cfg); err != nil {
 			return nil, "", fmt.Errorf("parse dock section in %s: %w", path, err)
 		}
 		return &cfg, path, nil
@@ -271,28 +280,33 @@ func dockItemLabel(item any) string {
 
 // planDockSection orders one Dock section. Existing tiles are reused so
 // unchanged items keep the data the Dock stored for them.
-func planDockSection(current []any, wanted, remove []string, replace, folder bool, exists func(string) bool) ([]any, dockChange) {
+// same reports whether two paths name one file, so /Applications/Safari.app
+// matches the Cryptex path the Dock stores for it.
+func planDockSection(current []any, wanted, remove []string, replace, folder bool, exists func(string) bool, same func(a, b string) bool) ([]any, dockChange) {
 	change := dockChange{}
-	byPath := map[string]any{}
 	for _, item := range current {
 		change.before = append(change.before, dockItemLabel(item))
-		if path := dockItemPath(item); path != "" {
-			if _, ok := byPath[path]; !ok {
-				byPath[path] = item
+	}
+	find := func(path string) any {
+		for _, item := range current {
+			if itemPath := dockItemPath(item); itemPath != "" && same(itemPath, path) {
+				return item
 			}
 		}
+		return nil
 	}
-	listed := map[string]bool{}
-	for _, path := range wanted {
-		listed[path] = true
-	}
-	for _, path := range remove {
-		listed[path] = true
+	listed := func(itemPath string) bool {
+		for _, path := range append(append([]string{}, wanted...), remove...) {
+			if same(itemPath, path) {
+				return true
+			}
+		}
+		return false
 	}
 
 	result := []any{}
 	for _, path := range wanted {
-		if item, ok := byPath[path]; ok {
+		if item := find(path); item != nil {
 			result = append(result, item)
 			continue
 		}
@@ -304,7 +318,7 @@ func planDockSection(current []any, wanted, remove []string, replace, folder boo
 	}
 	if !replace {
 		for _, item := range current {
-			if path := dockItemPath(item); path != "" && listed[path] {
+			if path := dockItemPath(item); path != "" && listed(path) {
 				continue
 			}
 			result = append(result, item)
@@ -397,6 +411,9 @@ func (p *SystemSetupPlugin) restoreDock(ctx context.Context, path string, dryRun
 	if _, err := plist.Unmarshal(data, &domain); err != nil {
 		return fmt.Errorf("%s is not a Dock preferences plist: %w", path, err)
 	}
+	if _, ok := domain["persistent-apps"].([]any); !ok {
+		return fmt.Errorf("%s is not a Dock preferences plist: it has no persistent-apps list", path)
+	}
 	if dryRun {
 		fmt.Printf("Dry run: would restore the Dock from %s\n", path)
 		return nil
@@ -412,7 +429,22 @@ func (p *SystemSetupPlugin) platform() string {
 	if p.goos != "" {
 		return p.goos
 	}
-	return currentGOOS
+	return runtime.GOOS
+}
+
+func (p *SystemSetupPlugin) samePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if p.sameFile != nil {
+		return p.sameFile(a, b)
+	}
+	left, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	right, err := os.Stat(b)
+	return err == nil && os.SameFile(left, right)
 }
 
 func (p *SystemSetupPlugin) exists(path string) bool {

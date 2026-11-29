@@ -22,10 +22,9 @@ type SystemSetupPlugin struct {
 	// Test seams for Dock management.
 	goos          string
 	pathExists    func(string) bool
+	sameFile      func(a, b string) bool
 	commandOutput func(context.Context, string, ...string) ([]byte, error)
 }
-
-var currentGOOS = runtime.GOOS
 
 // SystemConfig represents a system configuration item
 type SystemConfig struct {

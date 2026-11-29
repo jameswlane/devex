@@ -234,6 +234,37 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(plugin.Execute("dock", []string{"--restore", backup})).To(MatchError(ContainSubstring("not a Dock preferences plist")))
 	})
 
+	It("matches a configured path to the file the Dock stores under another path", func() {
+		cryptex := "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app"
+		current["persistent-apps"] = append(dockItems(current["persistent-apps"]), dockTile("file://"+cryptex+"/"))
+		current["persistent-apps"] = dockItems(current["persistent-apps"])[2:] // spacer, Mail, Safari (Cryptex)
+		plugin.sameFile = func(a, b string) bool {
+			return (a == cryptex && b == "/Applications/Safari.app") || (b == cryptex && a == "/Applications/Safari.app")
+		}
+		writeConfig(userConfig(), "dock:\n  apps: [/System/Applications/Mail.app]\n  remove: [/Applications/Safari.app]\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(Equal([]string{"/System/Applications/Mail.app", "(spacer-tile)"}))
+
+		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app]\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(Equal([]string{cryptex, "(spacer-tile)", "/System/Applications/Mail.app"}))
+	})
+
+	It("rejects unknown keys so a typo cannot empty the Dock", func() {
+		writeConfig(userConfig(), "dock:\n  replace: true\n  app: [/Applications/Safari.app]\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("field app not found")))
+		Expect(adapter.plans).To(BeEmpty())
+	})
+
+	It("refuses to restore a plist that is not a Dock backup", func() {
+		finder := filepath.Join(home, "com.apple.finder.plist")
+		data, err := plist.MarshalIndent(map[string]any{"AppleShowAllFiles": true}, plist.XMLFormat, "\t")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(finder, data, 0o600)).To(Succeed())
+		Expect(plugin.Execute("dock", []string{"--restore", finder})).To(MatchError(ContainSubstring("no persistent-apps list")))
+		Expect(adapter.plans).To(BeEmpty())
+	})
+
 	It("refuses to run outside macOS", func() {
 		plugin.goos = "linux"
 		Expect(plugin.Execute("dock", nil)).To(MatchError(ContainSubstring("only available on macOS")))

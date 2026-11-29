@@ -2,7 +2,7 @@ platforms:
   - macos
 themes: null
 settings: null
-# Dock items, applied with `devex system-setup dock --apply` (preview without
+# Dock items, applied with `devex plugin run system-setup dock --apply` (preview without
 # --apply). Set this in ~/.config/devex/config/system/macos/config.yaml.
 # apps and folders are ordered absolute paths (~/ is expanded). The listed
 # items go first in this order; other Dock items stay after them in their

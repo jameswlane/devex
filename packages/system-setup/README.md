@@ -78,7 +78,7 @@ system:
 
 ## 🧭 macOS Dock
 
-`devex system-setup dock` orders and removes Dock items from the `dock:`
+`devex plugin run system-setup dock` orders and removes Dock items from the `dock:`
 section of `system/macos/config.yaml`. DevEx reads
 `~/.config/devex/config/system/macos/config.yaml` first, then the shipped
 defaults; `--config FILE` reads another file.
@@ -101,13 +101,18 @@ dock:
 - A listed path that does not exist is skipped with a warning.
 - Without `--apply` the command only prints the current and planned Dock.
   `--dry-run` (or `DEVEX_DRY_RUN=true`) does the same with `--apply`.
+- `devex --dry-run plugin run system-setup dock --apply` also previews:
+  DevEx passes its dry-run setting to the plugin as `DEVEX_DRY_RUN=true`.
+- Paths are matched by file identity, so `/Applications/Safari.app` matches
+  the Cryptex path macOS stores for Safari.
+- Unknown keys under `dock:` are rejected, so a typo cannot empty the Dock.
 - When the Dock already matches, nothing is written and the Dock is not
   restarted, so reruns are safe.
 - Before each change the command saves `defaults export com.apple.dock` to
   `~/.local/share/devex/backups/system/com.apple.dock-<time>.plist`, writes
   the new preferences with `defaults import com.apple.dock`, and runs
   `killall Dock`. Restore a backup with
-  `devex system-setup dock --restore <backup.plist>`.
+  `devex plugin run system-setup dock --restore <backup.plist>`.
 - It uses only the `defaults` and `killall` commands that ship with macOS
   (no dockutil), in the user's session, without administrator rights.
   Verified on macOS 26 (Apple silicon).
