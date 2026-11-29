@@ -76,7 +76,7 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error
 		fmt.Printf("No Dock configuration found. Add a dock: section to %s\n", userMacOSConfigPath(paths))
 		return nil
 	}
-	if err := cfg.normalize(identity.HomeDir); err != nil {
+	if err := cfg.normalize(identity.HomeDir, p.samePath); err != nil {
 		return fmt.Errorf("invalid dock configuration in %s: %w", source, err)
 	}
 
@@ -88,8 +88,9 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error
 	if _, err := plist.Unmarshal(raw, &domain); err != nil {
 		return fmt.Errorf("parse Dock preferences: %w", err)
 	}
-	if domain == nil {
-		domain = map[string]any{}
+	// Without persistent-apps the backup could not be restored with --restore.
+	if _, ok := domain["persistent-apps"].([]any); !ok {
+		return fmt.Errorf("the Dock has not saved its items yet (no persistent-apps in %s); open the Dock once, then retry", dockDomain)
 	}
 
 	apps, appChange := planDockSection(dockItems(domain["persistent-apps"]), cfg.Apps, cfg.Remove, cfg.Replace, false, p.exists, p.samePath)
@@ -186,14 +187,11 @@ func loadDockConfig(explicit string, paths sdk.Paths) (*DockConfig, string, erro
 		}
 		// Reject unknown keys: a typo such as app: with replace: true would
 		// otherwise empty the Dock.
-		section, err := yaml.Marshal(&file.Dock)
-		if err != nil {
+		if err := checkDockKeys(&file.Dock); err != nil {
 			return nil, "", fmt.Errorf("parse dock section in %s: %w", path, err)
 		}
 		var cfg DockConfig
-		decoder := yaml.NewDecoder(bytes.NewReader(section))
-		decoder.KnownFields(true)
-		if err := decoder.Decode(&cfg); err != nil {
+		if err := file.Dock.Decode(&cfg); err != nil {
 			return nil, "", fmt.Errorf("parse dock section in %s: %w", path, err)
 		}
 		return &cfg, path, nil
@@ -201,9 +199,28 @@ func loadDockConfig(explicit string, paths sdk.Paths) (*DockConfig, string, erro
 	return nil, "", nil
 }
 
+func checkDockKeys(node *yaml.Node) error {
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil // Decode reports the type error
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		switch key := node.Content[i].Value; key {
+		case "replace", "apps", "folders", "remove":
+		default:
+			return fmt.Errorf("line %d: unknown key %q; use replace, apps, folders or remove", node.Content[i].Line, key)
+		}
+	}
+	return nil
+}
+
 // normalize expands ~, cleans paths and rejects ambiguous configurations.
-func (c *DockConfig) normalize(home string) error {
-	seen := map[string]string{}
+// same compares file identity, so two spellings of one app also conflict.
+func (c *DockConfig) normalize(home string, same func(a, b string) bool) error {
+	type entry struct{ path, section string }
+	var seen []entry
 	clean := func(list []string, section string) ([]string, error) {
 		out := make([]string, 0, len(list))
 		for _, item := range list {
@@ -215,10 +232,15 @@ func (c *DockConfig) normalize(home string) error {
 				return nil, fmt.Errorf("%s entry %q must be an absolute path or start with ~/", section, item)
 			}
 			path = filepath.Clean(path)
-			if previous, ok := seen[path]; ok {
-				return nil, fmt.Errorf("%s is listed in both %s and %s", path, previous, section)
+			for _, previous := range seen {
+				if same(previous.path, path) {
+					if previous.section == section {
+						return nil, fmt.Errorf("%s is listed twice in %s", path, section)
+					}
+					return nil, fmt.Errorf("%s is listed in both %s and %s", path, previous.section, section)
+				}
 			}
-			seen[path] = section
+			seen = append(seen, entry{path, section})
 			out = append(out, path)
 		}
 		return out, nil
@@ -392,14 +414,69 @@ func (p *SystemSetupPlugin) importDock(ctx context.Context, encoded []byte) erro
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("write temporary Dock plist: %w", err)
 	}
+	want, err := dockLayout(encoded)
+	if err != nil {
+		return err
+	}
+	// A restarting Dock can save its old items over the import, so check
+	// what it kept and import again if needed.
 	user := sdk.OperationPrivilege{Scope: sdk.ScopeUser}
-	if err := sdk.ExecOperationWithContext(ctx, user, "defaults", "import", dockDomain, file.Name()); err != nil {
-		return fmt.Errorf("write Dock preferences with defaults import: %w", err)
+	for attempt := 0; attempt < dockImportAttempts; attempt++ {
+		if err := sdk.ExecOperationWithContext(ctx, user, "defaults", "import", dockDomain, file.Name()); err != nil {
+			return fmt.Errorf("write Dock preferences with defaults import: %w", err)
+		}
+		if err := sdk.ExecOperationWithContext(ctx, user, "killall", "Dock"); err != nil {
+			return fmt.Errorf("restart the Dock: %w", err)
+		}
+		if p.dockKept(ctx, want) {
+			return nil
+		}
 	}
-	if err := sdk.ExecOperationWithContext(ctx, user, "killall", "Dock"); err != nil {
-		return fmt.Errorf("restart the Dock: %w", err)
+	return fmt.Errorf("the Dock did not keep the new items after %d attempts; run the command again", dockImportAttempts)
+}
+
+const dockImportAttempts = 3
+
+// dockLayout summarizes the item order of a Dock plist for comparison.
+func dockLayout(data []byte) (string, error) {
+	var domain map[string]any
+	if _, err := plist.Unmarshal(data, &domain); err != nil {
+		return "", fmt.Errorf("parse Dock preferences: %w", err)
 	}
-	return nil
+	apps := dockItems(domain["persistent-apps"])
+	others := dockItems(domain["persistent-others"])
+	layout := make([]string, 0, len(apps)+len(others)+1)
+	for _, item := range apps {
+		layout = append(layout, dockItemLabel(item))
+	}
+	layout = append(layout, "|")
+	for _, item := range others {
+		layout = append(layout, dockItemLabel(item))
+	}
+	return strings.Join(layout, "\n"), nil
+}
+
+// dockKept waits up to about three seconds for the exported Dock to match want.
+func (p *SystemSetupPlugin) dockKept(ctx context.Context, want string) bool {
+	settle := p.dockSettle
+	if settle == 0 {
+		settle = 500 * time.Millisecond
+	}
+	for check := 0; check < 6; check++ {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(settle):
+		}
+		raw, err := p.dockOutput(ctx, "defaults", "export", dockDomain, "-")
+		if err != nil {
+			continue
+		}
+		if got, err := dockLayout(raw); err == nil && got == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *SystemSetupPlugin) restoreDock(ctx context.Context, path string, dryRun bool) error {

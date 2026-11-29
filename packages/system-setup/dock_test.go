@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -39,6 +40,8 @@ var _ = Describe("macOS Dock management", func() {
 		imported    [][]byte
 		home        string
 		current     map[string]any
+		live        []byte
+		dockReverts int
 		existing    map[string]bool
 		oldAdapter  sdk.PrivilegeAdapter
 		oldResolver func() sdk.PrivilegeResolver
@@ -86,12 +89,24 @@ var _ = Describe("macOS Dock management", func() {
 		plugin.commandOutput = func(_ context.Context, name string, args ...string) ([]byte, error) {
 			Expect(name).To(Equal("defaults"))
 			Expect(args).To(Equal([]string{"export", "com.apple.dock", "-"}))
+			if live != nil {
+				return live, nil
+			}
 			return plist.MarshalIndent(current, plist.XMLFormat, "\t")
 		}
+		plugin.dockSettle = time.Nanosecond
+		live, dockReverts = nil, 0
 		adapter = &recordingPrivilegeAdapter{}
 		oldAdapter = sdk.DefaultPrivilegeAdapter
 		oldResolver = sdk.NewPrivilegeResolver
-		sdk.DefaultPrivilegeAdapter = &importCapturingAdapter{inner: adapter, imported: &imported}
+		sdk.DefaultPrivilegeAdapter = &importCapturingAdapter{inner: adapter, imported: &imported, onRestart: func() {
+			// The restarted Dock keeps the import unless a revert is queued.
+			if dockReverts > 0 {
+				dockReverts--
+				return
+			}
+			live = imported[len(imported)-1]
+		}}
 		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
 			return sdk.PrivilegeResolver{
 				CurrentUser: func() (*user.User, error) {
@@ -161,7 +176,7 @@ var _ = Describe("macOS Dock management", func() {
 	It("does nothing on a rerun once the Dock matches", func() {
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Ghostty.app]\n  remove: [/System/Applications/Music.app]\n")
 		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
-		current = lastImport()
+		current, live = lastImport(), nil
 		adapter.plans = nil
 
 		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
@@ -196,6 +211,7 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).NotTo(ContainElement("/System/Applications/Mail.app"))
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(ContainElement("/System/Applications/Music.app"))
 
+		live = nil
 		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
 		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(ContainElement("/System/Applications/Mail.app"))
@@ -245,6 +261,7 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(Equal([]string{"/System/Applications/Mail.app", "(spacer-tile)"}))
 
+		live = nil
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app]\n")
 		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(Equal([]string{cryptex, "(spacer-tile)", "/System/Applications/Mail.app"}))
@@ -252,7 +269,31 @@ var _ = Describe("macOS Dock management", func() {
 
 	It("rejects unknown keys so a typo cannot empty the Dock", func() {
 		writeConfig(userConfig(), "dock:\n  replace: true\n  app: [/Applications/Safari.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("field app not found")))
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "app"`)))
+		Expect(adapter.plans).To(BeEmpty())
+	})
+
+	It("accepts YAML aliases defined outside the dock section", func() {
+		writeConfig(userConfig(), "shared: &apps [/Applications/Ghostty.app]\ndock:\n  apps: *apps\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))[0]).To(Equal("/Applications/Ghostty.app"))
+	})
+
+	It("rejects two spellings of one app listed in apps and remove", func() {
+		plugin.sameFile = func(a, b string) bool {
+			return (a == "/Applications/Safari.app" && b == "/System/Cryptexes/App/System/Applications/Safari.app") || (b == "/Applications/Safari.app" && a == "/System/Cryptexes/App/System/Applications/Safari.app")
+		}
+		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app]\n  remove: [/System/Cryptexes/App/System/Applications/Safari.app]\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("listed in both apps and remove")))
+		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app, /System/Cryptexes/App/System/Applications/Safari.app]\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("listed twice in apps")))
+		Expect(adapter.plans).To(BeEmpty())
+	})
+
+	It("refuses to change a Dock whose backup could not be restored", func() {
+		delete(current, "persistent-apps")
+		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Ghostty.app]\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("no persistent-apps")))
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
@@ -265,6 +306,26 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
+	It("imports again when the restarting Dock keeps its old items", func() {
+		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
+		dockReverts = 1
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(imported).To(HaveLen(2))
+		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).NotTo(ContainElement("/System/Applications/Music.app"))
+	})
+
+	It("fails instead of reporting success when the Dock never keeps the import", func() {
+		backup := filepath.Join(home, "dock.plist")
+		data, err := plist.MarshalIndent(current, plist.XMLFormat, "\t")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(backup, data, 0o600)).To(Succeed())
+		live, err = plist.MarshalIndent(map[string]any{"persistent-apps": []any{}}, plist.XMLFormat, "\t")
+		Expect(err).NotTo(HaveOccurred())
+		dockReverts = 99
+		Expect(plugin.Execute("dock", []string{"--restore", backup})).To(MatchError(ContainSubstring("did not keep the new items after 3 attempts")))
+		Expect(imported).To(HaveLen(3))
+	})
+
 	It("refuses to run outside macOS", func() {
 		plugin.goos = "linux"
 		Expect(plugin.Execute("dock", nil)).To(MatchError(ContainSubstring("only available on macOS")))
@@ -274,8 +335,9 @@ var _ = Describe("macOS Dock management", func() {
 // importCapturingAdapter records the plist passed to defaults import before
 // the temporary file is removed.
 type importCapturingAdapter struct {
-	inner    *recordingPrivilegeAdapter
-	imported *[][]byte
+	inner     *recordingPrivilegeAdapter
+	imported  *[][]byte
+	onRestart func()
 }
 
 func (a *importCapturingAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan, io sdk.OperationIO) error {
@@ -285,6 +347,9 @@ func (a *importCapturingAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan
 			return err
 		}
 		*a.imported = append(*a.imported, data)
+	}
+	if plan.Name == "killall" && a.onRestart != nil {
+		a.onRestart()
 	}
 	return a.inner.Run(ctx, plan, io)
 }

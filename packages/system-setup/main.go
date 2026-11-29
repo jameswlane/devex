@@ -23,6 +23,7 @@ type SystemSetupPlugin struct {
 	goos          string
 	pathExists    func(string) bool
 	sameFile      func(a, b string) bool
+	dockSettle    time.Duration
 	commandOutput func(context.Context, string, ...string) ([]byte, error)
 }
 
