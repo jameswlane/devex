@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -91,5 +92,24 @@ var _ = Describe("Scheduling", func() {
 	It("stops scheduling on a fatal failure and recovers panics", func() {
 		err := scheduler.Run(context.Background(), []scheduler.Task{{ID: "bad", StopOnError: true, Run: func(context.Context) error { panic("broken") }}, {ID: "pending", Run: func(context.Context) error { Fail("pending ran"); return nil }}}, 1)
 		Expect(err).To(MatchError(ContainSubstring("executor panic: broken")))
+	})
+	It("orders apps after dependencies named by name or install command (#721)", func() {
+		apps := []types.CrossPlatformApp{
+			{Name: "Claude Squad", Linux: types.OSConfig{InstallMethod: "mise", InstallCommand: "claude-squad", Dependencies: []string{"gh", "tmux", "claude-squad"}}},
+			{Name: "GitHub CLI", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "gh"}},
+			{Name: "tmux", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "tmux"}},
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		var mu sync.Mutex
+		var order []string
+		tasks := scheduler.Applications(apps, func(_ context.Context, _ int, app types.CrossPlatformApp) error {
+			mu.Lock()
+			defer mu.Unlock()
+			order = append(order, app.Name)
+			return nil
+		})
+		Expect(tasks[0].DependsOn).To(Equal([]string{"GitHub CLI", "tmux"}))
+		Expect(scheduler.Run(context.Background(), tasks, 3)).To(Succeed())
+		Expect(order[len(order)-1]).To(Equal("Claude Squad"))
 	})
 })

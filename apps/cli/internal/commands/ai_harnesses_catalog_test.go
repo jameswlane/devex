@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -172,10 +173,18 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 				Expect(uninstallArgs).To(Equal([]string{resolved.UninstallCommand}))
 			}
 
+			// On a host without the dependencies, each is installed first (#721).
+			hostPath := os.Getenv("PATH")
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
+			GinkgoT().Setenv("PATH", hostPath)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(ContainElement(name))
 			for _, dep := range wantDeps {
+				if dep == "Node.js" && resolved.InstallMethod == "mise" && strings.Contains(resolved.InstallCommand, "node@") {
+					Expect(plan.DependencyOrder).NotTo(ContainElement(dep), "%s's own mise command installs Node", name)
+					continue
+				}
 				Expect(plan.DependencyOrder).To(ContainElement(dep), "%s plan must include dependency %s", name, dep)
 			}
 

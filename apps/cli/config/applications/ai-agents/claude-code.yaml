@@ -8,6 +8,7 @@ macos:
   install_method: brew
   install_command: claude-code
   uninstall_command: claude-code
+  installed_binary: claude
   brew_cask: true
   self_updating: false
   official_support: true
@@ -15,6 +16,7 @@ windows:
   install_method: winget
   install_command: Anthropic.ClaudeCode
   uninstall_command: Anthropic.ClaudeCode
+  installed_binary: claude
   self_updating: false
   official_support: true
 linux:

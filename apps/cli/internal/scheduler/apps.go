@@ -7,19 +7,26 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// Applications orders selected dependencies; dependencies outside the selection
-// remain the installer's responsibility. Hooks/conflicts form serial barriers.
+// Applications orders selected dependencies; install selection adds the
+// missing catalog dependencies first. Hooks/conflicts form serial barriers.
 func Applications(apps []types.CrossPlatformApp, install func(context.Context, int, types.CrossPlatformApp) error) []Task {
 	names := map[string]string{}
 	for _, app := range apps {
 		names[strings.ToLower(app.Name)] = app.Name
+	}
+	// A dependency may also name an app by its install command (gh).
+	for _, app := range apps {
+		command := strings.ToLower(strings.TrimSpace(app.GetOSConfig().InstallCommand))
+		if _, taken := names[command]; command != "" && !taken {
+			names[command] = app.Name
+		}
 	}
 	tasks := make([]Task, len(apps))
 	for i, app := range apps {
 		cfg := app.GetOSConfig()
 		t := Task{ID: app.Name, Resource: ManagerResource(cfg.InstallMethod), Exclusive: len(cfg.PreInstall)+len(cfg.PostInstall)+len(cfg.Themes)+len(cfg.ConfigFiles)+len(cfg.Conflicts) > 0}
 		for _, dep := range cfg.Dependencies {
-			if name, ok := names[strings.ToLower(dep)]; ok {
+			if name, ok := names[strings.ToLower(strings.TrimSpace(dep))]; ok && name != app.Name {
 				t.DependsOn = append(t.DependsOn, name)
 			}
 		}

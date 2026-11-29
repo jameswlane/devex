@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
@@ -151,7 +152,7 @@ func filterHeadlessApplications(apps []types.CrossPlatformApp) ([]types.CrossPla
 // SelectApplicationsWithWarnings is the shared CLI install execution and
 // planning selection policy: the requested applications filtered for the
 // current OS and desktop environment, plus the sandbox prerequisites declared
-// by the remaining applications.
+// by the remaining applications and the missing catalog dependencies.
 func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest) (SelectionResult, error) {
 	apps, s, osWarnings, err := selectRequestedApplications(ctx, s, r, true)
 	if err != nil {
@@ -159,11 +160,40 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 	}
 	filtered, headlessWarnings := filterHeadlessApplications(apps)
 	// A graphical sandbox prerequisite is skipped on headless hosts too.
-	withPrerequisites, err := expandSandboxPrerequisites(filtered, s, planChannelPreferences(r).WithoutExplicitChannel(), r.Repo)
+	// Dependencies expand first, so an agent installed as a dependency also
+	// gets its sandbox prerequisites.
+	prereqPrefs := planChannelPreferences(r).WithoutExplicitChannel()
+	withDependencies, err := expandDependencies(filtered, s, prereqPrefs, r.Repo)
 	if err != nil {
 		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 	}
-	expanded, prereqWarnings := filterHeadlessApplications(withPrerequisites)
+	// Prerequisites go first; order everything after its dependencies and
+	// sandbox prerequisites again, adding what the added apps need, until
+	// nothing new is added. Each round only grows the list, so it ends.
+	expanded := withDependencies
+	var prereqWarnings []string
+	for {
+		withPrerequisites, err := expandSandboxPrerequisites(expanded, s, prereqPrefs, r.Repo)
+		if err != nil {
+			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
+		}
+		withPrerequisites, skipped := filterHeadlessApplications(withPrerequisites)
+		ordered, err := expandDependencies(withPrerequisites, s, prereqPrefs, r.Repo)
+		if err != nil {
+			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
+		}
+		ordered, skippedDeps := filterHeadlessApplications(ordered)
+		for _, warning := range append(skipped, skippedDeps...) {
+			if !slices.Contains(prereqWarnings, warning) {
+				prereqWarnings = append(prereqWarnings, warning)
+			}
+		}
+		grew := len(ordered) > len(expanded)
+		expanded = ordered
+		if !grew {
+			break
+		}
+	}
 	if r.RefuseChannelSwitch && r.Repo != nil {
 		if switchErr := channels.CheckRefusedChannelSwitches(r.Repo, expanded); switchErr != nil {
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: switchErr.Error(), cause: switchErr}
@@ -182,7 +212,7 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 
 // SelectApplications is the shared CLI install execution and planning
 // selection policy: the requested applications plus the sandbox prerequisites
-// they declare for the current platform.
+// they declare for the current platform and their missing catalog dependencies.
 func SelectApplications(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest) ([]types.CrossPlatformApp, config.CrossPlatformSettings, error) {
 	result, err := SelectApplicationsWithWarnings(ctx, s, r)
 	return result.Apps, result.Settings, err
@@ -336,41 +366,14 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 		result.OrganizationPolicy = &PolicyRef{Name: orgPolicy.Name, Version: orgPolicy.Version, Source: orgPolicy.Source, SHA256: orgPolicy.SHA256, ApprovalRequired: orgPolicy.ApprovalRequired()}
 	}
 	var violations []string
-	byName := map[string]types.CrossPlatformApp{}
-	aliases := map[string]string{}
-	depPrefs := planChannelPreferences(r).WithoutExplicitChannel()
-	// Resolution errors only matter for the dependencies the plan reaches.
-	resolveErrs := map[string]error{}
-	for _, app := range s.GetAllApps() {
-		key := normalizeInstallLookup(app.Name)
-		aliases[key] = key
-		// A dependency may name the catalog's default command or the
-		// selected channel's command; both resolve to the app.
-		if command := app.GetOSConfig().InstallCommand; command != "" {
-			aliases[normalizeInstallLookup(command)] = key
-		}
-		recorded := channels.InstalledChannelForApp(r.Repo, app)
-		if selected, _, resolveErr := channels.ResolveForInstall(app, depPrefs, recorded); resolveErr == nil {
-			app = selected
-			if r.RefuseChannelSwitch {
-				if switchErr := channels.CheckRefusedChannelSwitch(r.Repo, selected); switchErr != nil {
-					resolveErrs[key] = switchErr
-				}
-			}
-		} else {
-			resolveErrs[key] = resolveErr
-		}
-		byName[key] = app
-		if command := app.GetOSConfig().InstallCommand; command != "" {
-			if _, taken := aliases[normalizeInstallLookup(command)]; !taken {
-				aliases[normalizeInstallLookup(command)] = key
-			}
-		}
-	}
+	// The selection already holds every dependency that will install, so the
+	// plan orders only those; missing or present dependencies stay listed in
+	// each app's dependencies.
+	byName := make(map[string]types.CrossPlatformApp, len(apps))
 	for _, app := range apps {
 		byName[normalizeInstallLookup(app.Name)] = app
-		delete(resolveErrs, normalizeInstallLookup(app.Name))
 	}
+	aliases := dependencyAliases(append(s.GetAllApps(), apps...))
 	visited := map[string]bool{}
 	var visit func(types.CrossPlatformApp) error
 	visit = func(app types.CrossPlatformApp) error {
@@ -380,9 +383,6 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 		key := normalizeInstallLookup(app.Name)
 		if visited[key] {
 			return nil
-		}
-		if resolveErr := resolveErrs[key]; resolveErr != nil {
-			return &Error{Category: "invalid_request", Message: resolveErr.Error(), cause: resolveErr}
 		}
 		visited[key] = true
 		if err := orgPolicy.CheckApp(app); err != nil {

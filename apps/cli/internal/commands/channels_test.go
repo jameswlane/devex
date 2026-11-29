@@ -185,7 +185,7 @@ var _ = Describe("Install Channels CLI", func() {
 			Expect(plan.DependencyOrder).To(Equal([]string{"Tool", "Tool Plugin"}))
 		})
 
-		It("refuses a dependency whose preference would switch its recorded channel", func() {
+		It("leaves an installed dependency on its recorded channel instead of switching it (#721)", func() {
 			aptGhostty, err := settings.ApplicationOverrides[1].WithChannel("apt")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(repo.AddApp(aptGhostty.Name)).To(Succeed())
@@ -193,8 +193,9 @@ var _ = Describe("Install Channels CLI", func() {
 				Query: func(context.Context, string, string) (bool, string, error) { return true, "1.0.0", nil },
 			})).To(Succeed())
 
-			_, err = agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Ghostty Theme"}, Repo: repo, RefuseChannelSwitch: true})
-			Expect(err).To(MatchError(ContainSubstring(`Ghostty is installed through channel "apt"; run 'devex uninstall --app "Ghostty"' first, then install it with --channel snap`)))
+			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Ghostty Theme"}, Repo: repo, RefuseChannelSwitch: true})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.DependencyOrder).To(Equal([]string{"Ghostty Theme"}))
 		})
 	})
 

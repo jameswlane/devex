@@ -33,6 +33,8 @@ var _ = Describe("Plan digests", func() {
 	BeforeEach(func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
+		// A base or lib on the host PATH would drop that dependency (#721).
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 	})
 
 	It("is stable for the same configuration", func() {
@@ -53,13 +55,14 @@ var _ = Describe("Plan digests", func() {
 		Entry("the dependency order changes", func(c *types.OSConfig) { c.Dependencies = []string{"lib", "base"} }),
 	)
 
-	It("binds the selected roots, not only the planned order", func() {
-		confirmed := resolve(base(), []string{"app"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
-		widened := resolve(base(), []string{"base", "lib", "app"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
-		Expect(widened.Plan).To(Equal(confirmed.Plan), "both requests plan the same dependency order")
-		Expect(confirmed.RootNames()).To(Equal([]string{"app"}))
-		Expect(widened.RootNames()).To(Equal([]string{"base", "lib", "app"}))
-		Expect(widened.Digest).NotTo(Equal(confirmed.Digest))
+	It("runs the roots in the planned order, dependencies first", func() {
+		// The missing dependency base installs first, and lib moves before
+		// app, which depends on it (#721).
+		confirmed := resolve(base(), []string{"app", "lib"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
+		Expect(confirmed.RootNames()).To(Equal([]string{"base", "lib", "app"}))
+		Expect(confirmed.RootNames()).To(Equal(confirmed.Plan.DependencyOrder))
+		narrowed := resolve(base(), []string{"lib"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
+		Expect(narrowed.Digest).NotTo(Equal(confirmed.Digest))
 	})
 
 	DescribeTable("binds the execution policy",
@@ -77,7 +80,8 @@ var _ = Describe("Plan digests", func() {
 
 	It("returns the selected roots and merged settings it was computed from", func() {
 		snapshot := resolve(base(), []string{"APP"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
-		Expect(snapshot.Roots).To(Equal([]types.CrossPlatformApp{base()[2]}))
+		// Missing catalog dependencies are roots too, installed first (#721).
+		Expect(snapshot.Roots).To(Equal(base()))
 		Expect(snapshot.Settings.GetAllApps()).To(ContainElement(base()[0]))
 	})
 

@@ -130,7 +130,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				}
 				// The digest lets a caller confirm this plan and install exactly it
 				// with --expect-plan. Roots are the applications whose lifecycles
-				// run; other planned dependencies are left to their package manager.
+				// run, including the missing catalog dependencies they declare.
 				return writeAPIJSON(cmd, struct {
 					agentapi.Plan
 					Roots  []string                 `json:"roots"`

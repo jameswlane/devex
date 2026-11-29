@@ -1,0 +1,194 @@
+package agentapi_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+)
+
+var _ = Describe("Catalog dependency expansion (#721)", func() {
+	var (
+		settings config.CrossPlatformSettings
+		bin      string
+	)
+
+	appNames := func(apps []types.CrossPlatformApp) []string {
+		names := make([]string, 0, len(apps))
+		for _, app := range apps {
+			names = append(names, app.Name)
+		}
+		return names
+	}
+	apt := func(name, pkg string, deps ...string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{Name: name, Category: "Dependency", Linux: types.OSConfig{
+			InstallMethod: "apt", InstallCommand: pkg, UninstallCommand: pkg, Dependencies: deps,
+		}}
+	}
+	onPath := func(binary string) {
+		if runtime.GOOS == "windows" {
+			binary += ".cmd"
+		}
+		Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+	}
+	selectNames := func(repo types.Repository, names ...string) []string {
+		apps, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{Names: names, Repo: repo})
+		Expect(err).NotTo(HaveOccurred())
+		return appNames(apps)
+	}
+
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		bin = GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", bin)
+
+		settings = config.CrossPlatformSettings{
+			HomeDir: home,
+			ApplicationOverrides: []types.CrossPlatformApp{
+				apt("tmux", "tmux"),
+				apt("Git", "git"),
+				apt("GitHub CLI", "gh", "curl"),
+				apt("curl", "curl"),
+				apt("Rust", "rustc"),
+				{Name: "MacHelper", Category: "Dependency", MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "mac-helper", UninstallCommand: "mac-helper"}},
+				{Name: "Node.js", Category: "Programming Languages", Linux: types.OSConfig{
+					InstallMethod: "mise", InstallCommand: "node@lts", UninstallCommand: "node", Dependencies: []string{"mise"},
+				}},
+				apt("mise", "mise"),
+				apt("Claude Squad", "claude-squad", "tmux", "Git", "gh", "MacHelper"),
+				apt("amux", "amux", "tmux", "Rust"),
+				{Name: "Gemini CLI", Category: "AI Coding Agents", Linux: types.OSConfig{
+					InstallMethod: "mise", InstallCommand: "node@24 npm:@google/gemini-cli@latest", UninstallCommand: "npm:@google/gemini-cli", Dependencies: []string{"Node.js"},
+				}},
+				{Name: "Node Tool", Category: "AI Coding Agents", Linux: types.OSConfig{
+					InstallMethod: "apt", InstallCommand: "node-tool", UninstallCommand: "node-tool", Dependencies: []string{"Node.js"},
+				}},
+			},
+		}
+	})
+
+	It("installs missing dependencies, transitively and by name or install command, before the app that needs them", func() {
+		Expect(selectNames(nil, "Claude Squad")).To(Equal([]string{"tmux", "Git", "curl", "GitHub CLI", "Claude Squad"}))
+
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Claude Squad"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"tmux", "Git", "curl", "GitHub CLI", "Claude Squad"}))
+
+		snapshot, err := agentapi.ResolveExecution(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Claude Squad"}}, agentapi.ExecutionPolicy{}, agentapi.ExecutionTrust{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snapshot.RootNames()).To(Equal(plan.DependencyOrder))
+	})
+
+	It("adds a shared dependency once and moves a requested dependency before its dependent", func() {
+		Expect(selectNames(nil, "Claude Squad", "amux")).To(Equal([]string{"tmux", "Git", "curl", "GitHub CLI", "Claude Squad", "Rust", "amux"}))
+		// Rollback batches run the list in order, so tmux must come first.
+		Expect(selectNames(nil, "amux", "tmux")).To(Equal([]string{"tmux", "Rust", "amux"}))
+		Expect(selectNames(nil, "Git", "tmux")).To(Equal([]string{"Git", "tmux"}))
+	})
+
+	It("leaves out dependencies whose command is on PATH, so their hooks never run again", func() {
+		onPath("git")
+		onPath("gh")
+		Expect(selectNames(nil, "Claude Squad")).To(Equal([]string{"tmux", "Claude Squad"}))
+
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Claude Squad"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"tmux", "Claude Squad"}))
+		// The plan still lists what the app declares.
+		Expect(plan.Apps[1].Dependencies).To(Equal([]string{"tmux", "Git", "gh", "MacHelper"}))
+	})
+
+	It("leaves out dependencies DevEx already tracks, unless their last install did not finish", func() {
+		repo := mocks.NewMockRepository()
+		Expect(repo.AddApp("tmux")).To(Succeed())
+		Expect(repo.AddApp("Rust")).To(Succeed())
+		Expect(selectNames(repo, "amux")).To(Equal([]string{"amux"}))
+
+		onPath("tmux")
+		Expect(tui.RecordLifecycle(repo, "tmux", false)).To(Succeed())
+		Expect(selectNames(repo, "amux")).To(Equal([]string{"tmux", "amux"}))
+	})
+
+	It("keeps a sandbox prerequisite after its own dependencies", func() {
+		helper := apt("Helper", "helper", "Runtime")
+		agent := apt("Agent", "agent", "Helper")
+		agent.Linux.SandboxPrerequisites = []string{"Helper"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Runtime", "runtime"), helper, agent)
+		Expect(selectNames(nil, "Agent")).To(Equal([]string{"Runtime", "Helper", "Agent"}))
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Agent"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"Runtime", "Helper", "Agent"}))
+	})
+
+	It("orders apps after both their dependencies and their sandbox prerequisites", func() {
+		helper := apt("Helper", "helper", "Runtime")
+		runtimeApp := apt("Runtime", "runtime")
+		runtimeApp.Linux.SandboxPrerequisites = []string{"Booster"}
+		agent := apt("Agent", "agent")
+		agent.Linux.SandboxPrerequisites = []string{"Helper"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Booster", "booster"), runtimeApp, helper, agent)
+		Expect(selectNames(nil, "Agent", "Runtime")).To(Equal([]string{"Booster", "Runtime", "Helper", "Agent"}))
+	})
+
+	It("adds the sandbox prerequisites of a dependency a sandbox prerequisite pulls in", func() {
+		helper := apt("Helper", "helper", "Runtime")
+		runtimeApp := apt("Runtime", "runtime")
+		runtimeApp.Linux.SandboxPrerequisites = []string{"Booster"}
+		agent := apt("Agent", "agent")
+		agent.Linux.SandboxPrerequisites = []string{"Helper"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Booster", "booster"), runtimeApp, helper, agent)
+		Expect(selectNames(nil, "Agent")).To(Equal([]string{"Booster", "Runtime", "Helper", "Agent"}))
+	})
+
+	It("does not add the dependencies of a graphical sandbox prerequisite skipped on a headless host", func() {
+		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))
+		gui := apt("GUI Helper", "gui-helper", "Runtime")
+		gui.DesktopEnvironments = []string{"graphical"}
+		agent := apt("Terminal Agent", "terminal-agent")
+		agent.Linux.SandboxPrerequisites = []string{"GUI Helper"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Runtime", "runtime"), gui, agent)
+		result, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Terminal Agent"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(result.Apps)).To(Equal([]string{"Terminal Agent"}))
+		Expect(result.Warnings).To(Equal([]string{agentapi.HeadlessSkipMessage("GUI Helper")}))
+	})
+
+	It("does not take the runtime of a multi-tool mise command for the app itself", func() {
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+			types.CrossPlatformApp{Name: "Wrapped Agent", Category: "AI Coding Agents", Linux: types.OSConfig{
+				InstallMethod: "mise", InstallCommand: "node@24 npm:wrapped-agent@latest", UninstallCommand: "npm:wrapped-agent",
+			}},
+			apt("Wrapper", "wrapper", "Wrapped Agent"),
+		)
+		onPath("node")
+		Expect(selectNames(nil, "Wrapper")).To(Equal([]string{"Wrapped Agent", "Wrapper"}))
+	})
+
+	It("leaves out a mise tool the dependent's own mise command installs", func() {
+		Expect(selectNames(nil, "Gemini CLI")).To(Equal([]string{"Gemini CLI"}))
+		// Without that, Node.js and its own dependencies install first.
+		Expect(selectNames(nil, "Node Tool")).To(Equal([]string{"mise", "Node.js", "Node Tool"}))
+		onPath("node")
+		Expect(selectNames(nil, "Node Tool")).To(Equal([]string{"Node Tool"}))
+	})
+
+	It("does not add dependencies for requested-only selections such as update", func() {
+		apps, _, err := agentapi.SelectRequestedApplications(context.Background(), settings, agentapi.PlanRequest{Names: []string{"amux"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(apps)).To(Equal([]string{"amux"}))
+	})
+})

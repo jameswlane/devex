@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -330,7 +331,7 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 		viper.Set("dry-run", true)
 		Expect(install(settings, "git", "--format", "json")).To(Succeed())
 		Expect(output.String()).To(ContainSubstring(`"dependency_order":["base","git"]`))
-		Expect(output.String()).To(ContainSubstring(`"roots":["git"]`))
+		Expect(output.String()).To(ContainSubstring(`"roots":["base","git"]`))
 		Expect(output.String()).To(ContainSubstring(`"rollback_on_failure":false`))
 		Expect(output.String()).To(MatchRegexp(`"digest":"sha256:[0-9a-f]{64}"`))
 	})
@@ -338,7 +339,8 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 	It("installs exactly the confirmed roots with their confirmed definitions", func() {
 		confirmed := confirm(settings, "git")
 		Expect(install(settings, "git", "--non-interactive", "--expect-plan", confirmed)).To(Succeed())
-		Expect(installed).To(Equal([]types.CrossPlatformApp{git}))
+		// The missing dependency base is a root too, installed first (#721).
+		Expect(installed).To(Equal([]types.CrossPlatformApp{base, git}))
 		Expect(output.String()).To(ContainSubstring("installed git"))
 	})
 
@@ -356,9 +358,16 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 
 	It("refuses a confirmed digest for a request with different roots", func() {
 		confirmed := confirm(settings, "git")
-		// Naming base too runs base's own lifecycle (its post-install hook),
-		// although the planned order is unchanged.
-		err := install(settings, "base", "git", "--non-interactive", "--expect-plan", confirmed)
+		// base appearing on PATH drops it from the roots, so its lifecycle
+		// (its post-install hook) would no longer run as confirmed.
+		bin := GinkgoT().TempDir()
+		shim := "base"
+		if runtime.GOOS == "windows" {
+			shim += ".cmd"
+		}
+		Expect(os.WriteFile(filepath.Join(bin, shim), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		err := install(settings, "git", "--non-interactive", "--expect-plan", confirmed)
 		Expect(err).To(MatchError(ContainSubstring(agentapi.PlanChangedMessage)))
 		Expect(installed).To(BeEmpty())
 	})
@@ -423,8 +432,8 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 			confirmed := confirm(settings, "git")
 			recordHookPolicy(func() { securityFile("1") })
 			Expect(install(settings, "git", "--non-interactive", "--expect-plan", confirmed)).To(Succeed())
-			Expect(installed).To(HaveLen(1))
-			Expect(hookAllowed).To(Equal([]bool{false}), "the reloaded moderate policy would allow it")
+			Expect(installed).To(HaveLen(2))
+			Expect(hookAllowed).To(Equal([]bool{false, false}), "the reloaded moderate policy would allow it")
 		})
 
 		It("refuses when the plugin registry changed after the plan was confirmed", func() {

@@ -13,13 +13,6 @@ macos:
   installed_binary: amp-acp
   self_updating: false
   official_support: true
-  # devex install does not install catalog dependencies yet (#721), so point
-  # at the wrapped agent when it is missing.
-  post_install:
-    - scope: user
-      shell: |
-        export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
-        command -v amp >/dev/null 2>&1 || echo "amp-acp runs Amp, which is not installed: run 'devex install \"Amp\"'."
   dependencies:
     - mise
     - Amp
@@ -34,13 +27,6 @@ linux:
   installed_binary: amp-acp
   self_updating: false
   official_support: true
-  # devex install does not install catalog dependencies yet (#721), so point
-  # at the wrapped agent when it is missing.
-  post_install:
-    - scope: user
-      shell: |
-        export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
-        command -v amp >/dev/null 2>&1 || echo "amp-acp runs Amp, which is not installed: run 'devex install \"Amp\"'."
   dependencies:
     - mise
     - Amp

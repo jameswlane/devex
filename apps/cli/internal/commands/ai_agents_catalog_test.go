@@ -250,14 +250,16 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
 			OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64",
 		}))
+		// On a host without mise, the mise channel's dependency installs first (#721).
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		apps, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Codex CLI"}, Channel: "mise"})
 		Expect(err).NotTo(HaveOccurred())
 		names := make([]string, 0, len(apps))
 		for _, app := range apps {
 			names = append(names, app.Name)
 		}
-		Expect(names).To(Equal([]string{"Bubblewrap", "Codex CLI"}))
-		Expect(apps[1].SelectedChannel()).To(Equal("mise"))
+		Expect(names).To(Equal([]string{"Bubblewrap", "mise", "Codex CLI"}))
+		Expect(apps[2].SelectedChannel()).To(Equal("mise"))
 	})
 
 	It("ships and strictly validates every AI coding agent definition", func() {
@@ -418,14 +420,24 @@ var _ = Describe("AI Coding Agents catalog", func() {
 				Expect(uninstallArgs).To(Equal([]string{wantUninstall}))
 			}
 
+			// On a host without the dependencies, each is installed first (#721).
+			hostPath := os.Getenv("PATH")
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
+			GinkgoT().Setenv("PATH", hostPath)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(ContainElement(name))
 			for _, prereq := range wantSandboxPrereqs {
 				Expect(plan.DependencyOrder).To(ContainElement(prereq))
 			}
 			for _, dep := range wantDeps {
-				if strings.EqualFold(dep, "Node.js") {
+				if !strings.EqualFold(dep, "Node.js") {
+					continue
+				}
+				if resolved.InstallMethod == "mise" && strings.Contains(resolved.InstallCommand, "node@") {
+					// The agent's own mise command installs Node.
+					Expect(plan.DependencyOrder).NotTo(ContainElement(dep))
+				} else {
 					// Node.js lists mise, whose catalog entry runs the mise plugin (#757).
 					Expect(plan.DependencyOrder).To(Equal([]string{"mise", dep, name}))
 				}
@@ -722,9 +734,13 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Expect(app.Windows.InstallMethod).To(Equal("winget"))
 		Expect(app.Windows.InstallCommand).To(Equal("Ollama.Ollama"))
 
+		// On a host without curl and zstd, both install before Ollama (#721).
+		hostPath := os.Getenv("PATH")
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Ollama"}})
+		GinkgoT().Setenv("PATH", hostPath)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(plan.DependencyOrder).To(ContainElements("curl", "zstd", "Ollama"))
+		Expect(plan.DependencyOrder).To(Equal([]string{"curl", "zstd", "Ollama"}))
 
 		var out bytes.Buffer
 		cmd := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
