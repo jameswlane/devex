@@ -78,7 +78,9 @@ func resolvedDir(dir string) (string, error) {
 // does: a symlink is expanded before a following ".." is applied, so
 // "alias/../x" with alias -> nested/deep resolves to nested/x. filepath.Join
 // and filepath.Dir would clean the ".." first and compare the wrong file.
-// Components after the first missing one are kept as written.
+// Components after the first missing one are kept as written, ".." included:
+// the kernel cannot step back out of a missing directory, so such a path must
+// not compare equal to a reachable one.
 func resolvePath(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		wd, err := os.Getwd()
@@ -90,7 +92,7 @@ func resolvePath(path string) (string, error) {
 	volume := filepath.VolumeName(path)
 	resolved := volume + string(filepath.Separator)
 	pending := splitPath(path[len(volume):])
-	missing, links := 0, 0
+	links := 0
 	for len(pending) > 0 {
 		name := pending[0]
 		pending = pending[1:]
@@ -99,21 +101,13 @@ func resolvePath(path string) (string, error) {
 			continue
 		case "..":
 			// resolved holds no symlinks, so dropping its last component is exact.
-			if missing > 0 {
-				missing--
-			}
 			resolved = filepath.Dir(resolved)
 			continue
 		}
 		next := filepath.Join(resolved, name)
-		if missing > 0 {
-			resolved, missing = next, missing+1
-			continue
-		}
 		info, err := os.Lstat(next)
 		if errors.Is(err, fs.ErrNotExist) {
-			resolved, missing = next, 1
-			continue
+			return strings.Join(append([]string{next}, pending...), string(filepath.Separator)), nil
 		}
 		if err != nil {
 			return "", err

@@ -128,6 +128,20 @@ var _ = Describe("Install hook scope guard", func() {
 		Expect(filepath.Join(home, "real-zshrc")).NotTo(BeAnExistingFile())
 	})
 
+	It("does not step '..' back out of a missing directory", func() {
+		// ~/.ssh -> alias/../ssh-dir with alias -> nested/missing is unreachable
+		// until the hook creates nested/missing; then it reaches a real file.
+		existing := filepath.Join(home, "nested", "ssh-dir", "config")
+		Expect(os.MkdirAll(filepath.Dir(existing), 0o755)).To(Succeed())
+		Expect(os.WriteFile(existing, []byte("# mine\n"), 0o600)).To(Succeed())
+		Expect(os.Symlink("nested/missing", filepath.Join(home, "alias"))).To(Succeed())
+		Expect(os.Symlink("alias/../ssh-dir", filepath.Join(home, ".ssh"))).To(Succeed())
+
+		_, err := run(`mkdir "$HOME/nested/missing"`)
+		Expect(err).To(MatchError(And(ContainSubstring("~/.ssh/config"), ContainSubstring("parent directory changed"))))
+		Expect(os.ReadFile(existing)).To(Equal([]byte("# mine\n")))
+	})
+
 	It("refuses to restore through a link the hook made dangling elsewhere", func() {
 		real := filepath.Join(home, "real-zshrc")
 		Expect(os.WriteFile(real, []byte("# dotfiles\n"), 0o644)).To(Succeed())
