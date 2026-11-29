@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -185,44 +186,120 @@ func (p *PluginBasedInstaller) Uninstall(command string, repo types.Repository) 
 
 // IsInstalled checks if a package is installed using the plugin
 func (p *PluginBasedInstaller) IsInstalled(command string) (bool, error) {
+	missing, err := p.MissingPackages(command)
+	if err != nil {
+		return false, err
+	}
+	return len(missing) == 0, nil
+}
+
+// MissingPackages returns the packages in command that the plugin's installed
+// query reports absent, or none when every package is installed. A failed
+// query is an error, not proof of absence.
+//
+// For plugins without a package-specific installed query it skips the probe
+// and reports nothing missing, so offline uninstalls are not blocked by a full
+// package list query. Removal will report whether the package was present.
+// This is not proof of presence: status checks HasInstalledQuery first and
+// reports these methods by installed_binary or as unknown.
+func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error) {
 	if p.pluginBootstrap == nil {
-		return false, fmt.Errorf("plugin bootstrap not initialized")
+		return nil, fmt.Errorf("plugin bootstrap not initialized")
+	}
+	if !HasInstalledQuery(p.method) {
+		return nil, nil
 	}
 
 	pluginName := "package-manager-" + p.method
-	switch {
-	case HasInstalledQuery(p.method):
-		packages, err := catalogPackageArguments(p.method, command)
-		if err != nil {
-			return false, err
-		}
-		if p.method == "rpm" {
-			if packages, err = rpmPackageNames(p.context(), packages); err != nil {
-				return false, err
-			}
-		}
-		args := append([]string{"is-installed"}, packages...)
-
-		// Plugins report an absent package with sdk.NotInstalledError (exit code
-		// sdk.ExitCodeNotInstalled). Any other failure means the query itself
-		// failed, which is not proof of absence: return it as an error so status
-		// shows "error" and uninstall keeps its tracking record.
-		if err := p.executeQuietly(pluginName, args); err != nil {
-			var missing *sdk.NotInstalledError
-			if errors.As(err, &missing) {
-				return false, nil
-			}
-			return false, fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
-		}
-		return true, nil
-	default:
-		// For plugins without a package-specific installed query, skip the
-		// probe so offline uninstalls are not blocked by a full package list
-		// query. Removal will report whether the package was present. This is
-		// not proof of presence: status checks HasInstalledQuery first and
-		// reports these methods by installed_binary or as unknown.
-		return true, nil
+	packages, err := p.queryPackageNames(command)
+	if err != nil {
+		return nil, err
 	}
+	args := append([]string{"is-installed"}, packages...)
+
+	// Plugins report an absent package with sdk.NotInstalledError (exit code
+	// sdk.ExitCodeNotInstalled). Any other failure means the query itself
+	// failed, which is not proof of absence: return it as an error so status
+	// shows "error" and uninstall keeps its tracking record.
+	if err := p.executeQuietly(pluginName, args); err != nil {
+		var missing *sdk.NotInstalledError
+		if errors.As(err, &missing) {
+			if len(missing.Packages) == 0 {
+				return nil, fmt.Errorf("plugin %s reported packages absent without naming them: %w", pluginName, err)
+			}
+			return missing.Packages, nil
+		}
+		return nil, fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
+	}
+	return nil, nil
+}
+
+// WithoutPackages returns command with the packages that probe found absent
+// left out, keeping its options and order, so removal can skip packages
+// already absent. It returns "" when every package probe names is absent.
+// When command names other packages or options than probe, absence under
+// probe says nothing about command's other packages, so a partial absence
+// returns command unchanged; so does any command for methods without an
+// installed query.
+func (p *PluginBasedInstaller) WithoutPackages(command, probe string, absent []string) (string, error) {
+	if !HasInstalledQuery(p.method) || len(absent) == 0 {
+		return command, nil
+	}
+	probed, err := p.queryPackageNames(probe)
+	if err != nil {
+		return "", err
+	}
+	skip := make(map[string]bool, len(absent))
+	for _, pkg := range absent {
+		skip[pkg] = true
+	}
+	remaining := 0
+	for _, arg := range probed {
+		if !strings.HasPrefix(arg, "-") && !skip[arg] {
+			remaining++
+		}
+	}
+	if remaining == 0 {
+		return "", nil
+	}
+	args, err := p.queryPackageNames(command)
+	if err != nil {
+		return "", err
+	}
+	if !sameArguments(args, probed) {
+		return command, nil
+	}
+	kept := make([]string, 0, len(args))
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") || !skip[arg] {
+			kept = append(kept, "'"+strings.ReplaceAll(arg, "'", "'\"'\"'")+"'")
+		}
+	}
+	return p.method + " install " + strings.Join(kept, " "), nil
+}
+
+// sameArguments reports whether a and b hold the same arguments in any order.
+func sameArguments(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
+}
+
+// queryPackageNames returns the plugin arguments that name command's
+// packages, mapping .rpm files to their package names.
+func (p *PluginBasedInstaller) queryPackageNames(command string) ([]string, error) {
+	packages, err := catalogPackageArguments(p.method, command)
+	if err != nil {
+		return nil, err
+	}
+	if p.method == "rpm" {
+		return rpmPackageNames(p.context(), packages)
+	}
+	return packages, nil
 }
 
 // readRPMPackageName returns the NAME tag of a local .rpm file. --nomanifest

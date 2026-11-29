@@ -71,6 +71,64 @@ var _ = Describe("Plugin installation discovery", func() {
 		Entry("rpm probe", "rpm", "is-installed"),
 	)
 
+	It("names the absent packages and leaves them out of the removal command", func() {
+		executor := &recordingPluginExecutor{err: &sdk.NotInstalledError{Packages: []string{"docker-compose"}}}
+		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
+
+		missing, err := installer.MissingPackages("apt install docker docker-buildx docker-compose")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(missing).To(Equal([]string{"docker-compose"}))
+		Expect(executor.args).To(Equal([]string{"is-installed", "docker", "docker-buildx", "docker-compose"}))
+
+		executor.err = nil
+		remaining, err := installer.WithoutPackages("apt install docker docker-buildx docker-compose", "apt install docker docker-buildx docker-compose", missing)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installer.Uninstall(remaining, nil)).To(Succeed())
+		Expect(executor.args).To(Equal([]string{"remove", "docker", "docker-buildx"}))
+
+		remaining, err = installer.WithoutPackages("cowsay sl figlet", "apt install 'cowsay' 'sl' 'figlet'", []string{"sl"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(remaining).To(Equal("apt install 'cowsay' 'figlet'"))
+
+		remaining, err = installer.WithoutPackages("apt install docker", "apt install docker", []string{"docker"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(remaining).To(BeEmpty())
+	})
+
+	It("keeps a removal command that names other packages or options than the probe", func() {
+		installer := &PluginBasedInstaller{method: "winget", pluginBootstrap: &recordingPluginExecutor{}, ctx: context.Background()}
+
+		remaining, err := installer.WithoutPackages("winget uninstall One Two --scope=machine", "winget install '--scope=user' 'One' 'Two'", []string{"Two"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(remaining).To(Equal("winget uninstall One Two --scope=machine"))
+
+		remaining, err = installer.WithoutPackages("winget uninstall Three Two One --scope=user", "winget install '--scope=user' 'One' 'Two' 'Three'", []string{"Two"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(remaining).To(Equal("winget install '--scope=user' 'Three' 'One'"))
+
+		remaining, err = installer.WithoutPackages("winget uninstall One Two --scope=machine", "winget install '--scope=user' 'One' 'Two'", []string{"One", "Two"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(remaining).To(BeEmpty())
+	})
+
+	It("treats an absence report that names no package as a failed probe", func() {
+		executor := &recordingPluginExecutor{err: &sdk.NotInstalledError{}}
+		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
+
+		_, err := installer.MissingPackages("apt install docker")
+		Expect(err).To(MatchError(ContainSubstring("without naming them")))
+	})
+
+	It("keeps the kind selector when it leaves out an absent cask", func() {
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: executor, ctx: context.Background()}
+
+		remaining, err := installer.WithoutPackages("brew install '--cask' 'one' 'two'", "brew install '--cask' 'one' 'two'", []string{"two"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installer.Uninstall(remaining, nil)).To(Succeed())
+		Expect(executor.args).To(Equal([]string{"remove", "--cask", "one"}))
+	})
+
 	DescribeTable("reports a package the plugin found absent as not installed, without an error",
 		func(method string) {
 			executor := &recordingPluginExecutor{err: &sdk.NotInstalledError{Packages: []string{"git"}}}
