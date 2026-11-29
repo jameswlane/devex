@@ -65,7 +65,9 @@ devex plugin run package-manager-docker ensure-installed --add-user
 # shows where it is installed.
 devex-plugin-package-manager-docker --describe ensure-installed --add-user
 
-# Remove the Docker Engine packages, keeping images, containers and volumes
+# Remove the Docker Engine packages, keeping images, containers and volumes.
+# It removes only the packages ensure-installed installs. If its engine package
+# is missing but another Docker daemon is installed (such as docker.io), it fails.
 devex plugin run package-manager-docker remove-engine
 ```
 

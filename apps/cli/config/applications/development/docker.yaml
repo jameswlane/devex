@@ -28,7 +28,9 @@ windows:
 # entry in setup's plan.
 #
 # @0.1.9 is the first plugin release with --describe, remove-engine and the
-# dnf5-compatible Fedora install; an older installed plugin is updated first.
+# dnf5-compatible Fedora install. remove-engine needs @0.1.10, the first
+# release that fails instead of reporting success when another Docker engine
+# (such as docker.io) is installed. An older installed plugin is updated first.
 #
 # The packages come from Docker's repository or the distribution's, so the
 # system package manager keeps them up to date (self_updating).
@@ -44,7 +46,7 @@ linux:
   install_command: package-manager-docker@0.1.9 ensure-installed --add-user
   # Any existing Docker CLI (docker.io, docker-ce or a manual install) counts as installed.
   installed_binary: docker
-  uninstall_command: package-manager-docker@0.1.9 remove-engine
+  uninstall_command: package-manager-docker@0.1.10 remove-engine
   self_updating: true
   official_support: true
   platform_requirements:
@@ -54,7 +56,7 @@ linux:
     - channel: dnf
       install_method: plugin
       install_command: package-manager-docker@0.1.9 ensure-installed --add-user
-      uninstall_command: package-manager-docker@0.1.9 remove-engine
+      uninstall_command: package-manager-docker@0.1.10 remove-engine
       self_updating: true
       installed_binary: docker
       official_support: true
@@ -63,7 +65,7 @@ linux:
     - channel: dnf-rhel
       install_method: plugin
       install_command: package-manager-docker@0.1.9 ensure-installed --add-user
-      uninstall_command: package-manager-docker@0.1.9 remove-engine
+      uninstall_command: package-manager-docker@0.1.10 remove-engine
       self_updating: true
       installed_binary: docker
       official_support: true
@@ -72,7 +74,7 @@ linux:
     - channel: pacman
       install_method: plugin
       install_command: package-manager-docker@0.1.9 ensure-installed --add-user
-      uninstall_command: package-manager-docker@0.1.9 remove-engine
+      uninstall_command: package-manager-docker@0.1.10 remove-engine
       self_updating: true
       installed_binary: docker
       official_support: true

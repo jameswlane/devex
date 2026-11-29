@@ -58,7 +58,7 @@ var _ = Describe("Docker application catalog", func() {
 			Expect(config.ChannelName()).To(Equal(channel))
 			Expect(config.InstallMethod).To(Equal(types.InstallMethodPlugin))
 			Expect(config.InstallCommand).To(Equal("package-manager-docker@0.1.9 ensure-installed --add-user"))
-			Expect(config.UninstallCommand).To(Equal("package-manager-docker@0.1.9 remove-engine"))
+			Expect(config.UninstallCommand).To(Equal("package-manager-docker@0.1.10 remove-engine"))
 			Expect(config.InstalledBinary).To(Equal("docker"))
 			Expect(config.SelfUpdating).To(BeTrue())
 			Expect(config.PreInstall).To(BeEmpty())
@@ -120,6 +120,8 @@ var _ = Describe("Docker application catalog", func() {
 		if runtime.GOOS != "linux" {
 			Skip("Linux Docker Engine data")
 		}
+		// CI runners have Docker on PATH; this table runs with no engine left.
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		repo := mocks.NewMockRepository()
 		installer := &recordingInstaller{uninstallErrors: map[string]error{}}
 		if uninstallFails {
@@ -176,6 +178,34 @@ var _ = Describe("Docker application catalog", func() {
 		Entry("cleanup failures reach caller", []string{"--remove-docker-data"}, false, true, 1),
 		Entry("keep-data conflicts with removal", []string{"--remove-docker-data", "--keep-data"}, false, false, 0),
 	)
+
+	DescribeTable("keeps Docker data while a Docker engine is still on PATH", func(binary string) {
+		if runtime.GOOS != "linux" {
+			Skip("Linux Docker Engine data")
+		}
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin)
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		repo := mocks.NewMockRepository()
+		useRecordingInstaller(&recordingInstaller{uninstallErrors: map[string]error{}})
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context) error {
+			Fail("Docker data cleanup must not run while " + binary + " is installed")
+			return nil
+		}))
+		// A definition saved by an older DevEx keeps its older uninstall command.
+		saved := "package-manager-docker@0.1.9 remove-engine"
+		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "plugin", UninstallCommand: saved})).To(Succeed())
+		definition, err := json.Marshal(types.CrossPlatformApp{Name: "Docker", AllPlatforms: types.OSConfig{InstallMethod: "plugin", UninstallCommand: saved}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.Set("installed-app-definition:docker", string(definition))).To(Succeed())
+
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetArgs([]string{"--app", "Docker", "--force", "--remove-docker-data"})
+		err = cmd.ExecuteContext(context.Background())
+
+		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(filepath.Join(bin, binary)))))
+	}, Entry("docker.io's CLI", "docker"), Entry("a daemon without the CLI", "dockerd"))
 
 	It("warns when Docker data removal does not apply to the selected application", func() {
 		repo := mocks.NewMockRepository()
