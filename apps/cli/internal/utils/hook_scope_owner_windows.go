@@ -47,21 +47,16 @@ func introducedHardLink(path string, _ os.FileInfo, before fileIdentity) bool {
 }
 
 // fileInformation reads the volume, file index and link count of the file at
-// path, following a symlink like os.Stat.
+// path, following a symlink like os.Stat. os.Open applies Go's long-path
+// handling, which a raw CreateFile call would skip.
 func fileInformation(path string) (*syscall.ByHandleFileInformation, error) {
-	name, err := syscall.UTF16PtrFromString(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	handle, err := syscall.CreateFile(name, 0,
-		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
-		nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer syscall.CloseHandle(handle) //nolint:errcheck // read-only handle
+	defer f.Close() //nolint:errcheck // read-only handle
 	var info syscall.ByHandleFileInformation
-	if err := syscall.GetFileInformationByHandle(handle, &info); err != nil {
+	if err := syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &info); err != nil {
 		return nil, err
 	}
 	return &info, nil
