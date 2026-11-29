@@ -191,7 +191,7 @@ var (
 // an app's packages are absent and drop them from a removal command.
 type missingPackagesReporter interface {
 	MissingPackages(command string) ([]string, error)
-	WithoutPackages(command string, absent []string) (string, error)
+	WithoutPackages(command, probe string, absent []string) (string, error)
 }
 
 // probeUninstallTarget reports whether any of app's packages is installed.
@@ -203,19 +203,23 @@ func probeUninstallTarget(app *types.AppConfig, installer types.BaseInstaller, o
 	if !ok {
 		return installer.IsInstalled(app.PackageQueryCommand())
 	}
-	missing, err := reporter.MissingPackages(app.PackageQueryCommand())
+	probe := app.PackageQueryCommand()
+	missing, err := reporter.MissingPackages(probe)
 	if err != nil || len(missing) == 0 {
 		return err == nil, err
 	}
-	remaining, err := reporter.WithoutPackages(packageRemovalCommand(*app), missing)
+	removal := packageRemovalCommand(*app)
+	remaining, err := reporter.WithoutPackages(removal, probe, missing)
 	if err != nil {
 		return false, fmt.Errorf("cannot leave out the absent packages %s: %w", strings.Join(missing, ", "), err)
 	}
 	if remaining == "" {
 		return false, nil
 	}
-	fmt.Fprintf(out, "  Already absent: %s; removing the remaining packages\n", strings.Join(missing, ", "))
-	app.UninstallCommand = remaining
+	if remaining != removal {
+		fmt.Fprintf(out, "  Already absent: %s; removing the remaining packages\n", strings.Join(missing, ", "))
+		app.UninstallCommand = remaining
+	}
 	return true, nil
 }
 

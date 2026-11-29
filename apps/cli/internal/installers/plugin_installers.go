@@ -224,7 +224,7 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 		var missing *sdk.NotInstalledError
 		if errors.As(err, &missing) {
 			if len(missing.Packages) == 0 {
-				return packages, nil
+				return nil, fmt.Errorf("plugin %s reported packages absent without naming them: %w", pluginName, err)
 			}
 			return missing.Packages, nil
 		}
@@ -233,15 +233,17 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 	return nil, nil
 }
 
-// WithoutPackages returns command with the named packages left out, keeping
-// its options, so removal can skip packages already absent. It returns "" when
-// no package is left. Methods without an installed query, whose probe names
-// no packages, get command back unchanged.
-func (p *PluginBasedInstaller) WithoutPackages(command string, absent []string) (string, error) {
+// WithoutPackages returns command with the packages that probe found absent
+// left out, keeping its options, so removal can skip packages already absent.
+// It returns "" when every package probe names is absent. When command names
+// other packages or options than probe, absence under probe says nothing about
+// command's other packages, so a partial absence returns command unchanged; so
+// does any command for methods without an installed query.
+func (p *PluginBasedInstaller) WithoutPackages(command, probe string, absent []string) (string, error) {
 	if !HasInstalledQuery(p.method) || len(absent) == 0 {
 		return command, nil
 	}
-	args, err := p.queryPackageNames(command)
+	probed, err := p.queryPackageNames(probe)
 	if err != nil {
 		return "", err
 	}
@@ -249,9 +251,9 @@ func (p *PluginBasedInstaller) WithoutPackages(command string, absent []string) 
 	for _, pkg := range absent {
 		skip[pkg] = true
 	}
-	kept := make([]string, 0, len(args))
+	kept := make([]string, 0, len(probed))
 	remaining := 0
-	for _, arg := range args {
+	for _, arg := range probed {
 		if strings.HasPrefix(arg, "-") {
 			kept = append(kept, arg)
 			continue
@@ -264,6 +266,13 @@ func (p *PluginBasedInstaller) WithoutPackages(command string, absent []string) 
 	}
 	if remaining == 0 {
 		return "", nil
+	}
+	args, err := p.queryPackageNames(command)
+	if err != nil {
+		return "", err
+	}
+	if strings.Join(args, "\x00") != strings.Join(probed, "\x00") {
+		return command, nil
 	}
 	for i, arg := range kept {
 		kept[i] = "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'"

@@ -67,7 +67,7 @@ func (p *partialInstaller) MissingPackages(string) ([]string, error) {
 	return p.missing, nil
 }
 
-func (p *partialInstaller) WithoutPackages(command string, absent []string) (string, error) {
+func (p *partialInstaller) WithoutPackages(command, _ string, absent []string) (string, error) {
 	skip := map[string]bool{}
 	for _, pkg := range absent {
 		skip[pkg] = true
