@@ -15,7 +15,7 @@ import (
 // removing any other app from its vendor's repository.
 //
 // It removes only the packages that are installed. When the engine package
-// is missing but a Docker engine is still on the host (such as the
+// is missing but a Docker daemon is still on the host (such as the
 // distribution's docker.io, alone or next to DevEx's add-on packages), it
 // fails: the removal would otherwise read as success, and
 // --remove-docker-data would then delete that engine's data.
@@ -43,18 +43,15 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, _ []string) er
 			installed = append(installed, pkg)
 		}
 	}
-	// The first package is the engine itself. Without it, a docker or dockerd
-	// on PATH belongs to another engine, even when DevEx's add-ons (such as
-	// docker-compose-plugin) are installed next to it.
-	if len(installed) == 0 || installed[0] != packages[0] {
-		for _, binary := range []string{"docker", "dockerd"} {
-			if sdk.CommandExists(binary) {
-				return fmt.Errorf("%s is installed, but %s, the Docker Engine package DevEx installs, is not; "+
-					"it may come from your distribution's own package (such as docker.io or moby-engine) or a manual install. "+
-					"Remove it with the tool that installed it, then delete /var/lib/docker and /var/lib/containerd yourself if you no longer need them",
-					binary, packages[0])
-			}
-		}
+	// The first package is the engine itself. Without it, a dockerd on PATH
+	// belongs to another engine, even when DevEx's add-ons (such as
+	// docker-compose-plugin) are installed next to it. A docker CLI alone is
+	// not checked: it may be a leftover docker-ce-cli, and it owns no data.
+	if (len(installed) == 0 || installed[0] != packages[0]) && sdk.CommandExists("dockerd") {
+		return fmt.Errorf("dockerd is installed, but %s, the Docker Engine package DevEx installs, is not; "+
+			"it may come from your distribution's own package (such as docker.io or moby-engine) or a manual install. "+
+			"Remove it with the tool that installed it, then delete /var/lib/docker and /var/lib/containerd yourself if you no longer need them",
+			packages[0])
 	}
 	if len(installed) == 0 {
 		d.logger.Success("Docker Engine is not installed; nothing to remove")

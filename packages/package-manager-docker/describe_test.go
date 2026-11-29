@@ -237,22 +237,21 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 
 				err := newInstaller(release).ExecuteContext(context.Background(), "remove-engine", nil)
 
-				Expect(err).To(MatchError(And(ContainSubstring(binary+" is installed"), ContainSubstring("docker.io"), ContainSubstring("/var/lib/docker"))))
+				Expect(err).To(MatchError(And(ContainSubstring("dockerd is installed"), ContainSubstring("docker.io"), ContainSubstring("/var/lib/docker"))))
 				Expect(recorder.Calls(manager)).To(BeEmpty())
 			},
-			Entry("docker.io on Ubuntu", "ID=ubuntu\nVERSION_CODENAME=noble\n", "apt-get", "docker"),
-			Entry("a daemon without the CLI on Debian", "ID=debian\nVERSION_CODENAME=trixie\n", "apt-get", "dockerd"),
-			Entry("moby-engine on Fedora", "ID=fedora\n", "dnf", "docker"),
+			Entry("docker.io on Ubuntu", "ID=ubuntu\nVERSION_CODENAME=noble\n", "apt-get", "dockerd"),
+			Entry("moby-engine on Fedora", "ID=fedora\n", "dnf", "dockerd"),
 		)
 
 		It("fails without removing anything when docker.io sits next to DevEx's Compose plugin", func() {
-			recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "dpkg-query", "docker")...)
+			recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "dpkg-query", "docker", "dockerd")...)
 			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 			dpkgInstalled("docker-compose-plugin")
 
 			err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)
 
-			Expect(err).To(MatchError(ContainSubstring("docker is installed, but docker-ce")))
+			Expect(err).To(MatchError(ContainSubstring("dockerd is installed, but docker-ce")))
 			Expect(recorder.Calls("apt-get")).To(BeEmpty())
 		})
 
@@ -265,6 +264,15 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 
 			Expect(newInstaller("ID=fedora\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
 			Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{Args: []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin"}, ElevationRequested: true}}))
+		})
+
+		It("removes a leftover docker-ce-cli once docker-ce is gone", func() {
+			recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "dpkg-query", "docker")...)
+			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
+			dpkgInstalled("docker-ce-cli")
+
+			Expect(newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: []string{"remove", "-y", "docker-ce-cli"}, ElevationRequested: true}}))
 		})
 
 		It("succeeds without removing anything when Docker is not installed", func() {
