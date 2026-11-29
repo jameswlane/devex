@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -276,7 +277,7 @@ steps:
 		Expect(godb[0].app.GetOSConfig().Dependencies).To(ContainElement("mise"))
 		// Automated setup installs in plan order, so the prerequisite comes first.
 		names := planNames(plan)
-		Expect(names).To(ContainElement("mise"))
+		Expect(names).To(ContainElements("mise", "GoDB"))
 		Expect(slices.Index(names, "mise")).To(BeNumerically("<", slices.Index(names, "GoDB")))
 	})
 
@@ -293,8 +294,16 @@ steps:
 		model.selections.selectedDBs = map[int]bool{0: true, 1: true}
 
 		names := planNames(model.installPlan())
+		Expect(names).To(ContainElements("mise", "DBProvider", "DBClient"))
 		Expect(slices.Index(names, "mise")).To(BeNumerically("<", slices.Index(names, "DBProvider")))
 		Expect(slices.Index(names, "DBProvider")).To(BeNumerically("<", slices.Index(names, "DBClient")))
+	})
+
+	It("stops setup on a setup flow that cannot be loaded", func() {
+		original := loadDefaultFlow
+		DeferCleanup(func() { loadDefaultFlow = original })
+		loadDefaultFlow = func() (*types.SetupConfig, error) { return nil, errors.New("invalid setup flow setup.yaml") }
+		Expect(ValidateSetupFlow()).To(MatchError(ContainSubstring("invalid setup flow")))
 	})
 
 	It("plans a database that is also a default tool once", func() {

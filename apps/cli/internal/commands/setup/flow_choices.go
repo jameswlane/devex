@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -26,6 +27,15 @@ type flowChoices struct {
 
 // loadDefaultFlow is replaced in tests.
 var loadDefaultFlow = config.LoadDefaultSetupConfig
+
+// ValidateSetupFlow reports a setup flow that cannot be loaded, such as an
+// invalid user setup.yaml, before setup starts.
+func ValidateSetupFlow() error {
+	if _, err := loadDefaultFlow(); err != nil {
+		return fmt.Errorf("setup flow: %w", err)
+	}
+	return nil
+}
 
 // defaultFlowChoices returns the languages and databases the default setup
 // flow (config/setup.yaml) offers. Without a usable flow, languages fall back
