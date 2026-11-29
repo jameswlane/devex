@@ -1,0 +1,69 @@
+package tui
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("Interactive winget install", func() {
+	type request struct {
+		method, command   string
+		packages, options []string
+		deadline          bool
+	}
+	var (
+		executor  *MockCommandExecutorForStreaming
+		installer *StreamingInstaller
+		requests  []request
+	)
+
+	BeforeEach(func() {
+		executor = NewMockCommandExecutorForStreaming()
+		installer = NewStreamingInstallerWithExecutor(nil, mocks.NewMockRepository(), context.Background(), executor, getTestSettings())
+		DeferCleanup(installer.cancel)
+		requests = nil
+		original := installPackagesWithPlugin
+		installPackagesWithPlugin = func(ctx context.Context, method, command string, packages, options []string) error {
+			_, deadline := ctx.Deadline()
+			requests = append(requests, request{method, command, packages, options, deadline})
+			return nil
+		}
+		DeferCleanup(func() { installPackagesWithPlugin = original })
+	})
+
+	install := func(osConfig types.OSConfig) error {
+		app := types.CrossPlatformApp{Name: "Claude Code"}
+		return installer.executeInstallCommand(context.Background(), app, &osConfig)
+	}
+
+	It("sends the package ID to the winget plugin, under the install deadline, instead of running it as a command", func() {
+		Expect(install(types.OSConfig{InstallMethod: "winget", InstallCommand: "Anthropic.ClaudeCode"})).To(Succeed())
+		Expect(requests).To(Equal([]request{{method: "winget", command: "Anthropic.ClaudeCode", deadline: true}}))
+		Expect(executor.GetCommands()).To(BeEmpty())
+	})
+
+	It("passes structured packages and scope options to the plugin unchanged", func() {
+		Expect(install(types.OSConfig{InstallMethod: "winget", Packages: []string{"Docker.DockerDesktop"}, Options: []string{"--scope=machine"}})).To(Succeed())
+		Expect(requests).To(Equal([]request{{method: "winget", packages: []string{"Docker.DockerDesktop"}, options: []string{"--scope=machine"}, deadline: true}}))
+		Expect(executor.GetCommands()).To(BeEmpty())
+	})
+
+	It("returns the plugin's failure", func() {
+		installPackagesWithPlugin = func(context.Context, string, string, []string, []string) error { return errors.New("winget exit 1") }
+		Expect(install(types.OSConfig{InstallMethod: "winget", InstallCommand: "Ollama.Ollama"})).To(MatchError("winget exit 1"))
+		Expect(executor.GetCommands()).To(BeEmpty())
+	})
+
+	It("reports an unavailable winget plugin without running a command", func() {
+		installPackagesWithPlugin = originalInstallPackagesWithPlugin
+		Expect(install(types.OSConfig{InstallMethod: "winget", InstallCommand: "Anthropic.ClaudeCode"})).To(MatchError(ContainSubstring("package-manager-winget is unavailable")))
+		Expect(executor.GetCommands()).To(BeEmpty())
+	})
+})
+
+var originalInstallPackagesWithPlugin = installPackagesWithPlugin

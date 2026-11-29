@@ -66,6 +66,8 @@ var _ = Describe("Typed package installation", func() {
 		Entry("literal backslashes", "deb", `"C:\Program Files\archive.deb"`, nil, nil, []string{"install", `C:\Program Files\archive.deb`}),
 		Entry("quoted archive", "deb", `sudo apt install "./archive with spaces.deb"`, nil, nil, []string{"install", "./archive with spaces.deb"}),
 		Entry("typed manager name is a package", "apt", "", []string{"apt", "sudo"}, nil, []string{"install", "apt", "sudo"}),
+		Entry("winget package ID", "winget", "Anthropic.ClaudeCode", nil, nil, []string{"install", "Anthropic.ClaudeCode"}),
+		Entry("winget machine scope", "winget", "", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"}, []string{"install", "--scope=machine", "Docker.DockerDesktop"}),
 	)
 	DescribeTable("rejects malformed requests before execution", func(command string, packages, options []string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "intent")
