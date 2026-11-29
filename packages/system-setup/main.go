@@ -18,7 +18,14 @@ var version = "dev" // Set by goreleaser
 type SystemSetupPlugin struct {
 	*sdk.BasePlugin
 	macOSCheckCommand func(string, ...string) (string, error)
+
+	// Test seams for Dock management.
+	goos          string
+	pathExists    func(string) bool
+	commandOutput func(context.Context, string, ...string) ([]byte, error)
 }
+
+var currentGOOS = runtime.GOOS
 
 // SystemConfig represents a system configuration item
 type SystemConfig struct {
@@ -55,6 +62,17 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 				Usage:       "Check system configuration for issues",
 			},
 			{
+				Name:        "dock",
+				Description: "Manage macOS Dock items",
+				Usage:       "dock [--apply] [--dry-run] [--config FILE] [--restore BACKUP]",
+				Flags: map[string]string{
+					"apply":   "Apply the dock: section of system/macos/config.yaml",
+					"dry-run": "Show the planned Dock without changing it",
+					"config":  "Read the dock: section from this YAML file",
+					"restore": "Restore the Dock from a backup plist",
+				},
+			},
+			{
 				Name:        "backup",
 				Description: "Backup system configuration",
 				Usage:       "Create backup of current system configuration",
@@ -80,6 +98,8 @@ func (p *SystemSetupPlugin) Execute(command string, args []string) error {
 		return p.handleValidate(ctx, args)
 	case "backup":
 		return p.handleBackup(ctx, args)
+	case "dock":
+		return p.handleDock(ctx, args)
 	default:
 		return fmt.Errorf("unknown command: %s", command)
 	}
@@ -568,11 +588,12 @@ func (p *SystemSetupPlugin) backupMacOSConfigs(backupPath string) {
 		"com.apple.Terminal",
 	}
 
+	// defaults export writes a real plist that defaults import can restore.
 	for _, pref := range prefs {
-		output, err := sdk.RunCommand("defaults", "read", pref)
+		output, err := p.dockOutput(context.Background(), "defaults", "export", pref, "-")
 		if err == nil {
 			prefFile := filepath.Join(backupPath, pref+".plist")
-			if err := os.WriteFile(prefFile, []byte(output), 0644); err != nil {
+			if err := os.WriteFile(prefFile, output, 0644); err != nil {
 				fmt.Printf("Warning: Failed to write preference file %s: %v\n", prefFile, err)
 			}
 		}
