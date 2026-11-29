@@ -43,7 +43,7 @@
 		"@electric-sql/pglite": "0.5.16",
 		"@electric-sql/pglite-socket": "0.2.19",
 		"@testing-library/dom": "^10.4.2",
-		"@testing-library/jest-dom": "^7.0.1",
+		"@testing-library/jest-dom": "^8.0.0",
 		"@testing-library/react": "^16.3.3",
 		"@types/bcrypt": "^6.0.0",
 		"@types/node": "26.6.6",
