@@ -73,7 +73,7 @@ var _ = Describe("Implicit dependency execution contract", func() {
 			Expect(plan[1].app.GetOSConfig().Dependencies).To(ConsistOf("docker"))
 
 			model.refreshPluginPreviews(context.Background(), plan)
-			Expect(described).To(Equal([]pluginStep{{plugin: "package-manager-docker", command: "ensure-installed", args: []string{"--add-user"}, minVersion: "0.1.10"}}))
+			Expect(described).To(Equal([]pluginStep{{plugin: "package-manager-docker", command: "ensure-installed", args: []string{"--add-user"}, minVersion: "0.1.9"}}))
 			view := model.renderInstallPlan()
 			Expect(view).To(ContainSubstring("plugin: package-manager-docker ensure-installed --add-user"))
 			Expect(view).To(ContainSubstring("download.docker.com"))

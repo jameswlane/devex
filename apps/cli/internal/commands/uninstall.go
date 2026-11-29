@@ -669,7 +669,9 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		}
 
 		if installed && removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
-			if err := removeDockerDataFiles(ctx); err != nil {
+			if remaining := remainingDockerEngine(); remaining != "" {
+				failures = append(failures, fmt.Errorf("%s: packages removed but Docker data was kept: %s is still installed, so another Docker engine (such as docker.io) may own /var/lib/docker; remove it, then delete /var/lib/docker and /var/lib/containerd yourself", app.Name, remaining))
+			} else if err := removeDockerDataFiles(ctx); err != nil {
 				failures = append(failures, fmt.Errorf("%s: packages removed but Docker data cleanup failed: %w; retry with sudo rm -rf -- /var/lib/docker /var/lib/containerd", app.Name, err))
 			}
 		}
@@ -1027,7 +1029,21 @@ func handleOrphanRemoval(ctx context.Context) {
 	fmt.Println("Could not detect package manager for orphan removal")
 }
 
-// cleanupDockerData runs only after explicit opt-in and successful package removal.
+// remainingDockerEngine returns the path of a Docker CLI or daemon still on
+// PATH after the uninstall. Its data in /var/lib/docker must stay: the removal
+// may have left another engine, such as docker.io, or removed nothing at all
+// (an older saved uninstall command removes packages that were never there).
+func remainingDockerEngine() string {
+	for _, binary := range []string{"docker", "dockerd"} {
+		if path, err := exec.LookPath(binary); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
+// cleanupDockerData runs only after explicit opt-in, successful package
+// removal and no Docker engine left on PATH.
 func cleanupDockerData(ctx context.Context) error {
 	_, err := utils.ExecInstallHookWithContext(ctx, types.InstallCommand{Scope: "system", Shell: `set -eu
 if [ -d /run/systemd/system ]; then
