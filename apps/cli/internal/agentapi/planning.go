@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
@@ -166,19 +167,33 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 	if err != nil {
 		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 	}
-	withPrerequisites, err := expandSandboxPrerequisites(withDependencies, s, prereqPrefs, r.Repo)
-	if err != nil {
-		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
-	}
-	withPrerequisites, prereqWarnings := filterHeadlessApplications(withPrerequisites)
 	// Prerequisites go first; order everything after its dependencies and
-	// sandbox prerequisites again, adding the prerequisites' own dependencies.
-	ordered, err := expandDependencies(withPrerequisites, s, prereqPrefs, r.Repo)
-	if err != nil {
-		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
+	// sandbox prerequisites again, adding what the added apps need, until
+	// nothing new is added. Each round only grows the list, so it ends.
+	expanded := withDependencies
+	var prereqWarnings []string
+	for {
+		withPrerequisites, err := expandSandboxPrerequisites(expanded, s, prereqPrefs, r.Repo)
+		if err != nil {
+			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
+		}
+		withPrerequisites, skipped := filterHeadlessApplications(withPrerequisites)
+		ordered, err := expandDependencies(withPrerequisites, s, prereqPrefs, r.Repo)
+		if err != nil {
+			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
+		}
+		ordered, skippedDeps := filterHeadlessApplications(ordered)
+		for _, warning := range append(skipped, skippedDeps...) {
+			if !slices.Contains(prereqWarnings, warning) {
+				prereqWarnings = append(prereqWarnings, warning)
+			}
+		}
+		grew := len(ordered) > len(expanded)
+		expanded = ordered
+		if !grew {
+			break
+		}
 	}
-	expanded, orderedWarnings := filterHeadlessApplications(ordered)
-	prereqWarnings = append(prereqWarnings, orderedWarnings...)
 	if r.RefuseChannelSwitch && r.Repo != nil {
 		if switchErr := channels.CheckRefusedChannelSwitches(r.Repo, expanded); switchErr != nil {
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: switchErr.Error(), cause: switchErr}

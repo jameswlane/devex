@@ -144,6 +144,16 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		Expect(selectNames(nil, "Agent", "Runtime")).To(Equal([]string{"Booster", "Runtime", "Helper", "Agent"}))
 	})
 
+	It("adds the sandbox prerequisites of a dependency a sandbox prerequisite pulls in", func() {
+		helper := apt("Helper", "helper", "Runtime")
+		runtimeApp := apt("Runtime", "runtime")
+		runtimeApp.Linux.SandboxPrerequisites = []string{"Booster"}
+		agent := apt("Agent", "agent")
+		agent.Linux.SandboxPrerequisites = []string{"Helper"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Booster", "booster"), runtimeApp, helper, agent)
+		Expect(selectNames(nil, "Agent")).To(Equal([]string{"Booster", "Runtime", "Helper", "Agent"}))
+	})
+
 	It("does not add the dependencies of a graphical sandbox prerequisite skipped on a headless host", func() {
 		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))
 		gui := apt("GUI Helper", "gui-helper", "Runtime")

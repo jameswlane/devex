@@ -33,6 +33,8 @@ var _ = Describe("Plan digests", func() {
 	BeforeEach(func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
+		// A base or lib on the host PATH would drop that dependency (#721).
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 	})
 
 	It("is stable for the same configuration", func() {
