@@ -54,11 +54,11 @@ describe("application platforms (#479)", () => {
 	});
 
 	it("syncs all_platforms under all", () => {
-		const data = applicationPlatformData(loadApp("databases/mysql.yaml"));
+		const mysql = loadApp("databases/mysql.yaml");
+		const data = applicationPlatformData(mysql);
 
-		expect(data.platforms).toEqual({
-			all: { install_method: "docker", install_command: "mysql:8.4" },
-		});
+		expect(data.platforms).toEqual({ all: mysql.all_platforms });
+		expect(data.platforms.all).toMatchObject({ install_method: "docker" });
 		expect(data.supportsLinux && data.supportsMacOS).toBe(true);
 	});
 
