@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -168,6 +169,21 @@ func userMacOSConfigPath(paths sdk.Paths) string {
 // file, else the user override, else the shipped defaults. A nil config means
 // none is set.
 func loadDockConfig(explicit string, paths sdk.Paths) (*DockConfig, string, error) {
+	node, path, err := loadMacOSSection(explicit, paths, "dock", []string{"replace", "apps", "folders", "remove"})
+	if err != nil || node == nil {
+		return nil, "", err
+	}
+	var cfg DockConfig
+	if err := node.Decode(&cfg); err != nil {
+		return nil, "", fmt.Errorf("parse dock section in %s: %w", path, err)
+	}
+	return &cfg, path, nil
+}
+
+// loadMacOSSection returns the first non-null section named key from the
+// explicit file, else the user override, else the shipped defaults, after
+// checking its keys against allowed. A nil node means none is set.
+func loadMacOSSection(explicit string, paths sdk.Paths, key string, allowed []string) (*yaml.Node, string, error) {
 	candidates := []string{userMacOSConfigPath(paths), filepath.Join(paths.Defaults(), "system", "macos", "config.yaml")}
 	if explicit != "" {
 		candidates = []string{explicit}
@@ -180,34 +196,25 @@ func loadDockConfig(explicit string, paths sdk.Paths) (*DockConfig, string, erro
 		if err != nil {
 			return nil, "", fmt.Errorf("read %s: %w", path, err)
 		}
-		var file struct {
-			Dock yaml.Node `yaml:"dock"`
-		}
+		var file map[string]yaml.Node
 		if err := yaml.Unmarshal(data, &file); err != nil {
 			return nil, "", fmt.Errorf("parse %s: %w", path, err)
 		}
-		if file.Dock.Kind == 0 || file.Dock.Tag == "!!null" {
+		node, ok := file[key]
+		if !ok || node.Kind == 0 || node.Tag == "!!null" {
 			continue
 		}
 		// Reject unknown keys: a typo such as app: with replace: true would
 		// otherwise empty the Dock.
-		if err := checkDockKeys(&file.Dock); err != nil {
-			return nil, "", fmt.Errorf("parse dock section in %s: %w", path, err)
+		if err := checkSectionKeys(&node, allowed, 0); err != nil {
+			return nil, "", fmt.Errorf("parse %s section in %s: %w", key, path, err)
 		}
-		var cfg DockConfig
-		if err := file.Dock.Decode(&cfg); err != nil {
-			return nil, "", fmt.Errorf("parse dock section in %s: %w", path, err)
-		}
-		return &cfg, path, nil
+		return &node, path, nil
 	}
 	return nil, "", nil
 }
 
-func checkDockKeys(node *yaml.Node) error {
-	return checkDockKeysDepth(node, 0)
-}
-
-func checkDockKeysDepth(node *yaml.Node, depth int) error {
+func checkSectionKeys(node *yaml.Node, allowed []string, depth int) error {
 	if depth > 16 {
 		return fmt.Errorf("line %d: YAML merges nest too deeply", node.Line)
 	}
@@ -230,19 +237,25 @@ func checkDockKeysDepth(node *yaml.Node, depth int) error {
 				sources = merged.Content
 			}
 			for _, source := range sources {
-				if err := checkDockKeysDepth(source, depth+1); err != nil {
+				if err := checkSectionKeys(source, allowed, depth+1); err != nil {
 					return err
 				}
 			}
 			continue
 		}
-		switch key.Value {
-		case "replace", "apps", "folders", "remove":
-		default:
-			return fmt.Errorf("line %d: unknown key %q; use replace, apps, folders or remove", key.Line, key.Value)
+		if !slices.Contains(allowed, key.Value) {
+			return fmt.Errorf("line %d: unknown key %q; use %s", key.Line, key.Value, joinOr(allowed))
 		}
 	}
 	return nil
+}
+
+// joinOr renders a, b, c or d.
+func joinOr(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " or " + items[len(items)-1]
 }
 
 // normalize expands ~, cleans paths and rejects ambiguous configurations.

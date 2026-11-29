@@ -19,3 +19,18 @@ settings: null
 #   remove:
 #     - /System/Applications/Music.app
 dock: null
+# Spotlight indexing, applied with `devex plugin run system-setup spotlight --apply`
+# (preview without --apply). Nothing changes unless you set this section in
+# ~/.config/devex/config/system/macos/config.yaml. Applying needs
+# administrator rights (one macOS prompt). indexing turns indexing on or off
+# per volume mount point; exclude adds directories on the startup disk to the
+# Spotlight Privacy list (~/ is expanded). Unlisted volumes and exclusions are
+# left alone. Each apply records what it changed for --restore.
+#
+# spotlight:
+#   indexing:
+#     /Volumes/Backup: false
+#   exclude:
+#     - ~/Projects
+#     - ~/Library/Caches
+spotlight: null

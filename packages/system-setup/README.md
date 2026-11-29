@@ -117,6 +117,53 @@ dock:
   (no dockutil), in the user's session, without administrator rights.
   Verified on macOS 26 (Apple silicon).
 
+## 🔦 macOS Spotlight
+
+`devex plugin run system-setup spotlight` turns Spotlight indexing on or off
+per volume and keeps directories out of the index, from the `spotlight:`
+section of `system/macos/config.yaml`. It reads the same files as `dock`, and
+`--config FILE` reads another file. The shipped default is `spotlight: null`,
+so nothing changes until you set it.
+
+```yaml
+spotlight:
+  indexing:               # volume mount point: true (on) or false (off)
+    /Volumes/Backup: false
+  exclude:                # directories on the startup disk; absolute or ~/
+    - ~/Projects
+    - ~/Library/Caches
+```
+
+- `exclude` adds each directory to the Spotlight Privacy list, the same list
+  as System Settings → Spotlight → Search Privacy. It never removes entries,
+  and volumes not listed under `indexing` are left alone.
+- A listed directory that does not exist is skipped with a warning. Files,
+  paths with line breaks, the whole startup disk and directories on other
+  volumes are rejected. `/System/Volumes/Data/Users/...` is stored as
+  `/Users/...`, the form Spotlight honors.
+- A volume under `indexing` must be a mount point, such as `/` or
+  `/Volumes/<name>`; `mdutil -s` is used to read its current state.
+- Without `--apply` the command only prints the plan. `--dry-run`,
+  `DEVEX_DRY_RUN=true` or `devex --dry-run plugin run ...` preview too.
+- Applying needs administrator rights: DevEx asks once (the macOS
+  administrator prompt, or `sudo` in unattended sessions) and runs
+  `mdutil -i on|off <volume>` and `plutil` on
+  `/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist`, then
+  restarts `mds` so it reads the new list. A denied prompt changes nothing.
+- Reruns are safe: volumes that already match are skipped without a prompt,
+  and directories already in the Privacy list are not added again or
+  recorded. When the list did not change, `mds` is not restarted. Reading the
+  list needs administrator rights, so a rerun with `exclude` still asks.
+- Each apply that changes something writes
+  `~/.local/share/devex/backups/system/spotlight-<time>.json`, listing the
+  previous indexing state of each switched volume and the directories DevEx
+  added. `devex plugin run system-setup spotlight --restore <file>` switches
+  those volumes back and removes only those directories. If an apply fails
+  part way, the changes it made are still recorded.
+- Tested on macOS 15 and 26 (GitHub-hosted Apple silicon runners). Spotlight
+  ignores `.metadata_never_index` files in directories on macOS 27, so DevEx
+  does not use them.
+
 ## 🚀 Platform Support
 
 - **Linux**: Ubuntu, Debian, Fedora, Arch, openSUSE, CentOS

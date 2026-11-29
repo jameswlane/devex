@@ -1,0 +1,500 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+// spotlightPrivacyPlist holds the startup disk's Spotlight Privacy list. It is
+// owned by root, so reading and changing it needs administrator rights.
+const spotlightPrivacyPlist = "/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist"
+
+// dataVolumePrefix is the path of the startup disk's data volume. Spotlight
+// only honors exclusions written as the firmlinked path (/Users/...), so this
+// prefix is removed from configured paths.
+const dataVolumePrefix = "/System/Volumes/Data"
+
+// SpotlightConfig is the `spotlight:` section of system/macos/config.yaml.
+//
+// Indexing turns indexing on (true) or off (false) for each listed volume
+// mount point. Exclude adds directories on the startup disk to the Spotlight
+// Privacy list. Volumes and exclusions that are not listed are left alone.
+type SpotlightConfig struct {
+	Indexing map[string]bool `yaml:"indexing"`
+	Exclude  []string        `yaml:"exclude"`
+}
+
+type spotlightOptions struct {
+	apply      bool
+	dryRun     bool
+	configPath string
+	restore    string
+}
+
+// spotlightRecord lists what one apply changed, so --restore can undo exactly
+// that and nothing else.
+type spotlightRecord struct {
+	Version int `json:"version"`
+	// Indexing maps each volume DevEx switched to its previous state.
+	Indexing map[string]bool `json:"indexing,omitempty"`
+	// Excluded lists the directories DevEx added to the Privacy list.
+	Excluded []string `json:"excluded,omitempty"`
+}
+
+// spotlightScript applies a list of operations as root in one authorization:
+//
+//	index <volume> on|off   switch indexing with mdutil -i
+//	exclude <path>          add path to the Privacy list unless present
+//	include <path>          remove path from the Privacy list if present
+//
+// It restarts mds only when the Privacy list changed, because mds reads the
+// list when it starts. Entries are matched by value: mds reorders the list.
+// Each completed change prints one "DEVEX_SPOTLIGHT <op> <arg>" line.
+const spotlightScript = `set -u
+plist=$1
+shift
+pl=/usr/bin/plutil
+changed=0
+count() { $pl -extract Exclusions raw -o - "$plist" 2>/dev/null; }
+# find_index prints the index of $1 and returns 0, returns 1 when absent and
+# 2 when the list cannot be read.
+find_index() {
+	n=$(count) || return 1
+	i=0
+	while [ "$i" -lt "$n" ]; do
+		v=$($pl -extract "Exclusions.$i" raw -o - "$plist") || return 2
+		if [ "$v" = "$1" ]; then
+			echo "$i"
+			return 0
+		fi
+		i=$((i + 1))
+	done
+	return 1
+}
+restart() {
+	if [ "$changed" = 1 ]; then
+		/bin/launchctl kickstart -k system/com.apple.metadata.mds || { echo "restart mds failed" >&2; exit 1; }
+		echo "DEVEX_SPOTLIGHT restarted mds"
+	fi
+}
+trap restart EXIT
+[ -f "$plist" ] || { echo "$plist does not exist" >&2; exit 1; }
+while [ $# -gt 0 ]; do
+	op=$1
+	shift
+	case $op in
+	index)
+		/usr/bin/mdutil -i "$2" "$1" >/dev/null || { echo "mdutil -i $2 $1 failed" >&2; exit 1; }
+		echo "DEVEX_SPOTLIGHT index-$2 $1"
+		shift 2
+		;;
+	exclude)
+		find_index "$1" >/dev/null
+		rc=$?
+		if [ "$rc" = 0 ]; then
+			echo "DEVEX_SPOTLIGHT present $1"
+		elif [ "$rc" = 1 ]; then
+			if ! count >/dev/null; then
+				$pl -insert Exclusions -array "$plist" || { echo "create the Privacy list failed" >&2; exit 1; }
+			fi
+			$pl -insert Exclusions -string "$1" -append "$plist" || { echo "add $1 to the Privacy list failed" >&2; exit 1; }
+			changed=1
+			echo "DEVEX_SPOTLIGHT excluded $1"
+		else
+			echo "read the Privacy list failed" >&2
+			exit 1
+		fi
+		shift
+		;;
+	include)
+		while :; do
+			i=$(find_index "$1")
+			rc=$?
+			[ "$rc" = 1 ] && break
+			[ "$rc" = 0 ] || { echo "read the Privacy list failed" >&2; exit 1; }
+			$pl -remove "Exclusions.$i" "$plist" || { echo "remove $1 from the Privacy list failed" >&2; exit 1; }
+			changed=1
+			echo "DEVEX_SPOTLIGHT included $1"
+		done
+		shift
+		;;
+	*)
+		echo "unknown operation $op" >&2
+		exit 1
+		;;
+	esac
+done
+`
+
+const spotlightMarker = "DEVEX_SPOTLIGHT "
+
+func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, args []string) error {
+	opts, err := parseSpotlightArgs(args)
+	if err != nil {
+		return err
+	}
+	if p.platform() != "darwin" {
+		return fmt.Errorf("spotlight configuration is only available on macOS")
+	}
+	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return fmt.Errorf("resolve user: %w", err)
+	}
+	paths := sdk.PathsForHome(identity.HomeDir)
+
+	if opts.restore != "" {
+		return p.restoreSpotlight(ctx, opts.restore, opts.dryRun)
+	}
+
+	node, source, err := loadMacOSSection(opts.configPath, paths, "spotlight", []string{"indexing", "exclude"})
+	if err != nil {
+		return err
+	}
+	if node == nil {
+		fmt.Printf("No Spotlight configuration found. Add a spotlight: section to %s\n", userMacOSConfigPath(paths))
+		return nil
+	}
+	var cfg SpotlightConfig
+	if err := node.Decode(&cfg); err != nil {
+		return fmt.Errorf("parse spotlight section in %s: %w", source, err)
+	}
+	fmt.Printf("Spotlight configuration: %s\n", source)
+
+	ops, record, err := p.planSpotlight(ctx, &cfg, identity.HomeDir)
+	if err != nil {
+		return fmt.Errorf("invalid spotlight configuration in %s: %w", source, err)
+	}
+	if len(ops) == 0 {
+		fmt.Println("\n✓ Spotlight already matches the configuration")
+		return nil
+	}
+	if opts.dryRun {
+		fmt.Println("\nDry run: Spotlight was not changed")
+		return nil
+	}
+	if !opts.apply {
+		hint := "devex plugin run system-setup spotlight --apply"
+		if opts.configPath != "" {
+			hint += " --config " + shellQuote(opts.configPath)
+		}
+		fmt.Printf("\nTo apply these changes (needs administrator rights), run: %s\n", hint)
+		return nil
+	}
+
+	done, runErr := p.runSpotlightOps(ctx, ops)
+	// Record what changed even after a failure, so --restore can undo it.
+	applied := spotlightRecord{Version: 1, Indexing: map[string]bool{}}
+	for _, change := range done {
+		switch change.op {
+		case "index-on", "index-off":
+			applied.Indexing[change.arg] = record.Indexing[change.arg]
+		case "excluded":
+			applied.Excluded = append(applied.Excluded, change.arg)
+		case "present":
+			fmt.Printf("✓ %s is already excluded\n", change.arg)
+		}
+	}
+	var backup string
+	if len(applied.Indexing) > 0 || len(applied.Excluded) > 0 {
+		var err error
+		if backup, err = writeSpotlightRecord(paths, applied); err != nil {
+			return errors.Join(runErr, err)
+		}
+	}
+	if runErr != nil {
+		if backup != "" {
+			return fmt.Errorf("%w (changes made so far are recorded in %s)", runErr, backup)
+		}
+		return runErr
+	}
+	if backup == "" {
+		fmt.Println("\n✓ Spotlight already matches the configuration")
+		return nil
+	}
+	fmt.Printf("\n✓ Spotlight updated. Restore with: devex plugin run system-setup spotlight --restore %s\n", backup)
+	return nil
+}
+
+func parseSpotlightArgs(args []string) (spotlightOptions, error) {
+	fs := flag.NewFlagSet("spotlight", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var opts spotlightOptions
+	fs.BoolVar(&opts.apply, "apply", false, "Apply the Spotlight configuration")
+	fs.BoolVar(&opts.dryRun, "dry-run", false, "Show the changes without applying them")
+	fs.StringVar(&opts.configPath, "config", "", "Read the spotlight: section from this YAML file")
+	fs.StringVar(&opts.restore, "restore", "", "Undo the changes recorded in this file")
+	if err := fs.Parse(args); err != nil {
+		return opts, fmt.Errorf("parse spotlight flags: %w", err)
+	}
+	if fs.NArg() > 0 {
+		return opts, fmt.Errorf("spotlight takes no positional arguments (unexpected: %v)", fs.Args())
+	}
+	if value := os.Getenv("DEVEX_DRY_RUN"); value != "" {
+		if dry, err := strconv.ParseBool(value); err == nil && dry {
+			opts.dryRun = true
+		}
+	}
+	return opts, nil
+}
+
+// planSpotlight validates the configuration, prints the plan and returns the
+// operations to run. The record holds each volume's current indexing state.
+func (p *SystemSetupPlugin) planSpotlight(ctx context.Context, cfg *SpotlightConfig, home string) ([]string, spotlightRecord, error) {
+	record := spotlightRecord{Version: 1, Indexing: map[string]bool{}}
+	var ops []string
+
+	volumes := make([]string, 0, len(cfg.Indexing))
+	for volume := range cfg.Indexing {
+		volumes = append(volumes, volume)
+	}
+	slices.Sort(volumes)
+	if len(volumes) > 0 {
+		fmt.Println("\nIndexing:")
+	}
+	for _, volume := range volumes {
+		if !filepath.IsAbs(volume) || filepath.Clean(volume) != volume {
+			return nil, record, fmt.Errorf("indexing volume %q must be a clean absolute mount point such as /", volume)
+		}
+		enabled, err := p.spotlightIndexing(ctx, volume)
+		if err != nil {
+			return nil, record, err
+		}
+		want := cfg.Indexing[volume]
+		record.Indexing[volume] = enabled
+		if enabled == want {
+			fmt.Printf("  ✓ %s: %s\n", volume, onOff(enabled))
+			continue
+		}
+		fmt.Printf("  %s: %s → %s\n", volume, onOff(enabled), onOff(want))
+		ops = append(ops, "index", volume, onOff(want))
+	}
+
+	excludes, err := p.normalizeSpotlightExcludes(cfg.Exclude, home)
+	if err != nil {
+		return nil, record, err
+	}
+	if len(cfg.Exclude) > 0 {
+		fmt.Println("\nExcluded from indexing (Spotlight Privacy):")
+	}
+	for _, path := range excludes {
+		fmt.Printf("  %s\n", path)
+		ops = append(ops, "exclude", path)
+	}
+	if len(excludes) > 0 {
+		fmt.Println("  Directories already in the list are left as they are; checking the list needs administrator rights.")
+	}
+	return ops, record, nil
+}
+
+// normalizeSpotlightExcludes expands ~, cleans paths and drops the data
+// volume prefix. Missing directories are skipped with a warning.
+func (p *SystemSetupPlugin) normalizeSpotlightExcludes(list []string, home string) ([]string, error) {
+	out := []string{}
+	for _, item := range list {
+		path := strings.TrimSpace(item)
+		if path == "~" || strings.HasPrefix(path, "~/") {
+			path = filepath.Join(home, strings.TrimPrefix(path, "~"))
+		}
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("exclude entry %q must be an absolute path or start with ~/", item)
+		}
+		if strings.ContainsAny(path, "\x00\r\n") {
+			return nil, fmt.Errorf("exclude entry %q contains a control character", item)
+		}
+		path = filepath.Clean(path)
+		if rest, ok := strings.CutPrefix(path, dataVolumePrefix); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
+			path = rest
+		}
+		if path == "" || path == "/" {
+			return nil, fmt.Errorf("exclude entry %q would exclude the whole startup disk; turn indexing off under indexing: instead", item)
+		}
+		if slices.Contains(out, path) {
+			return nil, fmt.Errorf("%s is listed twice in exclude", path)
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Printf("  ⚠ Skipping %s: it does not exist\n", path)
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("check %s: %w", path, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("exclude entry %s is not a directory", path)
+		}
+		mount, err := p.mountOf(path)
+		if err != nil {
+			return nil, fmt.Errorf("find the volume of %s: %w", path, err)
+		}
+		if mount != "/" && mount != dataVolumePrefix {
+			return nil, fmt.Errorf("%s is on %s; only directories on the startup disk can be excluded", path, mount)
+		}
+		out = append(out, path)
+	}
+	return out, nil
+}
+
+// spotlightIndexing reads a volume's indexing state with mdutil -s, which
+// needs no administrator rights.
+func (p *SystemSetupPlugin) spotlightIndexing(ctx context.Context, volume string) (bool, error) {
+	out, err := p.combinedOutput(ctx, "mdutil", "-s", volume)
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		return false, fmt.Errorf("read the indexing state of %s with mdutil -s: %w", volume, err)
+	}
+	return parseMdutilStatus(volume, text)
+}
+
+func parseMdutilStatus(volume, text string) (bool, error) {
+	switch {
+	case strings.Contains(text, "Indexing enabled"):
+		return true, nil
+	case strings.Contains(text, "Indexing disabled"), strings.Contains(text, "Indexing and searching disabled"):
+		return false, nil
+	case strings.Contains(text, "invalid path"):
+		return false, fmt.Errorf("indexing volume %s does not exist", volume)
+	case strings.Contains(text, "unknown indexing state"):
+		return false, fmt.Errorf("indexing volume %s is not a volume mount point; use / or /Volumes/<name>", volume)
+	default:
+		return false, fmt.Errorf("unexpected mdutil -s output for %s: %q", volume, text)
+	}
+}
+
+type spotlightChange struct{ op, arg string }
+
+// runSpotlightOps runs the operations as root in one authorization and
+// returns the changes the script reported, even when it failed part way.
+func (p *SystemSetupPlugin) runSpotlightOps(ctx context.Context, ops []string) ([]spotlightChange, error) {
+	args := append([]string{"-c", spotlightScript, "devex-spotlight", spotlightPrivacyPlist}, ops...)
+	var stdout, stderr bytes.Buffer
+	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: "/bin/sh", Args: args}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
+	changes := parseSpotlightChanges(stdout.String())
+	if err != nil {
+		var auth *sdk.AuthorizationError
+		if errors.As(err, &auth) {
+			return changes, fmt.Errorf("spotlight changes need administrator rights; approve the macOS prompt or run in a session that can use sudo: %w", err)
+		}
+		if detail := strings.TrimSpace(stderr.String()); detail != "" {
+			return changes, fmt.Errorf("change Spotlight settings: %w: %s", err, detail)
+		}
+		return changes, fmt.Errorf("change Spotlight settings: %w", err)
+	}
+	return changes, nil
+}
+
+// parseSpotlightChanges reads the script's report lines. AppleScript's do
+// shell script returns line breaks as \r, so both separators are accepted.
+func parseSpotlightChanges(out string) []spotlightChange {
+	var changes []spotlightChange
+	for _, line := range strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		rest, ok := strings.CutPrefix(line, spotlightMarker)
+		if !ok {
+			continue
+		}
+		op, arg, _ := strings.Cut(rest, " ")
+		changes = append(changes, spotlightChange{op: op, arg: arg})
+	}
+	return changes
+}
+
+func writeSpotlightRecord(paths sdk.Paths, record spotlightRecord) (string, error) {
+	dir := filepath.Join(paths.Backups(), "system")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create backup directory: %w", err)
+	}
+	data, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("encode Spotlight record: %w", err)
+	}
+	path := filepath.Join(dir, fmt.Sprintf("spotlight-%s.json", time.Now().Format("20060102-150405.000000000")))
+	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+		return "", fmt.Errorf("write Spotlight record: %w", err)
+	}
+	return path, nil
+}
+
+// restoreSpotlight undoes one recorded apply: it switches each volume back to
+// its previous indexing state and removes the directories DevEx excluded.
+func (p *SystemSetupPlugin) restoreSpotlight(ctx context.Context, path string, dryRun bool) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read Spotlight record: %w", err)
+	}
+	var record spotlightRecord
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&record); err != nil || record.Version != 1 {
+		return fmt.Errorf("%s is not a DevEx Spotlight record", path)
+	}
+	var ops []string
+	volumes := make([]string, 0, len(record.Indexing))
+	for volume := range record.Indexing {
+		volumes = append(volumes, volume)
+	}
+	slices.Sort(volumes)
+	for _, volume := range volumes {
+		if !filepath.IsAbs(volume) || filepath.Clean(volume) != volume {
+			return fmt.Errorf("%s is not a DevEx Spotlight record: bad volume %q", path, volume)
+		}
+		fmt.Printf("Indexing %s: back to %s\n", volume, onOff(record.Indexing[volume]))
+		ops = append(ops, "index", volume, onOff(record.Indexing[volume]))
+	}
+	for _, dir := range record.Excluded {
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsAny(dir, "\x00\r\n") {
+			return fmt.Errorf("%s is not a DevEx Spotlight record: bad path %q", path, dir)
+		}
+		fmt.Printf("Remove from Spotlight Privacy: %s\n", dir)
+		ops = append(ops, "include", dir)
+	}
+	if len(ops) == 0 {
+		fmt.Printf("%s records no changes\n", path)
+		return nil
+	}
+	if dryRun {
+		fmt.Printf("Dry run: would restore Spotlight from %s\n", path)
+		return nil
+	}
+	if _, err := p.runSpotlightOps(ctx, ops); err != nil {
+		return err
+	}
+	fmt.Printf("✓ Spotlight restored from %s\n", path)
+	return nil
+}
+
+func onOff(enabled bool) string {
+	if enabled {
+		return "on"
+	}
+	return "off"
+}
+
+// combinedOutput runs a read-only command in the user's session and returns
+// stdout and stderr together: mdutil -s reports some errors on either.
+func (p *SystemSetupPlugin) combinedOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if p.commandOutput != nil {
+		return p.commandOutput(ctx, name, args...)
+	}
+	var out bytes.Buffer
+	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: name, Args: args}, sdk.OperationIO{Stdout: &out, Stderr: &out})
+	return out.Bytes(), err
+}
+
+func (p *SystemSetupPlugin) mountOf(path string) (string, error) {
+	if p.mountPoint != nil {
+		return p.mountPoint(path)
+	}
+	return mountPoint(path)
+}
