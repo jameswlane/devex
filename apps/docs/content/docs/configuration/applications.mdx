@@ -208,6 +208,8 @@ Set `installed_binary` so `devex status` and `devex setup` can tell whether the 
 
 `devex setup` adds these entries to its plan for you: when a selected language, database or AI agent lists one in `dependencies` (directly, or through a language it depends on), the entry is installed first and shown under "Required by your selections". For example, every language installed through mise lists `dependencies: [mise]`, and every database that runs in a container lists `dependencies: [docker]`.
 
+An entry can also set a top-level `setup_hint`. When `devex setup` plans the app, it shows the hint as a next step on its completion screen, for example `setup_hint: "Check mise with 'mise doctor', and list its tools with 'mise list'."`.
+
 ## Custom install hooks
 
 `pre_install` and `post_install` accept explicit `shell` scripts. Treat application YAML and any referenced scripts as trusted executable code: command validation is a pattern-based policy, not a shell sandbox. Both interactive and noninteractive installation validate the original script with the configured security level, global overrides, and the application's `app_overrides` before execution. A rejection names the application and points to `security.yaml`; review the hook first and use a narrowly scoped override only for code you trust.

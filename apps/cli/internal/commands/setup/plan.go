@@ -51,20 +51,12 @@ func (m *SetupModel) installPlan() []planItem {
 	if languages := m.getSelectedLanguages(); len(languages) > 0 {
 		dependencies := m.newPlanDependencies()
 		for _, language := range languages {
-			dependencies.add(language, m.languageDependencies(language))
+			name := catalogName(m.system.languageNames, language)
+			dependencies.add(name, m.languageDependencies(name))
 		}
 		plan = append(plan, dependencies.items("languages: ", existing)...)
-		languageByApp := make(map[string]string)
-		for _, language := range m.languageEntries() {
-			languageByApp[languageAppName(language.Name)] = language.Name
-		}
-		for _, language := range m.system.languages {
-			languageByApp[languageAppName(language)] = language
-		}
 		for _, app := range m.getLanguageApps() {
-			app = withDependsOn(app, dependencies.prerequisitesOf(languageByApp[app.Name]))
-			resolved, chErr := m.resolvePlanApp(app, false)
-			plan = append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
+			plan = m.appendSelection(plan, existing, app, dependencies.prerequisitesOf(app.Name))
 		}
 	}
 
@@ -75,9 +67,7 @@ func (m *SetupModel) installPlan() []planItem {
 		}
 		plan = append(plan, dependencies.items("databases: ", existing)...)
 		for _, app := range databases {
-			app = withDependsOn(app, dependencies.prerequisitesOf(app.Name))
-			resolved, chErr := m.resolvePlanApp(app, false)
-			plan = append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
+			plan = m.appendSelection(plan, existing, app, dependencies.prerequisitesOf(app.Name))
 		}
 	}
 
@@ -100,7 +90,61 @@ func (m *SetupModel) installPlan() []planItem {
 	for i := range plan {
 		plan[i] = m.withPluginStep(plan[i])
 	}
-	return plan
+	return m.orderByDependencies(plan)
+}
+
+// orderByDependencies places each item after the planned items its
+// dependencies name: it visits items in plan order and each item's
+// dependencies in the order they are declared. Automated setup installs in
+// this order.
+func (m *SetupModel) orderByDependencies(plan []planItem) []planItem {
+	index := make(map[string]int, len(plan))
+	for i, item := range plan {
+		if _, seen := index[dependencyKey(item.app.Name)]; !seen {
+			index[dependencyKey(item.app.Name)] = i
+		}
+	}
+	ordered := make([]planItem, 0, len(plan))
+	state := make([]int, len(plan)) // 0 unvisited, 1 visiting, 2 placed
+	var visit func(int)
+	visit = func(i int) {
+		if state[i] != 0 {
+			return
+		}
+		state[i] = 1
+		for _, dependency := range m.platformConfig(plan[i].app).Dependencies {
+			if j, ok := index[dependencyKey(dependency)]; ok && j != i {
+				visit(j)
+			}
+		}
+		state[i] = 2
+		ordered = append(ordered, plan[i])
+	}
+	for i := range plan {
+		visit(i)
+	}
+	return ordered
+}
+
+// appendSelection adds a selected app that waits for prerequisites. An app
+// the plan already holds, such as a default tool, is kept once and waits for
+// them too; installPlan then orders it after them.
+func (m *SetupModel) appendSelection(plan []planItem, existing map[string]bool, app types.CrossPlatformApp, prerequisites []string) []planItem {
+	key := dependencyKey(app.Name)
+	if existing[key] {
+		if len(prerequisites) == 0 {
+			return plan
+		}
+		for i := range plan {
+			if dependencyKey(plan[i].app.Name) == key {
+				plan[i].app = withDependsOn(plan[i].app, prerequisites)
+			}
+		}
+		return plan
+	}
+	existing[key] = true
+	resolved, chErr := m.resolvePlanApp(withDependsOn(app, prerequisites), false)
+	return append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
 }
 
 // planApps returns the apps of a plan in install order.

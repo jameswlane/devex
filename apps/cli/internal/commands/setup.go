@@ -118,6 +118,13 @@ Run 'devex setup' to begin the guided installation process.`,
 			if err := setup.ValidateAIAgentSelection(settings, detectedPlatform); err != nil {
 				return err
 			}
+			// Every path but an interactive --config flow follows the default
+			// setup flow, so a broken user setup.yaml stops setup here.
+			if setupConfig == nil || !setup.IsInteractiveMode() {
+				if err := setup.ValidateSetupFlow(); err != nil {
+					return err
+				}
+			}
 			// Custom setup flows have no AI agents step, so reject selections
 			// they would silently ignore before any change.
 			if setupConfig != nil && setup.IsInteractiveMode() && len(viper.GetStringSlice("setup.ai_agents.apps")) > 0 {

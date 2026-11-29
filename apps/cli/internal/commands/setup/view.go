@@ -101,9 +101,9 @@ func (m *SetupModel) View() string {
 		s += subtitleStyle.Render("Choose the programming languages you want to install:")
 		s += "\n"
 		infoStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Italic(true)
-		s += infoStyle.Render("ℹ️  Languages will be managed using mise (https://mise.jdx.dev)")
+		s += infoStyle.Render("ℹ️  Anything a language needs, such as its version manager, is installed first")
 		s += "\n"
-		s += infoStyle.Render("   Mise will be installed automatically if not present")
+		s += infoStyle.Render("   The Confirmation screen lists it")
 		s += "\n\n"
 
 		for i, lang := range m.system.languages {
@@ -129,9 +129,9 @@ func (m *SetupModel) View() string {
 		s += subtitleStyle.Render("Choose the databases you want to install:")
 		s += "\n"
 		infoStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Italic(true)
-		s += infoStyle.Render("ℹ️  Databases will run as Docker containers")
+		s += infoStyle.Render("ℹ️  Anything a database needs, such as a container engine, is installed first")
 		s += "\n"
-		s += infoStyle.Render("   Docker will be installed automatically if not present")
+		s += infoStyle.Render("   The Confirmation screen lists it")
 		s += "\n\n"
 
 		for i, db := range m.system.databases {
@@ -370,15 +370,11 @@ func (m *SetupModel) View() string {
 			} else {
 				s += fmt.Sprintf("Your environment is configured for %s.\n\n", selectedShell)
 			}
-			s += "To verify mise is working: 'mise list' or 'mise doctor'\n"
-			s += "To check Docker: 'docker ps' (if permission denied, run 'newgrp docker' or log out/in)\n\n"
+			s += m.renderSetupHints()
 		} else {
 			s += "Please review the issues above. You may need to manually complete\n"
 			s += fmt.Sprintf("some installations. To activate %s: exec %s\n\n", selectedShell, selectedShell)
-			s += "Troubleshooting:\n"
-			s += "• Check mise: 'mise doctor' or reinstall with 'curl https://mise.jdx.dev/install.sh | sh'\n"
-			s += "• Check Docker: 'sudo systemctl start docker' and run 'newgrp docker' for permissions\n"
-			s += "• Reload shell config: 'source ~/.zshrc' (or ~/.bashrc, ~/.config/fish/config.fish)\n\n"
+			s += m.renderSetupHints()
 		}
 
 		if logFile := log.GetLogFile(); logFile != "" {

@@ -195,3 +195,25 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 	}
 	return lines
 }
+
+// renderSetupHints lists the next steps the planned apps' catalog entries
+// give in setup_hint, such as how to check that a tool works.
+func (m *SetupModel) renderSetupHints() string {
+	var b strings.Builder
+	seen := make(map[string]bool)
+	for _, item := range m.installPlan() {
+		hint := strings.TrimSpace(item.app.SetupHint)
+		if hint == "" || seen[hint] {
+			continue
+		}
+		if len(seen) == 0 {
+			b.WriteString("Next steps:\n")
+		}
+		seen[hint] = true
+		fmt.Fprintf(&b, "• %s\n", hint)
+	}
+	if b.Len() > 0 {
+		b.WriteString("\n")
+	}
+	return b.String()
+}

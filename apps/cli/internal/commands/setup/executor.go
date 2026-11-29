@@ -184,15 +184,50 @@ func (e *SetupExecutor) GetAnswer(variable string) (interface{}, bool) {
 func (e *SetupExecutor) LoadOptions(question *types.Question) ([]types.QuestionOption, error) {
 	// If static options are provided, use them
 	if len(question.Options) > 0 {
-		return e.filterOptions(question.Options), nil
+		return markQuestionDefaults(question, e.filterOptions(question.Options)), nil
 	}
 
 	// If options source is provided, load dynamically
 	if question.OptionsSource != nil {
-		return e.optionsLoader.Load(question.OptionsSource)
+		options, err := e.optionsLoader.Load(question.OptionsSource)
+		if err != nil {
+			return nil, err
+		}
+		return markQuestionDefaults(question, options), nil
 	}
 
 	return []types.QuestionOption{}, nil
+}
+
+// markQuestionDefaults marks the options a question's `default` names, by
+// value or label: one name, or a list of them for a multiselect question.
+func markQuestionDefaults(question *types.Question, options []types.QuestionOption) []types.QuestionOption {
+	var names []string
+	switch value := question.Default.(type) {
+	case string:
+		names = []string{value}
+	case []string:
+		names = value
+	case []interface{}:
+		for _, item := range value {
+			if name, ok := item.(string); ok {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return options
+	}
+	marked := make([]types.QuestionOption, len(options))
+	for i, option := range options {
+		for _, name := range names {
+			if strings.EqualFold(strings.TrimSpace(name), option.Value) || strings.EqualFold(strings.TrimSpace(name), option.Label) {
+				option.Default = true
+			}
+		}
+		marked[i] = option
+	}
+	return marked
 }
 
 // filterOptions filters options based on ShowIf conditions

@@ -5,6 +5,7 @@ category: Development Tools
 default: false
 desktop_environments:
   - all
+setup_hint: "Check mise with 'mise doctor', and list its tools with 'mise list'."
 # The mise plugin owns installing mise: `ensure-installed` runs mise's signed
 # mise.run installer (https://mise.jdx.dev/installing-mise.html) into
 # ~/.local/bin as the user and sets up bash, zsh and fish activation. Languages

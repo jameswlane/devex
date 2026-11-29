@@ -140,6 +140,7 @@ var _ = Describe("Implicit dependency execution contract", func() {
 			model := &SetupModel{step: StepConfirmation,
 				system:     SystemInfo{shells: []string{"bash"}, languages: []string{"Node.js"}, detectedPlatform: platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}},
 				selections: UISelections{selectedLangs: map[int]bool{0: true}, skipDefaultApps: true},
+				settings:   config.CrossPlatformSettings{ProgrammingLanguages: []types.CrossPlatformApp{miseLanguage("Node.js", "node@lts")}},
 			}
 			view := model.renderInstallPlan()
 			Expect(view).To(ContainSubstring("mise: node@lts"))

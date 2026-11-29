@@ -80,10 +80,13 @@ steps:
       type: multiselect
       variable: selected_languages
       prompt: "Select programming languages (Space to select, Enter to continue):"
+      # The configured programming languages. Each language's YAML says how it
+      # installs and what it needs first (its dependencies).
       options_source:
         type: config
-        path: "config/environments/programming-languages"
-        transform: "load_directory"
+        transform: "get_language_names"
+      # Selected when setup runs unattended or the user accepts the defaults.
+      default: ["Node.js", "Python"]
       validation:
         required: false
         min: 0
@@ -100,10 +103,13 @@ steps:
       type: multiselect
       variable: selected_databases
       prompt: "Select databases (Space to select, Enter to continue):"
+      # Each value names a catalog entry, which says how the database installs
+      # and what it needs first (its dependencies).
       options:
         - label: "PostgreSQL"
           value: "postgresql"
           description: "Popular open-source relational database"
+          default: true
         - label: "MySQL"
           value: "mysql"
           description: "World's most popular open-source database"
@@ -248,7 +254,7 @@ steps:
   - id: install_languages
     title: "Installing Programming Languages"
     type: action
-    description: "Installing selected programming languages via mise plugin"
+    description: "Installing selected programming languages and what they need"
     show_if:
       has_value: selected_languages
     action:
@@ -265,7 +271,7 @@ steps:
   - id: install_databases
     title: "Installing Databases"
     type: action
-    description: "Installing selected databases via docker plugin"
+    description: "Installing selected databases and what they need"
     show_if:
       has_value: selected_databases
     action:

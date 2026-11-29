@@ -90,6 +90,10 @@ var _ = Describe("Setup failure regressions", func() {
 		model := &SetupModel{
 			system:     SystemInfo{languages: []string{"Elixir", "Erlang"}},
 			selections: UISelections{selectedLangs: map[int]bool{0: true}},
+			settings: config.CrossPlatformSettings{ProgrammingLanguages: []types.CrossPlatformApp{
+				miseLanguage("Elixir", "elixir@latest", "Erlang", "mise"),
+				miseLanguage("Erlang", "erlang@latest", "mise"),
+			}},
 		}
 		apps := model.getLanguageApps()
 		Expect(apps).To(HaveLen(2))

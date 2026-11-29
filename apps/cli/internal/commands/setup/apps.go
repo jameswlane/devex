@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/spf13/viper"
@@ -74,77 +75,41 @@ func ValidateDefaultExclusions(settings config.CrossPlatformSettings, detectedPl
 	return err
 }
 
-// languageAppName names the plan item that installs a language.
-func languageAppName(language string) string {
-	return fmt.Sprintf("mise-%s", strings.ToLower(strings.ReplaceAll(language, " ", "-")))
-}
-
-// getLanguageApps creates pseudo-apps for language installations via mise
+// getLanguageApps returns the catalog entries of the selected languages, each
+// after the languages it lists in its dependencies. Each entry says how the
+// language installs; other dependencies are prerequisites (planDependencies).
 func (m *SetupModel) getLanguageApps() []types.CrossPlatformApp {
-	var apps []types.CrossPlatformApp
-	selectedLangs := m.getSelectedLanguages()
-
-	langMap := map[string]string{
-		"Node.js":       "node@lts",
-		"Python":        "python@latest",
-		"Go":            "go@latest",
-		"Ruby on Rails": "ruby@latest",
-		"PHP":           "php@latest",
-		"Java":          "java@latest",
-		"Rust":          "rust@latest",
-		"Elixir":        "elixir@latest",
-		"Erlang":        "erlang@latest",
-	}
-	// Keep the fallback usable without loaded configuration, and honor the
-	// language YAML's mise dependencies when configuration is available.
-	dependencies := map[string][]string{"Elixir": {"erlang"}}
-	for _, language := range m.settings.ProgrammingLanguages {
-		cfg := language.GetOSConfig()
-		if cfg.InstallMethod == "mise" {
-			langMap[language.Name] = cfg.InstallCommand
-			dependencies[language.Name] = cfg.Dependencies
+	entries := make(map[string]types.CrossPlatformApp)
+	for _, language := range m.languageEntries() {
+		key := dependencyKey(language.Name)
+		if _, seen := entries[key]; !seen {
+			entries[key] = language
 		}
 	}
 
+	var apps []types.CrossPlatformApp
 	seen := make(map[string]bool)
 	var addLanguage func(string)
-	addLanguage = func(lang string) {
-		if seen[lang] {
+	addLanguage = func(name string) {
+		key := dependencyKey(name)
+		language, ok := entries[key]
+		if !ok || seen[key] {
 			return
 		}
-		seen[lang] = true
-		for _, dependency := range dependencies[lang] {
-			for name := range langMap {
-				if strings.EqualFold(name, dependency) {
-					addLanguage(name)
-					break
-				}
-			}
+		seen[key] = true
+		for _, dependency := range m.platformConfig(language).Dependencies {
+			addLanguage(dependency)
 		}
-		if packageName, exists := langMap[lang]; exists {
-			app := types.CrossPlatformApp{
-				Name:        languageAppName(lang),
-				Description: fmt.Sprintf("Install %s via mise", lang),
-				Linux: types.OSConfig{
-					InstallMethod:  "mise",
-					InstallCommand: packageName,
-				},
-				MacOS: types.OSConfig{
-					InstallMethod:  "mise",
-					InstallCommand: packageName,
-				},
-				Windows: types.OSConfig{
-					InstallMethod:  "mise",
-					InstallCommand: packageName,
-				},
-			}
-			apps = append(apps, app)
+		apps = append(apps, language)
+	}
+	for _, language := range m.getSelectedLanguages() {
+		name := catalogName(m.system.languageNames, language)
+		if _, ok := entries[dependencyKey(name)]; !ok {
+			log.Warn("No configuration for the selected language; skipping it", "language", language)
+			continue
 		}
+		addLanguage(name)
 	}
-	for _, lang := range selectedLangs {
-		addLanguage(lang)
-	}
-
 	return apps
 }
 

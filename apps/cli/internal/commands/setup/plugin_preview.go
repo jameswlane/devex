@@ -15,7 +15,7 @@ import (
 )
 
 // pluginStep is a plan item that installs by running a plugin command, such as
-// `package-manager-mise ensure-installed`.
+// a plugin's `ensure-installed`.
 type pluginStep struct {
 	plugin  string
 	command string

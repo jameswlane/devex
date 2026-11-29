@@ -9,6 +9,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 func TestAutoExitTiming(t *testing.T) {
@@ -184,8 +185,15 @@ func TestAutoExitTiming(t *testing.T) {
 		assert.Contains(t, view, "Your shell has been switched to zsh", "Should mention shell switch")
 		assert.Contains(t, view, "Please restart your terminal", "Should provide restart instruction")
 		assert.Contains(t, view, "exec zsh", "Should provide exec command")
-		assert.Contains(t, view, "mise list", "Should provide mise verification command")
-		assert.Contains(t, view, "docker ps", "Should provide Docker verification command")
+		assert.NotContains(t, view, "Next steps:", "Without planned hints there are no next steps")
+
+		// Hints come from the planned apps' catalog entries.
+		model.settings.ApplicationOverrides = []types.CrossPlatformApp{
+			{Name: "Tool", Default: true, SetupHint: "Check Tool with 'tool doctor'.", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "tool"}},
+			{Name: "Other", Default: true, AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "other"}},
+		}
+		view = model.View()
+		assert.Contains(t, view, "Next steps:\n• Check Tool with 'tool doctor'.\n", "Should list the planned app's setup hint")
 	})
 
 	t.Run("completion step should show troubleshooting when errors exist", func(t *testing.T) {
@@ -199,9 +207,11 @@ func TestAutoExitTiming(t *testing.T) {
 
 		// Should provide troubleshooting information
 		assert.Contains(t, view, "Please review the issues above", "Should mention reviewing issues")
-		assert.Contains(t, view, "Troubleshooting:", "Should have troubleshooting section")
-		assert.Contains(t, view, "Check mise:", "Should provide mise troubleshooting")
-		assert.Contains(t, view, "Check Docker:", "Should provide Docker troubleshooting")
-		assert.Contains(t, view, "Reload shell config:", "Should provide shell troubleshooting")
+		assert.Contains(t, view, "exec zsh", "Should say how to activate the shell")
+
+		model.settings.ApplicationOverrides = []types.CrossPlatformApp{
+			{Name: "Tool", Default: true, SetupHint: "Check Tool with 'tool doctor'.", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "tool"}},
+		}
+		assert.Contains(t, model.View(), "• Check Tool with 'tool doctor'.", "Should list the planned app's setup hint")
 	})
 }

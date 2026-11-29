@@ -11,3 +11,9 @@ var Files embed.FS
 //
 //go:embed skill-packs
 var SkillPacks embed.FS
+
+// SetupYAML is the default `devex setup` flow: its steps, questions, options
+// and defaults.
+//
+//go:embed setup.yaml
+var SetupYAML []byte

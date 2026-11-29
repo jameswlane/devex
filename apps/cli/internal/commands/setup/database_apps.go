@@ -8,24 +8,16 @@ import (
 )
 
 // getDatabaseApps returns the catalog entries of the selected databases. Each
-// entry says how it installs; the default catalog runs a container and lists
-// `dependencies: [docker]`, which puts Docker in the plan. A container command
-// the docker plugin would reject is skipped with an error.
+// entry says how it installs and lists what it needs first in its
+// dependencies, which puts those prerequisites in the plan.
 func (m *SetupModel) getDatabaseApps() []types.CrossPlatformApp {
 	catalog := m.settings.GetAllApps()
 	var apps []types.CrossPlatformApp
 	for _, db := range m.getSelectedDatabases() {
-		app, ok := findCatalogApp(catalog, db)
+		app, ok := findCatalogApp(catalog, catalogName(m.system.databaseNames, db))
 		if !ok {
 			log.Warn("No catalog entry for the selected database; skipping it", "database", db)
 			continue
-		}
-		cfg := m.platformConfig(app)
-		if cfg.InstallMethod == "docker" {
-			if _, err := types.ResolvePackageInstall("docker", cfg.InstallCommand, cfg.Packages, cfg.Options); err != nil {
-				log.Error("Invalid Docker configuration for database", err, "database", db)
-				continue
-			}
 		}
 		apps = append(apps, app)
 	}

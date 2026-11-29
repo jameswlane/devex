@@ -84,7 +84,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		model.selections.selectedLangs[0] = true
 
 		plan := model.installPlan()
-		Expect(planNames(plan)).To(Equal([]string{"mise", "mise-go"}))
+		Expect(planNames(plan)).To(Equal([]string{"mise", "Go"}))
 		Expect(plan[0].group).To(Equal(planDependency))
 		Expect(plan[0].reason).To(Equal("languages: Go"))
 		Expect(plan[0].pluginStep).To(Equal(&pluginStep{plugin: "package-manager-mise", command: "ensure-installed", args: []string{}}))
@@ -101,7 +101,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		model.selections.selectedLangs[2] = true
 
 		plan := model.installPlan()
-		Expect(planNames(plan)).To(Equal([]string{"mise", "mise-erlang", "mise-elixir", "mise-go"}))
+		Expect(planNames(plan)).To(Equal([]string{"mise", "Erlang", "Elixir", "Go"}))
 		Expect(plan[0].reason).To(Equal("languages: Elixir, Go"))
 	})
 
@@ -155,7 +155,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		}
 		Expect(dependsOn).To(HaveKey("mise"))
 		Expect(dependsOn["mise"]).To(BeEmpty())
-		for _, dependent := range []string{"mise-erlang", "mise-elixir", "Agent"} {
+		for _, dependent := range []string{"Erlang", "Elixir", "Agent"} {
 			Expect(dependsOn[dependent]).To(ContainElement("mise"), dependent)
 		}
 	})
@@ -183,7 +183,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest", "mise")})
 		model.selections.selectedLangs[0] = true
 
-		Expect(planNames(model.installPlan())).To(Equal([]string{"mise-go"}))
+		Expect(planNames(model.installPlan())).To(Equal([]string{"Go"}))
 	})
 
 	It("plans mise once when a language and an AI agent both need it", func() {
@@ -195,7 +195,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		model.selections.selectedAIAgents["Agent"] = true
 
 		plan := model.installPlan()
-		Expect(planNames(plan)).To(Equal([]string{"mise", "mise-go", "Agent"}))
+		Expect(planNames(plan)).To(Equal([]string{"mise", "Go", "Agent"}))
 		Expect(plan[0].reason).To(Equal("languages: Go"))
 	})
 

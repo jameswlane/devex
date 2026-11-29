@@ -39,11 +39,6 @@ const (
 	// UI Constants
 	WaitActivityInterval = 100 // milliseconds
 
-	// Default selections for automated setup
-	DefaultNodeJSIndex     = 0 // Node.js
-	DefaultPythonIndex     = 1 // Python
-	DefaultPostgreSQLIndex = 0 // PostgreSQL
-
 	// File permissions
 	DirectoryPermissions   = 0755
 	ExecutablePermissions  = 0755
@@ -190,9 +185,13 @@ type PluginState struct {
 
 // SystemInfo contains detected system information and available options
 type SystemInfo struct {
-	shells            []string
-	languages         []string
-	databases         []string
+	shells    []string
+	languages []string
+	// languageNames maps a language label to the catalog entry it installs.
+	languageNames map[string]string
+	databases     []string
+	// databaseNames maps a database label to the catalog entry it installs.
+	databaseNames     map[string]string
 	desktopApps       []string
 	desktopAppDetails []types.CrossPlatformApp
 	aiAgentApps       []types.CrossPlatformApp
@@ -276,6 +275,7 @@ func NewSetupModel(repo types.Repository, settings config.CrossPlatformSettings,
 		}
 	}
 
+	languageChoices, databaseChoices := defaultFlowChoices(settings, detectedPlatform)
 	shells := SupportedShells
 	defaultShellIdx := GetDefaultShellIndex(shells)
 	excludedDefaults, _ := configuredDefaultExclusions(settings, detectedPlatform)
@@ -293,8 +293,10 @@ func NewSetupModel(repo types.Repository, settings config.CrossPlatformSettings,
 		// System information
 		system: SystemInfo{
 			shells:            shells,
-			languages:         getProgrammingLanguageNames(settings),
-			databases:         []string{"PostgreSQL", "MySQL", "Redis", "MongoDB"},
+			languages:         languageChoices.labels,
+			languageNames:     languageChoices.names,
+			databases:         databaseChoices.labels,
+			databaseNames:     databaseChoices.names,
 			desktopApps:       desktopApps,
 			desktopAppDetails: desktopAppDetails,
 			aiAgentApps:       aiAgentApps,
