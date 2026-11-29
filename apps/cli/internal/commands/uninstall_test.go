@@ -51,6 +51,39 @@ func (r *recordingInstaller) IsInstalled(command string) (bool, error) {
 	return true, nil
 }
 
+// partialInstaller reports packages absent the way package-manager plugins
+// do, so uninstall can remove only the packages still present.
+type partialInstaller struct {
+	recordingInstaller
+	missing []string
+}
+
+// IsInstalled is false when any package is missing, as plugins report it.
+func (p *partialInstaller) IsInstalled(string) (bool, error) {
+	return len(p.missing) == 0, nil
+}
+
+func (p *partialInstaller) MissingPackages(string) ([]string, error) {
+	return p.missing, nil
+}
+
+func (p *partialInstaller) WithoutPackages(command string, absent []string) (string, error) {
+	skip := map[string]bool{}
+	for _, pkg := range absent {
+		skip[pkg] = true
+	}
+	var kept []string
+	for _, field := range strings.Fields(command) {
+		if !skip[strings.Trim(field, "'")] {
+			kept = append(kept, field)
+		}
+	}
+	if len(kept) <= 2 {
+		return "", nil
+	}
+	return strings.Join(kept, " "), nil
+}
+
 type nilLookupRepository struct {
 	types.Repository
 }
@@ -616,6 +649,63 @@ var _ = Describe("Uninstall Command", func() {
 			stored, err := mockRepo.Get("installed-app-definition:test-app")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stored).To(BeEmpty())
+		})
+
+		Context("when only some of an app's packages are installed", func() {
+			BeforeEach(func() {
+				definition := types.CrossPlatformApp{
+					Name: "test-app",
+					AllPlatforms: types.OSConfig{
+						InstallMethod: "apt",
+						Packages:      []string{"docker", "docker-buildx", "docker-compose"},
+					},
+				}
+				data, err := json.Marshal(definition)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(mockRepo.Set("installed-app-definition:test-app", string(data))).To(Succeed())
+			})
+
+			It("removes the packages still present and then clears tracking", func() {
+				installer := &partialInstaller{missing: []string{"docker-compose"}}
+				DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller {
+					return installer
+				}))
+				cmd := commands.NewUninstallCmd(mockRepo, settings)
+				cmd.SetArgs([]string{"--app", "test-app", "--force"})
+
+				Expect(cmd.Execute()).To(Succeed())
+				Expect(installer.uninstallCommands).To(Equal([]string{"apt install 'docker' 'docker-buildx'"}))
+				_, err := mockRepo.GetApp("test-app")
+				Expect(err).To(HaveOccurred())
+			})
+
+			It("keeps tracking when removing the remaining packages fails", func() {
+				installer := &partialInstaller{missing: []string{"docker-compose"}}
+				installer.uninstallErrors = map[string]error{"apt install 'docker' 'docker-buildx'": errors.New("dpkg lock held")}
+				DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller {
+					return installer
+				}))
+				cmd := commands.NewUninstallCmd(mockRepo, settings)
+				cmd.SetArgs([]string{"--app", "test-app", "--force"})
+
+				Expect(cmd.Execute()).To(MatchError(ContainSubstring("dpkg lock held")))
+				_, err := mockRepo.GetApp("test-app")
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("skips removal and clears tracking when every package is absent", func() {
+				installer := &partialInstaller{missing: []string{"docker", "docker-buildx", "docker-compose"}}
+				DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller {
+					return installer
+				}))
+				cmd := commands.NewUninstallCmd(mockRepo, settings)
+				cmd.SetArgs([]string{"--app", "test-app", "--force"})
+
+				Expect(cmd.Execute()).To(Succeed())
+				Expect(installer.uninstallCommands).To(BeEmpty())
+				_, err := mockRepo.GetApp("test-app")
+				Expect(err).To(HaveOccurred())
+			})
 		})
 
 		It("does not block removal when a list-only plugin cannot probe installation status", func() {

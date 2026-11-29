@@ -187,6 +187,38 @@ var (
 	removeAptManagedFile   = removePrivilegedAptFile
 )
 
+// missingPackagesReporter is implemented by installers that can name which of
+// an app's packages are absent and drop them from a removal command.
+type missingPackagesReporter interface {
+	MissingPackages(command string) ([]string, error)
+	WithoutPackages(command string, absent []string) (string, error)
+}
+
+// probeUninstallTarget reports whether any of app's packages is installed.
+// When only some are missing, it narrows app's removal command to the packages
+// still present, so a partial install is still removed rather than skipped
+// and forgotten.
+func probeUninstallTarget(app *types.AppConfig, installer types.BaseInstaller, out io.Writer) (bool, error) {
+	reporter, ok := installer.(missingPackagesReporter)
+	if !ok {
+		return installer.IsInstalled(app.PackageQueryCommand())
+	}
+	missing, err := reporter.MissingPackages(app.PackageQueryCommand())
+	if err != nil || len(missing) == 0 {
+		return err == nil, err
+	}
+	remaining, err := reporter.WithoutPackages(packageRemovalCommand(*app), missing)
+	if err != nil {
+		return false, fmt.Errorf("cannot leave out the absent packages %s: %w", strings.Join(missing, ", "), err)
+	}
+	if remaining == "" {
+		return false, nil
+	}
+	fmt.Fprintf(out, "  Already absent: %s; removing the remaining packages\n", strings.Join(missing, ", "))
+	app.UninstallCommand = remaining
+	return true, nil
+}
+
 func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSettings, name string) (types.AppConfig, error) {
 	receipt, hasReceipt := inventory.ReadReceipt(repo, name)
 
@@ -619,7 +651,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		installed := true
 		var err error
 		if app.InstallMethod != "curlpipe" {
-			installed, err = installer.IsInstalled(app.PackageQueryCommand())
+			installed, err = probeUninstallTarget(&app, installer, out)
 		}
 		if err != nil {
 			fmt.Printf("  %s Failed to check installation status: %v\n", red("❌"), err)

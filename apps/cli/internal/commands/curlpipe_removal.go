@@ -54,9 +54,15 @@ func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, in
 		}
 		return nil
 	}
+	return installer.Uninstall(packageRemovalCommand(app), repo)
+}
+
+// packageRemovalCommand is the command a package-manager installer removes app
+// with: its uninstall command, or else the packages it was installed from.
+func packageRemovalCommand(app types.AppConfig) string {
 	command := strings.TrimSpace(app.WithKindSelector(app.UninstallCommand))
 	if command == "" {
 		command = strings.TrimSpace(app.PackageQueryCommand())
 	}
-	return installer.Uninstall(command, repo)
+	return command
 }
