@@ -111,7 +111,11 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error
 		return nil
 	}
 	if !opts.apply {
-		fmt.Println("\nTo apply these changes, run: devex plugin run system-setup dock --apply")
+		hint := "devex plugin run system-setup dock --apply"
+		if opts.configPath != "" {
+			hint += " --config " + shellQuote(opts.configPath)
+		}
+		fmt.Printf("\nTo apply these changes, run: %s\n", hint)
 		return nil
 	}
 
@@ -353,12 +357,12 @@ func planDockSection(current []any, wanted, remove []string, replace, folder boo
 
 	result := []any{}
 	for _, path := range wanted {
-		if item := find(path); item != nil {
-			result = append(result, item)
-			continue
-		}
 		if !exists(path) {
 			change.missing = append(change.missing, path)
+			continue
+		}
+		if item := find(path); item != nil {
+			result = append(result, item)
 			continue
 		}
 		result = append(result, newDockTile(path, folder))
@@ -588,12 +592,16 @@ func (p *SystemSetupPlugin) dockOutput(ctx context.Context, name string, args ..
 	if p.commandOutput != nil {
 		return p.commandOutput(ctx, name, args...)
 	}
-	var stderr bytes.Buffer
-	cmd := sdk.NewCommandContext(ctx, name, args...)
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	// Read in the same user scope as the import, so under sudo DevEx reads
+	// the invoking user's Dock rather than root's.
+	var stdout, stderr bytes.Buffer
+	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: name, Args: args}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
 	if err != nil && stderr.Len() > 0 {
 		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return out, err
+	return stdout.Bytes(), err
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }

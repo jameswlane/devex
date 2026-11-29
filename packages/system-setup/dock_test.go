@@ -83,7 +83,7 @@ var _ = Describe("macOS Dock management", func() {
 			},
 			"persistent-others": []any{dockTile("file:///Users/alice/Downloads/")},
 		}
-		existing = map[string]bool{"/Applications/Ghostty.app": true, "/Applications/Visual Studio Code.app": true, filepath.Join(home, "Projects"): true}
+		existing = map[string]bool{"/Applications/Safari.app": true, "/System/Applications/Mail.app": true, "/System/Applications/Music.app": true, "/Applications/Ghostty.app": true, "/Applications/Visual Studio Code.app": true, filepath.Join(home, "Projects"): true}
 		imported = nil
 
 		plugin = NewSystemSetupPlugin()
@@ -180,6 +180,13 @@ var _ = Describe("macOS Dock management", func() {
 		_, err = plist.Unmarshal(data, &saved)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(dockPaths(dockItems(saved["persistent-apps"]))[0]).To(Equal("/System/Applications/Music.app"))
+	})
+
+	It("skips a listed app that was deleted even though its tile is still in the Dock", func() {
+		delete(existing, "/Applications/Safari.app")
+		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app, /System/Applications/Mail.app]\n")
+		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(Equal([]string{"/System/Applications/Mail.app", "/System/Applications/Music.app", "(spacer-tile)"}))
 	})
 
 	It("does nothing on a rerun once the Dock matches", func() {
