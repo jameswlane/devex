@@ -161,6 +161,28 @@ reapply() {
 	done
 	IFS=$oldifs
 }
+# read_state sets current to on or off for volume $1, or to empty when
+# mdutil -s reports neither. It skips the header line, which names the
+# volume, and re-reads for a few seconds: right after mds restarts or the
+# state is switched, mdutil reports a transitioning or unknown state. With
+# $2 it also waits until the state becomes $2.
+read_state() {
+	tries=0
+	while :; do
+		current=
+		state=$(/usr/bin/mdutil -s "$1" 2>&1 | /usr/bin/sed 1d)
+		case $state in
+		*"Indexing enabled."*) current=on ;;
+		*"Indexing disabled."* | *"Indexing and searching disabled."*) current=off ;;
+		esac
+		tries=$((tries + 1))
+		if [ -n "$current" ] && [ "${2:-$current}" = "$current" ]; then
+			return 0
+		fi
+		[ "$tries" -ge 20 ] && return 0
+		sleep 1
+	done
+}
 finish() {
 	[ "$changed" = 1 ] || return 0
 	attempt=1
@@ -185,25 +207,16 @@ while [ $# -gt 0 ]; do
 	shift
 	case $op in
 	index)
-		# Skip the header line, which names the volume. For a few seconds
-		# after mds restarts, mdutil reports a transitioning or unknown state.
-		tries=0
-		current=
-		while :; do
-			state=$(/usr/bin/mdutil -s "$1" 2>&1 | /usr/bin/sed 1d)
-			case $state in
-			*"Indexing enabled."*) current=on ;;
-			*"Indexing disabled."* | *"Indexing and searching disabled."*) current=off ;;
-			esac
-			tries=$((tries + 1))
-			[ -n "$current" ] || [ "$tries" -ge 20 ] && break
-			sleep 1
-		done
+		read_state "$1"
 		[ -n "$current" ] || { echo "read the indexing state of $1 failed: $state"; exit 1; }
 		if [ "$current" = "$2" ]; then
 			echo "DEVEX_SPOTLIGHT index-same $1"
 		else
 			/usr/bin/mdutil -i "$2" "$1" >/dev/null || { echo "mdutil -i $2 $1 failed"; exit 1; }
+			# mdutil can report success and leave the state unchanged, for
+			# example for a disk image on macOS 15.
+			read_state "$1" "$2"
+			[ "$current" = "$2" ] || { echo "macOS kept indexing of $1 ${current:-unknown} after mdutil -i $2: $state"; exit 1; }
 			echo "DEVEX_SPOTLIGHT index-$2 $1"
 		fi
 		shift 2
