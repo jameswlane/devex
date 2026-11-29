@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -103,6 +104,12 @@ var _ = Describe("macOS Spotlight configuration", func() {
 			if mount, ok := mounts[path]; ok {
 				return mount, nil
 			}
+			if path == "/Volumes/Gone" {
+				return "", &os.PathError{Op: "statfs", Path: path, Err: os.ErrNotExist}
+			}
+			if path == "/" || strings.HasPrefix(path, "/Volumes/") {
+				return path, nil
+			}
 			return dataVolumePrefix, nil
 		}
 
@@ -189,6 +196,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		transitions = spotlightStatusAttempts
 		writeConfig("spotlight:\n  indexing:\n    /: true\n")
 		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("kMDConfigSearchLevelTransitioning")))
+		Expect(transitions).To(BeZero())
 	})
 
 	It("reads disabled volumes and turns them back on", func() {
@@ -272,7 +280,6 @@ var _ = Describe("macOS Spotlight configuration", func() {
 	})
 
 	It("rejects a directory that is not a volume for indexing", func() {
-		indexing["/Users"] = "/System/Volumes/Data/Users:\n\tError: unknown indexing state.\n"
 		writeConfig("spotlight:\n  indexing:\n    /Users: false\n")
 		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("not a volume mount point")))
 	})

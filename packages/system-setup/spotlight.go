@@ -116,24 +116,21 @@ while [ $# -gt 0 ]; do
 	shift
 	case $op in
 	index)
-		# Skip the header line, which names the volume, and wait out the
-		# transitioning state mds reports for a few seconds after a restart.
+		# Skip the header line, which names the volume. For a few seconds
+		# after mds restarts, mdutil reports a transitioning or unknown state.
 		tries=0
+		current=
 		while :; do
 			state=$(/usr/bin/mdutil -s "$1" 2>&1 | /usr/bin/sed 1d)
-			case $state in *Transitioning*) ;; *) break ;; esac
+			case $state in
+			*"Indexing enabled."*) current=on ;;
+			*"Indexing disabled."* | *"Indexing and searching disabled."*) current=off ;;
+			esac
 			tries=$((tries + 1))
-			[ "$tries" -ge 15 ] && break
+			[ -n "$current" ] || [ "$tries" -ge 20 ] && break
 			sleep 1
 		done
-		case $state in
-		*"Indexing enabled."*) current=on ;;
-		*"Indexing disabled."* | *"Indexing and searching disabled."*) current=off ;;
-		*)
-			echo "read the indexing state of $1 failed: $state"
-			exit 1
-			;;
-		esac
+		[ -n "$current" ] || { echo "read the indexing state of $1 failed: $state"; exit 1; }
 		if [ "$current" = "$2" ]; then
 			echo "DEVEX_SPOTLIGHT index-same $1"
 		else
@@ -402,9 +399,17 @@ func (p *SystemSetupPlugin) normalizeSpotlightExcludes(list []string, home strin
 
 // spotlightIndexing reads a volume's indexing state with mdutil -s, which
 // needs no administrator rights.
-// Right after mds restarts, mdutil -s reports a transitioning state for a
-// few seconds, so that state is read again.
+// Right after mds restarts, mdutil -s reports a transitioning or unknown
+// state for a few seconds, so an unrecognized state is read again.
 func (p *SystemSetupPlugin) spotlightIndexing(ctx context.Context, volume string) (bool, error) {
+	if mount, err := p.mountOf(volume); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("indexing volume %s does not exist", volume)
+		}
+		return false, fmt.Errorf("find the volume of %s: %w", volume, err)
+	} else if mount != volume {
+		return false, fmt.Errorf("indexing volume %s is not a volume mount point; use / or /Volumes/<name>", volume)
+	}
 	wait := p.dockSettle
 	if wait == 0 {
 		wait = time.Second
@@ -415,8 +420,9 @@ func (p *SystemSetupPlugin) spotlightIndexing(ctx context.Context, volume string
 		if err != nil {
 			return false, fmt.Errorf("read the indexing state of %s with mdutil -s: %w", volume, err)
 		}
-		if !strings.Contains(text, "Transitioning") || attempt == spotlightStatusAttempts {
-			return parseMdutilStatus(volume, text)
+		enabled, parseErr := parseMdutilStatus(volume, text)
+		if parseErr == nil || attempt == spotlightStatusAttempts {
+			return enabled, parseErr
 		}
 		select {
 		case <-ctx.Done():
@@ -436,10 +442,6 @@ func parseMdutilStatus(volume, text string) (bool, error) {
 		return true, nil
 	case strings.Contains(status, "Indexing disabled."), strings.Contains(status, "Indexing and searching disabled."):
 		return false, nil
-	case strings.Contains(text, "invalid path"):
-		return false, fmt.Errorf("indexing volume %s does not exist", volume)
-	case strings.Contains(text, "unknown indexing state"):
-		return false, fmt.Errorf("indexing volume %s is not a volume mount point; use / or /Volumes/<name>", volume)
 	default:
 		return false, fmt.Errorf("unexpected mdutil -s output for %s: %q", volume, text)
 	}
