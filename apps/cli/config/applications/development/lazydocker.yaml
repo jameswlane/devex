@@ -23,19 +23,20 @@ macos:
   dependencies:
     - docker
 windows:
-  install_method: scoop
-  install_command: lazydocker
-  uninstall_command: lazydocker
-  official_support: true
+  # Upstream documents only scoop and chocolatey, which have no DevEx plugin
+  # yet; the winget package is community-maintained. Add the upstream
+  # channels back as alternatives once those plugins exist (#813).
+  install_method: winget
+  install_command: JesseDuffield.Lazydocker
+  uninstall_command: JesseDuffield.Lazydocker
+  # The portable zip installs per user, so unattended runs can pass a scope.
+  options:
+    - --scope=user
+  official_support: false
   system_requirements:
     docker_version: 20.10+
     min_memory_mb: 512
     min_disk_space_mb: 100
-  alternatives:
-    - install_method: chocolatey
-      install_command: lazydocker
-      uninstall_command: lazydocker
-      official_support: true
   dependencies:
     - docker
 linux:

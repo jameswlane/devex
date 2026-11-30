@@ -51,8 +51,3 @@ macos:
   install_command: httpie
   uninstall_command: httpie
   official_support: false
-windows:
-  install_method: chocolatey
-  install_command: apache-httpd
-  uninstall_command: apache-httpd
-  official_support: false

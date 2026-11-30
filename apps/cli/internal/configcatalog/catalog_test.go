@@ -57,6 +57,38 @@ var _ = Describe("Shipped configuration validation", func() {
 			Expect(platform.SystemRequirements.RequiredCommands).NotTo(ContainElement(BeElementOf("make", "gcc")))
 		}
 	})
+	It("installs every shipped Windows entry through a method that has a plugin (#813)", func() {
+		var unsupported []string
+		catalog := filepath.Join("..", "..", "config", "applications")
+		Expect(filepath.WalkDir(catalog, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || filepath.Ext(path) != ".yaml" {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			var app types.CrossPlatformApp
+			if err := yaml.Unmarshal(data, &app); err != nil {
+				return err
+			}
+			if method := app.Windows.InstallMethod; method != "" && config.ClassifyInstallMethod(method) != config.MethodSupported {
+				unsupported = append(unsupported, filepath.Base(path)+": "+method)
+			}
+			return nil
+		})).To(Succeed())
+		Expect(unsupported).To(BeEmpty())
+
+		data, err := os.ReadFile(filepath.Join(catalog, "development", "lazydocker.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		var lazydocker types.CrossPlatformApp
+		Expect(yaml.Unmarshal(data, &lazydocker)).To(Succeed())
+		request, err := types.ResolvePackageInstall(lazydocker.Windows.InstallMethod, lazydocker.Windows.InstallCommand, lazydocker.Windows.Packages, lazydocker.Windows.Options)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lazydocker.Windows.InstallMethod).To(Equal("winget"))
+		Expect(request.Packages).To(Equal([]string{"JesseDuffield.Lazydocker"}))
+		Expect(request.Options).To(Equal([]string{"--scope=user"}))
+	})
 	It("runs every shipped DNF and YUM hook unattended with system privileges", func() {
 		// Unattended installs close stdin, so a dnf/yum transaction without
 		// --assumeyes aborts, and a user-scope hook cannot write system state.
