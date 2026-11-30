@@ -39,6 +39,19 @@ var _ = Describe("Installer failure reporting", func() {
 		Expect(installed).To(Equal([]string{"success"}))
 	})
 
+	It("rejects a method without a plugin before any pre-install hook runs (#813)", func(ctx SpecContext) {
+		marker := filepath.Join(GinkgoT().TempDir(), "hook-ran")
+		installer := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
+		DeferCleanup(installer.cancel)
+		installer.performanceAnalyzer = nil
+		app := types.CrossPlatformApp{Name: "lazydocker", AllPlatforms: types.OSConfig{
+			InstallMethod: "asdf", InstallCommand: "lazydocker latest",
+			PreInstall: []types.InstallCommand{{Shell: "echo > " + marker}},
+		}}
+		Expect(installer.InstallApp(ctx, app, config.CrossPlatformSettings{})).To(MatchError(ContainSubstring("install method 'asdf' is not supported")))
+		Expect(marker).NotTo(BeAnExistingFile())
+	})
+
 	It("warns about optional post-install failures and still registers the installed package", func(ctx SpecContext) {
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 		GinkgoT().Setenv("XDG_STATE_HOME", GinkgoT().TempDir())

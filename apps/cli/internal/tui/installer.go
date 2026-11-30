@@ -880,6 +880,11 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	if osConfig.InstallMethod == "" {
 		return fmt.Errorf("no configuration available for current platform")
 	}
+	// Fail before any hook runs, so a rejected method leaves nothing behind.
+	if err := unsupportedInstallMethod(osConfig.InstallMethod); err != nil {
+		si.recordFailedInstallation(app.Name, startTime, err)
+		return err
+	}
 
 	if err := system.CheckApplicationRequirements(ctx, app.Name, osConfig.SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
 		return err
@@ -1104,15 +1109,22 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	case "dnf", "yum", "pacman", "zypper", "brew", "apk", "emerge", "eopkg", "flatpak", "snap", "xbps", "yay":
 		return si.executePackageManagerInstall(ctx, app, osConfig)
 	default:
-		// A package manager without a plugin (scoop, chocolatey) must not
-		// have its package name run as a shell command; the plain install
-		// path rejects it the same way.
-		if osConfig.InstallMethod != "script" && config.ClassifyInstallMethod(osConfig.InstallMethod) == config.MethodPlanned {
-			return fmt.Errorf("install method '%s' is not supported on this platform", osConfig.InstallMethod)
+		if err := unsupportedInstallMethod(osConfig.InstallMethod); err != nil {
+			return err
 		}
 		// Generic command execution
 		return si.executeCommandStream(ctx, osConfig.InstallCommand)
 	}
+}
+
+// unsupportedInstallMethod rejects a package manager without a plugin
+// (scoop, chocolatey), so its package name is never run as a shell command;
+// the plain install path rejects it the same way. script keeps the shell path.
+func unsupportedInstallMethod(method string) error {
+	if method != "script" && config.ClassifyInstallMethod(method) == config.MethodPlanned {
+		return fmt.Errorf("install method '%s' is not supported on this platform", method)
+	}
+	return nil
 }
 
 // runPluginCommand runs a plugin install method step; tests replace it.
