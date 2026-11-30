@@ -29,6 +29,9 @@ windows:
   install_method: winget
   install_command: JesseDuffield.Lazydocker
   uninstall_command: JesseDuffield.Lazydocker
+  # The portable zip installs per user, so unattended runs can pass a scope.
+  options:
+    - --scope=user
   official_support: false
   system_requirements:
     docker_version: 20.10+

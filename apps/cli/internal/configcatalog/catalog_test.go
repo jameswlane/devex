@@ -78,6 +78,16 @@ var _ = Describe("Shipped configuration validation", func() {
 			return nil
 		})).To(Succeed())
 		Expect(unsupported).To(BeEmpty())
+
+		data, err := os.ReadFile(filepath.Join(catalog, "development", "lazydocker.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		var lazydocker types.CrossPlatformApp
+		Expect(yaml.Unmarshal(data, &lazydocker)).To(Succeed())
+		request, err := types.ResolvePackageInstall(lazydocker.Windows.InstallMethod, lazydocker.Windows.InstallCommand, lazydocker.Windows.Packages, lazydocker.Windows.Options)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lazydocker.Windows.InstallMethod).To(Equal("winget"))
+		Expect(request.Packages).To(Equal([]string{"JesseDuffield.Lazydocker"}))
+		Expect(request.Options).To(Equal([]string{"--scope=user"}))
 	})
 	It("runs every shipped DNF and YUM hook unattended with system privileges", func() {
 		// Unattended installs close stdin, so a dnf/yum transaction without
