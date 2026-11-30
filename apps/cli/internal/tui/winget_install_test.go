@@ -64,6 +64,19 @@ var _ = Describe("Interactive winget install", func() {
 		Expect(install(types.OSConfig{InstallMethod: "winget", InstallCommand: "Anthropic.ClaudeCode"})).To(MatchError(ContainSubstring("package-manager-winget is unavailable")))
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
+
+	It("rejects a package manager that has no plugin instead of running its package name (#813)", func() {
+		for _, method := range []string{"scoop", "chocolatey"} {
+			Expect(install(types.OSConfig{InstallMethod: method, InstallCommand: "lazydocker"})).To(MatchError(ContainSubstring("install method '" + method + "' is not supported")))
+		}
+		Expect(requests).To(BeEmpty())
+		Expect(executor.GetCommands()).To(BeEmpty())
+	})
+
+	It("still runs a script method's command", func() {
+		Expect(install(types.OSConfig{InstallMethod: "script", InstallCommand: "echo hi"})).To(Succeed())
+		Expect(executor.GetCommands()).To(ContainElement(ContainSubstring("echo hi")))
+	})
 })
 
 var originalInstallPackagesWithPlugin = installPackagesWithPlugin

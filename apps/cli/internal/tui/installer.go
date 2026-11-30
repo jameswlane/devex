@@ -1104,6 +1104,12 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	case "dnf", "yum", "pacman", "zypper", "brew", "apk", "emerge", "eopkg", "flatpak", "snap", "xbps", "yay":
 		return si.executePackageManagerInstall(ctx, app, osConfig)
 	default:
+		// A package manager without a plugin (scoop, chocolatey) must not
+		// have its package name run as a shell command; the plain install
+		// path rejects it the same way.
+		if osConfig.InstallMethod != "script" && config.ClassifyInstallMethod(osConfig.InstallMethod) == config.MethodPlanned {
+			return fmt.Errorf("install method '%s' is not supported on this platform", osConfig.InstallMethod)
+		}
 		// Generic command execution
 		return si.executeCommandStream(ctx, osConfig.InstallCommand)
 	}
