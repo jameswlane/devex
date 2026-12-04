@@ -1,0 +1,19 @@
+exclude:
+  - apps/web/app/generated/
+  - apps/registry/generated/
+  - apps/docs/.source/
+  - apps/cli/bin/
+  - apps/cli/artifacts/
+  - packages/*/devex-plugin-*
+  - '*.tsbuildinfo'
+  - 'pnpm-lock.yaml'
+  - 'apps/cli/config/mise.yaml'
+  - '*.log'
+  - '*.dangerous'
+  - '.agents/'
+  - 'skills/system/'
+  - '.gemini/'
+  - 'GEMINI.md'
+  - '.crush/'
+  - '.codex/'
+  - '.idea/'
