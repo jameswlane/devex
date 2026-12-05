@@ -123,8 +123,8 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 
 		execute(planWith("data-science", templates.LifecycleRemove, "linux", nil, known))
 		Expect(callsOf()).To(ConsistOf(
-			[]string{"package-manager-docker", "remove", "devex-mlflow", "force=true"},
-			[]string{"package-manager-docker", "remove", "devex-jupyter", "force=true"},
+			[]string{"package-manager-docker", "uninstall", "devex-mlflow", "force=true"},
+			[]string{"package-manager-docker", "uninstall", "devex-jupyter", "force=true"},
 		))
 	})
 
@@ -140,8 +140,8 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 
 		execute(planWith("devops", templates.LifecycleMaintain, "linux", nil, known))
 		Expect(callsOf()).To(ConsistOf(
-			[]string{"package-manager-mise", "update", "kubectl@1.37"},
-			[]string{"package-manager-mise", "update", "helm@3.19"},
+			[]string{"package-manager-mise", "upgrade", "kubectl@1.37"},
+			[]string{"package-manager-mise", "upgrade", "helm@3.19"},
 		))
 
 		execute(planWith("devops", templates.LifecycleStatus, "linux", nil, known))
@@ -152,17 +152,17 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 
 		execute(planWith("devops", templates.LifecycleRemove, "linux", nil, known))
 		Expect(callsOf()).To(ConsistOf(
-			[]string{"package-manager-mise", "remove", "kubectl@1.37"},
-			[]string{"package-manager-mise", "remove", "helm@3.19"},
+			[]string{"package-manager-mise", "uninstall", "kubectl@1.37"},
+			[]string{"package-manager-mise", "uninstall", "helm@3.19"},
 		))
 	})
 
 	It("prepares iOS on macOS and removes it again", func() {
 		install := execute(planWith("mobile", templates.LifecycleInstall, "darwin", []string{"targets=ios"}, nil))
-		Expect(callsOf()).To(Equal([][]string{{"package-manager-brew", "install", "formula=cocoapods"}}))
+		Expect(callsOf()).To(Equal([][]string{{"package-manager-brew", "install", "cocoapods", "formula=true"}}))
 
 		execute(planWith("mobile", templates.LifecycleRemove, "darwin", nil, recorded(install.RunID)))
-		Expect(callsOf()).To(Equal([][]string{{"package-manager-brew", "remove", "formula=cocoapods"}}))
+		Expect(callsOf()).To(Equal([][]string{{"package-manager-brew", "uninstall", "cocoapods", "formula=true"}}))
 	})
 
 	It("installs Godot from Flathub on Linux and removes it again", func() {
@@ -174,6 +174,6 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 		}))
 
 		execute(planWith("game-development", templates.LifecycleRemove, "linux", nil, recorded(install.RunID)))
-		Expect(callsOf()).To(Equal([][]string{{"package-manager-flatpak", "remove", "org.godotengine.Godot"}}))
+		Expect(callsOf()).To(Equal([][]string{{"package-manager-flatpak", "uninstall", "org.godotengine.Godot"}}))
 	})
 })

@@ -218,7 +218,7 @@ lifecycle:
       if: has_resource("kubectl")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.kubectl.external_id }}"
@@ -227,7 +227,7 @@ lifecycle:
       if: has_resource("helm")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.helm.external_id }}"
@@ -236,7 +236,7 @@ lifecycle:
       if: has_resource("kind")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.kind.external_id }}"
@@ -245,7 +245,7 @@ lifecycle:
       if: has_resource("terraform")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.terraform.external_id }}"
@@ -254,7 +254,7 @@ lifecycle:
       if: has_resource("opentofu")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.opentofu.external_id }}"
@@ -263,7 +263,7 @@ lifecycle:
       if: has_resource("awscli")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.awscli.external_id }}"
@@ -323,7 +323,7 @@ lifecycle:
       if: has_resource("kubectl")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.kubectl.external_id }}"
     - id: helm-remove
@@ -331,7 +331,7 @@ lifecycle:
       if: has_resource("helm")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.helm.external_id }}"
     - id: kind-remove
@@ -339,7 +339,7 @@ lifecycle:
       if: has_resource("kind")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.kind.external_id }}"
     - id: terraform-remove
@@ -347,7 +347,7 @@ lifecycle:
       if: has_resource("terraform")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.terraform.external_id }}"
     - id: opentofu-remove
@@ -355,7 +355,7 @@ lifecycle:
       if: has_resource("opentofu")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.opentofu.external_id }}"
     - id: awscli-remove
@@ -363,6 +363,6 @@ lifecycle:
       if: has_resource("awscli")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.awscli.external_id }}"

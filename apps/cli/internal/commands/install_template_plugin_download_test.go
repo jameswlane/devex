@@ -51,7 +51,7 @@ var _ = Describe("Template install with a plugin the bootstrap didn't download",
 		marker = filepath.Join(home, "executions")
 		info, err := json.Marshal(sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: pluginName, Version: "1.0.0"})
 		Expect(err).NotTo(HaveOccurred())
-		payload := []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '" + string(info) + "'\n exit 0\nfi\ncat \"$2\" >> '" + marker + "'\nprintf '\\n' >> '" + marker + "'\n")
+		payload := []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '" + string(info) + "'\n exit 0\nfi\ncat \"$2\" >> '" + marker + "'\nprintf '\\n' >> '" + marker + "'\nfor id in $(grep -o '\"id\":\"[^\"]*\"' \"$2\" | cut -d'\"' -f4); do printf '{\"type\":\"result\",\"item\":\"%s\",\"status\":\"installed\"}\\n' \"$id\" >> \"$4\"; done\n")
 		checksum := fmt.Sprintf("%x", sha256.Sum256(payload))
 		requests.Store(0)
 		var server *httptest.Server

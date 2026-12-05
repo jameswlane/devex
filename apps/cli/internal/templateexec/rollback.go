@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 )
@@ -314,7 +315,7 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 	if e.PluginExecutor == nil {
 		return fmt.Errorf("plugin executor is required")
 	}
-	req, err := buildPluginRequest(c.Request.Command, c.Request.Args)
+	req, err := installers.BuildRequestFromPluginArgs(c.Request.Command, c.Request.Args)
 	if err != nil {
 		return err
 	}

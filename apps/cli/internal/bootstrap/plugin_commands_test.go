@@ -39,7 +39,7 @@ var _ = Describe("Registered plugin commands", func() {
 	script := func(name, version string) []byte {
 		info, err := json.Marshal(sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: name, Version: version, Description: "recorder", Commands: []sdk.PluginCommand{{Name: "record"}, {Name: "fail"}, {Name: "wait"}, {Name: "env"}}})
 		Expect(err).NotTo(HaveOccurred())
-		return []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\nREQ=\"$2\"\nCMD=$(sed -n 's/.*\"command\":\"\\([^\"]*\\)\".*/\\1/p' \"$REQ\")\ncase \"$CMD\" in\n fail) echo failure >&2; exit 23;;\n wait) exec sleep 30;;\n env) echo \"DEVEX_DRY_RUN=$DEVEX_DRY_RUN\"; exit 0;;\nesac\ncat \"$REQ\"\nprintf '\\n'\ncat\necho diagnostic >&2\n")
+		return []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\nREQ=\"$2\"\nCMD=$(sed -n 's/.*\"command\":\"\\([^\"]*\\)\".*/\\1/p' \"$REQ\")\ncase \"$CMD\" in\n fail) echo failure >&2; exit 23;;\n wait) exec sleep 30;;\n env) echo \"DEVEX_DRY_RUN=$DEVEX_DRY_RUN\"; exit 0;;\nesac\ncat \"$REQ\"\nprintf '\\n'\ncat\necho diagnostic >&2\nfor id in $(grep -o '\"id\":\"[^\"]*\"' \"$REQ\" | cut -d'\"' -f4); do printf '{\"type\":\"result\",\"item\":\"%s\",\"status\":\"installed\"}\\n' \"$id\" >> \"$4\"; done\n")
 	}
 	install := func(name, version string) string {
 		path := filepath.Join(dir, "devex-plugin-"+name)
@@ -133,7 +133,7 @@ var _ = Describe("Registered plugin commands", func() {
 		install("recorder", "1.0.0")
 		Expect(execute(context.Background(), "info", "recorder")).To(Succeed())
 		Expect(stdout.String()).To(ContainSubstring("Version: 1.0.0"))
-		Expect(execute(context.Background(), "run", "recorder", "record", "--literal", "two words", "--", "-x")).To(Succeed())
+		Expect(execute(context.Background(), "run", "recorder", "record", "--literal=two words", "--", "-x")).To(Succeed())
 		lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
 		Expect(lines).To(HaveLen(2))
 		var req sdk.Request
@@ -220,7 +220,7 @@ var _ = Describe("Registered plugin commands", func() {
 	})
 	It("applies global flags before plugin run and forwards the remaining arguments as a v2 request", func() {
 		install("recorder", "1.0.0")
-		Expect(executeRoot(context.Background(), "--verbose", "plugin", "run", "recorder", "record", "--literal", "two words", "--", "-x")).To(Succeed())
+		Expect(executeRoot(context.Background(), "--verbose", "plugin", "run", "recorder", "record", "--literal=two words", "--", "-x")).To(Succeed())
 		Expect(viper.GetBool("verbose")).To(BeTrue())
 		lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
 		Expect(lines).To(HaveLen(2))

@@ -661,7 +661,7 @@ var _ = Describe("Template Runtime Planner", func() {
 			KnownResources: resources,
 		})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(stepRequest(removePlan, "mysql-remove").Args).To(Equal([]string{"devex-mysql", "--volumes"}))
+		Expect(stepRequest(removePlan, "mysql-remove").Args).To(Equal([]string{"devex-mysql", "--with-volumes"}))
 	})
 
 	It("plans built-in factorio server lifecycle requests with non-interactive answers", func() {
@@ -711,7 +711,7 @@ var _ = Describe("Template Runtime Planner", func() {
 			KnownResources: resources,
 		})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(stepRequest(removePlan, "factorio-remove").Args).To(Equal([]string{"devex-factorio", "--volumes"}))
+		Expect(stepRequest(removePlan, "factorio-remove").Args).To(Equal([]string{"devex-factorio", "--with-volumes"}))
 	})
 
 	It("plans built-in server stack compose lifecycle requests with non-interactive answers", func() {
@@ -766,7 +766,7 @@ var _ = Describe("Template Runtime Planner", func() {
 			KnownResources: resources,
 		})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(stepRequest(removePlan, "compose-remove").Args).To(Equal([]string{"down", "--file=docker-compose.yml", "--project=devex-server", "--volumes"}))
+		Expect(stepRequest(removePlan, "compose-remove").Args).To(Equal([]string{"down", "--file=docker-compose.yml", "--project=devex-server", "--with-volumes"}))
 	})
 })
 

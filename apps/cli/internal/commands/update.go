@@ -253,10 +253,6 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 	plan := make([]packageMaintenanceOperation, 0, len(keys))
 	for _, key := range keys {
 		command := action
-		if key.manager == "mise" && action == "upgrade" {
-			// The mise plugin's update command runs `mise upgrade <tools>`.
-			command = "update"
-		}
 		if key.manager == "curlpipe" && action == "upgrade" {
 			// Install scripts fetch the newest release, so running the
 			// script again is the vendor's documented upgrade.

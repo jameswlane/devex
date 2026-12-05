@@ -26,7 +26,7 @@ var _ = Describe("plugin install method (#757)", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "plugin", pluginBootstrap: executor, ctx: context.Background()}
 
-		Expect(installer.Install("package-manager-docker@0.1.9 ensure-installed --add-user --channel=stable --scope machine", nil)).To(Succeed())
+		Expect(installer.Install("package-manager-docker@0.1.9 ensure-installed --add-user --channel=stable --scope=machine", nil)).To(Succeed())
 		Expect(executor.name).To(Equal("package-manager-docker"))
 		Expect(executor.req.Command).To(Equal(sdk.CommandEnsureInstalled))
 		Expect(executor.req.Options.Scope).To(Equal("machine"))

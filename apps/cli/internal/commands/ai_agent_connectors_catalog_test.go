@@ -202,13 +202,13 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 			Expect(out.String()).To(ContainSubstring("Would uninstall " + name + " via " + wantUninstall))
 			Expect(out.String()).NotTo(ContainSubstring("Would remove configuration"))
 		},
-		Entry("GLM Agent", "GLM Agent", `devex-plugin-package-manager-mise "update" "npm:glm-acp-agent"`, "mise: npm:glm-acp-agent"),
-		Entry("pi-acp", "pi-acp", `devex-plugin-package-manager-mise "update" "npm:pi-acp"`, "mise: npm:pi-acp"),
-		Entry("Claude Agent ACP", "Claude Agent ACP", `devex-plugin-package-manager-mise "update" "npm:@agentclientprotocol/claude-agent-acp"`, "mise: npm:@agentclientprotocol/claude-agent-acp"),
-		Entry("Codex ACP", "Codex ACP", `devex-plugin-package-manager-mise "update" "npm:@agentclientprotocol/codex-acp"`, "mise: npm:@agentclientprotocol/codex-acp"),
-		Entry("MiniMax Code ACP", "MiniMax Code ACP", `devex-plugin-package-manager-mise "update" "npm:@minimax-ai/code-acp"`, "mise: npm:@minimax-ai/code-acp"),
-		Entry("DeepAgents ACP", "DeepAgents ACP", `devex-plugin-package-manager-mise "update" "npm:deepagents-acp"`, "mise: npm:deepagents-acp"),
-		Entry("Agoragentic", "Agoragentic", `devex-plugin-package-manager-mise "update" "npm:agoragentic-mcp"`, "mise: npm:agoragentic-mcp"),
-		Entry("amp-acp", "amp-acp", `devex-plugin-package-manager-mise "update" "github:tao12345666333/amp-acp"`, "mise: github:tao12345666333/amp-acp"),
+		Entry("GLM Agent", "GLM Agent", `devex-plugin-package-manager-mise "upgrade" "npm:glm-acp-agent"`, "mise: npm:glm-acp-agent"),
+		Entry("pi-acp", "pi-acp", `devex-plugin-package-manager-mise "upgrade" "npm:pi-acp"`, "mise: npm:pi-acp"),
+		Entry("Claude Agent ACP", "Claude Agent ACP", `devex-plugin-package-manager-mise "upgrade" "npm:@agentclientprotocol/claude-agent-acp"`, "mise: npm:@agentclientprotocol/claude-agent-acp"),
+		Entry("Codex ACP", "Codex ACP", `devex-plugin-package-manager-mise "upgrade" "npm:@agentclientprotocol/codex-acp"`, "mise: npm:@agentclientprotocol/codex-acp"),
+		Entry("MiniMax Code ACP", "MiniMax Code ACP", `devex-plugin-package-manager-mise "upgrade" "npm:@minimax-ai/code-acp"`, "mise: npm:@minimax-ai/code-acp"),
+		Entry("DeepAgents ACP", "DeepAgents ACP", `devex-plugin-package-manager-mise "upgrade" "npm:deepagents-acp"`, "mise: npm:deepagents-acp"),
+		Entry("Agoragentic", "Agoragentic", `devex-plugin-package-manager-mise "upgrade" "npm:agoragentic-mcp"`, "mise: npm:agoragentic-mcp"),
+		Entry("amp-acp", "amp-acp", `devex-plugin-package-manager-mise "upgrade" "github:tao12345666333/amp-acp"`, "mise: github:tao12345666333/amp-acp"),
 	)
 })

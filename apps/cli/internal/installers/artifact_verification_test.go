@@ -48,23 +48,16 @@ linux:
 			},
 		}}))
 	})
-	It("keeps AppImage location flags in item options alongside its positional arguments", func() {
+	It("sends an AppImage as one item with its URL, binary name and location flag", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "appimage", pluginBootstrap: executor}
 		Expect(installer.InstallArtifact(context.Background(), types.AppConfig{InstallMethod: "appimage", InstallCommand: "https://example.test/tool.AppImage tool --cli", Verification: sdk.ArtifactVerification{SHA256: "digest"}})).To(Succeed())
 		Expect(executor.req.Command).To(Equal(sdk.CommandInstall))
-		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{
-			{
-				ID:       "https://example.test/tool.AppImage",
-				Packages: []string{"https://example.test/tool.AppImage"},
-				Options:  map[string]any{"sha256": "digest", "cli": true},
-			},
-			{
-				ID:       "tool",
-				Packages: []string{"tool"},
-				Options:  map[string]any{"sha256": "digest", "cli": true},
-			},
-		}))
+		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
+			ID:       "tool",
+			Packages: []string{"https://example.test/tool.AppImage", "tool"},
+			Options:  map[string]any{"sha256": "digest", "cli": true},
+		}}))
 	})
 	It("preserves structured artifact arguments", func() {
 		executor := &recordingPluginExecutor{}

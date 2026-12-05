@@ -192,7 +192,7 @@ lifecycle:
       if: has_resource("godot-linux")
       plugin:
         name: package-manager-flatpak
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.godot-linux.external_id }}"
     - id: godot-dotnet-linux-remove
@@ -200,7 +200,7 @@ lifecycle:
       if: has_resource("godot-dotnet-linux")
       plugin:
         name: package-manager-flatpak
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.godot-dotnet-linux.external_id }}"
     - id: godot-macos-remove
@@ -208,7 +208,7 @@ lifecycle:
       if: has_resource("godot-macos")
       plugin:
         name: package-manager-brew
-        command: remove
+        command: uninstall
         args:
           - --cask
           - "{{ resource.godot-macos.external_id }}"
@@ -217,7 +217,7 @@ lifecycle:
       if: has_resource("godot-dotnet-macos")
       plugin:
         name: package-manager-brew
-        command: remove
+        command: uninstall
         args:
           - --cask
           - "{{ resource.godot-dotnet-macos.external_id }}"

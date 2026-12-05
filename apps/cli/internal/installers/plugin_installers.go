@@ -2,6 +2,7 @@ package installers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -392,6 +393,20 @@ func buildPackageRequest(command string, packages, options []string) (sdk.Reques
 		}
 		req.Items = append(req.Items, raw)
 	}
+	return req, nil
+}
+
+// buildAppImageRequest builds the single install item for an AppImage:
+// the download URL and the binary name it installs as.
+func buildAppImageRequest(downloadURL, binaryName string, options []string) (sdk.Request, error) {
+	req := sdk.NewRequest(sdk.CommandInstall)
+	optMap, _, scope := sdk.ParseFlagArgs(options)
+	req.Options.Scope = scope
+	raw, err := sdk.MarshalItem(sdk.PackagesItem{ID: binaryName, Packages: []string{downloadURL, binaryName}, Options: optMap})
+	if err != nil {
+		return sdk.Request{}, err
+	}
+	req.Items = []json.RawMessage{raw}
 	return req, nil
 }
 
@@ -867,7 +882,13 @@ func (p *PluginBasedInstaller) InstallArtifact(ctx context.Context, app types.Ap
 		}
 	}
 	optFlags = append(optFlags, options...)
-	req, err := buildPackageRequest(sdk.CommandInstall, packages, optFlags)
+	var req sdk.Request
+	if app.InstallMethod == "appimage" && len(packages) == 2 {
+		// An AppImage is one item: its download URL and the binary name.
+		req, err = buildAppImageRequest(packages[0], packages[1], optFlags)
+	} else {
+		req, err = buildPackageRequest(sdk.CommandInstall, packages, optFlags)
+	}
 	if err != nil {
 		return err
 	}

@@ -64,7 +64,7 @@ func (m *SetupModel) ohMyZshStep() *pluginStep {
 	return &pluginStep{
 		plugin:     ohMyZshPlugin,
 		command:    ohMyZshCommand,
-		args:       []string{"install", "--theme", selection.theme, "--plugins", strings.Join(selection.plugins, ",")},
+		args:       []string{"install", "--theme=" + selection.theme, "--plugins=" + strings.Join(selection.plugins, ",")},
 		minVersion: ohMyZshPluginMinVersion,
 	}
 }

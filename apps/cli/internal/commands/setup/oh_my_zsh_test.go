@@ -103,7 +103,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 
 		Expect(model.ohMyZshStep()).To(Equal(&pluginStep{
 			plugin: "tool-shell", command: "oh-my-zsh",
-			args:       []string{"install", "--theme", "agnoster", "--plugins", "git,docker"},
+			args:       []string{"install", "--theme=agnoster", "--plugins=git,docker"},
 			minVersion: ohMyZshPluginMinVersion,
 		}))
 	})
@@ -147,7 +147,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 
 		Expect(fromEnv.ohMyZshStep()).NotTo(BeNil())
 		Expect(fromEnv.ohMyZshStep()).To(Equal(fromConfig.ohMyZshStep()))
-		Expect(fromEnv.ohMyZshStep().args).To(Equal([]string{"install", "--theme", "agnoster", "--plugins", "git,docker"}))
+		Expect(fromEnv.ohMyZshStep().args).To(Equal([]string{"install", "--theme=agnoster", "--plugins=git,docker"}))
 		Expect(fromEnv.applyOhMyZsh(context.Background(), nil)).To(Succeed())
 		Expect(fromEnv.shellSwitched).To(BeFalse())
 	})
@@ -160,7 +160,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		Expect(ensured).To(Equal([]pluginStep{*model.ohMyZshStep()}))
 		view := model.renderInstallPlan()
 		Expect(view).To(ContainSubstring("Oh My Zsh:"))
-		Expect(view).To(ContainSubstring("plugin: tool-shell oh-my-zsh install --theme robbyrussell --plugins git"))
+		Expect(view).To(ContainSubstring("plugin: tool-shell oh-my-zsh install --theme=robbyrussell --plugins=git"))
 		Expect(view).To(ContainSubstring("Download: " + filepath.Join(home, ".oh-my-zsh") + " — clone https://github.com/ohmyzsh/ohmyzsh.git at pinned commit"))
 		Expect(view).To(ContainSubstring("File: " + filepath.Join(home, ".zshrc") + " — set in the DevEx block: plugins=(git) (user)"))
 		Expect(view).To(ContainSubstring("Note: Login shell remains unchanged."))

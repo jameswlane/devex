@@ -52,6 +52,7 @@ lifecycle:
   install:
     - id: docker-engine
       order: 10
+      # yamllint disable-line rule:line-length
       if: contains(inputs.databases, "postgres") || contains(inputs.databases, "redis") || contains(inputs.databases, "mysql")
       plugin:
         name: package-manager-docker
@@ -203,25 +204,25 @@ lifecycle:
       if: has_resource("mysql")
       plugin:
         name: package-manager-docker
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.mysql.external_id }}"
-          - --volumes
+          - --with-volumes
     - id: redis-remove
       order: 20
       if: has_resource("redis")
       plugin:
         name: package-manager-docker
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.redis.external_id }}"
-          - --volumes
+          - --with-volumes
     - id: postgres-remove
       order: 30
       if: has_resource("postgres")
       plugin:
         name: package-manager-docker
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.postgres.external_id }}"
-          - --volumes
+          - --with-volumes

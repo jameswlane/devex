@@ -79,6 +79,11 @@ func main() {
 	succeed := %v
 	if _, err := os.Stat(countPath); err == nil && succeed {
 		appendAttempt(countPath)
+		// Report the protocol v2 result to the --response file.
+		if f, _ := os.OpenFile(os.Args[4], os.O_WRONLY|os.O_APPEND, 0); f != nil {
+			_, _ = f.WriteString("{\"type\":\"result\",\"item\":\"git\",\"status\":\"installed\"}\n")
+			_ = f.Close()
+		}
 		return
 	}
 	appendAttempt(countPath)
