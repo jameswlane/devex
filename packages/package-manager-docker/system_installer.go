@@ -12,31 +12,40 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleEnsureInstalled installs Docker Engine if not present
-func (d *DockerInstaller) handleEnsureInstalled(ctx context.Context, args []string) error {
-	return d.ensureInstalled(ctx, sdk.NewChanges(false), hasArg(args, "--add-user"))
+// handleEnsureInstalled installs Docker Engine if not present (or installs containers if items are provided).
+func (d *DockerInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) > 0 {
+		return d.handleInstall(ctx, cc, items, settings)
+	}
+	dryRun := cc != nil && cc.Options.DryRun
+	changes := sdk.NewChanges(dryRun)
+	if err := d.ensureInstalled(ctx, changes, settings.AddUser); err != nil {
+		return nil, err
+	}
+	if dryRun {
+		return []sdk.Result{{Item: "docker-engine", Status: sdk.StatusPlanned}}, nil
+	}
+	desc := changes.Description(d.Info().Name, sdk.CommandEnsureInstalled, nil)
+	status := sdk.StatusInstalled
+	if desc.AlreadySatisfied {
+		status = sdk.StatusAlreadyInstalled
+	}
+	return []sdk.Result{{Item: "docker-engine", Status: status}}, nil
 }
 
-// Describe reports what ensure-installed would change, from the same code path
-// it runs.
-func (d *DockerInstaller) Describe(ctx context.Context, command string, args []string) (sdk.Description, error) {
-	if command != "ensure-installed" {
+// handleDescribe reports what ensure-installed would change, from the same code path it runs.
+func (d *DockerInstaller) handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, items []DockerItem, settings DockerSettings) (sdk.Description, error) {
+	if targetCommand != sdk.CommandEnsureInstalled || len(items) > 0 {
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
 	changes := sdk.NewChanges(true)
-	if err := d.ensureInstalled(ctx, changes, hasArg(args, "--add-user")); err != nil {
+	if err := d.ensureInstalled(ctx, changes, settings.AddUser); err != nil {
 		return sdk.Description{}, err
 	}
-	return changes.Description(d.Info().Name, command, args), nil
-}
-
-func hasArg(args []string, want string) bool {
-	for _, arg := range args {
-		if arg == want {
-			return true
-		}
-	}
-	return false
+	return changes.Description(d.Info().Name, targetCommand, nil), nil
 }
 
 // ensureInstalled installs Docker Engine with Docker's documented steps for

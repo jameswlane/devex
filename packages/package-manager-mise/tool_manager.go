@@ -13,12 +13,31 @@ import (
 
 // useGlobalConfig reports whether tool mutations should target the global mise
 // config (--global) rather than the local project config.
-func (m *MisePlugin) useGlobalConfig() bool {
+func (m *MisePlugin) useGlobalConfig(items []MiseItem, settings MiseSettings) bool {
+	if settings.Local {
+		return false
+	}
+	if settings.Global {
+		return true
+	}
+	for _, item := range items {
+		if item.Local {
+			return false
+		}
+		if b, ok := item.Options["local"].(bool); ok && b {
+			return false
+		}
+		if item.Global {
+			return true
+		}
+		if b, ok := item.Options["global"].(bool); ok && b {
+			return true
+		}
+	}
 	miseLocal := os.Getenv("MISE_LOCAL")
 	if miseLocal == "" {
 		return true
 	}
-	// Validate environment variable value to prevent manipulation
 	if miseLocal != "1" && miseLocal != "true" && miseLocal != "0" && miseLocal != "false" {
 		m.logger.Warning("Invalid MISE_LOCAL value, using default --global")
 		return true
@@ -26,56 +45,88 @@ func (m *MisePlugin) useGlobalConfig() bool {
 	return miseLocal != "1" && miseLocal != "true"
 }
 
-// HandleInstall installs development tools using Mise
-func (m *MisePlugin) HandleInstall(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no tools specified")
+func collectMiseTools(items []MiseItem) ([]string, error) {
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no tools specified")
+	}
+	var tools []string
+	for _, item := range items {
+		itemTools := item.effectiveTools()
+		if len(itemTools) == 0 {
+			return nil, fmt.Errorf("no tools specified")
+		}
+		tools = append(tools, itemTools...)
+	}
+	return tools, nil
+}
+
+// handleInstall installs development tools using Mise.
+func (m *MisePlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	tools, err := collectMiseTools(items)
+	if err != nil {
+		return nil, err
 	}
 
-	m.logger.Printf("Installing tools with Mise: %s\n", strings.Join(args, ", "))
-
-	// Validate all tools first
-	for _, tool := range args {
+	for _, tool := range tools {
 		if err := m.ValidateToolSpec(tool); err != nil {
-			return fmt.Errorf("invalid tool specification '%s': %w", tool, err)
+			return nil, fmt.Errorf("invalid tool specification '%s': %w", tool, err)
 		}
 	}
 
-	if err := m.ensureNodeRuntimeDeps(ctx, args); err != nil {
-		return err
+	if cc != nil && cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: miseChanges(item.effectiveTools(), "install"),
+			})
+		}
+		return results, nil
 	}
 
-	// `mise install` only downloads a version and has no --global flag; `mise
-	// use` installs the tool and records it in the global config (or, with
-	// MISE_LOCAL, the local one) so it is active on PATH.
+	// `devex install <app>` runs install directly, with no ensure-installed
+	// step before it, so install sets mise up itself on a fresh machine.
+	if !m.IsAvailable() {
+		if err := m.ensureInstalled(ctx, sdk.NewChanges(false)); err != nil {
+			return nil, err
+		}
+		addUserBinToPath()
+		if !m.IsAvailable() {
+			return nil, fmt.Errorf("mise was installed but is not on PATH; open a new shell and retry")
+		}
+	}
+
+	m.logger.Printf("Installing tools with Mise: %s\n", strings.Join(tools, ", "))
+
+	if err := m.ensureNodeRuntimeDeps(ctx, tools); err != nil {
+		return nil, err
+	}
+
 	useArgs := []string{"use"}
-	if m.useGlobalConfig() {
+	if m.useGlobalConfig(items, settings) {
 		useArgs = append(useArgs, "--global")
 	}
 
-	// Backend tools (npm:, pipx:, ...) have install dependencies such as node
-	// or uv that mise only resolves when they are installed in the same call,
-	// so a separate per-tool `mise install` fails before they are active.
 	hasBackendTool := false
-	for _, tool := range args {
+	for _, tool := range tools {
 		if strings.Contains(tool, ":") {
 			hasBackendTool = true
 		}
 	}
 
-	// Use parallel installer for multiple tools
-	if len(args) > 1 && !hasBackendTool {
+	if len(tools) > 1 && !hasBackendTool {
 		parallelInstaller := NewParallelInstaller(m.logger)
 
-		// Progress callback
 		progressCallback := func(completed, failed, total int) {
 			m.logger.Info("Installation progress", "completed", completed, "failed", failed, "total", total)
 		}
 
-		results, err := parallelInstaller.InstallToolsWithProgress(ctx, args, progressCallback)
-
-		// Report results
-		for _, result := range results {
+		installResults, err := parallelInstaller.InstallToolsWithProgress(ctx, tools, progressCallback)
+		for _, result := range installResults {
 			if result.Success {
 				m.logger.Success("Downloaded tool: %s (took %v)", result.Tool, result.Duration)
 			} else {
@@ -83,201 +134,290 @@ func (m *MisePlugin) HandleInstall(ctx context.Context, args []string) error {
 			}
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 
-		// Activate every tool in one write to the mise config.
-		if err := sdk.ExecCommandWithContext(ctx, false, "mise", append(useArgs, args...)...); err != nil {
-			return fmt.Errorf("failed to activate tools %s: %w", strings.Join(args, ", "), err)
+		if err := sdk.ExecCommandWithContext(ctx, false, "mise", append(useArgs, tools...)...); err != nil {
+			return nil, fmt.Errorf("failed to activate tools %s: %w", strings.Join(tools, ", "), err)
 		}
-		m.logger.Success("Installed tools: %s", strings.Join(args, ", "))
-		return nil
+		m.logger.Success("Installed tools: %s", strings.Join(tools, ", "))
+	} else {
+		toolDesc := strings.Join(tools, " ")
+		if err := sdk.ExecCommandWithContext(ctx, false, "mise", append(useArgs, tools...)...); err != nil {
+			return nil, fmt.Errorf("failed to install tool '%s': %w", toolDesc, err)
+		}
+		m.logger.Success("Installed tool: %s", toolDesc)
 	}
 
-	// One `mise use` call installs and activates every tool in dependency order.
-	tool := strings.Join(args, " ")
-	if err := sdk.ExecCommandWithContext(ctx, false, "mise", append(useArgs, args...)...); err != nil {
-		return fmt.Errorf("failed to install tool '%s': %w", tool, err)
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusInstalled,
+			Changes: miseChanges(item.effectiveTools(), "installed"),
+		})
 	}
-
-	m.logger.Success("Installed tool: %s", tool)
-
-	return nil
+	return results, nil
 }
 
-// HandleRemove removes development tools using Mise
-func (m *MisePlugin) HandleRemove(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no tools specified")
+// handleUninstall removes development tools using Mise.
+func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	tools, err := collectMiseTools(items)
+	if err != nil {
+		return nil, err
 	}
 
-	m.logger.Printf("Removing tools with Mise: %s\n", strings.Join(args, ", "))
-
-	// Validate all tools first
-	for _, tool := range args {
+	for _, tool := range tools {
 		if err := m.ValidateToolSpec(tool); err != nil {
-			return fmt.Errorf("invalid tool specification '%s': %w", tool, err)
+			return nil, fmt.Errorf("invalid tool specification '%s': %w", tool, err)
 		}
 	}
 
-	// `mise unuse --global` (equivalent to `mise unuse -g`) edits the global
-	// config (~/.config/mise/config.toml) that HandleInstall wrote, leaving a
-	// project's own mise.toml pin alone (or, with MISE_LOCAL, edits the local
-	// config). `mise uninstall` would delete the files but leave the config
-	// entry, so `mise current` would still report the tool. One call edits
-	// the config once, so tools never race on the file.
-	unuseArgs := []string{"unuse"}
-	if m.useGlobalConfig() {
-		unuseArgs = append(unuseArgs, "--global")
+	if cc != nil && cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: miseChanges(item.effectiveTools(), "remove"),
+			})
+		}
+		return results, nil
 	}
-	if err := sdk.ExecCommandWithContext(ctx, false, "mise", append(unuseArgs, args...)...); err != nil {
-		m.logger.Warning("Failed to remove tools %s: %v", strings.Join(args, ", "), err)
-		return err
+	if err := m.checkAvailable(); err != nil {
+		return nil, err
 	}
 
-	// unuse can keep the install and its shim, which leaves the tool on
-	// PATH. prune removes only versions no tracked config still uses, so a
-	// project that pins the tool keeps it.
+	m.logger.Printf("Removing tools with Mise: %s\n", strings.Join(tools, ", "))
+
+	unuseArgs := []string{"unuse"}
+	if m.useGlobalConfig(items, settings) {
+		unuseArgs = append(unuseArgs, "--global")
+	}
+	if err := sdk.ExecCommandWithContext(ctx, false, "mise", append(unuseArgs, tools...)...); err != nil {
+		m.logger.Warning("Failed to remove tools %s: %v", strings.Join(tools, ", "), err)
+		return nil, err
+	}
+
 	pruneArgs := []string{"prune", "--yes"}
-	for _, tool := range args {
+	for _, tool := range tools {
 		pruneArgs = append(pruneArgs, toolName(tool))
 	}
 	if err := sdk.ExecCommandWithContext(ctx, false, "mise", pruneArgs...); err != nil {
-		return fmt.Errorf("failed to prune removed tools %s: %w", strings.Join(args, ", "), err)
+		return nil, fmt.Errorf("failed to prune removed tools %s: %w", strings.Join(tools, ", "), err)
 	}
 
-	m.logger.Success("Removed tools: %s", strings.Join(args, ", "))
-	return nil
+	m.logger.Success("Removed tools: %s", strings.Join(tools, ", "))
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusRemoved,
+			Changes: miseChanges(item.effectiveTools(), "removed"),
+		})
+	}
+	return results, nil
 }
 
-// HandleUpdate updates Mise plugins and tool versions. When tool specs are
-// provided (e.g. node@24), it upgrades only those tools to the newest release
-// matching each spec while keeping the recorded version prefix.
-func (m *MisePlugin) HandleUpdate(ctx context.Context, args []string) error {
-	if len(args) > 0 {
-		for _, tool := range args {
+// handleUpdate updates Mise plugins and tool versions.
+func (m *MisePlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
+	return m.handleUpgrade(ctx, cc, items, settings)
+}
+
+// handleUpgrade upgrades Mise plugins and tool versions.
+func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []MiseItem, _ MiseSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var tools []string
+	for _, item := range items {
+		for _, tool := range item.effectiveTools() {
 			if err := m.ValidateToolSpec(tool); err != nil {
-				return fmt.Errorf("invalid tool specification '%s': %w", tool, err)
+				return nil, fmt.Errorf("invalid tool specification '%s': %w", tool, err)
 			}
+			tools = append(tools, tool)
+		}
+	}
+
+	if cc != nil && cc.Options.DryRun {
+		if len(items) == 0 {
+			return []sdk.Result{{Item: "mise", Status: sdk.StatusPlanned}}, nil
+		}
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: miseChanges(item.effectiveTools(), "upgrade"),
+			})
+		}
+		return results, nil
+	}
+	if err := m.checkAvailable(); err != nil {
+		return nil, err
+	}
+
+	if len(tools) > 0 {
+		m.logger.Printf("Updating tools with Mise: %s\n", strings.Join(tools, ", "))
+		if err := sdk.ExecCommandWithContext(ctx, false, "mise", append([]string{"upgrade"}, tools...)...); err != nil {
+			return nil, fmt.Errorf("failed to update tools %s: %w", strings.Join(tools, ", "), err)
 		}
 
-		m.logger.Printf("Updating tools with Mise: %s\n", strings.Join(args, ", "))
-		if err := sdk.ExecCommandWithContext(ctx, false, "mise", append([]string{"upgrade"}, args...)...); err != nil {
-			return fmt.Errorf("failed to update tools %s: %w", strings.Join(args, ", "), err)
+		m.logger.Success("Updated tools: %s", strings.Join(tools, ", "))
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusUpgraded,
+				Changes: miseChanges(item.effectiveTools(), "upgraded"),
+			})
 		}
-
-		m.logger.Success("Updated tools: %s", strings.Join(args, ", "))
-		return nil
+		return results, nil
 	}
 
 	m.logger.Println("Updating Mise plugins and tools...")
-
-	// Update plugins
 	if err := sdk.ExecCommandWithContext(ctx, false, "mise", "plugins", "update"); err != nil {
 		m.logger.Warning("Failed to update plugins: %v", err)
 	}
-
-	// Update tools to latest versions
 	if err := sdk.ExecCommandWithContext(ctx, false, "mise", "upgrade"); err != nil {
-		return fmt.Errorf("failed to update tools: %w", err)
+		return nil, fmt.Errorf("failed to update tools: %w", err)
 	}
 
 	m.logger.Success("Mise plugins and tools updated successfully")
-	return nil
+	return []sdk.Result{{Item: "mise", Status: sdk.StatusUpgraded}}, nil
 }
 
-// HandleSearch searches for available tools
-func (m *MisePlugin) HandleSearch(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no search term specified")
+// handleSearch searches for available tools.
+func (m *MisePlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-
-	searchTerm := strings.Join(args, " ")
-	// Validate search term
-	if err := m.ValidateCommandArg(searchTerm); err != nil {
-		return fmt.Errorf("invalid search term: %w", err)
+	var terms []string
+	if strings.TrimSpace(settings.Query) != "" {
+		terms = append(terms, strings.TrimSpace(settings.Query))
 	}
-	m.logger.Printf("Searching for tools: %s\n", searchTerm)
-
-	// Search for plugins
-	if err := sdk.ExecCommandWithContext(ctx, false, "mise", "plugins", "ls-remote", searchTerm); err != nil {
-		return fmt.Errorf("failed to search for tools: %w", err)
-	}
-
-	return nil
-}
-
-// HandleList lists installed tools
-func (m *MisePlugin) HandleList(ctx context.Context, args []string) error {
-	m.logger.Println("Listing installed tools...")
-
-	// Parse flags
-	showAll := false
-	showCurrent := false
-	showOutdated := false
-
-	for _, arg := range args {
-		switch arg {
-		case "--all":
-			showAll = true
-		case "--current":
-			showCurrent = true
-		case "--outdated":
-			showOutdated = true
-		}
-	}
-
-	if showAll {
-		return sdk.ExecCommandWithContext(ctx, false, "mise", "ls", "--all")
-	} else if showCurrent {
-		return sdk.ExecCommandWithContext(ctx, false, "mise", "current")
-	} else if showOutdated {
-		return sdk.ExecCommandWithContext(ctx, false, "mise", "outdated")
-	}
-
-	// Default: show installed tools
-	return sdk.ExecCommandWithContext(ctx, false, "mise", "ls")
-}
-
-// HandleIsInstalled checks that every given tool is installed. A catalog entry
-// can name a runtime with its tool (node@lts npm:...), and a runtime left in
-// place after the tool's removal must not report the tool as installed.
-func (m *MisePlugin) HandleIsInstalled(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no tool specified")
-	}
-	for _, tool := range args {
-		if err := m.ValidateToolSpec(tool); err != nil {
-			return fmt.Errorf("invalid tool specification '%s': %w", tool, err)
-		}
-	}
-	var missing []string
-	for _, tool := range args {
-		output, err := sdk.ExecCommandOutputWithContext(ctx, "mise", "where", tool)
-		if err != nil {
-			// mise also exits 1 for errors such as an invalid config file, so
-			// only its "missing version" messages mean the tool is absent.
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				stderr := string(exitErr.Stderr)
-				if strings.Contains(stderr, "not installed") || strings.Contains(stderr, "no versions found") {
-					missing = append(missing, tool)
-					continue
-				}
-			}
-			return fmt.Errorf("failed to check whether tool '%s' is installed: %w", tool, err)
-		}
-		installPath := strings.TrimSpace(output)
-		if installPath == "" {
-			missing = append(missing, tool)
+	for _, item := range items {
+		if strings.TrimSpace(item.Query) != "" {
+			terms = append(terms, strings.TrimSpace(item.Query))
 			continue
 		}
-		m.logger.Success("Tool %s is installed: %s", tool, installPath)
+		for _, tool := range item.effectiveTools() {
+			if strings.TrimSpace(tool) != "" {
+				terms = append(terms, strings.TrimSpace(tool))
+			}
+		}
 	}
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
+	if len(terms) == 0 {
+		return nil, fmt.Errorf("no search term specified")
 	}
-	return nil
+
+	searchTerm := strings.Join(terms, " ")
+	if err := m.ValidateCommandArg(searchTerm); err != nil {
+		return nil, fmt.Errorf("invalid search term: %w", err)
+	}
+	if err := m.checkAvailable(); err != nil {
+		return nil, err
+	}
+
+	m.logger.Printf("Searching for tools: %s\n", searchTerm)
+	if err := sdk.ExecCommandWithContext(ctx, false, "mise", "plugins", "ls-remote", searchTerm); err != nil {
+		return nil, fmt.Errorf("failed to search for tools: %w", err)
+	}
+	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+}
+
+// handleList lists installed tools.
+func (m *MisePlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := m.checkAvailable(); err != nil {
+		return nil, err
+	}
+
+	m.logger.Println("Listing installed tools...")
+	var err error
+	switch {
+	case settings.All:
+		err = sdk.ExecCommandWithContext(ctx, false, "mise", "ls", "--all")
+	case settings.Current:
+		err = sdk.ExecCommandWithContext(ctx, false, "mise", "current")
+	case settings.Outdated:
+		err = sdk.ExecCommandWithContext(ctx, false, "mise", "outdated")
+	default:
+		err = sdk.ExecCommandWithContext(ctx, false, "mise", "ls")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "mise", Status: sdk.StatusInstalled}}, nil
+}
+
+// handleIsInstalled checks whether each requested tool is installed, returning per-item results with exit 0.
+func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []MiseItem, _ MiseSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no tool specified")
+	}
+	for _, item := range items {
+		tools := item.effectiveTools()
+		if len(tools) == 0 {
+			return nil, fmt.Errorf("no tool specified")
+		}
+		for _, tool := range tools {
+			if err := m.ValidateToolSpec(tool); err != nil {
+				return nil, fmt.Errorf("invalid tool specification '%s': %w", tool, err)
+			}
+		}
+	}
+
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allInstalled := true
+		for _, tool := range item.effectiveTools() {
+			installed, err := m.isToolInstalled(ctx, tool)
+			if err != nil {
+				return results, err
+			}
+			if !installed {
+				allInstalled = false
+			}
+		}
+		status := sdk.StatusInstalled
+		if !allInstalled {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
+	}
+	return results, nil
+}
+
+func (m *MisePlugin) isToolInstalled(ctx context.Context, tool string) (bool, error) {
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "mise", "where", tool)
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			stderr := string(exitErr.Stderr)
+			if strings.Contains(stderr, "not installed") || strings.Contains(stderr, "no versions found") {
+				return false, nil
+			}
+		}
+		return false, fmt.Errorf("failed to check whether tool '%s' is installed: %w", tool, err)
+	}
+	installPath := strings.TrimSpace(output)
+	if installPath == "" {
+		return false, nil
+	}
+	m.logger.Success("Tool %s is installed: %s", tool, installPath)
+	return true, nil
 }
 
 // toolName drops a trailing @version from a tool spec while keeping an npm
@@ -288,4 +428,16 @@ func toolName(spec string) string {
 		return spec
 	}
 	return spec[:i]
+}
+
+func miseChanges(tools []string, action string) []sdk.Change {
+	changes := make([]sdk.Change, 0, len(tools))
+	for _, tool := range tools {
+		changes = append(changes, sdk.Change{
+			Kind:   "package",
+			Action: action,
+			Name:   tool,
+		})
+	}
+	return changes
 }

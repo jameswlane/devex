@@ -3,15 +3,94 @@ package main
 import (
 	"context"
 	"fmt"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleBuild builds Docker images
-func (d *DockerInstaller) handleBuild(ctx context.Context, args []string) error {
-	cmdArgs, err := d.BuildDockerBuildArgs(args)
-	if err != nil {
-		return err
+// handleBuild builds Docker images.
+func (d *DockerInstaller) handleBuild(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return d.runDocker(ctx, cmdArgs...)
+	var rawArgs []string
+	tag := settings.Tag
+	file := settings.File
+	buildCtx := settings.Context
+	target := settings.Target
+	noCache := settings.NoCache
+	pull := settings.Pull
+	var buildArgs []string
+	if settings.BuildArg != "" {
+		buildArgs = append(buildArgs, settings.BuildArg)
+	}
+	buildArgs = append(buildArgs, settings.BuildArgs...)
+
+	if len(items) > 0 {
+		item := items[0]
+		if item.Tag != "" {
+			tag = item.Tag
+		}
+		if item.File != "" {
+			file = item.File
+		}
+		if item.Context != "" {
+			buildCtx = item.Context
+		} else if targets := item.effectiveTargets(); len(targets) > 0 && buildCtx == "" {
+			buildCtx = targets[0]
+		}
+		if item.Target != "" {
+			target = item.Target
+		}
+		if item.NoCache {
+			noCache = true
+		}
+		if item.Pull {
+			pull = true
+		}
+		buildArgs = append(buildArgs, item.BuildArgs...)
+	}
+
+	if tag != "" {
+		rawArgs = append(rawArgs, "--tag", tag)
+	}
+	if file != "" {
+		rawArgs = append(rawArgs, "--file", file)
+	}
+	for _, ba := range buildArgs {
+		rawArgs = append(rawArgs, "--build-arg", ba)
+	}
+	if target != "" {
+		rawArgs = append(rawArgs, "--target", target)
+	}
+	if noCache {
+		rawArgs = append(rawArgs, "--no-cache")
+	}
+	if pull {
+		rawArgs = append(rawArgs, "--pull")
+	}
+	if buildCtx == "" {
+		buildCtx = "."
+	}
+	rawArgs = append(rawArgs, buildCtx)
+
+	cmdArgs, err := d.BuildDockerBuildArgs(rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	resultItem := tag
+	if resultItem == "" {
+		resultItem = buildCtx
+	}
+	if cc != nil && cc.Options.DryRun {
+		return []sdk.Result{{Item: resultItem, Status: sdk.StatusPlanned}}, nil
+	}
+	if err := d.checkDockerAvailable(); err != nil {
+		return nil, err
+	}
+	if err := d.runDocker(ctx, cmdArgs...); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: resultItem, Status: sdk.StatusInstalled}}, nil
 }
 
 func (d *DockerInstaller) BuildDockerBuildArgs(args []string) ([]string, error) {
@@ -97,13 +176,40 @@ func (d *DockerInstaller) BuildDockerBuildArgs(args []string) ([]string, error) 
 	return buildArgs, nil
 }
 
-// handlePull pulls Docker images
-func (d *DockerInstaller) handlePull(ctx context.Context, args []string) error {
-	cmdArgs, err := d.BuildDockerPullArgs(args)
+// handleUpgrade pulls updated versions of the requested Docker images.
+func (d *DockerInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
+	results, err := d.handlePull(ctx, cc, items, settings)
 	if err != nil {
-		return err
+		return results, err
 	}
-	return d.runDocker(ctx, cmdArgs...)
+	if cc == nil || !cc.Options.DryRun {
+		for i := range results {
+			results[i].Status = sdk.StatusUpgraded
+		}
+	}
+	return results, nil
+}
+
+// handlePull pulls Docker images.
+func (d *DockerInstaller) handlePull(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	images := collectDockerTargets(items)
+	cmdArgs, err := d.BuildDockerPullArgs(images)
+	if err != nil {
+		return nil, err
+	}
+	if cc != nil && cc.Options.DryRun {
+		return plannedDockerResults(items), nil
+	}
+	if err := d.checkDockerAvailable(); err != nil {
+		return nil, err
+	}
+	if err := d.runDocker(ctx, cmdArgs...); err != nil {
+		return nil, err
+	}
+	return installedDockerResults(items), nil
 }
 
 func (d *DockerInstaller) BuildDockerPullArgs(args []string) ([]string, error) {
@@ -118,27 +224,69 @@ func (d *DockerInstaller) BuildDockerPullArgs(args []string) ([]string, error) {
 	return append([]string{"pull"}, args...), nil
 }
 
-// handlePush pushes Docker images
-func (d *DockerInstaller) handlePush(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no image specified")
+// handlePush pushes Docker images.
+func (d *DockerInstaller) handlePush(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	for _, image := range args {
+	images := collectDockerTargets(items)
+	if len(images) == 0 {
+		return nil, fmt.Errorf("no image specified")
+	}
+	for _, image := range images {
 		if err := d.ValidateImageName(image); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	cmdArgs := append([]string{"push"}, args...)
-	return d.runDocker(ctx, cmdArgs...)
+	if cc != nil && cc.Options.DryRun {
+		return plannedDockerResults(items), nil
+	}
+	if err := d.checkDockerAvailable(); err != nil {
+		return nil, err
+	}
+	if err := d.runDocker(ctx, append([]string{"push"}, images...)...); err != nil {
+		return nil, err
+	}
+	return installedDockerResults(items), nil
 }
 
-// handleImages lists Docker images
-func (d *DockerInstaller) handleImages(ctx context.Context, args []string) error {
-	cmdArgs, err := d.BuildDockerImagesArgs(args)
-	if err != nil {
-		return err
+// handleImages lists Docker images.
+func (d *DockerInstaller) handleImages(ctx context.Context, _ *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return d.runDocker(ctx, cmdArgs...)
+	var rawArgs []string
+	if settings.Filter != "" {
+		rawArgs = append(rawArgs, "--filter", settings.Filter)
+	}
+	if settings.Format != "" {
+		rawArgs = append(rawArgs, "--format", settings.Format)
+	}
+	if settings.All {
+		rawArgs = append(rawArgs, "--all")
+	}
+	if settings.Digests {
+		rawArgs = append(rawArgs, "--digests")
+	}
+	if settings.NoTrunc {
+		rawArgs = append(rawArgs, "--no-trunc")
+	}
+	if settings.Quiet {
+		rawArgs = append(rawArgs, "--quiet")
+	}
+	rawArgs = append(rawArgs, collectDockerTargets(items)...)
+
+	cmdArgs, err := d.BuildDockerImagesArgs(rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.checkDockerAvailable(); err != nil {
+		return nil, err
+	}
+	if err := d.runDocker(ctx, cmdArgs...); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "docker", Status: sdk.StatusInstalled}}, nil
 }
 
 func (d *DockerInstaller) BuildDockerImagesArgs(args []string) ([]string, error) {
@@ -194,16 +342,37 @@ func (d *DockerInstaller) BuildDockerImagesArgs(args []string) ([]string, error)
 	return imageArgs, nil
 }
 
-// handleRmi removes Docker images
-func (d *DockerInstaller) handleRmi(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no images specified")
+// handleRmi removes Docker images.
+func (d *DockerInstaller) handleRmi(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	for _, image := range args {
+	images := collectDockerTargets(items)
+	if len(images) == 0 {
+		return nil, fmt.Errorf("no images specified")
+	}
+	for _, image := range images {
 		if err := d.ValidateImageName(image); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	cmdArgs := append([]string{"rmi"}, args...)
-	return d.runDocker(ctx, cmdArgs...)
+	if cc != nil && cc.Options.DryRun {
+		return plannedDockerResults(items), nil
+	}
+	if err := d.checkDockerAvailable(); err != nil {
+		return nil, err
+	}
+	cmdArgs := []string{"rmi"}
+	if settings.Force {
+		cmdArgs = append(cmdArgs, "-f")
+	}
+	cmdArgs = append(cmdArgs, images...)
+	if err := d.runDocker(ctx, cmdArgs...); err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusRemoved})
+	}
+	return results, nil
 }

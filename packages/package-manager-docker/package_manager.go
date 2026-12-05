@@ -1,29 +1,118 @@
 // Package main implements the Docker package manager plugin for the DevEx CLI.
 // This plugin provides comprehensive Docker container and image management capabilities
 // along with automated Docker Engine installation and configuration.
-//
-// The plugin supports:
-//   - Docker Engine installation on multiple Linux distributions
-//   - Container lifecycle management (create, start, stop, remove)
-//   - Image management (pull, push, build, remove)
-//   - Docker Compose integration
-//   - User group management for Docker access
-//   - System service management
-//
-// Security features include input validation, trusted registry enforcement,
-// and proper error handling with context cancellation support.
 package main
 
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// DockerInstaller implements Docker container management and Docker Engine installation
+// DockerItem is the per-item payload accepted by the Docker plugin.
+type DockerItem struct {
+	sdk.PackagesItem
+	Image       string   `json:"image,omitempty"`
+	Container   string   `json:"container,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	Ports       []string `json:"ports,omitempty"`
+	Port        string   `json:"port,omitempty"`
+	Env         []string `json:"env,omitempty"`
+	Volumes     []string `json:"volumes,omitempty"`
+	Volume      string   `json:"volume,omitempty"`
+	Restart     string   `json:"restart,omitempty"`
+	Detach      *bool    `json:"detach,omitempty"`
+	Command     []string `json:"command,omitempty"`
+	Force       bool     `json:"force,omitempty"`
+	WithVolumes bool     `json:"with_volumes,omitempty"`
+	Tag         string   `json:"tag,omitempty"`
+	File        string   `json:"file,omitempty"`
+	Context     string   `json:"context,omitempty"`
+	BuildArgs   []string `json:"build_args,omitempty"`
+	Target      string   `json:"target,omitempty"`
+	NoCache     bool     `json:"no_cache,omitempty"`
+	Pull        bool     `json:"pull,omitempty"`
+	Project     string   `json:"project,omitempty"`
+	Subcommand  []string `json:"subcommand,omitempty"`
+}
+
+func (i DockerItem) effectiveTargets() []string {
+	if i.Container != "" {
+		return []string{i.Container}
+	}
+	if i.Image != "" {
+		return []string{i.Image}
+	}
+	if len(i.Packages) > 0 {
+		return i.Packages
+	}
+	if i.ID != "" {
+		return []string{i.ID}
+	}
+	return nil
+}
+
+func (i DockerItem) itemID() string {
+	if i.ID != "" {
+		return i.ID
+	}
+	if i.Name != "" {
+		return i.Name
+	}
+	if i.Container != "" {
+		return i.Container
+	}
+	if i.Image != "" {
+		return i.Image
+	}
+	if len(i.Packages) > 0 {
+		return i.Packages[0]
+	}
+	return "docker"
+}
+
+// DockerSettings holds provider-wide settings for Docker commands.
+type DockerSettings struct {
+	AddUser     bool     `json:"add_user,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	Port        string   `json:"port,omitempty"`
+	Ports       []string `json:"ports,omitempty"`
+	Env         []string `json:"env,omitempty"`
+	Volume      string   `json:"volume,omitempty"`
+	Volumes     []string `json:"volumes,omitempty"`
+	Restart     string   `json:"restart,omitempty"`
+	Detach      *bool    `json:"detach,omitempty"`
+	Engine      bool     `json:"engine,omitempty"`
+	Force       bool     `json:"force,omitempty"`
+	WithVolumes bool     `json:"with_volumes,omitempty"`
+	All         bool     `json:"all,omitempty"`
+	Follow      bool     `json:"follow,omitempty"`
+	Tail        string   `json:"tail,omitempty"`
+	Interactive bool     `json:"interactive,omitempty"`
+	TTY         bool     `json:"tty,omitempty"`
+	Tag         string   `json:"tag,omitempty"`
+	File        string   `json:"file,omitempty"`
+	Context     string   `json:"context,omitempty"`
+	BuildArg    string   `json:"build_arg,omitempty"`
+	BuildArgs   []string `json:"build_args,omitempty"`
+	Target      string   `json:"target,omitempty"`
+	NoCache     bool     `json:"no_cache,omitempty"`
+	Pull        bool     `json:"pull,omitempty"`
+	Filter      string   `json:"filter,omitempty"`
+	Format      string   `json:"format,omitempty"`
+	Digests     bool     `json:"digests,omitempty"`
+	NoTrunc     bool     `json:"no_trunc,omitempty"`
+	Quiet       bool     `json:"quiet,omitempty"`
+	Project     string   `json:"project,omitempty"`
+	ProjectName string   `json:"project_name,omitempty"`
+}
+
+// DockerInstaller implements Docker container management and Docker Engine installation over protocol v2.
 type DockerInstaller struct {
 	*sdk.PackageManagerPlugin
+	provider      *sdk.Provider[DockerItem, DockerSettings]
 	logger        sdk.Logger
 	osReleasePath string
 	// systemdRunDir overrides /run/systemd/system in tests.
@@ -32,114 +121,191 @@ type DockerInstaller struct {
 	dockerSudo *bool
 }
 
-// Execute handles command execution
-func (d *DockerInstaller) Execute(command string, args []string) error {
-	return d.ExecuteContext(context.Background(), command, args)
+// SetLogger overrides the plugin logger (used in tests).
+func (d *DockerInstaller) SetLogger(logger sdk.Logger) {
+	if logger != nil {
+		d.logger = logger
+	}
 }
 
-func (d *DockerInstaller) ExecuteContext(ctx context.Context, command string, args []string) error {
-	switch command {
-	case "ensure-installed":
-		return d.handleEnsureInstalled(ctx, args)
-	case "remove-engine":
-		return d.handleRemoveEngine(ctx, args)
-	case "status":
-		return d.handleStatus(ctx, args)
-	}
+func (d *DockerInstaller) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[DockerItem, DockerSettings](info)
+	prov.Handle(sdk.CommandEnsureInstalled, d.handleEnsureInstalled)
+	prov.Handle(sdk.CommandInstall, d.handleInstall)
+	prov.Handle(sdk.CommandUninstall, d.handleUninstall)
+	prov.Handle(sdk.CommandIsInstalled, d.handleIsInstalled)
+	prov.Handle(sdk.CommandUpgrade, d.handleUpgrade)
+	prov.Handle(sdk.CommandList, d.handleList)
+	prov.Handle("remove-engine", d.handleRemoveEngine)
+	prov.Handle("status", d.handleStatus)
+	prov.Handle("start", d.handleStart)
+	prov.Handle("stop", d.handleStop)
+	prov.Handle("restart", d.handleRestart)
+	prov.Handle("logs", d.handleLogs)
+	prov.Handle("exec", d.handleExec)
+	prov.Handle("build", d.handleBuild)
+	prov.Handle("pull", d.handlePull)
+	prov.Handle("push", d.handlePush)
+	prov.Handle("images", d.handleImages)
+	prov.Handle("rmi", d.handleRmi)
+	prov.Handle("compose", d.handleCompose)
+	prov.HandleDescribe(d.handleDescribe)
+	d.provider = prov
+}
 
-	if !isDockerPluginCommand(command) {
-		return fmt.Errorf("unknown command: '%s'", command)
+// Info returns the plugin's protocol v2 manifest.
+func (d *DockerInstaller) Info() sdk.PluginInfo {
+	if d.provider != nil {
+		return d.provider.Info()
 	}
+	return d.PackageManagerPlugin.Info()
+}
 
-	// For all other commands, ensure Docker is available
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (d *DockerInstaller) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
+	if d.provider == nil {
+		d.initProvider(d.PackageManagerPlugin.Info())
+	}
+	if d.logger == nil {
+		d.logger = sdk.NewDefaultLogger(false)
+	}
+	return d.provider.ExecuteRequest(ctx, req, emit)
+}
+
+func (d *DockerInstaller) checkDockerAvailable() error {
 	if !d.isDockerAvailable() {
 		return fmt.Errorf("docker is not installed on this system")
 	}
-
-	switch command {
-	case "install":
-		return d.handleInstall(ctx, args)
-	case "remove":
-		return d.handleRemove(ctx, args)
-	case "start":
-		return d.handleStart(ctx, args)
-	case "stop":
-		return d.handleStop(ctx, args)
-	case "restart":
-		return d.handleRestart(ctx, args)
-	case "list":
-		return d.handleList(ctx, args)
-	case "logs":
-		return d.handleLogs(ctx, args)
-	case "exec":
-		return d.handleExec(ctx, args)
-	case "build":
-		return d.handleBuild(ctx, args)
-	case "pull":
-		return d.handlePull(ctx, args)
-	case "push":
-		return d.handlePush(ctx, args)
-	case "images":
-		return d.handleImages(ctx, args)
-	case "rmi":
-		return d.handleRmi(ctx, args)
-	case "compose":
-		return d.handleCompose(ctx, args)
-	default:
-		return fmt.Errorf("unknown command: '%s'", command)
-	}
+	return nil
 }
 
-func isDockerPluginCommand(command string) bool {
-	switch command {
-	case "install", "remove", "start", "stop", "restart", "list", "logs", "exec", "build", "pull", "push", "images", "rmi", "compose":
-		return true
-	default:
-		return false
-	}
-}
-
-// isDockerAvailable checks if Docker is available
+// isDockerAvailable checks if Docker is available.
 func (d *DockerInstaller) isDockerAvailable() bool {
 	return sdk.CommandExists("docker")
 }
 
-// isDockerDaemonRunning checks if Docker daemon is running
+// isDockerDaemonRunning checks if Docker daemon is running.
 func (d *DockerInstaller) isDockerDaemonRunning(ctx context.Context) bool {
 	return d.runDocker(ctx, "info") == nil
 }
 
-// handleStatus checks Docker daemon status
-func (d *DockerInstaller) handleStatus(ctx context.Context, args []string) error {
+// handleStatus checks Docker daemon status and optionally inspects containers.
+func (d *DockerInstaller) handleStatus(ctx context.Context, _ *sdk.CommandContext, items []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !d.isDockerAvailable() {
 		d.logger.ErrorMsg("Docker is not installed")
-		return fmt.Errorf("docker is not installed on this system")
+		return nil, fmt.Errorf("docker is not installed on this system")
 	}
 
 	if err := d.runDocker(ctx, "info"); err != nil {
 		if d.dockerNeedsSudo(ctx) {
-			// sudo failed, so the daemon state is unknown.
-			return err
+			return nil, err
 		}
 		d.logger.ErrorMsg("Docker daemon is not running")
-		return fmt.Errorf("docker daemon is not running")
+		return nil, fmt.Errorf("docker daemon is not running")
 	}
 	d.logger.Success("Docker daemon is running")
 
-	if len(args) > 0 {
-		inspectArgs, err := d.BuildDockerStatusArgs(args)
+	var containers []string
+	for _, item := range items {
+		containers = append(containers, item.effectiveTargets()...)
+	}
+	if len(containers) > 0 {
+		inspectArgs, err := d.BuildDockerStatusArgs(containers)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := d.runDocker(ctx, inspectArgs...); err != nil {
-			return fmt.Errorf("failed to inspect containers: %w", err)
+			return nil, fmt.Errorf("failed to inspect containers: %w", err)
 		}
-		return nil
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled})
+		}
+		return results, nil
 	}
 
-	// Show Docker version
 	if err := d.runDocker(ctx, "version"); err != nil {
 		d.logger.Warning("Failed to get Docker version: %v", err)
 	}
-	return nil
+	return []sdk.Result{{Item: "docker", Status: sdk.StatusInstalled}}, nil
+}
+
+// handleIsInstalled checks if Docker (no items) or specified containers exist, returning per-item results with exit 0.
+func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		status := sdk.StatusNotInstalled
+		if d.isDockerAvailable() {
+			status = sdk.StatusInstalled
+		}
+		return []sdk.Result{{Item: "docker", Status: status}}, nil
+	}
+
+	for _, item := range items {
+		targets := item.effectiveTargets()
+		if len(targets) == 0 {
+			return nil, fmt.Errorf("no containers specified")
+		}
+		for _, target := range targets {
+			if err := d.ValidateCommandArg(target); err != nil {
+				return nil, fmt.Errorf("invalid target: %w", err)
+			}
+		}
+	}
+
+	if !d.isDockerAvailable() {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusNotInstalled})
+		}
+		return results, nil
+	}
+
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "docker", "ps", "-a", "--format", "{{.Names}}")
+	if err != nil {
+		return nil, fmt.Errorf("failed to query docker containers: %w", err)
+	}
+	existing := make(map[string]bool)
+	for _, line := range strings.Split(output, "\n") {
+		name := strings.TrimSpace(line)
+		if name != "" {
+			existing[name] = true
+		}
+	}
+
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		lookup := item.Name
+		if lookup == "" {
+			if n, ok := item.Options["name"].(string); ok && n != "" {
+				lookup = n
+			}
+		}
+		status := sdk.StatusNotInstalled
+		if lookup != "" && existing[lookup] {
+			status = sdk.StatusInstalled
+		} else {
+			allFound := true
+			targets := item.effectiveTargets()
+			for _, t := range targets {
+				if !existing[t] {
+					allFound = false
+					break
+				}
+			}
+			if len(targets) > 0 && allFound {
+				status = sdk.StatusInstalled
+			}
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
+	}
+	return results, nil
 }

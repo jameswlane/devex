@@ -18,6 +18,7 @@ import (
 
 	main "github.com/jameswlane/devex/packages/package-manager-mise"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 var _ = Describe("Verified Mise installer", func() {
@@ -50,7 +51,7 @@ var _ = Describe("Verified Mise installer", func() {
 	}
 
 	BeforeEach(func() {
-		plugin = &main.MisePlugin{PackageManagerPlugin: sdk.NewPackageManagerPlugin(sdk.PluginInfo{Name: "package-manager-mise", Version: "test"}, "mise")}
+		plugin = main.NewMisePlugin()
 		plugin.InitLogger(sdk.NewDefaultLogger(true))
 		dir = GinkgoT().TempDir()
 		marker = filepath.Join(dir, "ran")
@@ -108,7 +109,7 @@ var _ = Describe("Bash shell integration", func() {
 		fakeMise := "#!/bin/sh\necho 'export MISE_ACTIVATED=yes'\n"
 		Expect(os.WriteFile(filepath.Join(userBin, "mise"), []byte(fakeMise), 0o755)).To(Succeed())
 
-		plugin := &main.MisePlugin{PackageManagerPlugin: sdk.NewPackageManagerPlugin(sdk.PluginInfo{Name: "package-manager-mise", Version: "test"}, "mise")}
+		plugin := main.NewMisePlugin()
 		Expect(main.ConfigureBashIntegration(plugin, home)).To(Succeed())
 
 		cmd := exec.Command("bash", "-c", `. "$HOME/.bashrc"; printf %s "$MISE_ACTIVATED"`)
@@ -119,7 +120,7 @@ var _ = Describe("Bash shell integration", func() {
 	})
 })
 
-var _ = Describe("HandleEnsureInstalled shell activation", func() {
+var _ = Describe("ensure-installed shell activation", func() {
 	var (
 		plugin   *main.MisePlugin
 		home     string
@@ -133,7 +134,7 @@ var _ = Describe("HandleEnsureInstalled shell activation", func() {
 	}
 
 	BeforeEach(func() {
-		plugin = &main.MisePlugin{PackageManagerPlugin: sdk.NewPackageManagerPlugin(sdk.PluginInfo{Name: "package-manager-mise", Version: "test"}, "mise")}
+		plugin = main.NewMisePlugin()
 		plugin.InitLogger(sdk.NewDefaultLogger(true))
 
 		home = GinkgoT().TempDir()
@@ -148,7 +149,8 @@ var _ = Describe("HandleEnsureInstalled shell activation", func() {
 	It("configures fish shell activation when mise is already installed", func() {
 		GinkgoT().Setenv("SHELL", writeShellStub("fish"))
 
-		Expect(plugin.HandleEnsureInstalled(context.Background(), nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		configPath := filepath.Join(home, ".config", "fish", "config.fish")
 		content, err := os.ReadFile(configPath)
@@ -159,8 +161,10 @@ var _ = Describe("HandleEnsureInstalled shell activation", func() {
 	It("does not duplicate bash activation when called twice", func() {
 		GinkgoT().Setenv("SHELL", writeShellStub("bash"))
 
-		Expect(plugin.HandleEnsureInstalled(context.Background(), nil)).To(Succeed())
-		Expect(plugin.HandleEnsureInstalled(context.Background(), nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		bashrcPath := filepath.Join(home, ".bashrc")
 		content, err := os.ReadFile(bashrcPath)
@@ -175,7 +179,8 @@ var _ = Describe("HandleEnsureInstalled shell activation", func() {
 		existing := "# existing config\neval \"$(mise activate zsh)\"\n"
 		Expect(os.WriteFile(zshrcPath, []byte(existing), 0o644)).To(Succeed())
 
-		Expect(plugin.HandleEnsureInstalled(context.Background(), nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		content, err := os.ReadFile(zshrcPath)
 		Expect(err).NotTo(HaveOccurred())
@@ -196,11 +201,10 @@ var _ = Describe("Zsh shell integration", func() {
 		fakeMise := "#!/bin/sh\necho 'export MISE_ACTIVATED=yes'\n"
 		Expect(os.WriteFile(filepath.Join(userBin, "mise"), []byte(fakeMise), 0o755)).To(Succeed())
 
-		plugin := &main.MisePlugin{PackageManagerPlugin: sdk.NewPackageManagerPlugin(sdk.PluginInfo{Name: "package-manager-mise", Version: "test"}, "mise")}
+		plugin := main.NewMisePlugin()
 		Expect(main.ConfigureZshIntegration(plugin, home)).To(Succeed())
 
 		cmd := exec.Command(zshPath, "-f", "-c", `. "$HOME/.zshrc"; printf %s "$MISE_ACTIVATED"`)
-		// An empty PATH keeps a system-wide mise from shadowing the fixture.
 		cmd.Env = []string{"HOME=" + home, "PATH=" + GinkgoT().TempDir()}
 		output, err := cmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
@@ -221,11 +225,10 @@ var _ = Describe("Fish shell integration", func() {
 		fakeMise := "#!/bin/sh\necho 'set -gx MISE_ACTIVATED yes'\n"
 		Expect(os.WriteFile(filepath.Join(userBin, "mise"), []byte(fakeMise), 0o755)).To(Succeed())
 
-		plugin := &main.MisePlugin{PackageManagerPlugin: sdk.NewPackageManagerPlugin(sdk.PluginInfo{Name: "package-manager-mise", Version: "test"}, "mise")}
+		plugin := main.NewMisePlugin()
 		Expect(main.ConfigureFishIntegration(plugin, home)).To(Succeed())
 
 		cmd := exec.Command(fishPath, "--no-config", "-c", `source "$HOME/.config/fish/config.fish"; printf %s "$MISE_ACTIVATED"`)
-		// An empty PATH keeps a system-wide mise from shadowing the fixture.
 		cmd.Env = []string{"HOME=" + home, "PATH=" + GinkgoT().TempDir()}
 		output, err := cmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
