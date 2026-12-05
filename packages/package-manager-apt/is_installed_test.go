@@ -1,7 +1,7 @@
 package main_test
 
 import (
-	"errors"
+	"context"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -19,24 +19,30 @@ var _ = Describe("is-installed result", func() {
 	})
 
 	query := []string{"-W", "-f=${Status}", "example"}
+	req := sdktest.NewRequest(sdk.CommandIsInstalled).
+		Item(sdk.PackagesItem{ID: "example", Packages: []string{"example"}}).
+		Build()
 
-	It("succeeds when dpkg reports the package installed", func() {
+	It("reports installed when dpkg reports the package installed", func() {
 		recorder.Script("dpkg-query", query, sdktest.Response{Stdout: "install ok installed"})
-		Expect(main.NewAPTPlugin().Execute("is-installed", []string{"example"})).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "example", Status: sdk.StatusInstalled}}))
+		Expect(resp.MissingItems()).To(BeEmpty())
 	})
 
-	It("reports dpkg-query's not-found exit status 1 as not installed", func() {
+	It("reports dpkg-query's not-found exit status 1 as not_installed with exit 0", func() {
 		recorder.Script("dpkg-query", query, sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching example\n"})
-		err := main.NewAPTPlugin().Execute("is-installed", []string{"example"})
-		var missing *sdk.NotInstalledError
-		Expect(errors.As(err, &missing)).To(BeTrue())
+		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "example", Status: sdk.StatusNotInstalled}}))
+		Expect(resp.MissingItems()).To(Equal([]string{"example"}))
 	})
 
 	It("returns a failed query as an error, not as absence", func() {
 		recorder.Script("dpkg-query", query, sdktest.Response{ExitCode: 2, Stderr: "dpkg-query: error: database locked\n"})
-		err := main.NewAPTPlugin().Execute("is-installed", []string{"example"})
+		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), req)
 		Expect(err).To(MatchError(ContainSubstring("dpkg-query failed for example")))
-		var missing *sdk.NotInstalledError
-		Expect(errors.As(err, &missing)).To(BeFalse())
+		Expect(resp.MissingItems()).To(BeEmpty())
 	})
 })

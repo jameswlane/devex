@@ -1,7 +1,10 @@
 package main_test
 
 import (
+	"context"
+
 	main "github.com/jameswlane/devex/packages/package-manager-apt"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,10 +19,17 @@ var _ = Describe("Unattended APT execution", func() {
 		recorder.Script("apt-cache", []string{"policy", "git"}, sdktest.Response{Stdout: "Candidate: 1.0\n"})
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "git"}, sdktest.Response{Stdout: "install ok installed"})
 		plugin := main.NewAPTPlugin()
-		Expect(plugin.Execute("install", []string{"git"})).To(Succeed())
-		Expect(plugin.Execute("remove", []string{"git"})).To(Succeed())
-		Expect(plugin.Execute("update", nil)).To(Succeed())
-		Expect(plugin.Execute("upgrade", nil)).To(Succeed())
+
+		gitItem := sdk.PackagesItem{ID: "git", Packages: []string{"git"}}
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(gitItem).Unattended(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).Item(gitItem).Unattended(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Unattended(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).Unattended(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 			{Args: []string{"update"}, ElevationRequested: true},
 			{Args: []string{"install", "-y", "git"}, ElevationRequested: true},
@@ -39,7 +49,8 @@ var _ = Describe("Elevated APT environment", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewAPTPlugin()
 
-		Expect(plugin.Execute("update", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Unattended(true).Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("sudo")).To(ContainElement(sdktest.Call{Args: []string{"-n", "DEBIAN_FRONTEND=noninteractive", "--", "apt-get", "update"}}))
 		Expect(recorder.Environment("apt-get", "DEBIAN_FRONTEND")).To(Equal([]string{"noninteractive"}))

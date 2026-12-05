@@ -10,8 +10,9 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// APTSource represents an APT repository source configuration
+// APTSource represents an APT repository source configuration.
 type APTSource struct {
+	ID             string `json:"id,omitempty"`
 	KeyURL         string `json:"key_url"`
 	KeyPath        string `json:"key_path"`
 	SourceLine     string `json:"source_line"`
@@ -19,83 +20,165 @@ type APTSource struct {
 	RequireDearmor bool   `json:"require_dearmor"`
 }
 
-// handleAddRepository adds a new APT repository with GPG key management
-func (a *APTInstaller) handleAddRepository(ctx context.Context, args []string) error {
-	a.getLogger().Printf("Adding APT repository...\n")
-
-	// For now, we'll implement basic repository addition
-	// In a real implementation, this would parse command-line arguments
-	// or receive structured data from the DevEx CLI
-
-	if len(args) < 4 {
-		return fmt.Errorf("add-repository requires: key-url key-path source-line source-file")
+func extractAPTSources(items []APTItem, settings APTSettings) ([]APTSource, error) {
+	var sources []APTSource
+	for _, item := range items {
+		src := APTSource{
+			ID:             item.itemID(),
+			KeyURL:         firstNonEmpty(item.KeyURL, settings.KeyURL),
+			KeyPath:        firstNonEmpty(item.KeyPath, settings.KeyPath),
+			SourceLine:     firstNonEmpty(item.SourceLine, settings.SourceLine),
+			SourceFile:     firstNonEmpty(item.SourceFile, settings.SourceFile),
+			RequireDearmor: item.RequireDearmor || settings.RequireDearmor,
+		}
+		if src.KeyURL == "" || src.KeyPath == "" || src.SourceLine == "" || src.SourceFile == "" {
+			return nil, fmt.Errorf("add-repository requires: key_url, key_path, source_line, source_file")
+		}
+		if src.ID == "" {
+			src.ID = src.SourceFile
+		}
+		sources = append(sources, src)
 	}
-
-	source := APTSource{
-		KeyURL:         args[0],
-		KeyPath:        args[1],
-		SourceLine:     args[2],
-		SourceFile:     args[3],
-		RequireDearmor: len(args) > 4 && args[4] == "true",
+	if len(sources) == 0 {
+		if settings.KeyURL == "" || settings.KeyPath == "" || settings.SourceLine == "" || settings.SourceFile == "" {
+			return nil, fmt.Errorf("add-repository requires: key_url, key_path, source_line, source_file")
+		}
+		sources = append(sources, APTSource{
+			ID:             settings.SourceFile,
+			KeyURL:         settings.KeyURL,
+			KeyPath:        settings.KeyPath,
+			SourceLine:     settings.SourceLine,
+			SourceFile:     settings.SourceFile,
+			RequireDearmor: settings.RequireDearmor,
+		})
 	}
-
-	// Step 1: Validate repository string first (before downloading anything)
-	if err := a.validateAptRepo(source.SourceLine); err != nil {
-		return fmt.Errorf("repository validation failed: %w", err)
-	}
-
-	// Step 2: Download and install GPG key
-	if err := a.downloadAndInstallGPGKey(ctx, source); err != nil {
-		return fmt.Errorf("failed to install GPG key: %w", err)
-	}
-
-	// Step 3: Add repository source
-	if err := a.addRepositorySource(ctx, source); err != nil {
-		return fmt.Errorf("failed to add repository source: %w", err)
-	}
-
-	// Step 4: Update package lists
-	if err := a.handleUpdate(ctx, []string{}); err != nil {
-		a.getLogger().Warning("Failed to update package lists after adding repository: %v", err)
-	}
-
-	// Step 5: Validate the repository
-	if err := a.validateRepositorySource(ctx, source); err != nil {
-		a.getLogger().Warning("Repository validation failed: %v", err)
-		return fmt.Errorf("repository added but validation failed: %w", err)
-	}
-
-	a.getLogger().Success("Successfully added repository: %s", source.SourceLine)
-	return nil
+	return sources, nil
 }
 
-// addRepositorySource adds the repository source line to the system
+func extractRemoveSources(items []APTItem, settings APTSettings) ([]APTSource, error) {
+	var sources []APTSource
+	for _, item := range items {
+		src := APTSource{
+			ID:         item.itemID(),
+			SourceFile: firstNonEmpty(item.SourceFile, settings.SourceFile),
+			KeyPath:    firstNonEmpty(item.KeyPath, settings.KeyPath),
+		}
+		if src.SourceFile == "" || src.KeyPath == "" {
+			return nil, fmt.Errorf("remove-repository requires: source_file, key_path")
+		}
+		if src.ID == "" {
+			src.ID = src.SourceFile
+		}
+		sources = append(sources, src)
+	}
+	if len(sources) == 0 {
+		if settings.SourceFile == "" || settings.KeyPath == "" {
+			return nil, fmt.Errorf("remove-repository requires: source_file, key_path")
+		}
+		sources = append(sources, APTSource{
+			ID:         settings.SourceFile,
+			SourceFile: settings.SourceFile,
+			KeyPath:    settings.KeyPath,
+		})
+	}
+	return sources, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// handleAddRepository adds one or more APT repositories with GPG key management.
+func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	sources, err := extractAPTSources(items, settings)
+	if err != nil {
+		return nil, err
+	}
+
+	// Validate all repository strings before any network or disk mutations.
+	for _, source := range sources {
+		if err := a.validateAptRepo(source.SourceLine); err != nil {
+			return nil, fmt.Errorf("repository validation failed: %w", err)
+		}
+	}
+
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(sources))
+		for _, source := range sources {
+			results = append(results, sdk.Result{
+				Item:   source.ID,
+				Status: sdk.StatusPlanned,
+				Changes: []sdk.Change{
+					{Kind: "file", Action: "create", Name: source.KeyPath},
+					{Kind: "file", Action: "create", Name: source.SourceFile},
+				},
+			})
+		}
+		return results, nil
+	}
+	if err := a.checkAvailable(); err != nil {
+		return nil, err
+	}
+
+	results := make([]sdk.Result, 0, len(sources))
+	for _, source := range sources {
+		a.getLogger().Printf("Adding APT repository...\n")
+		if err := a.downloadAndInstallGPGKey(ctx, source); err != nil {
+			return results, fmt.Errorf("failed to install GPG key: %w", err)
+		}
+		if err := a.addRepositorySource(ctx, source); err != nil {
+			return results, fmt.Errorf("failed to add repository source: %w", err)
+		}
+		if _, err := a.handleUpdate(ctx, cc, nil, settings); err != nil {
+			a.getLogger().Warning("Failed to update package lists after adding repository: %v", err)
+		}
+		if err := a.validateRepositorySource(ctx, source); err != nil {
+			a.getLogger().Warning("Repository validation failed: %v", err)
+			return results, fmt.Errorf("repository added but validation failed: %w", err)
+		}
+		a.getLogger().Success("Successfully added repository: %s", source.SourceLine)
+		results = append(results, sdk.Result{
+			Item:   source.ID,
+			Status: sdk.StatusInstalled,
+			Changes: []sdk.Change{
+				{Kind: "file", Action: "created", Name: source.KeyPath},
+				{Kind: "file", Action: "created", Name: source.SourceFile},
+			},
+		})
+	}
+	return results, nil
+}
+
+// addRepositorySource adds the repository source line to the system.
 func (a *APTInstaller) addRepositorySource(ctx context.Context, source APTSource) error {
 	a.getLogger().Printf("Adding repository source to %s\n", source.SourceFile)
 
-	// Validate destination path before any file operations
 	if err := a.validateFilePath(source.SourceFile); err != nil {
 		return fmt.Errorf("invalid destination file path: %w", err)
 	}
 
-	// Check if source file already exists
 	if _, err := os.Stat(source.SourceFile); err == nil {
 		a.getLogger().Printf("Source file already exists at %s, checking content\n", source.SourceFile)
 
-		// Read existing content
 		content, err := os.ReadFile(source.SourceFile)
 		if err != nil {
 			return fmt.Errorf("failed to read existing source file: %w", err)
 		}
 
-		// Check if our source line is already present
 		if strings.Contains(string(content), source.SourceLine) {
 			a.getLogger().Printf("Repository already configured in %s, skipping\n", source.SourceFile)
 			return nil
 		}
 	}
 
-	// Write the source line to a user-writable temporary file before installing via sudo
 	tempFile, err := os.CreateTemp("", "apt_source_*.list")
 	if err != nil {
 		return fmt.Errorf("failed to create temporary source file: %w", err)
@@ -119,8 +202,6 @@ func (a *APTInstaller) addRepositorySource(ctx context.Context, source APTSource
 		return fmt.Errorf("failed to close temporary source file: %w", closeErr)
 	}
 
-	// Install the temporary file to its final location (-D creates parent
-	// directories), through sudo when it lives in a root-owned APT directory
 	if err := sdk.ExecCommandWithContext(ctx, NeedsElevation(source.SourceFile), "install", "-D", "-m", "0644", tempPath, source.SourceFile); err != nil {
 		return fmt.Errorf("failed to install repository source from '%s' to '%s': %w", tempPath, source.SourceFile, err)
 	}
@@ -129,26 +210,22 @@ func (a *APTInstaller) addRepositorySource(ctx context.Context, source APTSource
 	return nil
 }
 
-// validateRepositorySource validates that the repository and key are properly configured
+// validateRepositorySource validates that the repository and key are properly configured.
 func (a *APTInstaller) validateRepositorySource(ctx context.Context, source APTSource) error {
 	a.getLogger().Printf("Validating repository configuration\n")
 
-	// Check if key file exists
 	if _, err := os.Stat(source.KeyPath); err != nil {
 		return fmt.Errorf("GPG key file not found: %s", source.KeyPath)
 	}
 
-	// Check if source file exists
 	if _, err := os.Stat(source.SourceFile); err != nil {
 		return fmt.Errorf("source file not found: %s", source.SourceFile)
 	}
 
-	// Validate key format
 	if err := a.validateGPGKeyFormat(source.KeyPath, source.RequireDearmor); err != nil {
 		return fmt.Errorf("GPG key validation failed: %w", err)
 	}
 
-	// Test APT configuration
 	a.getLogger().Debug("Testing APT configuration validity")
 	if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", "update", "--no-list-cleanup", "-o", "Dir::Etc::sourcelist=/dev/null", "-o", fmt.Sprintf("Dir::Etc::sourceparts=%s", filepath.Dir(source.SourceFile))); err != nil {
 		return fmt.Errorf("repository configuration test failed: %w", err)
@@ -158,94 +235,120 @@ func (a *APTInstaller) validateRepositorySource(ctx context.Context, source APTS
 	return nil
 }
 
-// handleRemoveRepository removes a repository and its associated GPG key
-func (a *APTInstaller) handleRemoveRepository(ctx context.Context, args []string) error {
-	if len(args) < 2 {
-		return fmt.Errorf("remove-repository requires: source-file key-path")
+// handleRemoveRepository removes repositories and their associated GPG keys.
+func (a *APTInstaller) handleRemoveRepository(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-
-	sourceFile := args[0]
-	keyPath := args[1]
-
-	a.getLogger().Printf("Removing repository: %s\n", sourceFile)
-
-	var errors []string
-
-	// Validate paths before removal - fail if paths are invalid
-	if err := a.validateFilePath(sourceFile); err != nil {
-		errMsg := fmt.Sprintf("Invalid source file path, skipping removal: %v", err)
-		a.getLogger().ErrorMsg(errMsg)
-		fmt.Fprintf(os.Stderr, "%s\n", errMsg) // Direct stderr for test capture
-		errors = append(errors, errMsg)
-	} else {
-		// Remove source file
-		if err := sdk.ExecCommandWithContext(ctx, true, "rm", "-f", sourceFile); err != nil {
-			a.getLogger().Warning("Failed to remove source file: %v", err)
-			errors = append(errors, fmt.Sprintf("Failed to remove source file: %v", err))
-		} else {
-			a.getLogger().Success("Removed source file: %s", sourceFile)
+	sources, err := extractRemoveSources(items, settings)
+	if err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(sources))
+		for _, source := range sources {
+			results = append(results, sdk.Result{
+				Item:   source.ID,
+				Status: sdk.StatusPlanned,
+				Changes: []sdk.Change{
+					{Kind: "file", Action: "remove", Name: source.SourceFile},
+					{Kind: "file", Action: "remove", Name: source.KeyPath},
+				},
+			})
 		}
+		return results, nil
+	}
+	if err := a.checkAvailable(); err != nil {
+		return nil, err
 	}
 
-	// Validate key path before removal - fail if paths are invalid
-	if err := a.validateFilePath(keyPath); err != nil {
-		errMsg := fmt.Sprintf("Invalid key file path, skipping removal: %v", err)
-		a.getLogger().ErrorMsg(errMsg)
-		fmt.Fprintf(os.Stderr, "%s\n", errMsg) // Direct stderr for test capture
-		errors = append(errors, errMsg)
-	} else {
-		// Remove key file
-		if err := sdk.ExecCommandWithContext(ctx, true, "rm", "-f", keyPath); err != nil {
-			a.getLogger().Warning("Failed to remove key file: %v", err)
-			errors = append(errors, fmt.Sprintf("Failed to remove key file: %v", err))
+	results := make([]sdk.Result, 0, len(sources))
+	for _, source := range sources {
+		a.getLogger().Printf("Removing repository: %s\n", source.SourceFile)
+
+		var errs []string
+		var changes []sdk.Change
+
+		if err := a.validateFilePath(source.SourceFile); err != nil {
+			errMsg := fmt.Sprintf("Invalid source file path, skipping removal: %v", err)
+			a.getLogger().ErrorMsg(errMsg)
+			fmt.Fprintf(os.Stderr, "%s\n", errMsg)
+			errs = append(errs, errMsg)
 		} else {
-			a.getLogger().Success("Removed key file: %s", keyPath)
+			if err := sdk.ExecCommandWithContext(ctx, true, "rm", "-f", source.SourceFile); err != nil {
+				a.getLogger().Warning("Failed to remove source file: %v", err)
+				errs = append(errs, fmt.Sprintf("Failed to remove source file: %v", err))
+			} else {
+				a.getLogger().Success("Removed source file: %s", source.SourceFile)
+				changes = append(changes, sdk.Change{Kind: "file", Action: "removed", Name: source.SourceFile})
+			}
 		}
-	}
 
-	// Update package lists
-	if err := a.handleUpdate(ctx, []string{}); err != nil {
-		a.getLogger().Warning("Failed to update package lists after removing repository: %v", err)
-	}
+		if err := a.validateFilePath(source.KeyPath); err != nil {
+			errMsg := fmt.Sprintf("Invalid key file path, skipping removal: %v", err)
+			a.getLogger().ErrorMsg(errMsg)
+			fmt.Fprintf(os.Stderr, "%s\n", errMsg)
+			errs = append(errs, errMsg)
+		} else {
+			if err := sdk.ExecCommandWithContext(ctx, true, "rm", "-f", source.KeyPath); err != nil {
+				a.getLogger().Warning("Failed to remove key file: %v", err)
+				errs = append(errs, fmt.Sprintf("Failed to remove key file: %v", err))
+			} else {
+				a.getLogger().Success("Removed key file: %s", source.KeyPath)
+				changes = append(changes, sdk.Change{Kind: "file", Action: "removed", Name: source.KeyPath})
+			}
+		}
 
-	// If there were validation errors, log them but don't fail the entire operation
-	// This allows graceful handling of invalid paths while still proceeding
-	if len(errors) > 0 {
-		a.getLogger().Warning("Repository removal completed with validation warnings: %s", strings.Join(errors, "; "))
-	}
+		if _, err := a.handleUpdate(ctx, cc, nil, settings); err != nil {
+			a.getLogger().Warning("Failed to update package lists after removing repository: %v", err)
+		}
 
-	a.getLogger().Success("Repository removal completed")
-	return nil
+		if len(errs) > 0 {
+			a.getLogger().Warning("Repository removal completed with validation warnings: %s", strings.Join(errs, "; "))
+		}
+
+		a.getLogger().Success("Repository removal completed")
+		results = append(results, sdk.Result{
+			Item:    source.ID,
+			Status:  sdk.StatusRemoved,
+			Changes: changes,
+		})
+	}
+	return results, nil
 }
 
-// handleValidateRepository validates existing repository configurations
-func (a *APTInstaller) handleValidateRepository(ctx context.Context, args []string) error {
-	a.getLogger().Printf("Validating repository configurations\n")
-
-	// Check if APT configuration is valid
-	if err := sdk.ExecCommandWithContext(ctx, false, "apt-get", "check"); err != nil {
-		return fmt.Errorf("APT configuration validation failed: %w", err)
+// handleValidateRepository validates existing repository configurations.
+func (a *APTInstaller) handleValidateRepository(ctx context.Context, _ *sdk.CommandContext, _ []APTItem, _ APTSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := a.checkAvailable(); err != nil {
+		return nil, err
 	}
 
-	// Check for broken repositories
+	a.getLogger().Printf("Validating repository configurations\n")
+
+	if err := sdk.ExecCommandWithContext(ctx, false, "apt-get", "check"); err != nil {
+		return nil, fmt.Errorf("APT configuration validation failed: %w", err)
+	}
+
 	output, err := sdk.ExecCommandOutputWithContext(ctx, "apt-get", "update")
 	if err != nil {
 		a.getLogger().Warning("Some repositories may have issues: %v", err)
 		if strings.Contains(output, "NO_PUBKEY") {
-			return fmt.Errorf("missing GPG keys detected - some repositories cannot be validated")
+			return nil, fmt.Errorf("missing GPG keys detected - some repositories cannot be validated")
 		}
 		if strings.Contains(output, "404") {
-			return fmt.Errorf("repository not found errors detected")
+			return nil, fmt.Errorf("repository not found errors detected")
 		}
-		return fmt.Errorf("repository validation failed: %w", err)
+		return nil, fmt.Errorf("repository validation failed: %w", err)
 	}
 
-	// List configured repositories
 	a.getLogger().Printf("Configured repositories:\n")
 	if err := sdk.ExecCommandWithContext(ctx, false, "apt-cache", "policy"); err != nil {
 		a.getLogger().Warning("Failed to list repository policies: %v", err)
 	}
 
 	a.getLogger().Success("All repositories validated successfully")
-	return nil
+	return []sdk.Result{{Item: "apt", Status: sdk.StatusInstalled}}, nil
 }

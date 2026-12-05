@@ -1,17 +1,28 @@
 package main_test
 
 import (
+	"context"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	main "github.com/jameswlane/devex/packages/package-manager-apt"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 func TestAPTPlugin(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "APT Plugin Suite")
+}
+
+func runPkgRequest(plugin *main.APTInstaller, command string, pkgs ...string) (sdk.Response, error) {
+	builder := sdktest.NewRequest(command)
+	for _, pkg := range pkgs {
+		builder.Item(sdk.PackagesItem{ID: pkg, Packages: []string{pkg}})
+	}
+	return sdktest.RunProvider(context.Background(), plugin, builder.Build())
 }
 
 var _ = Describe("APT Package Manager", func() {
@@ -21,56 +32,134 @@ var _ = Describe("APT Package Manager", func() {
 		plugin = main.NewAPTPlugin()
 	})
 
-	Describe("Execute", func() {
-		Context("with valid commands", func() {
-			It("should route install command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route remove command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route update command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route upgrade command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route search command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route list command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route info command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route is-installed command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route add-repository command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route remove-repository command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
-
-			It("should route validate-repository command correctly", func() {
-				Skip("Integration test - requires actual APT system interaction")
-			})
+	Describe("Manifest and Protocol v2", func() {
+		It("exposes protocol v2 manifest fields", func() {
+			info := plugin.Info()
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+			Expect(info.Name).To(Equal("package-manager-apt"))
+			Expect(info.Provides).To(Equal([]string{"apt"}))
+			Expect(info.Roles).To(Equal([]string{"package-manager"}))
+			Expect(info.SupportsDescribe).To(BeTrue())
 		})
 
+		It("refuses requests with a mismatched api_version", func() {
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).
+				APIVersion(sdk.APIVersion + 1).
+				Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("API version"))
+		})
+
+		It("returns a schema response for the built-in schema command", func() {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).NotTo(BeEmpty())
+		})
+
+		It("describes install, uninstall, and add-repository without running apt", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
+
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Items(
+					sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+					sdk.PackagesItem{ID: "curl", Packages: []string{"curl"}},
+				).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Validate()).To(Succeed())
+			Expect(desc.Actions).To(HaveLen(2))
+			Expect(desc.Actions[0].Target).To(Equal("git"))
+			Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
+
+			desc, err = sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).
+				Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Actions).To(HaveLen(1))
+			Expect(desc.Actions[0].Target).To(Equal("git"))
+
+			Expect(recorder.Calls("apt")).To(BeEmpty())
+			Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		})
+
+		It("supports dry_run for install and uninstall without mutating the system", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Items(
+					sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+					sdk.PackagesItem{ID: "ripgrep", Packages: []string{"ripgrep"}},
+				).
+				DryRun(true).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+			Expect(recorder.Calls("apt")).To(BeEmpty())
+			Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		})
+
+		It("installs several batched items in a single apt-get transaction", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "apt-cache", "dpkg-query")
+			recorder.Script("apt-cache", []string{"policy", "git"}, sdktest.Response{Stdout: "Candidate: 2.43\n"})
+			recorder.Script("apt-cache", []string{"policy", "curl"}, sdktest.Response{Stdout: "Candidate: 8.5\n"})
+			recorder.Script("apt-cache", []string{"policy", "jq"}, sdktest.Response{Stdout: "Candidate: 1.7\n"})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "git"}, sdktest.Response{Stdout: "install ok installed"})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "curl"}, sdktest.Response{Stdout: "install ok installed"})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "jq"}, sdktest.Response{Stdout: "install ok installed"})
+
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Items(
+					sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+					sdk.PackagesItem{ID: "net-tools", Packages: []string{"curl", "jq"}},
+				).
+				Unattended(true).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Item).To(Equal("git"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[1].Item).To(Equal("net-tools"))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[1].Changes).To(HaveLen(2))
+
+			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
+				{Args: []string{"update"}, ElevationRequested: true},
+				{Args: []string{"install", "-y", "git", "curl", "jq"}, ElevationRequested: true},
+			}))
+		})
+
+		It("reports already_installed and installs only missing items in ensure-installed", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "apt-cache", "dpkg-query")
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "git"}, sdktest.Response{Stdout: "install ok installed"})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "ripgrep"}, sdktest.Response{ExitCode: 1})
+			recorder.Script("apt-cache", []string{"policy", "ripgrep"}, sdktest.Response{Stdout: "Candidate: 14.0\n"})
+
+			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+				Items(
+					sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+					sdk.PackagesItem{ID: "ripgrep", Packages: []string{"ripgrep"}},
+				).
+				Unattended(true).
+				DryRun(true).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			resGit, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(resGit.Status).To(Equal(sdk.StatusAlreadyInstalled))
+			resRG, ok := resp.ResultFor("ripgrep")
+			Expect(ok).To(BeTrue())
+			Expect(resRG.Status).To(Equal(sdk.StatusPlanned))
+		})
+	})
+
+	Describe("Execute", func() {
 		Context("with invalid commands", func() {
 			It("should return error for unknown command", func() {
-				err := plugin.Execute("invalid-command", []string{})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("invalid-command").Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("unknown command"))
 			})
@@ -80,19 +169,19 @@ var _ = Describe("APT Package Manager", func() {
 	Describe("Command Validation", func() {
 		Context("install command", func() {
 			It("should reject empty package list", func() {
-				err := plugin.Execute("install", []string{})
+				_, err := runPkgRequest(plugin, sdk.CommandInstall)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("no packages specified"))
 			})
 
 			It("should reject packages with dangerous characters", func() {
-				err := plugin.Execute("install", []string{"test;rm -rf /"})
+				_, err := runPkgRequest(plugin, sdk.CommandInstall, "test;rm -rf /")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid characters"))
 			})
 
 			It("should reject empty package names", func() {
-				err := plugin.Execute("install", []string{""})
+				_, err := runPkgRequest(plugin, sdk.CommandInstall, "")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("package name cannot be empty"))
 			})
@@ -102,21 +191,21 @@ var _ = Describe("APT Package Manager", func() {
 				for i := range longName {
 					longName[i] = 'a'
 				}
-				err := plugin.Execute("install", []string{string(longName)})
+				_, err := runPkgRequest(plugin, sdk.CommandInstall, string(longName))
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("package name too long"))
 			})
 		})
 
-		Context("remove command", func() {
+		Context("uninstall command", func() {
 			It("should reject empty package list", func() {
-				err := plugin.Execute("remove", []string{})
+				_, err := runPkgRequest(plugin, sdk.CommandUninstall)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("no packages specified"))
 			})
 
 			It("should reject packages with dangerous characters", func() {
-				err := plugin.Execute("remove", []string{"test;rm -rf /"})
+				_, err := runPkgRequest(plugin, sdk.CommandUninstall, "test;rm -rf /")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid characters"))
 			})
@@ -124,13 +213,13 @@ var _ = Describe("APT Package Manager", func() {
 
 		Context("is-installed command", func() {
 			It("should reject empty package list", func() {
-				err := plugin.Execute("is-installed", []string{})
+				_, err := runPkgRequest(plugin, sdk.CommandIsInstalled)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("no packages specified"))
 			})
 
 			It("should reject packages with dangerous characters", func() {
-				err := plugin.Execute("is-installed", []string{"test;rm -rf /"})
+				_, err := runPkgRequest(plugin, sdk.CommandIsInstalled, "test;rm -rf /")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid characters"))
 			})
@@ -138,13 +227,13 @@ var _ = Describe("APT Package Manager", func() {
 
 		Context("info command", func() {
 			It("should reject empty package name", func() {
-				err := plugin.Execute("info", []string{})
+				_, err := runPkgRequest(plugin, "info")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("no package specified"))
 			})
 
 			It("should reject packages with dangerous characters", func() {
-				err := plugin.Execute("info", []string{"test;rm -rf /"})
+				_, err := runPkgRequest(plugin, "info", "test;rm -rf /")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid characters"))
 			})
@@ -152,24 +241,26 @@ var _ = Describe("APT Package Manager", func() {
 
 		Context("add-repository command", func() {
 			It("should reject insufficient arguments", func() {
-				err := plugin.Execute("add-repository", []string{})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("add-repository requires"))
 			})
 
-			It("should reject incomplete arguments", func() {
-				err := plugin.Execute("add-repository", []string{"key-url", "key-path"})
+			It("should reject incomplete fields", func() {
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+					Item(main.APTItem{KeyURL: "https://example.com/key.gpg", KeyPath: "/tmp/test.gpg"}).Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("add-repository requires"))
 			})
 
 			It("should validate repository strings with malicious content", func() {
-				err := plugin.Execute("add-repository", []string{
-					"https://example.com/key.gpg",
-					"/tmp/test.gpg",
-					"deb https://example.com/repo; rm -rf / main",
-					"/tmp/test.list",
-				})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+					Item(main.APTItem{
+						KeyURL:     "https://example.com/key.gpg",
+						KeyPath:    "/tmp/test.gpg",
+						SourceLine: "deb https://example.com/repo; rm -rf / main",
+						SourceFile: "/tmp/test.list",
+					}).Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("suspicious characters"))
 			})
@@ -177,13 +268,14 @@ var _ = Describe("APT Package Manager", func() {
 
 		Context("remove-repository command", func() {
 			It("should reject insufficient arguments", func() {
-				err := plugin.Execute("remove-repository", []string{})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remove-repository").Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("remove-repository requires"))
 			})
 
-			It("should reject incomplete arguments", func() {
-				err := plugin.Execute("remove-repository", []string{"source-file"})
+			It("should reject incomplete fields", func() {
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remove-repository").
+					Item(main.APTItem{SourceFile: "/tmp/test.list"}).Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("remove-repository requires"))
 			})
@@ -214,7 +306,7 @@ var _ = Describe("APT Package Manager", func() {
 			for _, dangerous := range dangerousPackageNames {
 				func(pkg string) {
 					It("should reject package name with dangerous characters: "+pkg, func() {
-						err := plugin.Execute("install", []string{pkg})
+						_, err := runPkgRequest(plugin, sdk.CommandInstall, pkg)
 						Expect(err).To(HaveOccurred())
 						Expect(err.Error()).To(ContainSubstring("invalid characters"))
 					})
@@ -234,12 +326,13 @@ var _ = Describe("APT Package Manager", func() {
 			for _, malicious := range maliciousRepoStrings {
 				func(repo string) {
 					It("should reject repository string with injection attempt: "+repo, func() {
-						err := plugin.Execute("add-repository", []string{
-							"https://example.com/key.gpg",
-							"/tmp/test.gpg",
-							repo,
-							"/tmp/test.list",
-						})
+						_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+							Item(main.APTItem{
+								KeyURL:     "https://example.com/key.gpg",
+								KeyPath:    "/tmp/test.gpg",
+								SourceLine: repo,
+								SourceFile: "/tmp/test.list",
+							}).Build())
 						Expect(err).To(HaveOccurred())
 						Expect(err.Error()).To(ContainSubstring("suspicious characters"))
 					})
@@ -247,12 +340,13 @@ var _ = Describe("APT Package Manager", func() {
 			}
 
 			It("should reject repository strings without required keywords", func() {
-				err := plugin.Execute("add-repository", []string{
-					"https://example.com/key.gpg",
-					"/tmp/test.gpg",
-					"invalid-url main",
-					"/tmp/test.list",
-				})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+					Item(main.APTItem{
+						KeyURL:     "https://example.com/key.gpg",
+						KeyPath:    "/tmp/test.gpg",
+						SourceLine: "invalid-url main",
+						SourceFile: "/tmp/test.list",
+					}).Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("missing required keywords"))
 			})

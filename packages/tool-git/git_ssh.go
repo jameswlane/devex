@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -156,26 +157,37 @@ func readSSHPublic(path string) (string, error) {
 	return fields[0] + " " + fields[1], nil
 }
 
-func (p *GitPlugin) HandleSSH(ctx context.Context, args []string) error {
-	opts := SSHOptions{}
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--mode", "--path":
-			if i+1 >= len(args) {
-				return errors.New("SSH --mode and --path require values")
+func (p *GitPlugin) handleSSH(ctx context.Context, cc *sdk.CommandContext, _ []GitItem, settings GitSettings) ([]sdk.Result, error) {
+	if err := p.ensureGitAvailable(); err != nil {
+		return nil, err
+	}
+	if err := p.validateValues(settings.Mode, settings.Path); err != nil {
+		return nil, err
+	}
+	opts := SSHOptions{
+		Mode:  settings.Mode,
+		Path:  settings.Path,
+		Apply: settings.Apply && !cc.Options.DryRun,
+	}
+	if err := SetupSSH(ctx, opts, os.Stdout, nil); err != nil {
+		return nil, err
+	}
+	status := sdk.StatusAlreadyInstalled
+	var changes []sdk.Change
+	if opts.Mode == "generate" {
+		if opts.Apply {
+			status = sdk.StatusInstalled
+			changes = []sdk.Change{
+				{Kind: "file", Action: "created", Name: opts.Path},
+				{Kind: "file", Action: "created", Name: opts.Path + ".pub"},
 			}
-			flag := args[i]
-			i++
-			if flag == "--mode" {
-				opts.Mode = args[i]
-			} else {
-				opts.Path = args[i]
-			}
-		case "--apply":
-			opts.Apply = true
-		default:
-			return fmt.Errorf("unknown SSH option: %s", args[i])
+		} else {
+			status = sdk.StatusPlanned
 		}
 	}
-	return SetupSSH(ctx, opts, os.Stdout, nil)
+	return []sdk.Result{{
+		Item:    opts.Path,
+		Status:  status,
+		Changes: changes,
+	}}, nil
 }

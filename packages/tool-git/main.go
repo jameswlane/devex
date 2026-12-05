@@ -1,26 +1,36 @@
 package main
 
-// Build timestamp: 2025-09-06
-
 import (
-	"os"
-
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var version = "dev" // Set by goreleaser
 
-// NewGitPlugin creates a new Git plugin
+// NewGitPlugin creates a new Git plugin wired for protocol v2.
 func NewGitPlugin() *GitPlugin {
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "tool-git",
 		Version:     version,
 		Description: "Git configuration and alias management for development workflows",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"git", "vcs", "development", "configuration", "aliases"},
+		Provides:    []string{"git"},
+		Roles:       []string{"vcs"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
-			{Name: "ssh", Description: "Preview SSH key generation or display an existing public key", Usage: "ssh --mode generate|existing --path /absolute/key [--apply]"},
+			{
+				Name:        "ssh",
+				Description: "Preview SSH key generation or display an existing public key",
+				Usage:       "ssh --mode generate|existing --path /absolute/key [--apply]",
+				Flags: map[string]string{
+					"mode":  "SSH operation mode: generate or existing",
+					"path":  "Absolute path to SSH private key",
+					"apply": "Consent to generating an unencrypted Ed25519 key",
+				},
+			},
 			{
 				Name:        "config",
 				Description: "Configure Git settings",
@@ -52,15 +62,21 @@ func NewGitPlugin() *GitPlugin {
 					"defaults": "Apply recommended global settings without overwriting existing values",
 				},
 			},
+			{
+				Name:        sdk.CommandIsInstalled,
+				Description: "Check whether Git is installed",
+				Usage:       "Report installed or not_installed status for Git",
+			},
 		},
 	}
 
-	return &GitPlugin{
+	plugin := &GitPlugin{
 		BasePlugin: sdk.NewBasePlugin(info),
 	}
+	plugin.initProvider(info)
+	return plugin
 }
 
 func main() {
-	plugin := NewGitPlugin()
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewGitPlugin())
 }

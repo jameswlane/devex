@@ -34,9 +34,13 @@ var _ = Describe("APT native cancellation", func() {
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		req := sdktest.NewRequest("search").
+			Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).
+			Build()
 		done := make(chan error, 1)
 		go func() {
-			done <- main.NewAPTPlugin().ExecuteContext(ctx, "search", []string{"git"})
+			_, err := sdktest.RunProvider(ctx, main.NewAPTPlugin(), req)
+			done <- err
 		}()
 		Eventually(func() bool {
 			_, err := os.Stat(started)
@@ -50,7 +54,7 @@ var _ = Describe("APT native cancellation", func() {
 
 		cancel()
 
-		Eventually(done, 3*time.Second).Should(Receive(MatchError(context.Canceled)))
+		Eventually(done, 3*time.Second).Should(Receive(MatchError(ContainSubstring("context canceled"))))
 		Eventually(func() error { return syscall.Kill(pid, 0) }, 3*time.Second).Should(Equal(syscall.ESRCH))
 	})
 
@@ -59,7 +63,11 @@ var _ = Describe("APT native cancellation", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		Expect(main.NewAPTPlugin().ExecuteContext(ctx, "search", []string{"git"})).To(MatchError(context.Canceled))
+		req := sdktest.NewRequest("search").
+			Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).
+			Build()
+		_, err := sdktest.RunProvider(ctx, main.NewAPTPlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring("context canceled")))
 		Expect(recorder.Calls("apt")).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
