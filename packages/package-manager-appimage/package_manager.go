@@ -12,125 +12,375 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// AppimagePlugin implements the AppImage package manager
-type AppimagePlugin struct {
-	*sdk.PackageManagerPlugin
-	logger sdk.Logger
+// AppimageItem is the per-item payload accepted by the AppImage plugin.
+type AppimageItem struct {
+	sdk.PackagesItem
+	URL                string `json:"url,omitempty"`
+	BinaryName         string `json:"binary_name,omitempty"`
+	CLI                bool   `json:"cli,omitempty"`
+	GUI                bool   `json:"gui,omitempty"`
+	ArtifactPath       string `json:"artifact_path,omitempty"`
+	VerificationPolicy string `json:"verification_policy,omitempty"`
+	SHA256             string `json:"sha256,omitempty"`
+	SignatureURL       string `json:"signature_url,omitempty"`
+	PublicKey          string `json:"public_key,omitempty"`
+	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
 }
 
-// AppImageVersion information
+func (i AppimageItem) effectiveValues() []string {
+	if len(i.Packages) > 0 {
+		return i.Packages
+	}
+	if i.ID != "" {
+		return []string{i.ID}
+	}
+	return nil
+}
+
+// AppimageSettings holds provider-wide settings for AppImage commands.
+type AppimageSettings struct {
+	CLI                bool   `json:"cli,omitempty"`
+	GUI                bool   `json:"gui,omitempty"`
+	ArtifactPath       string `json:"artifact_path,omitempty"`
+	VerificationPolicy string `json:"verification_policy,omitempty"`
+	SHA256             string `json:"sha256,omitempty"`
+	SignatureURL       string `json:"signature_url,omitempty"`
+	PublicKey          string `json:"public_key,omitempty"`
+	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
+}
+
+// AppimagePlugin implements the AppImage package manager over protocol v2.
+type AppimagePlugin struct {
+	*sdk.PackageManagerPlugin
+	provider *sdk.Provider[AppimageItem, AppimageSettings]
+	logger   sdk.Logger
+}
+
+// AppImageVersion information.
 type AppImageVersion struct {
 	Type    string // Type 1 or Type 2
 	Version string // Version string if available
 }
 
-// Execute handles command execution
-func (p *AppimagePlugin) Execute(command string, args []string) error {
-	return p.ExecuteContext(context.Background(), command, args)
+func (p *AppimagePlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[AppimageItem, AppimageSettings](info)
+	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
+	prov.Handle(sdk.CommandInstall, p.handleInstall)
+	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
+	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
+	prov.Handle(sdk.CommandList, p.handleList)
+	prov.Handle("validate-url", p.handleValidateURL)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
 }
 
-// ExecuteContext handles command execution with caller cancellation.
-func (p *AppimagePlugin) ExecuteContext(ctx context.Context, command string, args []string) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// Info returns the plugin's protocol v2 manifest.
+func (p *AppimagePlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
 	}
-	switch command {
-	case "is-installed":
-		return p.handleIsInstalled(args)
-	case "validate-url":
-		return p.handleValidateURL(ctx, args)
-	case "install":
-		return p.handleInstall(ctx, args)
-	case "remove":
-		return p.handleRemove(args)
-	case "list":
-		return p.handleList(args)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
-	}
+	return p.PackageManagerPlugin.Info()
 }
 
-// handleInstall installs AppImage applications
-func (p *AppimagePlugin) handleInstall(ctx context.Context, args []string) error {
-	args, verification, err := sdk.ParseVerificationArgs(args)
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *AppimagePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
+	if p.provider == nil {
+		p.initProvider(p.PackageManagerPlugin.Info())
+	}
+	return p.provider.ExecuteRequest(ctx, req, emit)
+}
+
+type appImageInstallSpec struct {
+	id           string
+	downloadURL  string
+	binaryName   string
+	location     string
+	verification sdk.ArtifactVerification
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func extractAppImageOptions(item AppimageItem, settings AppimageSettings) (string, sdk.ArtifactVerification, error) {
+	location := "gui"
+	if settings.CLI || item.CLI {
+		location = "cli"
+	}
+	if item.GUI {
+		location = "gui"
+	}
+	v := sdk.ArtifactVerification{
+		CachedPath:    firstNonEmpty(item.ArtifactPath, settings.ArtifactPath),
+		Policy:        firstNonEmpty(item.VerificationPolicy, settings.VerificationPolicy),
+		SHA256:        firstNonEmpty(item.SHA256, settings.SHA256),
+		SignatureURL:  firstNonEmpty(item.SignatureURL, settings.SignatureURL),
+		PublicKeyPath: firstNonEmpty(item.PublicKey, settings.PublicKey),
+		Fingerprint:   firstNonEmpty(item.SignerFingerprint, settings.SignerFingerprint),
+	}
+	for key, val := range item.Options {
+		switch key {
+		case "cli":
+			if b, ok := val.(bool); ok && b {
+				location = "cli"
+			}
+		case "gui":
+			if b, ok := val.(bool); ok && b {
+				location = "gui"
+			}
+		case "artifact_path":
+			if s, ok := val.(string); ok {
+				v.CachedPath = s
+			}
+		case "verification_policy":
+			if s, ok := val.(string); ok {
+				v.Policy = s
+			}
+		case "sha256":
+			if s, ok := val.(string); ok {
+				v.SHA256 = s
+			}
+		case "signature_url":
+			if s, ok := val.(string); ok {
+				v.SignatureURL = s
+			}
+		case "public_key":
+			if s, ok := val.(string); ok {
+				v.PublicKeyPath = s
+			}
+		case "signer_fingerprint", "fingerprint":
+			if s, ok := val.(string); ok {
+				v.Fingerprint = s
+			}
+		}
+	}
+	if v.Policy != "" && v.Policy != "required" && v.Policy != "optional" {
+		return location, v, fmt.Errorf("unknown verification policy %q", v.Policy)
+	}
+	if v.CachedPath != "" && v.SHA256 == "" {
+		return location, v, fmt.Errorf("--artifact-path requires a pinned --sha256")
+	}
+	return location, v, nil
+}
+
+func resolveAppImageInstallSpecs(items []AppimageItem, settings AppimageSettings) ([]appImageInstallSpec, error) {
+	if len(items) == 0 {
+		return nil, fmt.Errorf("usage: <download_url> <binary_name> [flags]")
+	}
+
+	// Support the CLI InstallArtifact shape: two positional PackagesItems [url, binaryName]
+	// where neither has an explicit URL/BinaryName or 2+ Packages.
+	if len(items) == 2 && items[0].URL == "" && items[1].URL == "" && items[0].BinaryName == "" && items[1].BinaryName == "" {
+		v0 := items[0].effectiveValues()
+		v1 := items[1].effectiveValues()
+		if len(v0) == 1 && len(v1) == 1 {
+			loc, ver, err := extractAppImageOptions(items[0], settings)
+			if err != nil {
+				return nil, err
+			}
+			return []appImageInstallSpec{{
+				id:           v1[0],
+				downloadURL:  v0[0],
+				binaryName:   v1[0],
+				location:     loc,
+				verification: ver,
+			}}, nil
+		}
+	}
+
+	specs := make([]appImageInstallSpec, 0, len(items))
+	for _, item := range items {
+		loc, ver, err := extractAppImageOptions(item, settings)
+		if err != nil {
+			return nil, err
+		}
+		var downloadURL, binaryName string
+		switch {
+		case item.URL != "" && item.BinaryName != "":
+			downloadURL, binaryName = item.URL, item.BinaryName
+		case item.URL != "" && item.ID != "":
+			downloadURL, binaryName = item.URL, item.ID
+		case len(item.Packages) >= 2:
+			downloadURL, binaryName = item.Packages[0], item.Packages[1]
+		default:
+			return nil, fmt.Errorf("usage: <download_url> <binary_name> [flags]")
+		}
+		specs = append(specs, appImageInstallSpec{
+			id:           binaryName,
+			downloadURL:  downloadURL,
+			binaryName:   binaryName,
+			location:     loc,
+			verification: ver,
+		})
+	}
+	return specs, nil
+}
+
+func (p *AppimagePlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []AppimageItem, settings AppimageSettings) ([]sdk.Result, error) {
+	return p.installSpecs(ctx, cc, items, settings, false)
+}
+
+func (p *AppimagePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []AppimageItem, settings AppimageSettings) ([]sdk.Result, error) {
+	return p.installSpecs(ctx, cc, items, settings, false)
+}
+
+func (p *AppimagePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []AppimageItem, settings AppimageSettings) ([]sdk.Result, error) {
+	results, err := p.installSpecs(ctx, cc, items, settings, true)
 	if err != nil {
-		return err
+		return results, err
 	}
-
-	if len(args) < 2 {
-		return fmt.Errorf("usage: <download_url> <binary_name> [flags]")
-	}
-
-	downloadURL := args[0]
-	binaryName := args[1]
-
-	// Validate parameters first
-	if err := p.validateAppImageParameters(downloadURL, binaryName); err != nil {
-		return fmt.Errorf("parameter validation failed: %w", err)
-	}
-
-	// Parse flags
-	installLocation := "gui" // default to GUI apps
-	for i := 2; i < len(args); i++ {
-		switch args[i] {
-		case "--gui":
-			installLocation = "gui"
-		case "--cli":
-			installLocation = "cli"
+	for i := range results {
+		if results[i].Status == sdk.StatusInstalled {
+			results[i].Status = sdk.StatusUpgraded
 		}
 	}
-
-	p.logger.Printf("Installing AppImage: %s as %s\n", downloadURL, binaryName)
-
-	// Check if already installed
-	if installed, err := p.isAppImageInstalled(binaryName); err != nil {
-		p.logger.Warning("Failed to check installation status: %v", err)
-	} else if installed && len(verification.Arguments()) == 0 {
-		p.logger.Printf("AppImage %s is already installed, skipping\n", binaryName)
-		return nil
-	}
-
-	// Validate URL accessibility
-	if verification.CachedPath == "" {
-		if err := p.validateURLAccessibility(ctx, downloadURL); err != nil {
-			return fmt.Errorf("URL validation failed: %w", err)
-		}
-
-	}
-	// Install the AppImage
-	if err := p.installAppImage(ctx, downloadURL, binaryName, installLocation, verification); err != nil {
-		return fmt.Errorf("failed to install AppImage: %w", err)
-	}
-
-	p.logger.Success("AppImage %s installed successfully", binaryName)
-	return nil
+	return results, nil
 }
 
-// handleRemove removes AppImage applications
-func (p *AppimagePlugin) handleRemove(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no AppImage names specified")
+func (p *AppimagePlugin) installSpecs(ctx context.Context, cc *sdk.CommandContext, items []AppimageItem, settings AppimageSettings, forceReinstall bool) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	specs, err := resolveAppImageInstallSpecs(items, settings)
+	if err != nil {
+		return nil, err
+	}
+	for _, spec := range specs {
+		if err := p.validateAppImageParameters(spec.downloadURL, spec.binaryName); err != nil {
+			return nil, fmt.Errorf("parameter validation failed: %w", err)
+		}
 	}
 
-	// Validate all binary names first
-	for _, binaryName := range args {
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(specs))
+		for _, spec := range specs {
+			results = append(results, sdk.Result{
+				Item:   spec.id,
+				Status: sdk.StatusPlanned,
+				Changes: []sdk.Change{{
+					Kind:   "appimage",
+					Action: "install",
+					Name:   spec.binaryName,
+				}},
+			})
+		}
+		return results, nil
+	}
+
+	results := make([]sdk.Result, 0, len(specs))
+	for _, spec := range specs {
+		cc.Progress(spec.id, fmt.Sprintf("Installing AppImage: %s as %s", spec.downloadURL, spec.binaryName), 30)
+		p.logger.Printf("Installing AppImage: %s as %s\n", spec.downloadURL, spec.binaryName)
+
+		if !forceReinstall {
+			if installed, err := p.isAppImageInstalled(spec.binaryName); err != nil {
+				p.logger.Warning("Failed to check installation status: %v", err)
+			} else if installed && len(spec.verification.Arguments()) == 0 {
+				p.logger.Printf("AppImage %s is already installed, skipping\n", spec.binaryName)
+				results = append(results, sdk.Result{
+					Item:   spec.id,
+					Status: sdk.StatusAlreadyInstalled,
+				})
+				continue
+			}
+		}
+
+		if spec.verification.CachedPath == "" {
+			if err := p.validateURLAccessibility(ctx, spec.downloadURL); err != nil {
+				return results, fmt.Errorf("URL validation failed: %w", err)
+			}
+		}
+
+		if err := p.installAppImage(ctx, spec.downloadURL, spec.binaryName, spec.location, spec.verification); err != nil {
+			return results, fmt.Errorf("failed to install AppImage: %w", err)
+		}
+
+		p.logger.Success("AppImage %s installed successfully", spec.binaryName)
+		results = append(results, sdk.Result{
+			Item:   spec.id,
+			Status: sdk.StatusInstalled,
+			Changes: []sdk.Change{{
+				Kind:   "appimage",
+				Action: "installed",
+				Name:   spec.binaryName,
+			}},
+		})
+	}
+	return results, nil
+}
+
+// handleUninstall removes AppImage applications.
+func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []AppimageItem, _ AppimageSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, item := range items {
+		if item.BinaryName != "" {
+			names = append(names, item.BinaryName)
+			continue
+		}
+		names = append(names, item.effectiveValues()...)
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no AppImage names specified")
+	}
+
+	for _, binaryName := range names {
 		if err := p.validateBinaryName(binaryName); err != nil {
-			return fmt.Errorf("invalid binary name '%s': %w", binaryName, err)
+			return nil, fmt.Errorf("invalid binary name '%s': %w", binaryName, err)
 		}
 	}
 
-	p.logger.Printf("Removing AppImages: %s\n", strings.Join(args, ", "))
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(names))
+		for _, name := range names {
+			results = append(results, sdk.Result{
+				Item:   name,
+				Status: sdk.StatusPlanned,
+				Changes: []sdk.Change{{
+					Kind:   "appimage",
+					Action: "remove",
+					Name:   name,
+				}},
+			})
+		}
+		return results, nil
+	}
 
-	// Remove every requested AppImage, then report every failure so a later
-	// success cannot hide an earlier partial removal.
+	p.logger.Printf("Removing AppImages: %s\n", strings.Join(names, ", "))
+
 	var failures []error
-	for _, binaryName := range args {
+	results := make([]sdk.Result, 0, len(names))
+	for _, binaryName := range names {
 		if err := p.removeAppImage(binaryName); err != nil {
-			failures = append(failures, fmt.Errorf("failed to remove AppImage %s: %w", binaryName, err))
+			wrapped := fmt.Errorf("failed to remove AppImage %s: %w", binaryName, err)
+			failures = append(failures, wrapped)
+			results = append(results, sdk.Result{
+				Item:   binaryName,
+				Status: sdk.StatusFailed,
+				Error:  wrapped.Error(),
+			})
+		} else {
+			results = append(results, sdk.Result{
+				Item:   binaryName,
+				Status: sdk.StatusRemoved,
+				Changes: []sdk.Change{{
+					Kind:   "appimage",
+					Action: "removed",
+					Name:   binaryName,
+				}},
+			})
 		}
 	}
 
-	return errors.Join(failures...)
+	return results, errors.Join(failures...)
 }
 
 // removeAppImage removes one AppImage from both install locations and its
@@ -138,7 +388,6 @@ func (p *AppimagePlugin) handleRemove(args []string) error {
 func (p *AppimagePlugin) removeAppImage(binaryName string) error {
 	installed, lookupErr := p.isAppImageInstalled(binaryName)
 	if lookupErr != nil {
-		// The status is unknown, so still try to remove both locations.
 		p.logger.Warning("Failed to check installation status: %v", lookupErr)
 	} else if !installed {
 		p.logger.Printf("AppImage %s is not installed, checking desktop entry\n", binaryName)
@@ -158,12 +407,11 @@ func (p *AppimagePlugin) removeAppImage(binaryName string) error {
 	removed, entryRemoved := false, false
 	for i, target := range targets {
 		if i < 2 && !installed && lookupErr == nil {
-			continue // Preserve binary handling, but still clean an orphan desktop entry.
+			continue
 		}
 		err := os.Remove(target.path)
 		switch {
 		case err == nil:
-			// Only the two binary locations count as removing the AppImage.
 			if i < 2 {
 				removed = true
 			} else {
@@ -190,9 +438,11 @@ func (p *AppimagePlugin) removeAppImage(binaryName string) error {
 	return nil
 }
 
-// handleList lists installed AppImages. Each directory is listed even if the
-// other cannot be read; any read failure is returned after both are shown.
-func (p *AppimagePlugin) handleList(args []string) error {
+// handleList lists installed AppImages.
+func (p *AppimagePlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []AppimageItem, _ AppimageSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	homeDir := os.Getenv("HOME")
 	locations := []struct {
 		heading string
@@ -214,60 +464,144 @@ func (p *AppimagePlugin) handleList(args []string) error {
 		}
 	}
 
-	return errors.Join(failures...)
+	if err := errors.Join(failures...); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "appimage", Status: sdk.StatusInstalled}}, nil
 }
 
-// handleIsInstalled checks if an AppImage is installed
-func (p *AppimagePlugin) handleIsInstalled(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no AppImage name specified")
+// handleIsInstalled checks if AppImages are installed, reporting per-item results with exit 0.
+func (p *AppimagePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []AppimageItem, _ AppimageSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, item := range items {
+		if item.BinaryName != "" {
+			names = append(names, item.BinaryName)
+			continue
+		}
+		names = append(names, item.effectiveValues()...)
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no AppImage name specified")
 	}
 
-	binaryName := args[0]
-	if err := p.validateBinaryName(binaryName); err != nil {
-		return fmt.Errorf("invalid binary name: %w", err)
-	}
-
-	installed, err := p.isAppImageInstalled(binaryName)
-	if err != nil {
-		return fmt.Errorf("failed to check whether AppImage %s is installed: %w", binaryName, err)
-	}
-	if !installed {
-		return &sdk.NotInstalledError{Packages: []string{binaryName}}
-	}
-	p.logger.Printf("AppImage %s is installed\n", binaryName)
-	return nil
-}
-
-// handleValidateURL validates AppImage download URLs
-func (p *AppimagePlugin) handleValidateURL(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no URL specified")
-	}
-
-	// Check every URL, then report every inaccessible one.
-	var failures []error
-	for _, downloadURL := range args {
-		p.logger.Printf("Validating URL: %s\n", downloadURL)
-
-		if err := p.validateURLAccessibility(ctx, downloadURL); err != nil {
-			p.logger.Printf("❌ %s: %v\n", downloadURL, err)
-			failures = append(failures, fmt.Errorf("URL validation failed for %s: %w", downloadURL, err))
-		} else {
-			p.logger.Printf("✅ %s: URL is accessible\n", downloadURL)
+	for _, binaryName := range names {
+		if err := p.validateBinaryName(binaryName); err != nil {
+			return nil, fmt.Errorf("invalid binary name: %w", err)
 		}
 	}
 
-	return errors.Join(failures...)
+	results := make([]sdk.Result, 0, len(names))
+	for _, binaryName := range names {
+		installed, err := p.isAppImageInstalled(binaryName)
+		if err != nil {
+			return results, fmt.Errorf("failed to check whether AppImage %s is installed: %w", binaryName, err)
+		}
+		if installed {
+			p.logger.Printf("AppImage %s is installed\n", binaryName)
+			results = append(results, sdk.Result{Item: binaryName, Status: sdk.StatusInstalled})
+		} else {
+			results = append(results, sdk.Result{Item: binaryName, Status: sdk.StatusNotInstalled})
+		}
+	}
+	return results, nil
 }
 
-// isAppImageInstalled checks if an AppImage is installed in either location
+// handleValidateURL validates AppImage download URLs.
+func (p *AppimagePlugin) handleValidateURL(ctx context.Context, _ *sdk.CommandContext, items []AppimageItem, _ AppimageSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var urls []string
+	for _, item := range items {
+		if item.URL != "" {
+			urls = append(urls, item.URL)
+			continue
+		}
+		urls = append(urls, item.effectiveValues()...)
+	}
+	if len(urls) == 0 {
+		return nil, fmt.Errorf("no URL specified")
+	}
+
+	var failures []error
+	results := make([]sdk.Result, 0, len(urls))
+	for _, downloadURL := range urls {
+		p.logger.Printf("Validating URL: %s\n", downloadURL)
+		if err := p.validateURLAccessibility(ctx, downloadURL); err != nil {
+			p.logger.Printf("❌ %s: %v\n", downloadURL, err)
+			wrapped := fmt.Errorf("URL validation failed for %s: %w", downloadURL, err)
+			failures = append(failures, wrapped)
+			results = append(results, sdk.Result{Item: downloadURL, Status: sdk.StatusFailed, Error: wrapped.Error()})
+		} else {
+			p.logger.Printf("✅ %s: URL is accessible\n", downloadURL)
+			results = append(results, sdk.Result{Item: downloadURL, Status: sdk.StatusInstalled})
+		}
+	}
+
+	return results, errors.Join(failures...)
+}
+
+func (p *AppimagePlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []AppimageItem, settings AppimageSettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        "package-manager-appimage",
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	switch targetCommand {
+	case sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade:
+		specs, err := resolveAppImageInstallSpecs(items, settings)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, spec := range specs {
+			if err := p.validateAppImageParameters(spec.downloadURL, spec.binaryName); err != nil {
+				return sdk.Description{}, fmt.Errorf("parameter validation failed: %w", err)
+			}
+			desc.Downloads = append(desc.Downloads, sdk.PlannedDownload{
+				URL:          spec.downloadURL,
+				Verification: spec.verification,
+			})
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: spec.binaryName,
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("Install AppImage %s (%s)", spec.binaryName, spec.location),
+			})
+		}
+		return desc, nil
+	case sdk.CommandUninstall:
+		var names []string
+		for _, item := range items {
+			if item.BinaryName != "" {
+				names = append(names, item.BinaryName)
+			} else {
+				names = append(names, item.effectiveValues()...)
+			}
+		}
+		if len(names) == 0 {
+			return sdk.Description{}, fmt.Errorf("no AppImage names specified")
+		}
+		for _, name := range names {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: name,
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("Remove AppImage %s", name),
+			})
+		}
+		return desc, nil
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+}
+
+// isAppImageInstalled checks if an AppImage is installed in either location.
 func (p *AppimagePlugin) isAppImageInstalled(binaryName string) (bool, error) {
 	homeDir := os.Getenv("HOME")
-
-	// Installed if either location holds an executable. Absent only when both
-	// are confirmed missing or not executable; a stat failure in one location
-	// (e.g. permission denied) is reported only if the other doesn't confirm it.
 	var lookupErr error
 	for _, path := range []string{
 		filepath.Join(homeDir, "Applications", binaryName),
@@ -293,11 +627,10 @@ func (p *AppimagePlugin) isAppImageInstalled(binaryName string) (bool, error) {
 	return false, nil
 }
 
-// listAppImagesInDir lists AppImages in a given directory
+// listAppImagesInDir lists AppImages in a given directory.
 func (p *AppimagePlugin) listAppImagesInDir(dir string) error {
 	files, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		// A location that was never created holds no AppImages.
 		p.logger.Printf("  (No AppImages found)\n")
 		return nil
 	}
@@ -311,18 +644,14 @@ func (p *AppimagePlugin) listAppImagesInDir(dir string) error {
 		if file.IsDir() {
 			continue
 		}
-
-		// Check if file is executable
 		info, err := file.Info()
 		if errors.Is(err, fs.ErrNotExist) {
-			continue // removed while listing
+			continue
 		}
 		if err != nil {
-			// Keep listing the rest; the failure is returned below.
 			failures = append(failures, fmt.Errorf("inspect %s: %w", filepath.Join(dir, file.Name()), err))
 			continue
 		}
-
 		if info.Mode()&0o111 != 0 {
 			p.logger.Printf("  %s (%s)\n", file.Name(), p.formatFileSize(info.Size()))
 			count++
@@ -336,7 +665,7 @@ func (p *AppimagePlugin) listAppImagesInDir(dir string) error {
 	return errors.Join(failures...)
 }
 
-// formatFileSize formats file size in human-readable format
+// formatFileSize formats file size in human-readable format.
 func (p *AppimagePlugin) formatFileSize(size int64) string {
 	const unit = 1024
 	if size < unit {

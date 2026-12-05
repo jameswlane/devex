@@ -10,17 +10,32 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func appimageInstallReq(url, name string, opts map[string]any) sdk.Request {
+	return sdktest.NewRequest(sdk.CommandInstall).
+		Items(
+			sdk.PackagesItem{ID: url, Packages: []string{url}, Options: opts},
+			sdk.PackagesItem{ID: name, Packages: []string{name}, Options: opts},
+		).
+		Build()
+}
+
+func appimageSimpleReq(command string, names ...string) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, n := range names {
+		b.Item(sdk.PackagesItem{ID: n, Packages: []string{n}})
+	}
+	return b.Build()
+}
 
 type recordingLogger struct {
 	sdk.Logger
@@ -63,6 +78,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	var transport *recordingTransport
 	var home string
 	var logger *recordingLogger
+
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "AppImage")
 		sdktest.CloseStdin(GinkgoT())
@@ -76,11 +92,12 @@ var _ = Describe("AppImage operation contracts", func() {
 		http.DefaultTransport = transport
 		DeferCleanup(func() { http.DefaultTransport = previous })
 	})
+
 	AfterEach(func() {
-		// These operations use Go HTTP/filesystem APIs and never invoke a manager or sudo.
 		Expect(recorder.Calls("AppImage")).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
+
 	writeBinary := func(dir, name string, mode os.FileMode) string {
 		path := filepath.Join(home, dir, name)
 		Expect(os.MkdirAll(filepath.Dir(path), 0700)).To(Succeed())
@@ -88,46 +105,129 @@ var _ = Describe("AppImage operation contracts", func() {
 		return path
 	}
 
+	It("exposes protocol v2 manifest, refuses mismatched api_version, and supports schema/dry_run/describe/batch", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(Equal([]string{"appimage"}))
+		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.SupportsDescribe).To(BeTrue())
+
+		badReq := sdktest.NewRequest(sdk.CommandIsInstalled).APIVersion(sdk.APIVersion + 1).Item(sdk.PackagesItem{ID: "tool", Packages: []string{"tool"}}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, badReq)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("API version"))
+
+		schemaResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(schemaResp.Results).NotTo(BeEmpty())
+
+		batchReq := sdktest.NewRequest(sdk.CommandInstall).
+			Items(
+				AppimageItem{URL: "https://example.test/a.AppImage", BinaryName: "app-a", CLI: true},
+				AppimageItem{URL: "https://example.test/b.AppImage", BinaryName: "app-b"},
+			).
+			DryRun(true).
+			Build()
+		dryResp, err := sdktest.RunProvider(context.Background(), plugin, batchReq)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dryResp.Results).To(HaveLen(2))
+		Expect(dryResp.Results[0].Item).To(Equal("app-a"))
+		Expect(dryResp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(dryResp.Results[1].Item).To(Equal("app-b"))
+		Expect(dryResp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, batchReq)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(2))
+		Expect(desc.Downloads).To(HaveLen(2))
+		Expect(transport.calls).To(BeEmpty())
+
+		// Real batch install of two typed items in one call.
+		realReq := batchReq
+		realReq.Options.DryRun = false
+		realResp, err := sdktest.RunProvider(context.Background(), plugin, realReq)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(realResp.Results).To(HaveLen(2))
+		Expect(realResp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(realResp.Results[1].Status).To(Equal(sdk.StatusInstalled))
+		Expect(filepath.Join(home, ".local", "bin", "app-a")).To(BeAnExistingFile())
+		Expect(filepath.Join(home, "Applications", "app-b")).To(BeAnExistingFile())
+	})
+
 	It("installs a verified handoff without URL probes or downloads", func() {
 		source := filepath.Join(GinkgoT().TempDir(), "cached")
 		Expect(os.WriteFile(source, []byte("fixture"), 0600)).To(Succeed())
-		Expect(plugin.Execute("install", []string{url, "tool", "--cli", "--artifact-path", source, "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("fixture")))})).To(Succeed())
+		req := appimageInstallReq(url, "tool", map[string]any{
+			"cli":           true,
+			"artifact_path": source,
+			"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("fixture"))),
+		})
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(transport.calls).To(BeEmpty())
 		Expect(os.ReadFile(filepath.Join(home, ".local", "bin", "tool"))).To(Equal([]byte("fixture")))
 	})
+
 	It("does not publish a corrupt handoff", func() {
 		source := filepath.Join(GinkgoT().TempDir(), "cached")
 		Expect(os.WriteFile(source, []byte("corrupt"), 0600)).To(Succeed())
-		Expect(plugin.Execute("install", []string{url, "tool", "--cli", "--artifact-path", source, "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("expected")))})).To(MatchError(ContainSubstring("checksum mismatch")))
+		req := appimageInstallReq(url, "tool", map[string]any{
+			"cli":           true,
+			"artifact_path": source,
+			"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("expected"))),
+		})
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
 		Expect(transport.calls).To(BeEmpty())
-		_, err := os.Stat(filepath.Join(home, ".local", "bin", "tool"))
+		_, err = os.Stat(filepath.Join(home, ".local", "bin", "tool"))
 		Expect(os.IsNotExist(err)).To(BeTrue())
 	})
 
 	It("does not publish a tampered download or replace an existing binary", func() {
 		path := writeBinary("Applications", "tool", 0755)
-		err := plugin.Execute("install", []string{url, "tool", "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("different")))})
+		req := appimageInstallReq(url, "tool", map[string]any{
+			"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte("different"))),
+		})
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
 		content, err := os.ReadFile(path)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(content)).To(Equal("fixture"))
 	})
+
 	It("publishes an artifact with a matching digest", func() {
-		Expect(plugin.Execute("install", []string{url, "tool", "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("AppImage fixture")))})).To(Succeed())
+		req := appimageInstallReq(url, "tool", map[string]any{
+			"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte("AppImage fixture"))),
+		})
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
 		content, err := os.ReadFile(filepath.Join(home, "Applications", "tool"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(content)).To(Equal("AppImage fixture"))
 	})
+
 	It("has a handler contract for every advertised command", func() {
 		var advertised []string
 		for _, c := range plugin.Info().Commands {
 			advertised = append(advertised, c.Name)
 		}
-		Expect(advertised).To(ConsistOf("install", "remove", "list", "is-installed", "validate-url"))
+		Expect(advertised).To(ConsistOf(
+			sdk.CommandEnsureInstalled,
+			sdk.CommandInstall,
+			sdk.CommandUninstall,
+			sdk.CommandIsInstalled,
+			sdk.CommandUpgrade,
+			sdk.CommandList,
+			"validate-url",
+		))
 	})
+
 	for _, location := range []string{"gui", "cli"} {
+		location := location
 		It("installs in the user "+location+" location without confirmation", func() {
-			Expect(plugin.Execute("install", []string{url, "tool", "--" + location})).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", map[string]any{location: true}))
+			Expect(err).NotTo(HaveOccurred())
 			dir := "Applications"
 			if location == "cli" {
 				dir = filepath.Join(".local", "bin")
@@ -151,43 +251,57 @@ var _ = Describe("AppImage operation contracts", func() {
 			Expect(transport.calls).To(Equal([]string{"HEAD " + url, "GET " + url}))
 		})
 	}
+
 	It("uses the GUI location by default", func() {
-		Expect(plugin.Execute("install", []string{url, "tool"})).To(Succeed())
-		_, err := os.Stat(filepath.Join(home, "Applications", "tool"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", nil))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = os.Stat(filepath.Join(home, "Applications", "tool"))
 		Expect(err).NotTo(HaveOccurred())
 	})
+
 	It("skips already installed executables without HTTP requests", func() {
 		writeBinary("Applications", "tool", 0755)
-		Expect(plugin.Execute("install", []string{url, "tool"})).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusAlreadyInstalled}}))
 		Expect(transport.calls).To(BeEmpty())
 	})
+
 	It("propagates URL accessibility failures during install", func() {
 		transport.status = http.StatusNotFound
-		Expect(plugin.Execute("install", []string{url, "tool"})).To(MatchError(ContainSubstring("URL returned status 404")))
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", nil))
+		Expect(err).To(MatchError(ContainSubstring("URL returned status 404")))
 		Expect(transport.calls).To(Equal([]string{"HEAD " + url}))
 	})
+
 	It("propagates download failures after successful URL validation", func() {
 		transport.getStatus = http.StatusInternalServerError
-		Expect(plugin.Execute("install", []string{url, "tool"})).To(MatchError(ContainSubstring("failed to download AppImage: bad status: 500")))
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", nil))
+		Expect(err).To(MatchError(ContainSubstring("failed to download AppImage: bad status: 500")))
 		Expect(transport.calls).To(Equal([]string{"HEAD " + url, "GET " + url}))
 	})
 
 	It("propagates file creation failures during install", func() {
 		writeBinary(".", "Applications", 0600)
-		Expect(plugin.Execute("install", []string{url, "tool"})).To(MatchError(ContainSubstring("failed to create installation directory")))
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", nil))
+		Expect(err).To(MatchError(ContainSubstring("failed to create installation directory")))
 	})
+
 	It("removes both installed locations and the desktop entry", func() {
 		paths := []string{writeBinary("Applications", "tool", 0755), writeBinary(filepath.Join(".local", "bin"), "tool", 0755), writeBinary(filepath.Join(".local", "share", "applications"), "tool.desktop", 0644)}
-		Expect(plugin.Execute("remove", []string{"tool"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
 		for _, path := range paths {
 			_, err := os.Stat(path)
 			Expect(os.IsNotExist(err)).To(BeTrue())
 		}
 	})
+
 	It("lists both user directories without modifying their contents", func() {
 		gui := writeBinary("Applications", "gui-tool", 0755)
 		cli := writeBinary(filepath.Join(".local", "bin"), "cli-tool", 0755)
-		Expect(plugin.Execute("list", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandList).Build())
+		Expect(err).NotTo(HaveOccurred())
 		Expect(logger.output.String()).To(ContainSubstring("gui-tool"))
 		Expect(logger.output.String()).To(ContainSubstring("cli-tool"))
 		for _, path := range []string{gui, cli} {
@@ -195,18 +309,22 @@ var _ = Describe("AppImage operation contracts", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 	})
+
 	It("validates URLs with HEAD requests only", func() {
-		Expect(plugin.Execute("validate-url", []string{url, url + "?version=2"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq("validate-url", url, url+"?version=2"))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(transport.calls).To(Equal([]string{"HEAD " + url, "HEAD " + url + "?version=2"}))
 	})
+
 	It("propagates an inaccessible URL after one HEAD request", func() {
 		transport.status = http.StatusForbidden
-		err := plugin.Execute("validate-url", []string{url})
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq("validate-url", url))
 		Expect(err).To(MatchError(ContainSubstring("URL validation failed for " + url + ": URL returned status 403")))
 		Expect(transport.calls).To(Equal([]string{"HEAD " + url}))
 		Expect(logger.output.String()).To(ContainSubstring("❌ " + url + ": URL returned status 403"))
 		Expect(logger.output.String()).NotTo(ContainSubstring("URL is accessible"))
 	})
+
 	for _, order := range []struct {
 		name string
 		urls []string
@@ -214,24 +332,27 @@ var _ = Describe("AppImage operation contracts", func() {
 		{"an earlier", []string{url + "?bad", url}},
 		{"a later", []string{url, url + "?bad"}},
 	} {
+		order := order
 		It("checks every URL and fails when "+order.name+" URL is inaccessible", func() {
 			transport.byURL = map[string]int{url + "?bad": http.StatusNotFound}
-			err := plugin.Execute("validate-url", order.urls)
+			_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq("validate-url", order.urls...))
 			Expect(err).To(MatchError(ContainSubstring("URL validation failed for " + url + "?bad: URL returned status 404")))
 			Expect(err.Error()).NotTo(ContainSubstring("for " + url + ":"))
 			Expect(transport.calls).To(Equal([]string{"HEAD " + order.urls[0], "HEAD " + order.urls[1]}))
 			Expect(logger.output.String()).To(ContainSubstring("✅ " + url + ": URL is accessible"))
 		})
 	}
+
 	It("reports every inaccessible URL", func() {
 		transport.byURL = map[string]int{url + "?a": http.StatusNotFound, url + "?b": http.StatusForbidden}
-		err := plugin.Execute("validate-url", []string{url + "?a", url + "?b"})
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq("validate-url", url+"?a", url+"?b"))
 		Expect(err).To(MatchError(And(ContainSubstring(url+"?a: URL returned status 404"), ContainSubstring(url+"?b: URL returned status 403"))))
 	})
+
 	It("propagates an unreadable GUI directory while still listing CLI tools", func() {
 		guiDir := writeBinary(".", "Applications", 0600)
 		writeBinary(filepath.Join(".local", "bin"), "cli-tool", 0755)
-		err := plugin.Execute("list", nil)
+		_, err := plugin.ExecuteRequest(context.Background(), sdktest.NewRequest(sdk.CommandList).Build(), nil)
 		Expect(err).To(MatchError(ContainSubstring("failed to list AppImages in " + guiDir + ": ")))
 		Expect(errors.Is(err, syscall.ENOTDIR)).To(BeTrue())
 		output := logger.output.String()
@@ -239,29 +360,32 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(output).To(ContainSubstring("CLI Tools (~/.local/bin):\n  cli-tool ("))
 		Expect(strings.Count(output, "(Error reading directory:")).To(Equal(1))
 	})
+
 	It("propagates an unreadable CLI directory after listing GUI applications", func() {
 		writeBinary("Applications", "gui-tool", 0755)
 		cliDir := writeBinary(".local", "bin", 0600)
-		err := plugin.Execute("list", nil)
+		_, err := plugin.ExecuteRequest(context.Background(), sdktest.NewRequest(sdk.CommandList).Build(), nil)
 		Expect(err).To(MatchError(ContainSubstring("failed to list AppImages in " + cliDir + ": ")))
 		Expect(errors.Is(err, syscall.ENOTDIR)).To(BeTrue())
 		Expect(logger.output.String()).To(ContainSubstring("GUI Applications (~/Applications):\n  gui-tool ("))
 	})
+
 	It("lists missing install directories as empty, not as an error", func() {
-		Expect(plugin.Execute("list", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandList).Build())
+		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.Count(logger.output.String(), "(No AppImages found)")).To(Equal(2))
 		Expect(logger.output.String()).NotTo(ContainSubstring("Error reading directory"))
 	})
+
 	nonEmptyDir := func(path string) {
 		Expect(os.MkdirAll(path, 0755)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(path, "child"), []byte("fixture"), 0600)).To(Succeed())
 	}
+
 	It("propagates a failed removal of a non-empty installed path and leaves it in place", func() {
-		// A 0755 directory counts as installed, so remove reaches os.Remove, which
-		// fails because the directory is not empty.
 		path := filepath.Join(home, "Applications", "tool")
 		nonEmptyDir(path)
-		err := plugin.Execute("remove", []string{"tool"})
+		_, err := plugin.ExecuteRequest(context.Background(), appimageSimpleReq(sdk.CommandUninstall, "tool"), nil)
 		Expect(err).To(MatchError(ContainSubstring("failed to remove AppImage tool: remove " + path + ": ")))
 		var pathErr *fs.PathError
 		Expect(errors.As(err, &pathErr)).To(BeTrue())
@@ -271,22 +395,25 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(logger.output.String()).NotTo(ContainSubstring("removed successfully"))
 		Expect(filepath.Join(path, "child")).To(BeAnExistingFile())
 	})
+
 	It("propagates a failed desktop entry removal after removing the binary", func() {
 		binary := writeBinary("Applications", "tool", 0755)
 		desktop := filepath.Join(home, ".local", "share", "applications", "tool.desktop")
 		nonEmptyDir(desktop)
-		err := plugin.Execute("remove", []string{"tool"})
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
 		Expect(err).To(MatchError(ContainSubstring("failed to remove AppImage tool: remove " + desktop + ": ")))
 		Expect(logger.output.String()).To(ContainSubstring("Warning: Failed to remove desktop entry: remove " + desktop))
 		_, statErr := os.Stat(binary)
 		Expect(errors.Is(statErr, fs.ErrNotExist)).To(BeTrue())
 	})
+
 	for _, order := range [][]string{{"broken", "tool"}, {"tool", "broken"}} {
+		order := order
 		It(fmt.Sprintf("removes every requested AppImage and still fails for a partial failure (%s)", strings.Join(order, ", ")), func() {
 			broken := filepath.Join(home, "Applications", "broken")
 			nonEmptyDir(broken)
 			tool := writeBinary(filepath.Join(".local", "bin"), "tool", 0755)
-			err := plugin.Execute("remove", order)
+			_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, order...))
 			Expect(err).To(MatchError(ContainSubstring("failed to remove AppImage broken: remove " + broken + ": ")))
 			Expect(err.Error()).NotTo(ContainSubstring("AppImage tool"))
 			_, statErr := os.Stat(tool)
@@ -296,6 +423,7 @@ var _ = Describe("AppImage operation contracts", func() {
 			Expect(filepath.Join(broken, "child")).To(BeAnExistingFile())
 		})
 	}
+
 	It("propagates removal failures when the installation status cannot be read", func() {
 		if os.Geteuid() == 0 {
 			Skip("root can traverse any directory")
@@ -305,27 +433,32 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(os.Chmod(apps, 0)).To(Succeed())
 		DeferCleanup(func() { Expect(os.Chmod(apps, 0o755)).To(Succeed()) })
 
-		err := plugin.Execute("remove", []string{"tool"})
+		_, err := plugin.ExecuteRequest(context.Background(), appimageSimpleReq(sdk.CommandUninstall, "tool"), nil)
 
 		Expect(err).To(MatchError(ContainSubstring("failed to remove AppImage tool: remove " + filepath.Join(apps, "tool") + ": permission denied")))
 		Expect(errors.Is(err, fs.ErrPermission)).To(BeTrue())
 		Expect(logger.output.String()).To(ContainSubstring("Warning: Failed to check installation status: "))
 	})
+
 	It("removes an orphan desktop entry when neither executable exists", func() {
 		desktop := writeBinary(filepath.Join(".local", "share", "applications"), "tool.desktop", 0644)
-		Expect(plugin.Execute("remove", []string{"tool"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(desktop).NotTo(BeAnExistingFile())
 		Expect(logger.output.String()).To(ContainSubstring("AppImage tool removed successfully"))
 	})
+
 	It("reports an orphan desktop entry removal failure", func() {
 		desktop := filepath.Join(home, ".local", "share", "applications", "tool.desktop")
 		nonEmptyDir(desktop)
-		err := plugin.Execute("remove", []string{"tool"})
+		_, err := plugin.ExecuteRequest(context.Background(), appimageSimpleReq(sdk.CommandUninstall, "tool"), nil)
 		Expect(errors.Is(err, syscall.ENOTEMPTY)).To(BeTrue())
 		Expect(filepath.Join(desktop, "child")).To(BeAnExistingFile())
 	})
+
 	It("skips AppImages that are confirmed absent", func() {
-		Expect(plugin.Execute("remove", []string{"tool"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(logger.output.String()).To(ContainSubstring("AppImage tool is not installed, checking desktop entry"))
 	})
 
@@ -340,27 +473,31 @@ var _ = Describe("AppImage operation contracts", func() {
 		{"non-executable", "Applications", 0644, false},
 		{"absent", "", 0, false},
 	} {
-		It("returns the advertised installed exit status for "+fixture.name, func() {
+		fixture := fixture
+		It("returns per-item is-installed result with exit 0 for "+fixture.name, func() {
 			if fixture.dir != "" {
 				writeBinary(fixture.dir, "tool", fixture.mode)
 			}
-			executable, err := os.Executable()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandIsInstalled, "tool"))
 			Expect(err).NotTo(HaveOccurred())
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestAppimagePlugin$")
-			cmd.Env = append(os.Environ(), "DEVEX_APPIMAGE_STATUS_HELPER=tool")
-			output, err := cmd.CombinedOutput()
 			if fixture.installed {
-				Expect(err).NotTo(HaveOccurred(), string(output))
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusInstalled}}))
 			} else {
-				var exitErr *exec.ExitError
-				Expect(err).To(BeAssignableToTypeOf(exitErr), string(output))
-				Expect(err.(*exec.ExitError).ExitCode()).To(Equal(sdk.ExitCodeNotInstalled))
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusNotInstalled}}))
 			}
-			Expect(string(output)).To(ContainSubstring("tool"))
 		})
 	}
+
+	It("reports mixed batch results for is-installed", func() {
+		writeBinary("Applications", "present", 0755)
+		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandIsInstalled, "present", "absent"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.MissingItems()).To(Equal([]string{"absent"}))
+		resPresent, ok := resp.ResultFor("present")
+		Expect(ok).To(BeTrue())
+		Expect(resPresent.Status).To(Equal(sdk.StatusInstalled))
+	})
+
 	It("returns a failed lookup as an error, not as absence", func() {
 		if os.Geteuid() == 0 {
 			Skip("root can traverse any directory")
@@ -370,12 +507,10 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(os.Chmod(apps, 0)).To(Succeed())
 		DeferCleanup(func() { Expect(os.Chmod(apps, 0o755)).To(Succeed()) })
 
-		err := plugin.Execute("is-installed", []string{"tool"})
-
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandIsInstalled, "tool"))
 		Expect(err).To(MatchError(ContainSubstring("permission denied")))
-		var missing *sdk.NotInstalledError
-		Expect(errors.As(err, &missing)).To(BeFalse())
 	})
+
 	It("reports installed when the other location confirms it despite a lookup error", func() {
 		if os.Geteuid() == 0 {
 			Skip("root can traverse any directory")
@@ -386,17 +521,28 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(os.Chmod(apps, 0)).To(Succeed())
 		DeferCleanup(func() { Expect(os.Chmod(apps, 0o755)).To(Succeed()) })
 
-		Expect(plugin.Execute("is-installed", []string{"tool"})).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandIsInstalled, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusInstalled}}))
 	})
-	It("rejects unknown commands", func() { Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown")) })
-	for _, command := range []string{"install", "remove", "is-installed", "validate-url"} {
+
+	It("rejects unknown commands", func() {
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("unknown").Build())
+		Expect(err).To(MatchError(ContainSubstring("unknown command")))
+	})
+
+	for _, command := range []string{sdk.CommandEnsureInstalled, sdk.CommandInstall, sdk.CommandUninstall, sdk.CommandIsInstalled, sdk.CommandUpgrade, "validate-url"} {
+		command := command
 		It("rejects missing arguments for "+command, func() {
-			Expect(plugin.Execute(command, nil)).To(HaveOccurred())
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).Build())
+			Expect(err).To(HaveOccurred())
 			Expect(transport.calls).To(BeEmpty())
 		})
 	}
+
 	It("requires both install arguments", func() {
-		Expect(plugin.Execute("install", []string{url})).To(HaveOccurred())
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandInstall, url))
+		Expect(err).To(HaveOccurred())
 		Expect(transport.calls).To(BeEmpty())
 	})
 })

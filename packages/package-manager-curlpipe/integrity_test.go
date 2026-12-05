@@ -16,7 +16,6 @@ import (
 )
 
 var _ = Describe("Script integrity before execution", func() {
-
 	var recorder *sdktest.Recorder
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "bash", "curl")
@@ -37,29 +36,67 @@ var _ = Describe("Script integrity before execution", func() {
 		_, err = file.WriteString("echo fixture\n")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(file.Close()).To(Succeed())
-		Expect(main.NewCurlpipePlugin().Execute("install", []string{"--artifact-path", file.Name(), "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("echo fixture\n"))), "https://get.docker.com"})).To(Succeed())
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(sdk.PackagesItem{
+				ID:       "https://get.docker.com",
+				Packages: []string{"https://get.docker.com"},
+				Options: map[string]any{
+					"artifact_path": file.Name(),
+					"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("echo fixture\n"))),
+				},
+			}).Build()
+		_, err = sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("curl")).To(BeEmpty())
 		Expect(recorder.Calls("bash")).To(HaveLen(1))
 	})
+
 	It("rejects corrupt handoffs before execution without downloading", func() {
 		file, err := os.CreateTemp(GinkgoT().TempDir(), "cached-*")
 		Expect(err).NotTo(HaveOccurred())
 		_, err = file.WriteString("corrupt")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(file.Close()).To(Succeed())
-		err = main.NewCurlpipePlugin().Execute("install", []string{"--artifact-path", file.Name(), "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("expected"))), "https://get.docker.com"})
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(sdk.PackagesItem{
+				ID:       "https://get.docker.com",
+				Packages: []string{"https://get.docker.com"},
+				Options: map[string]any{
+					"artifact_path": file.Name(),
+					"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("expected"))),
+				},
+			}).Build()
+		_, err = sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
 		Expect(recorder.Calls("curl")).To(BeEmpty())
 		Expect(recorder.Calls("bash")).To(BeEmpty())
 	})
 
 	It("rejects a mismatched digest before requesting script execution", func() {
-		err := main.NewCurlpipePlugin().Execute("install", []string{"--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("other"))), "https://get.docker.com"})
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(sdk.PackagesItem{
+				ID:       "https://get.docker.com",
+				Packages: []string{"https://get.docker.com"},
+				Options: map[string]any{
+					"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte("other"))),
+				},
+			}).Build()
+		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
 		Expect(recorder.Calls("bash")).To(BeEmpty())
 	})
+
 	It("accepts a matching digest", func() {
-		Expect(main.NewCurlpipePlugin().Execute("install", []string{"--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("echo fixture\n"))), "https://get.docker.com"})).To(Succeed())
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(sdk.PackagesItem{
+				ID:       "https://get.docker.com",
+				Packages: []string{"https://get.docker.com"},
+				Options: map[string]any{
+					"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte("echo fixture\n"))),
+				},
+			}).Build()
+		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("bash")).To(HaveLen(1))
 	})
 })

@@ -1,17 +1,18 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-// debugRecorder captures Debug messages; other levels are discarded.
 type debugRecorder struct {
 	debug []string
 }
@@ -25,7 +26,6 @@ func (r *debugRecorder) Info(string, ...any)         {}
 func (r *debugRecorder) Warn(string, ...any)         {}
 func (r *debugRecorder) Error(string, error, ...any) {}
 func (r *debugRecorder) Debug(msg string, keyvals ...any) {
-	// Mirror sdk.DefaultLogger: the message is printed as-is.
 	r.debug = append(r.debug, msg)
 }
 
@@ -42,11 +42,17 @@ var _ = Describe("curlpipe install debug logging", func() {
 		p := NewCurlpipePlugin()
 		p.logger = rec
 
-		Expect(p.Execute("install", []string{
-			"--artifact-path", cached,
-			"--sha256", fmt.Sprintf("%x", sha256.Sum256(script)),
-			"https://get.docker.com",
-		})).To(Succeed())
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(sdk.PackagesItem{
+				ID:       "https://get.docker.com",
+				Packages: []string{"https://get.docker.com"},
+				Options: map[string]any{
+					"artifact_path": cached,
+					"sha256":        fmt.Sprintf("%x", sha256.Sum256(script)),
+				},
+			}).Build()
+		_, err := sdktest.RunProvider(context.Background(), p, req)
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(rec.debug).To(ContainElement("Tracking installation: " + p.extractAppNameFromURL("https://get.docker.com")))
 		Expect(rec.debug).NotTo(ContainElement(ContainSubstring("%s")))

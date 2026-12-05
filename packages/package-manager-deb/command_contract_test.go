@@ -1,13 +1,14 @@
 package main_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -17,6 +18,14 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func debReq(command string, opts map[string]any, pkgs ...string) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, pkg := range pkgs {
+		b.Item(sdk.PackagesItem{ID: pkg, Packages: []string{pkg}, Options: opts})
+	}
+	return b.Build()
+}
 
 type operationContract struct {
 	command    string
@@ -30,6 +39,7 @@ var _ = Describe("DEB command contracts", func() {
 	var recorder *sdktest.Recorder
 	var file, target string
 	var contracts []operationContract
+
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "dpkg", "dpkg-deb", "dpkg-query", "apt-get")
 		sdktest.CloseStdin(GinkgoT())
@@ -40,14 +50,54 @@ var _ = Describe("DEB command contracts", func() {
 		Expect(os.WriteFile(file, []byte("fixture; native parsing is faked"), 0600)).To(Succeed())
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "git"}, sdktest.Response{Stdout: "install ok installed\n"})
 		contracts = []operationContract{
-			{"install", "dpkg", []string{"-i", file}, true},
-			{"remove", "dpkg", []string{"-r", "git"}, true},
+			{sdk.CommandEnsureInstalled, "dpkg", []string{"-i", file}, true},
+			{sdk.CommandInstall, "dpkg", []string{"-i", file}, true},
+			{sdk.CommandUninstall, "dpkg", []string{"-r", "git"}, true},
+			{sdk.CommandUpgrade, "dpkg", []string{"-i", file}, true},
+			{sdk.CommandList, "dpkg-query", []string{"-W"}, false},
 			{"info", "dpkg-deb", []string{"-I", file}, false},
 			{"list-files", "dpkg-deb", []string{"-c", file}, false},
 			{"verify", "dpkg-deb", []string{"--info", file}, false},
-			{"is-installed", "dpkg-query", []string{"-W", "-f=${Status}", "git"}, false},
+			{sdk.CommandIsInstalled, "dpkg-query", []string{"-W", "-f=${Status}", "git"}, false},
 			{"extract", "dpkg-deb", []string{"-x", file, target}, false},
 		}
+	})
+
+	It("exposes protocol v2 manifest, refuses mismatched api_version, and supports schema/dry_run/describe", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(Equal([]string{"deb"}))
+		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.SupportsDescribe).To(BeTrue())
+
+		badReq := sdktest.NewRequest(sdk.CommandIsInstalled).APIVersion(sdk.APIVersion + 1).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, badReq)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("API version"))
+
+		schemaResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(schemaResp.Results).NotTo(BeEmpty())
+
+		dryReq := sdktest.NewRequest(sdk.CommandInstall).
+			Items(
+				sdk.PackagesItem{ID: file, Packages: []string{file}},
+				sdk.PackagesItem{ID: "https://example.test/tool.deb", Packages: []string{"https://example.test/tool.deb"}},
+			).
+			DryRun(true).
+			Build()
+		dryResp, err := sdktest.RunProvider(context.Background(), plugin, dryReq)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dryResp.Results).To(HaveLen(2))
+		Expect(dryResp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(dryResp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, dryReq)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(2))
+		Expect(desc.Downloads).To(HaveLen(1))
+		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 	})
 
 	It("installs a private cached package without downloading", func() {
@@ -59,12 +109,17 @@ var _ = Describe("DEB command contracts", func() {
 		DeferCleanup(func() { http.DefaultTransport = previous })
 		content, err := os.ReadFile(file)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(plugin.Execute("install", []string{"--artifact-path", file, "--sha256", fmt.Sprintf("%x", sha256.Sum256(content)), "https://example.invalid/tool.deb"})).To(Succeed())
+		req := debReq(sdk.CommandInstall, map[string]any{
+			"artifact_path": file,
+			"sha256":        fmt.Sprintf("%x", sha256.Sum256(content)),
+		}, "https://example.invalid/tool.deb")
+		_, err = sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
 		calls := recorder.Calls("dpkg")
 		Expect(calls).To(HaveLen(1))
-
 		Expect(os.ReadFile(file)).To(Equal(content))
 	})
+
 	It("rejects corrupt cached packages before native commands", func() {
 		previous := http.DefaultTransport
 		http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -72,44 +127,60 @@ var _ = Describe("DEB command contracts", func() {
 			return nil, fmt.Errorf("unexpected download")
 		})
 		DeferCleanup(func() { http.DefaultTransport = previous })
-		err := plugin.Execute("install", []string{"--artifact-path", file, "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("expected"))), "https://example.invalid/tool.deb"})
+		req := debReq(sdk.CommandInstall, map[string]any{
+			"artifact_path": file,
+			"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("expected"))),
+		}, "https://example.invalid/tool.deb")
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 		Expect(recorder.Calls("dpkg-deb")).To(BeEmpty())
 	})
 
 	It("rejects tampered packages before native inspection or install", func() {
-		err := plugin.Execute("install", []string{"--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("different"))), file})
+		req := debReq(sdk.CommandInstall, map[string]any{
+			"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte("different"))),
+		}, file)
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 		Expect(recorder.Calls("dpkg-deb")).To(BeEmpty())
 	})
+
 	It("installs a package only after its expected digest matches", func() {
 		content, err := os.ReadFile(file)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(plugin.Execute("install", []string{"--sha256", fmt.Sprintf("%x", sha256.Sum256(content)), file})).To(Succeed())
+		req := debReq(sdk.CommandInstall, map[string]any{
+			"sha256": fmt.Sprintf("%x", sha256.Sum256(content)),
+		}, file)
+		_, err = sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("dpkg")).To(HaveLen(1))
 	})
-	argsFor := func(command string) []string {
+
+	reqFor := func(command string) sdk.Request {
 		switch command {
-		case "remove", "is-installed":
-			return []string{"git"}
+		case sdk.CommandUninstall, sdk.CommandIsInstalled:
+			return debReq(command, nil, "git")
+		case sdk.CommandList:
+			return sdktest.NewRequest(command).Build()
 		case "extract":
-			return []string{file, target}
+			return debReq(command, nil, file, target)
 		default:
-			return []string{file}
+			return debReq(command, nil, file)
 		}
 	}
+
 	assertCalls := func(c operationContract, failed bool) {
 		expected := map[string][]sdktest.Call{}
 		expected[c.executable] = []sdktest.Call{{Args: c.argv, ElevationRequested: c.elevated}}
 		switch c.command {
-		case "install":
+		case sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade:
 			expected["dpkg-deb"] = []sdktest.Call{{Args: []string{"-f", file, "Depends"}}}
 			if failed {
 				expected["apt-get"] = []sdktest.Call{{Args: []string{"install", "-f", "-y"}, ElevationRequested: true}}
 			}
-		case "remove":
+		case sdk.CommandUninstall:
 			expected["dpkg-query"] = []sdktest.Call{{Args: []string{"-W", "-f=${Status}", "git"}}}
 		case "verify":
 			if !failed {
@@ -120,6 +191,7 @@ var _ = Describe("DEB command contracts", func() {
 			Expect(recorder.Calls(exe)).To(Equal(expected[exe]), exe)
 		}
 	}
+
 	It("has a handler contract for every advertised command", func() {
 		var names, covered []string
 		for _, c := range plugin.Info().Commands {
@@ -130,61 +202,68 @@ var _ = Describe("DEB command contracts", func() {
 		}
 		Expect(covered).To(ConsistOf(names))
 	})
-	for i, command := range []string{"install", "remove", "info", "list-files", "verify", "is-installed", "extract"} {
+
+	for i, command := range []string{sdk.CommandEnsureInstalled, sdk.CommandInstall, sdk.CommandUninstall, sdk.CommandUpgrade, sdk.CommandList, "info", "list-files", "verify", sdk.CommandIsInstalled, "extract"} {
+		i, command := i, command
 		It("routes "+command+" with exact argv and privilege scope", func() {
 			c := contracts[i]
-			Expect(plugin.Execute(command, argsFor(command))).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(command))
+			Expect(err).NotTo(HaveOccurred())
 			assertCalls(c, false)
 		})
 		It("returns native failures from "+command, func() {
 			c := contracts[i]
 			recorder.Script(c.executable, c.argv, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
-			err := plugin.Execute(command, argsFor(command))
-			// A failed query is an error, never reported as absence.
-			Expect(err).To(MatchError(ContainSubstring("exit status 42")))
-			var missing *sdk.NotInstalledError
-			Expect(errors.As(err, &missing)).To(BeFalse())
+			var stdout, stderr bytes.Buffer
+			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, reqFor(command), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(42))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("exit status 42")))
 			assertCalls(c, true)
 		})
-		if command == "is-installed" {
-			It("reports dpkg-query's not-found exit status 1 as not installed", func() {
+		if command == sdk.CommandIsInstalled {
+			It("reports dpkg-query's not-found exit status 1 as not_installed with exit 0", func() {
 				c := contracts[i]
 				recorder.Script(c.executable, c.argv, sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching example\n"})
-				err := plugin.Execute(command, argsFor(command))
-				var missing *sdk.NotInstalledError
-				Expect(errors.As(err, &missing)).To(BeTrue())
+				resp, err := sdktest.RunProvider(context.Background(), plugin, reqFor(command))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.MissingItems()).To(Equal([]string{"git"}))
 			})
-		}
-		if command == "is-installed" {
 			It("doesn't report a missing .deb file name as not installed", func() {
 				recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "tool.deb"}, sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching tool.deb\n"})
-				err := plugin.Execute(command, []string{"tool.deb"})
+				_, err := sdktest.RunProvider(context.Background(), plugin, debReq(command, nil, "tool.deb"))
 				Expect(err).To(MatchError(ContainSubstring("cannot confirm whether tool.deb is installed")))
-				var missing *sdk.NotInstalledError
-				Expect(errors.As(err, &missing)).To(BeFalse())
 			})
 		}
-		It("rejects missing arguments for "+command, func() {
-			Expect(plugin.Execute(command, nil)).To(HaveOccurred())
-			for _, exe := range []string{"dpkg", "dpkg-deb", "dpkg-query", "apt-get"} {
-				Expect(recorder.Calls(exe)).To(BeEmpty())
-			}
-		})
+		if command != sdk.CommandList {
+			It("rejects missing arguments for "+command, func() {
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).Build())
+				Expect(err).To(HaveOccurred())
+				for _, exe := range []string{"dpkg", "dpkg-deb", "dpkg-query", "apt-get"} {
+					Expect(recorder.Calls(exe)).To(BeEmpty())
+				}
+			})
+		}
 	}
+
 	for _, command := range []string{"info", "list-files"} {
+		command := command
 		It("queries installed packages with "+command, func() {
 			flag := "-s"
 			if command == "list-files" {
 				flag = "-L"
 			}
-			Expect(plugin.Execute(command, []string{"git"})).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, debReq(command, nil, "git"))
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("dpkg")).To(Equal([]sdktest.Call{{Args: []string{flag, "git"}}}))
 			Expect(recorder.Calls("dpkg-deb")).To(BeEmpty())
 		})
 	}
+
 	It("resolves missing dependency groups with non-interactive elevated apt-get satisfy", func() {
 		recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libexample (>= 1)\n"})
-		Expect(plugin.Execute("install", []string{file})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("dpkg-query")).To(Equal([]sdktest.Call{{Args: []string{"-W", "-f=${Status}", "libexample"}}}))
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 			{Args: []string{"update"}, ElevationRequested: true},
@@ -192,28 +271,32 @@ var _ = Describe("DEB command contracts", func() {
 		}))
 		Expect(recorder.Calls("dpkg")).To(Equal([]sdktest.Call{{Args: []string{"-i", file}, ElevationRequested: true}}))
 	})
+
 	It("falls back to installing first alternatives by name when apt-get satisfy fails", func() {
-		// apt before 2.0 has no satisfy; a virtual name such as libasound2 has no candidate.
 		recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libexample (>= 1) | libother, libexample (>= 2)\n"})
 		recorder.Script("apt-get", []string{"satisfy", "-y", "--no-remove", "libexample (>= 1) | libother", "libexample (>= 2)"}, sdktest.Response{ExitCode: 100})
 		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
-		Expect(plugin.Execute("install", []string{file})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 			{Args: []string{"update"}, ElevationRequested: true},
 			{Args: []string{"satisfy", "-y", "--no-remove", "libexample (>= 1) | libother", "libexample (>= 2)"}, ElevationRequested: true},
 			{Args: []string{"install", "-y", "--no-remove", "libexample"}, ElevationRequested: true},
 		}))
 	})
+
 	It("satisfies plain groups and installs only the others by name", func() {
 		recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libexample [amd64], libgood\n"})
 		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
-		Expect(plugin.Execute("install", []string{file})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 			{Args: []string{"update"}, ElevationRequested: true},
 			{Args: []string{"satisfy", "-y", "--no-remove", "libgood"}, ElevationRequested: true},
 			{Args: []string{"install", "-y", "--no-remove", "libexample"}, ElevationRequested: true},
 		}))
 	})
+
 	Context("dependency alternatives", func() {
 		DescribeTable("checks normalized alternatives and installs only missing groups",
 			func(depends string, installed, queried, missing []string) {
@@ -223,7 +306,8 @@ var _ = Describe("DEB command contracts", func() {
 					recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", name}, sdktest.Response{Stdout: "install ok installed\n"})
 				}
 
-				Expect(plugin.Execute("install", []string{file})).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
+				Expect(err).NotTo(HaveOccurred())
 
 				var queries []sdktest.Call
 				for _, name := range queried {
@@ -261,9 +345,11 @@ var _ = Describe("DEB command contracts", func() {
 			recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "a (>= 1) | b | c"})
 			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "a"}, sdktest.Response{ExitCode: 1})
 			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "b"}, sdktest.Response{ExitCode: 42})
-			err := plugin.Execute("verify", []string{file})
-			Expect(err).To(MatchError("failed to check dependencies for " + file + ": dpkg-query failed for b: exit status 42"))
-			Expect(exitCode(err)).To(Equal(42))
+			var stdout, stderr bytes.Buffer
+			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq("verify", nil, file), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(42))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("failed to check dependencies for " + file + ": dpkg-query failed for b: exit status 42")))
 			Expect(recorder.Calls("dpkg-query")).To(Equal([]sdktest.Call{
 				{Args: []string{"-W", "-f=${Status}", "a"}},
 				{Args: []string{"-W", "-f=${Status}", "b"}},
@@ -272,98 +358,124 @@ var _ = Describe("DEB command contracts", func() {
 			Expect(recorder.Calls("dpkg")).To(BeEmpty())
 		})
 	})
+
 	queryGit := []string{"-W", "-f=${Status}", "git"}
 	queryVim := []string{"-W", "-f=${Status}", "vim"}
+
 	It("propagates installed-query failures instead of reporting absence", func() {
 		recorder.Script("dpkg-query", queryGit, sdktest.Response{ExitCode: 42})
-		err := plugin.Execute("is-installed", []string{"git"})
-		Expect(err).To(MatchError("failed to check installation status of git: dpkg-query failed for git: exit status 42"))
-		Expect(exitCode(err)).To(Equal(42))
-		var missing *sdk.NotInstalledError
-		Expect(errors.As(err, &missing)).To(BeFalse())
+		var stdout, stderr bytes.Buffer
+		resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq(sdk.CommandIsInstalled, nil, "git"), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exitCode).To(Equal(42))
+		Expect(resp.Err()).To(MatchError(ContainSubstring("failed to check installation status of git: dpkg-query failed for git: exit status 42")))
 	})
+
 	It("propagates a later query failure after an earlier package is confirmed absent", func() {
 		recorder.Script("dpkg-query", queryGit, sdktest.Response{ExitCode: 1})
 		recorder.Script("dpkg-query", queryVim, sdktest.Response{ExitCode: 42})
-		err := plugin.Execute("is-installed", []string{"git", "vim"})
-		Expect(exitCode(err)).To(Equal(42))
-		var missing *sdk.NotInstalledError
-		Expect(errors.As(err, &missing)).To(BeFalse())
+		var stdout, stderr bytes.Buffer
+		_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq(sdk.CommandIsInstalled, nil, "git", "vim"), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exitCode).To(Equal(42))
 		Expect(recorder.Calls("dpkg-query")).To(Equal([]sdktest.Call{{Args: queryGit}, {Args: queryVim}}))
 	})
-	It("reports every confirmed-absent package as not installed", func() {
+
+	It("reports every confirmed-absent package as not_installed with exit 0", func() {
 		recorder.Script("dpkg-query", queryGit, sdktest.Response{ExitCode: 1})
 		recorder.Script("dpkg-query", queryVim, sdktest.Response{ExitCode: 1})
-		err := plugin.Execute("is-installed", []string{"git", "vim"})
-		var missing *sdk.NotInstalledError
-		Expect(errors.As(err, &missing)).To(BeTrue())
-		Expect(missing.Packages).To(Equal([]string{"git", "vim"}))
+		resp, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandIsInstalled, nil, "git", "vim"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.MissingItems()).To(Equal([]string{"git", "vim"}))
 	})
+
 	It("does not skip removal as absent when the installed query fails", func() {
 		recorder.Script("dpkg-query", queryGit, sdktest.Response{ExitCode: 42})
-		err := plugin.Execute("remove", []string{"git"})
-		Expect(err).To(MatchError("failed to check installation status of git: dpkg-query failed for git: exit status 42"))
-		Expect(exitCode(err)).To(Equal(42))
+		var stdout, stderr bytes.Buffer
+		resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq(sdk.CommandUninstall, nil, "git"), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exitCode).To(Equal(42))
+		Expect(resp.Err()).To(MatchError(ContainSubstring("failed to check installation status of git: dpkg-query failed for git: exit status 42")))
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
-	It("stops at a later remove query failure after removing earlier packages", func() {
+
+	It("stops at a later uninstall query failure after removing earlier packages", func() {
 		recorder.Script("dpkg-query", queryVim, sdktest.Response{ExitCode: 42})
-		err := plugin.Execute("remove", []string{"git", "vim"})
-		Expect(exitCode(err)).To(Equal(42))
-		Expect(err).To(MatchError(ContainSubstring("installation status of vim")))
+		var stdout, stderr bytes.Buffer
+		resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq(sdk.CommandUninstall, nil, "git", "vim"), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exitCode).To(Equal(42))
+		Expect(resp.Err()).To(MatchError(ContainSubstring("installation status of vim")))
 		Expect(recorder.Calls("dpkg")).To(Equal([]sdktest.Call{{Args: []string{"-r", "git"}, ElevationRequested: true}}))
 	})
+
 	It("propagates a later dpkg -r failure with its exit status", func() {
 		recorder.Script("dpkg-query", queryVim, sdktest.Response{Stdout: "install ok installed\n"})
 		recorder.Script("dpkg", []string{"-r", "vim"}, sdktest.Response{ExitCode: 42})
-		err := plugin.Execute("remove", []string{"git", "vim"})
-		Expect(err).To(MatchError("failed to remove package vim: exit status 42"))
-		Expect(exitCode(err)).To(Equal(42))
+		var stdout, stderr bytes.Buffer
+		resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq(sdk.CommandUninstall, nil, "git", "vim"), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exitCode).To(Equal(42))
+		Expect(resp.Err()).To(MatchError(ContainSubstring("failed to remove package vim: exit status 42")))
 		Expect(recorder.Calls("dpkg")).To(Equal([]sdktest.Call{{Args: []string{"-r", "git"}, ElevationRequested: true}, {Args: []string{"-r", "vim"}, ElevationRequested: true}}))
 	})
+
 	It("validates every package name before removing any", func() {
-		Expect(plugin.Execute("remove", []string{"git", "bad;name"})).To(MatchError(ContainSubstring("invalid package name 'bad;name'")))
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandUninstall, nil, "git", "bad;name"))
+		Expect(err).To(MatchError(ContainSubstring("invalid package name 'bad;name'")))
 		for _, exe := range []string{"dpkg", "dpkg-query", "sudo"} {
 			Expect(recorder.Calls(exe)).To(BeEmpty(), exe)
 		}
 	})
+
 	for _, query := range []struct{ command, flag string }{{"info", "-s"}, {"list-files", "-L"}} {
+		query := query
 		It("distinguishes an absent installed package from a failed query for "+query.command, func() {
 			recorder.Script("dpkg", []string{query.flag, "git"}, sdktest.Response{ExitCode: 1})
-			err := plugin.Execute(query.command, []string{"git"})
-			Expect(err).To(MatchError("package git not found (neither as file nor installed package): exit status 1"))
-			Expect(exitCode(err)).To(Equal(1))
+			var stdout, stderr bytes.Buffer
+			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq(query.command, nil, "git"), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(1))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("package git not found (neither as file nor installed package): exit status 1")))
 
 			recorder.Reset()
 			recorder.Script("dpkg", []string{query.flag, "git"}, sdktest.Response{ExitCode: 42})
-			err = plugin.Execute(query.command, []string{"git"})
-			Expect(err).To(MatchError("failed to query installed package git: exit status 42"))
-			Expect(exitCode(err)).To(Equal(42))
+			resp, exitCode, err = sdktest.RunProviderWithIO(context.Background(), plugin, debReq(query.command, nil, "git"), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(42))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("failed to query installed package git: exit status 42")))
 		})
 	}
+
 	Context("installation recovery policy", func() {
 		depends := func() []string { return []string{"-f", file, "Depends"} }
 		queryLib := []string{"-W", "-f=${Status}", "libexample"}
+
 		It("warns about a failed dependency query and lets dpkg -i decide", func() {
 			recorder.Script("dpkg-deb", depends(), sdktest.Response{Stdout: "libexample (>= 1)\n"})
 			recorder.Script("dpkg-query", queryLib, sdktest.Response{ExitCode: 42})
 			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				Expect(plugin.Execute("install", []string{file})).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
+				Expect(err).NotTo(HaveOccurred())
 			})
 			Expect(output).To(ContainSubstring("Failed to check dependencies for " + file + ": dpkg-query failed for libexample: exit status 42"))
 			Expect(recorder.Calls("apt-get")).To(BeEmpty())
 			Expect(recorder.Calls("dpkg")).To(Equal([]sdktest.Call{{Args: []string{"-i", file}, ElevationRequested: true}}))
 		})
+
 		It("returns the unrecovered dpkg -i failure after a failed dependency query", func() {
 			recorder.Script("dpkg-deb", depends(), sdktest.Response{Stdout: "libexample\n"})
 			recorder.Script("dpkg-query", queryLib, sdktest.Response{ExitCode: 42})
 			recorder.Script("dpkg", []string{"-i", file}, sdktest.Response{ExitCode: 1})
-			err := plugin.Execute("install", []string{file})
-			Expect(err).To(MatchError("failed to install " + file + ": exit status 1"))
-			Expect(exitCode(err)).To(Equal(1))
+			var stdout, stderr bytes.Buffer
+			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(1))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("failed to install " + file + ": exit status 1")))
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: []string{"install", "-f", "-y"}, ElevationRequested: true}}))
 		})
+
 		It("continues after failed dependency installation and succeeds when dpkg -i does", func() {
 			recorder.Script("dpkg-deb", depends(), sdktest.Response{Stdout: "libexample\n"})
 			recorder.Script("dpkg-query", queryLib, sdktest.Response{ExitCode: 1})
@@ -371,20 +483,22 @@ var _ = Describe("DEB command contracts", func() {
 			recorder.Script("apt-get", []string{"satisfy", "-y", "--no-remove", "libexample"}, sdktest.Response{ExitCode: 100})
 			recorder.Script("apt-get", []string{"install", "-y", "--no-remove", "libexample"}, sdktest.Response{ExitCode: 100})
 			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				Expect(plugin.Execute("install", []string{file})).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
+				Expect(err).NotTo(HaveOccurred())
 			})
 			Expect(output).To(ContainSubstring("Failed to update package lists: exit status 100"))
 			Expect(output).To(ContainSubstring("Failed to install some dependencies (continuing; dpkg -i reports any that remain unmet): failed to install dependencies: exit status 100"))
 			Expect(recorder.Calls("dpkg")).To(Equal([]sdktest.Call{{Args: []string{"-i", file}, ElevationRequested: true}}))
 		})
+
 		It("returns dpkg -i failure after failed dependency installation", func() {
 			recorder.Script("dpkg-deb", depends(), sdktest.Response{Stdout: "libexample\n"})
 			recorder.Script("dpkg-query", queryLib, sdktest.Response{ExitCode: 1})
 			recorder.Script("apt-get", []string{"satisfy", "-y", "--no-remove", "libexample"}, sdktest.Response{ExitCode: 100})
 			recorder.Script("apt-get", []string{"install", "-y", "--no-remove", "libexample"}, sdktest.Response{ExitCode: 100})
 			recorder.Script("dpkg", []string{"-i", file}, sdktest.Response{ExitCode: 1})
-			err := plugin.Execute("install", []string{file})
-			Expect(err).To(MatchError("failed to install " + file + ": exit status 1"))
+			_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
+			Expect(err).To(MatchError(ContainSubstring("failed to install " + file + ": exit status 1")))
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 				{Args: []string{"update"}, ElevationRequested: true},
 				{Args: []string{"satisfy", "-y", "--no-remove", "libexample"}, ElevationRequested: true},
@@ -392,27 +506,33 @@ var _ = Describe("DEB command contracts", func() {
 				{Args: []string{"install", "-f", "-y"}, ElevationRequested: true},
 			}))
 		})
+
 		It("returns the dpkg -i failure even when the apt-get -f repair succeeds", func() {
 			recorder.Script("dpkg", []string{"-i", file}, sdktest.Response{ExitCode: 1})
-			err := plugin.Execute("install", []string{file})
-			Expect(err).To(MatchError("failed to install " + file + ": exit status 1"))
+			_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
+			Expect(err).To(MatchError(ContainSubstring("failed to install " + file + ": exit status 1")))
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: []string{"install", "-f", "-y"}, ElevationRequested: true}}))
 		})
+
 		It("returns both the install and repair failures when the repair also fails", func() {
 			recorder.Script("dpkg", []string{"-i", file}, sdktest.Response{ExitCode: 1})
 			recorder.Script("apt-get", []string{"install", "-f", "-y"}, sdktest.Response{ExitCode: 100})
-			err := plugin.Execute("install", []string{file})
-			Expect(err).To(MatchError("failed to install " + file + ": exit status 1\ndependency repair with apt-get install -f failed: exit status 100"))
-			Expect(exitCode(err)).To(Equal(1))
+			var stdout, stderr bytes.Buffer
+			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(1))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("failed to install " + file + ": exit status 1\ndependency repair with apt-get install -f failed: exit status 100")))
 		})
+
 		It("stops at a later package failure without reporting success", func() {
 			second := filepath.Join(os.Getenv("HOME"), "second.deb")
 			Expect(os.WriteFile(second, []byte("fixture"), 0600)).To(Succeed())
 			recorder.Script("dpkg", []string{"-i", second}, sdktest.Response{ExitCode: 1})
-			err := plugin.Execute("install", []string{file, second})
-			Expect(err).To(MatchError("failed to install " + second + ": exit status 1"))
+			_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file, second))
+			Expect(err).To(MatchError(ContainSubstring("failed to install " + second + ": exit status 1")))
 			Expect(recorder.Calls("dpkg")).To(Equal([]sdktest.Call{{Args: []string{"-i", file}, ElevationRequested: true}, {Args: []string{"-i", second}, ElevationRequested: true}}))
 		})
+
 		It("removes a downloaded package when installation fails", func() {
 			tmp := GinkgoT().TempDir()
 			GinkgoT().Setenv("TMPDIR", tmp)
@@ -422,7 +542,7 @@ var _ = Describe("DEB command contracts", func() {
 			})
 			DeferCleanup(func() { http.DefaultTransport = previous })
 			recorder.Fallback("dpkg", sdktest.Response{ExitCode: 1})
-			err := plugin.Execute("install", []string{"https://example.test/tool.deb"})
+			_, err := plugin.ExecuteRequest(context.Background(), debReq(sdk.CommandInstall, nil, "https://example.test/tool.deb"), nil)
 			Expect(err).To(MatchError(ContainSubstring("exit status 1")))
 			calls := recorder.Calls("dpkg")
 			Expect(calls).To(HaveLen(1))
@@ -432,29 +552,38 @@ var _ = Describe("DEB command contracts", func() {
 			Expect(entries).To(BeEmpty())
 		})
 	})
+
 	It("fails verification when the dependency query fails", func() {
 		recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libexample\n"})
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "libexample"}, sdktest.Response{ExitCode: 42})
-		err := plugin.Execute("verify", []string{file})
-		Expect(err).To(MatchError("failed to check dependencies for " + file + ": dpkg-query failed for libexample: exit status 42"))
-		Expect(exitCode(err)).To(Equal(42))
+		var stdout, stderr bytes.Buffer
+		resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq("verify", nil, file), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exitCode).To(Equal(42))
+		Expect(resp.Err()).To(MatchError(ContainSubstring("failed to check dependencies for " + file + ": dpkg-query failed for libexample: exit status 42")))
 	})
+
 	It("fails verification when the Depends field cannot be read", func() {
 		recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{ExitCode: 2})
-		err := plugin.Execute("verify", []string{file})
-		Expect(err).To(MatchError("failed to check dependencies for " + file + ": read Depends field: exit status 2"))
-		Expect(exitCode(err)).To(Equal(2))
+		var stdout, stderr bytes.Buffer
+		resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq("verify", nil, file), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exitCode).To(Equal(2))
+		Expect(resp.Err()).To(MatchError(ContainSubstring("failed to check dependencies for " + file + ": read Depends field: exit status 2")))
 	})
+
 	It("reports missing dependencies during verification without failing it", func() {
 		recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libexample\n"})
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "libexample"}, sdktest.Response{ExitCode: 1})
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
-			Expect(plugin.Execute("verify", []string{file})).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, debReq("verify", nil, file))
+			Expect(err).NotTo(HaveOccurred())
 		})
 		Expect(output).To(ContainSubstring("Missing dependencies: libexample"))
 	})
 
 	for _, cleanupFails := range []bool{false, true} {
+		cleanupFails := cleanupFails
 		It(fmt.Sprintf("preserves partial-download errors when cleanup failure is %t", cleanupFails), func() {
 			tmp := GinkgoT().TempDir()
 			GinkgoT().Setenv("TMPDIR", tmp)
@@ -468,14 +597,13 @@ var _ = Describe("DEB command contracts", func() {
 				Expect(entries).To(HaveLen(1))
 				partial = filepath.Join(tmp, entries[0].Name())
 				if cleanupFails {
-					// A nonempty directory at the partial file's path makes Remove fail.
 					Expect(os.Remove(partial)).To(Succeed())
 					Expect(os.Mkdir(partial, 0700)).To(Succeed())
 					Expect(os.WriteFile(filepath.Join(partial, "child"), []byte("fixture"), 0600)).To(Succeed())
 				}
 				return nil, cause
 			})
-			err := plugin.Execute("install", []string{"https://example.test/tool.deb"})
+			_, err := plugin.ExecuteRequest(context.Background(), debReq(sdk.CommandInstall, nil, "https://example.test/tool.deb"), nil)
 			Expect(errors.Is(err, cause)).To(BeTrue())
 			if cleanupFails {
 				Expect(err).To(MatchError(ContainSubstring("failed to remove partial download " + partial)))
@@ -490,14 +618,19 @@ var _ = Describe("DEB command contracts", func() {
 			Expect(recorder.Calls("dpkg")).To(BeEmpty())
 		})
 	}
+
 	It("skips absent packages without requesting elevation", func() {
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "git"}, sdktest.Response{ExitCode: 1})
-		Expect(plugin.Execute("remove", []string{"git"})).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandUninstall, nil, "git"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}))
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
+
 	It("rejects unknown commands without native calls", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("unknown").Build())
+		Expect(err).To(MatchError(ContainSubstring("unknown command")))
 		for _, exe := range []string{"dpkg", "dpkg-deb", "dpkg-query", "apt-get"} {
 			Expect(recorder.Calls(exe)).To(BeEmpty(), fmt.Sprint(exe))
 		}
@@ -525,7 +658,8 @@ var _ = Describe("DEB command contracts", func() {
 			}, nil
 		})
 
-		Expect(plugin.Execute("install", []string{"https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, "https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb"))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("dpkg")).To(HaveLen(1))
 	})
 
@@ -553,7 +687,8 @@ var _ = Describe("DEB command contracts", func() {
 			}, nil
 		})
 
-		Expect(plugin.Execute("install", []string{"https://lmstudio.ai/download/latest/linux/x64?format=deb"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, "https://lmstudio.ai/download/latest/linux/x64?format=deb"))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(requested).To(Equal([]string{
 			"https://lmstudio.ai/download/latest/linux/x64?format=deb",
 			"https://installers.lmstudio.ai/linux/x64/0.4.29-2/LM-Studio-0.4.29-2-x64.deb",
@@ -574,7 +709,7 @@ var _ = Describe("DEB command contracts", func() {
 			}, nil
 		})
 
-		err := plugin.Execute("install", []string{"https://lmstudio.ai/download/latest/linux/x64?format=deb"})
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, "https://lmstudio.ai/download/latest/linux/x64?format=deb"))
 		Expect(err).To(MatchError(ContainSubstring("localhost")))
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 	})
@@ -592,7 +727,7 @@ var _ = Describe("DEB command contracts", func() {
 			}, nil
 		})
 
-		err := plugin.Execute("install", []string{"https://lmstudio.ai/download/latest/linux/x64?format=deb"})
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, "https://lmstudio.ai/download/latest/linux/x64?format=deb"))
 		Expect(err).To(MatchError(ContainSubstring("downgrade")))
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 	})
@@ -610,7 +745,7 @@ var _ = Describe("DEB command contracts", func() {
 			}, nil
 		})
 
-		err := plugin.Execute("install", []string{"https://lmstudio.ai/download/latest/linux/x64?format=deb"})
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, "https://lmstudio.ai/download/latest/linux/x64?format=deb"))
 		Expect(err).To(MatchError(ContainSubstring("private IP")))
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 	})
@@ -637,7 +772,7 @@ var _ = Describe("DEB command contracts", func() {
 			}, nil
 		})
 
-		err := plugin.Execute("install", []string{"https://lmstudio.ai/download/latest/linux/x64?format=deb"})
+		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, "https://lmstudio.ai/download/latest/linux/x64?format=deb"))
 		Expect(err).To(MatchError(ContainSubstring("does not point to a .deb package")))
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 	})
@@ -646,11 +781,3 @@ var _ = Describe("DEB command contracts", func() {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
-func exitCode(err error) int {
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		return -1
-	}
-	return exitErr.ExitCode()
-}
