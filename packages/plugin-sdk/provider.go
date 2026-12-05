@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -238,12 +239,41 @@ func (p *Provider[Item, Settings]) ExecuteRequest(ctx context.Context, req Reque
 func (p *Provider[Item, Settings]) decodePayload(req Request) ([]Item, Settings, error) {
 	var settings Settings
 	if len(req.Settings) > 0 && string(req.Settings) != "null" {
-		if err := json.Unmarshal(req.Settings, &settings); err != nil {
+		if err := decodeSettings(req.Settings, &settings, req.Options.StrictSettings); err != nil {
 			return nil, settings, fmt.Errorf("decode settings for %s %s: %w", p.info.Name, req.Command, err)
 		}
 	}
-	items := make([]Item, 0, len(req.Items))
-	for i, raw := range req.Items {
+	// For a provider whose items run no command, words after -- only ended the
+	// flags: they are more operands (install git -- curl installs both).
+	raws := make([]json.RawMessage, 0, len(req.Items))
+	for _, raw := range req.Items {
+		command, ok := jsonKey(raw, "command")
+		if !ok || decodesKey[Item]("command", command) {
+			raws = append(raws, raw)
+			continue
+		}
+		var words []string
+		if err := json.Unmarshal(command, &words); err != nil {
+			return nil, settings, fmt.Errorf("%s %s does not run a command", p.info.Name, req.Command)
+		}
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &fields)
+		delete(fields, "command")
+		stripped, err := json.Marshal(fields)
+		if err != nil {
+			return nil, settings, err
+		}
+		raws = append(raws, stripped)
+		for _, word := range words {
+			extra, err := MarshalItem(PackagesItem{ID: word, Packages: []string{word}})
+			if err != nil {
+				return nil, settings, err
+			}
+			raws = append(raws, extra)
+		}
+	}
+	items := make([]Item, 0, len(raws))
+	for i, raw := range raws {
 		var item Item
 		if len(raw) > 0 && string(raw) != "null" {
 			if err := json.Unmarshal(raw, &item); err != nil {
@@ -543,4 +573,93 @@ func parseTransportArgs(args []string) (reqPath, respPath string, err error) {
 		return "", "", errors.New("both --request and --response file paths are required")
 	}
 	return reqPath, respPath, nil
+}
+
+// jsonKey returns the value of a key in a raw JSON object.
+func jsonKey(raw json.RawMessage, key string) (json.RawMessage, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, false
+	}
+	value, ok := fields[key]
+	return value, ok
+}
+
+// decodesKey reports whether decoding T uses the given key, as encoding/json
+// itself decides: it is false only when T rejects the key as unknown.
+func decodesKey[T any](key string, value json.RawMessage) bool {
+	probe, err := json.Marshal(map[string]json.RawMessage{key: value})
+	if err != nil {
+		return true
+	}
+	dec := json.NewDecoder(bytes.NewReader(probe))
+	dec.DisallowUnknownFields()
+	var target T
+	err = dec.Decode(&target)
+	return err == nil || !strings.Contains(err.Error(), "unknown field")
+}
+
+// decodeSettings decodes settings, turning the strings "true" and "false"
+// into booleans where encoding/json reports a bool field, so --detach=false
+// from a command line decodes. Any other mismatch is returned as is.
+func decodeSettings(raw json.RawMessage, target any, strict bool) error {
+	for range 64 {
+		err := unmarshalSettings(raw, target, strict)
+		var typeErr *json.UnmarshalTypeError
+		if !errors.As(err, &typeErr) || typeErr.Value != "string" || typeErr.Type == nil || typeErr.Type.Kind() != reflect.Bool {
+			return err
+		}
+		// Field is a path through embedded structs; settings keys are its last part.
+		field := typeErr.Field[strings.LastIndex(typeErr.Field, ".")+1:]
+		var values map[string]json.RawMessage
+		if json.Unmarshal(raw, &values) != nil {
+			return err
+		}
+		// encoding/json prefers an exact key match, then case-insensitive ones;
+		// convert the first of those still holding "true" or "false".
+		keys := []string{field}
+		for k := range values {
+			if k != field && strings.EqualFold(k, field) {
+				keys = append(keys, k)
+			}
+		}
+		fixed := false
+		for _, key := range keys {
+			switch string(values[key]) {
+			case `"true"`:
+				values[key], fixed = json.RawMessage("true"), true
+			case `"false"`:
+				values[key], fixed = json.RawMessage("false"), true
+			}
+			if fixed {
+				break
+			}
+		}
+		if !fixed {
+			return err
+		}
+		if raw, err = json.Marshal(values); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("too many boolean settings to convert")
+}
+
+// unmarshalSettings decodes settings. When strict, it refuses keys the
+// settings type does not define, so a mistyped or unsupported command-line
+// flag (such as --help) is reported instead of ignored while the command runs.
+// That includes --user for providers without a user setting.
+func unmarshalSettings(raw json.RawMessage, target any, strict bool) error {
+	if err := json.Unmarshal(raw, target); err != nil || !strict {
+		return err
+	}
+	probe := reflect.New(reflect.TypeOf(target).Elem()).Interface()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(probe)
+	if err != nil && strings.HasPrefix(err.Error(), "json: unknown field ") {
+		name := strings.Trim(strings.TrimPrefix(err.Error(), "json: unknown field "), `"`)
+		return fmt.Errorf("unsupported flag --%s", strings.ReplaceAll(name, "_", "-"))
+	}
+	return nil
 }

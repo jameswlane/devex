@@ -184,16 +184,18 @@ func prepareTransportFiles(req Request, privilege *OperationPrivilege) (runDir, 
 		return "", "", "", fmt.Errorf("marshal plugin request: %w", err)
 	}
 
-	runDir, err = os.MkdirTemp("", "devex-run-*")
+	dir, err := os.MkdirTemp("", "devex-run-*")
 	if err != nil {
 		return "", "", "", fmt.Errorf("create plugin run directory: %w", err)
 	}
+	// Error returns clear the named results, so cleanup holds its own copy.
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.RemoveAll(runDir)
+			_ = os.RemoveAll(dir)
 		}
 	}()
+	runDir = dir
 
 	reqPath = filepath.Join(runDir, "request.json")
 	reqFile, err := os.OpenFile(reqPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

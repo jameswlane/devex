@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -182,6 +183,215 @@ var _ = Describe("Plugin protocol v2", func() {
 		})
 	})
 
+	Describe("Decoding command-line requests", func() {
+		type flagSettings struct {
+			Detach bool   `json:"detach"`
+			Tag    string `json:"tag"`
+		}
+
+		It("decodes inline true and false into bool settings and keeps strings", func() {
+			p := sdk.NewProvider[sdk.PackagesItem, flagSettings](sdk.PluginInfo{Name: "flags"})
+			var got []flagSettings
+			p.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, items []sdk.PackagesItem, s flagSettings) ([]sdk.Result, error) {
+				got = append(got, s)
+				return []sdk.Result{{Item: items[0].ID, Status: sdk.StatusInstalled}}, nil
+			})
+			for _, args := range [][]string{{"alpine", "--detach=false", "--tag=true"}, {"alpine", "--detach=true"}, {"alpine", "--detach"}} {
+				req, err := sdk.RequestFromArgs(sdk.CommandInstall, args)
+				Expect(err).NotTo(HaveOccurred())
+				_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(exitCode).To(Equal(0))
+			}
+			Expect(got).To(Equal([]flagSettings{{Detach: false, Tag: "true"}, {Detach: true}, {Detach: true}}))
+		})
+
+		It("follows encoding/json for embedded, recursive and shadowed settings", func() {
+			type inner struct {
+				Tag  bool `json:"tag"`
+				Deep bool `json:"deep"`
+			}
+			type Recursive struct {
+				*Recursive
+				inner
+				Tag    string `json:"tag"`
+				Detach bool   `json:"detach"`
+			}
+			p := sdk.NewProvider[sdk.PackagesItem, Recursive](sdk.PluginInfo{Name: "nested"})
+			var got Recursive
+			p.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, items []sdk.PackagesItem, s Recursive) ([]sdk.Result, error) {
+				got = s
+				return []sdk.Result{{Item: items[0].ID, Status: sdk.StatusInstalled}}, nil
+			})
+			req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"alpine", "--detach=false", "--tag=true", "--deep=true"})
+			Expect(err).NotTo(HaveOccurred())
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(0))
+			Expect(got.Tag).To(Equal("true"))
+			Expect(got.Detach).To(BeFalse())
+			Expect(got.Deep).To(BeTrue())
+		})
+
+		It("converts only the key encoding/json matched to a bool field", func() {
+			type caseSettings struct {
+				Upper string `json:"TAG"`
+				Lower bool   `json:"tag"`
+			}
+			p := sdk.NewProvider[sdk.PackagesItem, caseSettings](sdk.PluginInfo{Name: "cased"})
+			var got caseSettings
+			p.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, items []sdk.PackagesItem, s caseSettings) ([]sdk.Result, error) {
+				got = s
+				return []sdk.Result{{Item: items[0].ID, Status: sdk.StatusInstalled}}, nil
+			})
+			req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"alpine", "--TAG=true", "--tag=true"})
+			Expect(err).NotTo(HaveOccurred())
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(0))
+			Expect(got).To(Equal(caseSettings{Upper: "true", Lower: true}))
+		})
+
+		It("refuses an unsupported flag before running and converts a case-insensitive bool", func() {
+			type upgradeSettings struct {
+				Detach bool `json:"detach"`
+			}
+			p := sdk.NewProvider[sdk.PackagesItem, upgradeSettings](sdk.PluginInfo{Name: "strict"})
+			var got []upgradeSettings
+			p.Handle(sdk.CommandUpgrade, func(_ context.Context, _ *sdk.CommandContext, _ []sdk.PackagesItem, s upgradeSettings) ([]sdk.Result, error) {
+				got = append(got, s)
+				return nil, nil
+			})
+			req, err := sdk.RequestFromArgs(sdk.CommandUpgrade, []string{"--help"})
+			Expect(err).NotTo(HaveOccurred())
+			var stderr bytes.Buffer
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(1))
+			Expect(stderr.String()).To(ContainSubstring("unsupported flag --help"))
+			Expect(got).To(BeEmpty())
+
+			// Structured requests (setup actions, agents) keep extra keys working.
+			structured := sdk.NewRequest(sdk.CommandUpgrade)
+			structured.Settings = json.RawMessage(`{"config":{},"detach":true}`)
+			_, exitCode, err = sdktest.RunProviderWithIO(context.Background(), p, structured, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(0))
+			Expect(got).To(Equal([]upgradeSettings{{Detach: true}}))
+
+			// --dry-run is the request option, never a setting.
+			dry, err := sdk.RequestFromArgs(sdk.CommandUpgrade, []string{"--dry-run"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dry.Options.DryRun).To(BeTrue())
+			Expect(dry.Settings).To(BeEmpty())
+
+			req, err = sdk.RequestFromArgs(sdk.CommandUpgrade, []string{"--DETACH=false", "--detach"})
+			Expect(err).NotTo(HaveOccurred())
+			_, exitCode, err = sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(0))
+			Expect(got).To(HaveLen(2))
+		})
+
+		It("expands words after -- for pointer items and keeps them as a command for map items", func() {
+			req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"git", "--", "curl"})
+			Expect(err).NotTo(HaveOccurred())
+			pointer := sdk.NewProvider[*sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "pointer"})
+			var ids []string
+			pointer.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, items []*sdk.PackagesItem, _ struct{}) ([]sdk.Result, error) {
+				var results []sdk.Result
+				for _, item := range items {
+					ids = append(ids, item.ID)
+					results = append(results, sdk.Result{Item: item.ID, Status: sdk.StatusInstalled})
+				}
+				return results, nil
+			})
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), pointer, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(0))
+			Expect(ids).To(Equal([]string{"git", "curl"}))
+
+			dynamic := sdk.NewProvider[map[string]any, struct{}](sdk.PluginInfo{Name: "dynamic"})
+			var command any
+			dynamic.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, items []map[string]any, _ struct{}) ([]sdk.Result, error) {
+				command = items[0]["command"]
+				return []sdk.Result{{Item: "git", Status: sdk.StatusInstalled}}, nil
+			})
+			_, exitCode, err = sdktest.RunProviderWithIO(context.Background(), dynamic, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(0))
+			Expect(command).To(Equal([]any{"curl"}))
+		})
+
+		It("decodes a null list setting as empty and --user=true as the user scope", func() {
+			var list struct {
+				Env sdk.StringList `json:"env"`
+			}
+			Expect(json.Unmarshal([]byte(`{"env":null}`), &list)).To(Succeed())
+			Expect(list.Env).To(BeNil())
+			req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"https://example.com/install.sh", "--user=true"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(req.Options.Scope).To(Equal(string(sdk.ScopeUser)))
+			req, err = sdk.RequestFromArgs(sdk.CommandInstall, []string{"https://example.com/install.sh", "--user=false"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(req.Options.Scope).To(BeEmpty())
+		})
+
+		It("treats words after -- as more operands for a provider whose items run no command", func() {
+			p := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "packages"})
+			var got []string
+			p.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, items []sdk.PackagesItem, _ struct{}) ([]sdk.Result, error) {
+				var results []sdk.Result
+				for _, item := range items {
+					got = append(got, item.Packages...)
+					results = append(results, sdk.Result{Item: item.ID, Status: sdk.StatusInstalled})
+				}
+				return results, nil
+			})
+			req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"git", "--", "curl", "-odd-name"})
+			Expect(err).NotTo(HaveOccurred())
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(0))
+			Expect(got).To(Equal([]string{"git", "curl", "-odd-name"}))
+		})
+
+		It("takes --scope and --dry-run as request options and refuses an unclear --dry-run", func() {
+			req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"git", "--scope=user", "--dry-run=TRUE"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(req.Options.Scope).To(Equal("user"))
+			Expect(req.Options.DryRun).To(BeTrue())
+			Expect(req.Settings).To(BeEmpty())
+			for _, args := range [][]string{{"git", "--dry-run=maybe"}, {"git", "--dry-run=true", "--dry-run=true"}, {"git", "--dry-run=false", "--dry-run"}, {"git", "--dry_run=false", "--dry-run"}, {"git", "-dry-run", "--dry-run=false"}} {
+				_, err := sdk.RequestFromArgs(sdk.CommandInstall, args)
+				Expect(err).To(MatchError(ContainSubstring("--dry-run")), strings.Join(args, " "))
+			}
+			for _, args := range [][]string{{"git", "--scope"}, {"git", "--scope=usr"}, {"git", "--scope=user", "--scope=system"}, {"git", "-scope=bogus"}, {"git", "--scope=user", "-scope=system"}} {
+				_, err := sdk.RequestFromArgs(sdk.CommandInstall, args)
+				Expect(err).To(MatchError(ContainSubstring("--scope")), strings.Join(args, " "))
+			}
+		})
+
+		It("refuses --user from providers without a user setting", func() {
+			p := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "scoped"})
+			ran := false
+			p.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, items []sdk.PackagesItem, _ struct{}) ([]sdk.Result, error) {
+				ran = true
+				return []sdk.Result{{Item: items[0].ID, Status: sdk.StatusInstalled}}, nil
+			})
+			for _, args := range [][]string{{"git", "--user"}, {"git", "--scope=user", "--user=maybe"}} {
+				req, err := sdk.RequestFromArgs(sdk.CommandInstall, args)
+				Expect(err).NotTo(HaveOccurred())
+				var stderr bytes.Buffer
+				_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, &stderr)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(exitCode).To(Equal(1), strings.Join(args, " "))
+				Expect(stderr.String()).To(ContainSubstring("unsupported flag --user"))
+			}
+			Expect(ran).To(BeFalse())
+		})
+	})
+
 	Describe("Version refusal in both directions", func() {
 		It("refuses on the plugin side when request api_version differs from provider version", func() {
 			p := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "strict-plugin"})
@@ -310,6 +520,9 @@ var _ = Describe("Plugin protocol v2", func() {
 		})
 
 		It("builds the right ExecutionRequest under privilege elevation and preserves transport paths", func() {
+			if runtime.GOOS == "windows" {
+				Skip("POSIX executable fixtures")
+			}
 			origResolver, origAdapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
 			DeferCleanup(func() {
 				sdk.NewPrivilegeResolver = origResolver
@@ -423,6 +636,44 @@ var _ = Describe("Plugin protocol v2", func() {
 				"verbose": true,
 			}))
 			Expect(pos).To(Equal([]string{"docker", "git"}))
+			Expect(scope).To(Equal("user"))
+		})
+
+		It("gives the command after -- to the last item", func() {
+			req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"ghcr.io/mlflow/mlflow:v3", "--name=mlflow", "--", "mlflow", "server", "--host", "0.0.0.0"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(req.Items).To(HaveLen(1))
+			var item struct {
+				ID      string   `json:"id"`
+				Command []string `json:"command"`
+			}
+			Expect(json.Unmarshal(req.Items[0], &item)).To(Succeed())
+			Expect(item.ID).To(Equal("ghcr.io/mlflow/mlflow:v3"))
+			Expect(item.Command).To(Equal([]string{"mlflow", "server", "--host", "0.0.0.0"}))
+			Expect(string(req.Settings)).To(Equal(`{"name":"mlflow"}`))
+
+			// Before any operand, "--" only ends the flags.
+			req, err = sdk.RequestFromArgs(sdk.CommandUninstall, []string{"--purge", "--", "-odd-name"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(req.Items).To(HaveLen(1))
+			Expect(string(req.Items[0])).To(ContainSubstring(`"id":"-odd-name"`))
+			Expect(string(req.Items[0])).NotTo(ContainSubstring("command"))
+		})
+
+		It("decodes a list setting given once or repeated", func() {
+			var settings struct {
+				Env sdk.StringList `json:"env"`
+			}
+			Expect(json.Unmarshal([]byte(`{"env":"A=1"}`), &settings)).To(Succeed())
+			Expect(settings.Env).To(Equal(sdk.StringList{"A=1"}))
+			Expect(json.Unmarshal([]byte(`{"env":["A=1","B=2"]}`), &settings)).To(Succeed())
+			Expect(settings.Env).To(Equal(sdk.StringList{"A=1", "B=2"}))
+		})
+
+		It("selects the user scope from a bare --user and keeps the setting", func() {
+			settings, pos, scope := sdk.ParseFlagArgs([]string{"--user", "https://example.com/install.sh"})
+			Expect(settings).To(Equal(map[string]any{"user": true}))
+			Expect(pos).To(Equal([]string{"https://example.com/install.sh"}))
 			Expect(scope).To(Equal("user"))
 		})
 	})

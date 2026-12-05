@@ -1,9 +1,12 @@
 package sdk
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -47,6 +50,32 @@ type RequestOptions struct {
 	DryRun     bool   `json:"dry_run,omitempty"`
 	Unattended bool   `json:"unattended,omitempty"`
 	Scope      string `json:"scope,omitempty"`
+	// StrictSettings marks settings typed on a command line: the provider
+	// refuses a key it does not define instead of ignoring it.
+	StrictSettings bool `json:"strict_settings,omitempty"`
+}
+
+// StringList is a list setting that also accepts a single string, because a
+// flag given once (--env=A=1) arrives as a string and given twice as a list.
+type StringList []string
+
+// UnmarshalJSON accepts a JSON string or an array of strings.
+func (l *StringList) UnmarshalJSON(data []byte) error {
+	if string(bytes.TrimSpace(data)) == "null" {
+		*l = nil
+		return nil
+	}
+	var one string
+	if err := json.Unmarshal(data, &one); err == nil {
+		*l = StringList{one}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(data, &many); err != nil {
+		return err
+	}
+	*l = many
+	return nil
 }
 
 // PackagesItem is the default item type for simple package manager providers.
@@ -257,6 +286,10 @@ func ParseFlagArgs(args []string) (settings map[string]any, positional []string,
 				scope = s
 			}
 		}
+		// A bare --user selects the user scope, as the argv flag privilege did.
+		if key == "user" && (val == true || val == "true") && scope == "" {
+			scope = string(ScopeUser)
+		}
 		existing, seen := settings[key]
 		if !seen {
 			settings[key] = val
@@ -324,4 +357,88 @@ func requestItemID(raw json.RawMessage) string {
 		return ""
 	}
 	return envelope.ID
+}
+
+// RequestFromArgs builds a v2 request from a command name and argv-style
+// arguments, as template steps and "devex plugin run" give them. Flags become
+// settings (values inline, as --key=value) and each operand becomes an item.
+// After an operand, everything following "--" is the command that item runs
+// (an image and its server command); before any operand, "--" only ends the
+// flags, so the words after it are operands.
+func RequestFromArgs(command string, args []string) (Request, error) {
+	req := NewRequest(command)
+	var tail []string
+	if i := slices.Index(args, "--"); i >= 0 {
+		args, tail = args[:i], args[i+1:]
+	}
+	// Request options must be unambiguous: one --dry-run and one valid --scope.
+	counts := map[string]int{}
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") || len(arg) < 2 {
+			continue
+		}
+		// Match keys as ParseFlagArgs does, so -scope or --dry_run count too.
+		rawKey, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		switch name := normalizeFlagKey(rawKey); name {
+		case "dry_run":
+			counts["--dry-run"]++
+		case "scope":
+			counts["--scope"]++
+			if !hasValue || !slices.Contains([]string{"user", "system", "machine"}, value) {
+				return Request{}, fmt.Errorf("invalid --scope: use --scope=user, --scope=system or --scope=machine")
+			}
+		}
+	}
+	for name, n := range counts {
+		if n > 1 {
+			return Request{}, fmt.Errorf("%s given more than once", name)
+		}
+	}
+	settings, positional, scope := ParseFlagArgs(args)
+	if scope != "" {
+		req.Options.Scope = scope
+	}
+	// --scope and --dry-run are request options, not provider settings.
+	delete(settings, "scope")
+	if dryRun, ok := settings["dry_run"]; ok {
+		switch v := dryRun.(type) {
+		case bool:
+			req.Options.DryRun = v
+		case string:
+			parsed, err := strconv.ParseBool(v)
+			if err != nil {
+				return Request{}, fmt.Errorf("invalid --dry-run value %q: use --dry-run or --dry-run=true|false", v)
+			}
+			req.Options.DryRun = parsed
+		default:
+			return Request{}, fmt.Errorf("--dry-run given more than once")
+		}
+		delete(settings, "dry_run")
+	}
+	req.Options.StrictSettings = true
+	if len(settings) > 0 {
+		raw, err := MarshalSettings(settings)
+		if err != nil {
+			return Request{}, err
+		}
+		req.Settings = raw
+	}
+	if len(positional) == 0 {
+		positional, tail = tail, nil
+	}
+	for i, pos := range positional {
+		item := struct {
+			PackagesItem
+			Command []string `json:"command,omitempty"`
+		}{PackagesItem: PackagesItem{ID: pos, Packages: []string{pos}}}
+		if i == len(positional)-1 {
+			item.Command = tail
+		}
+		raw, err := MarshalItem(item)
+		if err != nil {
+			return Request{}, err
+		}
+		req.Items = append(req.Items, raw)
+	}
+	return req, nil
 }
