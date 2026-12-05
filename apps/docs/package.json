@@ -16,11 +16,11 @@
 	},
 	"dependencies": {
 		"@vercel/analytics": "^2.0.1",
-		"@vercel/speed-insights": "^2.1.0",
-		"fumadocs-core": "16.19.7",
-		"fumadocs-mdx": "15.6.4",
-		"fumadocs-ui": "16.19.7",
-		"next": "16.4.6",
+		"@vercel/speed-insights": "^2.1.1",
+		"fumadocs-core": "16.19.9",
+		"fumadocs-mdx": "15.6.5",
+		"fumadocs-ui": "16.19.9",
+		"next": "16.5.0",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1"
 	},
@@ -31,7 +31,7 @@
 		"@types/node": "26.6.11",
 		"@types/react": "^19.3.3",
 		"@types/react-dom": "^19.3.0",
-		"postcss": "^8.5.33",
+		"postcss": "^8.5.34",
 		"tailwindcss": "^4.3.5",
 		"typescript": "^7.0.2"
 	}
