@@ -33,31 +33,56 @@ func absent(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(exitErr.Stderr) == 0
 }
 
-func (p *YumPlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
+func rpmIsInstalled(ctx context.Context, pkg string) (bool, error) {
+	_, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-q", "--", pkg)
+	if err == nil {
+		return true, nil
 	}
-	for _, pkg := range args {
+	if absent(err) {
+		return false, nil
+	}
+	return false, queryFailure(fmt.Sprintf("RPM query failed for %q", pkg), err)
+}
+
+func (p *YumPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []YumItem, _ YumSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	packages, err := collectPackages(items)
+	if err != nil {
+		return nil, err
+	}
+	for _, pkg := range packages {
 		if !rpmPackageName.MatchString(pkg) {
-			return fmt.Errorf("invalid RPM package name %q", pkg)
+			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
 		}
 	}
-	var missing []string
-	for _, pkg := range args {
-		_, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-q", "--", pkg)
-		if err == nil {
-			continue
-		}
-		if absent(err) {
-			missing = append(missing, pkg)
-			continue
-		}
-		return queryFailure(fmt.Sprintf("RPM query failed for %q", pkg), err)
+	if _, err := p.backend(); err != nil {
+		return nil, err
 	}
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
+
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allInstalled := true
+		for _, pkg := range item.effectivePackages() {
+			installed, err := rpmIsInstalled(ctx, pkg)
+			if err != nil {
+				return results, err
+			}
+			if !installed {
+				allInstalled = false
+			}
+		}
+		status := sdk.StatusInstalled
+		if !allInstalled {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
 	}
-	return nil
+	return results, nil
 }
 
 // requireInstalledMatch checks the local RPM database for spec the way
@@ -89,7 +114,6 @@ func requireInstalledMatch(ctx context.Context, spec string) error {
 				epoch = "0"
 			}
 			nvr := name + "-" + version + "-" + release
-			// The forms YUM's parsePackages matches a pattern against.
 			for _, candidate := range []string{
 				name,
 				name + "." + arch,
