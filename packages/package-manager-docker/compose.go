@@ -107,13 +107,16 @@ func (d *DockerInstaller) handleCompose(ctx context.Context, cc *sdk.CommandCont
 	if detach {
 		rawArgs = append(rawArgs, "--detach")
 	}
+	if settings.WithVolumes {
+		rawArgs = append(rawArgs, "--volumes")
+	}
 
 	composeArgs, err := d.BuildDockerComposeArgs(rawArgs)
 	if err != nil {
 		return nil, err
 	}
 	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: "compose", Status: sdk.StatusPlanned}}, nil
+		return composeResults(items, sdk.StatusPlanned), nil
 	}
 
 	composeCmd := "docker"
@@ -135,5 +138,17 @@ func (d *DockerInstaller) handleCompose(ctx context.Context, cc *sdk.CommandCont
 	if err := d.runDockerTool(ctx, composeCmd, composeArgs...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: "compose", Status: sdk.StatusInstalled}}, nil
+	return composeResults(items, sdk.StatusInstalled), nil
+}
+
+// composeResults answers every request item: one compose call serves them all.
+func composeResults(items []DockerItem, status sdk.ResultStatus) []sdk.Result {
+	if len(items) == 0 {
+		return []sdk.Result{{Item: "compose", Status: status}}
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{Item: item.itemID(), Status: status})
+	}
+	return results
 }

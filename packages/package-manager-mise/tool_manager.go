@@ -222,11 +222,6 @@ func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 	return results, nil
 }
 
-// handleUpdate updates Mise plugins and tool versions.
-func (m *MisePlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
-	return m.handleUpgrade(ctx, cc, items, settings)
-}
-
 // handleUpgrade upgrades Mise plugins and tool versions.
 func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []MiseItem, _ MiseSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {

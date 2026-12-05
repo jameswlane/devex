@@ -140,39 +140,13 @@ func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings Cur
 			if b, ok := val.(bool); ok && b {
 				res.userScope = true
 			}
-		case "artifact_path":
-			if s, ok := val.(string); ok {
-				res.verification.CachedPath = s
-			}
-		case "verification_policy":
-			if s, ok := val.(string); ok {
-				res.verification.Policy = s
-			}
-		case "sha256":
-			if s, ok := val.(string); ok {
-				res.verification.SHA256 = s
-			}
-		case "signature_url":
-			if s, ok := val.(string); ok {
-				res.verification.SignatureURL = s
-			}
-		case "public_key":
-			if s, ok := val.(string); ok {
-				res.verification.PublicKeyPath = s
-			}
-		case "signer_fingerprint", "fingerprint":
-			if s, ok := val.(string); ok {
-				res.verification.Fingerprint = s
-			}
 		}
 	}
-
-	if res.verification.Policy != "" && res.verification.Policy != "required" && res.verification.Policy != "optional" {
-		return res, fmt.Errorf("unknown verification policy %q", res.verification.Policy)
+	verification, err := sdk.VerificationFromOptions(res.verification, item.Options)
+	if err != nil {
+		return res, err
 	}
-	if res.verification.CachedPath != "" && res.verification.SHA256 == "" {
-		return res, fmt.Errorf("--artifact-path requires a pinned --sha256")
-	}
+	res.verification = verification
 	return res, nil
 }
 

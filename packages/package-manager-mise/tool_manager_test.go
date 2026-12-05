@@ -84,7 +84,7 @@ var _ = Describe("Tool Manager", func() {
 
 	Describe("update and upgrade", func() {
 		It("should return error for invalid tool specification", func() {
-			_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq("update", "node;echo hacked"))
+			_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUpgrade, "node;echo hacked"))
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("invalid tool specification"))
 		})

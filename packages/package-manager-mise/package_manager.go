@@ -69,7 +69,6 @@ func (m *MisePlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandIsInstalled, m.handleIsInstalled)
 	prov.Handle(sdk.CommandUpgrade, m.handleUpgrade)
 	prov.Handle(sdk.CommandList, m.handleList)
-	prov.Handle("update", m.handleUpdate)
 	prov.Handle("search", m.handleSearch)
 	prov.HandleDescribe(m.handleDescribe)
 	m.provider = prov

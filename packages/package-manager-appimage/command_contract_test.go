@@ -22,10 +22,7 @@ import (
 
 func appimageInstallReq(url, name string, opts map[string]any) sdk.Request {
 	return sdktest.NewRequest(sdk.CommandInstall).
-		Items(
-			sdk.PackagesItem{ID: url, Packages: []string{url}, Options: opts},
-			sdk.PackagesItem{ID: name, Packages: []string{name}, Options: opts},
-		).
+		Item(sdk.PackagesItem{ID: name, Packages: []string{url, name}, Options: opts}).
 		Build()
 }
 

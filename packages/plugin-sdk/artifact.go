@@ -110,52 +110,47 @@ func VerifyArtifact(ctx context.Context, path string, metadata ArtifactVerificat
 	return result, ctx.Err()
 }
 
-// ParseVerificationArgs removes integrity options from a direct download request.
-// One metadata set applies to one artifact, preventing accidental pin reuse.
-func ParseVerificationArgs(args []string) ([]string, ArtifactVerification, error) {
-	metadata := ArtifactVerification{}
-	var rest []string
-	for i := 0; i < len(args); i++ {
-		var target *string
-		switch args[i] {
-		case "--artifact-path":
-			target = &metadata.CachedPath
-		case "--verification-policy":
-			target = &metadata.Policy
-		case "--sha256":
-			target = &metadata.SHA256
-		case "--signature-url":
-			target = &metadata.SignatureURL
-		case "--public-key":
-			target = &metadata.PublicKeyPath
-		case "--signer-fingerprint":
-			target = &metadata.Fingerprint
-		}
-		if target == nil {
-			rest = append(rest, args[i])
+// VerificationFromOptions applies the integrity keys of a request item's
+// options (the --key=value flags that Arguments encodes, parsed by
+// ParseFlagArgs) on top of base, and validates the result. One metadata set
+// applies to one artifact, preventing accidental pin reuse.
+func VerificationFromOptions(base ArtifactVerification, options map[string]any) (ArtifactVerification, error) {
+	metadata := base
+	for key, value := range options {
+		text, ok := value.(string)
+		if !ok {
 			continue
 		}
-		if i+1 == len(args) {
-			return nil, metadata, fmt.Errorf("missing value for %s", args[i])
+		switch key {
+		case "artifact_path":
+			metadata.CachedPath = text
+		case "verification_policy":
+			metadata.Policy = text
+		case "sha256":
+			metadata.SHA256 = text
+		case "signature_url":
+			metadata.SignatureURL = text
+		case "public_key":
+			metadata.PublicKeyPath = text
+		case "signer_fingerprint":
+			metadata.Fingerprint = text
 		}
-		i++
-		*target = args[i]
 	}
 	if metadata.Policy != "" && metadata.Policy != "required" && metadata.Policy != "optional" {
-		return nil, metadata, fmt.Errorf("unknown verification policy %q", metadata.Policy)
+		return metadata, fmt.Errorf("unknown verification policy %q", metadata.Policy)
 	}
 	if metadata.CachedPath != "" && metadata.SHA256 == "" {
-		return nil, metadata, fmt.Errorf("--artifact-path requires a pinned --sha256")
+		return metadata, fmt.Errorf("artifact_path requires a pinned sha256")
 	}
-	return rest, metadata, nil
+	return metadata, nil
 }
 
-// Arguments encodes metadata for plugin argv dispatch without shell interpolation.
+// Arguments encodes metadata as inline --key=value flags for a plugin request.
 func (m ArtifactVerification) Arguments() []string {
 	var args []string
 	for _, entry := range [][2]string{{"--artifact-path", m.CachedPath}, {"--verification-policy", m.Policy}, {"--sha256", m.SHA256}, {"--signature-url", m.SignatureURL}, {"--public-key", m.PublicKeyPath}, {"--signer-fingerprint", m.Fingerprint}} {
 		if entry[1] != "" {
-			args = append(args, entry[0], entry[1])
+			args = append(args, entry[0]+"="+entry[1])
 		}
 	}
 	return args

@@ -169,7 +169,7 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 	}
 	// A plugin that exits successfully must still answer every item; a
 	// missing result is a failure, not a silent success.
-	if len(req.Items) > 0 {
+	if len(req.Items) > 0 && req.Command != CommandDescribe && req.Command != CommandSchema {
 		synthesizeMissingFailures(&resp, req, errors.New("plugin exited without reporting a result for this item"), "")
 	}
 	if resErr := resp.Err(); resErr != nil {

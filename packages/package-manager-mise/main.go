@@ -46,11 +46,6 @@ func NewMisePlugin() *MisePlugin {
 				Usage:       "Upgrade Mise plugins and installed tools",
 			},
 			{
-				Name:        "update",
-				Description: "Update Mise plugins and tool versions",
-				Usage:       "Update Mise plugins and installed tools",
-			},
-			{
 				Name:        "search",
 				Description: "Search for available tools",
 				Usage:       "Search for available development tools and versions",

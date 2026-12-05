@@ -242,10 +242,40 @@ func MarshalSettings(v any) (json.RawMessage, error) {
 	return json.RawMessage(data), nil
 }
 
-// ParseFlagArgs converts CLI-style flag tokens (--flag, --flag value, --flag=value)
-// into a settings map (dash->underscore keys, bare flags -> true), remaining
-// positional arguments, and any extracted scope value.
+// ParseFlagArgs converts CLI-style flag tokens (--flag, --flag=value, -f,
+// -f=value) into a settings map (dash->underscore keys, bare flags -> true,
+// repeated value flags -> a list), remaining positional arguments, and any
+// extracted scope value. Values are only taken inline, because a bare flag
+// followed by a word is ambiguous ("--cask docker").
 func ParseFlagArgs(args []string) (settings map[string]any, positional []string, scope string) {
+	set := func(key string, val any) {
+		if settings == nil {
+			settings = make(map[string]any)
+		}
+		if key == "scope" {
+			if s, ok := val.(string); ok {
+				scope = s
+			}
+		}
+		existing, seen := settings[key]
+		if !seen {
+			settings[key] = val
+			return
+		}
+		// A repeated value flag (such as several -e or --env options) keeps
+		// every value; a repeated bare flag stays true.
+		if _, isBool := val.(bool); isBool {
+			return
+		}
+		switch prev := existing.(type) {
+		case []any:
+			settings[key] = append(prev, val)
+		case bool:
+			settings[key] = val
+		default:
+			settings[key] = []any{prev, val}
+		}
+	}
 	for i := 0; i < len(args); i++ {
 		token := args[i]
 		if token == "--" {
@@ -254,36 +284,23 @@ func ParseFlagArgs(args []string) (settings map[string]any, positional []string,
 		}
 		if strings.HasPrefix(token, "--") && len(token) > 2 {
 			body := token[2:]
-			if settings == nil {
-				settings = make(map[string]any)
-			}
 			if rawKey, val, hasEq := strings.Cut(body, "="); hasEq {
-				key := normalizeFlagKey(rawKey)
-				settings[key] = val
-				if key == "scope" {
-					scope = val
-				}
+				set(normalizeFlagKey(rawKey), val)
 				continue
 			}
-			key := normalizeFlagKey(body)
-			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				val := args[i+1]
-				i++
-				settings[key] = val
-				if key == "scope" {
-					scope = val
-				}
-			} else {
-				settings[key] = true
-			}
+			// A value always travels inline (--file=compose.yml): a bare
+			// --flag is true, so "--cask docker" keeps docker positional.
+			set(normalizeFlagKey(body), true)
 			continue
 		}
 		if strings.HasPrefix(token, "-") && len(token) > 1 {
-			if settings == nil {
-				settings = make(map[string]any)
+			// Short flags take a value only inline (-p=8080:80); a separate
+			// token stays positional because a bare short flag is ambiguous.
+			if rawKey, val, hasEq := strings.Cut(token[1:], "="); hasEq {
+				set(normalizeFlagKey(rawKey), val)
+				continue
 			}
-			key := normalizeFlagKey(token[1:])
-			settings[key] = true
+			set(normalizeFlagKey(token[1:]), true)
 			continue
 		}
 		positional = append(positional, token)

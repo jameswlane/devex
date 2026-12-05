@@ -118,8 +118,9 @@ var _ = Describe("OpenPGP signed-message artifact signatures", func() {
 			Expect(result.SignatureVerified).To(BeTrue())
 		})
 
-		It("keeps the built-in key across plugin argv dispatch", func() {
-			_, parsed, err := sdk.ParseVerificationArgs(miseMetadata().Arguments())
+		It("keeps the built-in key across a plugin request", func() {
+			options, _, _ := sdk.ParseFlagArgs(miseMetadata().Arguments())
+			parsed, err := sdk.VerificationFromOptions(sdk.ArtifactVerification{}, options)
 			Expect(err).NotTo(HaveOccurred())
 			result, err := sdk.VerifyArtifact(context.Background(), "testdata/mise/install.sh", parsed)
 			Expect(err).NotTo(HaveOccurred())

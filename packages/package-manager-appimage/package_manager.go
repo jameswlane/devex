@@ -134,37 +134,11 @@ func extractAppImageOptions(item AppimageItem, settings AppimageSettings) (strin
 			if b, ok := val.(bool); ok && b {
 				location = "gui"
 			}
-		case "artifact_path":
-			if s, ok := val.(string); ok {
-				v.CachedPath = s
-			}
-		case "verification_policy":
-			if s, ok := val.(string); ok {
-				v.Policy = s
-			}
-		case "sha256":
-			if s, ok := val.(string); ok {
-				v.SHA256 = s
-			}
-		case "signature_url":
-			if s, ok := val.(string); ok {
-				v.SignatureURL = s
-			}
-		case "public_key":
-			if s, ok := val.(string); ok {
-				v.PublicKeyPath = s
-			}
-		case "signer_fingerprint", "fingerprint":
-			if s, ok := val.(string); ok {
-				v.Fingerprint = s
-			}
 		}
 	}
-	if v.Policy != "" && v.Policy != "required" && v.Policy != "optional" {
-		return location, v, fmt.Errorf("unknown verification policy %q", v.Policy)
-	}
-	if v.CachedPath != "" && v.SHA256 == "" {
-		return location, v, fmt.Errorf("--artifact-path requires a pinned --sha256")
+	v, err := sdk.VerificationFromOptions(v, item.Options)
+	if err != nil {
+		return location, v, err
 	}
 	return location, v, nil
 }
@@ -172,26 +146,6 @@ func extractAppImageOptions(item AppimageItem, settings AppimageSettings) (strin
 func resolveAppImageInstallSpecs(items []AppimageItem, settings AppimageSettings) ([]appImageInstallSpec, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("usage: <download_url> <binary_name> [flags]")
-	}
-
-	// Support the CLI InstallArtifact shape: two positional PackagesItems [url, binaryName]
-	// where neither has an explicit URL/BinaryName or 2+ Packages.
-	if len(items) == 2 && items[0].URL == "" && items[1].URL == "" && items[0].BinaryName == "" && items[1].BinaryName == "" {
-		v0 := items[0].effectiveValues()
-		v1 := items[1].effectiveValues()
-		if len(v0) == 1 && len(v1) == 1 {
-			loc, ver, err := extractAppImageOptions(items[0], settings)
-			if err != nil {
-				return nil, err
-			}
-			return []appImageInstallSpec{{
-				id:           v1[0],
-				downloadURL:  v0[0],
-				binaryName:   v1[0],
-				location:     loc,
-				verification: ver,
-			}}, nil
-		}
 	}
 
 	specs := make([]appImageInstallSpec, 0, len(items))

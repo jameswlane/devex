@@ -122,33 +122,7 @@ func extractDebVerification(item DebItem, settings DebSettings) (sdk.ArtifactVer
 		PublicKeyPath: firstNonEmpty(item.PublicKey, settings.PublicKey),
 		Fingerprint:   firstNonEmpty(item.SignerFingerprint, settings.SignerFingerprint),
 	}
-	for key, val := range item.Options {
-		s, ok := val.(string)
-		if !ok {
-			continue
-		}
-		switch key {
-		case "artifact_path":
-			v.CachedPath = s
-		case "verification_policy":
-			v.Policy = s
-		case "sha256":
-			v.SHA256 = s
-		case "signature_url":
-			v.SignatureURL = s
-		case "public_key":
-			v.PublicKeyPath = s
-		case "signer_fingerprint", "fingerprint":
-			v.Fingerprint = s
-		}
-	}
-	if v.Policy != "" && v.Policy != "required" && v.Policy != "optional" {
-		return v, fmt.Errorf("unknown verification policy %q", v.Policy)
-	}
-	if v.CachedPath != "" && v.SHA256 == "" {
-		return v, fmt.Errorf("--artifact-path requires a pinned --sha256")
-	}
-	return v, nil
+	return sdk.VerificationFromOptions(v, item.Options)
 }
 
 func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {

@@ -24,7 +24,7 @@ var _ = Describe("Unattended mise execution", func() {
 		Expect(err).To(Succeed())
 		_, err = sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUninstall, "node@22"))
 		Expect(err).To(Succeed())
-		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Build())
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).Build())
 		Expect(err).To(Succeed())
 
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
@@ -42,7 +42,7 @@ var _ = Describe("Unattended mise execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewMisePlugin()
 
-		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq("update", "node@24", "java@21"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUpgrade, "node@24", "java@21"))
 		Expect(err).To(Succeed())
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
 			{Args: []string{"upgrade", "node@24", "java@21"}},

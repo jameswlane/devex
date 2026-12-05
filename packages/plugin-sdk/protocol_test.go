@@ -383,9 +383,9 @@ var _ = Describe("Plugin protocol v2", func() {
 		It("converts CLI flags into underscore-keyed settings, positional args, and scope", func() {
 			settings, pos, scope := sdk.ParseFlagArgs([]string{
 				"--add-user",
-				"--name", "Alice Smith",
+				"--name=Alice Smith",
 				"--scope=machine",
-				"--expected-plan", "abc123",
+				"--expected-plan=abc123",
 				"--dry-run",
 				"--",
 				"--literal-arg",
@@ -402,13 +402,27 @@ var _ = Describe("Plugin protocol v2", func() {
 			Expect(scope).To(Equal("machine"))
 		})
 
-		It("handles trailing bare flags and positional arguments without values", func() {
-			settings, pos, scope := sdk.ParseFlagArgs([]string{"--scope", "user", "git", "curl", "--verbose"})
+		It("keeps inline short-flag values and every value of a repeated flag", func() {
+			settings, pos, _ := sdk.ParseFlagArgs([]string{
+				"--name=postgres16", "--restart=unless-stopped", "-p=127.0.0.1:5432:5432",
+				"-e=POSTGRES_HOST_AUTH_METHOD=trust", "-e=PGDATA=/data", "-d", "-d",
+			})
+			Expect(pos).To(BeEmpty())
+			Expect(settings).To(HaveKeyWithValue("name", "postgres16"))
+			Expect(settings).To(HaveKeyWithValue("restart", "unless-stopped"))
+			Expect(settings).To(HaveKeyWithValue("p", "127.0.0.1:5432:5432"))
+			Expect(settings).To(HaveKeyWithValue("e", []any{"POSTGRES_HOST_AUTH_METHOD=trust", "PGDATA=/data"}))
+			Expect(settings).To(HaveKeyWithValue("d", true))
+		})
+
+		It("keeps the word after a bare flag positional", func() {
+			settings, pos, scope := sdk.ParseFlagArgs([]string{"--cask", "docker", "git", "--scope=user", "--verbose"})
 			Expect(settings).To(Equal(map[string]any{
+				"cask":    true,
 				"scope":   "user",
 				"verbose": true,
 			}))
-			Expect(pos).To(Equal([]string{"git", "curl"}))
+			Expect(pos).To(Equal([]string{"docker", "git"}))
 			Expect(scope).To(Equal("user"))
 		})
 	})
