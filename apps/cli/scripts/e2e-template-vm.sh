@@ -4,8 +4,9 @@
 # Boots a distribution cloud image on a throwaway qcow2 overlay, runs
 # `devex install --template` as a normal user with only the documented
 # prerequisites installed, then checks from a new login that the template's
-# tools, services and containers work. Plugins come from the plugin registry, so
-# the run exercises what users receive. Logs land in
+# tools, services and containers work. Released CLI runs use the plugin
+# registry, so they exercise what users receive; source runs install plugins
+# built from the checkout. Logs land in
 # ./artifacts/vm-templates/<distro>-<template>; the VM and its disk are destroyed
 # on exit.
 #
@@ -88,9 +89,11 @@ main() {
 	trap cleanup EXIT
 	trap 'exit 130' INT TERM
 
+	build_source_plugins
 	boot_vm
 	upload "$WORK/devex" "$GUEST_DIR/template-check.sh"
 	guest "timeout 600 cloud-init status --wait >/dev/null; sudo ln -sf /var/tmp/devex-vm-bin/devex /usr/local/bin/devex"
+	install_source_plugins
 
 	guest "DEVEX_REGISTRY_CI=1 bash /var/tmp/devex-vm-bin/template-check.sh prepare $TEMPLATE" 2>&1 | tee "$ARTIFACTS/prepare.log" >&2
 

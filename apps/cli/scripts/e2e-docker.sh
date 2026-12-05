@@ -128,22 +128,19 @@ build_binaries() {
 			-o "$context/e2e.test" ./test/e2e
 	)
 
-	# Source runs rebuild the native plugins too, so PR changes cannot be masked
-	# by the registry's latest release. Released CLI runs retain released plugins.
+	# Source runs rebuild every plugin, so PR changes (including protocol
+	# changes the released plugins don't speak yet) cannot be masked by the
+	# registry's latest release. Released CLI runs retain released plugins.
 	mkdir -p "$context/testdata/plugins"
 	if [[ -z "${E2E_DEVEX_BINARY:-}" ]]; then
-		local methods=(apt)
-		case "$DISTRO" in
-		fedora-* | centos-stream-*) methods=(dnf rpm) ;;
-		opensuse-*) methods=(zypper) ;;
-		arch) methods=(pacman) ;;
-		esac
-		local method
-		for method in "${methods[@]}"; do
-			log "building package-manager-$method from source (linux/$goarch)"
+		local dir name
+		for dir in "$CLI_DIR"/../../packages/*/; do
+			name="$(basename "$dir")"
+			[[ "$name" != plugin-sdk && -f "$dir/main.go" ]] || continue
+			log "building $name from source (linux/$goarch)"
 			(
-				cd "$CLI_DIR/../../packages/package-manager-$method"
-				CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go build -trimpath -o "$context/testdata/plugins/package-manager-$method" .
+				cd "$dir"
+				CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go build -trimpath -o "$context/testdata/plugins/$name" .
 			)
 		done
 	fi

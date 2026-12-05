@@ -93,6 +93,29 @@ build_devex() {
 		-ldflags "-s -w -X main.version=${version#v}" -o "$WORK/devex" ./cmd/main.go)
 }
 
+# Source runs stage every plugin built from this checkout, so PR changes
+# (including protocol changes the released plugins don't speak yet) are tested.
+# Released CLI runs (E2E_DEVEX_BINARY) keep the registry's plugins.
+build_source_plugins() {
+	[[ -z "${E2E_DEVEX_BINARY:-}" ]] || return 0
+	local dir name
+	mkdir -p "$WORK/plugins"
+	for dir in "$CLI_DIR"/../../packages/*/; do
+		name="$(basename "$dir")"
+		[[ "$name" != plugin-sdk && -f "$dir/main.go" ]] || continue
+		(cd "$dir" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$WORK/plugins/devex-plugin-$name" .)
+	done
+	log "built $(find "$WORK/plugins" -type f | wc -l) plugins from source (linux/amd64)"
+	tar -C "$WORK/plugins" -czf "$WORK/plugins.tar.gz" .
+}
+
+# Install the staged source plugins into the guest user's plugin directory.
+install_source_plugins() {
+	[[ -f "$WORK/plugins.tar.gz" ]] || return 0
+	upload "$WORK/plugins.tar.gz"
+	guest 'mkdir -p ~/.local/share/devex/plugins && tar -xzf /var/tmp/devex-vm-bin/plugins.tar.gz -C ~/.local/share/devex/plugins'
+}
+
 free_port() {
 	python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'
 }
