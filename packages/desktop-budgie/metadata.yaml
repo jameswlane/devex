@@ -21,8 +21,14 @@ platforms:
       - amd64
       - arm64
 # SDK Compatibility
-sdk_version: "1.0.0"
-api_version: "v1"
+sdk_version: "2.0.0"
+api_version: 2
+provides:
+  - budgie
+roles:
+  - desktop
+requires: []
+schemas: []
 # Dependencies & Conflicts
 dependencies: []
 conflicts:
