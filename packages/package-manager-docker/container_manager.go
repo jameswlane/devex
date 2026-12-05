@@ -68,9 +68,7 @@ func (d *DockerInstaller) buildRunArgsForItem(item DockerItem, settings DockerSe
 
 	var ports []string
 	ports = append(ports, settings.Ports...)
-	if settings.Port != "" {
-		ports = append(ports, settings.Port)
-	}
+	ports = append(ports, settings.Port...)
 	ports = append(ports, item.Ports...)
 	if item.Port != "" {
 		ports = append(ports, item.Port)
@@ -93,9 +91,7 @@ func (d *DockerInstaller) buildRunArgsForItem(item DockerItem, settings DockerSe
 
 	var vols []string
 	vols = append(vols, settings.Volumes...)
-	if settings.Volume != "" {
-		vols = append(vols, settings.Volume)
-	}
+	vols = append(vols, settings.Volume...)
 	vols = append(vols, item.Volumes...)
 	if item.Volume != "" {
 		vols = append(vols, item.Volume)
@@ -434,27 +430,23 @@ func (d *DockerInstaller) handleExec(ctx context.Context, cc *sdk.CommandContext
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var rawArgs []string
-	if len(items) == 1 && len(items[0].Command) > 0 {
-		container := items[0].Container
-		if container == "" {
-			if targets := items[0].effectiveTargets(); len(targets) > 0 {
-				container = targets[0]
-			}
-		}
-		if container != "" {
-			rawArgs = append(rawArgs, container)
-		}
-		rawArgs = append(rawArgs, items[0].Command...)
-	} else {
-		rawArgs = collectDockerTargets(items)
+	// One container per call; the words after -- are its command.
+	if len(items) != 1 {
+		return nil, fmt.Errorf("docker exec takes one container and its command after --, for example: exec demo -- echo hello")
 	}
+	item := items[0]
+	targets := item.effectiveTargets()
+	if len(targets) != 1 {
+		return nil, fmt.Errorf("docker exec takes one container, got %d", len(targets))
+	}
+	container := targets[0]
+	rawArgs := append([]string{container}, item.Command...)
 	cmdArgs, err := d.BuildDockerExecArgs(rawArgs)
 	if err != nil {
 		return nil, err
 	}
 	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: rawArgs[0], Status: sdk.StatusPlanned}}, nil
+		return []sdk.Result{{Item: item.itemID(), Status: sdk.StatusPlanned}}, nil
 	}
 	if err := d.checkDockerAvailable(); err != nil {
 		return nil, err
@@ -462,7 +454,7 @@ func (d *DockerInstaller) handleExec(ctx context.Context, cc *sdk.CommandContext
 	if err := d.runDocker(ctx, cmdArgs...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: rawArgs[0], Status: sdk.StatusInstalled}}, nil
+	return []sdk.Result{{Item: item.itemID(), Status: sdk.StatusInstalled}}, nil
 }
 
 func collectDockerTargets(items []DockerItem) []string {

@@ -18,7 +18,7 @@ var _ = Describe("is-installed result", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "apt", "dpkg-query")
 	})
 
-	query := []string{"-W", "-f=${Status}", "example"}
+	query := []string{"-W", "-f=${Status}\t${Version}\n", "example"}
 	req := sdktest.NewRequest(sdk.CommandIsInstalled).
 		Item(sdk.PackagesItem{ID: "example", Packages: []string{"example"}}).
 		Build()
@@ -29,6 +29,13 @@ var _ = Describe("is-installed result", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "example", Status: sdk.StatusInstalled}}))
 		Expect(resp.MissingItems()).To(BeEmpty())
+	})
+
+	It("reads one record per architecture and reports the installed version", func() {
+		recorder.Script("dpkg-query", query, sdktest.Response{Stdout: "deinstall ok config-files\t1.2.2\ninstall ok installed\t1.2.3\n"})
+		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "example", Status: sdk.StatusInstalled, Version: "1.2.3"}}))
 	})
 
 	It("reports dpkg-query's not-found exit status 1 as not_installed with exit 0", func() {

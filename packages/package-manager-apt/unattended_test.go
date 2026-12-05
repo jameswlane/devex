@@ -17,12 +17,15 @@ var _ = Describe("Unattended APT execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		recorder.Script("apt", []string{"--version"}, sdktest.Response{Stdout: "apt 2.8.0 (amd64)\n"})
 		recorder.Script("apt-cache", []string{"policy", "git"}, sdktest.Response{Stdout: "Candidate: 1.0\n"})
-		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "git"}, sdktest.Response{Stdout: "install ok installed"})
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "git"}, sdktest.Response{Stdout: "install ok installed\t1:2.43.0-1"})
 		plugin := main.NewAPTPlugin()
 
 		gitItem := sdk.PackagesItem{ID: "git", Packages: []string{"git"}}
-		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(gitItem).Unattended(true).Build())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(gitItem).Unattended(true).Build())
 		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Version).To(Equal("1:2.43.0-1"))
+		Expect(resp.Results[0].Changes).To(Equal([]sdk.Change{{Kind: "package", Action: "installed", Name: "git", Version: "1:2.43.0-1"}}))
 		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).Item(gitItem).Unattended(true).Build())
 		Expect(err).NotTo(HaveOccurred())
 		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Unattended(true).Build())

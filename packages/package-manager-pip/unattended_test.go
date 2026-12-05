@@ -51,17 +51,17 @@ var _ = Describe("Pip protocol v2", func() {
 		GinkgoT().Setenv("CI", "")
 	})
 
-	It("exposes v2 manifest metadata and scope privileges", func() {
+	It("exposes v2 manifest metadata and runs as the invoking user", func() {
 		info := main.NewPipPlugin().Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(ContainElement("pip"))
 		Expect(info.Roles).To(ContainElement("package-manager"))
 
-		reqUser := sdktest.NewRequest(sdk.CommandInstall).Scope("user").Build()
-		Expect(sdk.PluginOperationPrivilege(info, reqUser).Scope).To(Equal(sdk.ScopeUser))
-
-		reqSys := sdktest.NewRequest(sdk.CommandInstall).Build()
-		Expect(sdk.PluginOperationPrivilege(info, reqSys).Scope).To(Equal(sdk.ScopeSystem))
+		// pip elevates its own system-wide calls; --user installs stay in the
+		// invoking user's site-packages.
+		for _, scope := range []string{"", "user", "system"} {
+			Expect(sdk.PluginOperationPrivilege(info, sdktest.NewRequest(sdk.CommandInstall).Scope(scope).Build())).To(BeNil())
+		}
 	})
 
 	It("refuses unsupported protocol versions", func() {

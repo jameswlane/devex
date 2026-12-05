@@ -8,7 +8,6 @@ var version = "dev" // Set by goreleaser
 
 // NewDockerPlugin creates a new Docker plugin wired for protocol v2.
 func NewDockerPlugin() *DockerInstaller {
-	sysPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 
 	info := sdk.PluginInfo{
 		APIVersion:  sdk.APIVersion,
@@ -27,7 +26,6 @@ func NewDockerPlugin() *DockerInstaller {
 				Name:        sdk.CommandEnsureInstalled,
 				Description: "Install Docker Engine if not present, or ensure containers are running",
 				Usage:       "Install Docker Engine and configure system",
-				Privilege:   sysPriv,
 				Flags: map[string]string{
 					"add-user": "Add current user to docker group",
 				},
@@ -50,8 +48,8 @@ func NewDockerPlugin() *DockerInstaller {
 				Description: "Remove Docker containers",
 				Usage:       "Remove Docker containers from the system",
 				Flags: map[string]string{
-					"force":   "Force removal of running containers",
-					"volumes": "Remove associated volumes",
+					"force":        "Force removal of running containers",
+					"with-volumes": "Remove associated volumes",
 				},
 			},
 			{
@@ -76,7 +74,6 @@ func NewDockerPlugin() *DockerInstaller {
 				Name:        "remove-engine",
 				Description: "Remove the Docker Engine packages ensure-installed installs",
 				Usage:       "Remove Docker Engine, keeping images, containers and volumes",
-				Privilege:   sysPriv,
 			},
 			{
 				Name:        "start",

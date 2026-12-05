@@ -39,6 +39,7 @@ func (i AppimageItem) effectiveValues() []string {
 
 // AppimageSettings holds provider-wide settings for AppImage commands.
 type AppimageSettings struct {
+	URL                string `json:"url,omitempty"`
 	CLI                bool   `json:"cli,omitempty"`
 	GUI                bool   `json:"gui,omitempty"`
 	ArtifactPath       string `json:"artifact_path,omitempty"`
@@ -145,7 +146,7 @@ func extractAppImageOptions(item AppimageItem, settings AppimageSettings) (strin
 
 func resolveAppImageInstallSpecs(items []AppimageItem, settings AppimageSettings) ([]appImageInstallSpec, error) {
 	if len(items) == 0 {
-		return nil, fmt.Errorf("usage: <download_url> <binary_name> [flags]")
+		return nil, fmt.Errorf("usage: <binary_name> --url=<download_url> [flags]")
 	}
 
 	specs := make([]appImageInstallSpec, 0, len(items))
@@ -160,13 +161,21 @@ func resolveAppImageInstallSpecs(items []AppimageItem, settings AppimageSettings
 			downloadURL, binaryName = item.URL, item.BinaryName
 		case item.URL != "" && item.ID != "":
 			downloadURL, binaryName = item.URL, item.ID
+		case settings.URL != "" && item.ID != "" && len(items) == 1:
+			// devex plugin run package-manager-appimage install nvim --url=https://...
+			downloadURL, binaryName = settings.URL, item.ID
 		case len(item.Packages) >= 2:
 			downloadURL, binaryName = item.Packages[0], item.Packages[1]
 		default:
-			return nil, fmt.Errorf("usage: <download_url> <binary_name> [flags]")
+			return nil, fmt.Errorf("usage: <binary_name> --url=<download_url> [flags]")
+		}
+		// The result answers the request item; without an ID it is keyed by name.
+		id := item.ID
+		if id == "" {
+			id = binaryName
 		}
 		specs = append(specs, appImageInstallSpec{
-			id:           binaryName,
+			id:           id,
 			downloadURL:  downloadURL,
 			binaryName:   binaryName,
 			location:     loc,

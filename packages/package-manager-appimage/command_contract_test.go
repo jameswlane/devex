@@ -133,6 +133,14 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(dryResp.Results[1].Item).To(Equal("app-b"))
 		Expect(dryResp.Results[1].Status).To(Equal(sdk.StatusPlanned))
 
+		typedReq := sdktest.NewRequest(sdk.CommandInstall).
+			Item(map[string]any{"id": "install-nvim", "url": "https://example.test/nvim.AppImage", "binary_name": "nvim"}).
+			DryRun(true).
+			Build()
+		typedResp, err := sdktest.RunProvider(context.Background(), plugin, typedReq)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(typedResp.Results).To(ConsistOf(HaveField("Item", "install-nvim")))
+
 		desc, err := sdktest.DescribeProvider(context.Background(), plugin, batchReq)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(desc.Validate()).To(Succeed())

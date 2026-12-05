@@ -74,16 +74,31 @@ func (f *FlatpakInstaller) handleRemoteAdd(ctx context.Context, cc *sdk.CommandC
 		return nil, err
 	}
 	var remoteName, remoteURL string
-	if settings.Name != "" && settings.URL != "" {
+	// Every request item gets a result keyed to its own ID.
+	resultIDs := []string{}
+	for _, item := range items {
+		if item.ID != "" {
+			resultIDs = append(resultIDs, item.ID)
+		}
+	}
+	switch {
+	case settings.Name != "" && settings.URL != "":
+		if len(items) > 0 {
+			return nil, fmt.Errorf("remote-add takes <name> <url> or --name and --url, not both")
+		}
 		remoteName, remoteURL = settings.Name, settings.URL
-	} else if len(items) == 1 && items[0].Name != "" && items[0].URL != "" {
+	case len(items) == 1 && items[0].Name != "" && items[0].URL != "":
 		remoteName, remoteURL = items[0].Name, items[0].URL
-	} else {
+	default:
+		// Operands: remote-add NAME URL, nothing more.
 		var vals []string
 		for _, item := range items {
 			vals = append(vals, item.effectivePackages()...)
 		}
-		if len(vals) >= 2 {
+		if len(vals) > 2 {
+			return nil, fmt.Errorf("remote-add takes exactly <name> <url>, got %d values", len(vals))
+		}
+		if len(vals) == 2 {
 			remoteName, remoteURL = vals[0], vals[1]
 		}
 	}
@@ -98,8 +113,18 @@ func (f *FlatpakInstaller) handleRemoteAdd(ctx context.Context, cc *sdk.CommandC
 		return nil, fmt.Errorf("invalid remote URL: %w", err)
 	}
 
+	results := func(status sdk.ResultStatus) []sdk.Result {
+		if len(resultIDs) == 0 {
+			return []sdk.Result{{Item: remoteName, Status: status}}
+		}
+		out := make([]sdk.Result, 0, len(resultIDs))
+		for _, id := range resultIDs {
+			out = append(out, sdk.Result{Item: id, Status: status})
+		}
+		return out
+	}
 	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: remoteName, Status: sdk.StatusPlanned}}, nil
+		return results(sdk.StatusPlanned), nil
 	}
 	if err := f.checkAvailable(); err != nil {
 		return nil, err
@@ -118,13 +143,17 @@ func (f *FlatpakInstaller) handleRemoteAdd(ctx context.Context, cc *sdk.CommandC
 	}
 
 	f.logger.Success("Successfully added remote: %s", remoteName)
-	return []sdk.Result{{Item: remoteName, Status: sdk.StatusInstalled}}, nil
+	return results(sdk.StatusInstalled), nil
 }
 
 // handleRemoteRemove removes a remote repository.
 func (f *FlatpakInstaller) handleRemoteRemove(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	// One remote per call, so no named remote is silently left in place.
+	if len(items) > 1 || (settings.Name != "" && len(items) > 0) || (len(items) == 1 && len(items[0].effectivePackages()) > 1) {
+		return nil, fmt.Errorf("remote-remove takes exactly one remote name")
 	}
 	remoteName := settings.Name
 	if remoteName == "" && len(items) > 0 {
@@ -140,8 +169,12 @@ func (f *FlatpakInstaller) handleRemoteRemove(ctx context.Context, cc *sdk.Comma
 	if err := f.validateRemoteName(remoteName); err != nil {
 		return nil, fmt.Errorf("invalid remote name: %w", err)
 	}
+	resultItem := remoteName
+	if len(items) == 1 && items[0].ID != "" {
+		resultItem = items[0].ID
+	}
 	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: remoteName, Status: sdk.StatusPlanned}}, nil
+		return []sdk.Result{{Item: resultItem, Status: sdk.StatusPlanned}}, nil
 	}
 	if err := f.checkAvailable(); err != nil {
 		return nil, err
@@ -153,7 +186,7 @@ func (f *FlatpakInstaller) handleRemoteRemove(ctx context.Context, cc *sdk.Comma
 		f.logger.Warning("Failed to check if remote exists: %v", err)
 	} else if !exists {
 		f.logger.Printf("Remote %s does not exist, skipping\n", remoteName)
-		return []sdk.Result{{Item: remoteName, Status: sdk.StatusNotInstalled}}, nil
+		return []sdk.Result{{Item: resultItem, Status: sdk.StatusNotInstalled}}, nil
 	}
 
 	if err := sdk.ExecCommandWithContext(ctx, false, "flatpak", "remote-delete", remoteName); err != nil {
@@ -161,7 +194,7 @@ func (f *FlatpakInstaller) handleRemoteRemove(ctx context.Context, cc *sdk.Comma
 	}
 
 	f.logger.Success("Successfully removed remote: %s", remoteName)
-	return []sdk.Result{{Item: remoteName, Status: sdk.StatusRemoved}}, nil
+	return []sdk.Result{{Item: resultItem, Status: sdk.StatusRemoved}}, nil
 }
 
 // handleRemoteList lists configured remotes.

@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"context"
+	"strings"
 
 	main "github.com/jameswlane/devex/packages/package-manager-docker"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -45,8 +46,109 @@ var _ = Describe("Docker protocol v2", func() {
 		Expect(info.Provides).To(ContainElement("docker"))
 		Expect(info.Roles).To(ContainElement("package-manager"))
 
-		Expect(sdk.PluginOperationPrivilege(info, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build()).Scope).To(Equal(sdk.ScopeSystem))
-		Expect(sdk.PluginOperationPrivilege(info, sdktest.NewRequest("remove-engine").Build()).Scope).To(Equal(sdk.ScopeSystem))
+		// The plugin runs as the invoking user and elevates only the engine
+		// commands that need root, so a sudo prompt can reach the terminal.
+		Expect(sdk.PluginOperationPrivilege(info, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())).To(BeNil())
+		Expect(sdk.PluginOperationPrivilege(info, sdktest.NewRequest("remove-engine").Build())).To(BeNil())
+	})
+
+	It("keys a tagged build result to the request item", func() {
+		req := sdktest.NewRequest("build").
+			Item(sdk.PackagesItem{ID: ".", Packages: []string{"."}}).
+			Settings(map[string]any{"tag": "devex/app:dev"}).
+			DryRun(true).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), main.NewDockerPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Item).To(Equal("."))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+	})
+
+	It("takes one exec container with its command after -- and keys the result to the item", func() {
+		run := func(req sdk.Request) (sdk.Response, error) {
+			req.Options.DryRun = true
+			return sdktest.RunProvider(context.Background(), main.NewDockerPlugin(), req)
+		}
+		ambiguous, err := sdk.RequestFromArgs("exec", []string{"demo", "echo", "hello"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = run(ambiguous)
+		Expect(err).To(MatchError(ContainSubstring("one container")))
+
+		tail, err := sdk.RequestFromArgs("exec", []string{"demo", "--", "echo", "hello"})
+		Expect(err).NotTo(HaveOccurred())
+		resp, err := run(tail)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(ConsistOf(HaveField("Item", "demo")))
+
+		typed := sdktest.NewRequest("exec").
+			Item(map[string]any{"id": "job", "container": "demo", "command": []string{"echo", "hello"}}).
+			Build()
+		resp, err = run(typed)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(ConsistOf(HaveField("Item", "job")))
+	})
+
+	It("refuses a second build context and a command for operations that run none", func() {
+		for args, want := range map[string]string{".|./other|--tag=devex/app:dev": "only one build context", "alpine|--|echo": "does not run a command"} {
+			args := strings.Split(args, "|")
+			command := "build"
+			if args[0] == "alpine" {
+				command = "pull"
+			}
+			req, err := sdk.RequestFromArgs(command, args)
+			Expect(err).NotTo(HaveOccurred())
+			req.Options.DryRun = true
+			_, err = sdktest.RunProvider(context.Background(), main.NewDockerPlugin(), req)
+			Expect(err).To(MatchError(ContainSubstring(want)), command)
+		}
+	})
+
+	It("refuses two exec targets and two build contexts, and lets ensure-installed run a command", func() {
+		run := func(req sdk.Request) (sdk.Response, error) {
+			req.Options.DryRun = true
+			return sdktest.RunProvider(context.Background(), main.NewDockerPlugin(), req)
+		}
+		_, err := run(sdktest.NewRequest("exec").
+			Item(map[string]any{"id": "job", "packages": []string{"demo", "other"}, "command": []string{"echo", "hello"}}).
+			Build())
+		Expect(err).To(MatchError(ContainSubstring("one container, got 2")))
+
+		resp, err := run(sdktest.NewRequest("build").
+			Item(map[string]any{"id": "build-job", "tag": "demo:latest"}).
+			Settings(map[string]any{"context": "./src"}).
+			Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(ConsistOf(HaveField("Item", "build-job")))
+		_, err = run(sdktest.NewRequest("build").
+			Item(map[string]any{"id": "build-job", "context": "./src", "packages": []string{"one", "two"}}).
+			Build())
+		Expect(err).To(MatchError(ContainSubstring("only one build context")))
+
+		build, err := sdk.RequestFromArgs("build", []string{"./two", "--context=./one"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = run(build)
+		Expect(err).To(MatchError(ContainSubstring("two build contexts")))
+
+		ensure, err := sdk.RequestFromArgs(sdk.CommandEnsureInstalled, []string{"alpine", "--", "echo", "hello"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = run(ensure)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("advertises uninstall's --with-volumes, which decodes from a command line", func() {
+		var flags map[string]string
+		for _, c := range main.NewDockerPlugin().Info().Commands {
+			if c.Name == sdk.CommandUninstall {
+				flags = c.Flags
+			}
+		}
+		Expect(flags).To(HaveKey("with-volumes"))
+		req, err := sdk.RequestFromArgs(sdk.CommandUninstall, []string{"devex-postgres", "--with-volumes"})
+		Expect(err).NotTo(HaveOccurred())
+		req.Options.DryRun = true
+		_, err = sdktest.RunProvider(context.Background(), main.NewDockerPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("refuses unsupported protocol versions", func() {

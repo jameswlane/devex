@@ -59,8 +59,6 @@ type APKPlugin struct {
 
 // NewAPKPlugin creates a new APK plugin wired for protocol v2.
 func NewAPKPlugin() *APKPlugin {
-	sysPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
-	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-apk",
@@ -78,13 +76,11 @@ func NewAPKPlugin() *APKPlugin {
 				Name:        sdk.CommandEnsureInstalled,
 				Description: "Ensure packages are installed using APK",
 				Usage:       "Install any requested packages not already present on the system",
-				Privilege:   sysPriv,
 			},
 			{
 				Name:        sdk.CommandInstall,
 				Description: "Install packages using APK",
 				Usage:       "Install one or more packages with dependency resolution",
-				Privilege:   sysPriv,
 				Flags: map[string]string{
 					"no-cache": "Do not use cached packages",
 					"update":   "Update repositories before installing",
@@ -95,7 +91,6 @@ func NewAPKPlugin() *APKPlugin {
 				Name:        sdk.CommandUninstall,
 				Description: "Uninstall packages using APK",
 				Usage:       "Remove one or more packages from the system",
-				Privilege:   sysPriv,
 				Flags: map[string]string{
 					"purge": "Remove configuration files as well",
 				},
@@ -104,19 +99,16 @@ func NewAPKPlugin() *APKPlugin {
 				Name:        sdk.CommandIsInstalled,
 				Description: "Check if packages are installed",
 				Usage:       "Report per-item installed or not_installed status",
-				Privilege:   userPriv,
 			},
 			{
 				Name:        "update",
 				Description: "Update package repositories",
 				Usage:       "Download package information from all configured repositories",
-				Privilege:   sysPriv,
 			},
 			{
 				Name:        sdk.CommandUpgrade,
 				Description: "Upgrade installed packages",
 				Usage:       "Install newer versions of all installed packages",
-				Privilege:   sysPriv,
 				Flags: map[string]string{
 					"available": "Reinstall packages that are available in repositories",
 				},
@@ -125,13 +117,11 @@ func NewAPKPlugin() *APKPlugin {
 				Name:        "search",
 				Description: "Search for packages",
 				Usage:       "Search for packages by name or description",
-				Privilege:   userPriv,
 			},
 			{
 				Name:        sdk.CommandList,
 				Description: "List packages",
 				Usage:       "List installed packages or available packages",
-				Privilege:   userPriv,
 				Flags: map[string]string{
 					"installed":  "List only installed packages",
 					"available":  "List available packages",
@@ -142,7 +132,6 @@ func NewAPKPlugin() *APKPlugin {
 				Name:        "info",
 				Description: "Show package information",
 				Usage:       "Display detailed information about a package",
-				Privilege:   userPriv,
 			},
 		},
 	}

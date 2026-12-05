@@ -65,8 +65,6 @@ type DnfPlugin struct {
 
 // NewDnfPlugin creates a new DNF plugin wired for protocol v2.
 func NewDnfPlugin() *DnfPlugin {
-	sysPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
-	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-dnf",
@@ -80,43 +78,38 @@ func NewDnfPlugin() *DnfPlugin {
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
-			{Name: sdk.CommandEnsureInstalled, Description: "Ensure packages are installed using DNF", Privilege: sysPriv},
+			{Name: sdk.CommandEnsureInstalled, Description: "Ensure packages are installed using DNF"},
 			{
 				Name:        sdk.CommandInstall,
 				Description: "Install packages using DNF",
 				Usage:       "Install one or more packages with dependency resolution",
-				Privilege:   sysPriv,
 			},
 			{
 				Name:        sdk.CommandUninstall,
 				Description: "Uninstall packages using DNF",
 				Usage:       "Remove one or more packages from the system",
-				Privilege:   sysPriv,
 			},
-			{Name: sdk.CommandIsInstalled, Description: "Check whether requested RPM packages are installed", Privilege: userPriv},
-			{Name: sdk.CommandUpgrade, Description: "Upgrade installed packages", Privilege: sysPriv},
+			{Name: sdk.CommandIsInstalled, Description: "Check whether requested RPM packages are installed"},
+			{Name: sdk.CommandUpgrade, Description: "Upgrade installed packages"},
 			{
 				Name:        sdk.CommandList,
 				Description: "List installed packages",
 				Usage:       "List installed packages in DNF's human-readable format",
-				Privilege:   userPriv,
 			},
 			{
 				Name:        "update",
 				Description: "Update package repositories",
 				Usage:       "Update package repository information",
-				Privilege:   sysPriv,
 			},
 			{
 				Name:        "search",
 				Description: "Search for packages",
 				Usage:       "Search for packages by name or description",
-				Privilege:   userPriv,
 			},
-			{Name: "add-repository", Description: "Add a repository from an HTTPS .repo URL", Privilege: sysPriv},
-			{Name: "enable-repository", Description: "Enable a configured repository by ID", Privilege: sysPriv},
-			{Name: "enable-copr", Description: "Enable a COPR owner/project", Privilege: sysPriv},
-			{Name: "import-key", Description: "Import a GPG key from HTTPS or an absolute file path", Privilege: sysPriv},
+			{Name: "add-repository", Description: "Add a repository from an HTTPS .repo URL"},
+			{Name: "enable-repository", Description: "Enable a configured repository by ID"},
+			{Name: "enable-copr", Description: "Enable a COPR owner/project"},
+			{Name: "import-key", Description: "Import a GPG key from HTTPS or an absolute file path"},
 		},
 	}
 

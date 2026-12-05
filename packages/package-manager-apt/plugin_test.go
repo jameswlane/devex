@@ -105,9 +105,9 @@ var _ = Describe("APT Package Manager", func() {
 			recorder.Script("apt-cache", []string{"policy", "git"}, sdktest.Response{Stdout: "Candidate: 2.43\n"})
 			recorder.Script("apt-cache", []string{"policy", "curl"}, sdktest.Response{Stdout: "Candidate: 8.5\n"})
 			recorder.Script("apt-cache", []string{"policy", "jq"}, sdktest.Response{Stdout: "Candidate: 1.7\n"})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "git"}, sdktest.Response{Stdout: "install ok installed"})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "curl"}, sdktest.Response{Stdout: "install ok installed"})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "jq"}, sdktest.Response{Stdout: "install ok installed"})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "git"}, sdktest.Response{Stdout: "install ok installed\t1:2.43.0-1\n"})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "curl"}, sdktest.Response{Stdout: "install ok installed\t8.5.0-2\n"})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "jq"}, sdktest.Response{Stdout: "install ok installed\t1.7.1-3\n"})
 
 			req := sdktest.NewRequest(sdk.CommandInstall).
 				Items(
@@ -124,6 +124,10 @@ var _ = Describe("APT Package Manager", func() {
 			Expect(resp.Results[1].Item).To(Equal("net-tools"))
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
 			Expect(resp.Results[1].Changes).To(HaveLen(2))
+			// A single-package item carries its version; a group keeps one per package.
+			Expect(resp.Results[0].Version).To(Equal("1:2.43.0-1"))
+			Expect(resp.Results[1].Version).To(BeEmpty())
+			Expect(resp.Results[1].Changes).To(HaveEach(HaveField("Version", Not(BeEmpty()))))
 
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 				{Args: []string{"update"}, ElevationRequested: true},
@@ -133,8 +137,8 @@ var _ = Describe("APT Package Manager", func() {
 
 		It("reports already_installed and installs only missing items in ensure-installed", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "apt-cache", "dpkg-query")
-			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "git"}, sdktest.Response{Stdout: "install ok installed"})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "ripgrep"}, sdktest.Response{ExitCode: 1})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "git"}, sdktest.Response{Stdout: "install ok installed"})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "ripgrep"}, sdktest.Response{ExitCode: 1})
 			recorder.Script("apt-cache", []string{"policy", "ripgrep"}, sdktest.Response{Stdout: "Candidate: 14.0\n"})
 
 			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).

@@ -15,12 +15,6 @@ type PipPlugin struct {
 
 // NewPipPlugin creates a new Pip plugin wired for protocol v2.
 func NewPipPlugin() *PipPlugin {
-	sysPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
-	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
-	scopePrivs := map[string]*sdk.OperationPrivilege{
-		"user":   userPriv,
-		"system": sysPriv,
-	}
 
 	info := sdk.PluginInfo{
 		APIVersion:  sdk.APIVersion,
@@ -36,18 +30,14 @@ func NewPipPlugin() *PipPlugin {
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
-				Name:            sdk.CommandEnsureInstalled,
-				Description:     "Ensure Python packages are installed using Pip",
-				Usage:           "Install missing Python packages or from requirements.txt",
-				Privilege:       sysPriv,
-				ScopePrivileges: scopePrivs,
+				Name:        sdk.CommandEnsureInstalled,
+				Description: "Ensure Python packages are installed using Pip",
+				Usage:       "Install missing Python packages or from requirements.txt",
 			},
 			{
-				Name:            sdk.CommandInstall,
-				Description:     "Install Python packages using Pip",
-				Usage:           "Install packages with virtual environment detection",
-				Privilege:       sysPriv,
-				ScopePrivileges: scopePrivs,
+				Name:        sdk.CommandInstall,
+				Description: "Install Python packages using Pip",
+				Usage:       "Install packages with virtual environment detection",
 				Flags: map[string]string{
 					"user":         "Install to user directory",
 					"system":       "Force system-wide installation",
@@ -56,31 +46,25 @@ func NewPipPlugin() *PipPlugin {
 				},
 			},
 			{
-				Name:            sdk.CommandUninstall,
-				Description:     "Remove Python packages using Pip",
-				Usage:           "Remove packages with dependency cleanup",
-				Privilege:       sysPriv,
-				ScopePrivileges: scopePrivs,
+				Name:        sdk.CommandUninstall,
+				Description: "Remove Python packages using Pip",
+				Usage:       "Remove packages with dependency cleanup",
 				Flags: map[string]string{
 					"yes": "Automatically confirm removal",
 				},
 			},
 			{
-				Name:            sdk.CommandUpgrade,
-				Description:     "Upgrade installed Python packages",
-				Usage:           "Upgrade pip and installed packages to latest versions",
-				Privilege:       sysPriv,
-				ScopePrivileges: scopePrivs,
+				Name:        sdk.CommandUpgrade,
+				Description: "Upgrade installed Python packages",
+				Usage:       "Upgrade pip and installed packages to latest versions",
 				Flags: map[string]string{
 					"all": "Update all installed packages",
 				},
 			},
 			{
-				Name:            "update",
-				Description:     "Update installed packages",
-				Usage:           "Update pip and installed packages to latest versions",
-				Privilege:       sysPriv,
-				ScopePrivileges: scopePrivs,
+				Name:        "update",
+				Description: "Update installed packages",
+				Usage:       "Update pip and installed packages to latest versions",
 				Flags: map[string]string{
 					"all": "Update all installed packages",
 				},
@@ -105,11 +89,9 @@ func NewPipPlugin() *PipPlugin {
 				Usage:       "Reports per-item installed/not_installed status",
 			},
 			{
-				Name:            "create-venv",
-				Description:     "Create a virtual environment",
-				Usage:           "Create a Python virtual environment in current directory",
-				Privilege:       sysPriv,
-				ScopePrivileges: scopePrivs,
+				Name:        "create-venv",
+				Description: "Create a virtual environment",
+				Usage:       "Create a Python virtual environment in current directory",
 				Flags: map[string]string{
 					"name": "Virtual environment name (default: venv)",
 				},

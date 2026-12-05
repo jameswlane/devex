@@ -8,7 +8,6 @@ var version = "dev" // Set by goreleaser
 
 // NewAppimagePlugin creates a new AppImage plugin wired for protocol v2.
 func NewAppimagePlugin() *AppimagePlugin {
-	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-appimage",
@@ -26,13 +25,11 @@ func NewAppimagePlugin() *AppimagePlugin {
 				Name:        sdk.CommandEnsureInstalled,
 				Description: "Ensure AppImage applications are installed",
 				Usage:       "Download and install AppImage applications not already present",
-				Privilege:   userPriv,
 			},
 			{
 				Name:        sdk.CommandInstall,
 				Description: "Install AppImage applications",
 				Usage:       "Download and install AppImage with download URL and binary name",
-				Privilege:   userPriv,
 				Flags: map[string]string{
 					"gui": "Install to ~/Applications for GUI apps (default)",
 					"cli": "Install to ~/.local/bin for CLI tools",
@@ -42,31 +39,26 @@ func NewAppimagePlugin() *AppimagePlugin {
 				Name:        sdk.CommandUninstall,
 				Description: "Uninstall AppImage applications",
 				Usage:       "Remove installed AppImage binaries and desktop entries",
-				Privilege:   userPriv,
 			},
 			{
 				Name:        sdk.CommandIsInstalled,
 				Description: "Check if AppImages are installed",
 				Usage:       "Report per-item installed or not_installed status",
-				Privilege:   userPriv,
 			},
 			{
 				Name:        sdk.CommandUpgrade,
 				Description: "Upgrade AppImage applications",
 				Usage:       "Download and replace installed AppImage binaries",
-				Privilege:   userPriv,
 			},
 			{
 				Name:        sdk.CommandList,
 				Description: "List installed AppImages",
 				Usage:       "List AppImages installed in ~/Applications and ~/.local/bin",
-				Privilege:   userPriv,
 			},
 			{
 				Name:        "validate-url",
 				Description: "Validate AppImage download URL",
 				Usage:       "Check HTTPS URL accessibility (does not verify AppImage content or integrity)",
-				Privilege:   userPriv,
 			},
 		},
 	}

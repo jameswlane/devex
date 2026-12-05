@@ -75,38 +75,38 @@ func (i DockerItem) itemID() string {
 
 // DockerSettings holds provider-wide settings for Docker commands.
 type DockerSettings struct {
-	AddUser     bool     `json:"add_user,omitempty"`
-	Name        string   `json:"name,omitempty"`
-	Port        string   `json:"port,omitempty"`
-	Ports       []string `json:"ports,omitempty"`
-	Env         []string `json:"env,omitempty"`
-	Volume      string   `json:"volume,omitempty"`
-	Volumes     []string `json:"volumes,omitempty"`
-	Restart     string   `json:"restart,omitempty"`
-	Detach      *bool    `json:"detach,omitempty"`
-	Engine      bool     `json:"engine,omitempty"`
-	Force       bool     `json:"force,omitempty"`
-	WithVolumes bool     `json:"with_volumes,omitempty"`
-	All         bool     `json:"all,omitempty"`
-	Follow      bool     `json:"follow,omitempty"`
-	Tail        string   `json:"tail,omitempty"`
-	Interactive bool     `json:"interactive,omitempty"`
-	TTY         bool     `json:"tty,omitempty"`
-	Tag         string   `json:"tag,omitempty"`
-	File        string   `json:"file,omitempty"`
-	Context     string   `json:"context,omitempty"`
-	BuildArg    string   `json:"build_arg,omitempty"`
-	BuildArgs   []string `json:"build_args,omitempty"`
-	Target      string   `json:"target,omitempty"`
-	NoCache     bool     `json:"no_cache,omitempty"`
-	Pull        bool     `json:"pull,omitempty"`
-	Filter      string   `json:"filter,omitempty"`
-	Format      string   `json:"format,omitempty"`
-	Digests     bool     `json:"digests,omitempty"`
-	NoTrunc     bool     `json:"no_trunc,omitempty"`
-	Quiet       bool     `json:"quiet,omitempty"`
-	Project     string   `json:"project,omitempty"`
-	ProjectName string   `json:"project_name,omitempty"`
+	AddUser     bool           `json:"add_user,omitempty"`
+	Name        string         `json:"name,omitempty"`
+	Port        sdk.StringList `json:"port,omitempty"`
+	Ports       sdk.StringList `json:"ports,omitempty"`
+	Env         sdk.StringList `json:"env,omitempty"`
+	Volume      sdk.StringList `json:"volume,omitempty"`
+	Volumes     sdk.StringList `json:"volumes,omitempty"`
+	Restart     string         `json:"restart,omitempty"`
+	Detach      *bool          `json:"detach,omitempty"`
+	Engine      bool           `json:"engine,omitempty"`
+	Force       bool           `json:"force,omitempty"`
+	WithVolumes bool           `json:"with_volumes,omitempty"`
+	All         bool           `json:"all,omitempty"`
+	Follow      bool           `json:"follow,omitempty"`
+	Tail        string         `json:"tail,omitempty"`
+	Interactive bool           `json:"interactive,omitempty"`
+	TTY         bool           `json:"tty,omitempty"`
+	Tag         string         `json:"tag,omitempty"`
+	File        string         `json:"file,omitempty"`
+	Context     string         `json:"context,omitempty"`
+	BuildArg    sdk.StringList `json:"build_arg,omitempty"`
+	BuildArgs   sdk.StringList `json:"build_args,omitempty"`
+	Target      string         `json:"target,omitempty"`
+	NoCache     bool           `json:"no_cache,omitempty"`
+	Pull        bool           `json:"pull,omitempty"`
+	Filter      string         `json:"filter,omitempty"`
+	Format      string         `json:"format,omitempty"`
+	Digests     bool           `json:"digests,omitempty"`
+	NoTrunc     bool           `json:"no_trunc,omitempty"`
+	Quiet       bool           `json:"quiet,omitempty"`
+	Project     string         `json:"project,omitempty"`
+	ProjectName string         `json:"project_name,omitempty"`
 }
 
 // DockerInstaller implements Docker container management and Docker Engine installation over protocol v2.
@@ -132,25 +132,40 @@ func (d *DockerInstaller) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[DockerItem, DockerSettings](info)
 	prov.Handle(sdk.CommandEnsureInstalled, d.handleEnsureInstalled)
 	prov.Handle(sdk.CommandInstall, d.handleInstall)
-	prov.Handle(sdk.CommandUninstall, d.handleUninstall)
-	prov.Handle(sdk.CommandIsInstalled, d.handleIsInstalled)
-	prov.Handle(sdk.CommandUpgrade, d.handleUpgrade)
-	prov.Handle(sdk.CommandList, d.handleList)
-	prov.Handle("remove-engine", d.handleRemoveEngine)
-	prov.Handle("status", d.handleStatus)
-	prov.Handle("start", d.handleStart)
-	prov.Handle("stop", d.handleStop)
-	prov.Handle("restart", d.handleRestart)
-	prov.Handle("logs", d.handleLogs)
+	prov.Handle(sdk.CommandUninstall, withoutCommand(sdk.CommandUninstall, d.handleUninstall))
+	prov.Handle(sdk.CommandIsInstalled, withoutCommand(sdk.CommandIsInstalled, d.handleIsInstalled))
+	prov.Handle(sdk.CommandUpgrade, withoutCommand(sdk.CommandUpgrade, d.handleUpgrade))
+	prov.Handle(sdk.CommandList, withoutCommand(sdk.CommandList, d.handleList))
+	prov.Handle("remove-engine", withoutCommand("remove-engine", d.handleRemoveEngine))
+	prov.Handle("status", withoutCommand("status", d.handleStatus))
+	prov.Handle("start", withoutCommand("start", d.handleStart))
+	prov.Handle("stop", withoutCommand("stop", d.handleStop))
+	prov.Handle("restart", withoutCommand("restart", d.handleRestart))
+	prov.Handle("logs", withoutCommand("logs", d.handleLogs))
 	prov.Handle("exec", d.handleExec)
-	prov.Handle("build", d.handleBuild)
-	prov.Handle("pull", d.handlePull)
-	prov.Handle("push", d.handlePush)
-	prov.Handle("images", d.handleImages)
-	prov.Handle("rmi", d.handleRmi)
-	prov.Handle("compose", d.handleCompose)
+	prov.Handle("build", withoutCommand("build", d.handleBuild))
+	prov.Handle("pull", withoutCommand("pull", d.handlePull))
+	prov.Handle("push", withoutCommand("push", d.handlePush))
+	prov.Handle("images", withoutCommand("images", d.handleImages))
+	prov.Handle("rmi", withoutCommand("rmi", d.handleRmi))
+	prov.Handle("compose", withoutCommand("compose", d.handleCompose))
 	prov.HandleDescribe(d.handleDescribe)
 	d.provider = prov
+}
+
+// withoutCommand refuses items that carry a command for operations that
+// never run one, so words after -- are not silently dropped. Only install
+// and exec run a command inside a container, and ensure-installed passes
+// image items on to install.
+func withoutCommand(name string, h sdk.CommandHandler[DockerItem, DockerSettings]) sdk.CommandHandler[DockerItem, DockerSettings] {
+	return func(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
+		for _, item := range items {
+			if len(item.Command) > 0 {
+				return nil, fmt.Errorf("docker %s does not run a command; remove the words after --", name)
+			}
+		}
+		return h(ctx, cc, items, settings)
+	}
 }
 
 // Info returns the plugin's protocol v2 manifest.

@@ -59,8 +59,6 @@ type YumPlugin struct {
 
 // NewYumPlugin creates a new YUM plugin wired for protocol v2.
 func NewYumPlugin() *YumPlugin {
-	sysPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
-	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-yum",
@@ -74,15 +72,15 @@ func NewYumPlugin() *YumPlugin {
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
-			{Name: sdk.CommandEnsureInstalled, Description: "Ensure packages are installed using YUM", Privilege: sysPriv},
-			{Name: sdk.CommandInstall, Description: "Install packages using YUM", Usage: "Install one or more packages with dependency resolution", Privilege: sysPriv},
-			{Name: sdk.CommandUninstall, Description: "Uninstall packages using YUM", Usage: "Remove one or more packages from the system", Privilege: sysPriv},
-			{Name: sdk.CommandIsInstalled, Description: "Check whether requested RPM packages are installed", Privilege: userPriv},
-			{Name: sdk.CommandUpgrade, Description: "Upgrade installed packages", Privilege: sysPriv},
-			{Name: sdk.CommandList, Description: "List installed packages", Usage: "List installed packages in YUM's human-readable format", Privilege: userPriv},
-			{Name: "update", Description: "Update package repositories", Usage: "Refresh package repository metadata with makecache", Privilege: sysPriv},
-			{Name: "search", Description: "Search for packages", Usage: "Search for packages by name or description", Privilege: userPriv},
-			{Name: "add-repository", Description: "Add a repository from an HTTPS .repo URL", Privilege: sysPriv},
+			{Name: sdk.CommandEnsureInstalled, Description: "Ensure packages are installed using YUM"},
+			{Name: sdk.CommandInstall, Description: "Install packages using YUM", Usage: "Install one or more packages with dependency resolution"},
+			{Name: sdk.CommandUninstall, Description: "Uninstall packages using YUM", Usage: "Remove one or more packages from the system"},
+			{Name: sdk.CommandIsInstalled, Description: "Check whether requested RPM packages are installed"},
+			{Name: sdk.CommandUpgrade, Description: "Upgrade installed packages"},
+			{Name: sdk.CommandList, Description: "List installed packages", Usage: "List installed packages in YUM's human-readable format"},
+			{Name: "update", Description: "Update package repositories", Usage: "Refresh package repository metadata with makecache"},
+			{Name: "search", Description: "Search for packages", Usage: "Search for packages by name or description"},
+			{Name: "add-repository", Description: "Add a repository from an HTTPS .repo URL"},
 		},
 	}
 

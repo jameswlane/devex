@@ -192,19 +192,49 @@ func (a *APTInstaller) GetAPTCommand() string {
 
 // isPackageInstalled checks if a package is installed using dpkg-query.
 func (a *APTInstaller) isPackageInstalled(packageName string) (bool, error) {
+	installed, _, err := a.packageState(packageName)
+	return installed, err
+}
+
+// packageState reports whether a package is installed and its version.
+func (a *APTInstaller) packageState(packageName string) (bool, string, error) {
 	if err := a.validatePackageName(packageName); err != nil {
-		return false, err
+		return false, "", err
 	}
 
-	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "dpkg-query", "-W", "-f=${Status}", packageName)
+	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "dpkg-query", "-W", "-f=${Status}\t${Version}\n", packageName)
 	if err != nil {
 		if dpkgPackageAbsent(err) {
-			return false, nil
+			return false, "", nil
 		}
-		return false, fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
+		return false, "", fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
 	}
 
-	return strings.Contains(output, "install ok installed"), nil
+	// An unqualified name matches one record per installed architecture.
+	for _, line := range strings.Split(output, "\n") {
+		status, version, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if strings.Contains(status, "install ok installed") {
+			return true, version, nil
+		}
+	}
+	return false, "", nil
+}
+
+// versionedResult reports each package's installed version in Changes, and
+// the item's version when it is a single package; versions are informational,
+// so a failed query leaves them empty.
+func (a *APTInstaller) versionedResult(item APTItem, status sdk.ResultStatus, action string) sdk.Result {
+	changes := packageChanges(item.effectivePackages(), action)
+	for i := range changes {
+		if installed, version, err := a.packageState(changes[i].Name); err == nil && installed {
+			changes[i].Version = version
+		}
+	}
+	result := sdk.Result{Item: item.itemID(), Status: status, Changes: changes}
+	if len(changes) == 1 {
+		result.Version = changes[0].Version
+	}
+	return result
 }
 
 // dpkgPackageAbsent reports whether a dpkg-query failure means the package is
@@ -324,14 +354,16 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	for _, item := range items {
 		pkgs := item.effectivePackages()
 		var itemErr error
-		for _, pkg := range pkgs {
-			installed, err := a.isPackageInstalled(pkg)
+		changes := packageChanges(pkgs, "installed")
+		for i, pkg := range pkgs {
+			installed, version, err := a.packageState(pkg)
 			if err != nil {
 				a.getLogger().Warning("Failed to verify installation of %s: %v", pkg, err)
 			} else if !installed {
 				itemErr = fmt.Errorf("installation verification failed for package: %s", pkg)
 				break
 			}
+			changes[i].Version = version
 		}
 		if itemErr != nil {
 			results = append(results, sdk.Result{
@@ -344,11 +376,12 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 			}
 			continue
 		}
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusInstalled,
-			Changes: packageChanges(pkgs, "installed"),
-		})
+		result := sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled, Changes: changes}
+		// An item's version is its package's; a group reports per-package versions in Changes.
+		if len(changes) == 1 {
+			result.Version = changes[0].Version
+		}
+		results = append(results, result)
 	}
 
 	if verifyErr != nil {
@@ -374,8 +407,10 @@ func (a *APTInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Comman
 	var toInstall []APTItem
 	for _, item := range items {
 		allPresent := true
-		for _, pkg := range item.effectivePackages() {
-			installed, err := a.isPackageInstalled(pkg)
+		version := ""
+		pkgs := item.effectivePackages()
+		for _, pkg := range pkgs {
+			installed, v, err := a.packageState(pkg)
 			if err != nil {
 				return nil, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
 			}
@@ -383,11 +418,15 @@ func (a *APTInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Comman
 				allPresent = false
 				break
 			}
+			if len(pkgs) == 1 {
+				version = v
+			}
 		}
 		if allPresent {
 			alreadyInstalled = append(alreadyInstalled, sdk.Result{
-				Item:   item.itemID(),
-				Status: sdk.StatusAlreadyInstalled,
+				Item:    item.itemID(),
+				Status:  sdk.StatusAlreadyInstalled,
+				Version: version,
 			})
 		} else {
 			toInstall = append(toInstall, item)
@@ -575,11 +614,7 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 
 		results := make([]sdk.Result, 0, len(items))
 		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusUpgraded,
-				Changes: packageChanges(item.effectivePackages(), "upgraded"),
-			})
+			results = append(results, a.versionedResult(item, sdk.StatusUpgraded, "upgraded"))
 		}
 		return results, nil
 	}
@@ -722,10 +757,15 @@ func (a *APTInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		allInstalled := true
-		for _, pkg := range item.effectivePackages() {
-			installed, err := a.isPackageInstalled(pkg)
+		version := ""
+		pkgs := item.effectivePackages()
+		for _, pkg := range pkgs {
+			installed, v, err := a.packageState(pkg)
 			if err != nil {
 				return results, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
+			}
+			if len(pkgs) == 1 {
+				version = v
 			}
 			if installed {
 				a.getLogger().Success("Package %s is installed", pkg)
@@ -739,8 +779,9 @@ func (a *APTInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 			status = sdk.StatusNotInstalled
 		}
 		results = append(results, sdk.Result{
-			Item:   item.itemID(),
-			Status: status,
+			Item:    item.itemID(),
+			Status:  status,
+			Version: version,
 		})
 	}
 

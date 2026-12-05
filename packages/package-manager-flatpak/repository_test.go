@@ -124,17 +124,48 @@ var _ = Describe("Flatpak protocol v2", func() {
 		GinkgoT().Setenv("CI", "")
 	})
 
-	It("exposes v2 manifest metadata and scope privileges", func() {
+	It("checks remote-add operands before adding and keys results to the request items", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		plugin := main.NewFlatpakPlugin()
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, flatpakPkgReq("remote-add", "example", "https://example.com/repo.flatpakrepo", "extra"))
+		Expect(err).To(MatchError(ContainSubstring("exactly <name> <url>")))
+		Expect(recorder.Calls("flatpak")).To(BeEmpty())
+
+		both, err := sdk.RequestFromArgs("remote-add", []string{"extra1", "extra2", "--name=example", "--url=https://example.com/repo.flatpakrepo"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, both)
+		Expect(err).To(MatchError(ContainSubstring("not both")))
+		Expect(recorder.Calls("flatpak")).To(BeEmpty())
+
+		remove, err := sdk.RequestFromArgs("remote-remove", []string{"first", "--", "second"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, remove)
+		Expect(err).To(MatchError(ContainSubstring("exactly one remote")))
+		Expect(recorder.Calls("flatpak")).To(BeEmpty())
+
+		typed := sdktest.NewRequest("remote-add").
+			Item(map[string]any{"id": "repo-1", "name": "example", "url": "https://example.com/repo.flatpakrepo"}).
+			Settings(map[string]any{"user": true}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, typed)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(ConsistOf(HaveField("Item", "repo-1")))
+		Expect(recorder.Calls("flatpak")).To(HaveLen(1))
+	})
+
+	It("exposes v2 manifest metadata and runs as the invoking user", func() {
 		info := main.NewFlatpakPlugin().Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(ContainElement("flatpak"))
 		Expect(info.Roles).To(ContainElement("package-manager"))
 
-		req := sdktest.NewRequest("add-flathub").Scope("user").Build()
-		Expect(sdk.PluginOperationPrivilege(info, req).Scope).To(Equal(sdk.ScopeUser))
-
-		reqSys := sdktest.NewRequest("add-flathub").Build()
-		Expect(sdk.PluginOperationPrivilege(info, reqSys).Scope).To(Equal(sdk.ScopeSystem))
+		// The plugin elevates only its system-wide flatpak calls, so a --user
+		// remote or install stays in the invoking user's installation.
+		for _, scope := range []string{"", "user", "system"} {
+			req := sdktest.NewRequest("add-flathub").Scope(scope).Build()
+			Expect(sdk.PluginOperationPrivilege(info, req)).To(BeNil())
+		}
 	})
 
 	It("refuses unsupported protocol versions", func() {

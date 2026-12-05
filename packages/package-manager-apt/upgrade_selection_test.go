@@ -11,15 +11,15 @@ import (
 )
 
 var _ = Describe("Selected APT upgrades", func() {
-	It("advertises upgrade with system privilege", func() {
+	It("advertises upgrade without plugin-wide elevation", func() {
 		info := main.NewAPTPlugin().Info()
 		Expect(info.Commands).To(ContainElement(HaveField("Name", sdk.CommandUpgrade)))
 		req := sdktest.NewRequest(sdk.CommandUpgrade).
 			Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).
 			Build()
-		privilege := sdk.PluginOperationPrivilege(info, req)
-		Expect(privilege).NotTo(BeNil())
-		Expect(privilege.Scope).To(Equal(sdk.ScopeSystem))
+		// apt-get itself is elevated (see the targeted upgrade specs), so the
+		// plugin runs as the user and an interactive sudo prompt still works.
+		Expect(sdk.PluginOperationPrivilege(info, req)).To(BeNil())
 	})
 
 	DescribeTable("rejects invalid targeted requests before mutation", func(items []sdk.PackagesItem) {
@@ -67,6 +67,25 @@ var _ = Describe("Selected APT upgrades", func() {
 			{Args: []string{"update"}, ElevationRequested: true},
 			{Args: []string{"install", "--only-upgrade", "-y", "git", "curl"}, ElevationRequested: true},
 		}))
+	})
+
+	It("reports each package's version for a grouped upgrade", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "dpkg-query")
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "git"}, sdktest.Response{Stdout: "install ok installed\t1:2.43.0-1\n"})
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "curl"}, sdktest.Response{Stdout: "install ok installed\t8.5.0-2\n"})
+		req := sdktest.NewRequest(sdk.CommandUpgrade).
+			Item(sdk.PackagesItem{ID: "dev-tools", Packages: []string{"git", "curl"}}).
+			Unattended(true).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Version).To(BeEmpty())
+		Expect(resp.Results[0].Changes).To(ConsistOf(
+			And(HaveField("Name", "git"), HaveField("Version", "1:2.43.0-1")),
+			And(HaveField("Name", "curl"), HaveField("Version", "8.5.0-2")),
+		))
 	})
 
 	It("does not upgrade packages when metadata refresh fails", func() {

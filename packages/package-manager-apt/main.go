@@ -8,7 +8,6 @@ var version = "dev" // Set by goreleaser
 
 // NewAPTPlugin creates a new APT plugin wired for protocol v2.
 func NewAPTPlugin() *APTInstaller {
-	sysPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 	info := sdk.PluginInfo{
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-apt",
@@ -26,13 +25,11 @@ func NewAPTPlugin() *APTInstaller {
 				Name:        sdk.CommandEnsureInstalled,
 				Description: "Ensure packages are installed using APT",
 				Usage:       "Install any requested packages not already present on the system",
-				Privilege:   sysPriv,
 			},
 			{
 				Name:        sdk.CommandInstall,
 				Description: "Install packages using APT",
 				Usage:       "Install one or more packages with automatic dependency resolution",
-				Privilege:   sysPriv,
 				Flags: map[string]string{
 					"yes":        "Automatically answer yes to prompts",
 					"update":     "Update package lists before installing",
@@ -43,7 +40,6 @@ func NewAPTPlugin() *APTInstaller {
 				Name:        sdk.CommandUninstall,
 				Description: "Uninstall packages using APT",
 				Usage:       "Remove one or more packages from the system",
-				Privilege:   sysPriv,
 				Flags: map[string]string{
 					"purge":      "Remove packages and their configuration files",
 					"autoremove": "Remove automatically installed dependencies that are no longer needed",
@@ -58,7 +54,6 @@ func NewAPTPlugin() *APTInstaller {
 				Name:        sdk.CommandUpgrade,
 				Description: "Upgrade installed packages",
 				Usage:       "Upgrade all packages when no items are supplied, or only the named packages",
-				Privilege:   sysPriv,
 			},
 			{
 				Name:        sdk.CommandList,
@@ -74,7 +69,6 @@ func NewAPTPlugin() *APTInstaller {
 				Name:        "update",
 				Description: "Update package lists",
 				Usage:       "Download package information from all configured sources",
-				Privilege:   sysPriv,
 			},
 			{
 				Name:        "search",
@@ -90,7 +84,6 @@ func NewAPTPlugin() *APTInstaller {
 				Name:        "add-repository",
 				Description: "Add a new APT repository with GPG key",
 				Usage:       "Add repository with automatic GPG key handling and validation",
-				Privilege:   sysPriv,
 				Flags: map[string]string{
 					"key-url":         "URL to download the GPG key",
 					"key-path":        "Local path to store the GPG key",
@@ -103,7 +96,6 @@ func NewAPTPlugin() *APTInstaller {
 				Name:        "remove-repository",
 				Description: "Remove an APT repository and its GPG key",
 				Usage:       "Remove repository source file and associated GPG key",
-				Privilege:   sysPriv,
 				Flags: map[string]string{
 					"source-file": "Source file to remove",
 					"key-path":    "GPG key file to remove",

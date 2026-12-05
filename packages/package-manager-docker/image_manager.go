@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -12,6 +14,9 @@ func (d *DockerInstaller) handleBuild(ctx context.Context, cc *sdk.CommandContex
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if len(items) > 1 {
+		return nil, fmt.Errorf("docker build accepts only one build context")
+	}
 	var rawArgs []string
 	tag := settings.Tag
 	file := settings.File
@@ -20,9 +25,7 @@ func (d *DockerInstaller) handleBuild(ctx context.Context, cc *sdk.CommandContex
 	noCache := settings.NoCache
 	pull := settings.Pull
 	var buildArgs []string
-	if settings.BuildArg != "" {
-		buildArgs = append(buildArgs, settings.BuildArg)
-	}
+	buildArgs = append(buildArgs, settings.BuildArg...)
 	buildArgs = append(buildArgs, settings.BuildArgs...)
 
 	if len(items) > 0 {
@@ -33,10 +36,26 @@ func (d *DockerInstaller) handleBuild(ctx context.Context, cc *sdk.CommandContex
 		if item.File != "" {
 			file = item.File
 		}
-		if item.Context != "" {
-			buildCtx = item.Context
-		} else if targets := item.effectiveTargets(); len(targets) > 0 && buildCtx == "" {
-			buildCtx = targets[0]
+		// One build context: from the item's context or its operand (never its
+		// ID alone), or from --context.
+		var contexts []string
+		for _, c := range append([]string{item.Context}, item.Packages...) {
+			if c != "" && !slices.Contains(contexts, c) {
+				contexts = append(contexts, c)
+			}
+		}
+		if len(contexts) > 1 {
+			return nil, fmt.Errorf("docker build accepts only one build context, got %s", strings.Join(contexts, ", "))
+		}
+		itemCtx := ""
+		if len(contexts) == 1 {
+			itemCtx = contexts[0]
+		}
+		if itemCtx != "" && buildCtx != "" && itemCtx != buildCtx {
+			return nil, fmt.Errorf("docker build got two build contexts: %s and --context=%s", itemCtx, buildCtx)
+		}
+		if itemCtx != "" {
+			buildCtx = itemCtx
 		}
 		if item.Target != "" {
 			target = item.Target
@@ -77,8 +96,12 @@ func (d *DockerInstaller) handleBuild(ctx context.Context, cc *sdk.CommandContex
 	if err != nil {
 		return nil, err
 	}
+	// The result answers the request item; a build without one is keyed by
+	// its tag or context.
 	resultItem := tag
-	if resultItem == "" {
+	if len(items) > 0 {
+		resultItem = items[0].itemID()
+	} else if resultItem == "" {
 		resultItem = buildCtx
 	}
 	if cc != nil && cc.Options.DryRun {

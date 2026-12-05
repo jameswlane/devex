@@ -16,7 +16,6 @@ type StackDetectorPlugin struct {
 
 // NewStackDetectorPlugin creates a new StackDetector plugin wired for protocol v2.
 func NewStackDetectorPlugin() *StackDetectorPlugin {
-	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
 		APIVersion:  sdk.APIVersion,
 		Name:        "tool-stackdetector",
@@ -37,7 +36,6 @@ func NewStackDetectorPlugin() *StackDetectorPlugin {
 				Flags: map[string]string{
 					"path": "Directory path to analyze (default: current directory)",
 				},
-				Privilege: userPriv,
 			},
 			{
 				Name:        "analyze",
@@ -47,7 +45,6 @@ func NewStackDetectorPlugin() *StackDetectorPlugin {
 					"path":    "Directory path to analyze (default: current directory)",
 					"verbose": "Show detailed analysis information",
 				},
-				Privilege: userPriv,
 			},
 			{
 				Name:        "report",
@@ -58,17 +55,14 @@ func NewStackDetectorPlugin() *StackDetectorPlugin {
 					"format": "Output format (text, json, yaml)",
 					"output": "Output file path (default: stdout)",
 				},
-				Privilege: userPriv,
 			},
 			{
 				Name:        sdk.CommandDescribe,
 				Description: "Describe planned stack detector actions without executing them",
-				Privilege:   userPriv,
 			},
 			{
 				Name:        sdk.CommandSchema,
 				Description: "Return JSON schemas for item and settings payloads",
-				Privilege:   userPriv,
 			},
 		},
 	}
