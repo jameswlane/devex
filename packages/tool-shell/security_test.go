@@ -1,16 +1,17 @@
 package main_test
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 )
 
 var _ = Describe("Shell Tool Security", func() {
-	var (
-		shellPlugin *main.ShellPlugin
-	)
+	var shellPlugin *main.ShellPlugin
 
 	BeforeEach(func() {
 		shellPlugin = main.NewShellPlugin()
@@ -29,7 +30,10 @@ var _ = Describe("Shell Tool Security", func() {
 				}
 
 				for _, arg := range maliciousArgs {
-					err := shellPlugin.Execute("setup", []string{arg})
+					req := sdktest.NewRequest("setup").
+						Settings(map[string]any{"selected_shell": arg}).
+						Build()
+					_, err := sdktest.RunProvider(context.Background(), shellPlugin, req)
 					Expect(err).To(HaveOccurred(),
 						"Malicious argument '%s' should be rejected", arg)
 				}
@@ -44,7 +48,10 @@ var _ = Describe("Shell Tool Security", func() {
 				}
 
 				for _, shell := range maliciousShells {
-					err := shellPlugin.Execute("switch", []string{shell})
+					req := sdktest.NewRequest("switch").
+						Settings(map[string]any{"shell": shell}).
+						Build()
+					_, err := sdktest.RunProvider(context.Background(), shellPlugin, req)
 					Expect(err).To(HaveOccurred(),
 						"Malicious shell path '%s' should be rejected", shell)
 				}
@@ -59,7 +66,10 @@ var _ = Describe("Shell Tool Security", func() {
 				}
 
 				for _, path := range maliciousPaths {
-					err := shellPlugin.Execute("config", []string{path})
+					req := sdktest.NewRequest("config").
+						Settings(map[string]any{"config_path": path}).
+						Build()
+					_, err := sdktest.RunProvider(context.Background(), shellPlugin, req)
 					Expect(err).To(HaveOccurred(),
 						"Malicious config path '%s' should be rejected", path)
 				}
@@ -74,7 +84,10 @@ var _ = Describe("Shell Tool Security", func() {
 
 				for _, char := range dangerousChars {
 					testArg := "safe" + char + "dangerous"
-					err := shellPlugin.Execute("setup", []string{testArg})
+					req := sdktest.NewRequest("setup").
+						Settings(map[string]any{"selected_shell": testArg}).
+						Build()
+					_, err := sdktest.RunProvider(context.Background(), shellPlugin, req)
 					Expect(err).To(HaveOccurred(),
 						"Argument with dangerous character '%s' should be rejected", char)
 				}
@@ -94,15 +107,14 @@ var _ = Describe("Shell Tool Security", func() {
 				}
 
 				for _, input := range maliciousInputs {
-					err := shellPlugin.Execute("config", []string{input})
+					req := sdktest.NewRequest("config").
+						Settings(map[string]any{"config_path": input}).
+						Build()
+					_, err := sdktest.RunProvider(context.Background(), shellPlugin, req)
 					if err != nil {
 						errorMsg := err.Error()
-
-						// Error should not contain the raw malicious input
 						Expect(errorMsg).NotTo(ContainSubstring(input),
 							"Error message should not leak malicious input")
-
-						// Error should not contain sensitive paths
 						Expect(errorMsg).NotTo(ContainSubstring("/etc/passwd"))
 						Expect(errorMsg).NotTo(ContainSubstring("/root/"))
 						Expect(errorMsg).NotTo(ContainSubstring("bash_history"))
@@ -111,11 +123,8 @@ var _ = Describe("Shell Tool Security", func() {
 			})
 
 			It("should sanitize command outputs in logs", func() {
-				// Test that any command output doesn't contain dangerous content
-				err := shellPlugin.Execute("status", []string{})
-
-				// This might succeed or fail depending on shell state
-				// but should not expose dangerous information
+				req := sdktest.NewRequest("status").Build()
+				_, err := sdktest.RunProvider(context.Background(), shellPlugin, req)
 				if err != nil {
 					errorMsg := err.Error()
 					Expect(errorMsg).NotTo(ContainSubstring("password"))

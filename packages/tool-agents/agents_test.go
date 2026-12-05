@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/tailscale/hujson"
@@ -57,12 +59,16 @@ func snapshotTree(root string) map[string]fileSnap {
 	return snap
 }
 
-func writeSpecFile(dir string, spec Spec) string {
-	data, err := json.Marshal(spec)
-	Expect(err).NotTo(HaveOccurred())
-	path := filepath.Join(dir, "spec.json")
-	Expect(os.WriteFile(path, data, 0o600)).To(Succeed())
-	return path
+func buildAgentRequest(command string, spec Spec, dryRun bool) sdk.Request {
+	b := sdktest.NewRequest(command).Settings(spec).DryRun(dryRun)
+	for _, agent := range spec.Agents {
+		b = b.Item(agent)
+	}
+	return b.Build()
+}
+
+func runAgentRequest(plugin *AgentsPlugin, command string, spec Spec, dryRun bool) (sdk.Response, error) {
+	return sdktest.RunProvider(context.Background(), plugin, buildAgentRequest(command, spec, dryRun))
 }
 
 func newTestEnv(home string, envVars map[string]string, installedBins ...string) Env {
@@ -91,14 +97,58 @@ func newTestEnv(home string, envVars map[string]string, installedBins ...string)
 }
 
 var _ = Describe("tool-agents plugin", func() {
-	var (
-		home    string
-		specDir string
-	)
+	var home string
 
 	BeforeEach(func() {
 		home = GinkgoT().TempDir()
-		specDir = GinkgoT().TempDir()
+	})
+
+	Describe("Protocol v2 contract", func() {
+		It("advertises protocol v2 manifest metadata and describe support", func() {
+			plugin := NewAgentsPlugin()
+			info := plugin.Info()
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+			Expect(info.Name).To(Equal("tool-agents"))
+			Expect(info.Provides).To(ContainElement("agents"))
+			Expect(info.Roles).To(ContainElement("agents"))
+			Expect(info.SupportsDescribe).To(BeTrue())
+		})
+
+		It("accepts items-only requests without settings", func() {
+			env := newTestEnv(home, nil, "claude")
+			var out bytes.Buffer
+			plugin := NewAgentsPluginWithDeps(env, &out)
+			req := sdktest.NewRequest("apply").
+				Item(AgentSpec{Name: AgentClaude, Instructions: "Items only"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal(AgentClaude))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[0].Changes).NotTo(BeEmpty())
+			Expect(filepath.Join(home, ".claude", "CLAUDE.md")).To(BeAnExistingFile())
+		})
+
+		It("describes planned file changes without writing", func() {
+			env := newTestEnv(home, nil, "claude")
+			plugin := NewAgentsPluginWithDeps(env, &bytes.Buffer{})
+			spec := Spec{Agents: []AgentSpec{{Name: AgentClaude, Instructions: "Describe me"}}}
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, buildAgentRequest("apply", spec, false))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Validate()).To(Succeed())
+			Expect(desc.AlreadySatisfied).To(BeFalse())
+			Expect(desc.Actions).NotTo(BeEmpty())
+			Expect(filepath.Join(home, ".claude", "CLAUDE.md")).NotTo(BeAnExistingFile())
+		})
+
+		It("refuses requests with a mismatched api_version", func() {
+			plugin := NewAgentsPluginWithDeps(newTestEnv(home, nil, "claude"), &bytes.Buffer{})
+			req := sdktest.NewRequest("apply").APIVersion(1).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("API version"))
+		})
 	})
 
 	Describe("Per-agent end-to-end rendering", func() {
@@ -117,28 +167,35 @@ var _ = Describe("tool-agents plugin", func() {
 						},
 					},
 				}
-				specPath := writeSpecFile(specDir, spec)
 
 				// 1. diff on clean HOME performs zero writes.
 				beforeDiff := snapshotTree(home)
 				var diffOut bytes.Buffer
 				plugin := NewAgentsPluginWithDeps(env, &diffOut)
-				Expect(plugin.ExecuteContext(context.Background(), "diff", []string{"--config", specPath})).To(Succeed())
+				diffResp, err := runAgentRequest(plugin, "diff", spec, true)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(diffResp.Results).To(HaveLen(1))
+				Expect(diffResp.Results[0].Status).To(Equal(sdk.StatusPlanned))
 				Expect(diffOut.String()).To(ContainSubstring("created:"))
 				Expect(diffOut.String()).To(ContainSubstring("+++ b/"))
 				Expect(snapshotTree(home)).To(Equal(beforeDiff))
 
-				// apply --dry-run behaves identically to diff with zero writes.
+				// apply with dry_run behaves identically to diff with zero writes.
 				var dryOut bytes.Buffer
 				pluginDry := NewAgentsPluginWithDeps(env, &dryOut)
-				Expect(pluginDry.ExecuteContext(context.Background(), "apply", []string{"--config", specPath, "--dry-run"})).To(Succeed())
+				dryResp, err := runAgentRequest(pluginDry, "apply", spec, true)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dryResp.Results[0].Status).To(Equal(sdk.StatusPlanned))
 				Expect(dryOut.String()).To(Equal(diffOut.String()))
 				Expect(snapshotTree(home)).To(Equal(beforeDiff))
 
 				// 2. First apply creates native files with no backups (new files).
 				var applyOut bytes.Buffer
 				pluginApply := NewAgentsPluginWithDeps(env, &applyOut)
-				Expect(pluginApply.ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+				applyResp, err := runAgentRequest(pluginApply, "apply", spec, false)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(applyResp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(applyResp.Results[0].Changes).NotTo(BeEmpty())
 				Expect(applyOut.String()).To(ContainSubstring("created:"))
 				Expect(applyOut.String()).NotTo(ContainSubstring("backup:"))
 
@@ -169,7 +226,9 @@ var _ = Describe("tool-agents plugin", func() {
 
 				var reapplyOut bytes.Buffer
 				pluginReapply := NewAgentsPluginWithDeps(env, &reapplyOut)
-				Expect(pluginReapply.ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+				reapplyResp, err := runAgentRequest(pluginReapply, "apply", spec, false)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(reapplyResp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
 				Expect(reapplyOut.String()).To(ContainSubstring("unchanged: " + instPath))
 				Expect(reapplyOut.String()).To(ContainSubstring("unchanged: " + setPath))
 				Expect(reapplyOut.String()).NotTo(ContainSubstring("updated:"))
@@ -192,11 +251,11 @@ var _ = Describe("tool-agents plugin", func() {
 				Expect(os.WriteFile(setPath2, []byte(initialSettings), 0o600)).To(Succeed())
 
 				var mergeOut bytes.Buffer
-				Expect(NewAgentsPluginWithDeps(env2, &mergeOut).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+				_, err = runAgentRequest(NewAgentsPluginWithDeps(env2, &mergeOut), "apply", spec, false)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(mergeOut.String()).To(ContainSubstring("updated: " + instPath2 + " (backup: "))
 				Expect(mergeOut.String()).To(ContainSubstring("updated: " + setPath2 + " (backup: "))
 
-				// Verify one backup created per existing file and mode preserved.
 				instBackups, err := filepath.Glob(instPath2 + ".devex-bak-*")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(instBackups).To(HaveLen(1))
@@ -220,8 +279,7 @@ var _ = Describe("tool-agents plugin", func() {
 					Expect(string(mergedSet)).To(ContainSubstring(userCommand))
 				}
 
-				// 5. Drop one DevEx command and update instructions: second modify must NOT create a second backup,
-				// must drop only the removed DevEx command, and must keep the user command and user instructions.
+				// 5. Drop one DevEx command and update instructions.
 				spec2 := Spec{
 					Agents: []AgentSpec{
 						{
@@ -234,9 +292,9 @@ var _ = Describe("tool-agents plugin", func() {
 						},
 					},
 				}
-				specPath2 := writeSpecFile(specDir, spec2)
 				var updateOut bytes.Buffer
-				Expect(NewAgentsPluginWithDeps(env2, &updateOut).ExecuteContext(context.Background(), "apply", []string{"--config", specPath2})).To(Succeed())
+				_, err = runAgentRequest(NewAgentsPluginWithDeps(env2, &updateOut), "apply", spec2, false)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(updateOut.String()).NotTo(ContainSubstring(instPath2 + " (backup:"))
 				Expect(updateOut.String()).NotTo(ContainSubstring(setPath2 + " (backup:"))
 
@@ -280,9 +338,9 @@ var _ = Describe("tool-agents plugin", func() {
 						},
 					},
 				}
-				specPath3 := writeSpecFile(specDir, spec3)
 				var clearOut bytes.Buffer
-				Expect(NewAgentsPluginWithDeps(env2, &clearOut).ExecuteContext(context.Background(), "apply", []string{"--config", specPath3})).To(Succeed())
+				_, err = runAgentRequest(NewAgentsPluginWithDeps(env2, &clearOut), "apply", spec3, false)
+				Expect(err).NotTo(HaveOccurred())
 				clearedInst, err := os.ReadFile(instPath2)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(string(clearedInst)).To(Equal("# User Notes\n\nKeep this untouched.\n"))
@@ -326,14 +384,15 @@ var _ = Describe("tool-agents plugin", func() {
 			Expect(os.MkdirAll(filepath.Join(home, ".codex"), 0o700)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("approval_policy = \"on-request\"\nsandbox_mode = \"read-only\"\n"), 0o600)).To(Succeed())
 
-			specPath := writeSpecFile(specDir, Spec{
+			spec := Spec{
 				Agents: []AgentSpec{
 					{Name: AgentClaude, Model: "claude-sonnet-5"},
 					{Name: AgentCodex, Model: "gpt-5"},
 				},
-			})
+			}
 			var out bytes.Buffer
-			Expect(NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
+			Expect(err).NotTo(HaveOccurred())
 
 			claudeBytes, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
 			Expect(err).NotTo(HaveOccurred())
@@ -349,11 +408,11 @@ var _ = Describe("tool-agents plugin", func() {
 		DescribeTable("rejects skip-permission and unsandboxed presets with explicit guidance",
 			func(forbidden string) {
 				env := newTestEnv(home, nil, "claude")
-				specPath := writeSpecFile(specDir, Spec{
+				spec := Spec{
 					Agents: []AgentSpec{{Name: AgentClaude, Preset: forbidden}},
-				})
+				}
 				var out bytes.Buffer
-				err := NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})
+				_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
 				Expect(err).To(MatchError(ContainSubstring(ErrSkipPermissionsText)))
 			},
 			Entry("bypassPermissions", "bypassPermissions"),
@@ -368,18 +427,23 @@ var _ = Describe("tool-agents plugin", func() {
 
 	Describe("Installed detection and vendor home env overrides", func() {
 		It("skips agents that are neither on PATH nor have an existing config directory", func() {
-			env := newTestEnv(home, nil) // nothing on PATH, no dirs created
-			specPath := writeSpecFile(specDir, Spec{
+			env := newTestEnv(home, nil)
+			spec := Spec{
 				Agents: []AgentSpec{
 					{Name: AgentClaude, Instructions: "hello"},
 					{Name: AgentCodex, Instructions: "hello"},
 					{Name: AgentGemini, Instructions: "hello"},
 					{Name: AgentOpenCode, Instructions: "hello"},
 				},
-			})
+			}
 			before := snapshotTree(home)
 			var out bytes.Buffer
-			Expect(NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+			resp, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(4))
+			for _, res := range resp.Results {
+				Expect(res.Status).To(Equal(sdk.StatusSkipped))
+			}
 			Expect(out.String()).To(And(
 				ContainSubstring("skipped (not installed): claude"),
 				ContainSubstring("skipped (not installed): codex"),
@@ -405,22 +469,22 @@ var _ = Describe("tool-agents plugin", func() {
 				"GEMINI_CLI_HOME":     geminiRoot,
 				"OPENCODE_CONFIG_DIR": opencodeDir,
 			})
-			specPath := writeSpecFile(specDir, Spec{
+			spec := Spec{
 				Agents: []AgentSpec{
 					{Name: AgentClaude, Instructions: "hi"},
 					{Name: AgentCodex, Instructions: "hi"},
 					{Name: AgentGemini, Instructions: "hi"},
 					{Name: AgentOpenCode, Instructions: "hi"},
 				},
-			})
+			}
 			var out bytes.Buffer
-			Expect(NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(filepath.Join(claudeDir, "CLAUDE.md")).To(BeAnExistingFile())
 			Expect(filepath.Join(codexDir, "AGENTS.md")).To(BeAnExistingFile())
 			Expect(filepath.Join(geminiRoot, ".gemini", "GEMINI.md")).To(BeAnExistingFile())
 			Expect(filepath.Join(opencodeDir, "AGENTS.md")).To(BeAnExistingFile())
 
-			// Also verify XDG_CONFIG_HOME fallback for OpenCode when OPENCODE_CONFIG_DIR is unset.
 			xdgDir := filepath.Join(home, "xdg-cfg")
 			Expect(ResolveAgentConfigDir(AgentOpenCode, home, func(k string) string {
 				if k == "XDG_CONFIG_HOME" {
@@ -440,11 +504,11 @@ var _ = Describe("tool-agents plugin", func() {
 				Expect(os.WriteFile(claudeMD, []byte(badContent), 0o644)).To(Succeed())
 				before := snapshotTree(home)
 
-				specPath := writeSpecFile(specDir, Spec{
+				spec := Spec{
 					Agents: []AgentSpec{{Name: AgentClaude, Instructions: "new text"}},
-				})
+				}
 				var out bytes.Buffer
-				err := NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})
+				_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
 				Expect(err).To(HaveOccurred())
 				Expect(snapshotTree(home)).To(Equal(before))
 			},
@@ -461,11 +525,11 @@ var _ = Describe("tool-agents plugin", func() {
 			Expect(os.WriteFile(path, []byte(`{"model": `), 0o600)).To(Succeed())
 			before := snapshotTree(home)
 
-			specPath := writeSpecFile(specDir, Spec{
+			spec := Spec{
 				Agents: []AgentSpec{{Name: AgentClaude, Model: "sonnet"}},
-			})
+			}
 			var out bytes.Buffer
-			err := NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
 			Expect(err).To(HaveOccurred())
 			Expect(snapshotTree(home)).To(Equal(before))
 		})
@@ -477,11 +541,11 @@ var _ = Describe("tool-agents plugin", func() {
 			Expect(os.WriteFile(path, []byte("{\n  // user comment\n  \"model\": {\"name\": \"gemini-2.5-pro\"}\n}\n"), 0o600)).To(Succeed())
 			before := snapshotTree(home)
 
-			specPath := writeSpecFile(specDir, Spec{
+			spec := Spec{
 				Agents: []AgentSpec{{Name: AgentGemini, Model: "gemini-2.5-flash"}},
-			})
+			}
 			var out bytes.Buffer
-			err := NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
 			Expect(err).To(MatchError(ContainSubstring("comments")))
 			Expect(snapshotTree(home)).To(Equal(before))
 		})
@@ -513,8 +577,8 @@ var _ = Describe("tool-agents plugin", func() {
 
 			apply := func(spec Spec) string {
 				var out bytes.Buffer
-				specPath := writeSpecFile(specDir, spec)
-				Expect(NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+				_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
+				Expect(err).NotTo(HaveOccurred())
 				return out.String()
 			}
 			readStandard := func() (string, map[string]any) {
@@ -574,11 +638,11 @@ var _ = Describe("tool-agents plugin", func() {
 			Expect(os.WriteFile(path, []byte("{\n  // comment\n  \"model\": \n}\n"), 0o600)).To(Succeed())
 			before := snapshotTree(home)
 
-			specPath := writeSpecFile(specDir, Spec{
+			spec := Spec{
 				Agents: []AgentSpec{{Name: AgentOpenCode, Model: "anthropic/claude-opus-4-6"}},
-			})
+			}
 			var out bytes.Buffer
-			err := NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
 			Expect(err).To(MatchError(ContainSubstring("opencode.jsonc")))
 			Expect(snapshotTree(home)).To(Equal(before))
 		})
@@ -590,11 +654,11 @@ var _ = Describe("tool-agents plugin", func() {
 			Expect(os.WriteFile(path, []byte("approval_policy = { granular = { sandbox_approval = true } }\n"), 0o600)).To(Succeed())
 			before := snapshotTree(home)
 
-			specPath := writeSpecFile(specDir, Spec{
+			spec := Spec{
 				Agents: []AgentSpec{{Name: AgentCodex, Preset: PresetBalanced}},
-			})
+			}
 			var out bytes.Buffer
-			err := NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
 			Expect(err).To(MatchError(ContainSubstring("non-scalar/table")))
 			Expect(snapshotTree(home)).To(Equal(before))
 		})
@@ -614,11 +678,12 @@ var _ = Describe("tool-agents plugin", func() {
 			link := filepath.Join(claudeDir, "CLAUDE.md")
 			Expect(os.Symlink(target, link)).To(Succeed())
 
-			specPath := writeSpecFile(specDir, Spec{
+			spec := Spec{
 				Agents: []AgentSpec{{Name: AgentClaude, Instructions: "Managed line"}},
-			})
+			}
 			var out bytes.Buffer
-			Expect(NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
+			Expect(err).NotTo(HaveOccurred())
 
 			info, err := os.Lstat(link)
 			Expect(err).NotTo(HaveOccurred())
@@ -633,19 +698,21 @@ var _ = Describe("tool-agents plugin", func() {
 
 		It("deletes codex rules/devex.rules when all commands are removed", func() {
 			env := newTestEnv(home, nil, "codex")
-			specPath1 := writeSpecFile(specDir, Spec{
+			spec1 := Spec{
 				Agents: []AgentSpec{{Name: AgentCodex, AllowedCommands: []string{"git status"}}},
-			})
+			}
 			var out1 bytes.Buffer
-			Expect(NewAgentsPluginWithDeps(env, &out1).ExecuteContext(context.Background(), "apply", []string{"--config", specPath1})).To(Succeed())
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out1), "apply", spec1, false)
+			Expect(err).NotTo(HaveOccurred())
 			rulesPath := filepath.Join(home, ".codex", "rules", "devex.rules")
 			Expect(rulesPath).To(BeAnExistingFile())
 
-			specPath2 := writeSpecFile(specDir, Spec{
+			spec2 := Spec{
 				Agents: []AgentSpec{{Name: AgentCodex, Model: "gpt-5"}},
-			})
+			}
 			var out2 bytes.Buffer
-			Expect(NewAgentsPluginWithDeps(env, &out2).ExecuteContext(context.Background(), "apply", []string{"--config", specPath2})).To(Succeed())
+			_, err = runAgentRequest(NewAgentsPluginWithDeps(env, &out2), "apply", spec2, false)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(out2.String()).To(ContainSubstring("deleted: " + rulesPath))
 			Expect(rulesPath).NotTo(BeAnExistingFile())
 		})
@@ -675,11 +742,12 @@ var _ = Describe("tool-agents plugin", func() {
 			Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
 			Expect(os.WriteFile(path, []byte("{\n  \"z_first\": 1,\n  \"model\": \"old\",\n  \"a_last\": 2\n}\n"), 0o600)).To(Succeed())
 
-			specPath := writeSpecFile(specDir, Spec{
+			spec := Spec{
 				Agents: []AgentSpec{{Name: AgentClaude, Model: "new"}},
-			})
+			}
 			var out bytes.Buffer
-			Expect(NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})).To(Succeed())
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &out), "apply", spec, false)
+			Expect(err).NotTo(HaveOccurred())
 
 			got, err := os.ReadFile(path)
 			Expect(err).NotTo(HaveOccurred())

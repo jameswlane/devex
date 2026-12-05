@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -51,47 +49,57 @@ type dockChange struct {
 	missing []string
 }
 
-func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error {
-	opts, err := parseDockArgs(args)
+func (p *SystemSetupPlugin) handleDock(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
+	opts, err := resolveDockOptions(cc, items, settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if p.platform() != "darwin" {
-		return fmt.Errorf("dock management is only available on macOS")
+		return nil, fmt.Errorf("dock management is only available on macOS")
 	}
 	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
 	if err != nil {
-		return fmt.Errorf("resolve user: %w", err)
+		return nil, fmt.Errorf("resolve user: %w", err)
 	}
 	paths := sdk.PathsForHome(identity.HomeDir)
 
 	if opts.restore != "" {
-		return p.restoreDock(ctx, opts.restore, opts.dryRun)
+		if err := p.restoreDock(ctx, opts.restore, opts.dryRun); err != nil {
+			return nil, err
+		}
+		status := sdk.StatusInstalled
+		var changes []sdk.Change
+		if opts.dryRun {
+			status = sdk.StatusPlanned
+		} else {
+			changes = []sdk.Change{{Kind: "file", Action: "restore", Name: dockDomain, Detail: map[string]any{"backup": opts.restore}}}
+		}
+		return []sdk.Result{{Item: "dock", Status: status, Changes: changes}}, nil
 	}
 
 	cfg, source, err := loadDockConfig(opts.configPath, paths)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if cfg == nil {
 		fmt.Printf("No Dock configuration found. Add a dock: section to %s\n", userMacOSConfigPath(paths))
-		return nil
+		return []sdk.Result{{Item: "dock", Status: sdk.StatusSkipped}}, nil
 	}
 	if err := cfg.normalize(identity.HomeDir, p.samePath); err != nil {
-		return fmt.Errorf("invalid dock configuration in %s: %w", source, err)
+		return nil, fmt.Errorf("invalid dock configuration in %s: %w", source, err)
 	}
 
 	raw, err := p.dockOutput(ctx, "defaults", "export", dockDomain, "-")
 	if err != nil {
-		return fmt.Errorf("read Dock preferences with defaults export: %w", err)
+		return nil, fmt.Errorf("read Dock preferences with defaults export: %w", err)
 	}
 	var domain map[string]any
 	if _, err := plist.Unmarshal(raw, &domain); err != nil {
-		return fmt.Errorf("parse Dock preferences: %w", err)
+		return nil, fmt.Errorf("parse Dock preferences: %w", err)
 	}
 	// Without persistent-apps the backup could not be restored with --restore.
 	if _, ok := domain["persistent-apps"].([]any); !ok {
-		return fmt.Errorf("the Dock has not saved its items yet (no persistent-apps in %s); open the Dock once, then retry", dockDomain)
+		return nil, fmt.Errorf("the Dock has not saved its items yet (no persistent-apps in %s); open the Dock once, then retry", dockDomain)
 	}
 
 	apps, appChange := planDockSection(dockItems(domain["persistent-apps"]), cfg.Apps, cfg.Remove, cfg.Replace, false, p.exists, p.samePath)
@@ -105,11 +113,11 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error
 		!reflect.DeepEqual(others, dockItems(domain["persistent-others"]))
 	if !changed {
 		fmt.Println("\n✓ Dock already matches the configuration")
-		return nil
+		return []sdk.Result{{Item: "dock", Status: sdk.StatusAlreadyInstalled}}, nil
 	}
 	if opts.dryRun {
 		fmt.Println("\nDry run: the Dock was not changed")
-		return nil
+		return []sdk.Result{{Item: "dock", Status: sdk.StatusPlanned}}, nil
 	}
 	if !opts.apply {
 		hint := "devex plugin run system-setup dock --apply"
@@ -117,12 +125,12 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error
 			hint += " --config " + shellQuote(opts.configPath)
 		}
 		fmt.Printf("\nTo apply these changes, run: %s\n", hint)
-		return nil
+		return []sdk.Result{{Item: "dock", Status: sdk.StatusPlanned}}, nil
 	}
 
 	backup, err := writeDockBackup(paths, raw)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	fmt.Printf("\nBacked up current Dock to %s\n", backup)
 
@@ -130,28 +138,31 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, args []string) error
 	domain["persistent-others"] = others
 	encoded, err := plist.MarshalIndent(domain, plist.XMLFormat, "\t")
 	if err != nil {
-		return fmt.Errorf("encode Dock preferences: %w", err)
+		return nil, fmt.Errorf("encode Dock preferences: %w", err)
 	}
 	if err := p.importDock(ctx, encoded); err != nil {
-		return err
+		return nil, err
 	}
 	fmt.Printf("✓ Dock updated. Restore with: devex plugin run system-setup dock --restore %s\n", backup)
-	return nil
+	return []sdk.Result{{
+		Item:   "dock",
+		Status: sdk.StatusInstalled,
+		Changes: []sdk.Change{
+			{Kind: "file", Action: "create", Name: backup},
+			{Kind: "preference", Action: "update", Name: dockDomain, Detail: map[string]any{"backup": backup}},
+		},
+	}}, nil
 }
 
-func parseDockArgs(args []string) (dockOptions, error) {
-	fs := flag.NewFlagSet("dock", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var opts dockOptions
-	fs.BoolVar(&opts.apply, "apply", false, "Apply the Dock configuration")
-	fs.BoolVar(&opts.dryRun, "dry-run", false, "Show the changes without applying them")
-	fs.StringVar(&opts.configPath, "config", "", "Read the dock: section from this YAML file")
-	fs.StringVar(&opts.restore, "restore", "", "Restore the Dock from a backup plist")
-	if err := fs.Parse(args); err != nil {
-		return opts, fmt.Errorf("parse dock flags: %w", err)
+func resolveDockOptions(cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) (dockOptions, error) {
+	if len(items) > 0 {
+		return dockOptions{}, fmt.Errorf("dock takes no positional arguments")
 	}
-	if fs.NArg() > 0 {
-		return opts, fmt.Errorf("dock takes no positional arguments (unexpected: %v)", fs.Args())
+	opts := dockOptions{
+		apply:      settings.Apply,
+		dryRun:     settings.DryRun || (cc != nil && cc.Options.DryRun),
+		configPath: settings.Config,
+		restore:    settings.Restore,
 	}
 	if value := os.Getenv("DEVEX_DRY_RUN"); value != "" {
 		if dry, err := strconv.ParseBool(value); err == nil && dry {
@@ -159,6 +170,74 @@ func parseDockArgs(args []string) (dockOptions, error) {
 		}
 	}
 	return opts, nil
+}
+
+func (p *SystemSetupPlugin) describeDock(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) (sdk.Description, error) {
+	opts, err := resolveDockOptions(cc, items, settings)
+	if err != nil {
+		return sdk.Description{}, err
+	}
+	if p.platform() != "darwin" {
+		return sdk.Description{}, fmt.Errorf("dock management is only available on macOS")
+	}
+	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return sdk.Description{}, fmt.Errorf("resolve user: %w", err)
+	}
+	paths := sdk.PathsForHome(identity.HomeDir)
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        p.Info().Name,
+		Command:       "dock",
+		Actions:       []sdk.PlannedAction{},
+	}
+	if opts.restore != "" {
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionFile,
+			Target: dockDomain,
+			Scope:  sdk.ScopeUser,
+			Detail: fmt.Sprintf("Restore macOS Dock from %s", opts.restore),
+		})
+		return desc, nil
+	}
+	cfg, source, err := loadDockConfig(opts.configPath, paths)
+	if err != nil {
+		return sdk.Description{}, err
+	}
+	if cfg == nil {
+		desc.AlreadySatisfied = true
+		desc.Notes = append(desc.Notes, fmt.Sprintf("No Dock configuration found in %s", userMacOSConfigPath(paths)))
+		return desc, nil
+	}
+	if err := cfg.normalize(identity.HomeDir, p.samePath); err != nil {
+		return sdk.Description{}, fmt.Errorf("invalid dock configuration in %s: %w", source, err)
+	}
+	raw, err := p.dockOutput(ctx, "defaults", "export", dockDomain, "-")
+	if err != nil {
+		return sdk.Description{}, fmt.Errorf("read Dock preferences with defaults export: %w", err)
+	}
+	var domain map[string]any
+	if _, err := plist.Unmarshal(raw, &domain); err != nil {
+		return sdk.Description{}, fmt.Errorf("parse Dock preferences: %w", err)
+	}
+	if _, ok := domain["persistent-apps"].([]any); !ok {
+		return sdk.Description{}, fmt.Errorf("the Dock has not saved its items yet (no persistent-apps in %s); open the Dock once, then retry", dockDomain)
+	}
+	apps, _ := planDockSection(dockItems(domain["persistent-apps"]), cfg.Apps, cfg.Remove, cfg.Replace, false, p.exists, p.samePath)
+	others, _ := planDockSection(dockItems(domain["persistent-others"]), cfg.Folders, cfg.Remove, cfg.Replace, true, p.exists, p.samePath)
+	changed := !reflect.DeepEqual(apps, dockItems(domain["persistent-apps"])) ||
+		!reflect.DeepEqual(others, dockItems(domain["persistent-others"]))
+	if !changed {
+		desc.AlreadySatisfied = true
+		return desc, nil
+	}
+	desc.Actions = append(desc.Actions, sdk.PlannedAction{
+		Kind:   sdk.ActionFile,
+		Target: dockDomain,
+		Scope:  sdk.ScopeUser,
+		Detail: fmt.Sprintf("Update macOS Dock items from %s", source),
+	})
+	return desc, nil
 }
 
 func userMacOSConfigPath(paths sdk.Paths) string {

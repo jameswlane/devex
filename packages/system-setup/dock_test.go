@@ -9,6 +9,7 @@ import (
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"howett.net/plist"
@@ -132,6 +133,15 @@ var _ = Describe("macOS Dock management", func() {
 		sdk.NewPrivilegeResolver = oldResolver
 	})
 
+	runDock := func(settings map[string]any) error {
+		b := sdktest.NewRequest("dock")
+		if len(settings) > 0 {
+			b = b.Settings(settings)
+		}
+		_, err := sdktest.RunProvider(context.Background(), plugin, b.Build())
+		return err
+	}
+
 	It("puts configured items first, keeps other items in order and drops removed ones", func() {
 		writeConfig(userConfig(), `dock:
   apps:
@@ -143,7 +153,7 @@ var _ = Describe("macOS Dock management", func() {
   remove:
     - /System/Applications/Music.app
 `)
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 
 		domain := lastImport()
 		Expect(dockPaths(dockItems(domain["persistent-apps"]))).To(Equal([]string{
@@ -185,23 +195,23 @@ var _ = Describe("macOS Dock management", func() {
 	It("skips a listed app that was deleted even though its tile is still in the Dock", func() {
 		delete(existing, "/Applications/Safari.app")
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app, /System/Applications/Mail.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(Equal([]string{"/System/Applications/Mail.app", "/System/Applications/Music.app", "(spacer-tile)"}))
 	})
 
 	It("does nothing on a rerun once the Dock matches", func() {
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Ghostty.app]\n  remove: [/System/Applications/Music.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		current, live = lastImport(), nil
 		adapter.plans = nil
 
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("holds exactly the listed items in replace mode", func() {
 		writeConfig(userConfig(), "dock:\n  replace: true\n  apps: [/Applications/Visual Studio Code.app, /System/Applications/Mail.app]\n  folders: []\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		domain := lastImport()
 		Expect(dockPaths(dockItems(domain["persistent-apps"]))).To(Equal([]string{"/Applications/Visual Studio Code.app", "/System/Applications/Mail.app"}))
 		Expect(dockItems(domain["persistent-others"])).To(BeEmpty())
@@ -209,12 +219,18 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(vscode["file-data"].(map[string]any)["_CFURLString"]).To(Equal("file:///Applications/Visual%20Studio%20Code.app/"))
 	})
 
-	It("previews without --apply and honors --dry-run and DEVEX_DRY_RUN", func() {
+	It("previews without --apply, honors dry_run and DEVEX_DRY_RUN, and supports describe", func() {
 		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
-		Expect(plugin.Execute("dock", nil)).To(Succeed())
-		Expect(plugin.Execute("dock", []string{"--apply", "--dry-run"})).To(Succeed())
+		Expect(runDock(nil)).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true, "dry_run": true})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("dock").Settings(map[string]any{"apply": true}).DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("dock").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(1))
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 		backups, _ := filepath.Glob(filepath.Join(home, ".local", "share", "devex", "backups", "system", "*"))
 		Expect(backups).To(BeEmpty())
@@ -223,28 +239,28 @@ var _ = Describe("macOS Dock management", func() {
 	It("prefers the user override, skips a null dock and reads the shipped defaults", func() {
 		writeConfig(defaultConfig(), "dock:\n  remove: [/System/Applications/Mail.app]\n")
 		writeConfig(userConfig(), "dock: null\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).NotTo(ContainElement("/System/Applications/Mail.app"))
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(ContainElement("/System/Applications/Music.app"))
 
 		live = nil
 		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(ContainElement("/System/Applications/Mail.app"))
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).NotTo(ContainElement("/System/Applications/Music.app"))
 	})
 
 	It("changes nothing when no dock section is configured", func() {
 		writeConfig(defaultConfig(), "platforms: [macos]\ndock: null\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("rejects relative paths and items listed twice", func() {
 		writeConfig(userConfig(), "dock:\n  apps: [Applications/Safari.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("must be an absolute path")))
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("must be an absolute path")))
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app]\n  remove: [/Applications/Safari.app/]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("listed in both apps and remove")))
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("listed in both apps and remove")))
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
@@ -254,16 +270,16 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(backup, data, 0o600)).To(Succeed())
 
-		Expect(plugin.Execute("dock", []string{"--restore", backup, "--dry-run"})).To(Succeed())
+		Expect(runDock(map[string]any{"restore": backup, "dry_run": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 
-		Expect(plugin.Execute("dock", []string{"--restore", backup})).To(Succeed())
+		Expect(runDock(map[string]any{"restore": backup})).To(Succeed())
 		Expect(adapter.plans).To(HaveLen(2))
 		Expect(imported[0]).To(Equal(data))
 		Expect(adapter.plans[1].Name).To(Equal("killall"))
 
 		Expect(os.WriteFile(backup, []byte("not a plist"), 0o600)).To(Succeed())
-		Expect(plugin.Execute("dock", []string{"--restore", backup})).To(MatchError(ContainSubstring("not a Dock preferences plist")))
+		Expect(runDock(map[string]any{"restore": backup})).To(MatchError(ContainSubstring("not a Dock preferences plist")))
 	})
 
 	It("matches a configured path to the file the Dock stores under another path", func() {
@@ -274,24 +290,24 @@ var _ = Describe("macOS Dock management", func() {
 			return (a == cryptex && b == "/Applications/Safari.app") || (b == cryptex && a == "/Applications/Safari.app")
 		}
 		writeConfig(userConfig(), "dock:\n  apps: [/System/Applications/Mail.app]\n  remove: [/Applications/Safari.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(Equal([]string{"/System/Applications/Mail.app", "(spacer-tile)"}))
 
 		live = nil
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(Equal([]string{cryptex, "(spacer-tile)", "/System/Applications/Mail.app"}))
 	})
 
 	It("rejects unknown keys so a typo cannot empty the Dock", func() {
 		writeConfig(userConfig(), "dock:\n  replace: true\n  app: [/Applications/Safari.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "app"`)))
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring(`unknown key "app"`)))
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("accepts YAML aliases defined outside the dock section", func() {
 		writeConfig(userConfig(), "shared: &apps [/Applications/Ghostty.app]\ndock:\n  apps: *apps\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))[0]).To(Equal("/Applications/Ghostty.app"))
 	})
 
@@ -300,16 +316,16 @@ var _ = Describe("macOS Dock management", func() {
 			return (a == "/Applications/Safari.app" && b == "/System/Cryptexes/App/System/Applications/Safari.app") || (b == "/Applications/Safari.app" && a == "/System/Cryptexes/App/System/Applications/Safari.app")
 		}
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app]\n  remove: [/System/Cryptexes/App/System/Applications/Safari.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("listed in both apps and remove")))
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("listed in both apps and remove")))
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app, /System/Cryptexes/App/System/Applications/Safari.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("listed twice in apps")))
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("listed twice in apps")))
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("refuses to change a Dock whose backup could not be restored", func() {
 		delete(current, "persistent-apps")
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Ghostty.app]\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring("no persistent-apps")))
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("no persistent-apps")))
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
@@ -318,14 +334,14 @@ var _ = Describe("macOS Dock management", func() {
 		data, err := plist.MarshalIndent(map[string]any{"AppleShowAllFiles": true}, plist.XMLFormat, "\t")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(finder, data, 0o600)).To(Succeed())
-		Expect(plugin.Execute("dock", []string{"--restore", finder})).To(MatchError(ContainSubstring("no persistent-apps list")))
+		Expect(runDock(map[string]any{"restore": finder})).To(MatchError(ContainSubstring("no persistent-apps list")))
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("imports again when the restarting Dock keeps its old items", func() {
 		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
 		dockReverts = 1
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(imported).To(HaveLen(2))
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).NotTo(ContainElement("/System/Applications/Music.app"))
 	})
@@ -333,7 +349,7 @@ var _ = Describe("macOS Dock management", func() {
 	It("imports again when the Dock saves its old items after a first matching check", func() {
 		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
 		lateReverts = 1
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(imported).To(HaveLen(2))
 	})
 
@@ -347,28 +363,28 @@ var _ = Describe("macOS Dock management", func() {
 
 	It("checks keys merged into the dock section", func() {
 		writeConfig(userConfig(), "dock:\n  <<: {apps: [/Applications/Ghostty.app]}\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))[0]).To(Equal("/Applications/Ghostty.app"))
 		writeConfig(userConfig(), "base: &base {app: [/Applications/Ghostty.app]}\ndock:\n  <<: [*base]\n  replace: true\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "app"`)))
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring(`unknown key "app"`)))
 		imports := len(imported)
 		writeConfig(userConfig(), "dock:\n  \"<<\": {apps: [/Applications/Ghostty.app]}\n  replace: true\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "<<"`)))
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring(`unknown key "<<"`)))
 		Expect(imported).To(HaveLen(imports))
 
 		writeConfig(userConfig(), "dock:\n  !!merge app: [/Applications/Ghostty.app]\n  replace: true\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(MatchError(ContainSubstring(`unknown key "app"`)))
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring(`unknown key "app"`)))
 		Expect(imported).To(HaveLen(imports))
 
 		writeConfig(userConfig(), "a: &a\n  <<: *a\ndock: *a\n")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(HaveOccurred())
+		Expect(runDock(map[string]any{"apply": true})).To(HaveOccurred())
 		Expect(imported).To(HaveLen(imports))
 	})
 
 	It("checks the kept Dock instead of failing when the Dock is between restarts", func() {
 		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
 		killErr = errors.New("No matching processes belonging to you were found")
-		Expect(plugin.Execute("dock", []string{"--apply"})).To(Succeed())
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(imported).To(HaveLen(1))
 	})
 
@@ -380,13 +396,13 @@ var _ = Describe("macOS Dock management", func() {
 		live, err = plist.MarshalIndent(map[string]any{"persistent-apps": []any{}}, plist.XMLFormat, "\t")
 		Expect(err).NotTo(HaveOccurred())
 		dockReverts = 99
-		Expect(plugin.Execute("dock", []string{"--restore", backup})).To(MatchError(ContainSubstring("did not keep the new items after 3 attempts")))
+		Expect(runDock(map[string]any{"restore": backup})).To(MatchError(ContainSubstring("did not keep the new items after 3 attempts")))
 		Expect(imported).To(HaveLen(3))
 	})
 
 	It("refuses to run outside macOS", func() {
 		plugin.goos = "linux"
-		Expect(plugin.Execute("dock", nil)).To(MatchError(ContainSubstring("only available on macOS")))
+		Expect(runDock(nil)).To(MatchError(ContainSubstring("only available on macOS")))
 	})
 })
 
