@@ -4,13 +4,10 @@ Declarative coding-agent configuration plugin for the DevEx CLI. Renders shared 
 
 ## Commands
 
-```sh
-devex-plugin-tool-agents diff --config /path/to/spec.json
-devex-plugin-tool-agents apply --config /path/to/spec.json [--dry-run]
-```
+`tool-agents` is a protocol v2 plugin invoked via `--request <file> --response <file>` (with `Spec` in `request.settings` or `AgentSpec` entries in `request.items`), normally through `devex agent diff` and `devex agent apply`:
 
-- `diff --config FILE`: previews every target file and MCP configuration (`created`, `changed`, `deleted`, `unchanged`, or `skipped (not installed)`) along with unified diffs and literal-secret warnings. Performs zero filesystem writes and runs zero external commands.
-- `apply --config FILE [--dry-run]`: writes changes atomically (following symlinks), manages Claude Code MCP servers through `claude mcp remove/add-json --scope user`, creates a one-time sibling backup (`<file>.devex-bak-*`) before the first modification of any existing file, and updates `$DEVEX_STATE_DIR/agents/managed.json`. With `--dry-run`, behaves identically to `diff`.
+- `diff`: previews every target file and MCP configuration (`created`, `changed`, `deleted`, `unchanged`, or `skipped (not installed)`) along with unified diffs and literal-secret warnings. Performs zero filesystem writes and runs zero external commands.
+- `apply`: writes changes atomically (following symlinks), manages Claude Code MCP servers through `claude mcp remove/add-json --scope user`, creates a one-time sibling backup (`<file>.devex-bak-*`) before the first modification of any existing file, and updates `$DEVEX_STATE_DIR/agents/managed.json`. With `options.dry_run: true`, behaves identically to `diff`.
 
 ## Supported Agents and Native Files
 

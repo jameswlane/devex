@@ -1,19 +1,19 @@
 # DevEx Pacman Package Manager Plugin
 
-Native package management for Arch Linux and Pacman-based distributions. The
-plugin supports the commands below; invoke the plugin binary directly or through
-DevEx's plugin dispatcher.
+Native package management for Arch Linux and Pacman-based distributions. Run
+the commands below through `devex plugin run package-manager-pacman <command>`
+or protocol v2 `--request` / `--response` transport.
 
 | Plugin command | Native argv | Privilege |
 | --- | --- | --- |
 | `install <pkgs...>` | `pacman -S --needed --noconfirm <pkgs...>` | System |
-| `remove <pkgs...>` | `pacman -R --noconfirm <pkgs...>` | System |
+| `uninstall <pkgs...>` | `pacman -R --noconfirm <pkgs...>` | System |
 | `update` | `pacman -Syu --noconfirm` | System |
 | `search <term...>` | `pacman -Ss '<joined term>'` | Invoking user |
 | `list` | `pacman -Q` | Invoking user |
 | `is-installed <pkgs...>` | `pacman -Qq` | Invoking user |
 
-Install, remove, and update always use noninteractive confirmation. `--needed`
+Install, uninstall, and update always use noninteractive confirmation. `--needed`
 avoids reinstalling an already current package. The SDK obtains scoped system
 authorization for mutations; search, list, and installation queries run as the
 invoking regular user, including when dispatched through sudo with `SUDO_USER`.
@@ -31,7 +31,7 @@ unattended confirmation does not handle every rolling-release migration.
 
 ## Removal and queries
 
-`remove` removes only explicitly requested packages, retains their dependencies,
+`uninstall` removes only explicitly requested packages, retains their dependencies,
 and lets Pacman refuse removal when other installed packages depend on them. It
 does not implicitly enable recursive removal (`-Rs`) or cascade (`-Rc`). DevEx's
 `uninstall --cascade` requires selecting dependents explicitly; `--remove-orphans`
@@ -51,7 +51,7 @@ never mistaken for absence. Listing names avoids `pacman -Q <name>`, which exits
 messages.
 
 Native errors remain wrapped errors with their original exit status, and include
-the last 4 KiB of stderr. Output also streams to the terminal. `ExecuteContext`
+the last 4 KiB of stderr. Output also streams to the terminal. `ExecuteRequest`
 supports cancellation; a cancelled context prevents subsequent operations.
 
 ## Verification
@@ -86,21 +86,29 @@ pacman -Syu --noconfirm --needed sudo
 useradd -m smoke
 printf 'smoke ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/smoke
 chmod 440 /etc/sudoers.d/smoke
-plugin() { runuser -u smoke -- /usr/local/bin/pacman-plugin "$@"; }
-plugin update
-plugin search '^tree$'
-plugin install tree
-plugin install tree  # --needed makes a repeat install safe
-plugin is-installed tree bash
-plugin list
-plugin remove tree
-status=0
-plugin is-installed tree || status=$?
-test "$status" -eq 3
+plugin() {
+  local d
+  d=$(runuser -u smoke -- mktemp -d)
+  printf '%s' "$1" | runuser -u smoke -- tee "$d/request.json" >/dev/null
+  runuser -u smoke -- touch "$d/events.ndjson"
+  runuser -u smoke -- /usr/local/bin/pacman-plugin --request "$d/request.json" --response "$d/events.ndjson"
+  local rc=$?
+  cat "$d/events.ndjson"
+  rm -rf "$d"
+  return "$rc"
+}
+plugin '{"api_version":2,"command":"update"}'
+plugin '{"api_version":2,"command":"search","items":[{"id":"^tree$","packages":["^tree$"]}]}'
+plugin '{"api_version":2,"command":"install","items":[{"id":"tree","packages":["tree"]}]}'
+plugin '{"api_version":2,"command":"install","items":[{"id":"tree","packages":["tree"]}]}'  # --needed makes a repeat install safe
+plugin '{"api_version":2,"command":"is-installed","items":[{"id":"tree","packages":["tree"]},{"id":"bash","packages":["bash"]}]}'
+plugin '{"api_version":2,"command":"list"}'
+plugin '{"api_version":2,"command":"uninstall","items":[{"id":"tree","packages":["tree"]}]}'
+plugin '{"api_version":2,"command":"is-installed","items":[{"id":"tree","packages":["tree"]}]}' | grep -q '"status":"not_installed"'
 # Confirm native failures propagate (database is deliberately locked).
 touch /var/lib/pacman/db.lck
 status=0
-plugin update || status=$?
+plugin '{"api_version":2,"command":"update"}' || status=$?
 rm /var/lib/pacman/db.lck
 test "$status" -ne 0
 ARCH

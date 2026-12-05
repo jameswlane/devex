@@ -20,9 +20,9 @@ Nix package manager plugin for DevEx. Provides functional package management wit
 Run plugin operations through `devex plugin run`; the [Operations](#operations) table lists the native command behind each one. Native manager flags are not passed through.
 
 ```bash
-# Install and remove packages in your profile
+# Install and uninstall packages in your profile
 devex plugin run package-manager-nixpkgs install git
-devex plugin run package-manager-nixpkgs remove git
+devex plugin run package-manager-nixpkgs uninstall git
 
 # Find available packages by derivation name and list installed ones
 devex plugin run package-manager-nixpkgs search firefox
@@ -40,7 +40,7 @@ devex plugin run package-manager-nixpkgs upgrade
 | Command | Native command | Privilege |
 | --- | --- | --- |
 | `install` | `nix-env --install <derivation names>` | user |
-| `remove` | `nix-env --uninstall <derivation names>` | user |
+| `uninstall` | `nix-env --uninstall <derivation names>` | user |
 | `upgrade` | `nix-env --upgrade` | user |
 | `update` | `nix-channel --update [channel...]`; refreshes the channels `nix-env` installs from. Flake users refresh inputs with the nixflake plugin | user |
 | `is-installed` | `nix-env --query --installed --json` | user |
@@ -75,7 +75,7 @@ Licensed under the [Apache-2.0 License](../../../LICENSE).
 
 ## Notes
 
-`install` and `remove` select packages by derivation name (`nix-env --install git`),
+`install` and `uninstall` select packages by derivation name (`nix-env --install git`),
 matching how app definitions name packages. `nix-env -iA nixpkgs.git` (attribute
 path) is faster and `nix profile install nixpkgs#git` is the flake equivalent,
 which the nixflake plugin provides.

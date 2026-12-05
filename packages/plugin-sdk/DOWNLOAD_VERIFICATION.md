@@ -44,9 +44,13 @@ script checks the mise binary against the checksums it embeds. If mise.run and
 the latest GitHub release briefly disagree during a mise release, the bootstrap
 fails closed; retry a few minutes later.
 
-Plugin argv equivalents are `--verification-policy`, `--sha256`,
-`--signature-url`, `--public-key`, and `--signer-fingerprint`, each followed by
-its value. Supply one artifact per metadata set (AppImage also needs its binary
+Plugin flag equivalents are inline `--key=value` options: `--artifact-path=`,
+`--verification-policy=`, `--sha256=`, `--signature-url=`, `--public-key=`, and
+`--signer-fingerprint=`. `ArtifactVerification.Arguments()` emits these inline
+flags; `sdk.ParseFlagArgs` converts them into underscore-keyed options, and
+plugins decode them from a request item's `Options` map with
+`sdk.VerificationFromOptions` (which replaces the removed `ParseVerificationArgs`).
+Supply one artifact per metadata set (AppImage also needs its binary
 name). For AppImage, keep `install_command: "<URL> <binary_name>"` or supply the
 two identifiers through `packages`; its existing install location flags remain
 supported. No shell interpolation is performed for metadata values.

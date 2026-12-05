@@ -19,7 +19,7 @@ DNF package manager plugin for DevEx. Provides comprehensive package management 
 
 ### Package Operations
 - **Install**: Single and multi-package installation with dependency resolution
-- **Remove**: Safe package removal with reverse dependency checking. Each package
+- **Uninstall (`uninstall`)**: Safe package removal with reverse dependency checking. Each package
   specification is checked with unelevated
   `dnf repoquery --installed --quiet --cacheonly <spec>`, falling back to
   `--whatprovides <spec>`, before the elevated
@@ -103,9 +103,9 @@ Licensed under the [Apache-2.0 License](../../../LICENSE).
 ## Installed queries and repository commands
 
 The `is-installed <pkg...>` command queries each RPM package name with
-unelevated `rpm -q -- <pkg>`. When packages are absent it returns the SDK
-`NotInstalledError` (exit status 3), including all missing names. Query failures
-remain errors; the CLI uses this command for DNF installation status.
+unelevated `rpm -q -- <pkg>`. Absent packages are reported with per-item
+`not_installed` results (which `devex plugin run` exits nonzero on). Query
+failures remain errors; the CLI uses this command for DNF installation status.
 
 Repository commands accept exactly one argument:
 
@@ -132,7 +132,7 @@ the plugin does not disable signature checks.
 
 Direct command arguments support `--non-interactive`. The CLI also forwards
 unattended mode through `DEVEX_UNATTENDED`, and `CI=true` is supported by the
-SDK. Install, remove, update, and upgrade always use `--assumeyes`, and COPR enable
+SDK. Install, uninstall, update, and upgrade always use `--assumeyes`, and COPR enable
 always uses `-y`.
 
 Fedora container end-to-end install/remove coverage is deferred to #121.

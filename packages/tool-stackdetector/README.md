@@ -55,9 +55,9 @@ devex detect apply --dry-run
 |---------|-----------|--------|
 | `detect` | `[directory]` | Human-readable list of detected technologies |
 | `analyze` | `[directory] [--verbose]` | Human-readable analysis |
-| `report` | `[directory] [--path DIR] [--format text\|json\|yaml] [--output FILE]` | The stack report |
+| `report` | `[directory] [--path=DIR] [--format=text\|json\|yaml] [--output=FILE]` | The stack report |
 
-`report --format json` writes only the JSON report to stdout (progress goes to stderr). The report has `project_path`, `technologies` (`name`, `category`, `confidence` 1-10, `description`, `files`), `dependencies`, `project_size`, `recommendations`, `issues` and `summary`. `devex detect` reads this report.
+`report --format=json` writes only the JSON report to stdout (progress goes to stderr). The report has `project_path`, `technologies` (`name`, `category`, `confidence` 1-10, `description`, `files`), `dependencies`, `project_size`, `recommendations`, `issues` and `summary`. `devex detect` reads this report.
 
 ## 🚀 Platform Support
 

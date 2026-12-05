@@ -20,9 +20,9 @@ X Binary Package System (XBPS) plugin for DevEx. Provides fast, reliable package
 Run plugin operations through `devex plugin run`; the [Operations](#operations) table lists the native command behind each one. Native manager flags are not passed through.
 
 ```bash
-# Install and remove packages
+# Install and uninstall packages
 devex plugin run package-manager-xbps install git neovim
-devex plugin run package-manager-xbps remove neovim
+devex plugin run package-manager-xbps uninstall neovim
 
 # Synchronize repository indexes
 devex plugin run package-manager-xbps update
@@ -39,14 +39,14 @@ Void Linux XBPS tools. Mutating operations run with system privileges; queries r
 | Command | Native command | Privilege |
 | --- | --- | --- |
 | `install` | `xbps-install --yes <packages>` | system |
-| `remove` | `xbps-remove --yes <packages>` | system |
+| `uninstall` | `xbps-remove --yes <packages>` | system |
+| `is-installed` | `xbps-query --list-pkgs`, matched against requested package names | user |
 | `update` | `xbps-install --sync` (synchronizes repository indexes only) | system |
+| `upgrade` | `xbps-install --yes --update [packages]` | system |
 | `search` | `xbps-query -R --search <phrase>` | user |
 | `list` | `xbps-query --list-pkgs` | user |
 
 Package arguments that are empty or start with `-` are rejected before any native command runs.
-
-The plugin does not advertise an `is-installed` query, so `devex status` and uninstall checks report installation state as unknown for this manager instead of probing it.
 
 ## 🚀 Platform Support
 

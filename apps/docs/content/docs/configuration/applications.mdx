@@ -301,7 +301,7 @@ choice with visible defaults. GNOME and KDE plugins provide a side-effect-free
 `describe` command: its JSON lists each native command's executable and exact
 arguments for `configure`. Setup displays these settings at Confirmation,
 disabled by default; press `s` to opt in. It passes the accepted plan's SHA-256
-to `configure --expected-plan HASH`; a different plugin plan fails before any
+to `configure --expected-plan=HASH`; a different plugin plan fails before any
 setting is written. Plugins without a compatible preview are skipped. Automated
 setup leaves desktop settings disabled. Setup saves the selected theme
 preference without implicitly running a desktop plugin's `apply-theme` command.

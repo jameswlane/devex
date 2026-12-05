@@ -20,14 +20,14 @@ openSUSE Zypper package management plugin for DevEx. Provides comprehensive pack
 Run plugin operations through `devex plugin run`; the [Operations](#operations) table lists the native command behind each one. Native manager flags are not passed through.
 
 ```bash
-# Install and remove packages
+# Install and uninstall packages
 devex plugin run package-manager-zypper install git neovim
-devex plugin run package-manager-zypper remove neovim
+devex plugin run package-manager-zypper uninstall neovim
 
-# Install, check and remove a software pattern
-devex plugin run package-manager-zypper install --type pattern devel_basis
-devex plugin run package-manager-zypper is-installed --type pattern devel_basis
-devex plugin run package-manager-zypper remove --type pattern devel_basis
+# Install, check and uninstall a software pattern
+devex plugin run package-manager-zypper install --type=pattern devel_basis
+devex plugin run package-manager-zypper is-installed --type=pattern devel_basis
+devex plugin run package-manager-zypper uninstall --type=pattern devel_basis
 
 # Refresh repositories, then upgrade installed packages
 devex plugin run package-manager-zypper update
@@ -45,20 +45,20 @@ openSUSE commands. Mutating operations pass the global `--non-interactive` optio
 | Command | Native command | Privilege |
 | --- | --- | --- |
 | `install` | `zypper --non-interactive install --type <type> <names>` | system |
-| `remove` | `zypper --non-interactive remove --type <type> <names>` | system |
+| `uninstall` | `zypper --non-interactive remove --type <type> <names>` | system |
 | `is-installed` | `zypper --non-interactive --quiet --no-refresh --disable-repositories search --installed-only --match-exact --type <type> -- <name>`, once per name | user |
 | `update` | `zypper --non-interactive refresh` (refreshes repositories without upgrading) | system |
 | `upgrade` | `zypper --non-interactive update [packages]` | system |
 | `search` | `zypper search --search-descriptions <phrase>` | user |
 | `list` | `zypper search --installed-only` | user |
 
-`install`, `remove` and `is-installed` take `--type package` (the default) or `--type pattern`, also written `--type=pattern` or `-t pattern`. One type applies to every name in a request. Removing a pattern removes only the pattern, not the packages it installed.
+`install`, `uninstall` and `is-installed` take `--type=package` (the default) or `--type=pattern`; flag values must be inline. One type applies to every name in a request. Removing a pattern removes only the pattern, not the packages it installed.
 
-Names are checked before any native command runs. Package names may carry a version relation such as `git>=2.40` for `install` and `remove`; pattern names and `is-installed` names must be exact.
+Names are checked before any native command runs. Package names may carry a version relation such as `git>=2.40` for `install` and `uninstall`; pattern names and `is-installed` names must be exact.
 
-`is-installed` reads only the local system, with no repository metadata or network. It exits 0 when every name is installed, and 3 with the absent names when zypper finds no match (its exit status 104). Any other zypper failure is reported as a failed query with zypper's message and exit status.
+`is-installed` reads only the local system, with no repository metadata or network. It reports per-item `installed` or `not_installed` results (when zypper finds no match with exit status 104); `devex plugin run` exits nonzero when any item is absent. Any other zypper failure is reported as a failed query with zypper's message and exit status.
 
-`update` refreshes repository metadata and never upgrades packages; `upgrade` upgrades every installed package, or only the named ones. When install, remove or upgrade finish with zypper's reboot-needed status (102), the plugin prints a notice and succeeds. Every other zypper status, such as 104 for a name with no provider, is returned unchanged.
+`update` refreshes repository metadata and never upgrades packages; `upgrade` upgrades every installed package, or only the named ones. When install, uninstall or upgrade finish with zypper's reboot-needed status (102), the plugin prints a notice and succeeds. Every other zypper status, such as 104 for a name with no provider, is returned unchanged.
 
 ## 🚀 Platform Support
 

@@ -51,7 +51,7 @@ devex tool shell aliases --development --git --system
 `devex setup` runs this command when you choose Zsh and opt in to Oh My Zsh:
 
 ```bash
-devex-plugin-tool-shell oh-my-zsh install --theme robbyrussell --plugins git,docker
+devex plugin run tool-shell oh-my-zsh install --theme=robbyrussell --plugins=git,docker
 ```
 
 It clones Oh My Zsh at a pinned commit into `~/.oh-my-zsh` if it isn't there,
@@ -62,11 +62,12 @@ changes your login shell. When your own `~/.zshrc` lines already load Oh My Zsh,
 it leaves the file alone. It refuses to run when `~/.zshrc` sets `ZSH` to another
 directory.
 
-`--describe oh-my-zsh install ...` prints the same changes as JSON without making
-them, and setup shows them on its Confirmation screen. On success the command
-prints an SDK setup result whose `data.undo` lists the clone and files it
-created. `devex setup` records those with its rc snapshot, so `devex undo` can
-remove exactly those; running the plugin directly records nothing to undo.
+`devex plugin run tool-shell describe oh-my-zsh install ...` prints the same
+changes as JSON without making them, and setup shows them on its Confirmation
+screen. On success the command emits a protocol v2 result whose `data.undo`
+lists the clone and files it created. `devex setup` records those with its rc
+snapshot, so `devex undo` can remove exactly those; running the plugin directly
+records nothing to undo.
 
 ## 🚀 Platform Support
 

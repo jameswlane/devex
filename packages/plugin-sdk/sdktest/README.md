@@ -12,7 +12,13 @@ BeforeEach(func() {
 })
 
 It("installs without confirmation", func() {
-    Expect(plugin.Execute("install", []string{"git", "vim"})).To(Succeed())
+    req := sdktest.NewRequest(sdk.CommandInstall).
+        Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).
+        Item(sdk.PackagesItem{ID: "vim", Packages: []string{"vim"}}).
+        Build()
+    resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+    Expect(err).NotTo(HaveOccurred())
+    Expect(resp.Results).To(HaveLen(2))
     Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{
         Args:               []string{"install", "--assumeyes", "git", "vim"},
         ElevationRequested: true,
@@ -20,14 +26,29 @@ It("installs without confirmation", func() {
 })
 
 It("returns native failures", func() {
-    recorder.Script("dnf", []string{"list", "installed"}, sdktest.Response{
+    recorder.Script("dnf", []string{"list", "--installed"}, sdktest.Response{
         ExitCode: 42,
         Stdout:   "partial output\n",
         Stderr:   "native error\n",
     })
-    Expect(plugin.Execute("list", nil)).To(MatchError("exit status 42"))
+    req := sdktest.NewRequest(sdk.CommandList).Build()
+    _, err := sdktest.RunProvider(context.Background(), plugin, req)
+    Expect(err).To(MatchError(ContainSubstring("exit status 42")))
 })
 ```
+
+## Protocol v2 test harness
+
+`sdktest` provides a harness for exercising `sdk.RequestHandler` implementations and compiled plugin binaries over the real protocol v2 file transport (`--request` / `--response`):
+
+- `sdktest.NewRequest(command)` returns a `*sdktest.RequestBuilder` with fluent setters: `.APIVersion(v)`, `.TargetCommand(cmd)`, `.Item(v)`, `.Items(vs...)`, `.Settings(s)`, `.Environment(env)`, `.Options(opts)`, `.DryRun(bool)`, `.Unattended(bool)`, `.Scope(s)`, and `.Build()`.
+- `sdktest.RunProvider(ctx, handler, req)` writes `request.json` and an empty `events.ndjson` in a temporary run directory, runs `sdk.RunWithContext` in-process, parses the NDJSON response into `sdk.Response`, and returns an error when the exit code is non-zero.
+- `sdktest.RunProviderWithIO(ctx, handler, req, stdout, stderr)` does the same while returning the exit code and capturing stdout and stderr.
+- `sdktest.DescribeProvider(ctx, handler, req)` sends a `describe` request in-process (`dry_run: true`, `unattended: true`) and returns the validated `sdk.Description` (or `sdk.ErrDescribeUnsupported`).
+- `sdktest.RunBinary(ctx, binaryPath, req, opts)` executes a compiled plugin binary out-of-process over the v2 file transport.
+- `sdktest.PluginInfo(ctx, binaryPath)` runs `<binary> --plugin-info` and decodes its `sdk.PluginInfo` manifest.
+
+`sdktest.NewRecorder` remains the helper for verifying exact native tool argv contracts (such as `dnf`, `apt-get`, `gsettings`) executed inside plugin handlers.
 
 `Script` matches the complete argv exactly and defaults to success when an invocation has no scripted response. `Fallback` replaces that default for one fake, for argv that embeds a nondeterministic path such as a temporary directory; exact scripts still take precedence. `CaptureStdin(command, argv)` opts one exact invocation into recording its standard input, returned by `Stdin(command, argv)`; only opted-in invocations read stdin, and they read to end of file, so give them finite input (a `strings.Reader` or fixture file). Other invocations never read stdin. `Calls` preserves argument boundaries and invocation order per executable; it does not provide a cross-executable timeline. `ElevationRequested` records whether that invocation actually passed through the fake `sudo`; the recorder supplies a deterministic non-root `sdk.PrivilegeResolver` and `sdk.UnixSudoAdapter`, so the sudo path is tested even when the runner is root. The fake recognizes `sudo -- command ...`, `sudo -n true`, and `sudo -v`; authorization calls are recorded separately and may be scripted through `Script("sudo", ...)`. Unsupported sudo options or targets fail closed.
 
