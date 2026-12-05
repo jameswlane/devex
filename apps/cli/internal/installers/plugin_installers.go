@@ -119,7 +119,7 @@ func GetInstaller(ctx context.Context, method string) types.BaseInstaller {
 }
 
 type pluginExecutor interface {
-	ExecutePluginWithContext(context.Context, string, []string) error
+	RunPlugin(context.Context, string, sdk.Request) (sdk.Response, error)
 }
 
 // pluginVersionEnsurer is implemented by executors that can update a plugin
@@ -130,7 +130,7 @@ type pluginVersionEnsurer interface {
 
 // pluginIOExecutor is implemented by executors that accept caller-owned streams.
 type pluginIOExecutor interface {
-	ExecutePluginWithIO(context.Context, string, []string, sdk.OperationIO) error
+	RunPluginWithIO(context.Context, string, sdk.Request, sdk.OperationIO) (sdk.Response, error)
 }
 
 // PluginBasedInstaller wraps plugin execution in the BaseInstaller interface
@@ -156,10 +156,15 @@ func (p *PluginBasedInstaller) Install(command string, repo types.Repository) er
 	if err != nil {
 		return err
 	}
-	return p.pluginBootstrap.ExecutePluginWithContext(p.context(), "package-manager-"+p.method, append([]string{"install"}, packages...))
+	req, err := buildPackageRequest(sdk.CommandInstall, packages, nil)
+	if err != nil {
+		return err
+	}
+	_, err = p.pluginBootstrap.RunPlugin(p.context(), "package-manager-"+p.method, req)
+	return err
 }
 
-// Uninstall executes the plugin remove command
+// Uninstall executes the plugin uninstall command
 func (p *PluginBasedInstaller) Uninstall(command string, repo types.Repository) error {
 	if p.pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap not initialized")
@@ -170,18 +175,16 @@ func (p *PluginBasedInstaller) Uninstall(command string, repo types.Repository) 
 	}
 
 	pluginName := "package-manager-" + p.method
-	packages, err := catalogPackageArguments(p.method, command)
+	packages, options, err := p.resolveOperationPackages(command)
 	if err != nil {
 		return err
 	}
-	if p.method == "rpm" {
-		if packages, err = rpmPackageNames(p.context(), packages); err != nil {
-			return err
-		}
+	req, err := buildPackageRequest(sdk.CommandUninstall, packages, options)
+	if err != nil {
+		return err
 	}
-	args := append([]string{"remove"}, packages...)
-
-	return p.pluginBootstrap.ExecutePluginWithContext(p.context(), pluginName, args)
+	_, err = p.pluginBootstrap.RunPlugin(p.context(), pluginName, req)
+	return err
 }
 
 // IsInstalled checks if a package is installed using the plugin
@@ -211,27 +214,20 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 	}
 
 	pluginName := "package-manager-" + p.method
-	packages, err := p.queryPackageNames(command)
+	packages, options, err := p.resolveOperationPackages(command)
 	if err != nil {
 		return nil, err
 	}
-	args := append([]string{"is-installed"}, packages...)
+	req, err := buildPackageRequest(sdk.CommandIsInstalled, packages, options)
+	if err != nil {
+		return nil, err
+	}
 
-	// Plugins report an absent package with sdk.NotInstalledError (exit code
-	// sdk.ExitCodeNotInstalled). Any other failure means the query itself
-	// failed, which is not proof of absence: return it as an error so status
-	// shows "error" and uninstall keeps its tracking record.
-	if err := p.executeQuietly(pluginName, args); err != nil {
-		var missing *sdk.NotInstalledError
-		if errors.As(err, &missing) {
-			if len(missing.Packages) == 0 {
-				return nil, fmt.Errorf("plugin %s reported packages absent without naming them: %w", pluginName, err)
-			}
-			return missing.Packages, nil
-		}
+	resp, err := p.executeQuietly(pluginName, req)
+	if err != nil {
 		return nil, fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
 	}
-	return nil, nil
+	return resp.MissingItems(), nil
 }
 
 // WithoutPackages returns command with the packages that probe found absent
@@ -353,14 +349,102 @@ func rpmPackageNames(ctx context.Context, packages []string) ([]string, error) {
 	return names, nil
 }
 
+// resolveOperationPackages splits command into package names and options for
+// uninstall and is-installed requests.
+func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]string, []string, error) {
+	if p.method == "script" || p.method == "curlpipe" {
+		pkgs, err := catalogPackageArguments(p.method, command)
+		return pkgs, nil, err
+	}
+	request, err := types.ResolvePackageInstall(p.method, command, nil, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	packages := request.Packages
+	if p.method == "rpm" {
+		if packages, err = rpmPackageNames(p.context(), packages); err != nil {
+			return nil, nil, err
+		}
+	}
+	var options []string
+	if p.method == "brew" || p.method == "zypper" || p.method == "winget" {
+		options = request.Options
+	}
+	return packages, options, nil
+}
+
+// buildPackageRequest constructs a single v2 Request carrying one PackagesItem per package.
+func buildPackageRequest(command string, packages, options []string) (sdk.Request, error) {
+	req := sdk.NewRequest(command)
+	optMap, _, scope := sdk.ParseFlagArgs(options)
+	if scope != "" {
+		req.Options.Scope = scope
+	}
+	for _, pkg := range packages {
+		item := sdk.PackagesItem{
+			ID:       pkg,
+			Packages: []string{pkg},
+			Options:  optMap,
+		}
+		raw, err := sdk.MarshalItem(item)
+		if err != nil {
+			return sdk.Request{}, err
+		}
+		req.Items = append(req.Items, raw)
+	}
+	return req, nil
+}
+
+// BuildPluginCommandRequest parses a catalog/template plugin command string
+// (such as "package-manager-docker@0.1.9 ensure-installed --add-user") into
+// plugin name, minimum version, and a v2 sdk.Request whose flags are mapped to
+// underscore-keyed settings.
+func BuildPluginCommandRequest(command string) (pluginName, minVersion string, req sdk.Request, err error) {
+	pluginName, args, err := types.ParsePluginCommand(command)
+	if err != nil {
+		return "", "", sdk.Request{}, err
+	}
+	minVersion = types.PluginCommandMinVersion(command)
+	req, err = BuildRequestFromPluginArgs(args[0], args[1:])
+	if err != nil {
+		return "", "", sdk.Request{}, err
+	}
+	return pluginName, minVersion, req, nil
+}
+
+// BuildRequestFromPluginArgs constructs a v2 Request from a command name and
+// CLI-style flag/positional arguments.
+func BuildRequestFromPluginArgs(command string, args []string) (sdk.Request, error) {
+	req := sdk.NewRequest(command)
+	settings, positional, scope := sdk.ParseFlagArgs(args)
+	if scope != "" {
+		req.Options.Scope = scope
+	}
+	if len(settings) > 0 {
+		raw, err := sdk.MarshalSettings(settings)
+		if err != nil {
+			return sdk.Request{}, err
+		}
+		req.Settings = raw
+	}
+	for _, pos := range positional {
+		raw, err := sdk.MarshalItem(sdk.PackagesItem{ID: pos, Packages: []string{pos}})
+		if err != nil {
+			return sdk.Request{}, err
+		}
+		req.Items = append(req.Items, raw)
+	}
+	return req, nil
+}
+
 // executeQuietly runs a read-only plugin query with its output on stderr, so
 // commands that print machine-readable results (for example
 // `devex status --format json`) keep stdout clean.
-func (p *PluginBasedInstaller) executeQuietly(pluginName string, args []string) error {
-	if io, ok := p.pluginBootstrap.(pluginIOExecutor); ok {
-		return io.ExecutePluginWithIO(p.context(), pluginName, args, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
+func (p *PluginBasedInstaller) executeQuietly(pluginName string, req sdk.Request) (sdk.Response, error) {
+	if ioExec, ok := p.pluginBootstrap.(pluginIOExecutor); ok {
+		return ioExec.RunPluginWithIO(p.context(), pluginName, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
 	}
-	return p.pluginBootstrap.ExecutePluginWithContext(p.context(), pluginName, args)
+	return p.pluginBootstrap.RunPlugin(p.context(), pluginName, req)
 }
 
 // catalogPackageArguments returns identifiers for removal and discovery; only
@@ -391,21 +475,23 @@ func catalogPackageArguments(method, command string) ([]string, error) {
 // runPluginCommand runs a plugin install method command, such as
 // "package-manager-mise ensure-installed", with the caller's terminal.
 func runPluginCommand(ctx context.Context, executor pluginExecutor, command string) error {
-	plugin, args, err := types.ParsePluginCommand(command)
+	plugin, minVersion, req, err := BuildPluginCommandRequest(command)
 	if err != nil {
 		return err
 	}
-	if minVersion := types.PluginCommandMinVersion(command); minVersion != "" {
+	if minVersion != "" {
 		if ensurer, ok := executor.(pluginVersionEnsurer); ok {
 			if _, err := ensurer.EnsurePluginVersionWithContext(ctx, plugin, minVersion); err != nil {
 				return err
 			}
 		}
 	}
-	if io, ok := executor.(pluginIOExecutor); ok {
-		return io.ExecutePluginWithIO(ctx, plugin, args, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr})
+	if ioExec, ok := executor.(pluginIOExecutor); ok {
+		_, err = ioExec.RunPluginWithIO(ctx, plugin, req, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr})
+		return err
 	}
-	return executor.ExecutePluginWithContext(ctx, plugin, args)
+	_, err = executor.RunPlugin(ctx, plugin, req)
+	return err
 }
 
 // RunPluginCommand runs a plugin install method command through the
@@ -417,7 +503,27 @@ func RunPluginCommand(ctx context.Context, command string) error {
 	return runPluginCommand(ctx, pluginBootstrap, command)
 }
 
-// InstallPackages sends a validated request using the released argv contract.
+// InstallBatch sends several items for the same provider in a single v2 plugin call.
+func (p *PluginBasedInstaller) InstallBatch(ctx context.Context, items []sdk.PackagesItem, scope string) (sdk.Response, error) {
+	if p.pluginBootstrap == nil {
+		return sdk.Response{}, fmt.Errorf("plugin bootstrap not initialized")
+	}
+	if len(items) == 0 {
+		return sdk.Response{}, fmt.Errorf("no packages specified")
+	}
+	req := sdk.NewRequest(sdk.CommandInstall)
+	req.Options.Scope = scope
+	for _, item := range items {
+		raw, err := sdk.MarshalItem(item)
+		if err != nil {
+			return sdk.Response{}, err
+		}
+		req.Items = append(req.Items, raw)
+	}
+	return p.pluginBootstrap.RunPlugin(ctx, "package-manager-"+p.method, req)
+}
+
+// InstallPackages sends a validated v2 request containing all packages in one plugin call.
 func (p *PluginBasedInstaller) InstallPackages(ctx context.Context, command string, packages, options []string) error {
 	if p.pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap not initialized")
@@ -429,9 +535,12 @@ func (p *PluginBasedInstaller) InstallPackages(ctx context.Context, command stri
 	if len(request.Packages) == 0 {
 		return fmt.Errorf("no packages specified")
 	}
-	args := append([]string{"install"}, request.Options...)
-	args = append(args, request.Packages...)
-	return p.pluginBootstrap.ExecutePluginWithContext(ctx, "package-manager-"+p.method, args)
+	req, err := buildPackageRequest(sdk.CommandInstall, request.Packages, request.Options)
+	if err != nil {
+		return err
+	}
+	_, err = p.pluginBootstrap.RunPlugin(ctx, "package-manager-"+p.method, req)
+	return err
 }
 
 func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.Repository) error {
@@ -743,7 +852,8 @@ func (p *PluginBasedInstaller) InstallArtifact(ctx context.Context, app types.Ap
 		defer cleanup()
 		app.Verification = verification
 	}
-	args := append([]string{"install"}, app.Verification.Arguments()...)
+	var optFlags []string
+	optFlags = append(optFlags, app.Verification.Arguments()...)
 	if app.InstallMethod == "curlpipe" && app.InstallScope == "user" {
 		hasUserFlag := false
 		for _, opt := range options {
@@ -753,13 +863,21 @@ func (p *PluginBasedInstaller) InstallArtifact(ctx context.Context, app types.Ap
 			}
 		}
 		if !hasUserFlag {
-			args = append(args, "--user")
+			optFlags = append(optFlags, "--user")
 		}
 	}
-	args = append(args, packages...)
-	args = append(args, options...)
-	if executor, ok := p.pluginBootstrap.(pluginIOExecutor); ok {
-		return executor.ExecutePluginWithIO(ctx, "package-manager-"+app.InstallMethod, args, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr})
+	optFlags = append(optFlags, options...)
+	req, err := buildPackageRequest(sdk.CommandInstall, packages, optFlags)
+	if err != nil {
+		return err
 	}
-	return p.pluginBootstrap.ExecutePluginWithContext(ctx, "package-manager-"+app.InstallMethod, args)
+	if app.InstallScope != "" && req.Options.Scope == "" {
+		req.Options.Scope = app.InstallScope
+	}
+	if executor, ok := p.pluginBootstrap.(pluginIOExecutor); ok {
+		_, err = executor.RunPluginWithIO(ctx, "package-manager-"+app.InstallMethod, req, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr})
+		return err
+	}
+	_, err = p.pluginBootstrap.RunPlugin(ctx, "package-manager-"+app.InstallMethod, req)
+	return err
 }

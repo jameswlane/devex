@@ -40,11 +40,21 @@ func (m *SetupModel) refreshDesktopPreview(ctx context.Context) {
 
 func describeDesktop(ctx context.Context, manager configurationPluginExecutor, name string) (string, error) {
 	var output configurationOutput
-	if err := manager.ExecutePluginWithIO(ctx, name, []string{"describe"}, sdk.OperationIO{Stdout: &output}); err != nil {
+	resp, err := manager.Run(ctx, name, sdk.NewRequest(sdk.CommandDescribe), sdk.PluginRunOptions{
+		IO: sdk.OperationIO{Stdout: &output},
+	})
+	if err != nil {
 		return "", err
 	}
+	raw := []byte(output.String())
+	for _, res := range resp.Results {
+		if len(res.Data) > 0 {
+			raw = res.Data
+			break
+		}
+	}
 	var commands [][]string
-	if err := json.Unmarshal([]byte(output.String()), &commands); err != nil {
+	if err := json.Unmarshal(raw, &commands); err != nil {
 		return "", err
 	}
 	if len(commands) == 0 {
@@ -88,5 +98,5 @@ func (m *SetupModel) applyDesktopPreview(ctx context.Context, manager configurat
 	// Record previous values even if the plugin fails partway; restoring an
 	// unchanged setting is harmless.
 	m.systemUndo.changes = append(m.systemUndo.changes, m.captureDesktopSettings(ctx)...)
-	return runConfigurationPlugin(ctx, manager, m.selections.desktopPlugin, desktopConfigurationArgs(hash)[0])
+	return runConfigurationPlugin(ctx, manager, m.selections.desktopPlugin, desktopConfigurationRequest(hash))
 }

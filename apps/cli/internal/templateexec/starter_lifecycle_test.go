@@ -2,7 +2,10 @@ package templateexec_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"sort"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -10,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // The shipped starters run end to end against a recording plugin executor and
@@ -58,7 +62,25 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 	callsOf := func() [][]string {
 		calls := make([][]string, 0, len(plugins.calls))
 		for _, call := range plugins.calls {
-			calls = append(calls, append([]string{call.name}, call.args...))
+			row := []string{call.name, call.req.Command}
+			for _, raw := range call.req.Items {
+				var item sdk.PackagesItem
+				Expect(json.Unmarshal(raw, &item)).To(Succeed())
+				row = append(row, item.ID)
+			}
+			if len(call.req.Settings) > 0 {
+				var settings map[string]any
+				Expect(json.Unmarshal(call.req.Settings, &settings)).To(Succeed())
+				keys := make([]string, 0, len(settings))
+				for k := range settings {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					row = append(row, fmt.Sprintf("%s=%v", k, settings[k]))
+				}
+			}
+			calls = append(calls, row)
 		}
 		return calls
 	}
@@ -78,10 +100,10 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 	It("runs the data science containers and maintains the recorded image", func() {
 		install := execute(planWith("data-science", templates.LifecycleInstall, "linux", []string{"components=jupyter,mlflow", "notebook_stack=datascience", "jupyter_port=9999"}, nil))
 		Expect(callsOf()).To(ContainElements(
-			[]string{"package-manager-docker", "ensure-installed", "--add-user"},
-			[]string{"package-manager-docker", "install", "quay.io/jupyter/datascience-notebook:lab-4.6.6", "--name=devex-jupyter", "--port=127.0.0.1:9999:8888", "--volume=devex-jupyter-work:/home/jovyan/work", "--restart=unless-stopped", "--detach"},
+			[]string{"package-manager-docker", "ensure-installed", "add_user=true"},
+			[]string{"package-manager-docker", "install", "quay.io/jupyter/datascience-notebook:lab-4.6.6", "detach=true", "name=devex-jupyter", "port=127.0.0.1:9999:8888", "restart=unless-stopped", "volume=devex-jupyter-work:/home/jovyan/work"},
 		))
-		Expect(callsOf()[0]).To(Equal([]string{"package-manager-docker", "ensure-installed", "--add-user"}), "Docker Engine must be ready before any container starts")
+		Expect(callsOf()[0]).To(Equal([]string{"package-manager-docker", "ensure-installed", "add_user=true"}), "Docker Engine must be ready before any container starts")
 		known := recorded(install.RunID)
 		Expect(known).To(HaveKey("jupyter"))
 		Expect(known).To(HaveKey("mlflow"))
@@ -101,8 +123,8 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 
 		execute(planWith("data-science", templates.LifecycleRemove, "linux", nil, known))
 		Expect(callsOf()).To(ConsistOf(
-			[]string{"package-manager-docker", "remove", "devex-mlflow", "--force"},
-			[]string{"package-manager-docker", "remove", "devex-jupyter", "--force"},
+			[]string{"package-manager-docker", "remove", "devex-mlflow", "force=true"},
+			[]string{"package-manager-docker", "remove", "devex-jupyter", "force=true"},
 		))
 	})
 
@@ -137,10 +159,10 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 
 	It("prepares iOS on macOS and removes it again", func() {
 		install := execute(planWith("mobile", templates.LifecycleInstall, "darwin", []string{"targets=ios"}, nil))
-		Expect(callsOf()).To(Equal([][]string{{"package-manager-brew", "install", "--formula", "cocoapods"}}))
+		Expect(callsOf()).To(Equal([][]string{{"package-manager-brew", "install", "formula=cocoapods"}}))
 
 		execute(planWith("mobile", templates.LifecycleRemove, "darwin", nil, recorded(install.RunID)))
-		Expect(callsOf()).To(Equal([][]string{{"package-manager-brew", "remove", "--formula", "cocoapods"}}))
+		Expect(callsOf()).To(Equal([][]string{{"package-manager-brew", "remove", "formula=cocoapods"}}))
 	})
 
 	It("installs Godot from Flathub on Linux and removes it again", func() {

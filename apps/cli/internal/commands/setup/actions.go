@@ -3,7 +3,6 @@ package setup
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -358,7 +357,7 @@ func (ae *ActionExecutor) configureGit(ctx context.Context, gitConfig interface{
 	return ae.executePluginWithSetup(ctx, "tool-git", "setup", params, state)
 }
 
-// executePluginWithSetup executes a plugin using the SDK setup protocol
+// executePluginWithSetup executes a plugin using the v2 request/response protocol.
 func (ae *ActionExecutor) executePluginWithSetup(
 	ctx context.Context,
 	pluginName string,
@@ -369,60 +368,47 @@ func (ae *ActionExecutor) executePluginWithSetup(
 	if ae.pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap is unavailable; initialize plugins before running setup actions")
 	}
-	pluginInfo, err := ae.pluginBootstrap.EnsurePluginWithContext(ctx, pluginName)
+
+	settings := map[string]any{}
+	if len(config) > 0 {
+		settings["config"] = config
+	}
+	if state != nil && len(state.Answers) > 0 {
+		settings["parameters"] = state.Answers
+	}
+	settingsRaw, err := sdk.MarshalSettings(settings)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to marshal plugin settings: %w", err)
 	}
 
-	// Prepare setup input
-	input := &sdk.PluginSetupInput{
+	req := sdk.Request{
+		APIVersion: sdk.APIVersion,
 		Command:    command,
-		Config:     config,
-		Parameters: state.Answers,
-		Environment: sdk.PlatformInfo{
+		Settings:   settingsRaw,
+		Environment: sdk.Environment{
 			OS:           ae.platform.OS,
 			Distribution: ae.platform.Distribution,
+			Version:      ae.platform.Version,
+			Arch:         ae.platform.Architecture,
 			Desktop:      ae.platform.DesktopEnv,
-			Architecture: ae.platform.Architecture,
-			HasDesktop:   ae.platform.DesktopEnv != "" && ae.platform.DesktopEnv != "none",
 		},
 	}
 
-	// Serialize input to JSON
-	inputJSON, err := json.Marshal(input)
-	if err != nil {
-		return fmt.Errorf("failed to marshal plugin input: %w", err)
-	}
-
-	// Execute plugin
-	cmd := exec.CommandContext(ctx, pluginInfo.Path, command)
-	cmd.Stdin = bytes.NewReader(inputJSON)
-
-	// Capture output
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
 	log.Info("Executing plugin", "plugin", pluginName, "command", command)
 
-	if err := cmd.Run(); err != nil {
+	resp, err := ae.pluginBootstrap.RunPluginWithOptions(ctx, pluginName, req, sdk.PluginRunOptions{
+		IO: sdk.OperationIO{Stdout: &stdout, Stderr: &stderr},
+	})
+	if err != nil {
 		return fmt.Errorf("plugin execution failed: %w\nStderr: %s", err, stderr.String())
 	}
 
-	// Parse output
-	var output sdk.PluginSetupOutput
-	if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
-		// If JSON parsing fails, treat stdout as plain text
-		log.Info("Plugin output", "output", stdout.String())
-		return nil
+	if resErr := resp.Err(); resErr != nil {
+		return fmt.Errorf("plugin error: %w", resErr)
 	}
 
-	// Check status
-	if output.Status == string(sdk.SetupStatusError) {
-		return fmt.Errorf("plugin error: %s", output.Error)
-	}
-
-	log.Info("Plugin execution completed", "status", output.Status, "message", output.Message)
+	log.Info("Plugin execution completed", "plugin", pluginName, "command", command, "results", len(resp.Results))
 	return nil
 }
 

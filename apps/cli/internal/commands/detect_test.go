@@ -28,10 +28,10 @@ type fakeStackDetector struct {
 	calls  int
 }
 
-func (f *fakeStackDetector) ExecutePluginWithIO(_ context.Context, _ string, _ []string, streams sdk.OperationIO) error {
+func (f *fakeStackDetector) RunPluginWithIO(_ context.Context, _ string, _ sdk.Request, streams sdk.OperationIO) (sdk.Response, error) {
 	f.calls++
 	_, _ = io.WriteString(streams.Stdout, f.report)
-	return f.err
+	return sdk.Response{}, f.err
 }
 
 const detectReport = `{"project_path":"/work/demo","technologies":[

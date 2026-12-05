@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -24,21 +25,43 @@ type maintenanceRecorder struct {
 	unattended bool
 }
 
-func (r *maintenanceRecorder) ExecutePluginWithIO(ctx context.Context, name string, args []string, _ sdk.OperationIO) error {
-	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
+func (r *maintenanceRecorder) RunPluginWithIO(ctx context.Context, name string, req sdk.Request, _ sdk.OperationIO) (sdk.Response, error) {
+	parts := []string{name, req.Command}
+	if req.Options.Scope != "" {
+		if name == "package-manager-curlpipe" && req.Options.Scope == "user" {
+			parts = append(parts, "--user")
+		} else {
+			parts = append(parts, "--scope="+req.Options.Scope)
+		}
+	}
+	for _, raw := range req.Items {
+		var item sdk.PackagesItem
+		if json.Unmarshal(raw, &item) == nil && item.ID != "" {
+			parts = append(parts, item.ID)
+		}
+	}
+	r.calls = append(r.calls, strings.Join(parts, " "))
 	original := sdk.DefaultPrivilegeAdapter
 	adapter := &maintenancePlanRecorder{}
 	sdk.DefaultPrivilegeAdapter = adapter
 	defer func() { sdk.DefaultPrivilegeAdapter = original }()
 	if err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Name: "devex-test-not-executed", Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}}, sdk.OperationIO{}); err != nil {
-		return err
+		return sdk.Response{}, err
 	}
 	r.unattended = adapter.unattended
 
 	if name == r.fail {
-		return errors.New("manager failed")
+		return sdk.Response{}, errors.New("manager failed")
 	}
-	return nil
+	return sdk.Response{}, nil
+}
+
+type managerAdapter struct {
+	manager *sdk.ExecutableManager
+}
+
+func (a managerAdapter) RunPluginWithIO(ctx context.Context, name string, req sdk.Request, streams sdk.OperationIO) (sdk.Response, error) {
+	return a.manager.Run(ctx, name, req, sdk.PluginRunOptions{IO: streams})
 }
 
 type maintenancePlanRecorder struct{ unattended bool }
@@ -85,15 +108,15 @@ var _ = Describe("Package maintenance commands", func() {
 	})
 	It("upgrades only selected packages and deduplicates selections", func() {
 		Expect(run("upgrade", "Git", "git")).To(Succeed())
-		Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade-packages git"}))
+		Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade git"}))
 	})
-	It("previews the same exact plugin argv without initializing the runtime", func() {
+	It("previews the same exact plugin command without initializing the runtime", func() {
 		Expect(run("upgrade", "Git", "--dry-run")).To(Succeed())
-		Expect(out.String()).To(ContainSubstring(`devex-plugin-package-manager-apt "upgrade-packages" "git"`))
+		Expect(out.String()).To(ContainSubstring(`devex-plugin-package-manager-apt "upgrade" "git"`))
 		Expect(initialized).To(BeZero())
 		Expect(recorder.calls).To(BeEmpty())
 	})
-	It("fails safely against a released APT plugin without falling back to upgrade", func() {
+	It("refuses an outdated v1 APT plugin before executing upgrade", func() {
 		dir := GinkgoT().TempDir()
 		logPath := filepath.Join(dir, "calls")
 		GinkgoT().Setenv("DEVEX_TEST_CALL_LOG", logPath)
@@ -110,12 +133,6 @@ func main() {
 		_, _ = f.WriteString(strings.Join(os.Args[1:], " ") + "\n")
 		_ = f.Close()
 	}
-	if len(os.Args) > 1 && os.Args[1] == "upgrade" {
-		return
-	}
-	cmd := ""
-	if len(os.Args) > 1 { cmd = os.Args[1] }
-	fmt.Fprintf(os.Stderr, "unknown command: %s\n", cmd)
 	os.Exit(1)
 }
 `
@@ -127,13 +144,10 @@ func main() {
 		Expect(buildErr).NotTo(HaveOccurred(), string(buildOut))
 		manager := sdk.NewExecutableManager(dir)
 		maintenanceExecutor = func(context.Context, pluginBootstrapProvider) (packageMaintenanceExecutor, error) {
-			return manager, nil
+			return managerAdapter{manager}, nil
 		}
-		Expect(run("upgrade", "Git")).To(MatchError(ContainSubstring("package-manager-apt is too old for targeted upgrades; update plugins")))
-		calls, err := os.ReadFile(logPath)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(calls)).To(Equal("upgrade-packages git\n"))
-		Expect(diagnostics.String()).To(ContainSubstring("too old for targeted upgrades"))
+		Expect(run("upgrade", "Git")).To(MatchError(ContainSubstring("outdated protocol API version")))
+		Expect(logPath).NotTo(BeAnExistingFile())
 	})
 	DescribeTable("prints the exact selected-upgrade plugin argv for each manager", func(manager, verb string) {
 		settings.Terminal.Utilities = []types.CrossPlatformApp{app("Selected", manager, "git")}
@@ -141,7 +155,7 @@ func main() {
 		Expect(out.String()).To(ContainSubstring("Plugin invocation: devex-plugin-package-manager-" + manager + " " + `"` + verb + `" "git"` + "\n"))
 		Expect(initialized).To(BeZero())
 		Expect(recorder.calls).To(BeEmpty())
-	}, Entry("APT", "apt", "upgrade-packages"), Entry("DNF", "dnf", "upgrade"), Entry("Zypper", "zypper", "upgrade"), Entry("XBPS", "xbps", "upgrade"), Entry("Eopkg", "eopkg", "upgrade"), Entry("Snap", "snap", "upgrade"), Entry("Nixpkgs", "nixpkgs", "upgrade"), Entry("Mac App Store", "mas", "upgrade"), Entry("winget", "winget", "upgrade"))
+	}, Entry("APT", "apt", "upgrade"), Entry("DNF", "dnf", "upgrade"), Entry("Zypper", "zypper", "upgrade"), Entry("XBPS", "xbps", "upgrade"), Entry("Eopkg", "eopkg", "upgrade"), Entry("Snap", "snap", "upgrade"), Entry("Nixpkgs", "nixpkgs", "upgrade"), Entry("Mac App Store", "mas", "upgrade"), Entry("winget", "winget", "upgrade"))
 	DescribeTable("prints the exact metadata-refresh argv without packages", func(manager string) {
 		settings.Terminal.Utilities = []types.CrossPlatformApp{app("Selected", manager, "git")}
 		Expect(run("update", "Selected", "--dry-run")).To(Succeed())
@@ -285,7 +299,7 @@ func main() {
 		diagnostics.Reset()
 		Expect(run("upgrade", "Claude Code", "Git")).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Claude Code manages its own updates; skipped\n"))
-		Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade-packages git"}))
+		Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade git"}))
 
 		out.Reset()
 		diagnostics.Reset()

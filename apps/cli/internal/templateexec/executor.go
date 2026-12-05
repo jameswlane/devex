@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type StepExecutor interface {
@@ -35,7 +36,7 @@ type PluginExecOptions struct {
 }
 
 type PluginExecutor interface {
-	ExecutePlugin(ctx context.Context, pluginName string, args []string, opts PluginExecOptions) error
+	RunPlugin(ctx context.Context, pluginName string, req sdk.Request, opts PluginExecOptions) (sdk.Response, error)
 }
 
 type ExecutionRuntime struct {
@@ -422,7 +423,10 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 	if step.Request.Command == "" {
 		return nil, fmt.Errorf("step %q is missing a command", step.ID)
 	}
-	args := append([]string{step.Request.Command}, step.Request.Args...)
+	req, err := buildPluginRequest(step.Request.Command, step.Request.Args)
+	if err != nil {
+		return nil, err
+	}
 	if step.App != nil && step.Request.Command == "install" {
 		if err := executeAppHooks(ctx, step.App.PreInstall); err != nil {
 			return nil, fmt.Errorf("%s pre-install hook: %w", step.App.Name, err)
@@ -433,7 +437,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		WorkingDir: step.Request.WorkingDir,
 		MinVersion: step.Request.MinPluginVersion,
 	}
-	if err := e.PluginExecutor.ExecutePlugin(ctx, step.Request.Plugin, args, opts); err != nil {
+	if _, err := e.PluginExecutor.RunPlugin(ctx, step.Request.Plugin, req, opts); err != nil {
 		return nil, err
 	}
 	if step.App != nil && step.Request.Command == "install" {
@@ -446,6 +450,29 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		"command": step.Request.Command,
 		"args":    append([]string(nil), step.Request.Args...),
 	}, nil
+}
+
+func buildPluginRequest(command string, args []string) (sdk.Request, error) {
+	req := sdk.NewRequest(command)
+	settings, positional, scope := sdk.ParseFlagArgs(args)
+	if scope != "" {
+		req.Options.Scope = scope
+	}
+	if len(settings) > 0 {
+		raw, err := sdk.MarshalSettings(settings)
+		if err != nil {
+			return sdk.Request{}, err
+		}
+		req.Settings = raw
+	}
+	for _, pos := range positional {
+		raw, err := sdk.MarshalItem(sdk.PackagesItem{ID: pos, Packages: []string{pos}})
+		if err != nil {
+			return sdk.Request{}, err
+		}
+		req.Items = append(req.Items, raw)
+	}
+	return req, nil
 }
 
 func executeAppHooks(ctx context.Context, hooks []types.InstallCommand) error {

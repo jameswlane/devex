@@ -2,6 +2,7 @@ package installers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,26 +14,79 @@ import (
 )
 
 type recordingPluginExecutor struct {
-	ctx  context.Context
-	name string
-	args []string
-	err  error
+	ctx   context.Context
+	name  string
+	req   sdk.Request
+	calls int
+	resp  sdk.Response
+	err   error
 }
 
-func (r *recordingPluginExecutor) ExecutePluginWithContext(ctx context.Context, name string, args []string) error {
-	r.ctx, r.name, r.args = ctx, name, args
-	return r.err
+func (r *recordingPluginExecutor) RunPlugin(ctx context.Context, name string, req sdk.Request) (sdk.Response, error) {
+	r.ctx, r.name, r.req = ctx, name, req
+	r.calls++
+	return r.resp, r.err
+}
+
+func decodePackagesItems(req sdk.Request) []sdk.PackagesItem {
+	items := make([]sdk.PackagesItem, 0, len(req.Items))
+	for _, raw := range req.Items {
+		var item sdk.PackagesItem
+		Expect(json.Unmarshal(raw, &item)).To(Succeed())
+		items = append(items, item)
+	}
+	return items
+}
+
+func itemIDs(req sdk.Request) []string {
+	items := decodePackagesItems(req)
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	return ids
 }
 
 var _ = Describe("Plugin installation discovery", func() {
-	It("preserves the Docker Desktop cask flag for install and removal", func() {
+	It("preserves the Docker Desktop cask option for install and uninstall", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: executor, ctx: context.Background()}
 		Expect(installer.Install("--cask docker", nil)).To(Succeed())
-		Expect(executor.args).To(Equal([]string{"install", "--cask", "docker"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandInstall))
+		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
+			ID:       "docker",
+			Packages: []string{"docker"},
+			Options:  map[string]any{"cask": true},
+		}}))
+
 		Expect(installer.Uninstall("--cask docker", nil)).To(Succeed())
-		Expect(executor.args).To(Equal([]string{"remove", "--cask", "docker"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
+		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
+			ID:       "docker",
+			Packages: []string{"docker"},
+			Options:  map[string]any{"cask": true},
+		}}))
 	})
+
+	It("sends a batch install of several packages or items in a single plugin call", func() {
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
+
+		Expect(installer.InstallPackages(context.Background(), "", []string{"git", "curl", "jq"}, nil)).To(Succeed())
+		Expect(executor.calls).To(Equal(1))
+		Expect(executor.name).To(Equal("package-manager-apt"))
+		Expect(executor.req.Command).To(Equal(sdk.CommandInstall))
+		Expect(itemIDs(executor.req)).To(Equal([]string{"git", "curl", "jq"}))
+
+		_, err := installer.InstallBatch(context.Background(), []sdk.PackagesItem{
+			{ID: "git", Packages: []string{"git"}},
+			{ID: "build-essential", Packages: []string{"build-essential", "gcc"}},
+		}, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.calls).To(Equal(2))
+		Expect(decodePackagesItems(executor.req)).To(HaveLen(2))
+	})
+
 	DescribeTable("checks requested packages and forwards the caller context", func(method string) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -43,7 +97,8 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(installed).To(BeTrue())
 		Expect(executor.name).To(Equal("package-manager-" + method))
-		Expect(executor.args).To(Equal([]string{"is-installed", "git", "curl"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(itemIDs(executor.req)).To(Equal([]string{"git", "curl"}))
 		Expect(executor.ctx.Done()).To(Equal(ctx.Done()))
 	}, Entry("APT", "apt"), Entry("DNF", "dnf"), Entry("YUM", "yum"))
 
@@ -57,7 +112,7 @@ var _ = Describe("Plugin installation discovery", func() {
 			Expect(installed).To(BeFalse())
 			Expect(err).To(MatchError(ContainSubstring("installation check failed")))
 			Expect(errors.Is(err, probeErr)).To(BeTrue())
-			Expect(executor.args[0]).To(Equal(operation))
+			Expect(executor.req.Command).To(Equal(operation))
 		},
 		Entry("apt probe", "apt", "is-installed"),
 		Entry("dnf probe", "dnf", "is-installed"),
@@ -71,20 +126,30 @@ var _ = Describe("Plugin installation discovery", func() {
 		Entry("rpm probe", "rpm", "is-installed"),
 	)
 
-	It("names the absent packages and leaves them out of the removal command", func() {
-		executor := &recordingPluginExecutor{err: &sdk.NotInstalledError{Packages: []string{"docker-compose"}}}
+	It("names the absent packages via per-item results and leaves them out of the removal command", func() {
+		executor := &recordingPluginExecutor{
+			resp: sdk.Response{
+				Results: []sdk.Result{
+					{Item: "docker", Status: sdk.StatusInstalled},
+					{Item: "docker-buildx", Status: sdk.StatusInstalled},
+					{Item: "docker-compose", Status: sdk.StatusNotInstalled},
+				},
+			},
+		}
 		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
 
 		missing, err := installer.MissingPackages("apt install docker docker-buildx docker-compose")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(missing).To(Equal([]string{"docker-compose"}))
-		Expect(executor.args).To(Equal([]string{"is-installed", "docker", "docker-buildx", "docker-compose"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(itemIDs(executor.req)).To(Equal([]string{"docker", "docker-buildx", "docker-compose"}))
 
-		executor.err = nil
+		executor.resp = sdk.Response{}
 		remaining, err := installer.WithoutPackages("apt install docker docker-buildx docker-compose", "apt install docker docker-buildx docker-compose", missing)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(installer.Uninstall(remaining, nil)).To(Succeed())
-		Expect(executor.args).To(Equal([]string{"remove", "docker", "docker-buildx"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
+		Expect(itemIDs(executor.req)).To(Equal([]string{"docker", "docker-buildx"}))
 
 		remaining, err = installer.WithoutPackages("cowsay sl figlet", "apt install 'cowsay' 'sl' 'figlet'", []string{"sl"})
 		Expect(err).NotTo(HaveOccurred())
@@ -111,14 +176,6 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(remaining).To(BeEmpty())
 	})
 
-	It("treats an absence report that names no package as a failed probe", func() {
-		executor := &recordingPluginExecutor{err: &sdk.NotInstalledError{}}
-		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
-
-		_, err := installer.MissingPackages("apt install docker")
-		Expect(err).To(MatchError(ContainSubstring("without naming them")))
-	})
-
 	It("keeps the kind selector when it leaves out an absent cask", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: executor, ctx: context.Background()}
@@ -126,18 +183,28 @@ var _ = Describe("Plugin installation discovery", func() {
 		remaining, err := installer.WithoutPackages("brew install '--cask' 'one' 'two'", "brew install '--cask' 'one' 'two'", []string{"two"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(installer.Uninstall(remaining, nil)).To(Succeed())
-		Expect(executor.args).To(Equal([]string{"remove", "--cask", "one"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
+		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
+			ID:       "one",
+			Packages: []string{"one"},
+			Options:  map[string]any{"cask": true},
+		}}))
 	})
 
 	DescribeTable("reports a package the plugin found absent as not installed, without an error",
 		func(method string) {
-			executor := &recordingPluginExecutor{err: &sdk.NotInstalledError{Packages: []string{"git"}}}
+			executor := &recordingPluginExecutor{
+				resp: sdk.Response{
+					Results: []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}},
+				},
+			}
 			installer := &PluginBasedInstaller{method: method, pluginBootstrap: executor, ctx: context.Background()}
 
 			installed, err := installer.IsInstalled("git")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(installed).To(BeFalse())
-			Expect(executor.args).To(Equal([]string{"is-installed", "git"}))
+			Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+			Expect(itemIDs(executor.req)).To(Equal([]string{"git"}))
 		},
 		Entry("apt", "apt"),
 		Entry("deb", "deb"),
@@ -178,17 +245,21 @@ var _ = Describe("Plugin installation discovery", func() {
 			Expect(installed).To(BeTrue())
 			Expect(read).To(Equal([]string{"/tmp/tool-1.0-1.x86_64.rpm"}))
 			Expect(executor.name).To(Equal("package-manager-rpm"))
-			Expect(executor.args).To(Equal([]string{"is-installed", "tool"}))
+			Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+			Expect(itemIDs(executor.req)).To(Equal([]string{"tool"}))
 		})
 
-		It("reports a package the plugin found absent (exit 3) as not installed", func() {
-			executor := &recordingPluginExecutor{err: &sdk.NotInstalledError{Packages: []string{"tool"}}}
+		It("reports a package the plugin found absent as not installed", func() {
+			executor := &recordingPluginExecutor{
+				resp: sdk.Response{Results: []sdk.Result{{Item: "tool", Status: sdk.StatusNotInstalled}}},
+			}
 			installer := &PluginBasedInstaller{method: "rpm", pluginBootstrap: executor, ctx: context.Background()}
 
 			installed, err := installer.IsInstalled("/tmp/tool-1.0-1.x86_64.rpm")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(installed).To(BeFalse())
-			Expect(executor.args).To(Equal([]string{"is-installed", "tool"}))
+			Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+			Expect(itemIDs(executor.req)).To(Equal([]string{"tool"}))
 		})
 
 		It("removes the package by the name inside its .rpm file", func() {
@@ -196,7 +267,8 @@ var _ = Describe("Plugin installation discovery", func() {
 			installer := &PluginBasedInstaller{method: "rpm", pluginBootstrap: executor, ctx: context.Background()}
 
 			Expect(installer.Uninstall("/tmp/tool-1.0-1.x86_64.rpm", nil)).To(Succeed())
-			Expect(executor.args).To(Equal([]string{"remove", "tool"}))
+			Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
+			Expect(itemIDs(executor.req)).To(Equal([]string{"tool"}))
 		})
 
 		It("passes package names through without reading a file", func() {
@@ -206,7 +278,8 @@ var _ = Describe("Plugin installation discovery", func() {
 			_, err := installer.IsInstalled("tool")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(read).To(BeEmpty())
-			Expect(executor.args).To(Equal([]string{"is-installed", "tool"}))
+			Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+			Expect(itemIDs(executor.req)).To(Equal([]string{"tool"}))
 		})
 
 		It("reads only a local regular file, never a URL or a FIFO-like special file", func() {
@@ -228,9 +301,9 @@ var _ = Describe("Plugin installation discovery", func() {
 			installed, err := installer.IsInstalled("/tmp/gone.rpm")
 			Expect(installed).To(BeFalse())
 			Expect(err).To(MatchError(ContainSubstring("set uninstall_command to the package name")))
-			Expect(executor.args).To(BeNil())
+			Expect(executor.calls).To(BeZero())
 			Expect(installer.Uninstall("/tmp/gone.rpm", nil)).To(MatchError(ContainSubstring("cannot read the RPM package name")))
-			Expect(executor.args).To(BeNil())
+			Expect(executor.calls).To(BeZero())
 		})
 	})
 
@@ -243,7 +316,7 @@ var _ = Describe("Plugin installation discovery", func() {
 			installed, err := installer.IsInstalled("git")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(installed).To(BeTrue())
-			Expect(executor.args).To(BeNil())
+			Expect(executor.calls).To(BeZero())
 		},
 		Entry("apk plugin", "apk"),
 	)
@@ -258,13 +331,14 @@ var _ = Describe("Plugin installation discovery", func() {
 		installed, err := installer.IsInstalled("git")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(installed).To(BeTrue())
-		Expect(executor.args).To(BeNil())
+		Expect(executor.calls).To(BeZero())
 
 		// Reset error for successful removal
 		executor.err = nil
 		err = installer.Uninstall("sudo remove -y git", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(executor.name).To(Equal("package-manager-apk"))
-		Expect(executor.args).To(Equal([]string{"remove", "git"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
+		Expect(itemIDs(executor.req)).To(Equal([]string{"git"}))
 	})
 })

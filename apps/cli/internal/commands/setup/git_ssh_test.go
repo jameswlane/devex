@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -37,7 +38,9 @@ var _ = Describe("SSH choice in Git setup", func() {
 		model.git.sshPath = filepath.Join(GinkgoT().TempDir(), ".ssh", "devex")
 		executor := &consentExecutor{}
 		Expect(model.applyGitConfiguration(context.Background(), executor, "Jane", "jane@example.com")).To(Succeed())
-		Expect(executor.calls).To(Equal([][]string{{"ssh", "--mode", "generate", "--path", model.git.sshPath, "--apply"}}))
+		Expect(executor.calls).To(HaveLen(1))
+		Expect(executor.calls[0].Command).To(Equal("ssh"))
+		Expect(string(executor.calls[0].Settings)).To(MatchJSON(fmt.Sprintf(`{"mode":"generate","path":%q,"apply":true}`, model.git.sshPath)))
 	})
 	It("does no SSH work by default", func() {
 		executor := &consentExecutor{}

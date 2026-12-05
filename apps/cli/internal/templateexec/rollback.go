@@ -301,7 +301,7 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 	if step.App != nil {
 		appName = step.App.Name
 	}
-	return Compensation{Kind: "apt-remove", AppName: appName, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "remove", Args: append([]string(nil), step.Request.Args...)}}, nil
+	return Compensation{Kind: "apt-remove", AppName: appName, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "uninstall", Args: append([]string(nil), step.Request.Args...)}}, nil
 }
 
 func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) error {
@@ -314,11 +314,15 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 	if e.PluginExecutor == nil {
 		return fmt.Errorf("plugin executor is required")
 	}
+	req, err := buildPluginRequest(c.Request.Command, c.Request.Args)
+	if err != nil {
+		return err
+	}
 	opts := PluginExecOptions{
 		Env:        maps.Clone(c.Request.Env),
 		WorkingDir: c.Request.WorkingDir,
 	}
-	if err := e.PluginExecutor.ExecutePlugin(ctx, c.Request.Plugin, append([]string{c.Request.Command}, c.Request.Args...), opts); err != nil {
+	if _, err := e.PluginExecutor.RunPlugin(ctx, c.Request.Plugin, req, opts); err != nil {
 		return err
 	}
 	if e.Repository != nil && c.AppName != "" {

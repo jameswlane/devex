@@ -18,12 +18,13 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type pluginCall struct {
 	ctx  context.Context
 	name string
-	args []string
+	req  sdk.Request
 	opts templateexec.PluginExecOptions
 }
 
@@ -35,11 +36,11 @@ type recordingPluginExecutor struct {
 	delay time.Duration
 }
 
-func (e *recordingPluginExecutor) ExecutePlugin(ctx context.Context, pluginName string, args []string, opts templateexec.PluginExecOptions) error {
+func (e *recordingPluginExecutor) RunPlugin(ctx context.Context, pluginName string, req sdk.Request, opts templateexec.PluginExecOptions) (sdk.Response, error) {
 	e.calls = append(e.calls, pluginCall{
 		ctx:  ctx,
 		name: pluginName,
-		args: append([]string(nil), args...),
+		req:  req,
 		opts: templateexec.PluginExecOptions{
 			Env:        maps.Clone(opts.Env),
 			WorkingDir: opts.WorkingDir,
@@ -51,14 +52,14 @@ func (e *recordingPluginExecutor) ExecutePlugin(ctx context.Context, pluginName 
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return sdk.Response{}, ctx.Err()
 		case <-timer.C:
 		}
 	}
 	if e.errs != nil {
-		return e.errs[pluginName]
+		return sdk.Response{}, e.errs[pluginName]
 	}
-	return nil
+	return sdk.Response{}, nil
 }
 
 type memoryStateStore struct {
@@ -314,11 +315,13 @@ var _ = Describe("Template Execution Runtime", func() {
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(result.StepsExecuted).To(Equal(1))
-		Expect(plugin.calls).To(Equal([]pluginCall{{
-			ctx:  ctx,
-			name: "package-manager-docker",
-			args: []string{"install", "postgres:16", "--name=devex-postgres"},
-		}}))
+		Expect(plugin.calls).To(HaveLen(1))
+		Expect(plugin.calls[0].ctx).To(Equal(ctx))
+		Expect(plugin.calls[0].name).To(Equal("package-manager-docker"))
+		Expect(plugin.calls[0].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(string(plugin.calls[0].req.Settings)).To(MatchJSON(`{"name":"devex-postgres"}`))
+		Expect(plugin.calls[0].req.Items).To(HaveLen(1))
+		Expect(string(plugin.calls[0].req.Items[0])).To(MatchJSON(`{"id":"postgres:16","packages":["postgres:16"]}`))
 		Expect(store.runs[plan.ID].Status).To(Equal(state.RunStatusSucceeded))
 		Expect(store.runs[plan.ID].Error).To(BeEmpty())
 		Expect(store.runs[plan.ID].Inputs["postgres_password"]).To(Equal("[REDACTED]"))
@@ -603,7 +606,10 @@ func main() {
 		_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{})
 
 		Expect(err).ToNot(HaveOccurred())
-		Expect(plugin.calls[0].args).To(Equal([]string{"install", "postgres:16", "--password=super-secret"}))
+		Expect(plugin.calls[0].req.Command).To(Equal("install"))
+		Expect(plugin.calls[0].req.Items).To(HaveLen(1))
+		Expect(string(plugin.calls[0].req.Items[0])).To(ContainSubstring(`"id":"postgres:16"`))
+		Expect(string(plugin.calls[0].req.Settings)).To(ContainSubstring(`"password":"super-secret"`))
 		Expect(plugin.calls[0].opts.Env).To(Equal(map[string]string{"POSTGRES_PASSWORD": "super-secret"}))
 		run := store.runs[plan.ID]
 		Expect(run.Plan.Steps[0].Request.Args).To(ContainElement("--password=[REDACTED]"))

@@ -16,17 +16,17 @@ import (
 )
 
 type consentExecutor struct {
-	calls  [][]string
+	calls  []sdk.Request
 	output string
 	fail   error
 }
 
-func (e *consentExecutor) ExecutePluginWithIO(_ context.Context, _ string, args []string, streams sdk.OperationIO) error {
-	e.calls = append(e.calls, args)
-	if streams.Stdout != nil {
-		_, _ = io.WriteString(streams.Stdout, e.output)
+func (e *consentExecutor) Run(_ context.Context, _ string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	e.calls = append(e.calls, req)
+	if opts.IO.Stdout != nil {
+		_, _ = io.WriteString(opts.IO.Stdout, e.output)
 	}
-	return e.fail
+	return sdk.Response{}, e.fail
 }
 
 var _ = Describe("Desktop settings consent", func() {
@@ -57,7 +57,9 @@ var _ = Describe("Desktop settings consent", func() {
 		Expect(m.renderDesktopPreview()).To(ContainSubstring("[x] enabled"))
 		Expect(m.applyDesktopPreview(context.Background(), executor)).To(Succeed())
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(preview)))
-		Expect(executor.calls).To(Equal([][]string{{"configure", "--expected-plan", hash}}))
+		Expect(executor.calls).To(HaveLen(1))
+		Expect(executor.calls[0].Command).To(Equal("configure"))
+		Expect(string(executor.calls[0].Settings)).To(ContainSubstring(hash))
 		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
 		Expect(m.applyDesktopPreview(context.Background(), executor)).To(Succeed())
 		Expect(executor.calls).To(HaveLen(1))

@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -28,34 +27,23 @@ import (
 type fakeAgentPluginExecutor struct {
 	called        bool
 	pluginName    string
-	args          []string
+	req           sdk.Request
 	allowDownload bool
-	specPath      string
 	specBytes     []byte
-	specMode      os.FileMode
 	output        string
 	err           error
 }
 
-func (f *fakeAgentPluginExecutor) ExecuteAgentPlugin(_ context.Context, pluginName string, args []string, streams sdk.OperationIO, allowDownload bool) error {
+func (f *fakeAgentPluginExecutor) RunAgentPlugin(_ context.Context, pluginName string, req sdk.Request, streams sdk.OperationIO, allowDownload bool) (sdk.Response, error) {
 	f.called = true
 	f.pluginName = pluginName
-	f.args = append([]string(nil), args...)
+	f.req = req
 	f.allowDownload = allowDownload
-	for i := 0; i < len(args)-1; i++ {
-		if args[i] == "--config" {
-			f.specPath = args[i+1]
-			info, statErr := os.Stat(f.specPath)
-			if statErr == nil {
-				f.specMode = info.Mode().Perm()
-			}
-			f.specBytes, _ = os.ReadFile(f.specPath)
-		}
-	}
+	f.specBytes = append([]byte(nil), req.Settings...)
 	if f.output != "" && streams.Stdout != nil {
 		_, _ = streams.Stdout.Write([]byte(f.output))
 	}
-	return f.err
+	return sdk.Response{}, f.err
 }
 
 var _ = Describe("Agent apply and diff commands", func() {
@@ -120,7 +108,7 @@ var _ = Describe("Agent apply and diff commands", func() {
 		))
 	})
 
-	It("writes a private resolved spec JSON, runs tool-agents apply, and removes the temp file", func() {
+	It("sends the resolved spec in a v2 request to tool-agents apply", func() {
 		cmd := NewAgentCmdWithDeps(settings, nil, agentsandbox.Probe{}, fake)
 		var out bytes.Buffer
 		cmd.SetOut(&out)
@@ -131,13 +119,9 @@ var _ = Describe("Agent apply and diff commands", func() {
 		Expect(fake.called).To(BeTrue())
 		Expect(fake.pluginName).To(Equal("tool-agents"))
 		Expect(fake.allowDownload).To(BeTrue())
-		Expect(fake.args).To(HaveLen(3))
-		Expect(fake.args[0]).To(Equal("apply"))
-		Expect(fake.args[1]).To(Equal("--config"))
-		if runtime.GOOS != "windows" {
-			// Windows does not map Unix permission bits onto files.
-			Expect(fake.specMode).To(Equal(os.FileMode(0o600)))
-		}
+		Expect(fake.req.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(fake.req.Command).To(Equal("apply"))
+		Expect(fake.req.Items).To(HaveLen(2))
 
 		var spec resolvedAgentPluginSpec
 		Expect(json.Unmarshal(fake.specBytes, &spec)).To(Succeed())
@@ -159,9 +143,6 @@ var _ = Describe("Agent apply and diff commands", func() {
 			DeniedCommands:  []string{"git push --force"},
 		}))
 
-		// Temporary spec file must be deleted after execution.
-		_, statErr := os.Stat(fake.specPath)
-		Expect(os.IsNotExist(statErr)).To(BeTrue())
 		Expect(out.String()).To(ContainSubstring("created: /tmp/example"))
 	})
 
@@ -175,9 +156,8 @@ var _ = Describe("Agent apply and diff commands", func() {
 		Expect(cmd.Execute()).To(Succeed())
 		Expect(fake.called).To(BeTrue())
 		Expect(fake.allowDownload).To(BeFalse())
-		Expect(fake.args[0]).To(Equal("diff"))
-		_, statErr := os.Stat(fake.specPath)
-		Expect(os.IsNotExist(statErr)).To(BeTrue())
+		Expect(fake.req.Command).To(Equal("diff"))
+		Expect(fake.req.Options.DryRun).To(BeTrue())
 	})
 
 	It("routes apply --dry-run through root persistent flag to plugin diff with zero downloads", func() {
@@ -197,10 +177,9 @@ var _ = Describe("Agent apply and diff commands", func() {
 
 		Expect(root.Execute()).To(Succeed())
 		Expect(fake.called).To(BeTrue())
-		Expect(fake.args[0]).To(Equal("diff"))
+		Expect(fake.req.Command).To(Equal("diff"))
+		Expect(fake.req.Options.DryRun).To(BeTrue())
 		Expect(fake.allowDownload).To(BeFalse())
-		_, statErr := os.Stat(fake.specPath)
-		Expect(os.IsNotExist(statErr)).To(BeTrue())
 	})
 
 	It("enforces precedence: flags > env > config > defaults for --agents and --preset", func() {
@@ -445,7 +424,7 @@ var _ = Describe("Agent apply and diff commands", func() {
 		cmd.SetArgs([]string{"apply", "--init"})
 		Expect(cmd.Execute()).To(Succeed())
 		Expect(envFake.called).To(BeTrue())
-		Expect(string(envFake.specBytes)).To(ContainSubstring(`"name": "claude"`))
+		Expect(string(envFake.specBytes)).To(ContainSubstring(`"name":"claude"`))
 	})
 
 	It("renders local_models plan and GPU line in diff and apply --dry-run through root command with zero writes and zero pulls", func() {

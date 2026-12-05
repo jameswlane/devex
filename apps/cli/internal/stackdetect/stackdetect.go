@@ -25,9 +25,9 @@ const PluginName = "tool-stackdetector"
 // MaxReportBytes bounds the plugin output the CLI reads.
 const MaxReportBytes = 8 << 20
 
-// Executor runs a plugin command with caller-owned streams.
+// Executor runs a v2 plugin request with caller-owned streams.
 type Executor interface {
-	ExecutePluginWithIO(ctx context.Context, pluginName string, args []string, streams sdk.OperationIO) error
+	RunPluginWithIO(ctx context.Context, pluginName string, req sdk.Request, streams sdk.OperationIO) (sdk.Response, error)
 }
 
 // Technology is one detected technology. Confidence is on the plugin's 1-10 scale.
@@ -154,8 +154,20 @@ func Run(ctx context.Context, executor Executor, dir string, stderr io.Writer) (
 	if executor == nil {
 		return Report{}, fmt.Errorf("the %s plugin is unavailable; run 'devex plugin install %s' and retry", PluginName, PluginName)
 	}
+	settings, err := sdk.MarshalSettings(map[string]any{"format": "json", "path": dir})
+	if err != nil {
+		return Report{}, err
+	}
+	item, err := sdk.MarshalItem(sdk.PackagesItem{ID: dir})
+	if err != nil {
+		return Report{}, err
+	}
+	req := sdk.NewRequest("report")
+	req.Settings = settings
+	req.Items = []json.RawMessage{item}
+
 	var stdout limitedBuffer
-	err := executor.ExecutePluginWithIO(ctx, PluginName, []string{"report", "--format", "json", dir}, sdk.OperationIO{Stdin: bytes.NewReader(nil), Stdout: &stdout, Stderr: stderr})
+	resp, err := executor.RunPluginWithIO(ctx, PluginName, req, sdk.OperationIO{Stdin: bytes.NewReader(nil), Stdout: &stdout, Stderr: stderr})
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return Report{}, ctxErr
 	}
@@ -164,6 +176,11 @@ func Run(ctx context.Context, executor Executor, dir string, stderr io.Writer) (
 	}
 	if err != nil {
 		return Report{}, fmt.Errorf("%s failed to analyze %s: %w", PluginName, dir, err)
+	}
+	for _, res := range resp.Results {
+		if len(res.Data) > 0 {
+			return ParseReport(res.Data)
+		}
 	}
 	return ParseReport(stdout.Bytes())
 }

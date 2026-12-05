@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -103,23 +105,23 @@ var _ = Describe("Bounded install retries", func() {
 		Entry("dpkg script failure", "E: Failed to fetch https://repo 503 Service Unavailable\ndpkg: post-installation script failed", false),
 		Entry("authorization", "E: Failed to fetch https://repo 503 Service Unavailable\npermission denied", false),
 		Entry("signature", "E: Failed to fetch https://repo 503 Service Unavailable\nrepository is not signed", false))
-	DescribeTable("limits eligible operations", func(plugin string, args []string, eligible bool) {
-		_, ok := Eligible(plugin, args)
+	DescribeTable("limits eligible operations", func(plugin string, req sdk.Request, eligible bool) {
+		_, ok := Eligible(plugin, req)
 		Expect(ok).To(Equal(eligible))
 	},
-		Entry("install", "package-manager-apt", []string{"install", "git", "libc6:amd64"}, true),
-		Entry("remove", "package-manager-apt", []string{"remove", "git"}, false),
-		Entry("package removal suffix", "package-manager-apt", []string{"install", "git-"}, false),
-		Entry("unsafe option", "package-manager-apt", []string{"install", "--reinstall", "git"}, false),
-		Entry("script", "package-manager-script", []string{"install", "script.sh"}, false),
-		Entry("dnf install", "package-manager-dnf", []string{"install", "git", "NetworkManager", "perl-Net_SSLeay", "vim-2:9.1.0-1.fc44.x86_64"}, true),
-		Entry("dnf remove", "package-manager-dnf", []string{"remove", "git"}, false),
-		Entry("dnf group", "package-manager-dnf", []string{"install", "@development-tools"}, false),
-		Entry("dnf glob", "package-manager-dnf", []string{"install", "python3-*"}, false),
-		Entry("dnf local or remote rpm", "package-manager-dnf", []string{"install", "https://example.com/x.rpm"}, false),
-		Entry("dnf relative rpm file", "package-manager-dnf", []string{"install", "example.rpm"}, false),
-		Entry("dnf option", "package-manager-dnf", []string{"install", "--nogpgcheck", "git"}, false),
-		Entry("other platform", "package-manager-pacman", []string{"install", "git"}, false))
+		Entry("install", "package-manager-apt", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "git", Packages: []string{"git", "libc6:amd64"}}).Build(), true),
+		Entry("uninstall", "package-manager-apt", sdktest.NewRequest(sdk.CommandUninstall).Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build(), false),
+		Entry("package removal suffix", "package-manager-apt", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "git-", Packages: []string{"git-"}}).Build(), false),
+		Entry("unsafe option", "package-manager-apt", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}, Options: map[string]any{"reinstall": true}}).Build(), false),
+		Entry("script", "package-manager-script", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "script.sh", Packages: []string{"script.sh"}}).Build(), false),
+		Entry("dnf install", "package-manager-dnf", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "batch", Packages: []string{"git", "NetworkManager", "perl-Net_SSLeay", "vim-2:9.1.0-1.fc44.x86_64"}}).Build(), true),
+		Entry("dnf uninstall", "package-manager-dnf", sdktest.NewRequest(sdk.CommandUninstall).Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build(), false),
+		Entry("dnf group", "package-manager-dnf", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "@development-tools", Packages: []string{"@development-tools"}}).Build(), false),
+		Entry("dnf glob", "package-manager-dnf", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "python3-*", Packages: []string{"python3-*"}}).Build(), false),
+		Entry("dnf local or remote rpm", "package-manager-dnf", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "rpm", Packages: []string{"https://example.com/x.rpm"}}).Build(), false),
+		Entry("dnf relative rpm file", "package-manager-dnf", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "rpm", Packages: []string{"example.rpm"}}).Build(), false),
+		Entry("dnf option", "package-manager-dnf", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}, Options: map[string]any{"nogpgcheck": true}}).Build(), false),
+		Entry("other platform", "package-manager-pacman", sdktest.NewRequest(sdk.CommandInstall).Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build(), false))
 	It("labels DNF retry notices", func() {
 		err := p.Run(context.Background(), DNF, &output, func(w io.Writer) error {
 			attempts++

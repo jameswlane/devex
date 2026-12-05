@@ -3,7 +3,6 @@ package agentapply
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,9 +26,9 @@ const (
 	ToolAgentsPluginName = "tool-agents"
 )
 
-// PluginExecutor executes the tool-agents plugin.
+// PluginExecutor executes the tool-agents plugin via v2 requests.
 type PluginExecutor interface {
-	ExecuteAgentPlugin(ctx context.Context, pluginName string, args []string, streams sdk.OperationIO, allowDownload bool) error
+	RunAgentPlugin(ctx context.Context, pluginName string, req sdk.Request, streams sdk.OperationIO, allowDownload bool) (sdk.Response, error)
 }
 
 // BootstrapProvider returns an already-initialized PluginBootstrap when available.
@@ -40,11 +39,11 @@ type BootstrapExecutor struct {
 	GetBootstrap BootstrapProvider
 }
 
-// ExecuteAgentPlugin invokes pluginName via the plugin bootstrap, ensuring it is
+// RunAgentPlugin invokes pluginName via the plugin bootstrap, ensuring it is
 // downloaded when allowDownload is true and offline/skip-plugin-download are not set.
-func (e BootstrapExecutor) ExecuteAgentPlugin(ctx context.Context, pluginName string, args []string, streams sdk.OperationIO, allowDownload bool) error {
+func (e BootstrapExecutor) RunAgentPlugin(ctx context.Context, pluginName string, req sdk.Request, streams sdk.OperationIO, allowDownload bool) (sdk.Response, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return sdk.Response{}, err
 	}
 	var b *bootstrap.PluginBootstrap
 	if e.GetBootstrap != nil {
@@ -54,24 +53,25 @@ func (e BootstrapExecutor) ExecuteAgentPlugin(ctx context.Context, pluginName st
 		var err error
 		b, err = bootstrap.NewPluginBootstrap(!allowDownload || viper.GetBool("skip-plugin-download") || viper.GetBool("offline"))
 		if err != nil {
-			return fmt.Errorf("initialize plugin bootstrap: %w", err)
+			return sdk.Response{}, fmt.Errorf("initialize plugin bootstrap: %w", err)
 		}
 		if err := b.Initialize(ctx); err != nil {
-			return fmt.Errorf("discover plugins: %w", err)
+			return sdk.Response{}, fmt.Errorf("discover plugins: %w", err)
 		}
 	}
 	if allowDownload && !viper.GetBool("skip-plugin-download") && !viper.GetBool("offline") {
 		if _, err := b.EnsurePluginWithContext(ctx, pluginName); err != nil {
-			return fmt.Errorf("ensure %s plugin: %w", pluginName, err)
+			return sdk.Response{}, fmt.Errorf("ensure %s plugin: %w", pluginName, err)
 		}
 	}
-	if err := b.ExecutePluginWithIO(ctx, pluginName, args, streams); err != nil {
+	resp, err := b.RunPluginWithIO(ctx, pluginName, req, streams)
+	if err != nil {
 		if !allowDownload && strings.Contains(strings.ToLower(err.Error()), "not found") {
-			return fmt.Errorf("%s plugin is not installed; install it with 'devex plugin install %s' or run 'devex agent apply' without --dry-run: %w", pluginName, pluginName, err)
+			return resp, fmt.Errorf("%s plugin is not installed; install it with 'devex plugin install %s' or run 'devex agent apply' without --dry-run: %w", pluginName, pluginName, err)
 		}
-		return err
+		return resp, err
 	}
-	return nil
+	return resp, nil
 }
 
 // ResolvedPluginSpec is the JSON contract passed to tool-agents apply/diff.
@@ -295,39 +295,29 @@ func BuildResolvedSpec(
 	return out
 }
 
-// Execute serializes spec to a temporary 0600 JSON file and invokes tool-agents
-// apply (or diff when diffOnly is true).
+// Execute sends spec to tool-agents apply (or diff when diffOnly is true)
+// over the v2 request transport.
 func Execute(ctx context.Context, executor PluginExecutor, spec ResolvedPluginSpec, streams sdk.OperationIO, diffOnly bool) error {
-	specBytes, err := json.MarshalIndent(spec, "", "  ")
+	settingsRaw, err := sdk.MarshalSettings(spec)
 	if err != nil {
 		return fmt.Errorf("encode resolved agents spec: %w", err)
 	}
-	specBytes = append(specBytes, '\n')
 
-	tmpFile, err := os.CreateTemp("", "devex-agents-spec-*.json")
-	if err != nil {
-		return fmt.Errorf("create temporary agents spec: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	if err := tmpFile.Chmod(0o600); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("protect temporary agents spec: %w", err)
-	}
-	if _, err := tmpFile.Write(specBytes); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("write temporary agents spec: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close temporary agents spec: %w", err)
-	}
-
-	pluginArgs := []string{"apply", "--config", tmpPath}
+	command := "apply"
 	allowDownload := true
 	if diffOnly {
-		pluginArgs = []string{"diff", "--config", tmpPath}
+		command = "diff"
 		allowDownload = false
+	}
+	req := sdk.NewRequest(command)
+	req.Settings = settingsRaw
+	req.Options.DryRun = diffOnly
+	for _, agent := range spec.Agents {
+		raw, marshalErr := sdk.MarshalItem(agent)
+		if marshalErr != nil {
+			return fmt.Errorf("encode agent item %s: %w", agent.Name, marshalErr)
+		}
+		req.Items = append(req.Items, raw)
 	}
 
 	var stderrBuf bytes.Buffer
@@ -337,7 +327,7 @@ func Execute(ctx context.Context, executor PluginExecutor, spec ResolvedPluginSp
 	}
 	streams.Stderr = io.MultiWriter(stderrWriter, &stderrBuf)
 
-	if err := executor.ExecuteAgentPlugin(ctx, ToolAgentsPluginName, pluginArgs, streams, allowDownload); err != nil {
+	if _, err := executor.RunAgentPlugin(ctx, ToolAgentsPluginName, req, streams, allowDownload); err != nil {
 		if hasMCPServersConfigured(spec) && isUnknownMCPFieldError(err, stderrBuf.String()) {
 			return fmt.Errorf("installed %s plugin does not support mcp_servers; update it with 'devex plugin update %s': %w", ToolAgentsPluginName, ToolAgentsPluginName, err)
 		}

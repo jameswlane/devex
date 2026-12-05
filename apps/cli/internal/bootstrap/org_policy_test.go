@@ -37,11 +37,13 @@ var _ = Describe("Organization policy plugin enforcement", func() {
 		bootstrap := &PluginBootstrap{homeDir: home, manager: sdk.NewExecutableManager(pluginDir)}
 
 		writePolicy("version: '1'\nplugins:\n  deny: [tool-example]\n")
-		Expect(bootstrap.ExecutePluginWithIO(context.Background(), "tool-example", nil, sdk.OperationIO{})).To(MatchError(ContainSubstring("plugins.deny")))
+		_, err := bootstrap.RunPluginWithIO(context.Background(), "tool-example", sdk.NewRequest("run"), sdk.OperationIO{})
+		Expect(err).To(MatchError(ContainSubstring("plugins.deny")))
 		Expect(marker).NotTo(BeAnExistingFile())
 
 		writePolicy("version: '1'\nplugins:\n  allow: [tool-example]\n")
-		Expect(bootstrap.ExecutePluginWithIO(context.Background(), "tool-example", nil, sdk.OperationIO{})).To(Succeed())
+		_, err = bootstrap.RunPluginWithIO(context.Background(), "tool-example", sdk.NewRequest("run"), sdk.OperationIO{})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(marker).To(BeAnExistingFile())
 	})
 

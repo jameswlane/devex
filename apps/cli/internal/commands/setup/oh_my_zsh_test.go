@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -305,12 +306,16 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 	})
 
 	It("keeps the data of a plugin's error result", func() {
-		output, err := readPluginSetupResult(strings.NewReader(`progress text
-{"status":"error","message":"Oh My Zsh setup failed","error":"disk full","data":{"undo":[{"kind":"oh-my-zsh","path":"/h/.oh-my-zsh","value":"`+strings.Repeat("e", 40)+`"}]}}
-`), "tool-shell oh-my-zsh")
-
-		Expect(err).To(MatchError("tool-shell oh-my-zsh failed: disk full"))
-		decoded, err := decodePluginStepResult(output.Data)
+		raw := `{"type":"progress","message":"working"}
+{"type":"result","item":"oh-my-zsh","status":"failed","error":"disk full","data":{"undo":[{"kind":"oh-my-zsh","path":"/h/.oh-my-zsh","value":"` + strings.Repeat("e", 40) + `"}]}}
+`
+		resp, err := sdk.ParseEvents(strings.NewReader(raw), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Err()).To(MatchError("oh-my-zsh: disk full"))
+		Expect(resp.Results).To(HaveLen(1))
+		var data map[string]any
+		Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
+		decoded, err := decodePluginStepResult(data)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(decoded.undo).To(HaveLen(1))
 	})

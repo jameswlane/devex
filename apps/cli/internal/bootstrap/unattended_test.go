@@ -37,14 +37,15 @@ var _ = Describe("Unattended plugin bootstrap", func() {
 		ctx := context.Background()
 		if entry == "io" {
 			var output bytes.Buffer
-			Expect(bootstrap.ExecutePluginWithIO(ctx, "example", []string{"install"}, sdk.OperationIO{Stdin: strings.NewReader("caller input\n"), Stdout: &output})).To(Succeed())
+			_, err := bootstrap.RunPluginWithIO(ctx, "example", sdk.NewRequest(sdk.CommandInstall), sdk.OperationIO{Stdin: strings.NewReader("caller input\n"), Stdout: &output})
+			Expect(err).NotTo(HaveOccurred())
 			if mode == "interactive" {
 				Expect(output.String()).To(Equal("0\ncaller input\n"))
 			} else {
 				Expect(output.String()).To(Equal("1\n"))
 			}
 		} else {
-			// Use a pipe to capture the default streams for ExecutePlugin*.
+			// Use a pipe to capture the default streams for RunPlugin.
 			output, writer, err := os.Pipe()
 			Expect(err).NotTo(HaveOccurred())
 			defer func() { _ = output.Close() }()
@@ -57,11 +58,8 @@ var _ = Describe("Unattended plugin bootstrap", func() {
 			originalInput := os.Stdin
 			os.Stdin = input
 			defer func() { os.Stdin = originalInput }()
-			if entry == "context" {
-				Expect(bootstrap.ExecutePluginWithContext(ctx, "example", []string{"install"})).To(Succeed())
-			} else {
-				Expect(bootstrap.ExecutePlugin("example", []string{"install"})).To(Succeed())
-			}
+			_, err = bootstrap.RunPlugin(ctx, "example", sdk.NewRequest(sdk.CommandInstall))
+			Expect(err).NotTo(HaveOccurred())
 			Expect(writer.Close()).To(Succeed())
 			data, err := io.ReadAll(output)
 			Expect(err).NotTo(HaveOccurred())

@@ -49,9 +49,9 @@ var _ = Describe("Template install with a plugin the bootstrap didn't download",
 		Expect(viper.BindEnv(state.DBPathConfigKey, state.DBPathEnvVar)).To(Succeed())
 
 		marker = filepath.Join(home, "executions")
-		info, err := json.Marshal(sdk.PluginInfo{Name: pluginName, Version: "1.0.0"})
+		info, err := json.Marshal(sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: pluginName, Version: "1.0.0"})
 		Expect(err).NotTo(HaveOccurred())
-		payload := []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '" + string(info) + "'\n exit 0\nfi\necho \"$@\" >> '" + marker + "'\n")
+		payload := []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '" + string(info) + "'\n exit 0\nfi\ncat \"$2\" >> '" + marker + "'\nprintf '\\n' >> '" + marker + "'\n")
 		checksum := fmt.Sprintf("%x", sha256.Sum256(payload))
 		requests.Store(0)
 		var server *httptest.Server
@@ -61,7 +61,7 @@ var _ = Describe("Template install with a plugin the bootstrap didn't download",
 			switch r.URL.Path {
 			case "/api/v1/plugins/" + pluginName:
 				_ = json.NewEncoder(w).Encode(sdk.PluginMetadata{
-					PluginInfo: sdk.PluginInfo{Name: pluginName, Version: "1.0.0"},
+					PluginInfo: sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: pluginName, Version: "1.0.0"},
 					Binaries:   map[string]sdk.PlatformBinary{platformKey: {URL: server.URL + "/binary", Checksum: checksum, Size: int64(len(payload))}},
 				})
 			case "/binary", "/api/v1/plugins/" + pluginName + "/download/" + platformKey:
@@ -104,7 +104,8 @@ lifecycle:
 		Expect(requests.Load()).To(BeNumerically(">", 0))
 		executions, err := os.ReadFile(marker)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(executions)).To(ContainSubstring("install redis:7"))
+		Expect(string(executions)).To(ContainSubstring(`"command":"install"`))
+		Expect(string(executions)).To(ContainSubstring(`"id":"redis:7"`))
 	})
 
 	DescribeTable("does not download when downloads are disabled", func(setting string) {

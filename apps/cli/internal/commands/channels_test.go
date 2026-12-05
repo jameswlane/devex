@@ -453,7 +453,7 @@ var _ = Describe("Install Channels CLI", func() {
 			cmd.SetErr(&errOut)
 			cmd.SetArgs([]string{"Ghostty"})
 			Expect(cmd.Execute()).To(Succeed())
-			Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade-packages ghostty"}))
+			Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade ghostty"}))
 
 			// Legacy receipt with only Manager="apt" and no Channel field still selects apt over snap preference.
 			recorder.calls = nil
@@ -500,7 +500,7 @@ var _ = Describe("Install Channels CLI", func() {
 			cmd.SetErr(&errOut)
 			cmd.SetArgs([]string{"Ghostty"})
 			Expect(cmd.Execute()).To(Succeed())
-			Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade-packages ghostty"}))
+			Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade ghostty"}))
 		})
 
 		It("maintains a retired recorded channel through its saved definition (N3)", func() {

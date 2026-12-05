@@ -82,7 +82,7 @@ func main() {
 		os.Exit(1)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--plugin-info" {
-		fmt.Printf("{\"name\":%q,\"version\":\"1.0.0\"}\n", cfg.Name)
+		fmt.Printf("{\"api_version\":2,\"name\":%q,\"version\":\"1.0.0\"}\n", cfg.Name)
 		os.Exit(0)
 	}
 	switch cfg.Mode {

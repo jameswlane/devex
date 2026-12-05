@@ -14,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
 
@@ -130,17 +131,17 @@ type templateCommandFakePluginExecutor struct {
 
 type templateCommandPluginCall struct {
 	name string
-	args []string
+	req  sdk.Request
 	opts templateexec.PluginExecOptions
 }
 
-func (e *templateCommandFakePluginExecutor) ExecutePlugin(_ context.Context, pluginName string, args []string, opts templateexec.PluginExecOptions) error {
+func (e *templateCommandFakePluginExecutor) RunPlugin(_ context.Context, pluginName string, req sdk.Request, opts templateexec.PluginExecOptions) (sdk.Response, error) {
 	e.calls = append(e.calls, templateCommandPluginCall{
 		name: pluginName,
-		args: append([]string(nil), args...),
+		req:  req,
 		opts: opts,
 	})
-	return nil
+	return sdk.Response{}, nil
 }
 
 func TestTemplateStatusSucceedsForTemplateWithoutStatusStepsOrResources(t *testing.T) {
@@ -331,7 +332,7 @@ lifecycle:
 	}, config.CrossPlatformSettings{}, nil); err != nil {
 		t.Fatalf("executeTemplateLifecycle() maintain error = %v", err)
 	}
-	if got := fakePlugin.calls[len(fakePlugin.calls)-1]; got.name != "package-manager-docker" || got.args[0] != "pull" {
+	if got := fakePlugin.calls[len(fakePlugin.calls)-1]; got.name != "package-manager-docker" || got.req.Command != "pull" {
 		t.Fatalf("latest maintain plugin call = %#v, want docker pull", got)
 	}
 

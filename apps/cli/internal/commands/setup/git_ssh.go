@@ -26,11 +26,7 @@ func (m *SetupModel) applyGitConfiguration(ctx context.Context, manager configur
 		if !filepath.IsAbs(m.git.sshPath) || strings.ContainsAny(m.git.sshPath, "\r\n\x00") {
 			return fmt.Errorf("SSH key path must be absolute")
 		}
-		args := []string{"ssh", "--mode", m.git.sshMode, "--path", m.git.sshPath}
-		if m.git.sshMode == "generate" {
-			args = append(args, "--apply")
-		}
-		if err := runConfigurationPlugin(ctx, manager, "tool-git", args); err != nil {
+		if err := runConfigurationPlugin(ctx, manager, "tool-git", gitSSHRequest(m.git.sshMode, m.git.sshPath, m.git.sshMode == "generate")); err != nil {
 			return err
 		}
 		if m.git.sshMode == "generate" {
@@ -49,7 +45,7 @@ func (m *SetupModel) applyGitConfiguration(ctx context.Context, manager configur
 	// Record the previous identity even if the plugin fails partway; restoring
 	// an unchanged key is harmless.
 	m.systemUndo.changes = append(m.systemUndo.changes, m.captureGitIdentity(ctx, name, email)...)
-	if err := runConfigurationPlugin(ctx, manager, "tool-git", gitConfigurationArgs(name, email)); err != nil {
+	if err := runConfigurationPlugin(ctx, manager, "tool-git", gitConfigurationRequest(name, email)); err != nil {
 		return err
 	}
 	m.installation.addChange(fmt.Sprintf("Git identity set: %s <%s>", name, email))
