@@ -87,7 +87,7 @@ var _ = Describe("Unattended execution contract", func() {
 		script := `#!/bin/sh
 if [ "${1-}" = --plugin-info ]; then
  [ "$DEVEX_UNATTENDED" = 1 ] || exit 43
- printf '%s\n' '{"name":"demo","version":"1.0.0"` + privilege + `}'
+ printf '%s\n' '{"api_version":2,"name":"demo","version":"1.0.0"` + privilege + `}'
  exit 0
 fi
 [ "$DEVEX_UNATTENDED" = 1 ] || exit 41
@@ -113,6 +113,7 @@ if read -r line; then exit 42; fi
 		defer cancel()
 		manager := sdk.NewExecutableManager(root)
 		Expect(manager.ListPluginsWithContext(ctx)["demo"].Version).To(Equal("1.0.0"))
-		Expect(manager.ExecutePluginWithIO(ctx, "demo", []string{"install"}, sdk.OperationIO{Stdin: input})).To(Succeed())
+		_, err = manager.Run(ctx, "demo", sdk.NewRequest("install"), sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: input}})
+		Expect(err).NotTo(HaveOccurred())
 	}, Entry("legacy metadata", false), Entry("scoped metadata", true))
 })

@@ -1,0 +1,311 @@
+package sdk
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// PluginRunOptions configures caller-owned streams, environment overrides,
+// working directory, and optional progress callback for executing a plugin.
+type PluginRunOptions struct {
+	IO         OperationIO
+	Env        []string // KEY=VALUE assignments layered on top of the inherited environment
+	Dir        string
+	OnProgress func(ProgressEvent)
+}
+
+// Run executes an installed v2 plugin using the private per-run file transport.
+func (em *ExecutableManager) Run(ctx context.Context, pluginName string, req Request, opts PluginRunOptions) (Response, error) {
+	if err := ctx.Err(); err != nil {
+		return Response{}, err
+	}
+	em.mu.RLock()
+	filter := em.pluginFilter
+	em.mu.RUnlock()
+	if filter != nil {
+		if err := filter(pluginName); err != nil {
+			return Response{}, err
+		}
+	}
+	for _, entry := range opts.Env {
+		if !validEnvironmentAssignment(entry) {
+			return Response{}, fmt.Errorf("plugin environment requires NAME=value assignments")
+		}
+	}
+
+	plugins := em.ListPluginsWithContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return Response{}, err
+	}
+	pluginInfo, exists := plugins[pluginName]
+	if !exists {
+		return Response{}, fmt.Errorf("plugin %s is not installed", pluginName)
+	}
+	if err := CheckAPIVersion(pluginName, pluginInfo.APIVersion); err != nil {
+		return Response{}, err
+	}
+
+	var privilege *OperationPrivilege
+	if !req.Options.DryRun {
+		privilege = PluginOperationPrivilege(pluginInfo.PluginInfo, req)
+	}
+	return RunBinary(ctx, pluginInfo.Path, req, privilege, opts)
+}
+
+// RunBinary executes a plugin binary directly using the v2 per-run file transport.
+// The per-run directory (0700) and request/response files (0600) are always removed
+// before returning, including on error or context cancellation.
+func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *OperationPrivilege, opts PluginRunOptions) (Response, error) {
+	if err := ctx.Err(); err != nil {
+		return Response{}, err
+	}
+	for _, entry := range opts.Env {
+		if !validEnvironmentAssignment(entry) {
+			return Response{}, fmt.Errorf("plugin environment requires NAME=value assignments")
+		}
+	}
+
+	if req.Options.DryRun {
+		privilege = nil
+	}
+	if req.APIVersion == 0 {
+		req.APIVersion = APIVersion
+	}
+	unattended := unattendedContext(ctx) || req.Options.Unattended
+	if unattended {
+		req.Options.Unattended = true
+	}
+
+	runDir, reqPath, respPath, err := prepareTransportFiles(req, privilege)
+	if err != nil {
+		return Response{}, err
+	}
+	defer func() { _ = os.RemoveAll(runDir) }()
+
+	transportArgs := []string{"--request", reqPath, "--response", respPath}
+
+	streams := opts.IO
+	var diagnostic diagnosticTail
+	if streams.Stderr == nil {
+		streams.Stderr = io.Discard
+	}
+	streams.Stderr = io.MultiWriter(streams.Stderr, &diagnostic)
+	if unattended {
+		streams.Stdin = nil
+	}
+
+	var runErr error
+	if privilege != nil {
+		dir := opts.Dir
+		if dir == "" {
+			var dirErr error
+			dir, dirErr = os.Getwd()
+			if dirErr != nil {
+				return Response{}, dirErr
+			}
+		}
+		execReq := ExecutionRequest{
+			Privilege:  *privilege,
+			Name:       binaryPath,
+			Args:       transportArgs,
+			Dir:        dir,
+			Unattended: unattended,
+		}
+		if privilege.Scope == ScopeUser {
+			execReq.Env = []string{"PATH=" + os.Getenv("PATH")}
+		}
+		execReq.Env = append(execReq.Env, opts.Env...)
+		runErr = RunOperation(ctx, execReq, streams)
+	} else {
+		dir := opts.Dir
+		if dir != "" && !filepath.IsAbs(dir) {
+			cwd, dirErr := os.Getwd()
+			if dirErr != nil {
+				return Response{}, fmt.Errorf("resolve plugin working directory %q: %w", dir, dirErr)
+			}
+			dir = filepath.Join(cwd, dir)
+		}
+		cmd := NewCommandContext(ctx, binaryPath, transportArgs...)
+		configureOperationCommand(cmd, ExecutionRequest{
+			Unattended: unattended,
+			Env:        opts.Env,
+			Dir:        dir,
+		})
+		runErr = runPreparedCommand(cmd, streams)
+	}
+
+	resp, parseErr := parseResponseFile(respPath, opts.OnProgress)
+
+	if ctx.Err() != nil {
+		return resp, ctx.Err()
+	}
+	if runErr != nil {
+		decoded := decodeExecutionError(diagnostic.String(), runErr)
+		tail := strings.TrimSpace(diagnostic.String())
+		synthesizeMissingFailures(&resp, req, decoded, tail)
+
+		var authErr *AuthorizationError
+		var manualErr *ManualRemovalRequiredError
+		if errors.As(decoded, &authErr) || errors.As(decoded, &manualErr) {
+			return resp, decoded
+		}
+		if resErr := resp.Err(); resErr != nil {
+			return resp, fmt.Errorf("%w: %w", decoded, resErr)
+		}
+		if tail != "" {
+			return resp, fmt.Errorf("%w: %s", decoded, tail)
+		}
+		return resp, decoded
+	}
+	if parseErr != nil {
+		return resp, parseErr
+	}
+	if resErr := resp.Err(); resErr != nil {
+		return resp, resErr
+	}
+	return resp, nil
+}
+
+func prepareTransportFiles(req Request, privilege *OperationPrivilege) (runDir, reqPath, respPath string, err error) {
+	reqBytes, err := json.Marshal(req)
+	if err != nil {
+		return "", "", "", fmt.Errorf("marshal plugin request: %w", err)
+	}
+
+	runDir, err = os.MkdirTemp("", "devex-run-*")
+	if err != nil {
+		return "", "", "", fmt.Errorf("create plugin run directory: %w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(runDir)
+		}
+	}()
+
+	reqPath = filepath.Join(runDir, "request.json")
+	reqFile, err := os.OpenFile(reqPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", "", "", fmt.Errorf("create request file: %w", err)
+	}
+	if _, err := reqFile.Write(reqBytes); err != nil {
+		_ = reqFile.Close()
+		return "", "", "", fmt.Errorf("write request file: %w", err)
+	}
+	if err := reqFile.Close(); err != nil {
+		return "", "", "", fmt.Errorf("close request file: %w", err)
+	}
+
+	respPath = filepath.Join(runDir, "events.ndjson")
+	respFile, err := os.OpenFile(respPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", "", "", fmt.Errorf("create response file: %w", err)
+	}
+	if err := respFile.Close(); err != nil {
+		return "", "", "", fmt.Errorf("close response file: %w", err)
+	}
+
+	if err := chownTransportFiles(privilege, runDir, reqPath, respPath); err != nil {
+		return "", "", "", err
+	}
+
+	cleanup = false
+	return runDir, reqPath, respPath, nil
+}
+
+func parseResponseFile(path string, onProgress func(ProgressEvent)) (Response, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Response{}, fmt.Errorf("read plugin response file: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+
+	return ParseEvents(file, onProgress)
+}
+
+// ParseEvents decodes an NDJSON stream of plugin events into a Response.
+func ParseEvents(r io.Reader, onProgress func(ProgressEvent)) (Response, error) {
+	var resp Response
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var event Event
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			return resp, fmt.Errorf("decode plugin event line %d: %w", lineNum, err)
+		}
+		resp.Events = append(resp.Events, event)
+		switch event.Type {
+		case EventProgress:
+			progress := ProgressEvent{
+				Item:    event.Item,
+				Message: event.Message,
+				Percent: event.Percent,
+			}
+			resp.Progress = append(resp.Progress, progress)
+			if onProgress != nil {
+				onProgress(progress)
+			}
+		case EventResult:
+			resp.Results = append(resp.Results, Result{
+				Item:    event.Item,
+				Status:  event.Status,
+				Version: event.Version,
+				Changes: event.Changes,
+				Data:    event.Data,
+				Error:   event.Error,
+			})
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return resp, fmt.Errorf("scan plugin events: %w", err)
+	}
+	return resp, nil
+}
+
+func synthesizeMissingFailures(resp *Response, req Request, runErr error, stderrTail string) {
+	seen := make(map[string]bool, len(resp.Results))
+	for _, res := range resp.Results {
+		seen[res.Item] = true
+	}
+
+	msg := runErr.Error()
+	if stderrTail != "" {
+		msg = fmt.Sprintf("%s: %s", msg, stderrTail)
+	}
+
+	if len(req.Items) == 0 {
+		if len(resp.Results) == 0 {
+			resp.Results = append(resp.Results, Result{
+				Item:   "",
+				Status: StatusFailed,
+				Error:  msg,
+			})
+		}
+		return
+	}
+
+	for _, raw := range req.Items {
+		id := requestItemID(raw)
+		if !seen[id] {
+			resp.Results = append(resp.Results, Result{
+				Item:   id,
+				Status: StatusFailed,
+				Error:  msg,
+			})
+			seen[id] = true
+		}
+	}
+}

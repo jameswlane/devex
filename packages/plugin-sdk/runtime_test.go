@@ -20,7 +20,7 @@ import (
 )
 
 func writeRuntimeTestPlugin(path, version string, operation string) {
-	body := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"--plugin-info\" ]; then\n  printf '{\"name\":\"demo\",\"version\":%q,\"description\":\"test plugin\"}\\n'\n  exit 0\nfi\n%s\n", version, operation)
+	body := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"--plugin-info\" ]; then\n  printf '{\"api_version\":2,\"name\":\"demo\",\"version\":%q,\"description\":\"test plugin\"}\\n'\n  exit 0\nfi\n%s\n", version, operation)
 	Expect(os.WriteFile(path, []byte(body), 0o755)).To(Succeed()) // #nosec G306 - test executable
 }
 
@@ -101,7 +101,8 @@ var _ = Describe("Plugin execution and discovery", func() {
 		Expect(manager.InstallPlugin(source, "demo")).To(Succeed())
 		manager.SetMetadataTimeout(20 * time.Millisecond)
 
-		Expect(manager.ExecutePluginWithContext(context.Background(), "demo", nil)).To(Succeed())
+		_, err := manager.Run(context.Background(), "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{})
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("uses the caller's context to cancel plugin operations", func() {
@@ -111,7 +112,7 @@ var _ = Describe("Plugin execution and discovery", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
 
-		err := manager.ExecutePluginWithContext(ctx, "demo", nil)
+		_, err := manager.Run(ctx, "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{})
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(ctx.Err(), context.DeadlineExceeded)).To(BeTrue())
 	})

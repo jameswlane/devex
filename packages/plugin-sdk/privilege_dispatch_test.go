@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -62,8 +63,10 @@ var _ = Describe("Privilege dispatch integration", func() {
 		Expect(os.MkdirAll(dir, 0755)).To(Succeed())
 		script := `#!/bin/sh
 if [ "$1" = --plugin-info ]; then
- echo '{"name":"example","commands":[{"name":"install","privilege":{"scope":"user"}}]}'
-elif [ "$2" = deny ]; then
+ echo '{"api_version":2,"name":"example","commands":[{"name":"install","privilege":{"scope":"user"}}]}'
+ exit 0
+fi
+if grep -q '"deny"' "$2"; then
  echo 'DEVEX_AUTHORIZATION_ERROR={"kind":"authorization-denied","reason":"native denial","native_exit_code":23}' >&2
  exit 23
 else
@@ -72,11 +75,14 @@ fi
 `
 		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-example"), []byte(script), 0755)).To(Succeed())
 		manager := NewExecutableManager(dir)
-		Expect(manager.ExecutePluginWithContext(context.Background(), "example", []string{"install"})).To(Succeed())
+		_, err := manager.Run(context.Background(), "example", NewRequest("install"), PluginRunOptions{})
+		Expect(err).NotTo(HaveOccurred())
 		content, err := os.ReadFile(filepath.Join(home, "executed-user-plugin"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(content)).To(Equal(home))
-		err = manager.ExecutePluginWithContext(context.Background(), "example", []string{"install", "deny"})
+		denyItem, err := MarshalItem(PackagesItem{ID: "deny"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = manager.Run(context.Background(), "example", Request{APIVersion: APIVersion, Command: "install", Items: []json.RawMessage{denyItem}}, PluginRunOptions{})
 		var auth *AuthorizationError
 		Expect(errors.As(err, &auth)).To(BeTrue())
 		Expect(auth.Kind).To(Equal(AuthorizationDenied))

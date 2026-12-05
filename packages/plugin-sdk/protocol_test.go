@@ -1,0 +1,407 @@
+package sdk_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+type recordingPrivilegeAdapter struct {
+	plans []sdk.ExecutionPlan
+	fn    func(context.Context, sdk.ExecutionPlan, sdk.OperationIO) error
+}
+
+func (a *recordingPrivilegeAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+	a.plans = append(a.plans, plan)
+	if a.fn != nil {
+		return a.fn(ctx, plan, streams)
+	}
+	return nil
+}
+
+var _ = Describe("Plugin protocol v2", func() {
+	Describe("Provider and sdktest round trip", func() {
+		type demoSettings struct {
+			AddUser bool   `json:"add_user,omitempty"`
+			Channel string `json:"channel,omitempty"`
+		}
+
+		newProvider := func() *sdk.Provider[sdk.PackagesItem, demoSettings] {
+			p := sdk.NewProvider[sdk.PackagesItem, demoSettings](sdk.PluginInfo{
+				Name:        "demo-provider",
+				Version:     "2.0.0",
+				Description: "Demo v2 provider",
+				Provides:    []string{"demo"},
+				Roles:       []string{"package-manager"},
+				Requires:    []string{"curl"},
+				Commands: []sdk.PluginCommand{
+					{Name: sdk.CommandInstall, Description: "Install packages"},
+					{Name: sdk.CommandIsInstalled, Description: "Check packages"},
+				},
+			})
+			p.Handle(sdk.CommandInstall, func(_ context.Context, cc *sdk.CommandContext, items []sdk.PackagesItem, settings demoSettings) ([]sdk.Result, error) {
+				results := make([]sdk.Result, 0, len(items))
+				for i, item := range items {
+					cc.Progress(item.ID, "installing "+item.ID, (i+1)*100/max(len(items), 1))
+					status := sdk.StatusInstalled
+					if cc.Options.DryRun {
+						status = sdk.StatusPlanned
+					}
+					changes := []sdk.Change{{
+						Kind:    "package",
+						Action:  "installed",
+						Name:    item.ID,
+						Version: "1.2.3",
+						Detail:  map[string]any{"add_user": settings.AddUser, "channel": settings.Channel},
+					}}
+					results = append(results, sdk.Result{
+						Item:    item.ID,
+						Status:  status,
+						Version: "1.2.3",
+						Changes: changes,
+					})
+				}
+				return results, nil
+			})
+			p.Handle(sdk.CommandIsInstalled, func(_ context.Context, _ *sdk.CommandContext, items []sdk.PackagesItem, _ demoSettings) ([]sdk.Result, error) {
+				results := make([]sdk.Result, 0, len(items))
+				for _, item := range items {
+					status := sdk.StatusInstalled
+					if item.ID == "missing-pkg" {
+						status = sdk.StatusNotInstalled
+					}
+					results = append(results, sdk.Result{Item: item.ID, Status: status})
+				}
+				return results, nil
+			})
+			return p
+		}
+
+		It("round-trips multi-item requests, progress, changes, and manifest fields", func() {
+			provider := newProvider()
+			info := provider.Info()
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+			Expect(info.Provides).To(Equal([]string{"demo"}))
+			Expect(info.Roles).To(Equal([]string{"package-manager"}))
+			Expect(info.Requires).To(Equal([]string{"curl"}))
+
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Items(
+					sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+					sdk.PackagesItem{ID: "curl", Packages: []string{"curl"}},
+				).
+				Settings(demoSettings{AddUser: true, Channel: "stable"}).
+				Environment(sdk.Environment{OS: "linux", Distribution: "ubuntu", Version: "24.04", Arch: "amd64"}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), provider, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Progress).To(HaveLen(2))
+			Expect(resp.Progress[0].Item).To(Equal("git"))
+			Expect(resp.Progress[1].Percent).To(Equal(100))
+			Expect(resp.Results).To(HaveLen(2))
+			gitRes, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(gitRes.Status).To(Equal(sdk.StatusInstalled))
+			Expect(gitRes.Version).To(Equal("1.2.3"))
+			Expect(gitRes.Changes).To(HaveLen(1))
+			Expect(gitRes.Changes[0].Kind).To(Equal("package"))
+			Expect(gitRes.Changes[0].Detail["add_user"]).To(BeTrue())
+		})
+
+		It("reports missing packages through per-item not_installed results with exit code 0", func() {
+			provider := newProvider()
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).
+				Items(
+					sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+					sdk.PackagesItem{ID: "missing-pkg", Packages: []string{"missing-pkg"}},
+				).Build()
+
+			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), provider, req, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(0))
+			Expect(resp.MissingItems()).To(Equal([]string{"missing-pkg"}))
+		})
+
+		It("handles the built-in schema command", func() {
+			provider := newProvider()
+			resp, err := sdktest.RunProvider(context.Background(), provider, sdktest.NewRequest(sdk.CommandSchema).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			var schema map[string]any
+			Expect(json.Unmarshal(resp.Results[0].Data, &schema)).To(Succeed())
+			Expect(schema["type"]).To(Equal("object"))
+			Expect(schema["title"]).To(Equal("demo-provider"))
+		})
+
+		It("recovers panics and writes failed results for all pending items", func() {
+			p := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "panic-plugin"})
+			p.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, _ []sdk.PackagesItem, _ struct{}) ([]sdk.Result, error) {
+				panic("unexpected nil pointer")
+			})
+
+			var stderr bytes.Buffer
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Items(sdk.PackagesItem{ID: "a"}, sdk.PackagesItem{ID: "b"}).
+				Build()
+			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(1))
+			Expect(stderr.String()).To(ContainSubstring("panicked: unexpected nil pointer"))
+			Expect(resp.FailedResults()).To(HaveLen(2))
+			Expect(resp.Results[0].Item).To(Equal("a"))
+			Expect(resp.Results[1].Item).To(Equal("b"))
+		})
+
+		It("refuses to create a missing response file (opens without O_CREATE)", func() {
+			p := newProvider()
+			dir := GinkgoT().TempDir()
+			reqPath := filepath.Join(dir, "request.json")
+			missingResp := filepath.Join(dir, "missing.ndjson")
+			reqBytes, err := json.Marshal(sdk.NewRequest(sdk.CommandInstall))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(reqPath, reqBytes, 0o600)).To(Succeed())
+
+			var stderr bytes.Buffer
+			code := sdk.RunWithContext(context.Background(), p, []string{"--request", reqPath, "--response", missingResp}, nil, &stderr)
+			Expect(code).To(Equal(1))
+			Expect(stderr.String()).To(ContainSubstring("open response file"))
+			Expect(missingResp).NotTo(BeAnExistingFile())
+		})
+	})
+
+	Describe("Version refusal in both directions", func() {
+		It("refuses on the plugin side when request api_version differs from provider version", func() {
+			p := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "strict-plugin"})
+			ran := false
+			p.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, _ []sdk.PackagesItem, _ struct{}) ([]sdk.Result, error) {
+				ran = true
+				return nil, nil
+			})
+
+			for _, wrongVersion := range []int{0, 1, 99} {
+				var stderr bytes.Buffer
+				req := sdktest.NewRequest(sdk.CommandInstall).APIVersion(wrongVersion).Build()
+				_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, &stderr)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(exitCode).To(Equal(1))
+				Expect(ran).To(BeFalse())
+				Expect(stderr.String()).To(ContainSubstring("requires protocol API version 2"))
+			}
+		})
+
+		It("refuses on the CLI side when a plugin advertises a newer api_version", func() {
+			if runtime.GOOS == "windows" {
+				Skip("POSIX executable fixtures")
+			}
+			root := GinkgoT().TempDir()
+			marker := filepath.Join(root, "ran")
+			source := filepath.Join(root, "source")
+			script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"api_version\":99,\"name\":\"future\",\"version\":\"3.0.0\"}'\n exit 0\nfi\ntouch " + marker + "\n"
+			Expect(os.WriteFile(source, []byte(script), 0o700)).To(Succeed())
+
+			manager := sdk.NewExecutableManager(filepath.Join(root, "plugins"))
+			Expect(manager.InstallPlugin(source, "future")).To(Succeed())
+
+			_, err := manager.Run(context.Background(), "future", sdk.NewRequest(sdk.CommandInstall), sdk.PluginRunOptions{})
+			var versionErr *sdk.PluginAPIVersionError
+			Expect(errors.As(err, &versionErr)).To(BeTrue())
+			Expect(versionErr.IsTooNew()).To(BeTrue())
+			Expect(err.Error()).To(ContainSubstring("upgrade devex"))
+			Expect(marker).NotTo(BeAnExistingFile())
+		})
+
+		It("refuses on the CLI side when a plugin advertises an outdated or missing api_version", func() {
+			if runtime.GOOS == "windows" {
+				Skip("POSIX executable fixtures")
+			}
+			root := GinkgoT().TempDir()
+			marker := filepath.Join(root, "ran")
+			source := filepath.Join(root, "source")
+			script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"name\":\"legacy\",\"version\":\"1.0.0\"}'\n exit 0\nfi\ntouch " + marker + "\n"
+			Expect(os.WriteFile(source, []byte(script), 0o700)).To(Succeed())
+
+			manager := sdk.NewExecutableManager(filepath.Join(root, "plugins"))
+			Expect(manager.InstallPlugin(source, "legacy")).To(Succeed())
+
+			_, err := manager.Run(context.Background(), "legacy", sdk.NewRequest(sdk.CommandInstall), sdk.PluginRunOptions{})
+			var versionErr *sdk.PluginAPIVersionError
+			Expect(errors.As(err, &versionErr)).To(BeTrue())
+			Expect(versionErr.IsOutdated()).To(BeTrue())
+			Expect(err.Error()).To(ContainSubstring("devex plugin update legacy"))
+			Expect(marker).NotTo(BeAnExistingFile())
+		})
+	})
+
+	Describe("Transport permissions, cleanup, non-zero fallback, and elevation", func() {
+		It("creates a 0700 run dir with 0600 request and response files and removes them on success, error, and cancel", func() {
+			if runtime.GOOS == "windows" {
+				Skip("POSIX file permissions and shell fixtures")
+			}
+			tmpRoot := GinkgoT().TempDir()
+			pluginDir := GinkgoT().TempDir()
+			recordFile := filepath.Join(pluginDir, "observed.txt")
+			GinkgoT().Setenv("TMPDIR", tmpRoot)
+
+			makePlugin := func(name, body string) string {
+				p := filepath.Join(pluginDir, name+".sh")
+				script := "#!/bin/sh\nREQ=\"$2\"\nRESP=\"$4\"\nDIR=$(dirname \"$REQ\")\n" +
+					"printf '%s\\n%s\\n%s\\n' \"$(stat -c '%a' \"$DIR\")\" \"$(stat -c '%a' \"$REQ\")\" \"$(stat -c '%a' \"$RESP\")\" > " + recordFile + "\n" +
+					body + "\n"
+				Expect(os.WriteFile(p, []byte(script), 0o700)).To(Succeed())
+				return p
+			}
+
+			// 1. Success path
+			okBin := makePlugin("ok", `printf '%s\n' '{"type":"result","item":"git","status":"installed"}' >> "$RESP"`)
+			item, err := sdk.MarshalItem(sdk.PackagesItem{ID: "git", Packages: []string{"git"}})
+			Expect(err).NotTo(HaveOccurred())
+			resp, err := sdk.RunBinary(context.Background(), okBin, sdk.Request{Command: sdk.CommandInstall, Items: []json.RawMessage{item}}, nil, sdk.PluginRunOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			observed, err := os.ReadFile(recordFile)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.Split(strings.TrimSpace(string(observed)), "\n")).To(Equal([]string{"700", "600", "600"}))
+			entries, err := os.ReadDir(tmpRoot)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+
+			// 2. Non-zero exit without writing results synthesizes failed items with stderr tail and cleans up
+			failBin := makePlugin("fail", `echo "fatal apt lock error" >&2; exit 2`)
+			failResp, failErr := sdk.RunBinary(context.Background(), failBin, sdk.Request{Command: sdk.CommandInstall, Items: []json.RawMessage{item}}, nil, sdk.PluginRunOptions{})
+			Expect(failErr).To(HaveOccurred())
+			Expect(failResp.Results).To(HaveLen(1))
+			Expect(failResp.Results[0].Item).To(Equal("git"))
+			Expect(failResp.Results[0].Status).To(Equal(sdk.StatusFailed))
+			Expect(failResp.Results[0].Error).To(ContainSubstring("fatal apt lock error"))
+			entries, err = os.ReadDir(tmpRoot)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+
+			// 3. Context cancellation cleans up the run directory
+			slowBin := makePlugin("slow", `sleep 5`)
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			_, cancelErr := sdk.RunBinary(ctx, slowBin, sdk.Request{Command: sdk.CommandInstall, Items: []json.RawMessage{item}}, nil, sdk.PluginRunOptions{})
+			Expect(cancelErr).To(MatchError(context.DeadlineExceeded))
+			entries, err = os.ReadDir(tmpRoot)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+		})
+
+		It("builds the right ExecutionRequest under privilege elevation and preserves transport paths", func() {
+			origResolver, origAdapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
+			DeferCleanup(func() {
+				sdk.NewPrivilegeResolver = origResolver
+				sdk.DefaultPrivilegeAdapter = origAdapter
+			})
+
+			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+				return sdk.PrivilegeResolver{
+					Elevated: false,
+					CurrentUser: func() (*user.User, error) {
+						return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: GinkgoT().TempDir()}, nil
+					},
+					LookupUser: func(string) (*user.User, error) {
+						return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: GinkgoT().TempDir()}, nil
+					},
+					Getenv: func(string) string { return "" },
+				}
+			}
+
+			var capturedInode os.FileInfo
+			var afterInode os.FileInfo
+			adapter := &recordingPrivilegeAdapter{
+				fn: func(_ context.Context, plan sdk.ExecutionPlan, _ sdk.OperationIO) error {
+					Expect(plan.Elevate).To(BeTrue())
+					Expect(plan.Args).To(HaveLen(4))
+					Expect(plan.Args[0]).To(Equal("--request"))
+					Expect(plan.Args[2]).To(Equal("--response"))
+					reqPath, respPath := plan.Args[1], plan.Args[3]
+					// Verify request file is readable and contains the request.
+					data, err := os.ReadFile(reqPath)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(string(data)).To(ContainSubstring(`"scope":"machine"`))
+					// Record inode before plugin opens response file without O_CREATE.
+					capturedInode, err = os.Stat(respPath)
+					Expect(err).NotTo(HaveOccurred())
+					f, err := os.OpenFile(respPath, os.O_WRONLY|os.O_APPEND, 0)
+					Expect(err).NotTo(HaveOccurred())
+					_, err = f.WriteString(`{"type":"result","item":"docker","status":"installed"}` + "\n")
+					Expect(err).NotTo(HaveOccurred())
+					Expect(f.Close()).To(Succeed())
+					afterInode, err = os.Stat(respPath)
+					Expect(err).NotTo(HaveOccurred())
+					return nil
+				},
+			}
+			sdk.DefaultPrivilegeAdapter = adapter
+
+			root := GinkgoT().TempDir()
+			pluginPath := filepath.Join(root, "devex-plugin-winget")
+			infoJSON := `{"api_version":2,"name":"winget","version":"1.0.0","commands":[{"name":"install","privilege":{"scope":"user"},"scope_privileges":{"machine":{"scope":"system"}}}]}`
+			script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then echo '" + infoJSON + "'; exit 0; fi\n"
+			Expect(os.WriteFile(pluginPath, []byte(script), 0o700)).To(Succeed())
+
+			manager := sdk.NewExecutableManager(root)
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Scope("machine").
+				Item(sdk.PackagesItem{ID: "docker", Packages: []string{"Docker.DockerDesktop"}}).
+				Build()
+
+			resp, err := manager.Run(context.Background(), "winget", req, sdk.PluginRunOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(adapter.plans).To(HaveLen(1))
+			Expect(adapter.plans[0].Privilege.Scope).To(Equal(sdk.ScopeSystem))
+			Expect(os.SameFile(capturedInode, afterInode)).To(BeTrue())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		})
+	})
+
+	Describe("ParseFlagArgs", func() {
+		It("converts CLI flags into underscore-keyed settings, positional args, and scope", func() {
+			settings, pos, scope := sdk.ParseFlagArgs([]string{
+				"--add-user",
+				"--name", "Alice Smith",
+				"--scope=machine",
+				"--expected-plan", "abc123",
+				"--dry-run",
+				"--",
+				"--literal-arg",
+				"pkg1",
+			})
+			Expect(settings).To(Equal(map[string]any{
+				"add_user":      true,
+				"name":          "Alice Smith",
+				"scope":         "machine",
+				"expected_plan": "abc123",
+				"dry_run":       true,
+			}))
+			Expect(pos).To(Equal([]string{"--literal-arg", "pkg1"}))
+			Expect(scope).To(Equal("machine"))
+		})
+
+		It("handles trailing bare flags and positional arguments without values", func() {
+			settings, pos, scope := sdk.ParseFlagArgs([]string{"--scope", "user", "git", "curl", "--verbose"})
+			Expect(settings).To(Equal(map[string]any{
+				"scope":   "user",
+				"verbose": true,
+			}))
+			Expect(pos).To(Equal([]string{"git", "curl"}))
+			Expect(scope).To(Equal("user"))
+		})
+	})
+})

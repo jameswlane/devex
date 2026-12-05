@@ -410,17 +410,18 @@ func ExecOperationWithContext(ctx context.Context, privilege OperationPrivilege,
 	return RunOperation(ctx, ExecutionRequest{Privilege: privilege, Name: name, Args: args}, OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
 }
 
-// PluginOperationPrivilege returns nil for legacy metadata without an explicit contract.
-func PluginOperationPrivilege(info PluginInfo, args []string) *OperationPrivilege {
-	if len(args) == 0 {
+// PluginOperationPrivilege returns the privilege contract for a v2 request,
+// or nil when the plugin command does not declare one.
+func PluginOperationPrivilege(info PluginInfo, req Request) *OperationPrivilege {
+	if strings.TrimSpace(req.Command) == "" {
 		return nil
 	}
 	for _, command := range info.Commands {
-		if command.Name != args[0] {
+		if command.Name != req.Command {
 			continue
 		}
-		if len(command.FlagPrivileges) > 0 {
-			if override := matchFlagPrivilege(command.FlagPrivileges, args[1:]); override != nil {
+		if req.Options.Scope != "" && len(command.ScopePrivileges) > 0 {
+			if override, ok := command.ScopePrivileges[req.Options.Scope]; ok && override != nil {
 				return override
 			}
 		}
@@ -429,32 +430,10 @@ func PluginOperationPrivilege(info PluginInfo, args []string) *OperationPrivileg
 	return nil
 }
 
-func matchFlagPrivilege(overrides map[string]*OperationPrivilege, args []string) *OperationPrivilege {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			break
-		}
-		if !strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if privilege, ok := overrides[arg]; ok && privilege != nil {
-			return privilege
-		}
-		if !strings.Contains(arg, "=") && i+1 < len(args) {
-			if privilege, ok := overrides[arg+"="+args[i+1]]; ok && privilege != nil {
-				return privilege
-			}
-		}
-	}
-	return nil
-}
-
 // Authorization diagnostics cross the executable plugin boundary as a JSON line;
 // the process still exits with its native status rather than a reserved auth code.
 const authorizationDiagnosticPrefix = "DEVEX_AUTHORIZATION_ERROR="
 const manualRemovalDiagnosticPrefix = "DEVEX_MANUAL_REMOVAL_REQUIRED="
-const notInstalledDiagnosticPrefix = "DEVEX_NOT_INSTALLED="
 
 func writeExecutionError(w io.Writer, err error) {
 	_, _ = fmt.Fprintf(w, "Error: %v\n", err)
@@ -470,23 +449,10 @@ func writeExecutionError(w io.Writer, err error) {
 			_, _ = fmt.Fprintf(w, "%s%s\n", authorizationDiagnosticPrefix, data)
 		}
 	}
-	var missing *NotInstalledError
-	if errors.As(err, &missing) {
-		if data, marshalErr := json.Marshal(missing); marshalErr == nil {
-			_, _ = fmt.Fprintf(w, "%s%s\n", notInstalledDiagnosticPrefix, data)
-		}
-	}
 }
 
 func decodeExecutionError(diagnostic string, native error) error {
 	for _, line := range strings.Split(diagnostic, "\n") {
-		if strings.HasPrefix(line, notInstalledDiagnosticPrefix) {
-			var missing NotInstalledError
-			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, notInstalledDiagnosticPrefix)), &missing); err == nil && len(missing.Packages) > 0 {
-				missing.Err = native
-				return &missing
-			}
-		}
 		if strings.HasPrefix(line, manualRemovalDiagnosticPrefix) {
 			var manual ManualRemovalRequiredError
 			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, manualRemovalDiagnosticPrefix)), &manual); err == nil && len(manual.Applications) > 0 {

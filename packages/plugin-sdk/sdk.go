@@ -11,13 +11,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -248,47 +246,37 @@ func (tc TimeoutConfig) GetTimeout(operationType string) time.Duration {
 	return DefaultTimeouts().Default
 }
 
-// PluginInfo represents the standard plugin information
+// PluginInfo represents the standard plugin manifest advertised via --plugin-info.
 type PluginInfo struct {
+	APIVersion  int             `json:"api_version"`
 	Name        string          `json:"name"`
 	Version     string          `json:"version"`
 	Description string          `json:"description"`
+	Provides    []string        `json:"provides,omitempty"`
+	Roles       []string        `json:"roles,omitempty"`
+	Requires    []string        `json:"requires,omitempty"`
+	Schemas     []string        `json:"schemas,omitempty"`
 	Commands    []PluginCommand `json:"commands"`
 	Author      string          `json:"author,omitempty"`
 	Repository  string          `json:"repository,omitempty"`
 	Tags        []string        `json:"tags,omitempty"`
 	// Timeout configuration for plugin operations
 	Timeouts TimeoutConfig `json:"timeouts,omitempty"`
-	// SupportsDescribe is set by HandleArgs when the plugin implements
-	// Describer, so callers know `describe` is safe to call.
+	// SupportsDescribe is set by Provider.Info when a describe handler is
+	// registered, so callers know `describe` is safe to call.
 	SupportsDescribe bool `json:"supports_describe,omitempty"`
 }
 
-// PluginCommand represents a command provided by a plugin
+// PluginCommand represents a command provided by a plugin.
 type PluginCommand struct {
 	Name        string              `json:"name"`
 	Description string              `json:"description"`
 	Usage       string              `json:"usage"`
 	Flags       map[string]string   `json:"flags,omitempty"`
 	Privilege   *OperationPrivilege `json:"privilege,omitempty"`
-	// FlagPrivileges overrides Privilege when a matching flag token (such as
-	// "--scope=machine" or "--scope", "machine") appears before "--" in args.
-	FlagPrivileges map[string]*OperationPrivilege `json:"flag_privileges,omitempty"`
-}
-
-// Plugin interface for implementing plugins
-type Plugin interface {
-	Info() PluginInfo
-	Execute(command string, args []string) error
-}
-
-// DesktopPlugin interface for desktop environment plugins
-type DesktopPlugin interface {
-	Plugin
-
-	// IsAvailable Desktop-specific methods
-	IsAvailable() bool
-	GetDesktopEnvironment() string
+	// ScopePrivileges overrides Privilege based on Request.Options.Scope
+	// (for example, "user", "system", or "machine").
+	ScopePrivileges map[string]*OperationPrivilege `json:"scope_privileges,omitempty"`
 }
 
 // BasePlugin provides common functionality for plugins
@@ -525,62 +513,6 @@ func (p *PackageManagerPlugin) ExecManagerCommand(operation string, useSudo bool
 func (p *PackageManagerPlugin) ExecManagerCommandOutput(operation string, args ...string) (string, error) {
 	timeout := p.GetTimeout(operation)
 	return ExecCommandOutputWithTimeoutAndOperation(timeout, operation, p.managerCommand, args...)
-}
-
-// HandleArgs provides standard argument handling for plugins
-func HandleArgs(plugin Plugin, args []string) {
-	if len(args) < 1 {
-		fmt.Fprintf(os.Stderr, "Usage: %s <command> [args...]\n", os.Args[0])
-		os.Exit(1)
-	}
-
-	command := args[0]
-
-	switch command {
-	case "--plugin-info":
-		// Get plugin info directly from the interface
-		output, err := json.MarshalIndent(pluginInfoOutput(plugin), "", "  ")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to marshal plugin info: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Print(string(output))
-	case DescribeCommand:
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		status := runDescribe(ctx, plugin, args[1:], os.Stdout, os.Stderr)
-		stop()
-		if status != 0 {
-			os.Exit(status)
-		}
-	default:
-		var err error
-		if contextual, ok := plugin.(interface {
-			ExecuteContext(context.Context, string, []string) error
-		}); ok {
-			// Only context-aware plugins can observe cancellation; legacy Execute
-			// keeps the default SIGINT/SIGTERM behavior of terminating the process.
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			err = contextual.ExecuteContext(ctx, command, args[1:])
-			stop()
-		} else {
-			err = plugin.Execute(command, args[1:])
-		}
-		if err != nil {
-			writeExecutionError(os.Stderr, err)
-			status := ExitStatus(err)
-			if status < 0 {
-				status = 1
-			}
-			os.Exit(status)
-		}
-	}
-}
-
-// pluginInfoOutput is what --plugin-info prints.
-func pluginInfoOutput(plugin Plugin) PluginInfo {
-	info := plugin.Info()
-	_, info.SupportsDescribe = plugin.(Describer)
-	return info
 }
 
 // FileExists checks if a file exists
@@ -1530,109 +1462,6 @@ func (em *ExecutableManager) getPluginMetadataWithContext(ctx context.Context, p
 		PluginInfo: info,
 		Path:       pluginPath,
 	}
-}
-
-// ExecutePlugin executes a plugin with given arguments
-func (em *ExecutableManager) ExecutePlugin(pluginName string, args []string) error {
-	return em.ExecutePluginWithContext(context.Background(), pluginName, args)
-}
-
-// ExecutePluginWithContext executes a plugin using the caller's context for cancellation
-func (em *ExecutableManager) ExecutePluginWithContext(ctx context.Context, pluginName string, args []string) error {
-	return em.ExecutePluginWithIO(ctx, pluginName, args, OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
-}
-
-// PluginRunOptions configures caller-owned streams, environment overrides, and
-// working directory for executing an installed plugin.
-type PluginRunOptions struct {
-	IO  OperationIO
-	Env []string // KEY=VALUE assignments layered on top of the inherited environment
-	Dir string
-}
-
-// ExecutePluginWithIO executes an installed plugin with caller-owned streams.
-func (em *ExecutableManager) ExecutePluginWithIO(ctx context.Context, pluginName string, args []string, streams OperationIO) error {
-	return em.ExecutePluginWithOptions(ctx, pluginName, args, PluginRunOptions{IO: streams})
-}
-
-// ExecutePluginWithOptions executes an installed plugin with caller-owned
-// streams, environment overrides, and working directory.
-func (em *ExecutableManager) ExecutePluginWithOptions(ctx context.Context, pluginName string, args []string, opts PluginRunOptions) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	em.mu.RLock()
-	filter := em.pluginFilter
-	em.mu.RUnlock()
-	if filter != nil {
-		if err := filter(pluginName); err != nil {
-			return err
-		}
-	}
-	for _, entry := range opts.Env {
-		if !validEnvironmentAssignment(entry) {
-			return fmt.Errorf("plugin environment requires NAME=value assignments")
-		}
-	}
-	plugins := em.ListPluginsWithContext(ctx)
-	pluginInfo, exists := plugins[pluginName]
-	if !exists {
-		return fmt.Errorf("plugin %s is not installed", pluginName)
-	}
-
-	streams := opts.IO
-	var diagnostic diagnosticTail
-	if streams.Stderr == nil {
-		streams.Stderr = io.Discard
-	}
-	streams.Stderr = io.MultiWriter(streams.Stderr, &diagnostic)
-	// An unattended plugin never reads caller input, so it cannot prompt; only
-	// operations a plugin runs keep the data it supplies (see unattendedInput).
-	if unattendedContext(ctx) {
-		streams.Stdin = nil
-	}
-	var err error
-	if privilege := PluginOperationPrivilege(pluginInfo.PluginInfo, args); privilege != nil {
-		dir := opts.Dir
-		if dir == "" {
-			var dirErr error
-			dir, dirErr = os.Getwd()
-			if dirErr != nil {
-				return dirErr
-			}
-		}
-		request := ExecutionRequest{Privilege: *privilege, Name: pluginInfo.Path, Args: args, Dir: dir}
-		// User plugins may need tools installed outside sudo secure_path. This
-		// environment is restored only after dropping to the intended account.
-		if privilege.Scope == ScopeUser {
-			request.Env = []string{"PATH=" + os.Getenv("PATH")}
-		}
-		request.Env = append(request.Env, opts.Env...)
-		err = RunOperation(ctx, request, streams)
-	} else {
-		dir := opts.Dir
-		if dir != "" && !filepath.IsAbs(dir) {
-			cwd, dirErr := os.Getwd()
-			if dirErr != nil {
-				return fmt.Errorf("resolve plugin working directory %q: %w", dir, dirErr)
-			}
-			dir = filepath.Join(cwd, dir)
-		}
-		cmd := NewCommandContext(ctx, pluginInfo.Path, args...)
-		configureOperationCommand(cmd, ExecutionRequest{
-			Unattended: unattendedContext(ctx),
-			Env:        opts.Env,
-			Dir:        dir,
-		})
-		err = runPreparedCommand(cmd, streams)
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if err != nil {
-		return decodeExecutionError(diagnostic.String(), err)
-	}
-	return nil
 }
 
 // DiscoverPlugins refreshes the plugin cache and returns directory errors
