@@ -68,7 +68,7 @@ var _ = Describe("Plugin installation discovery", func() {
 		}}))
 	})
 
-	It("sends a batch install of several packages or items in a single plugin call", func() {
+	It("sends a batch install of several packages in a single plugin call", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
 
@@ -77,14 +77,6 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(executor.name).To(Equal("package-manager-apt"))
 		Expect(executor.req.Command).To(Equal(sdk.CommandInstall))
 		Expect(itemIDs(executor.req)).To(Equal([]string{"git", "curl", "jq"}))
-
-		_, err := installer.InstallBatch(context.Background(), []sdk.PackagesItem{
-			{ID: "git", Packages: []string{"git"}},
-			{ID: "build-essential", Packages: []string{"build-essential", "gcc"}},
-		}, "")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(executor.calls).To(Equal(2))
-		Expect(decodePackagesItems(executor.req)).To(HaveLen(2))
 	})
 
 	DescribeTable("checks requested packages and forwards the caller context", func(method string) {

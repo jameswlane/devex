@@ -518,26 +518,6 @@ func RunPluginCommand(ctx context.Context, command string) error {
 	return runPluginCommand(ctx, pluginBootstrap, command)
 }
 
-// InstallBatch sends several items for the same provider in a single v2 plugin call.
-func (p *PluginBasedInstaller) InstallBatch(ctx context.Context, items []sdk.PackagesItem, scope string) (sdk.Response, error) {
-	if p.pluginBootstrap == nil {
-		return sdk.Response{}, fmt.Errorf("plugin bootstrap not initialized")
-	}
-	if len(items) == 0 {
-		return sdk.Response{}, fmt.Errorf("no packages specified")
-	}
-	req := sdk.NewRequest(sdk.CommandInstall)
-	req.Options.Scope = scope
-	for _, item := range items {
-		raw, err := sdk.MarshalItem(item)
-		if err != nil {
-			return sdk.Response{}, err
-		}
-		req.Items = append(req.Items, raw)
-	}
-	return p.pluginBootstrap.RunPlugin(ctx, "package-manager-"+p.method, req)
-}
-
 // InstallPackages sends a validated v2 request containing all packages in one plugin call.
 func (p *PluginBasedInstaller) InstallPackages(ctx context.Context, command string, packages, options []string) error {
 	if p.pluginBootstrap == nil {
