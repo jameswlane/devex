@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -18,67 +19,40 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("Shell setup plugin contract", func() {
+var _ = Describe("Shell setup plugin contract", Ordered, func() {
 	var pluginPath string
 
+	BeforeAll(func(ctx SpecContext) {
+		_, source, _, ok := runtime.Caller(0)
+		Expect(ok).To(BeTrue())
+		pluginDir := filepath.Join(filepath.Dir(source), "../../../../../packages/tool-shell")
+		pluginPath = testhelper.Executable(GinkgoT().TempDir(), "devex-plugin-tool-shell")
+		cmd := exec.CommandContext(ctx, "go", "build", "-o", pluginPath, ".")
+		cmd.Dir = pluginDir
+		output, err := cmd.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(output))
+	}, NodeTimeout(time.Minute))
+
 	BeforeEach(func() {
-		if runtime.GOOS == "windows" {
-			Skip("shell fixture requires POSIX sh")
-		}
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 		GinkgoT().Setenv("SHELL", "/bin/bash")
-
-		info, err := json.Marshal(sdk.PluginInfo{
-			APIVersion:  sdk.APIVersion,
-			Name:        "tool-shell",
-			Version:     "2.0.0",
-			Description: "v2 shell setup fixture",
-			Commands:    []sdk.PluginCommand{{Name: "setup"}},
-		})
-		Expect(err).NotTo(HaveOccurred())
-
-		// V2 shell setup fixture: reads selected_shell from request.json and writes the target rc file.
-		script := `#!/bin/sh
-if [ "$1" = --plugin-info ]; then
-  printf '%s\n' '` + string(info) + `'
-  exit 0
-fi
-REQ="$2"
-RESP="$4"
-SHELL_NAME=$(sed -n 's/.*"selected_shell":"\([^"]*\)".*/\1/p' "$REQ")
-case "$SHELL_NAME" in
-  bash)
-    if [ -d "$HOME/.bashrc" ]; then
-      printf '%s\n' '{"type":"result","item":"bash","status":"failed","error":"failed to add configurations to .bashrc: is a directory"}' >> "$RESP"
-      exit 1
-    fi
-    printf '# DevEx Shell Configuration\n' > "$HOME/.bashrc"
-    printf '%s\n' '{"type":"result","item":"bash","status":"installed"}' >> "$RESP"
-    ;;
-  fish)
-    mkdir -p "$HOME/.config/fish"
-    printf '# DevEx Shell Configuration\n' > "$HOME/.config/fish/config.fish"
-    printf '%s\n' '{"type":"result","item":"fish","status":"installed"}' >> "$RESP"
-    ;;
-  zsh)
-    printf '# DevEx Shell Configuration\n' > "$HOME/.zshrc"
-    printf '%s\n' '{"type":"result","item":"zsh","status":"installed"}' >> "$RESP"
-    ;;
-  *)
-    printf '%s\n' '{"type":"result","item":"shell","status":"failed","error":"unsupported shell"}' >> "$RESP"
-    exit 1
-    ;;
-esac
-`
-		pluginPath = filepath.Join(GinkgoT().TempDir(), "devex-plugin-tool-shell")
-		Expect(os.WriteFile(pluginPath, []byte(script), 0o700)).To(Succeed())
 	})
 
-	It("builds a v2 setup request carrying only selected_shell", func() {
+	It("calls an advertised command and sends only selected_shell via protocol v2", func(ctx SpecContext) {
+		output, err := exec.CommandContext(ctx, pluginPath, "--plugin-info").Output()
+		Expect(err).NotTo(HaveOccurred())
+		var info sdk.PluginInfo
+		Expect(json.Unmarshal(output, &info)).To(Succeed())
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		commands := make([]string, 0, len(info.Commands))
+		for _, command := range info.Commands {
+			commands = append(commands, command.Name)
+		}
+
 		req, err := shellSetupRequest("fish")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(req.APIVersion).To(Equal(sdk.APIVersion))
-		Expect(req.Command).To(Equal("setup"))
+		Expect(commands).To(ContainElement(req.Command))
 		var settings map[string]any
 		Expect(json.Unmarshal(req.Settings, &settings)).To(Succeed())
 		Expect(settings).To(Equal(map[string]any{"selected_shell": "fish"}))
@@ -98,6 +72,20 @@ esac
 		Expect(string(content)).To(ContainSubstring("# DevEx Shell Configuration"))
 		Expect(filepath.Join(os.Getenv("HOME"), ".zshrc")).NotTo(BeAnExistingFile())
 		Expect(filepath.Join(os.Getenv("HOME"), ".config", "fish")).NotTo(BeADirectory())
+
+		// Re-running setup must also preserve other shells' existing files.
+		zshrc := filepath.Join(os.Getenv("HOME"), ".zshrc")
+		fishrc := filepath.Join(os.Getenv("HOME"), ".config", "fish", "config.fish")
+		Expect(os.MkdirAll(filepath.Dir(fishrc), 0755)).To(Succeed())
+		for _, path := range []string{zshrc, fishrc} {
+			Expect(os.WriteFile(path, []byte("keep existing configuration\n"), 0644)).To(Succeed())
+		}
+		Expect(model.handleShellConfiguration(ctx, pluginBootstrap, "bash")).To(Succeed())
+		for _, path := range []string{zshrc, fishrc} {
+			content, err := os.ReadFile(path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(Equal("keep existing configuration\n"))
+		}
 	})
 
 	It("honors an explicit fish selection even when the current shell is bash", func(ctx SpecContext) {
@@ -128,6 +116,9 @@ esac
 	})
 
 	It("quotes the recovery shell argument safely", func(ctx SpecContext) {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX sh quoting test requires /bin/sh")
+		}
 		shell := `bash'; echo injected; '`
 		model := &SetupModel{}
 		model.recordShellConfigurationFailure(shell, errors.New("retry configuration"))

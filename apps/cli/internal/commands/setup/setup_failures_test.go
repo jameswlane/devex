@@ -37,45 +37,55 @@ func setupRepoRoot() string {
 }
 
 var _ = Describe("Setup failure regressions", func() {
-	It("calls commands declared by the ported tool-git plugin and formats desktop requests", func(ctx SpecContext) {
-		dir := filepath.Join(setupRepoRoot(), "packages/tool-git")
-		path := testhelper.Executable(GinkgoT().TempDir(), filepath.Base(dir))
-		cmd := exec.CommandContext(ctx, "go", "build", "-o", path, ".")
-		cmd.Dir = dir
-		output, err := cmd.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), "%s: %s", dir, output)
-		output, err = exec.CommandContext(ctx, path, "--plugin-info").Output()
+	It("calls commands declared by Git and every desktop plugin", func(ctx SpecContext) {
+		pluginDirs, err := filepath.Glob(filepath.Join(setupRepoRoot(), "packages/desktop-*"))
 		Expect(err).NotTo(HaveOccurred())
-		var info sdk.PluginInfo
-		Expect(json.Unmarshal(output, &info)).To(Succeed())
-		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
-		commands := make([]string, 0, len(info.Commands))
-		for _, command := range info.Commands {
-			commands = append(commands, command.Name)
-		}
-		gitReq := gitConfigurationRequest("Setup User", "setup@example.com")
-		Expect(commands).To(ContainElement(gitReq.Command))
-		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", filepath.Join(GinkgoT().TempDir(), "gitconfig"))
-		manager := sdk.NewExecutableManager(GinkgoT().TempDir())
-		Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
-		Expect(runConfigurationPlugin(ctx, manager, info.Name, gitReq)).To(Succeed())
-		for key, value := range map[string]string{"user.name": "Setup User", "user.email": "setup@example.com"} {
-			output, err := exec.CommandContext(ctx, "git", "config", "--global", "--get", key).Output()
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(output)).To(Equal(value + "\n"))
-		}
+		Expect(pluginDirs).NotTo(BeEmpty())
+		pluginDirs = append(pluginDirs, filepath.Join(setupRepoRoot(), "packages/tool-git"))
+		for _, dir := range pluginDirs {
+			path := testhelper.Executable(GinkgoT().TempDir(), filepath.Base(dir))
+			cmd := exec.CommandContext(ctx, "go", "build", "-o", path, ".")
+			cmd.Dir = dir
+			output, err := cmd.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), "%s: %s", dir, output)
+			output, err = exec.CommandContext(ctx, path, "--plugin-info").Output()
+			Expect(err).NotTo(HaveOccurred(), "%s", dir)
+			var info sdk.PluginInfo
+			Expect(json.Unmarshal(output, &info)).To(Succeed(), "%s", dir)
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion), "%s", info.Name)
+			commands := make([]string, 0, len(info.Commands))
+			for _, command := range info.Commands {
+				commands = append(commands, command.Name)
+			}
+			if info.Name == "tool-git" {
+				gitReq := gitConfigurationRequest("Setup User", "setup@example.com")
+				Expect(commands).To(ContainElement(gitReq.Command))
+				GinkgoT().Setenv("GIT_CONFIG_GLOBAL", filepath.Join(GinkgoT().TempDir(), "gitconfig"))
+				manager := sdk.NewExecutableManager(GinkgoT().TempDir())
+				Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
+				Expect(runConfigurationPlugin(ctx, manager, info.Name, gitReq)).To(Succeed())
+				for key, value := range map[string]string{"user.name": "Setup User", "user.email": "setup@example.com"} {
+					output, err := exec.CommandContext(ctx, "git", "config", "--global", "--get", key).Output()
+					Expect(err).NotTo(HaveOccurred())
+					Expect(string(output)).To(Equal(value + "\n"))
+				}
+				continue
+			}
 
-		desktopReq := desktopConfigurationRequest("accepted-hash")
-		Expect(desktopReq.Command).To(Equal("configure"))
-		Expect(string(desktopReq.Settings)).To(ContainSubstring(`"expected_plan":"accepted-hash"`))
-		executor := configurationExecutorFunc(func(_ context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
-			Expect(name).To(Equal("desktop-gnome"))
-			Expect(req.Command).To(Equal(sdk.CommandDescribe))
-			_, err := io.WriteString(opts.IO.Stdout, `[["preview"]]`)
-			return sdk.Response{}, err
-		})
-		_, err = describeDesktop(ctx, executor, "desktop-gnome")
-		Expect(err).NotTo(HaveOccurred())
+			desktopReq := desktopConfigurationRequest("accepted-hash")
+			Expect(commands).To(ContainElement(desktopReq.Command), "%s", info.Name)
+			Expect(string(desktopReq.Settings)).To(ContainSubstring(`"expected_plan":"accepted-hash"`))
+			if info.Name == "desktop-gnome" || info.Name == "desktop-kde" {
+				Expect(commands).To(ContainElement(sdk.CommandDescribe), "%s", info.Name)
+				manager := sdk.NewExecutableManager(GinkgoT().TempDir())
+				Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
+				preview, err := describeDesktop(ctx, manager, info.Name)
+				Expect(err).NotTo(HaveOccurred(), "%s", info.Name)
+				var plan [][]string
+				Expect(json.Unmarshal([]byte(preview), &plan)).To(Succeed(), "%s", info.Name)
+				Expect(plan).NotTo(BeEmpty(), "%s", info.Name)
+			}
+		}
 	}, SpecTimeout(2*time.Minute))
 
 	It("installs Erlang before Elixir even when Erlang was not selected", func() {
