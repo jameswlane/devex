@@ -19,51 +19,65 @@ var (
 	packageChange   = []string{"--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"}
 )
 
-// WingetPlugin implements the Windows Package Manager through winget.
+// WingetPlugin implements the Windows Package Manager through winget over protocol v2.
 type WingetPlugin struct {
 	*sdk.PackageManagerPlugin
+	provider *sdk.Provider[WingetItem, WingetSettings]
 }
 
-// NewWingetPlugin creates a new winget plugin.
+// NewWingetPlugin creates a new winget plugin wired for protocol v2.
 func NewWingetPlugin() *WingetPlugin {
-	// Commands default to user scope; --scope=machine overrides the launch
+	// Commands default to user scope; options.scope="machine" overrides the launch
 	// privilege to system scope before the SDK launches the plugin, and every
 	// winget call also passes the requested scope to sdk.RunOperation.
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	machinePrivilege := map[string]*sdk.OperationPrivilege{
-		"--scope=machine": {Scope: sdk.ScopeSystem},
+		"machine": {Scope: sdk.ScopeSystem},
 	}
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-winget",
 		Version:     version,
 		Description: "Windows Package Manager (winget)",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"winget", "windows", "package-manager"},
+		Provides:    []string{"winget"},
+		Roles:       []string{"package-manager"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
-				Name:           "install",
-				Description:    "Install packages by winget package identifier",
-				Usage:          "Install packages (winget install --id <id> --exact --no-upgrade ...); --scope=machine needs an elevated terminal",
-				Flags:          map[string]string{"scope": "user or machine; machine runs at system scope"},
-				Privilege:      user,
-				FlagPrivileges: machinePrivilege,
+				Name:            sdk.CommandEnsureInstalled,
+				Description:     "Ensure packages are installed by winget package identifier",
+				Usage:           "Install any requested packages not already installed; scope=machine needs an elevated terminal",
+				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Privilege:       user,
+				ScopePrivileges: machinePrivilege,
 			},
 			{
-				Name:           "is-installed",
-				Description:    "Check whether every package is installed",
-				Usage:          "Check installed packages by identifier (winget list --id <id> --exact); --scope=machine needs an elevated terminal",
-				Flags:          map[string]string{"scope": "user or machine; machine runs at system scope"},
-				Privilege:      user,
-				FlagPrivileges: machinePrivilege,
+				Name:            sdk.CommandInstall,
+				Description:     "Install packages by winget package identifier",
+				Usage:           "Install packages (winget install --id <id> --exact --no-upgrade ...); scope=machine needs an elevated terminal",
+				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Privilege:       user,
+				ScopePrivileges: machinePrivilege,
 			},
 			{
-				Name:           "remove",
-				Description:    "Uninstall packages by winget package identifier",
-				Usage:          "Uninstall packages (winget uninstall --id <id> --exact ...); --scope=machine needs an elevated terminal",
-				Flags:          map[string]string{"scope": "user or machine; machine runs at system scope"},
-				Privilege:      user,
-				FlagPrivileges: machinePrivilege,
+				Name:            sdk.CommandIsInstalled,
+				Description:     "Check whether every package is installed",
+				Usage:           "Check installed packages by identifier (winget list --id <id> --exact); scope=machine needs an elevated terminal",
+				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Privilege:       user,
+				ScopePrivileges: machinePrivilege,
+			},
+			{
+				Name:            sdk.CommandUninstall,
+				Description:     "Uninstall packages by winget package identifier",
+				Usage:           "Uninstall packages (winget uninstall --id <id> --exact ...); scope=machine needs an elevated terminal",
+				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Privilege:       user,
+				ScopePrivileges: machinePrivilege,
 			},
 			{
 				Name:        "update",
@@ -72,12 +86,12 @@ func NewWingetPlugin() *WingetPlugin {
 				Privilege:   user,
 			},
 			{
-				Name:           "upgrade",
-				Description:    "Upgrade selected packages",
-				Usage:          "Upgrade only the given packages (winget upgrade --id <id> --exact ...); --scope=machine needs an elevated terminal",
-				Flags:          map[string]string{"scope": "user or machine; machine runs at system scope"},
-				Privilege:      user,
-				FlagPrivileges: machinePrivilege,
+				Name:            sdk.CommandUpgrade,
+				Description:     "Upgrade selected packages",
+				Usage:           "Upgrade only the given packages (winget upgrade --id <id> --exact ...); scope=machine needs an elevated terminal",
+				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Privilege:       user,
+				ScopePrivileges: machinePrivilege,
 			},
 			{
 				Name:        "search",
@@ -86,7 +100,7 @@ func NewWingetPlugin() *WingetPlugin {
 				Privilege:   user,
 			},
 			{
-				Name:        "list",
+				Name:        sdk.CommandList,
 				Description: "List installed packages",
 				Usage:       "List installed packages (winget list)",
 				Privilege:   user,
@@ -94,110 +108,315 @@ func NewWingetPlugin() *WingetPlugin {
 		},
 	}
 
-	return &WingetPlugin{
+	plugin := &WingetPlugin{
 		PackageManagerPlugin: sdk.NewPackageManagerPlugin(info, "winget"),
 	}
+	plugin.initProvider(info)
+	return plugin
 }
 
-// Execute handles command execution.
-func (p *WingetPlugin) Execute(command string, args []string) error {
-	return p.ExecuteContext(context.Background(), command, args)
+func (p *WingetPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[WingetItem, WingetSettings](info)
+	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
+	prov.Handle(sdk.CommandInstall, p.handleInstall)
+	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
+	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
+	prov.Handle("update", p.handleUpdate)
+	prov.Handle("search", p.handleSearch)
+	prov.Handle(sdk.CommandList, p.handleList)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
 }
 
-// ExecuteContext runs a native operation with cancellation and per-command scope.
-func (p *WingetPlugin) ExecuteContext(ctx context.Context, command string, args []string) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// Info returns the plugin's protocol v2 manifest.
+func (p *WingetPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
 	}
+	return p.PackageManagerPlugin.Info()
+}
 
-	switch command {
-	case "install", "remove", "upgrade":
-		return p.handleChange(ctx, command, args)
-	case "is-installed":
-		return p.handleIsInstalled(ctx, args)
-	case "update":
-		if len(args) != 0 {
-			return fmt.Errorf("update takes no arguments; it refreshes winget sources, use upgrade <id>... to upgrade packages")
-		}
-		return p.run(ctx, sdk.ScopeUser, "source", "update", "--disable-interactivity")
-	case "search":
-		return p.handleSearch(ctx, args)
-	case "list":
-		if len(args) != 0 {
-			return fmt.Errorf("list takes no arguments; use is-installed <id> to check specific packages")
-		}
-		return p.run(ctx, sdk.ScopeUser, append([]string{"list"}, sourceAgreement...)...)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *WingetPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
+	if p.provider == nil {
+		p.initProvider(p.PackageManagerPlugin.Info())
 	}
+	return p.provider.ExecuteRequest(ctx, req, emit)
 }
 
 // nativeVerb maps a plugin command to the winget command it runs.
-var nativeVerb = map[string]string{"install": "install", "remove": "uninstall", "upgrade": "upgrade"}
+var nativeVerb = map[string]string{
+	sdk.CommandInstall:         "install",
+	sdk.CommandEnsureInstalled: "install",
+	sdk.CommandUninstall:       "uninstall",
+	sdk.CommandUpgrade:         "upgrade",
+}
+
+func wingetChanges(ids []string, action string) []sdk.Change {
+	changes := make([]sdk.Change, 0, len(ids))
+	for _, id := range ids {
+		changes = append(changes, sdk.Change{
+			Kind:   "package",
+			Action: action,
+			Name:   id,
+		})
+	}
+	return changes
+}
+
+func (p *WingetPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []WingetItem, settings WingetSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	req, err := parseRequest(cc, items, settings)
+	if err != nil {
+		return nil, err
+	}
+	if !p.IsAvailable() {
+		return nil, fmt.Errorf("%s", errMissingWinget)
+	}
+
+	var alreadyInstalled []sdk.Result
+	var toInstall []WingetItem
+	for _, item := range items {
+		allPresent := true
+		for _, id := range item.effectivePackages() {
+			present, err := p.isPackageInstalled(ctx, req, id)
+			if err != nil {
+				return nil, err
+			}
+			if !present {
+				allPresent = false
+				break
+			}
+		}
+		if allPresent {
+			alreadyInstalled = append(alreadyInstalled, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusAlreadyInstalled,
+			})
+		} else {
+			toInstall = append(toInstall, item)
+		}
+	}
+	if len(toInstall) == 0 {
+		return alreadyInstalled, nil
+	}
+	installedResults, err := p.handleChange(ctx, cc, sdk.CommandInstall, toInstall, settings)
+	return append(alreadyInstalled, installedResults...), err
+}
+
+func (p *WingetPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []WingetItem, settings WingetSettings) ([]sdk.Result, error) {
+	return p.handleChange(ctx, cc, sdk.CommandInstall, items, settings)
+}
+
+func (p *WingetPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []WingetItem, settings WingetSettings) ([]sdk.Result, error) {
+	return p.handleChange(ctx, cc, sdk.CommandUninstall, items, settings)
+}
+
+func (p *WingetPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []WingetItem, settings WingetSettings) ([]sdk.Result, error) {
+	return p.handleChange(ctx, cc, sdk.CommandUpgrade, items, settings)
+}
 
 // handleChange installs, removes or upgrades each package with its own winget
 // call, so a failure names the package and keeps winget's exit status.
-func (p *WingetPlugin) handleChange(ctx context.Context, command string, args []string) error {
-	request, err := parseRequest(args)
+func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext, command string, items []WingetItem, settings WingetSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	req, err := parseRequest(cc, items, settings)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	verb := nativeVerb[command]
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: wingetChanges(item.effectivePackages(), verb),
+			})
+		}
+		return results, nil
 	}
 	if !p.IsAvailable() {
-		return fmt.Errorf("%s", errMissingWinget)
+		return nil, fmt.Errorf("%s", errMissingWinget)
 	}
-	if sdk.IsUnattended(ctx) && request.scope == "" {
-		return sdk.NewAuthorizationRequiredError(
+	if sdk.IsUnattended(ctx) && req.scope == "" {
+		return nil, sdk.NewAuthorizationRequiredError(
 			fmt.Sprintf("unattended winget %s requires an explicit --scope so winget never raises a UAC prompt; pass --scope=user for user-scope installers or run from an elevated terminal with --scope=machine", command),
 			nil,
 		)
 	}
-	verb := nativeVerb[command]
-	for _, id := range request.ids {
-		argv := []string{verb, "--id", id, "--exact"}
-		if command == "remove" {
-			// uninstall has no package agreements to accept.
-			argv = append(argv, "--silent", "--accept-source-agreements", "--disable-interactivity")
-		} else {
-			argv = append(argv, packageChange...)
-		}
-		if command == "install" {
-			// Keep install distinct from upgrade: an installed package is left alone.
-			argv = append(argv, "--no-upgrade")
-		}
-		argv = append(argv, request.scopeArgs()...)
 
-		fmt.Printf("Running winget %s: %s\n", verb, id)
-		err := p.run(ctx, request.privilege(), argv...)
-		if err == nil {
-			continue
-		}
-		if ctx.Err() != nil {
-			return err
-		}
-		if code, ok := hresult(err); ok && isAlreadyDone(command, code) {
-			fmt.Printf("%s: %s\n", id, alreadyDoneMessage(command))
-			continue
-		}
-		return explain(command, id, request.scope, err)
+	doneStatus := sdk.StatusInstalled
+	doneAction := "installed"
+	switch command {
+	case sdk.CommandUninstall:
+		doneStatus = sdk.StatusRemoved
+		doneAction = "removed"
+	case sdk.CommandUpgrade:
+		doneStatus = sdk.StatusUpgraded
+		doneAction = "upgraded"
 	}
-	return nil
+
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allAlreadyDone := true
+		for _, id := range item.effectivePackages() {
+			argv := []string{verb, "--id", id, "--exact"}
+			if command == sdk.CommandUninstall {
+				// uninstall has no package agreements to accept.
+				argv = append(argv, "--silent", "--accept-source-agreements", "--disable-interactivity")
+			} else {
+				argv = append(argv, packageChange...)
+			}
+			if command == sdk.CommandInstall || command == sdk.CommandEnsureInstalled {
+				// Keep install distinct from upgrade: an installed package is left alone.
+				argv = append(argv, "--no-upgrade")
+			}
+			argv = append(argv, req.scopeArgs()...)
+
+			fmt.Printf("Running winget %s: %s\n", verb, id)
+			err := p.run(ctx, req.privilege(), argv...)
+			if err == nil {
+				allAlreadyDone = false
+				continue
+			}
+			if ctx.Err() != nil {
+				return results, err
+			}
+			if code, ok := hresult(err); ok && isAlreadyDone(command, code) {
+				fmt.Printf("%s: %s\n", id, alreadyDoneMessage(command))
+				continue
+			}
+			return results, explain(command, id, req.scope, err)
+		}
+		if allAlreadyDone {
+			results = append(results, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusAlreadyInstalled,
+			})
+		} else {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  doneStatus,
+				Changes: wingetChanges(item.effectivePackages(), doneAction),
+			})
+		}
+	}
+	return results, nil
 }
 
-func (p *WingetPlugin) handleSearch(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no search term specified")
+func (p *WingetPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []WingetItem, _ WingetSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	for _, term := range args {
-		if strings.TrimSpace(term) == "" || strings.HasPrefix(term, "-") || strings.ContainsAny(term, "\x00\r\n") {
-			return fmt.Errorf("invalid search term: %q", term)
+	if len(items) != 0 {
+		return nil, fmt.Errorf("update takes no arguments; it refreshes winget sources, use upgrade <id>... to upgrade packages")
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "winget", Status: sdk.StatusPlanned}}, nil
+	}
+	if err := p.run(ctx, sdk.ScopeUser, "source", "update", "--disable-interactivity"); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "winget", Status: sdk.StatusUpgraded}}, nil
+}
+
+func (p *WingetPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []WingetItem, settings WingetSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var terms []string
+	if strings.TrimSpace(settings.Query) != "" {
+		if strings.HasPrefix(settings.Query, "-") || strings.ContainsAny(settings.Query, "\x00\r\n") {
+			return nil, fmt.Errorf("invalid search term: %q", settings.Query)
+		}
+		terms = append(terms, settings.Query)
+	}
+	for _, item := range items {
+		if strings.TrimSpace(item.Query) != "" {
+			if strings.HasPrefix(item.Query, "-") || strings.ContainsAny(item.Query, "\x00\r\n") {
+				return nil, fmt.Errorf("invalid search term: %q", item.Query)
+			}
+			terms = append(terms, item.Query)
+			continue
+		}
+		for _, term := range item.effectivePackages() {
+			if strings.TrimSpace(term) == "" || strings.HasPrefix(term, "-") || strings.ContainsAny(term, "\x00\r\n") {
+				return nil, fmt.Errorf("invalid search term: %q", term)
+			}
+			terms = append(terms, term)
 		}
 	}
-	argv := append([]string{"search", "--query", strings.Join(args, " ")}, sourceAgreement...)
+	if len(terms) == 0 {
+		return nil, fmt.Errorf("no search term specified")
+	}
+	query := strings.Join(terms, " ")
+	argv := append([]string{"search", "--query", query}, sourceAgreement...)
 	err := p.run(ctx, sdk.ScopeUser, argv...)
 	if code, ok := hresult(err); ok && code == hrNoApplicationsFound && ctx.Err() == nil {
-		return fmt.Errorf("no winget package matches %q: %w", strings.Join(args, " "), err)
+		return nil, fmt.Errorf("no winget package matches %q: %w", query, err)
 	}
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: query, Status: sdk.StatusInstalled}}, nil
+}
+
+func (p *WingetPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []WingetItem, _ WingetSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != 0 {
+		return nil, fmt.Errorf("list takes no arguments; use is-installed <id> to check specific packages")
+	}
+	if err := p.run(ctx, sdk.ScopeUser, append([]string{"list"}, sourceAgreement...)...); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "winget", Status: sdk.StatusInstalled}}, nil
+}
+
+func (p *WingetPlugin) handleDescribe(_ context.Context, cc *sdk.CommandContext, targetCommand string, items []WingetItem, settings WingetSettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        "package-manager-winget",
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	switch targetCommand {
+	case sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUninstall, sdk.CommandUpgrade:
+		req, err := parseRequest(cc, items, settings)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		verb := nativeVerb[targetCommand]
+		for _, id := range req.ids {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: id,
+				Scope:  req.privilege(),
+				Detail: fmt.Sprintf("winget %s %s", verb, id),
+			})
+		}
+		return desc, nil
+	case "update":
+		if len(items) != 0 {
+			return sdk.Description{}, fmt.Errorf("update takes no arguments; it refreshes winget sources, use upgrade <id>... to upgrade packages")
+		}
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionPackage,
+			Target: "winget",
+			Scope:  sdk.ScopeUser,
+			Detail: "Refresh winget source indexes",
+		})
+		return desc, nil
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
 }
 
 // run executes winget at the given scope. On Windows the SDK runs user scope
@@ -215,6 +434,5 @@ func (p *WingetPlugin) run(ctx context.Context, scope sdk.OperationScope, args .
 }
 
 func main() {
-	plugin := NewWingetPlugin()
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewWingetPlugin())
 }

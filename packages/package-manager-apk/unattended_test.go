@@ -1,7 +1,10 @@
 package main_test
 
 import (
+	"context"
+
 	main "github.com/jameswlane/devex/packages/package-manager-apk"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -13,9 +16,12 @@ var _ = Describe("Unattended apk execution", func() {
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewAPKPlugin()
-		for _, command := range []string{"install", "remove", "update", "upgrade"} {
-			err := plugin.Execute(command, []string{"example"})
-
+		for _, command := range []string{sdk.CommandInstall, sdk.CommandUninstall, "update", sdk.CommandUpgrade} {
+			req := sdktest.NewRequest(command).
+				Item(sdk.PackagesItem{ID: "example", Packages: []string{"example"}}).
+				Unattended(true).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).To(Succeed())
 		}
 	})

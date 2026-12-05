@@ -3,7 +3,8 @@
 package main_test
 
 import (
-	"errors"
+	"bytes"
+	"context"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -28,54 +29,77 @@ var _ = Describe("winget installed-package queries", func() {
 
 	It("reports an installed package", func() {
 		recorder.Script("winget", query("Git.Git"), sdktest.Response{Stdout: "Name Id      Version\nGit  Git.Git 2.47.0\n"})
-		Expect(plugin.Execute("is-installed", []string{"Git.Git"})).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, "", pkgItems("Git.Git")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Git.Git", Status: sdk.StatusInstalled}}))
 	})
 
-	It("queries machine-scope packages at system scope", func() {
+	It("queries machine-scope packages at system scope and reports not_installed with exit 0", func() {
 		machineQuery := argv([]string{"list", "--id", "Docker.DockerDesktop", "--exact", "--scope", "machine"}, agree)
 		recorder.Script("winget", machineQuery, sdktest.Response{ExitCode: exitNotFound})
-		err := plugin.Execute("is-installed", []string{"--scope=machine", "Docker.DockerDesktop"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeTrue(), "expected NotInstalledError, got %v", err)
-		Expect(absent.Packages).To(Equal([]string{"Docker.DockerDesktop"}))
+		var stdout, stderr bytes.Buffer
+		resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, "machine", pkgItems("Docker.DockerDesktop")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(0))
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Docker.DockerDesktop", Status: sdk.StatusNotInstalled}}))
+		Expect(resp.MissingItems()).To(Equal([]string{"Docker.DockerDesktop"}))
 		Expect(recorder.Calls("winget")).To(Equal([]sdktest.Call{{Args: machineQuery, ElevationRequested: true}}))
 	})
 
-	It("reports winget's no-installed-package answer with the SDK status", func() {
+	It("reports winget's no-installed-package answer as not_installed with exit 0", func() {
 		recorder.Script("winget", query("sharkdp.bat"), sdktest.Response{ExitCode: exitNotFound, Stdout: "No installed package found matching input criteria.\n"})
-		err := plugin.Execute("is-installed", []string{"sharkdp.bat"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeTrue(), "expected NotInstalledError, got %v", err)
-		Expect(absent.Packages).To(Equal([]string{"sharkdp.bat"}))
-		Expect(sdk.ExitStatus(err)).To(Equal(sdk.ExitCodeNotInstalled))
+		var stdout, stderr bytes.Buffer
+		resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, "", pkgItems("sharkdp.bat")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(0))
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "sharkdp.bat", Status: sdk.StatusNotInstalled}}))
+		Expect(resp.MissingItems()).To(Equal([]string{"sharkdp.bat"}))
 	})
 
 	It("reports only the missing packages from separate native queries", func() {
 		recorder.Script("winget", query("sharkdp.bat"), sdktest.Response{ExitCode: exitNotFound})
-		err := plugin.Execute("is-installed", []string{"Git.Git", "sharkdp.bat"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeTrue())
-		Expect(absent.Packages).To(Equal([]string{"sharkdp.bat"}))
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, "", pkgItems("Git.Git", "sharkdp.bat")...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "Git.Git", Status: sdk.StatusInstalled},
+			{Item: "sharkdp.bat", Status: sdk.StatusNotInstalled},
+		}))
+		Expect(resp.MissingItems()).To(Equal([]string{"sharkdp.bat"}))
 		Expect(recorder.Calls("winget")).To(Equal([]sdktest.Call{{Args: query("Git.Git")}, {Args: query("sharkdp.bat")}}))
+	})
+
+	It("installs only missing items in ensure-installed", func() {
+		recorder.Script("winget", query("sharkdp.bat"), sdktest.Response{ExitCode: exitNotFound})
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandEnsureInstalled, "", pkgItems("Git.Git", "sharkdp.bat")...))
+		Expect(err).NotTo(HaveOccurred())
+		resGit, ok := resp.ResultFor("Git.Git")
+		Expect(ok).To(BeTrue())
+		Expect(resGit.Status).To(Equal(sdk.StatusAlreadyInstalled))
+		resBat, ok := resp.ResultFor("sharkdp.bat")
+		Expect(ok).To(BeTrue())
+		Expect(resBat.Status).To(Equal(sdk.StatusInstalled))
 	})
 
 	It("does not mistake a winget failure for absence", func() {
 		recorder.Script("winget", query("Git.Git"), sdktest.Response{ExitCode: 42, Stderr: "Failed when opening source(s)\n"})
-		err := plugin.Execute("is-installed", []string{"Git.Git"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeFalse())
-		Expect(err).To(MatchError(And(
+		var stdout, stderr bytes.Buffer
+		resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, "", pkgItems("Git.Git")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(42))
+		Expect(resp.MissingItems()).To(BeEmpty())
+		Expect(resp.Err()).To(MatchError(And(
 			ContainSubstring("failed to check installation status of winget package Git.Git"),
 			ContainSubstring("exit status 42"),
 		)))
-		Expect(sdk.ExitStatus(err)).To(Equal(42))
 	})
 
 	It("does not read a low exit status as an HRESULT without the fake mapping", func() {
 		DeferCleanup(main.UseFakeExitCodes(nil))
 		recorder.Script("winget", query("Git.Git"), sdktest.Response{ExitCode: exitNotFound})
-		err := plugin.Execute("is-installed", []string{"Git.Git"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeFalse(), "exit 20 is not NO_APPLICATIONS_FOUND")
+		var stdout, stderr bytes.Buffer
+		resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, "", pkgItems("Git.Git")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(exitNotFound))
+		Expect(resp.MissingItems()).To(BeEmpty(), "exit 20 is not NO_APPLICATIONS_FOUND")
 	})
 })

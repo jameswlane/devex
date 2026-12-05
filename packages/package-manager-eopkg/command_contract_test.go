@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
@@ -12,22 +13,36 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-// operationContract pins the exact native argv and elevation of one advertised
-// command that runs eopkg.
 type operationContract struct {
 	command    string
-	args       []string
+	items      []sdk.PackagesItem
 	nativeArgv []string
 	elevated   bool
 }
 
+func pkgItems(pkgs ...string) []sdk.PackagesItem {
+	items := make([]sdk.PackagesItem, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		items = append(items, sdk.PackagesItem{ID: pkg, Packages: []string{pkg}})
+	}
+	return items
+}
+
+func buildReq(command string, items ...sdk.PackagesItem) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, item := range items {
+		b.Item(item)
+	}
+	return b.Build()
+}
+
 var contracts = []operationContract{
-	{command: "upgrade", nativeArgv: []string{"upgrade", "--yes-all"}, elevated: true},
-	{command: "install", args: []string{"git", "vim"}, nativeArgv: []string{"install", "--yes-all", "git", "vim"}, elevated: true},
-	{command: "remove", args: []string{"git", "vim"}, nativeArgv: []string{"remove", "--yes-all", "git", "vim"}, elevated: true},
+	{command: sdk.CommandUpgrade, nativeArgv: []string{"upgrade", "--yes-all"}, elevated: true},
+	{command: sdk.CommandInstall, items: pkgItems("git", "vim"), nativeArgv: []string{"install", "--yes-all", "git", "vim"}, elevated: true},
+	{command: sdk.CommandUninstall, items: pkgItems("git", "vim"), nativeArgv: []string{"remove", "--yes-all", "git", "vim"}, elevated: true},
 	{command: "update", nativeArgv: []string{"update-repo"}, elevated: true},
-	{command: "search", args: []string{"media", "player"}, nativeArgv: []string{"search", "media player"}},
-	{command: "list", nativeArgv: []string{"list-installed"}},
+	{command: "search", items: pkgItems("media", "player"), nativeArgv: []string{"search", "media player"}},
+	{command: sdk.CommandList, nativeArgv: []string{"list-installed"}},
 }
 
 var _ = Describe("EOPKG command contracts", func() {
@@ -47,8 +62,17 @@ var _ = Describe("EOPKG command contracts", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	}
 
+	It("exposes protocol v2 manifest fields", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Name).To(Equal("package-manager-eopkg"))
+		Expect(info.Provides).To(Equal([]string{"eopkg"}))
+		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.SupportsDescribe).To(BeTrue())
+	})
+
 	It("has a contract for every advertised command", func() {
-		covered := []string{"is-installed"}
+		covered := []string{sdk.CommandEnsureInstalled, sdk.CommandIsInstalled}
 		for _, contract := range contracts {
 			covered = append(covered, contract.command)
 		}
@@ -57,15 +81,19 @@ var _ = Describe("EOPKG command contracts", func() {
 
 	for _, contract := range contracts {
 		It(fmt.Sprintf("honors the exact native argv and elevation for %s", contract.command), func() {
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(contract.command, contract.items...))
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("eopkg")).To(Equal([]sdktest.Call{{
 				Args:               contract.nativeArgv,
 				ElevationRequested: contract.elevated,
 			}}))
+			if len(contract.items) > 0 && contract.command != "search" {
+				Expect(resp.Results).To(HaveLen(len(contract.items)))
+			}
 		})
 
 		It(fmt.Sprintf("advertises the execution privilege used by %s", contract.command), func() {
-			privilege := sdk.PluginOperationPrivilege(plugin.Info(), []string{contract.command})
+			privilege := sdk.PluginOperationPrivilege(plugin.Info(), buildReq(contract.command, contract.items...))
 			Expect(privilege).NotTo(BeNil())
 			scope := sdk.ScopeUser
 			if contract.elevated {
@@ -76,44 +104,91 @@ var _ = Describe("EOPKG command contracts", func() {
 
 		It(fmt.Sprintf("propagates the native exit status from %s", contract.command), func() {
 			recorder.Script("eopkg", contract.nativeArgv, sdktest.Response{ExitCode: 42, Stderr: "eopkg failed\n"})
-			err := plugin.Execute(contract.command, contract.args)
-			Expect(err).To(MatchError(ContainSubstring("exit status 42")))
-			Expect(sdk.ExitStatus(err)).To(Equal(42))
+			var stdout, stderr bytes.Buffer
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(contract.command, contract.items...), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(42))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("exit status 42")))
 			Expect(recorder.Calls("eopkg")).To(HaveLen(1))
 		})
 
 		It(fmt.Sprintf("does not launch %s after cancellation", contract.command), func() {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			Expect(plugin.ExecuteContext(ctx, contract.command, contract.args)).To(MatchError(context.Canceled))
+			_, err := plugin.ExecuteRequest(ctx, buildReq(contract.command, contract.items...), nil)
+			Expect(err).To(MatchError(context.Canceled))
 			expectNoNativeCalls()
 		})
 	}
 
+	It("batches multiple items into one eopkg install call and supports targeted upgrade", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Items(
+				sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+				sdk.PackagesItem{ID: "tools", Packages: []string{"curl", "jq"}},
+			).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(resp.Results[1].Changes).To(HaveLen(2))
+
+		upgradeResp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandUpgrade, pkgItems("git", "vim")...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(upgradeResp.Results).To(HaveLen(2))
+		Expect(upgradeResp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+		Expect(recorder.Calls("eopkg")).To(Equal([]sdktest.Call{
+			{Args: []string{"install", "--yes-all", "git", "curl", "jq"}, ElevationRequested: true},
+			{Args: []string{"upgrade", "--yes-all", "git", "vim"}, ElevationRequested: true},
+		}))
+	})
+
+	It("honors dry_run without executing eopkg", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+			Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}, sdk.PackagesItem{ID: "vim", Packages: []string{"vim"}}).
+			DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+		expectNoNativeCalls()
+	})
+
+	It("describes install and upgrade without executing eopkg", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, pkgItems("git")...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(1))
+		expectNoNativeCalls()
+	})
+
 	DescribeTable("rejects invalid input without invoking eopkg",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(command string, items []sdk.PackagesItem, message string) {
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command, items...))
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			expectNoNativeCalls()
 		},
-		Entry("install without packages", "install", nil, "no packages specified"),
-		Entry("remove without packages", "remove", nil, "no packages specified"),
-		Entry("install with an option-like package", "install", []string{"--reinstall"}, "invalid package name"),
-		Entry("remove with a blank package", "remove", []string{""}, "invalid package name"),
+		Entry("install without packages", sdk.CommandInstall, nil, "no packages specified"),
+		Entry("uninstall without packages", sdk.CommandUninstall, nil, "no packages specified"),
+		Entry("install with an option-like package", sdk.CommandInstall, pkgItems("--reinstall"), "invalid package name"),
+		Entry("uninstall with a blank package", sdk.CommandUninstall, pkgItems(""), "invalid package name"),
 		Entry("search without a term", "search", nil, "no search term specified"),
-		Entry("search with an option-like term", "search", []string{"--name"}, "must not start with '-'"),
-		Entry("update with arguments", "update", []string{"Solus"}, "update takes no arguments"),
-		Entry("list with arguments", "list", []string{"git"}, "list takes no arguments"),
+		Entry("search with an option-like term", "search", pkgItems("--name"), "must not start with '-'"),
+		Entry("update with arguments", "update", pkgItems("Solus"), "update takes no arguments"),
+		Entry("list with arguments", sdk.CommandList, pkgItems("git"), "list takes no arguments"),
 	)
 
 	It("rejects an unknown command", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("unknown"))
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		expectNoNativeCalls()
 	})
+
 	It("upgrades unattended with exact argv and closed stdin", func() {
 		GinkgoT().Setenv("CI", "true")
 		sdktest.CloseStdin(GinkgoT())
-		Expect(plugin.Execute("upgrade", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).Unattended(true).Build())
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("eopkg")).To(Equal([]sdktest.Call{{Args: []string{"upgrade", "--yes-all"}, ElevationRequested: true}}))
 	})
-
 })

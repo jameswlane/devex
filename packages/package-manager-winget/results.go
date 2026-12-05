@@ -50,16 +50,16 @@ func hresult(err error) (uint32, bool) {
 // place: an installed package for install, a current one for upgrade.
 func isAlreadyDone(command string, code uint32) bool {
 	switch command {
-	case "install":
+	case sdk.CommandInstall, sdk.CommandEnsureInstalled:
 		return code == hrPackageAlreadyInstalled || code == hrInstallAlreadyInstalled
-	case "upgrade":
+	case sdk.CommandUpgrade:
 		return code == hrUpdateNotApplicable
 	}
 	return false
 }
 
 func alreadyDoneMessage(command string) string {
-	if command == "upgrade" {
+	if command == sdk.CommandUpgrade {
 		return "already up to date"
 	}
 	return "already installed; use upgrade to update it"
@@ -89,7 +89,7 @@ func explain(command, id, scope string, err error) error {
 		}
 		return fmt.Errorf("%s has no installer for this system's architecture, scope or Windows version: %w", id, err)
 	case hrNoApplicationsFound:
-		if command == "install" {
+		if command == sdk.CommandInstall || command == sdk.CommandEnsureInstalled {
 			return fmt.Errorf("no winget package has the identifier %s; check it with winget search: %w", id, err)
 		}
 		return fmt.Errorf("%s is not installed (winget found no installed package with this identifier): %w", id, err)

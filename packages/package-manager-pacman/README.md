@@ -43,9 +43,8 @@ searches. Search expressions cannot begin with `-`.
 
 List forwards Pacman's stdout unchanged (`name version` lines for `-Q`); the
 plugin adds no heading or JSON schema. `is-installed` lists the local package
-names with `pacman -Qq` and succeeds only when every requested package is among
-them. Missing packages return `sdk.NotInstalledError` (exit status 3) naming
-them. Any failure of the listing itself, such as an unreadable local database,
+names with `pacman -Qq` and returns per-item `installed` or `not_installed`
+results with exit status 0. Any failure of the listing itself, such as an unreadable local database,
 is a failed query that keeps Pacman's native status and stderr tail, so it is
 never mistaken for absence. Listing names avoids `pacman -Q <name>`, which exits
 1 both for a missing package and for some database errors and prints translated

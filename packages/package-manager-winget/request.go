@@ -8,43 +8,105 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// WingetItem is the per-item payload accepted by the winget plugin.
+type WingetItem struct {
+	sdk.PackagesItem
+	Scope string `json:"scope,omitempty"`
+	Query string `json:"query,omitempty"`
+}
+
+func (i WingetItem) effectivePackages() []string {
+	if len(i.Packages) > 0 {
+		return i.Packages
+	}
+	if i.ID != "" {
+		return []string{i.ID}
+	}
+	return nil
+}
+
+func (i WingetItem) itemID() string {
+	if i.ID != "" {
+		return i.ID
+	}
+	if len(i.Packages) > 0 {
+		return i.Packages[0]
+	}
+	return i.Query
+}
+
+// WingetSettings holds provider-wide settings for winget commands.
+type WingetSettings struct {
+	Scope string `json:"scope,omitempty"`
+	Query string `json:"query,omitempty"`
+}
+
 // request is a validated list of package identifiers and an optional scope.
 type request struct {
 	ids   []string
 	scope string // "", "user" or "machine"
 }
 
-// parseRequest accepts package identifiers and at most one --scope=<user|machine>
-// (or --scope <user|machine>). Every other option is rejected so callers cannot
-// pass native winget flags through.
-func parseRequest(args []string) (request, error) {
+// parseRequest validates package identifiers and resolves an optional scope
+// ("user" or "machine") from request options, settings, or per-item fields.
+// Any unsupported item option is rejected so callers cannot smuggle native
+// winget flags through.
+func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSettings) (request, error) {
 	var req request
 	scopeSet := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !strings.HasPrefix(arg, "-") {
-			req.ids = append(req.ids, arg)
-			continue
-		}
-		name, value, inline := strings.Cut(arg, "=")
-		if name != "--scope" {
-			return req, fmt.Errorf("unsupported option %q: only --scope=user or --scope=machine is accepted", arg)
-		}
-		if !inline {
-			i++
-			if i >= len(args) {
-				return req, fmt.Errorf("option --scope requires user or machine")
-			}
-			value = args[i]
-		}
+	applyScope := func(value string) error {
 		if value != "user" && value != "machine" {
-			return req, fmt.Errorf("option --scope must be user or machine, not %q", value)
+			return fmt.Errorf("option --scope must be user or machine, not %q", value)
 		}
 		if scopeSet && value != req.scope {
-			return req, fmt.Errorf("conflicting --scope values %q and %q", req.scope, value)
+			return fmt.Errorf("conflicting --scope values %q and %q", req.scope, value)
 		}
 		req.scope, scopeSet = value, true
+		return nil
 	}
+
+	if cc != nil && cc.Options.Scope != "" {
+		if err := applyScope(cc.Options.Scope); err != nil {
+			return req, err
+		}
+	}
+	if settings.Scope != "" {
+		if err := applyScope(settings.Scope); err != nil {
+			return req, err
+		}
+	}
+
+	seen := make(map[string]bool)
+	for _, item := range items {
+		if item.Scope != "" {
+			if err := applyScope(item.Scope); err != nil {
+				return req, err
+			}
+		}
+		for k, v := range item.Options {
+			if k != "scope" {
+				return req, fmt.Errorf("unsupported option %q: only --scope=user or --scope=machine is accepted", k)
+			}
+			s, ok := v.(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				return req, fmt.Errorf("option --scope requires user or machine")
+			}
+			if err := applyScope(s); err != nil {
+				return req, err
+			}
+		}
+		pkgs := item.effectivePackages()
+		if len(pkgs) == 0 {
+			return req, fmt.Errorf("invalid winget package identifier %q: use the exact Id column from winget search, such as Git.Git or 9NBLGGH4NNS1", item.ID)
+		}
+		for _, id := range pkgs {
+			if !seen[id] {
+				seen[id] = true
+				req.ids = append(req.ids, id)
+			}
+		}
+	}
+
 	if err := validateIDs(req.ids); err != nil {
 		return req, err
 	}

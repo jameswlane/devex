@@ -1,37 +1,83 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleDetect performs basic stack detection and displays results
-func (p *StackDetectorPlugin) handleDetect(args []string) error {
-	dir, err := parseDetectArgs(args)
-	if err != nil {
-		return err
+// DetectResult is the structured data returned per directory by the detect command.
+type DetectResult struct {
+	ProjectPath  string       `json:"project_path"`
+	Technologies []Technology `json:"technologies"`
+}
+
+// handleDetect performs basic stack detection and returns structured results per item.
+func (p *StackDetectorPlugin) handleDetect(ctx context.Context, cc *sdk.CommandContext, items []StackDetectorItem, settings StackDetectorSettings) ([]sdk.Result, error) {
+	targets := resolveTargets(items, settings)
+	results := make([]sdk.Result, 0, len(targets))
+
+	for _, target := range targets {
+		if err := ctx.Err(); err != nil {
+			return results, err
+		}
+
+		if err := p.ValidateDirectory(target.dir); err != nil {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  err.Error(),
+			})
+			continue
+		}
+
+		technologies := p.DetectStack(target.dir)
+		if technologies == nil {
+			technologies = []Technology{}
+		}
+
+		payload, err := json.Marshal(DetectResult{
+			ProjectPath:  target.dir,
+			Technologies: technologies,
+		})
+		if err != nil {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  err.Error(),
+			})
+			continue
+		}
+
+		if cc.Options.DryRun {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusPlanned,
+				Data:   payload,
+			})
+			continue
+		}
+
+		fmt.Printf("🔍 Detecting development stack in: %s\n", target.dir)
+		if len(technologies) == 0 {
+			fmt.Println("❌ No recognizable technology stack detected")
+			fmt.Println("💡 This might be a new project or use uncommon technologies")
+		} else {
+			p.displayDetectionResults(technologies)
+		}
+
+		results = append(results, sdk.Result{
+			Item:   target.dir,
+			Status: sdk.StatusInstalled,
+			Data:   payload,
+		})
 	}
 
-	// Validate directory
-	if err := p.ValidateDirectory(dir); err != nil {
-		return err
-	}
-
-	fmt.Printf("🔍 Detecting development stack in: %s\n", dir)
-
-	// Perform detection
-	technologies := p.DetectStack(dir)
-	if len(technologies) == 0 {
-		fmt.Println("❌ No recognizable technology stack detected")
-		fmt.Println("💡 This might be a new project or use uncommon technologies")
-		return nil
-	}
-
-	// Display results
-	p.displayDetectionResults(technologies)
-
-	return nil
+	return results, nil
 }
 
 // ValidateDirectory ensures the target directory exists and is accessible

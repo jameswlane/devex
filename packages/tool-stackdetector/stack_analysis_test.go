@@ -4,7 +4,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	_ "github.com/onsi/gomega"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	main "github.com/jameswlane/devex/packages/tool-stackdetector"
 )
 
@@ -12,14 +11,7 @@ var _ = Describe("Stack Analysis", func() {
 	var _ *main.StackDetectorPlugin
 
 	BeforeEach(func() {
-		info := sdk.PluginInfo{
-			Name:        "tool-stackdetector",
-			Version:     "test",
-			Description: "Test stackdetector plugin",
-		}
-		_ = &main.StackDetectorPlugin{
-			BasePlugin: sdk.NewBasePlugin(info),
-		}
+		_ = main.NewStackDetectorPlugin()
 	})
 
 	Describe("handleAnalyze", func() {
