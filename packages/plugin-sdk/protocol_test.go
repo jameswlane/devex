@@ -290,6 +290,14 @@ var _ = Describe("Plugin protocol v2", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(entries).To(BeEmpty())
 
+			// 2b. Exit 0 without a result for an item reports that item failed
+			silentBin := makePlugin("silent", `exit 0`)
+			silentResp, silentErr := sdk.RunBinary(context.Background(), silentBin, sdk.Request{Command: sdk.CommandInstall, Items: []json.RawMessage{item}}, nil, sdk.PluginRunOptions{})
+			Expect(silentErr).To(MatchError(ContainSubstring("without reporting a result")))
+			Expect(silentResp.Results).To(HaveLen(1))
+			Expect(silentResp.Results[0].Item).To(Equal("git"))
+			Expect(silentResp.Results[0].Status).To(Equal(sdk.StatusFailed))
+
 			// 3. Context cancellation cleans up the run directory
 			slowBin := makePlugin("slow", `sleep 5`)
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
