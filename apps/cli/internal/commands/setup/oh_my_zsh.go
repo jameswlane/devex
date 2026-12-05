@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -125,7 +124,7 @@ var runOhMyZshStep = func(ctx context.Context, plugins *bootstrap.PluginBootstra
 	if _, err := plugins.EnsurePluginVersionWithContext(ctx, step.plugin, step.minVersion); err != nil {
 		return pluginStepResult{}, err
 	}
-	req, err := installers.BuildRequestFromPluginArgs(step.command, step.args)
+	req, err := sdk.RequestFromArgs(step.command, step.args)
 	if err != nil {
 		return pluginStepResult{}, err
 	}

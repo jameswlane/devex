@@ -34,6 +34,7 @@ type recordingPluginExecutor struct {
 	calls []pluginCall
 	errs  map[string]error
 	delay time.Duration
+	resp  sdk.Response
 }
 
 func (e *recordingPluginExecutor) RunPlugin(ctx context.Context, pluginName string, req sdk.Request, opts templateexec.PluginExecOptions) (sdk.Response, error) {
@@ -59,7 +60,7 @@ func (e *recordingPluginExecutor) RunPlugin(ctx context.Context, pluginName stri
 	if e.errs != nil {
 		return sdk.Response{}, e.errs[pluginName]
 	}
-	return sdk.Response{}, nil
+	return e.resp, nil
 }
 
 type memoryStateStore struct {
@@ -359,6 +360,28 @@ var _ = Describe("Template Execution Runtime", func() {
 		Expect(store.operations["databases-install-1-001-postgres"].Status).To(Equal(state.OperationStatusFailed))
 		Expect(store.resources).To(BeEmpty())
 		Expect(store.locks).To(BeEmpty())
+	})
+
+	It("fails an is-installed step when the plugin reports a missing item", func() {
+		plan.Steps[0].Request.Command = sdk.CommandIsInstalled
+		plugin.resp = sdk.Response{Results: []sdk.Result{{Item: "postgres:16", Status: sdk.StatusNotInstalled}}}
+		runtime := templateexec.NewExecutionRuntime(store, plugin)
+
+		_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+
+		Expect(err).To(MatchError(ContainSubstring("not installed: postgres:16")))
+		Expect(store.runs[plan.ID].Status).To(Equal(state.RunStatusFailed))
+	})
+
+	It("refuses a step that asks for a dry run in its args", func() {
+		plan.Steps[0].Request.Args = append(plan.Steps[0].Request.Args, "--dry-run")
+		runtime := templateexec.NewExecutionRuntime(store, plugin)
+
+		_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+
+		Expect(err).To(MatchError(ContainSubstring("--dry-run is not allowed in step args")))
+		Expect(plugin.calls).To(BeEmpty())
+		Expect(store.runs[plan.ID].Status).To(Equal(state.RunStatusFailed))
 	})
 
 	It("refreshes the lifecycle lock while a step is still running", func() {

@@ -21,7 +21,7 @@ type consentExecutor struct {
 	fail   error
 }
 
-func (e *consentExecutor) Run(_ context.Context, _ string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+func (e *consentExecutor) RunPluginWithOptions(_ context.Context, _ string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
 	e.calls = append(e.calls, req)
 	if opts.IO.Stdout != nil {
 		_, _ = io.WriteString(opts.IO.Stdout, e.output)

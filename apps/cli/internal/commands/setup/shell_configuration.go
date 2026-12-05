@@ -27,13 +27,13 @@ func shellSetupRequest(shell string) (sdk.Request, error) {
 	return req, nil
 }
 
-func runShellSetup(ctx context.Context, path, shell string) error {
+func runShellSetup(ctx context.Context, executor configurationPluginExecutor, shell string) error {
 	req, err := shellSetupRequest(shell)
 	if err != nil {
 		return err
 	}
 	var stdout, stderr bytes.Buffer
-	resp, runErr := sdk.RunBinary(ctx, path, req, nil, sdk.PluginRunOptions{
+	resp, runErr := executor.RunPluginWithOptions(ctx, "tool-shell", req, sdk.PluginRunOptions{
 		IO: sdk.OperationIO{Stdout: &stdout, Stderr: &stderr},
 	})
 	if ctx.Err() != nil {
@@ -49,7 +49,7 @@ func runShellSetup(ctx context.Context, path, shell string) error {
 }
 
 func (m *SetupModel) recordShellConfigurationFailure(shell string, err error) {
-	m.installation.addError(fmt.Sprintf("Shell configuration failed: %v\n  Recover: devex plugin run tool-shell setup --selected-shell %s", err, singleQuote(shell)))
+	m.installation.addError(fmt.Sprintf("Shell configuration failed: %v\n  Recover: devex plugin run tool-shell setup --selected-shell=%s", err, singleQuote(shell)))
 }
 
 // singleQuote quotes s for a POSIX shell so it cannot break out of the quotes.

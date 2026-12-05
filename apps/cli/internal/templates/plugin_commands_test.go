@@ -19,7 +19,6 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	"github.com/jameswlane/devex/apps/cli/assets"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -37,8 +36,12 @@ var readOnlyCommands = map[string]bool{sdk.CommandIsInstalled: true, sdk.Command
 // placeholderFor is a resource identifier the plugin accepts in place of a
 // template expression: Flatpak needs a reverse-DNS application ID.
 func placeholderFor(plugin string) string {
-	if plugin == "package-manager-flatpak" {
+	switch plugin {
+	case "package-manager-flatpak":
 		return "org.devex.Test"
+	case "package-manager-docker":
+		// Valid as a container name, an image tag and a port.
+		return "8080"
 	}
 	return "devex-test"
 }
@@ -53,8 +56,18 @@ func shippedPluginSteps() []shippedStep {
 	walk = func(node any, source string) {
 		switch typed := node.(type) {
 		case map[string]any:
-			if step, ok := typed["plugin"].(map[string]any); ok {
-				name, _ := step["name"].(string)
+			step, ok := typed["plugin"].(map[string]any)
+			name, _ := step["name"].(string)
+			if app, isApp := typed["app"].(map[string]any); isApp {
+				// An app step runs its installer's plugin, install by default.
+				if installer, _ := app["installer"].(string); installer != "" {
+					step, ok, name = app, true, "package-manager-"+installer
+					if _, set := app["command"]; !set {
+						app["command"] = "install"
+					}
+				}
+			}
+			if ok {
 				command, _ := step["command"].(string)
 				if name != "" && command != "" {
 					var args []string
@@ -128,6 +141,13 @@ var _ = Describe("Shipped plugin commands", func() {
 		}
 		Expect(byPlugin).To(HaveKey("package-manager-docker"))
 		Expect(byPlugin).To(HaveKey("package-manager-mise"))
+		appSteps := 0
+		for _, step := range byPlugin["package-manager-docker"] {
+			if step.command == "install" {
+				appSteps++
+			}
+		}
+		Expect(appSteps).To(BeNumerically(">", 0), "app steps are checked too")
 
 		plugins := make([]string, 0, len(byPlugin))
 		for plugin := range byPlugin {
@@ -163,10 +183,12 @@ var _ = Describe("Shipped plugin commands", func() {
 			for _, step := range byPlugin[plugin] {
 				Expect(declared).To(HaveKey(step.command), "%s does not declare %q, sent by %s", plugin, step.command, step.source)
 
-				req, err := installers.BuildRequestFromPluginArgs(step.command, step.args)
+				req, err := sdk.RequestFromArgs(step.command, step.args)
 				Expect(err).NotTo(HaveOccurred(), "%s %s %v (%s)", plugin, step.command, step.args, step.source)
-				if readOnlyCommands[step.command] {
-					// A query answers from the host even in a dry run.
+				if readOnlyCommands[step.command] || runtime.GOOS != "linux" {
+					// A query answers from the host even in a dry run, and the
+					// shipped steps target Linux, so other hosts stop at the
+					// manifest and request checks.
 					continue
 				}
 				req.Options.DryRun = true

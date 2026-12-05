@@ -12,8 +12,10 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// configurationPluginExecutor runs a plugin through the bootstrap, which
+// updates a plugin built for an older protocol before running it.
 type configurationPluginExecutor interface {
-	Run(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error)
+	RunPluginWithOptions(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error)
 }
 
 // The SDK wraps stderr separately, so stdout and stderr can write concurrently.
@@ -74,7 +76,7 @@ func desktopConfigurationRequest(acceptedHash string) sdk.Request {
 // Capture plugin output while setup owns the terminal, including plugin errors.
 func runConfigurationPlugin(ctx context.Context, manager configurationPluginExecutor, pluginName string, req sdk.Request) error {
 	var buf configurationOutput
-	_, runErr := manager.Run(ctx, pluginName, req, sdk.PluginRunOptions{
+	_, runErr := manager.RunPluginWithOptions(ctx, pluginName, req, sdk.PluginRunOptions{
 		IO: sdk.OperationIO{Stdout: &buf, Stderr: &buf},
 	})
 	output := buf.String()

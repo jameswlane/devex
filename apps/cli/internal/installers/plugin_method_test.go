@@ -35,7 +35,6 @@ var _ = Describe("plugin install method (#757)", func() {
 		Expect(settings).To(Equal(map[string]any{
 			"add_user": true,
 			"channel":  "stable",
-			"scope":    "machine",
 		}))
 	})
 

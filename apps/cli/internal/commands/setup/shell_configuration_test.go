@@ -89,7 +89,7 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 	})
 
 	It("honors an explicit fish selection even when the current shell is bash", func(ctx SpecContext) {
-		Expect(runShellSetup(ctx, pluginPath, "fish")).To(Succeed())
+		Expect(runShellSetup(ctx, installedExecutor(pluginPath, "tool-shell"), "fish")).To(Succeed())
 		Expect(filepath.Join(os.Getenv("HOME"), ".config", "fish", "config.fish")).To(BeAnExistingFile())
 		Expect(filepath.Join(os.Getenv("HOME"), ".bashrc")).NotTo(BeAnExistingFile())
 		Expect(filepath.Join(os.Getenv("HOME"), ".zshrc")).NotTo(BeAnExistingFile())
@@ -97,7 +97,7 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 
 	It("reports structured v2 failures cleanly", func(ctx SpecContext) {
 		Expect(os.Mkdir(filepath.Join(os.Getenv("HOME"), ".bashrc"), 0755)).To(Succeed())
-		err := runShellSetup(ctx, pluginPath, "bash")
+		err := runShellSetup(ctx, installedExecutor(pluginPath, "tool-shell"), "bash")
 		Expect(err).To(MatchError(ContainSubstring("failed to add configurations")))
 		Expect(err.Error()).To(ContainSubstring(".bashrc"))
 	})
@@ -111,8 +111,8 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 	It("propagates cancellation and process launch failures", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		Expect(runShellSetup(ctx, pluginPath, "bash")).To(MatchError(ContainSubstring("context canceled")))
-		Expect(runShellSetup(context.Background(), filepath.Join(GinkgoT().TempDir(), "missing"), "bash")).To(MatchError(ContainSubstring("tool-shell setup failed")))
+		Expect(runShellSetup(ctx, installedExecutor(pluginPath, "tool-shell"), "bash")).To(MatchError(ContainSubstring("context canceled")))
+		Expect(runShellSetup(context.Background(), managerExecutor{sdk.NewExecutableManager(GinkgoT().TempDir())}, "bash")).To(MatchError(ContainSubstring("tool-shell setup failed")))
 	})
 
 	It("quotes the recovery shell argument safely", func(ctx SpecContext) {
@@ -124,9 +124,9 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 		model.recordShellConfigurationFailure(shell, errors.New("retry configuration"))
 		_, recovery, found := strings.Cut(model.installation.getErrors()[0], "Recover: ")
 		Expect(found).To(BeTrue())
-		Expect(recovery).To(HavePrefix("devex plugin run tool-shell setup --selected-shell "))
+		Expect(recovery).To(HavePrefix("devex plugin run tool-shell setup --selected-shell="))
 
-		quotedArg := strings.TrimPrefix(recovery, "devex plugin run tool-shell setup --selected-shell ")
+		quotedArg := strings.TrimPrefix(recovery, "devex plugin run tool-shell setup --selected-shell=")
 		output, err := exec.CommandContext(ctx, "sh", "-c", "printf '%s' "+quotedArg).CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 		Expect(string(output)).To(Equal(shell))
@@ -138,7 +138,7 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 		for _, summary := range []string{model.View(), captureAutomatedCompletion(model)} {
 			Expect(summary).To(Or(ContainSubstring("completed with 1 errors"), ContainSubstring("Completed with Issues")))
 			Expect(summary).To(ContainSubstring("permission denied"))
-			Expect(summary).To(ContainSubstring("devex plugin run tool-shell setup --selected-shell 'bash'"))
+			Expect(summary).To(ContainSubstring("devex plugin run tool-shell setup --selected-shell='bash'"))
 			Expect(summary).NotTo(ContainSubstring("Your environment is configured"))
 		}
 	})
@@ -156,4 +156,18 @@ func captureAutomatedCompletion(model *SetupModel) string {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(reader.Close()).To(Succeed())
 	return string(output)
+}
+
+// managerExecutor runs plugins straight from an SDK manager, without the
+// bootstrap's registry update.
+type managerExecutor struct{ *sdk.ExecutableManager }
+
+func (m managerExecutor) RunPluginWithOptions(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	return m.Run(ctx, name, req, opts)
+}
+
+func installedExecutor(path, name string) managerExecutor {
+	manager := sdk.NewExecutableManager(GinkgoT().TempDir())
+	Expect(manager.InstallPlugin(path, name)).To(Succeed())
+	return managerExecutor{manager}
 }

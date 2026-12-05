@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"text/tabwriter"
 
@@ -600,6 +601,36 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 	return lastResp, err
 }
 
+// RunInstalledPlugin runs an already installed plugin without downloading or
+// updating it, for previews shown before the user accepts a plan. A plugin
+// built for another protocol version is refused, not replaced.
+func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	if !interaction.IsInteractiveMode() {
+		ctx = sdk.WithUnattended(ctx)
+		req.Options.Unattended = true
+	}
+	if err := validatePluginName(pluginName); err != nil {
+		return sdk.Response{}, fmt.Errorf("invalid plugin name: %w", err)
+	}
+	if err := b.checkOrgPolicy(pluginName); err != nil {
+		return sdk.Response{}, err
+	}
+	plugin, installed := b.manager.ListPluginsWithContext(ctx)[pluginName]
+	if !installed {
+		return sdk.Response{}, fmt.Errorf("plugin %s is not installed", pluginName)
+	}
+	if err := sdk.CheckAPIVersion(pluginName, plugin.APIVersion); err != nil {
+		return sdk.Response{}, err
+	}
+	if req.APIVersion == 0 {
+		req.APIVersion = sdk.APIVersion
+	}
+	if req.Environment == (sdk.Environment{}) {
+		req.Environment = b.Environment()
+	}
+	return b.manager.Run(ctx, pluginName, req, opts)
+}
+
 // GetPlatform returns the detected platform
 func (b *PluginBootstrap) GetPlatform() *platform.Platform {
 	return b.platform
@@ -621,7 +652,7 @@ func NewPluginManagementCmd() *cobra.Command {
 func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "plugin", Short: "Install, inspect, run, update, and remove DevEx plugins",
-		Example: "  devex plugin list --format json\n  devex plugin install tool-stackdetector\n  devex plugin run tool-stackdetector detect --path .\n  devex plugin update --all",
+		Example: "  devex plugin list --format json\n  devex plugin install tool-stackdetector\n  devex plugin run tool-stackdetector detect --path=.\n  devex plugin update --all",
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			// Cobra cannot short-circuit help for run, which parses its own
 			// flags, so skip config and plugin setup when run help is requested.
@@ -698,6 +729,30 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 
 // parsePluginRunFlags applies global flags that precede the plugin name and
 // returns the rest unparsed, so plugin flags pass through unchanged.
+// printPluginCommandHelp prints a plugin command's description and flags from
+// its manifest. Flag values go inline: --name=value.
+func printPluginCommandHelp(w io.Writer, plugin, command string, commands []sdk.PluginCommand) {
+	_, _ = fmt.Fprintf(w, "devex plugin run %s %s [items...] [--flag=value...] [-- command...]\n", plugin, command)
+	for _, c := range commands {
+		if c.Name != command {
+			continue
+		}
+		if c.Description != "" {
+			_, _ = fmt.Fprintf(w, "\n%s\n", c.Description)
+		}
+		if c.Usage != "" && c.Usage != c.Description {
+			_, _ = fmt.Fprintf(w, "%s\n", c.Usage)
+		}
+		if len(c.Flags) > 0 {
+			_, _ = fmt.Fprintln(w, "\nFlags:")
+			names := slices.Sorted(maps.Keys(c.Flags))
+			for _, name := range names {
+				_, _ = fmt.Fprintf(w, "  --%s=VALUE  %s\n", name, c.Flags[name])
+			}
+		}
+	}
+}
+
 func parsePluginRunFlags(cmd *cobra.Command, args []string) ([]string, error) {
 	flags := pflag.NewFlagSet("plugin-run", pflag.ContinueOnError)
 	flags.SetInterspersed(false)
@@ -884,17 +939,38 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(getCommandNames(metadata.Commands), args[1]) {
+	// An older plugin is updated first, so its commands are the current ones.
+	if metadata, err = b.ensurePluginAPIVersion(cmd.Context(), args[0], metadata); err != nil {
+		return err
+	}
+	// The SDK answers schema and describe for every provider, declared or not.
+	standard := args[1] == sdk.CommandSchema || args[1] == sdk.CommandDescribe
+	if !standard && !slices.Contains(getCommandNames(metadata.Commands), args[1]) {
 		return fmt.Errorf("unknown command %q for plugin %s; run 'devex plugin info %s' for available commands", args[1], args[0], args[0])
+	}
+	// --help before -- shows the command's help and never runs it.
+	operandArgs := args[2:]
+	if i := slices.Index(operandArgs, "--"); i >= 0 {
+		operandArgs = operandArgs[:i]
+	}
+	if slices.Contains(operandArgs, "--help") || slices.Contains(operandArgs, "-h") {
+		printPluginCommandHelp(cmd.OutOrStdout(), args[0], args[1], metadata.Commands)
+		return nil
 	}
 	ctx := cmd.Context()
 	if !interaction.IsInteractiveMode() {
 		ctx = sdk.WithUnattended(ctx)
 	}
-	req, err := buildRequestFromCommandArgs(args[1], args[2:])
+	// describe names the command it previews first: describe install git.
+	operands, target := args[2:], ""
+	if args[1] == sdk.CommandDescribe && len(operands) > 0 && !strings.HasPrefix(operands[0], "-") {
+		target, operands = operands[0], operands[1:]
+	}
+	req, err := sdk.RequestFromArgs(args[1], operands)
 	if err != nil {
 		return err
 	}
+	req.TargetCommand = target
 	req.Environment = b.Environment()
 	req.Options.Unattended = !interaction.IsInteractiveMode()
 	opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}}
@@ -902,31 +978,28 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 		req.Options.DryRun = true
 		opts.Env = []string{"DEVEX_DRY_RUN=true"}
 	}
-	_, err = b.manager.Run(ctx, args[0], req, opts)
-	return err
-}
-
-func buildRequestFromCommandArgs(command string, args []string) (sdk.Request, error) {
-	req := sdk.NewRequest(command)
-	settings, positional, scope := sdk.ParseFlagArgs(args)
-	if scope != "" {
-		req.Options.Scope = scope
+	resp, err := b.manager.Run(ctx, args[0], req, opts)
+	if err != nil {
+		return err
 	}
-	if len(settings) > 0 {
-		raw, err := sdk.MarshalSettings(settings)
-		if err != nil {
-			return sdk.Request{}, err
+	// is-installed exits nonzero when something is missing, so shell
+	// conditionals keep working.
+	if req.Command == sdk.CommandIsInstalled {
+		if missing := resp.MissingItems(); len(missing) > 0 {
+			return fmt.Errorf("not installed: %s", strings.Join(missing, ", "))
 		}
-		req.Settings = raw
 	}
-	for _, pos := range positional {
-		raw, err := sdk.MarshalItem(sdk.PackagesItem{ID: pos, Packages: []string{pos}})
-		if err != nil {
-			return sdk.Request{}, err
+	// describe and schema answer with data rather than terminal output.
+	if req.Command == sdk.CommandDescribe || req.Command == sdk.CommandSchema {
+		for _, result := range resp.Results {
+			if len(result.Data) > 0 {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", result.Data); err != nil {
+					return err
+				}
+			}
 		}
-		req.Items = append(req.Items, raw)
 	}
-	return req, nil
+	return nil
 }
 
 func (b *PluginBootstrap) handleRemovePlugin(cmd *cobra.Command, args []string) error {

@@ -13,7 +13,7 @@ devex plugin list --format json
 devex plugin search desktop
 devex plugin install tool-stackdetector
 devex plugin info tool-stackdetector
-devex plugin run tool-stackdetector detect --path .
+devex plugin run tool-stackdetector detect --path=.
 devex plugin update tool-stackdetector tool-shell
 devex plugin update --all
 devex plugin remove tool-stackdetector
@@ -33,7 +33,7 @@ devex plugin registry
 `run <name> <command> [args...]` requires an installed plugin and a command advertised by its metadata. Arguments after `run` pass through literally, including plugin flags and `--`. Place DevEx flags before `plugin run`, for example:
 
 ```bash
-devex --offline plugin run tool-stackdetector detect --path .
+devex --offline plugin run tool-stackdetector detect --path=.
 ```
 
 The child receives stdin and streams stdout and stderr directly. DevEx preserves the child's nonzero exit status and cancels the child when interrupted. Use `devex plugin info <name>` to discover supported commands.

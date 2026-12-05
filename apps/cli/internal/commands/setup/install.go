@@ -180,14 +180,14 @@ func (m *SetupModel) handleShellConfiguration(ctx context.Context, pluginBootstr
 	manager := pluginBootstrap.GetManager()
 	installedPlugins := manager.ListPluginsWithContext(ctx)
 
-	plugin, exists := installedPlugins["tool-shell"]
+	_, exists := installedPlugins["tool-shell"]
 	if !exists {
 		return fmt.Errorf("tool-shell plugin is not installed; rerun 'devex setup' to install required plugins, then retry shell configuration")
 	}
 
 	log.Info("Configuring shell using tool-shell plugin", "shell", selectedShell)
 
-	if err := runShellSetup(ctx, plugin.Path, selectedShell); err != nil {
+	if err := runShellSetup(ctx, pluginBootstrap, selectedShell); err != nil {
 		return err
 	}
 	if err := m.applyOhMyZsh(ctx, pluginBootstrap); err != nil {
@@ -204,7 +204,7 @@ func (m *SetupModel) handleDesktopConfiguration(ctx context.Context, pluginBoots
 	if !m.selections.desktopSettings || m.selections.desktopPreview == "" {
 		return nil
 	}
-	return m.applyDesktopPreview(ctx, pluginBootstrap.GetManager())
+	return m.applyDesktopPreview(ctx, pluginBootstrap)
 }
 
 // handleGitConfiguration sets up Git using tool-git plugin
@@ -236,7 +236,7 @@ func (m *SetupModel) handleGitConfiguration(ctx context.Context, pluginBootstrap
 	log.Info("Configuring Git using tool-git plugin", "name", gitName, "email", gitEmail)
 
 	// Execute tool-git plugin with user configuration
-	if err := m.applyGitConfiguration(ctx, manager, gitName, gitEmail); err != nil {
+	if err := m.applyGitConfiguration(ctx, pluginBootstrap, gitName, gitEmail); err != nil {
 		return fmt.Errorf("failed to configure git using tool-git plugin: %w", err)
 	}
 

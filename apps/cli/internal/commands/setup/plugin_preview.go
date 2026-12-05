@@ -9,7 +9,6 @@ import (
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
@@ -52,7 +51,7 @@ var describePluginStep = func(ctx context.Context, plugins *bootstrap.PluginBoot
 	if plugins == nil {
 		return sdk.Description{}, errPluginsNotReady
 	}
-	req, err := installers.BuildRequestFromPluginArgs(step.command, step.args)
+	req, err := sdk.RequestFromArgs(step.command, step.args)
 	if err != nil {
 		return sdk.Description{}, err
 	}

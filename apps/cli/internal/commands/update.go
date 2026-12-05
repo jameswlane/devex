@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -145,8 +144,6 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				failures = append(failures, err)
 				break
 			}
-			var diagnostic maintenanceDiagnostic
-			stderr := io.MultiWriter(cmd.ErrOrStderr(), &diagnostic)
 			req, reqErr := maintenanceRequest(op)
 			if reqErr != nil {
 				failure := fmt.Errorf("%s %s: %w", op.manager, action, reqErr)
@@ -154,7 +151,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				failures = append(failures, failure)
 				continue
 			}
-			if _, err := executor.RunPluginWithIO(ctx, "package-manager-"+op.manager, req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: stderr}); err != nil {
+			if _, err := executor.RunPluginWithIO(ctx, "package-manager-"+op.manager, req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}); err != nil {
 				failure := fmt.Errorf("%s %s: %w", op.manager, action, err)
 				cmd.PrintErrln(failure)
 				failures = append(failures, failure)
@@ -408,22 +405,4 @@ func maintenanceNativeCommands(op packageMaintenanceOperation) []string {
 		}
 	}
 	return result
-}
-
-// maintenanceDiagnostic retains bounded stderr for legacy plugin failures whose
-// returned error contains only an exit status. Diagnostics still stream normally.
-type maintenanceDiagnostic []byte
-
-func (d *maintenanceDiagnostic) Write(p []byte) (int, error) {
-	const limit = 8192
-	n := len(p)
-	if len(p) >= limit {
-		*d = append((*d)[:0], p[len(p)-limit:]...)
-	} else {
-		if len(*d)+len(p) > limit {
-			*d = (*d)[len(*d)+len(p)-limit:]
-		}
-		*d = append(*d, p...)
-	}
-	return n, nil
 }

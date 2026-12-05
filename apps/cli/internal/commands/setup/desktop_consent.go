@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -30,7 +31,7 @@ func (m *SetupModel) refreshDesktopPreview(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	name := "desktop-" + desktop
-	preview, err := describeDesktop(ctx, m.pluginBootstrap.GetManager(), name)
+	preview, err := describeDesktop(ctx, installedPlugins{m.pluginBootstrap}, name)
 	if err != nil {
 		return
 	}
@@ -38,9 +39,17 @@ func (m *SetupModel) refreshDesktopPreview(ctx context.Context) {
 	m.selections.desktopPreview = preview
 }
 
+// installedPlugins runs only plugins already on disk, so building a preview
+// never downloads or replaces one before the user accepts the plan.
+type installedPlugins struct{ bootstrap *bootstrap.PluginBootstrap }
+
+func (p installedPlugins) RunPluginWithOptions(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	return p.bootstrap.RunInstalledPlugin(ctx, name, req, opts)
+}
+
 func describeDesktop(ctx context.Context, manager configurationPluginExecutor, name string) (string, error) {
 	var output configurationOutput
-	resp, err := manager.Run(ctx, name, sdk.NewRequest(sdk.CommandDescribe), sdk.PluginRunOptions{
+	resp, err := manager.RunPluginWithOptions(ctx, name, sdk.NewRequest(sdk.CommandDescribe), sdk.PluginRunOptions{
 		IO: sdk.OperationIO{Stdout: &output},
 	})
 	if err != nil {

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // Compensation is persisted before execution. Unknown prior state must never be
@@ -315,7 +315,7 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 	if e.PluginExecutor == nil {
 		return fmt.Errorf("plugin executor is required")
 	}
-	req, err := installers.BuildRequestFromPluginArgs(c.Request.Command, c.Request.Args)
+	req, err := sdk.RequestFromArgs(c.Request.Command, c.Request.Args)
 	if err != nil {
 		return err
 	}

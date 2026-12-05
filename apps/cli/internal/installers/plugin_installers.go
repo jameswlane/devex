@@ -420,36 +420,11 @@ func BuildPluginCommandRequest(command string) (pluginName, minVersion string, r
 		return "", "", sdk.Request{}, err
 	}
 	minVersion = types.PluginCommandMinVersion(command)
-	req, err = BuildRequestFromPluginArgs(args[0], args[1:])
+	req, err = sdk.RequestFromArgs(args[0], args[1:])
 	if err != nil {
 		return "", "", sdk.Request{}, err
 	}
 	return pluginName, minVersion, req, nil
-}
-
-// BuildRequestFromPluginArgs constructs a v2 Request from a command name and
-// CLI-style flag/positional arguments.
-func BuildRequestFromPluginArgs(command string, args []string) (sdk.Request, error) {
-	req := sdk.NewRequest(command)
-	settings, positional, scope := sdk.ParseFlagArgs(args)
-	if scope != "" {
-		req.Options.Scope = scope
-	}
-	if len(settings) > 0 {
-		raw, err := sdk.MarshalSettings(settings)
-		if err != nil {
-			return sdk.Request{}, err
-		}
-		req.Settings = raw
-	}
-	for _, pos := range positional {
-		raw, err := sdk.MarshalItem(sdk.PackagesItem{ID: pos, Packages: []string{pos}})
-		if err != nil {
-			return sdk.Request{}, err
-		}
-		req.Items = append(req.Items, raw)
-	}
-	return req, nil
 }
 
 // executeQuietly runs a read-only plugin query with its output on stderr, so

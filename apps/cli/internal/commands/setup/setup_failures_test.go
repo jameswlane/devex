@@ -26,7 +26,7 @@ import (
 
 type configurationExecutorFunc func(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error)
 
-func (f configurationExecutorFunc) Run(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+func (f configurationExecutorFunc) RunPluginWithOptions(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
 	return f(ctx, name, req, opts)
 }
 
@@ -63,7 +63,7 @@ var _ = Describe("Setup failure regressions", func() {
 				GinkgoT().Setenv("GIT_CONFIG_GLOBAL", filepath.Join(GinkgoT().TempDir(), "gitconfig"))
 				manager := sdk.NewExecutableManager(GinkgoT().TempDir())
 				Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
-				Expect(runConfigurationPlugin(ctx, manager, info.Name, gitReq)).To(Succeed())
+				Expect(runConfigurationPlugin(ctx, managerExecutor{manager}, info.Name, gitReq)).To(Succeed())
 				for key, value := range map[string]string{"user.name": "Setup User", "user.email": "setup@example.com"} {
 					output, err := exec.CommandContext(ctx, "git", "config", "--global", "--get", key).Output()
 					Expect(err).NotTo(HaveOccurred())
@@ -79,7 +79,7 @@ var _ = Describe("Setup failure regressions", func() {
 				Expect(commands).To(ContainElement(sdk.CommandDescribe), "%s", info.Name)
 				manager := sdk.NewExecutableManager(GinkgoT().TempDir())
 				Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
-				preview, err := describeDesktop(ctx, manager, info.Name)
+				preview, err := describeDesktop(ctx, managerExecutor{manager}, info.Name)
 				Expect(err).NotTo(HaveOccurred(), "%s", info.Name)
 				var plan [][]string
 				Expect(json.Unmarshal([]byte(preview), &plan)).To(Succeed(), "%s", info.Name)
