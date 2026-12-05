@@ -2,17 +2,121 @@ package installers
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 )
 
+type v2ProcessExecutor struct{ path string }
+
+// RunPlugin executes the compiled v2 plugin binary directly via os/exec so an
+// active sdktest.NewRecorder intercepts commands run by the plugin subprocess
+// (brew, snap, ...) rather than the plugin binary itself.
+func (executor v2ProcessExecutor) RunPlugin(ctx context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+	if req.APIVersion == 0 {
+		req.APIVersion = sdk.APIVersion
+	}
+	reqBytes, err := json.Marshal(req)
+	if err != nil {
+		return sdk.Response{}, fmt.Errorf("marshal request: %w", err)
+	}
+	runDir, err := os.MkdirTemp("", "devex-v2-bin-*")
+	if err != nil {
+		return sdk.Response{}, fmt.Errorf("create run dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(runDir) }()
+
+	reqPath := filepath.Join(runDir, "request.json")
+	respPath := filepath.Join(runDir, "events.ndjson")
+	if err := os.WriteFile(reqPath, reqBytes, 0o600); err != nil {
+		return sdk.Response{}, fmt.Errorf("write request: %w", err)
+	}
+	if err := os.WriteFile(respPath, nil, 0o600); err != nil {
+		return sdk.Response{}, fmt.Errorf("create response file: %w", err)
+	}
+
+	output, runErr := exec.CommandContext(ctx, executor.path, "--request", reqPath, "--response", respPath).CombinedOutput()
+	file, openErr := os.Open(respPath)
+	if openErr != nil {
+		if runErr != nil {
+			return sdk.Response{}, fmt.Errorf("plugin failed: %w: %s", runErr, strings.TrimSpace(string(output)))
+		}
+		return sdk.Response{}, openErr
+	}
+	defer func() { _ = file.Close() }()
+
+	resp, parseErr := sdk.ParseEvents(file, nil)
+	if parseErr != nil {
+		return resp, parseErr
+	}
+	if runErr != nil {
+		if respErr := resp.Err(); respErr != nil {
+			return resp, respErr
+		}
+		return resp, fmt.Errorf("plugin failed: %w: %s", runErr, strings.TrimSpace(string(output)))
+	}
+	return resp, resp.Err()
+}
+
+func buildPluginBinary(ctx context.Context, pluginDir, name string) string {
+	path := testhelper.Executable(GinkgoT().TempDir(), name)
+	build := exec.CommandContext(ctx, "go", "build", "-o", path, ".")
+	build.Dir = pluginDir
+	if hostHomeDir != "" {
+		// Preserve the host's Go caches so BeforeEach's temp HOME doesn't re-download
+		// read-only module cache trees into GinkgoT().TempDir().
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(kv, "HOME=") {
+				continue
+			}
+			env = append(env, kv)
+		}
+		env = append(env, "HOME="+hostHomeDir)
+		build.Env = env
+	} else {
+		build.Env = append(os.Environ(), "GOFLAGS="+os.Getenv("GOFLAGS")+" -modcacherw")
+	}
+	output, err := build.CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), string(output))
+	return path
+}
+
 var _ = Describe("Typed package installation", func() {
+	It("carries legacy and structured definitions through the real Snap plugin to native argv", func() {
+		if runtime.GOOS != "linux" {
+			// The Snap plugin elevates through the host's native privilege
+			// adapter (macOS admin dialog or Windows UAC), not the recorder's
+			// fake sudo (#428). Linux CI covers this spec.
+			Skip("the Snap plugin subprocess requires Linux sudo elevation")
+		}
+		path := buildPluginBinary(context.Background(), "../../../../packages/package-manager-snap", "snap-plugin")
+		recorder := sdktest.NewRecorder(GinkgoT(), "snap")
+		installer := &PluginBasedInstaller{method: "snap", pluginBootstrap: v2ProcessExecutor{path: path}, ctx: context.Background()}
+
+		Expect(installer.Install("sudo snap install nvim --classic", nil)).To(Succeed())
+		Expect(installer.InstallPackages(context.Background(), "", []string{"nvim", "ghostty"}, []string{"--classic"})).To(Succeed())
+		Expect(installer.InstallPackages(context.Background(), `nvim --channel "latest/edge"`, nil, nil)).To(Succeed())
+
+		Expect(recorder.Calls("snap")).To(HaveLen(3))
+		calls := recorder.Calls("snap")
+		Expect(calls[0].Args).To(Equal([]string{"install", "--classic", "nvim"}))
+		Expect(calls[1].Args).To(Equal([]string{"install", "--classic", "nvim", "ghostty"}))
+		Expect(calls[2].Args).To(Equal([]string{"install", "--channel=latest/edge", "nvim"}))
+	})
+
 	DescribeTable("encodes structured v2 package requests without losing identifiers or option values",
 		func(method, command string, packages, options, wantPackages []string, wantOptions map[string]any, wantScope string) {
 			executor := &recordingPluginExecutor{}
