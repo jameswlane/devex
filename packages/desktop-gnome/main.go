@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,9 +13,31 @@ import (
 
 var version = "dev" // Set by goreleaser
 
-// GNOMEPlugin implements GNOME desktop environment configuration
+// GNOMEItem is a typed per-item payload accepted by desktop-gnome commands.
+type GNOMEItem struct {
+	ID       string   `json:"id,omitempty"`
+	Packages []string `json:"packages,omitempty"`
+	Path     string   `json:"path,omitempty"`
+	Theme    string   `json:"theme,omitempty"`
+	Font     string   `json:"font,omitempty"`
+}
+
+// GNOMESettings holds provider-wide settings for desktop-gnome commands.
+type GNOMESettings struct {
+	ExpectedPlan string   `json:"expected_plan,omitempty"`
+	Extensions   string   `json:"extensions,omitempty"`
+	Theme        string   `json:"theme,omitempty"`
+	Wallpaper    string   `json:"wallpaper,omitempty"`
+	Path         string   `json:"path,omitempty"`
+	BackupDir    string   `json:"backup_dir,omitempty"`
+	BackupFile   string   `json:"backup_file,omitempty"`
+	Fonts        []string `json:"fonts,omitempty"`
+}
+
+// GNOMEPlugin implements GNOME desktop environment configuration over protocol v2.
 type GNOMEPlugin struct {
 	*sdk.BasePlugin
+	provider   *sdk.Provider[GNOMEItem, GNOMESettings]
 	desktop    *DesktopManager
 	extensions *ExtensionManager
 	fonts      *FontManager
@@ -22,21 +45,29 @@ type GNOMEPlugin struct {
 	backup     *BackupManager
 }
 
-// NewGNOMEPlugin creates a new GNOME plugin
+// NewGNOMEPlugin creates a new GNOME plugin wired for protocol v2.
 func NewGNOMEPlugin() *GNOMEPlugin {
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "desktop-gnome",
 		Version:     version,
 		Description: "GNOME desktop environment configuration for DevEx",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"desktop", "gnome", "linux", "gtk"},
+		Provides:    []string{"gnome"},
+		Roles:       []string{"desktop"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{Name: "describe", Description: "Preview configure commands, or describe install-extensions --extensions FILE or install-fonts [font...]"},
 			{
 				Name:        "configure",
 				Description: "Configure GNOME desktop settings",
 				Usage:       "Apply DevEx GNOME desktop configuration including themes, extensions, and settings",
+				Flags: map[string]string{
+					"expected-plan": "SHA-256 hash of a previously previewed plan",
+				},
 			},
 			{
 				Name:        "set-background",
@@ -52,6 +83,10 @@ func NewGNOMEPlugin() *GNOMEPlugin {
 				Name:        "install-extensions",
 				Description: "Install GNOME extensions",
 				Usage:       "Install declared extensions: --extensions FILE --expected-plan HASH",
+				Flags: map[string]string{
+					"extensions":    "Path to extension declaration JSON file",
+					"expected-plan": "SHA-256 hash of a previously previewed plan",
+				},
 			},
 			{
 				Name:        "apply-theme",
@@ -92,7 +127,7 @@ func NewGNOMEPlugin() *GNOMEPlugin {
 		},
 	}
 
-	return &GNOMEPlugin{
+	plugin := &GNOMEPlugin{
 		BasePlugin: sdk.NewBasePlugin(info),
 		desktop:    NewDesktopManager(),
 		extensions: NewExtensionManager(),
@@ -100,56 +135,409 @@ func NewGNOMEPlugin() *GNOMEPlugin {
 		themes:     NewThemeManager(),
 		backup:     NewBackupManager(),
 	}
+	plugin.initProvider(info)
+	return plugin
 }
 
-// Execute handles command execution
-func (p *GNOMEPlugin) Execute(command string, args []string) error {
-	if command == "describe" {
-		if len(args) > 0 && args[0] == "install-extensions" {
-			return p.extensions.Describe(context.Background(), args[1:])
+func (p *GNOMEPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[GNOMEItem, GNOMESettings](info)
+	prov.Handle("configure", p.handleConfigure)
+	prov.Handle("set-background", p.handleSetBackground)
+	prov.Handle("configure-dock", p.handleConfigureDock)
+	prov.Handle("install-extensions", p.handleInstallExtensions)
+	prov.Handle("apply-theme", p.handleApplyTheme)
+	prov.Handle("install-fonts", p.handleInstallFonts)
+	prov.Handle("configure-fonts", p.handleConfigureFonts)
+	prov.Handle("list-themes", p.handleListThemes)
+	prov.Handle("backup", p.handleBackup)
+	prov.Handle("restore", p.handleRestore)
+	prov.Handle("list-backups", p.handleListBackups)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
+}
+
+// Info returns the plugin's protocol v2 manifest.
+func (p *GNOMEPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
+	}
+	return p.BasePlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request. A describe request without a
+// target_command returns the raw [][]string native command plan consumed by
+// setup desktop consent and plan-hash verification.
+func (p *GNOMEPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
+	if p.provider == nil {
+		p.initProvider(p.BasePlugin.Info())
+	}
+	if req.Command == sdk.CommandDescribe && strings.TrimSpace(req.TargetCommand) == "" {
+		if req.APIVersion != sdk.APIVersion {
+			return nil, fmt.Errorf("plugin %s requires request api_version %d, got %d", p.Info().Name, sdk.APIVersion, req.APIVersion)
 		}
-		if len(args) > 0 && args[0] == "install-fonts" {
-			return p.fonts.Describe(args[1:])
+		return p.handlePlanDescribe(ctx, req)
+	}
+	return p.provider.ExecuteRequest(ctx, req, emitter)
+}
+
+func (p *GNOMEPlugin) handlePlanDescribe(ctx context.Context, req sdk.Request) ([]sdk.Result, error) {
+	var settings GNOMESettings
+	if len(req.Settings) > 0 && string(req.Settings) != "null" {
+		if err := json.Unmarshal(req.Settings, &settings); err != nil {
+			return nil, fmt.Errorf("decode describe settings: %w", err)
 		}
-		if len(args) > 0 {
-			return fmt.Errorf("usage: describe [install-extensions --extensions FILE | install-fonts [font...]]")
+	}
+	items := make([]GNOMEItem, 0, len(req.Items))
+	for i, raw := range req.Items {
+		var item GNOMEItem
+		if len(raw) > 0 && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return nil, fmt.Errorf("decode describe item %d: %w", i, err)
+			}
 		}
-		return p.desktop.Describe()
+		items = append(items, item)
 	}
 
-	// Check if GNOME is available
+	if len(items) == 0 {
+		data, err := p.desktop.Describe()
+		if err != nil {
+			return nil, err
+		}
+		return []sdk.Result{{Item: "configure", Status: sdk.StatusPlanned, Data: data}}, nil
+	}
+
+	switch items[0].ID {
+	case "install-extensions":
+		data, err := p.extensions.Describe(ctx, settings.Extensions)
+		if err != nil {
+			return nil, err
+		}
+		return []sdk.Result{{Item: "install-extensions", Status: sdk.StatusPlanned, Data: data}}, nil
+	case "install-fonts":
+		fonts := collectFontArgs(items[1:], settings)
+		data, err := p.fonts.Describe(fonts)
+		if err != nil {
+			return nil, err
+		}
+		return []sdk.Result{{Item: "install-fonts", Status: sdk.StatusPlanned, Data: data}}, nil
+	default:
+		return nil, fmt.Errorf("usage: describe [install-extensions --extensions FILE | install-fonts [font...]]")
+	}
+}
+
+func (p *GNOMEPlugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, items []GNOMEItem, settings GNOMESettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        p.Info().Name,
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	switch targetCommand {
+	case "configure":
+		for _, command := range p.desktop.configurePlan() {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionShell,
+				Target: strings.Join(command, " "),
+				Scope:  sdk.ScopeUser,
+				Detail: "Apply GNOME desktop setting",
+			})
+		}
+		return desc, nil
+	case "install-fonts":
+		plan, err := p.fonts.installPlan(collectFontArgs(items, settings))
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for i, command := range plan {
+			scope := sdk.ScopeUser
+			kind := sdk.ActionShell
+			if i == 0 {
+				scope = sdk.ScopeSystem
+				kind = sdk.ActionPackage
+			}
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   kind,
+				Target: strings.Join(command, " "),
+				Scope:  scope,
+			})
+		}
+		return desc, nil
+	case "install-extensions":
+		if strings.TrimSpace(settings.Extensions) == "" {
+			return sdk.Description{}, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
+		}
+		plan, err := p.extensions.resolve(ctx, settings.Extensions)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, command := range plan.commands {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionShell,
+				Target: strings.Join(command, " "),
+				Scope:  sdk.ScopeUser,
+			})
+		}
+		return desc, nil
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+}
+
+func (p *GNOMEPlugin) requireGNOME(command string) error {
 	if !isGNOMEAvailableFor(command) {
 		return fmt.Errorf("GNOME desktop environment is not available on this system")
 	}
+	return nil
+}
 
-	ctx := context.Background()
-
-	switch command {
-	case "configure":
-		return p.desktop.Configure(ctx, args)
-	case "set-background":
-		return p.desktop.SetBackground(ctx, args)
-	case "configure-dock":
-		return p.desktop.ConfigureDock(ctx, args)
-	case "install-extensions":
-		return p.extensions.InstallExtensions(ctx, args)
-	case "apply-theme":
-		return p.themes.ApplyTheme(ctx, args)
-	case "install-fonts":
-		return p.fonts.InstallFonts(ctx, args)
-	case "configure-fonts":
-		return p.fonts.ConfigureFonts(ctx, args)
-	case "list-themes":
-		return p.themes.ListThemes(ctx, args)
-	case "backup":
-		return p.backup.CreateBackup(ctx, args)
-	case "restore":
-		return p.backup.RestoreBackup(ctx, args)
-	case "list-backups":
-		return p.backup.ListBackups(ctx, args)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
+func (p *GNOMEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext, _ []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("configure"); err != nil {
+		return nil, err
 	}
+	hasExpected := settingsHasKey(cc.Request.Settings, "expected_plan")
+	if err := p.desktop.checkAcceptedPlan(settings.ExpectedPlan, hasExpected); err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "configure", Status: sdk.StatusPlanned}}, nil
+	}
+	changes, err := p.desktop.Configure(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "configure", Status: sdk.StatusInstalled, Changes: changes}}, nil
+}
+
+func (p *GNOMEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("set-background"); err != nil {
+		return nil, err
+	}
+	wallpaper := firstNonEmpty(settings.Wallpaper, settings.Path, itemValue(items))
+	if cc.Options.DryRun {
+		if err := p.desktop.ValidateBackground(wallpaper); err != nil {
+			return nil, err
+		}
+		return []sdk.Result{{Item: wallpaper, Status: sdk.StatusPlanned}}, nil
+	}
+	if err := p.desktop.SetBackground(ctx, wallpaper); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{
+		Item:    wallpaper,
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.gnome.desktop.background.picture-uri", Detail: map[string]any{"path": wallpaper}}},
+	}}, nil
+}
+
+func (p *GNOMEPlugin) handleConfigureDock(ctx context.Context, cc *sdk.CommandContext, _ []GNOMEItem, _ GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("configure-dock"); err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "configure-dock", Status: sdk.StatusPlanned}}, nil
+	}
+	changes, err := p.desktop.ConfigureDock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "configure-dock", Status: sdk.StatusInstalled, Changes: changes}}, nil
+}
+
+func (p *GNOMEPlugin) handleInstallExtensions(ctx context.Context, cc *sdk.CommandContext, _ []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("install-extensions"); err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		if strings.TrimSpace(settings.Extensions) == "" {
+			return nil, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
+		}
+		if _, err := p.extensions.resolve(ctx, settings.Extensions); err != nil {
+			return nil, err
+		}
+		return []sdk.Result{{Item: "install-extensions", Status: sdk.StatusPlanned}}, nil
+	}
+	changes, err := p.extensions.InstallExtensions(ctx, settings.Extensions, settings.ExpectedPlan)
+	if err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "install-extensions", Status: sdk.StatusInstalled, Changes: changes}}, nil
+}
+
+func (p *GNOMEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("apply-theme"); err != nil {
+		return nil, err
+	}
+	theme := firstNonEmpty(settings.Theme, itemTheme(items))
+	if theme == "" {
+		return nil, fmt.Errorf("please provide a theme name")
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: theme, Status: sdk.StatusPlanned}}, nil
+	}
+	if err := p.themes.ApplyTheme(ctx, theme); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{
+		Item:    theme,
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.gnome.desktop.interface.gtk-theme", Detail: map[string]any{"theme": theme}}},
+	}}, nil
+}
+
+func (p *GNOMEPlugin) handleInstallFonts(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("install-fonts"); err != nil {
+		return nil, err
+	}
+	fonts := collectFontArgs(items, settings)
+	hasExpected := settingsHasKey(cc.Request.Settings, "expected_plan")
+	if cc.Options.DryRun {
+		if _, err := p.fonts.planWithAcceptance(fonts, settings.ExpectedPlan, hasExpected); err != nil {
+			return nil, fmt.Errorf("failed to install fonts: %w", err)
+		}
+		return []sdk.Result{{Item: "install-fonts", Status: sdk.StatusPlanned}}, nil
+	}
+	if err := p.fonts.InstallFonts(ctx, fonts, settings.ExpectedPlan, hasExpected); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{
+		Item:    "install-fonts",
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "package", Action: "install", Name: "gnome-fonts"}},
+	}}, nil
+}
+
+func (p *GNOMEPlugin) handleConfigureFonts(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("configure-fonts"); err != nil {
+		return nil, err
+	}
+	fonts := collectFontArgs(items, settings)
+	if cc.Options.DryRun {
+		for _, font := range fonts {
+			if err := validateFontName(font); err != nil {
+				return nil, fmt.Errorf("invalid font name %q: %w", font, err)
+			}
+		}
+		return []sdk.Result{{Item: "configure-fonts", Status: sdk.StatusPlanned}}, nil
+	}
+	changes, err := p.fonts.ConfigureFonts(ctx, fonts)
+	if err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "configure-fonts", Status: sdk.StatusInstalled, Changes: changes}}, nil
+}
+
+func (p *GNOMEPlugin) handleListThemes(ctx context.Context, _ *sdk.CommandContext, _ []GNOMEItem, _ GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("list-themes"); err != nil {
+		return nil, err
+	}
+	if err := p.themes.ListThemes(ctx); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "list-themes", Status: sdk.StatusInstalled}}, nil
+}
+
+func (p *GNOMEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("backup"); err != nil {
+		return nil, err
+	}
+	dir := firstNonEmpty(settings.BackupDir, settings.Path, itemValue(items))
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "backup", Status: sdk.StatusPlanned}}, nil
+	}
+	backupFile, err := p.backup.CreateBackup(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{
+		Item:    "backup",
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "file", Action: "create", Name: backupFile}},
+	}}, nil
+}
+
+func (p *GNOMEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("restore"); err != nil {
+		return nil, err
+	}
+	backupFile := firstNonEmpty(settings.BackupFile, settings.Path, itemValue(items))
+	if cc.Options.DryRun {
+		if backupFile == "" {
+			return nil, fmt.Errorf("please provide path to backup file")
+		}
+		if _, err := os.Stat(backupFile); err != nil {
+			return nil, fmt.Errorf("backup file not found: %s", backupFile)
+		}
+		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
+	}
+	if err := p.backup.RestoreBackup(ctx, backupFile); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{
+		Item:    backupFile,
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "dconf", Action: "restore", Name: backupFile}},
+	}}, nil
+}
+
+func (p *GNOMEPlugin) handleListBackups(ctx context.Context, _ *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := p.requireGNOME("list-backups"); err != nil {
+		return nil, err
+	}
+	dir := firstNonEmpty(settings.BackupDir, settings.Path, itemValue(items))
+	if err := p.backup.ListBackups(ctx, dir); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "list-backups", Status: sdk.StatusInstalled}}, nil
+}
+
+func settingsHasKey(raw json.RawMessage, key string) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return false
+	}
+	_, ok := m[key]
+	return ok
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func itemValue(items []GNOMEItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return firstNonEmpty(items[0].Path, items[0].ID)
+}
+
+func itemTheme(items []GNOMEItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return firstNonEmpty(items[0].Theme, items[0].ID)
+}
+
+func collectFontArgs(items []GNOMEItem, settings GNOMESettings) []string {
+	var fonts []string
+	fonts = append(fonts, settings.Fonts...)
+	for _, item := range items {
+		if item.Font != "" {
+			fonts = append(fonts, item.Font)
+		} else if len(item.Packages) > 0 {
+			fonts = append(fonts, item.Packages...)
+		} else if item.ID != "" {
+			fonts = append(fonts, item.ID)
+		}
+	}
+	return fonts
 }
 
 // isGNOMEAvailableFor gates a command on GNOME availability. install-fonts only installs
@@ -163,25 +551,21 @@ func isGNOMEAvailableFor(command string) bool {
 	return isGNOMEAvailable()
 }
 
-// isGNOMEAvailable checks if GNOME is available
+// isGNOMEAvailable checks if GNOME is available.
 func isGNOMEAvailable() bool {
-	// Check if gsettings is available
 	if !sdk.CommandExists("gsettings") {
 		return false
 	}
-
-	// Check if we're in a GNOME session
 	desktop := os.Getenv("XDG_CURRENT_DESKTOP")
 	return strings.Contains(strings.ToLower(desktop), "gnome")
 }
 
-// setGSettingWithContext sets a GNOME setting using gsettings with context support
+// setGSettingWithContext sets a GNOME setting using gsettings with context support.
 func setGSettingWithContext(ctx context.Context, schema, key, value string) error {
 	cmd := exec.CommandContext(ctx, "gsettings", "set", schema, key, value)
 	return cmd.Run()
 }
 
 func main() {
-	plugin := NewGNOMEPlugin()
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewGNOMEPlugin())
 }

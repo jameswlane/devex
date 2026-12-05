@@ -154,43 +154,43 @@ func (fm *FontManager) installPlan(args []string) ([][]string, error) {
 }
 
 // Describe prints the exact font install plan without running native commands.
-func (fm *FontManager) Describe(args []string) error {
-	plan, err := fm.installPlan(args)
+func (fm *FontManager) Describe(fonts []string) (json.RawMessage, error) {
+	plan, err := fm.installPlan(fonts)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := json.Marshal(plan)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	fmt.Println(string(data))
-	return nil
+	return data, nil
 }
 
-func (fm *FontManager) executeInstall(ctx context.Context, args []string) error {
-	var accepted string
-	if len(args) > 0 && args[0] == "--expected-plan" {
-		if len(args) < 2 {
-			return fmt.Errorf("font install plan changed; preview and confirm again")
-		}
-		accepted = args[1]
-		args = args[2:]
-		if accepted == "" {
-			return fmt.Errorf("font install plan changed; preview and confirm again")
-		}
+func (fm *FontManager) planWithAcceptance(fonts []string, expectedPlan string, hasExpected bool) ([][]string, error) {
+	if hasExpected && expectedPlan == "" {
+		return nil, fmt.Errorf("font install plan changed; preview and confirm again")
 	}
-	plan, err := fm.installPlan(args)
+	plan, err := fm.installPlan(fonts)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if accepted != "" {
+	if hasExpected || expectedPlan != "" {
 		data, marshalErr := json.Marshal(plan)
 		if marshalErr != nil {
-			return marshalErr
+			return nil, marshalErr
 		}
-		if fmt.Sprintf("%x", sha256.Sum256(data)) != accepted {
-			return fmt.Errorf("font install plan changed; preview and confirm again")
+		if fmt.Sprintf("%x", sha256.Sum256(data)) != expectedPlan {
+			return nil, fmt.Errorf("font install plan changed; preview and confirm again")
 		}
+	}
+	return plan, nil
+}
+
+func (fm *FontManager) executeInstall(ctx context.Context, fonts []string, expectedPlan string, hasExpected bool) error {
+	plan, err := fm.planWithAcceptance(fonts, expectedPlan, hasExpected)
+	if err != nil {
+		return err
 	}
 	if err := sdk.ExecOperationWithContext(ctx, systemScope, plan[0][0], plan[0][1:]...); err != nil {
 		return err
