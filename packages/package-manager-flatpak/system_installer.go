@@ -9,32 +9,49 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleEnsureInstalled installs Flatpak system-wide if not present
-func (f *FlatpakInstaller) handleEnsureInstalled(ctx context.Context, args []string) error {
+// handleEnsureInstalled installs Flatpak system-wide if no items are given,
+// or ensures requested Flatpak applications are installed.
+func (f *FlatpakInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) > 0 {
+		return f.handleInstall(ctx, cc, items, settings)
+	}
+
 	f.logger.Printf("Checking if Flatpak is installed...\n")
 
-	// Check if flatpak command exists
 	if sdk.CommandExists("flatpak") {
 		if _, err := f.getFlatpakVersion(); err == nil {
 			f.logger.Success("Flatpak is already installed")
-			return nil
+			return []sdk.Result{{Item: "flatpak", Status: sdk.StatusAlreadyInstalled}}, nil
 		}
+	}
+
+	if cc != nil && cc.Options.DryRun {
+		return []sdk.Result{{Item: "flatpak", Status: sdk.StatusPlanned}}, nil
 	}
 
 	f.logger.Printf("Installing Flatpak system-wide...\n")
 
-	// Detect OS and install accordingly
 	if err := f.installFlatpakForSystem(ctx); err != nil {
-		return fmt.Errorf("failed to install Flatpak: %w", err)
+		return nil, fmt.Errorf("failed to install Flatpak: %w", err)
 	}
 
-	// Verify installation
 	if !sdk.CommandExists("flatpak") {
-		return fmt.Errorf("flatpak installation verification failed")
+		return nil, fmt.Errorf("flatpak installation verification failed")
 	}
 
 	f.logger.Success("Flatpak installed successfully")
-	return nil
+	return []sdk.Result{{
+		Item:   "flatpak",
+		Status: sdk.StatusInstalled,
+		Changes: []sdk.Change{{
+			Kind:   "package",
+			Action: "installed",
+			Name:   "flatpak",
+		}},
+	}}, nil
 }
 
 // installFlatpakForSystem installs Flatpak based on the detected system

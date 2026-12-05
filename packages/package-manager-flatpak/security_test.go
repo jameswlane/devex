@@ -3,10 +3,14 @@
 package main_test
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	main "github.com/jameswlane/devex/packages/package-manager-flatpak"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 var _ = Describe("Flatpak Security", func() {
@@ -31,7 +35,7 @@ var _ = Describe("Flatpak Security", func() {
 				}
 
 				for _, arg := range maliciousArgs {
-					err := flatpakInstaller.Execute("install", []string{arg})
+					_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, flatpakPkgReq(sdk.CommandInstall, arg))
 					Expect(err).To(HaveOccurred(),
 						"Malicious argument '%s' should be rejected", arg)
 				}
@@ -46,7 +50,7 @@ var _ = Describe("Flatpak Security", func() {
 				}
 
 				for _, appID := range maliciousAppIDs {
-					err := flatpakInstaller.Execute("install", []string{appID})
+					_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, flatpakPkgReq(sdk.CommandInstall, appID))
 					Expect(err).To(HaveOccurred(),
 						"Malicious app ID '%s' should be rejected", appID)
 				}
@@ -60,7 +64,10 @@ var _ = Describe("Flatpak Security", func() {
 				}
 
 				for _, url := range maliciousURLs {
-					err := flatpakInstaller.Execute("remote-add", []string{"test", url})
+					_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, sdktest.NewRequest("remote-add").Settings(map[string]any{
+						"name": "test",
+						"url":  url,
+					}).Build())
 					Expect(err).To(HaveOccurred(),
 						"Malicious URL '%s' should be rejected", url)
 				}
@@ -75,7 +82,7 @@ var _ = Describe("Flatpak Security", func() {
 
 				for _, char := range dangerousChars {
 					testArg := "safe" + char + "dangerous"
-					err := flatpakInstaller.Execute("install", []string{testArg})
+					_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, flatpakPkgReq(sdk.CommandInstall, testArg))
 					Expect(err).To(HaveOccurred(),
 						"Argument with dangerous character '%s' should be rejected", char)
 				}
@@ -95,15 +102,12 @@ var _ = Describe("Flatpak Security", func() {
 				}
 
 				for _, input := range maliciousInputs {
-					err := flatpakInstaller.Execute("install", []string{input})
+					_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, flatpakPkgReq(sdk.CommandInstall, input))
 					if err != nil {
 						errorMsg := err.Error()
 
-						// Error should not contain the raw malicious input
 						Expect(errorMsg).NotTo(ContainSubstring(input),
 							"Error message should not leak malicious input")
-
-						// Error should not contain sensitive paths
 						Expect(errorMsg).NotTo(ContainSubstring("/etc/passwd"))
 						Expect(errorMsg).NotTo(ContainSubstring("/root/"))
 						Expect(errorMsg).NotTo(ContainSubstring("/.local/"))
@@ -112,11 +116,7 @@ var _ = Describe("Flatpak Security", func() {
 			})
 
 			It("should sanitize command outputs in logs", func() {
-				// Test that any command output doesn't contain dangerous content
-				err := flatpakInstaller.Execute("list", []string{})
-
-				// This might succeed or fail depending on flatpak state
-				// but should not expose dangerous information
+				_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, sdktest.NewRequest(sdk.CommandList).Build())
 				if err != nil {
 					errorMsg := err.Error()
 					Expect(errorMsg).NotTo(ContainSubstring("password"))

@@ -1,7 +1,10 @@
 package main_test
 
 import (
+	"context"
+
 	main "github.com/jameswlane/devex/packages/package-manager-flatpak"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -13,13 +16,29 @@ var _ = Describe("Unattended Flatpak execution", func() {
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewFlatpakPlugin()
-		Expect(plugin.Execute("install", []string{"org.example.App"})).To(Succeed())
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, flatpakPkgReq(sdk.CommandInstall, "org.example.App"))
+		Expect(err).To(Succeed())
+
 		recorder.Script("flatpak", []string{"list", "--app"}, sdktest.Response{Stdout: "org.example.App\n"})
-		Expect(plugin.Execute("remove", []string{"org.example.App"})).To(Succeed())
-		Expect(plugin.Execute("update", nil)).To(Succeed())
-		Expect(plugin.Execute("remote-add", []string{"example", "https://example.com/repo.flatpakrepo"})).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), plugin, flatpakPkgReq(sdk.CommandUninstall, "org.example.App"))
+		Expect(err).To(Succeed())
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Build())
+		Expect(err).To(Succeed())
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-add").Settings(map[string]any{
+			"name": "example",
+			"url":  "https://example.com/repo.flatpakrepo",
+		}).Build())
+		Expect(err).To(Succeed())
+
 		recorder.Script("flatpak", []string{"remote-list"}, sdktest.Response{Stdout: "example\n"})
-		Expect(plugin.Execute("remote-remove", []string{"example"})).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-remove").Settings(map[string]any{
+			"name": "example",
+		}).Build())
+		Expect(err).To(Succeed())
+
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
 			{Args: []string{"list", "--app"}},
 			{Args: []string{"remote-list", "--system", "--columns=name"}},
@@ -33,11 +52,13 @@ var _ = Describe("Unattended Flatpak execution", func() {
 			{Args: []string{"remote-delete", "example"}},
 		}))
 	})
+
 	It("keeps the regular output mode for interactive mutations", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
 		GinkgoT().Setenv("CI", "")
-		Expect(main.NewFlatpakPlugin().Execute("update", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), sdktest.NewRequest("update").Build())
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{{Args: []string{"update", "-y"}}}))
 	})
 })
