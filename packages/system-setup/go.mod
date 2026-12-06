@@ -4,9 +4,9 @@ go 1.26.0
 
 require (
 	github.com/jameswlane/devex/packages/plugin-sdk v0.0.1
-	github.com/onsi/ginkgo/v2 v2.34.0
+	github.com/onsi/ginkgo/v2 v2.35.0
 	github.com/onsi/gomega v1.44.0
-	go.yaml.in/yaml/v3 v3.0.5
+	go.yaml.in/yaml/v3 v3.0.6
 	howett.net/plist v1.0.1
 )
 
