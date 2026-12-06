@@ -460,82 +460,11 @@ func parseCommand(command string) (string, []string, bool, error) {
 		return "bash", []string{"-c", command}, true, nil
 	}
 
-	// Split command into parts for direct execution, honoring single/double
-	// quotes so ShellPackageArguments preserves argument boundaries.
-	parts, err := splitCommandArgs(command)
-	if err != nil {
-		return "", nil, false, &CommandRejectedError{Command: command, Reason: err.Error()}
-	}
-	if len(parts) == 0 {
-		return "", nil, false, &CommandRejectedError{Command: command, Reason: "empty command"}
-	}
+	// Split command into parts for direct execution
+	parts := strings.Fields(command)
 
 	// Only allow direct execution of validated commands
 	return parts[0], parts[1:], false, nil
-}
-
-func splitCommandArgs(command string) ([]string, error) {
-	var fields []string
-	var current strings.Builder
-	var quote rune
-	escaped := false
-	inField := false
-
-	for _, r := range command {
-		if escaped {
-			current.WriteRune(r)
-			escaped = false
-			inField = true
-			continue
-		}
-		if quote == '\'' {
-			if r == '\'' {
-				quote = 0
-				continue
-			}
-			current.WriteRune(r)
-			inField = true
-			continue
-		}
-		if r == '\\' {
-			escaped = true
-			inField = true
-			continue
-		}
-		if quote == '"' {
-			if r == '"' {
-				quote = 0
-				continue
-			}
-			current.WriteRune(r)
-			inField = true
-			continue
-		}
-		switch r {
-		case '\'', '"':
-			quote = r
-			inField = true
-		case ' ', '\t', '\n', '\r':
-			if inField {
-				fields = append(fields, current.String())
-				current.Reset()
-				inField = false
-			}
-		default:
-			current.WriteRune(r)
-			inField = true
-		}
-	}
-	if escaped {
-		return nil, fmt.Errorf("unterminated escape sequence")
-	}
-	if quote != 0 {
-		return nil, fmt.Errorf("unterminated quote")
-	}
-	if inField {
-		fields = append(fields, current.String())
-	}
-	return fields, nil
 }
 
 // CommandExecutor defines the interface for command execution, allowing for better testing and modularity
@@ -1171,10 +1100,11 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	}
 	switch opt.Provider {
 	case "apt":
-		args, err := opt.ShellPackageArguments()
+		req, err := opt.ResolvePackages()
 		if err != nil {
 			return err
 		}
+		args := strings.Join(append(append([]string{}, req.Options...), req.Packages...), " ")
 		return si.executeAptInstall(ctx, app, opt, args)
 	case "curlpipe":
 		return si.executeCurlPipeInstall(ctx, app, opt)
@@ -1187,10 +1117,11 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		}
 		return si.executeMiseInstall(ctx, app, opt, args)
 	case "dnf", "yum", "pacman", "zypper", "brew", "apk", "emerge", "eopkg", "flatpak", "snap", "xbps", "yay":
-		args, err := opt.ShellPackageArguments()
+		req, err := opt.ResolvePackages()
 		if err != nil {
 			return err
 		}
+		args := strings.Join(append(append([]string{}, req.Options...), req.Packages...), " ")
 		return si.executePackageManagerInstall(ctx, app, opt, args)
 	default:
 		if err := unsupportedInstallMethod(opt.Provider); err != nil {

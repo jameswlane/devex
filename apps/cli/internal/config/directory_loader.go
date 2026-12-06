@@ -665,6 +665,14 @@ func loadTierConsolidatedApps(configDir string, target *CrossPlatformSettings) (
 		for i := 0; i+1 < len(root.Content); i += 2 {
 			key := strings.ToLower(strings.TrimSpace(root.Content[i].Value))
 			val := root.Content[i+1]
+			if val.Kind == yaml.AliasNode && val.Alias != nil {
+				val = val.Alias
+			}
+			// Viper ignored an empty mapping, so a later file's
+			// `terminal_applications: {}` must not erase an earlier group.
+			if val.Kind == yaml.MappingNode && len(val.Content) == 0 {
+				continue
+			}
 			switch key {
 			case "terminal_applications":
 				var section TerminalApplicationsConfig

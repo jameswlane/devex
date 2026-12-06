@@ -256,6 +256,32 @@ terminal_applications:
 		Expect(settings.Terminal.Development).To(HaveLen(1))
 		Expect(settings.Terminal.Development[0].Install[0].Packages()).To(Equal([]string{"docker.io"}))
 	})
+
+	It("keeps an earlier consolidated group when a later file in the same tier declares it empty", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		userDir := filepath.Join(homeDir, ".devex/config")
+		writeConfigFile(filepath.Join(userDir, "terminal.yaml"), `
+terminal_applications:
+  development:
+    - name: htop
+      description: Process viewer
+      category: System Monitoring
+      install:
+        - provider: apt
+          platforms: [linux]
+          apt:
+            packages: [htop]
+`)
+		writeConfigFile(filepath.Join(userDir, "desktop.yaml"), `
+terminal_applications: {}
+`)
+		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settings.Terminal.Development).To(HaveLen(1))
+		Expect(settings.Terminal.Development[0].Name).To(Equal("htop"))
+	})
 })
 
 func writeConfigFile(path, content string) {

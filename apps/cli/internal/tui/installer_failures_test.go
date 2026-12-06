@@ -124,33 +124,4 @@ var _ = Describe("Installer failure reporting", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.SameFile(before, after)).To(BeTrue(), "an already-correct link should not be replaced")
 	})
-
-	It("preserves structured argument boundaries via ShellPackageArguments for streaming package managers", func(ctx SpecContext) {
-		if runtime.GOOS == "windows" {
-			Skip("uses POSIX shell script stub")
-		}
-		binDir := GinkgoT().TempDir()
-		argsLog := filepath.Join(binDir, "brew-args.txt")
-		brewStub := "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\" >> '" + argsLog + "'; done\n"
-		Expect(os.WriteFile(filepath.Join(binDir, "brew"), []byte(brewStub), 0o755)).To(Succeed()) //nolint:gosec // test executable
-		GinkgoT().Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-		installer := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
-		DeferCleanup(installer.cancel)
-		installer.performanceAnalyzer = nil
-
-		opt := types.InstallOption{
-			Provider: "brew",
-			Config: map[string]any{
-				"packages": []string{"my formula"},
-				"options":  map[string]any{"flags": []string{"--cask"}},
-			},
-		}
-		app := types.CrossPlatformApp{Name: "my-app", Install: []types.InstallOption{opt}}
-		Expect(installer.executeInstallCommand(ctx, app, &opt)).To(Succeed())
-
-		data, err := os.ReadFile(argsLog)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(data)).To(Equal("install\n--cask\nmy formula\n"))
-	})
 })

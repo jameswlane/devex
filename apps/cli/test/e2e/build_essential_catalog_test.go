@@ -29,14 +29,17 @@ var _ = Describe("Build Essential dnf group", Label("pm:dnf"), func() {
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
 
-		selected := app.LinuxConfigForPlatform(platform.DetectionResult{
+		selected, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
+			OS:               "linux",
 			Distribution:     osRelease("ID"),
 			DistributionLike: strings.Fields(osRelease("ID_LIKE")),
 			Version:          osRelease("VERSION_ID"),
 			Architecture:     runtime.GOARCH,
 		})
-		Expect(selected.InstallMethod).To(Equal("dnf"))
-		group := strings.Fields(selected.InstallCommand)[0]
+		Expect(ok).To(BeTrue(), "Build Essential must have an install option for this distribution")
+		Expect(selected.Provider).To(Equal("dnf"))
+		Expect(selected.Packages()).NotTo(BeEmpty())
+		group := selected.Packages()[0]
 		Expect(group).To(HavePrefix("@"))
 
 		home := sandbox.isolatedHome()
