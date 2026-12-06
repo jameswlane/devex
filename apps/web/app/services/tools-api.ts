@@ -2,15 +2,14 @@ import { ValidationError } from "../utils/error-handling";
 import { validateAndSanitizeSearch } from "./search-sanitization";
 
 // Tool type definition
-export interface PlatformInfo {
-	install_method: string;
-	install_command: string;
-	alternatives?: Array<{
-		install_method: string;
-		install_command: string;
-		official_support?: boolean;
-	}>;
-	official_support: boolean;
+export interface InstallOption {
+	id?: string;
+	provider: string;
+	platforms?: string[];
+	official?: boolean;
+	scope?: string;
+	self_updating?: boolean;
+	[key: string]: unknown;
 }
 
 export interface Tool {
@@ -21,11 +20,8 @@ export interface Tool {
 	official: boolean;
 	default: boolean;
 	platforms: {
-		linux?: PlatformInfo | null;
-		macos?: PlatformInfo | null;
-		windows?: PlatformInfo | null;
-		// Install details shared by every platform (all_platforms in the registry)
-		all?: PlatformInfo | null;
+		install?: InstallOption[];
+		[key: string]: unknown;
 	};
 	tags: string[];
 	desktopEnvironments?: string[];
@@ -40,15 +36,36 @@ export type Platform = "linux" | "macos" | "windows";
 
 export const PLATFORMS: readonly Platform[] = ["linux", "macos", "windows"];
 
+function osFamilyForSpec(spec: string): Platform | null {
+	const withoutArch = spec.split("/")[0];
+	const target = withoutArch.split("@")[0].trim().toLowerCase();
+	if (!target) return null;
+	if (target === "macos" || target === "darwin") return "macos";
+	if (target === "windows") return "windows";
+	return "linux";
+}
+
+function optionMatchesPlatform(
+	option: InstallOption,
+	platform: Platform,
+): boolean {
+	if (!Array.isArray(option.platforms) || option.platforms.length === 0) {
+		return true;
+	}
+	return option.platforms.some((spec) => osFamilyForSpec(spec) === platform);
+}
+
 /**
- * Returns the install details for a platform, falling back to the
- * all-platforms entry when the tool has no platform-specific one.
+ * Returns the first matching install option for a platform, or null when the
+ * tool has no option targeting that OS family.
  */
 export function getPlatformInfo(
 	tool: Tool,
 	platform: Platform,
-): PlatformInfo | null {
-	return tool.platforms[platform] || tool.platforms.all || null;
+): InstallOption | null {
+	const options = tool.platforms?.install;
+	if (!Array.isArray(options)) return null;
+	return options.find((opt) => optionMatchesPlatform(opt, platform)) ?? null;
 }
 
 // Configuration for API behavior

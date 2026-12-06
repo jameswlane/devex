@@ -25,13 +25,14 @@ const mockRegistryResponse = {
 				official: true,
 				default: false,
 				platforms: {
-					linux: {
-						install_method: "apt",
-						install_command: "apt install test1",
-						official_support: true,
-					},
-					macos: null,
-					windows: null,
+					install: [
+						{
+							provider: "apt",
+							platforms: ["linux"],
+							official: true,
+							apt: { packages: ["test1"] },
+						},
+					],
 				},
 				tags: ["Development", "test"],
 			},
@@ -42,17 +43,20 @@ const mockRegistryResponse = {
 				official: true,
 				default: true,
 				platforms: {
-					linux: {
-						install_method: "apt",
-						install_command: "apt install test2",
-						official_support: true,
-					},
-					macos: {
-						install_method: "brew",
-						install_command: "brew install test2",
-						official_support: true,
-					},
-					windows: null,
+					install: [
+						{
+							provider: "apt",
+							platforms: ["linux"],
+							official: true,
+							apt: { packages: ["test2"] },
+						},
+						{
+							provider: "brew",
+							platforms: ["macos"],
+							official: true,
+							brew: { packages: ["test2"] },
+						},
+					],
 				},
 				tags: ["Database", "test"],
 			},
@@ -67,12 +71,6 @@ const mockRegistryResponse = {
 			},
 		],
 	},
-};
-
-const devexInstall = {
-	install_method: "devex",
-	install_command: "test-plugin-1",
-	official_support: true,
 };
 
 // Tools as the route transforms them from the registry payload
@@ -95,9 +93,14 @@ const expectedTools = [
 		official: true,
 		default: false,
 		platforms: {
-			linux: devexInstall,
-			macos: devexInstall,
-			windows: devexInstall,
+			install: [
+				{
+					provider: "devex",
+					platforms: ["linux", "macos", "windows"],
+					official: true,
+					devex: { packages: ["test-plugin-1"] },
+				},
+			],
 		},
 		tags: ["test", "plugin"],
 		pluginType: "utility",
@@ -312,9 +315,13 @@ describe("/api/tools", () => {
 			expect(data.tools.every((tool) => tool.type === "application")).toBe(
 				true,
 			);
-			expect(data.tools.every((tool) => tool.platforms.linux !== null)).toBe(
-				true,
-			);
+			expect(
+				data.tools.every((tool: any) =>
+					tool.platforms.install.some((opt: any) =>
+						opt.platforms.includes("linux"),
+					),
+				),
+			).toBe(true);
 		});
 
 		it("should return empty results for non-matching filters", async () => {
