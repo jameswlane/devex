@@ -1,0 +1,309 @@
+package sdk
+
+import (
+	"encoding/json"
+	"reflect"
+	"sort"
+	"strings"
+)
+
+// SchemaDialect is the JSON Schema dialect plugin config schemas are written in.
+const SchemaDialect = "https://json-schema.org/draft/2020-12/schema"
+
+// Annotations the CLI acts on without knowing anything about the plugin.
+const (
+	// AnnotationSource marks a field whose value names something the plugin
+	// will trust: a URL, repository, tap, remote or signing key. Its value is
+	// the kind of source ("url", "repository", "tap", "remote", "key"), and
+	// organization policy decides whether that source is allowed.
+	AnnotationSource = "x-devex-source"
+	// AnnotationSecret marks a field whose value must be redacted in logs,
+	// plans, errors and `devex config show`.
+	AnnotationSecret = "x-devex-secret"
+	// AnnotationCLIOwned marks a settings property the CLI consumes itself
+	// and never forwards to the provider, so it is valid under
+	// `plugins.<name>` but is not a flag the provider accepts.
+	AnnotationCLIOwned = "x-devex-cli"
+)
+
+// SchemaTag is the struct tag that annotates a field for schema generation.
+// Its parts are comma-separated, so a description cannot contain a comma:
+//
+//	Token string `json:"token,omitempty" devex:"secret,description=API token"`
+//	Tap   string `json:"tap,omitempty" devex:"source=tap"`
+//	Scope string `json:"scope,omitempty" devex:"enum=user|system"`
+//	Name  string `json:"name" devex:"required"`
+const SchemaTag = "devex"
+
+// ItemBase carries the fields the CLI fills on every provider item: a
+// provider's item type embeds it, directly or through PackagesItem. Only the
+// fields a plugin adds belong in a catalog provider section; id, packages and
+// options come from the catalog entry the CLI is acting on.
+type ItemBase struct {
+	ID       string         `json:"id" devex:"description=Identifier the plugin reports results under"`
+	Packages []string       `json:"packages,omitempty" devex:"description=Package names or arguments this item installs"`
+	Options  map[string]any `json:"options,omitempty" devex:"description=Per-item provider options"`
+}
+
+// PackagesItem is the default item type for simple package manager providers,
+// and the shape every provider item decodes: it is ItemBase under its original
+// name.
+type PackagesItem = ItemBase
+
+// SettingsBase carries the plugin-wide settings the CLI reads itself from
+// `plugins.<name>` in the user's configuration. A provider's settings type
+// embeds it to accept them; the generated settings schema always includes
+// them, because the CLI consumes them and never forwards them to the plugin.
+type SettingsBase struct {
+	// Enabled set to false stops the CLI from running this plugin at all.
+	Enabled *bool `json:"enabled,omitempty" devex:"description=Set to false to stop DevEx from running this plugin"`
+}
+
+// ConfigSchema is the decoded form of a plugin's config schema document, as
+// `<plugin> --schema` prints it and the standard schema command returns it.
+type ConfigSchema struct {
+	Dialect    string             `json:"$schema,omitempty"`
+	Title      string             `json:"title,omitempty"`
+	Version    string             `json:"version,omitempty"`
+	Type       string             `json:"type,omitempty"`
+	Properties ConfigSchemaBodies `json:"properties"`
+}
+
+// ConfigSchemaBodies holds the two sections of a plugin's config schema.
+type ConfigSchemaBodies struct {
+	// Item is the provider section inside a catalog install option.
+	Item map[string]any `json:"item,omitempty"`
+	// Settings is the plugin-wide block under plugins.<name>.
+	Settings map[string]any `json:"settings,omitempty"`
+}
+
+// SchemaDocument builds the config schema document for a provider whose
+// request payloads decode into item and settings.
+func SchemaDocument(name, version string, item, settings reflect.Type) map[string]any {
+	doc := map[string]any{
+		"$schema": SchemaDialect,
+		"type":    "object",
+		"properties": map[string]any{
+			"item":     SchemaOf(item),
+			"settings": withSettingsBase(SchemaOf(settings)),
+		},
+		"additionalProperties": false,
+	}
+	if name != "" {
+		doc["title"] = name
+	}
+	if version != "" {
+		doc["version"] = version
+	}
+	return doc
+}
+
+// withSettingsBase merges the settings every plugin accepts into a generated
+// settings schema, so `plugins.<name>.enabled` validates whether or not the
+// provider's own settings type embeds SettingsBase.
+func withSettingsBase(schema map[string]any) map[string]any {
+	base := SchemaOf(reflect.TypeOf(SettingsBase{}))
+	baseProps, ok := base["properties"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		// A settings type that is not an object cannot carry the base keys.
+		return schema
+	}
+	for key, value := range baseProps {
+		property, declared := props[key].(map[string]any)
+		if !declared {
+			if property, declared = value.(map[string]any); !declared {
+				props[key] = value
+				continue
+			}
+		}
+		// The CLI consumes this key and never forwards it, whether or not the
+		// provider's own settings type declares it, so a command-line flag of
+		// the same name is not a provider setting.
+		property[AnnotationCLIOwned] = true
+		props[key] = property
+	}
+	return schema
+}
+
+// SchemaOf generates a JSON Schema for a Go type, following the json tags the
+// plugin protocol decodes with and the devex tag's annotations.
+func SchemaOf(t reflect.Type) map[string]any {
+	return schemaFor(t, map[reflect.Type]bool{}, 0)
+}
+
+// maxSchemaDepth stops a pathological type graph from generating forever;
+// nothing in a provider payload nests nearly this deep.
+const maxSchemaDepth = 32
+
+var (
+	rawMessageType = reflect.TypeOf(json.RawMessage(nil))
+	stringListType = reflect.TypeOf(StringList(nil))
+)
+
+func schemaFor(t reflect.Type, path map[reflect.Type]bool, depth int) map[string]any {
+	if t == nil || depth > maxSchemaDepth {
+		return map[string]any{}
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t {
+	case rawMessageType:
+		// Raw JSON the plugin interprets itself.
+		return map[string]any{}
+	case stringListType:
+		// StringList accepts one string or a list of them.
+		return map[string]any{"oneOf": []any{
+			map[string]any{"type": "string"},
+			map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		}}
+	}
+	if path[t] {
+		// A recursive type: describe the recursion point as a plain object.
+		return map[string]any{"type": "object"}
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		path[t] = true
+		defer delete(path, t)
+		return structSchema(t, path, depth)
+	case reflect.Map:
+		if t.Key().Kind() != reflect.String {
+			return map[string]any{"type": "object"}
+		}
+		return map[string]any{"type": "object", "additionalProperties": schemaFor(t.Elem(), path, depth+1)}
+	case reflect.Slice, reflect.Array:
+		if t.Elem().Kind() == reflect.Uint8 {
+			// encoding/json writes a byte slice as a base64 string.
+			return map[string]any{"type": "string"}
+		}
+		return map[string]any{"type": "array", "items": schemaFor(t.Elem(), path, depth+1)}
+	case reflect.String:
+		return map[string]any{"type": "string"}
+	case reflect.Bool:
+		return map[string]any{"type": "boolean"}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return map[string]any{"type": "integer"}
+	case reflect.Float32, reflect.Float64:
+		return map[string]any{"type": "number"}
+	default:
+		// Interfaces and anything else accept any JSON value.
+		return map[string]any{}
+	}
+}
+
+func structSchema(t reflect.Type, path map[reflect.Type]bool, depth int) map[string]any {
+	properties := map[string]any{}
+	var required []string
+	collectFields(t, path, depth, properties, &required)
+	schema := map[string]any{
+		"type":                 "object",
+		"properties":           properties,
+		"additionalProperties": false,
+	}
+	if len(required) > 0 {
+		sort.Strings(required)
+		schema["required"] = required
+	}
+	return schema
+}
+
+// collectFields fills properties from t, flattening embedded structs the same
+// way encoding/json promotes their fields.
+func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, properties map[string]any, required *[]string) {
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		name, tagged := jsonFieldName(field)
+		if name == "-" {
+			continue
+		}
+		fieldType := field.Type
+		for fieldType.Kind() == reflect.Pointer {
+			fieldType = fieldType.Elem()
+		}
+		if field.Anonymous && !tagged && fieldType.Kind() == reflect.Struct && fieldType != stringListType {
+			collectFields(fieldType, path, depth, properties, required)
+			continue
+		}
+		property := schemaFor(field.Type, path, depth+1)
+		annotations := parseSchemaTag(field.Tag.Get(SchemaTag))
+		if annotations.description != "" {
+			property["description"] = annotations.description
+		}
+		if len(annotations.enum) > 0 {
+			property["enum"] = annotations.enum
+		}
+		if annotations.secret {
+			property[AnnotationSecret] = true
+		}
+		if annotations.source != "" {
+			property[AnnotationSource] = annotations.source
+		}
+		if annotations.required {
+			*required = append(*required, name)
+		}
+		properties[name] = property
+	}
+}
+
+// jsonFieldName returns the name encoding/json uses for a field and whether a
+// json tag named it.
+func jsonFieldName(field reflect.StructField) (string, bool) {
+	tag := field.Tag.Get("json")
+	if tag == "-" {
+		return "-", true
+	}
+	name, _, _ := strings.Cut(tag, ",")
+	if name == "" {
+		return field.Name, false
+	}
+	return name, true
+}
+
+type schemaAnnotations struct {
+	required    bool
+	secret      bool
+	source      string
+	description string
+	enum        []string
+}
+
+func parseSchemaTag(tag string) schemaAnnotations {
+	var annotations schemaAnnotations
+	for _, part := range strings.Split(tag, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, value, hasValue := strings.Cut(part, "=")
+		switch strings.TrimSpace(key) {
+		case "required":
+			annotations.required = true
+		case "secret":
+			annotations.secret = true
+		case "source":
+			// A bare `source` does not say what kind of source it is.
+			annotations.source = "url"
+			if hasValue && strings.TrimSpace(value) != "" {
+				annotations.source = strings.TrimSpace(value)
+			}
+		case "description":
+			annotations.description = strings.TrimSpace(value)
+		case "enum":
+			for _, option := range strings.Split(value, "|") {
+				if option = strings.TrimSpace(option); option != "" {
+					annotations.enum = append(annotations.enum, option)
+				}
+			}
+		}
+	}
+	return annotations
+}

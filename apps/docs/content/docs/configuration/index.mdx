@@ -28,12 +28,13 @@ description: The DevEx configuration tree, precedence, and compatibility
 │       └── dock/dock.yaml
 ├── dotfiles.yaml
 ├── security.yaml
+├── plugins.yaml                       # Settings for the plugins you use
 └── devex.yaml                         # Init metadata, not application definitions
 ```
 
 Files under `applications/` contain one cross-platform application at the YAML root. Environment files contain one language, font, or shell definition. System and desktop files contain setting groups. YAML files in nested directories are read in alphabetical path order.
 
-See [applications](/configuration/applications), [environment](/configuration/environment), [system](/configuration/system), and [desktop](/configuration/desktop) for file examples.
+See [applications](/configuration/applications), [environment](/configuration/environment), [system](/configuration/system), and [desktop](/configuration/desktop) for file examples. `plugins.yaml` holds one block per plugin, in the schema that plugin owns; see [plugin settings](/configuration/plugins).
 
 ## Configuration priority
 

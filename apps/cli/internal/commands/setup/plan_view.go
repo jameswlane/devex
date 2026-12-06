@@ -33,7 +33,10 @@ func (m *SetupModel) renderInstallPlan() string {
 					continue
 				}
 				resolved, chErr := m.resolvePlanApp(app, false)
-				items = append(items, planItem{app: resolved, group: planDefault, channelErr: chErr})
+				// Keep the plugin step the plan was built with, so the item
+				// shows its previewed, redacted command rather than the raw
+				// install command.
+				items = append(items, m.withPluginStep(planItem{app: resolved, group: planDefault, channelErr: chErr}))
 			}
 		}
 

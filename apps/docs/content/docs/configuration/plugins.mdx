@@ -1,0 +1,156 @@
+---
+title: Plugin Settings
+description: Configure plugins through the schemas they own, with validation, trusted sources and redacted secrets
+---
+
+# Plugin Settings
+
+`plugins.yaml` holds one block per plugin:
+
+```yaml
+plugins:
+  package-manager-brew:
+    cask: true
+  package-manager-docker:
+    add_user: true
+  package-manager-mise:
+    enabled: false
+```
+
+The file follows the same precedence as every other configuration file:
+defaults, environment defaults, team, team environment, user, user environment.
+A `plugins:` block may also live in any other file a tier loads.
+
+DevEx knows none of these fields. Each plugin owns its own configuration, and
+publishes a JSON Schema describing it. DevEx reads that schema, validates your
+block against it, and sends the block to the plugin in every request.
+
+## Reading a plugin's schema
+
+```bash
+devex plugin schema package-manager-brew
+```
+
+The schema has two sections:
+
+- `settings` — the block allowed under `plugins.<name>`, as above.
+- `item` — the provider section a catalog install option may carry.
+
+Plugins answer the same schema directly, which is useful when writing one:
+
+```bash
+~/.devex/plugins/devex-plugin-package-manager-brew --schema
+devex plugin run package-manager-brew schema
+```
+
+DevEx caches each schema under `~/.cache/devex/plugin-schemas`, keyed by plugin
+name, version and binary checksum. Upgrading a plugin, or rebuilding it at the
+same version, reads the schema again.
+
+## Validation
+
+`devex config validate` and `devex install --dry-run` check every section a
+plugin owns before anything is planned. A failure names the file, the
+application when the section came from a catalog entry, and a JSON pointer to
+the field:
+
+```
+Error: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-docker/add_users: unknown field "add_users"; did you mean "add_user"?
+```
+
+An invalid section is an error and stops the command. A block you wrote under
+`plugins:` whose plugin is not installed, or that an `--offline` run cannot ask,
+is reported as a warning that says it was not checked. Such a block is never
+silently dropped:
+
+```
+Warning: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-zypper: not checked: plugin package-manager-zypper is not installed
+```
+
+In JSON output the two cases carry the categories `plugin_schema` and
+`plugin_unvalidated`.
+
+Catalog entries whose install method is `plugin` are checked the same way: the
+flags of `install_command` and `uninstall_command` are the provider section
+such an entry carries, and they are validated against the plugin's settings
+schema before an install starts rather than failing part way through it. An
+entry whose plugin is not installed yet is passed over in silence: that plugin
+arrives with the install, the flags are the catalog's rather than yours, and the
+plugin refuses a flag it does not accept when it runs.
+
+A plugin's settings reach it from the block and from a command's flags
+together, so neither has to carry every setting the plugin requires. What each
+must get right is the names and the types; the plugin itself reports a setting
+that is missing altogether.
+
+## Annotations DevEx acts on
+
+Two annotations in a plugin's schema mean something to DevEx itself, whatever
+the plugin is.
+
+`x-devex-source` marks a value the plugin will trust: a URL, repository, tap,
+remote or signing key. The annotation's value says which kind it is. DevEx
+publishes these so a configuration's trusted sources can be listed without
+knowing any plugin's fields; deciding which of them an organization allows is
+not implemented yet. For example, the APT plugin annotates `key_url` as a `key`
+and `source_line` as a `repository`, and the curlpipe plugin annotates `url`
+and `signature_url` as URLs.
+
+`x-devex-secret` marks a value that must not be shown. DevEx never prints it in
+a plan, a log, an error or `devex config show`:
+
+```
+🔌 Plugin Settings:
+  package-manager-docker: map[add_user:true env:[redacted]]
+```
+
+A block whose schema cannot be read is redacted in full, because DevEx cannot
+tell which of its values are secret. A message that rejects a secret value
+names only its type, and DevEx never reports what is inside such a value.
+
+A catalog command's flags are redacted the same way: the setup plan and the
+install log print `--env=[redacted]` rather than the value. The two differ when
+the plugin is not installed yet, so its schema cannot be read at all. The log
+then replaces every flag value in the command, because a log file outlives the
+run and is shared. The plan keeps showing the values, because a plan you cannot
+read is a plan you cannot check, and it is on your own screen; once the plugin
+is installed, which is before any step runs, its secrets are redacted there
+too.
+
+## Settings DevEx reads itself
+
+`enabled` is the one setting DevEx consumes rather than forwarding. Setting it
+to `false` stops DevEx asking that plugin to do anything: no install,
+uninstall or other command runs through it.
+
+```yaml
+plugins:
+  package-manager-snap:
+    enabled: false
+```
+
+```
+Error: plugin package-manager-snap is disabled: remove `enabled: false` from plugins.package-manager-snap in your configuration to use it
+```
+
+A disabled plugin is still listed and still answers `devex plugin schema`, so
+it can be seen and the block that disabled it can be validated. DevEx reads a
+plugin's metadata and schema whether or not it is enabled; what the setting
+stops is the work.
+
+DevEx consumes `enabled` rather than forwarding it, so it is not a flag a
+plugin accepts: `--enabled` in a catalog command is reported as an unsupported
+flag.
+
+## Flags win over configuration
+
+A flag typed on a command line overrides the same key in `plugins.<name>`:
+
+```bash
+# plugins.package-manager-brew.cask is true, this run installs the formula
+devex plugin run package-manager-brew install --cask=false ripgrep
+```
+
+For paths, precedence and the rest of the configuration tree, see the
+[configuration overview](/configuration). For validation categories and
+severities, see [configuration validation](/configuration/validation).

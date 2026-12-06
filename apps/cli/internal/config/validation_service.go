@@ -37,6 +37,13 @@ const (
 	CategoryApplicationConflict  Category = "application_conflict"
 	CategoryDependencyNative     Category = "dependency_native"
 	CategoryInstallMethodPlanned Category = "install_method_planned"
+	// CategoryPluginSchema is a section that a plugin's own config schema
+	// rejected.
+	CategoryPluginSchema Category = "plugin_schema"
+	// CategoryPluginUnvalidated is a section the CLI could not check, because
+	// the plugin that owns its schema is not installed or could not be asked.
+	// The section is kept, not dropped.
+	CategoryPluginUnvalidated Category = "plugin_unvalidated"
 )
 
 // Diagnostic is one validation finding.
@@ -158,6 +165,18 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 	for _, e := range ValidateAgentsConfig(agentsCfg, agentsFile) {
 		result.Add(fromValidationError(SeverityError, CategorySchema, e))
 	}
+	// Sections plugins own are checked against the schemas they publish,
+	// which needs an installed plugin to ask: configuration loading leaves
+	// PluginSchemas unset and skips them.
+	// Plugin blocks come from the tiers just read, because validation runs
+	// before configuration is loaded into settings.
+	pluginBlocks := loaded.Plugins
+	if len(pluginBlocks) == 0 {
+		pluginBlocks = settings.Plugins
+	}
+	for _, d := range ValidatePluginSections(ctx, settings.PluginSchemas, pluginBlocks, dirs, apps, sources) {
+		result.Add(d)
+	}
 	return result, nil
 }
 
@@ -170,7 +189,12 @@ func RequireValidConfig(ctx context.Context, settings CrossPlatformSettings) err
 	if !result.Valid {
 		for _, d := range result.Diagnostics {
 			if d.Severity == SeverityError {
-				return fmt.Errorf("configuration validation failed: %s: %s: %s", d.File, d.Field, d.Message)
+				// A definition passed on the command line has no file.
+				where := d.Field
+				if d.File != "" {
+					where = d.File + ": " + where
+				}
+				return fmt.Errorf("configuration validation failed: %s: %s", where, d.Message)
 			}
 		}
 	}

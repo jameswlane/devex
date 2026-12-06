@@ -46,6 +46,19 @@ type CrossPlatformSettings struct {
 	DesktopEnvironments  DesktopEnvironmentsConfig  `mapstructure:",inline"`
 	Security             SecurityConfigField        `mapstructure:"security"`
 	Agents               AgentsConfig               `mapstructure:"agents"`
+	// Plugins holds the plugin-wide settings blocks under `plugins:`, keyed
+	// by plugin name. Each block belongs to its plugin: the CLI validates it
+	// against that plugin's settings schema and sends it in every request,
+	// without knowing any of its fields.
+	// An empty section is left out of a run fingerprint, so a run started
+	// without any plugin settings still resumes.
+	Plugins map[string]map[string]any `mapstructure:"plugins" json:",omitempty"`
+	// PluginSchemas, when set, validates the sections plugins own against
+	// the schemas those plugins publish. It is nil while configuration is
+	// loaded, because loading must not depend on the plugin system.
+	// It is a runtime object, never configuration, so it stays out of every
+	// serialization, including the fingerprint a run is resumed by.
+	PluginSchemas PluginSchemaChecker `mapstructure:"-" json:"-"`
 	// ResolvedSecurity, when set, is the effective command-security policy
 	// resolved for a confirmed install. It is used instead of resolving the
 	// embedded settings or reading security.yaml again.
@@ -638,6 +651,13 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 			return CrossPlatformSettings{}, fmt.Errorf("decode config directory %s: %w", configDir, err)
 		}
 		for key, value := range tier.AllSettings() {
+			if key == "plugins" {
+				// Each block under `plugins:` belongs to one plugin, so a
+				// tier that configures one plugin must not drop what a lower
+				// tier said about the others.
+				v.Set(key, mergePluginSections(v.Get(key), value))
+				continue
+			}
 			v.Set(key, value)
 		}
 		if tierAgents, ok, err := loadTierAgentsConfig(configDir); err != nil {

@@ -1,0 +1,501 @@
+package pluginschema_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+// sampleItem is a custom plugin type's own provider section: its fields are
+// the plugin's, and the CLI learns them only from the schema.
+type sampleItem struct {
+	sdk.ItemBase
+	Tap      string `json:"tap,omitempty" devex:"source=tap"`
+	Cask     bool   `json:"cask,omitempty"`
+	Registry struct {
+		URL   string `json:"url" devex:"required,source=url"`
+		Token string `json:"token,omitempty" devex:"secret"`
+	} `json:"registry,omitempty"`
+}
+
+// sampleSettings is the custom plugin's plugin-wide block. Like a real
+// plugin's it declares only the plugin's own settings: the CLI's own `enabled`
+// is added to the published schema by the SDK.
+type sampleSettings struct {
+	Tap     string   `json:"tap,omitempty" devex:"source=tap"`
+	Cask    bool     `json:"cask,omitempty"`
+	Token   string   `json:"token,omitempty" devex:"secret"`
+	Scope   string   `json:"scope,omitempty" devex:"enum=user|system"`
+	Retries int      `json:"retries,omitempty"`
+	Mirrors []string `json:"mirrors,omitempty" devex:"source=url"`
+	// A plugin may name a field in any case its own decoder reads.
+	APIToken string `json:"apiToken,omitempty" devex:"secret"`
+	// A required setting may come from the block or from a command's flags.
+	Channel string `json:"channel" devex:"required"`
+	// A secret list: what is wrong inside it is reported at the list.
+	Secrets []string `json:"secrets,omitempty" devex:"secret"`
+}
+
+// fakeSource stands in for the plugin system: it serves a plugin binary on
+// disk and counts how often the plugin was actually asked for its schema.
+type fakeSource struct {
+	plugins map[string]sdk.PluginMetadata
+	schema  map[string]any
+	fetches int
+	err     error
+}
+
+func (f *fakeSource) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
+	return f.plugins
+}
+
+func (f *fakeSource) RunInstalledPlugin(_ context.Context, name string, req sdk.Request, _ sdk.PluginRunOptions) (sdk.Response, error) {
+	if f.err != nil {
+		return sdk.Response{}, f.err
+	}
+	Expect(req.Command).To(Equal(sdk.CommandSchema))
+	Expect(f.plugins).To(HaveKey(name))
+	f.fetches++
+	data, err := json.Marshal(f.schema)
+	Expect(err).ToNot(HaveOccurred())
+	return sdk.Response{Results: []sdk.Result{{Item: sdk.CommandSchema, Status: sdk.StatusPlanned, Data: data}}}, nil
+}
+
+// writeBinary creates a stand-in plugin binary with the given contents, so
+// the schema cache has a real file to checksum.
+func writeBinary(dir, name, contents string) string {
+	path := filepath.Join(dir, name)
+	Expect(os.WriteFile(path, []byte(contents), 0o700)).To(Succeed())
+	return path
+}
+
+func sampleSchema(name, version string) map[string]any {
+	doc := sdk.SchemaDocument(name, version, reflect.TypeOf(sampleItem{}), reflect.TypeOf(sampleSettings{}))
+	var round map[string]any
+	data, err := json.Marshal(doc)
+	Expect(err).ToNot(HaveOccurred())
+	Expect(json.Unmarshal(data, &round)).To(Succeed())
+	return round
+}
+
+var _ = Describe("Plugin-owned schemas", func() {
+	const plugin = "package-manager-sample"
+
+	var (
+		home   string
+		source *fakeSource
+		store  *pluginschema.Store
+		ctx    context.Context
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		home = GinkgoT().TempDir()
+		binaryDir := GinkgoT().TempDir()
+		source = &fakeSource{
+			plugins: map[string]sdk.PluginMetadata{plugin: {
+				PluginInfo: sdk.PluginInfo{Name: plugin, Version: "1.0.0", APIVersion: sdk.APIVersion},
+				Path:       writeBinary(binaryDir, plugin, "v1 binary"),
+			}},
+			schema: sampleSchema(plugin, "1.0.0"),
+		}
+		store = pluginschema.NewStore(home, source)
+	})
+
+	Describe("loading", func() {
+		It("reads the item and settings sections the plugin publishes", func() {
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(doc.Plugin).To(Equal(plugin))
+			Expect(doc.Version).To(Equal("1.0.0"))
+			Expect(doc.Checksum).ToNot(BeEmpty())
+			Expect(doc.Item).To(HaveKey("properties"))
+			Expect(doc.Settings).To(HaveKey("properties"))
+		})
+
+		It("asks a plugin once and serves the rest from the cache", func() {
+			_, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			// A second process reads the same cache from disk.
+			_, err = pluginschema.NewStore(home, source).Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(source.fetches).To(Equal(1))
+		})
+
+		It("reads the schema again after the plugin is upgraded", func() {
+			_, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+
+			upgraded := source.plugins[plugin]
+			upgraded.Version = "2.0.0"
+			Expect(os.WriteFile(upgraded.Path, []byte("v2 binary, longer"), 0o700)).To(Succeed())
+			source.plugins[plugin] = upgraded
+			source.schema = sampleSchema(plugin, "2.0.0")
+
+			doc, err := pluginschema.NewStore(home, source).Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(doc.Version).To(Equal("2.0.0"))
+			Expect(source.fetches).To(Equal(2))
+		})
+
+		It("reads the schema again when a rebuilt binary keeps its version", func() {
+			first, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.WriteFile(source.plugins[plugin].Path, []byte("rebuilt binary"), 0o700)).To(Succeed())
+
+			second, err := pluginschema.NewStore(home, source).Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(source.fetches).To(Equal(2))
+			Expect(second.Checksum).ToNot(Equal(first.Checksum))
+		})
+
+		It("reads the schema again for a replacement that kept its timestamp", func() {
+			first, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+
+			// A replacement of the same size at the same version, copied with
+			// its modification time preserved, is a different binary with
+			// possibly different annotations.
+			path := source.plugins[plugin].Path
+			info, err := os.Stat(path)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.WriteFile(path, []byte("v1 BINARY"), 0o700)).To(Succeed())
+			Expect(os.Chtimes(path, info.ModTime(), info.ModTime())).To(Succeed())
+
+			second, err := pluginschema.NewStore(home, source).Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(source.fetches).To(Equal(2))
+			Expect(second.Checksum).ToNot(Equal(first.Checksum))
+		})
+
+		It("reports a plugin that is not installed as unavailable", func() {
+			_, err := store.Load(ctx, "package-manager-absent")
+			Expect(err).To(MatchError(pluginschema.ErrUnavailable))
+			Expect(err.Error()).To(ContainSubstring("not installed"))
+		})
+
+		It("reports a plugin that cannot be run as unavailable", func() {
+			source.err = errors.New("offline: no plugin binary could be started")
+			_, err := store.Load(ctx, plugin)
+			Expect(err).To(MatchError(pluginschema.ErrUnavailable))
+			Expect(err.Error()).To(ContainSubstring("offline"))
+		})
+	})
+
+	Describe("validating a plugins block", func() {
+		var checker *pluginschema.Checker
+
+		BeforeEach(func() { checker = pluginschema.NewChecker(store) })
+
+		It("accepts a block the plugin's schema allows", func() {
+			findings := checker.CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"tap": "jesseduffield/lazydocker", "scope": "user", "retries": 2, "enabled": true},
+			})
+			Expect(findings).To(BeEmpty())
+		})
+
+		It("names the file and a pointer to a field of the wrong type", func() {
+			findings := checker.CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"tap": true},
+			})
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].File).To(Equal("plugins.yaml"))
+			Expect(findings[0].Field).To(Equal("plugins." + plugin + "/tap"))
+			Expect(findings[0].Message).To(Equal("expected string, got true"))
+			Expect(findings[0].Unvalidated).To(BeFalse())
+		})
+
+		It("rejects a field the plugin does not define", func() {
+			findings := checker.CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"taps": "homebrew/core"},
+			})
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Field).To(Equal("plugins." + plugin + "/taps"))
+			Expect(findings[0].Message).To(ContainSubstring(`unknown field "taps"`))
+			Expect(findings[0].Message).To(ContainSubstring(`did you mean "tap"?`))
+		})
+
+		It("rejects a value outside an enumeration", func() {
+			findings := checker.CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"scope": "everywhere"},
+			})
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Message).To(Equal("must be one of user, system"))
+		})
+
+		It("locates a field inside a list", func() {
+			findings := checker.CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"mirrors": []any{"https://one.example", 7}},
+			})
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Field).To(Equal("plugins." + plugin + "/mirrors/1"))
+		})
+
+		It("reports a block it could not check instead of dropping it", func() {
+			findings := checker.CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				"package-manager-absent": {"anything": "goes"},
+			})
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Unvalidated).To(BeTrue())
+			Expect(findings[0].Field).To(Equal("plugins.package-manager-absent"))
+			Expect(findings[0].Message).To(ContainSubstring("not checked"))
+		})
+
+		It("reports every block when no plugin system is available", func() {
+			findings := pluginschema.NewChecker(nil).CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"tap": true},
+			})
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Unvalidated).To(BeTrue())
+		})
+	})
+
+	Describe("validating the flags of a plugin command", func() {
+		It("accepts a boolean flag the provider decodes from its text", func() {
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				plugin+" ensure-installed --cask=false")
+			Expect(findings).To(BeEmpty())
+		})
+
+		It("refuses a flag naming a setting the CLI consumes itself", func() {
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				plugin+" ensure-installed --enabled=false")
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Message).To(Equal(
+				"unsupported flag --enabled; this provider accepts --apiToken, --cask, --channel, --mirrors, --retries, --scope, --secrets, --tap, --token"))
+		})
+
+		It("stays quiet about a catalog command whose plugin is not installed", func() {
+			// Every shipped install option names the plugin that runs it, and
+			// on a fresh machine none of them is installed yet. Those flags
+			// are not a section the user wrote, so an unreadable schema is
+			// nothing to report.
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				"package-manager-absent ensure-installed --cask=false")
+			Expect(findings).To(BeEmpty())
+		})
+
+		It("stays quiet about a command that needs a newer plugin than is installed", func() {
+			// The install updates the plugin first, so these flags will meet
+			// the newer release's schema, not the one installed here.
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				plugin+"@2.0.0 ensure-installed --casks=false")
+			Expect(findings).To(BeEmpty())
+		})
+
+		It("checks a command whose plugin requirement the installed version meets", func() {
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				plugin+"@1.0.0 ensure-installed --casks=false")
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Message).To(Equal(`unsupported flag --casks; did you mean "cask"?`))
+		})
+
+		It("names the closest flag when one is misspelled", func() {
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				plugin+" ensure-installed --casks=false")
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Message).To(Equal(`unsupported flag --casks; did you mean "cask"?`))
+			Expect(findings[0].App).To(Equal("Sample"))
+		})
+
+		It("redacts a secret flag value in a command it shows the user", func() {
+			shown := pluginschema.NewChecker(store).RedactCommand(ctx,
+				plugin+" install --token=ghp_do_not_print_me --tap=sample/tap lazydocker")
+			Expect(shown).To(Equal(plugin + " install --token=" + pluginschema.RedactedValue + " --tap=sample/tap lazydocker"))
+		})
+
+		It("replaces every flag value when the plugin's schema cannot be read", func() {
+			// The first install of a plugin runs before its schema can be
+			// read, so no value may be printed.
+			shown := pluginschema.NewChecker(store).RedactCommand(ctx,
+				"package-manager-absent install --token=ghp_do_not_print_me --cask=true lazydocker")
+			Expect(shown).To(Equal(
+				"package-manager-absent install --token=" + pluginschema.RedactedValue +
+					" --cask=" + pluginschema.RedactedValue + " lazydocker"))
+		})
+
+		It("keeps a command readable on screen while hiding its secret", func() {
+			shown := pluginschema.NewChecker(store).RedactKnownSecrets(ctx,
+				plugin+" install --token=ghp_do_not_print_me --cask=true lazydocker")
+			Expect(shown).To(Equal(
+				plugin + " install --token=" + pluginschema.RedactedValue + " --cask=true lazydocker"))
+		})
+
+		It("shows a command whose schema cannot be read on screen", func() {
+			command := "package-manager-absent install --token=ghp_do_not_print_me"
+			Expect(pluginschema.NewChecker(store).RedactKnownSecrets(ctx, command)).To(Equal(command))
+		})
+
+		It("accepts a block that leaves a required setting to a command's flags", func() {
+			findings := pluginschema.NewChecker(store).CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"tap": "sample/tap"},
+			})
+			Expect(findings).To(BeEmpty())
+		})
+
+		It("accepts a flag when a required setting came from the plugin's block", func() {
+			// Required settings reach the provider from the block and the
+			// command together, so neither alone must carry all of them.
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				plugin+" ensure-installed --cask=true")
+			Expect(findings).To(BeEmpty())
+		})
+	})
+
+	Describe("a setting the plugin requires", func() {
+		It("reports it missing from a section that must be complete", func() {
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			issues := pluginschema.Validate(doc.Item, map[string]any{"registry": map[string]any{}})
+			Expect(issues).To(HaveLen(1))
+			Expect(issues[0].String()).To(Equal("/registry/url: is required"))
+		})
+
+		It("accepts it written in another case, as the plugin decodes it", func() {
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			issues := pluginschema.Validate(doc.Item, map[string]any{
+				"registry": map[string]any{"URL": "https://registry.example"},
+			})
+			Expect(issues).To(BeEmpty())
+		})
+	})
+
+	Describe("secrets", func() {
+		It("never shows a value the plugin marked x-devex-secret", func() {
+			shown := pluginschema.NewChecker(store).SecretsOf(ctx, plugin, map[string]any{
+				"tap":   "jesseduffield/lazydocker",
+				"token": "ghp_do_not_print_me",
+			})
+			Expect(shown).To(Equal(map[string]any{
+				"tap":   "jesseduffield/lazydocker",
+				"token": pluginschema.RedactedValue,
+			}))
+		})
+
+		It("keeps a rejected secret value out of the message that rejects it", func() {
+			findings := pluginschema.NewChecker(store).CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"token": 123456},
+			})
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Message).To(Equal("expected string, got " + pluginschema.RedactedValue))
+			Expect(findings[0].Message).ToNot(ContainSubstring("123456"))
+		})
+
+		It("keeps a rejected secret element out of the message that rejects it", func() {
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			issues := pluginschema.ValidateShape(doc.Settings, map[string]any{
+				"token": map[string]any{"nested": "ghp_do_not_print_me"},
+			})
+			Expect(issues).To(HaveLen(1))
+			Expect(issues[0].String()).To(Equal("/token: expected string, got a mapping"))
+		})
+
+		It("reads a key the configuration loader lowercased", func() {
+			findings := pluginschema.NewChecker(store).CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"apitoken": "ghp_do_not_print_me"},
+			})
+			Expect(findings).To(BeEmpty())
+
+			shown := pluginschema.NewChecker(store).SecretsOf(ctx, plugin, map[string]any{
+				"apitoken": "ghp_do_not_print_me",
+			})
+			Expect(shown).To(Equal(map[string]any{"apitoken": pluginschema.RedactedValue}))
+		})
+
+		It("reports a wrong value inside a secret without naming what is inside", func() {
+			findings := pluginschema.NewChecker(store).CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"mirrors": []any{"https://one.example"}, "token": "ok"},
+			})
+			Expect(findings).To(BeEmpty())
+
+			// A list the plugin marked secret is still checked, and what is
+			// wrong is reported at the list, not at an element.
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			issues := pluginschema.ValidateShape(doc.Settings, map[string]any{
+				"secrets": []any{123456},
+			})
+			Expect(issues).To(HaveLen(1))
+			Expect(issues[0].Pointer).To(Equal("/secrets"))
+			Expect(issues[0].Message).To(Equal("does not match what this plugin accepts here"))
+		})
+
+		It("finds a secret a hand-written schema declares in an alternative branch", func() {
+			// A plugin may publish its own schema instead of one generated
+			// from its types, and put a property in a oneOf branch.
+			branched := map[string]any{
+				"type": "object",
+				"oneOf": []any{
+					map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"token": map[string]any{"type": "string", sdk.AnnotationSecret: true},
+						},
+					},
+					map[string]any{"type": "object", "properties": map[string]any{"tap": map[string]any{"type": "string"}}},
+				},
+			}
+			Expect(pluginschema.SecretFields(branched)).To(Equal(map[string]bool{"token": true}))
+			Expect(pluginschema.Redact(branched, map[string]any{"token": "ghp_do_not_print_me"})).
+				To(Equal(map[string]any{"token": pluginschema.RedactedValue}))
+		})
+
+		It("redacts a whole block whose schema it cannot read", func() {
+			shown := pluginschema.NewChecker(store).SecretsOf(ctx, "package-manager-absent", map[string]any{
+				"token": "ghp_do_not_print_me",
+			})
+			Expect(shown).To(Equal(map[string]any{"token": pluginschema.RedactedValue}))
+		})
+	})
+
+	Describe("sources a plugin will trust", func() {
+		It("reports every annotated value with its kind", func() {
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			sources := pluginschema.Sources(doc.Settings, map[string]any{
+				"tap":     "jesseduffield/lazydocker",
+				"mirrors": []any{"https://one.example", "https://two.example"},
+			})
+			Expect(sources).To(ConsistOf(
+				pluginschema.Source{Kind: "url", Value: "https://one.example", Pointer: "/mirrors/0"},
+				pluginschema.Source{Kind: "url", Value: "https://two.example", Pointer: "/mirrors/1"},
+				pluginschema.Source{Kind: "tap", Value: "jesseduffield/lazydocker", Pointer: "/tap"},
+			))
+		})
+	})
+
+	Describe("the settings sent to a plugin", func() {
+		It("keeps the plugin's own keys and drops the ones the CLI reads", func() {
+			Expect(pluginschema.ProviderSettings(map[string]any{"tap": "a", "enabled": false})).
+				To(Equal(map[string]any{"tap": "a"}))
+			Expect(pluginschema.ProviderSettings(map[string]any{"enabled": true})).To(BeNil())
+			Expect(pluginschema.ProviderSettings(nil)).To(BeNil())
+		})
+
+		It("reads enabled: false as a plugin the user turned off", func() {
+			Expect(pluginschema.Disabled(map[string]any{"enabled": false})).To(BeTrue())
+			Expect(pluginschema.Disabled(map[string]any{"enabled": "false"})).To(BeTrue())
+			Expect(pluginschema.Disabled(map[string]any{"enabled": true})).To(BeFalse())
+			Expect(pluginschema.Disabled(nil)).To(BeFalse())
+		})
+	})
+})

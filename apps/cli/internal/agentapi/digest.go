@@ -107,6 +107,9 @@ func ResolveExecution(ctx context.Context, s config.CrossPlatformSettings, r Pla
 	if err != nil {
 		return ExecutionSnapshot{Plan: plan}, APIError(err)
 	}
+	// Plugin settings reach the plugins that execute the plan, so a plan
+	// confirmed under one set of settings must not run under another. They are
+	// hashed, never shown, so a secret among them stays unprinted.
 	data, err := json.Marshal(struct {
 		Roots       []types.CrossPlatformApp
 		Plan        Plan
@@ -115,7 +118,8 @@ func ResolveExecution(ctx context.Context, s config.CrossPlatformSettings, r Pla
 		Trust       ExecutionTrust
 		Security    *security.SecurityConfig
 		Inputs      execinputs.Inputs
-	}{roots, plan, definitions, policy, trust, securityConfig, inputs})
+		Plugins     map[string]map[string]any
+	}{roots, plan, definitions, policy, trust, securityConfig, inputs, merged.Plugins})
 	if err != nil {
 		return ExecutionSnapshot{Plan: plan}, APIError(fmt.Errorf("encode the plan digest: %w", err))
 	}

@@ -18,6 +18,7 @@ devex plugin update tool-stackdetector tool-shell
 devex plugin update --all
 devex plugin remove tool-stackdetector
 devex plugin registry
+devex plugin schema package-manager-brew
 ```
 
 ## List and inspect
@@ -36,9 +37,25 @@ devex plugin registry
 devex --offline plugin run tool-stackdetector detect --path=.
 ```
 
+A run also carries the plugin's block from `plugins:` in your configuration, with
+the flags you type winning over the configured values. A plugin configured with
+`enabled: false` is refused.
+
 Arguments after `<command>` are converted into a structured protocol v2 JSON request: flag values must be inline (`--key=value` or `-k=value`), a bare `--flag` means `true`, repeated value flags form a list, dashes in keys become underscores (`--with-volumes` becomes `with_volumes`), and positional words become item IDs. Because values must be inline, `--cask docker` sets `cask=true` with item `docker`. Pass `--help` before `--` to print command help without running the plugin.
 
 DevEx writes the request to a private temporary run directory (`0700`, files `0600`) and invokes `<plugin> --request <dir>/request.json --response <dir>/events.ndjson`. The request is not sent on stdin, so `stdin`, `stdout`, and `stderr` stay attached to your terminal for interactive prompts, sudo elevation, and live output on Unix and Windows. DevEx preserves the child's nonzero exit status and cancels the child when interrupted. `is-installed` exits nonzero when any requested item is absent; `describe` and `schema` print their JSON data to stdout. Use `devex plugin info <name>` to discover supported commands.
+
+## Schema
+
+`schema <name>` prints the config schema the plugin owns, together with the
+plugin version and the checksum of the binary that produced it. The `settings`
+section is the block allowed under `plugins.<name>` in your configuration; the
+`item` section is the provider section a catalog install option may carry. The
+schema is read from the installed plugin and cached under
+`~/.cache/devex/plugin-schemas` by plugin name, version and checksum, so
+upgrading a plugin reads it again. A plugin disabled with `enabled: false`
+still answers. Plugins answer the same request themselves through
+`<plugin> --schema`. See [plugin settings](/configuration/plugins).
 
 ## Update
 

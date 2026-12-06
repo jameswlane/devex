@@ -14,12 +14,12 @@ import (
 // DockerItem is the per-item payload accepted by the Docker plugin.
 type DockerItem struct {
 	sdk.PackagesItem
-	Image       string   `json:"image,omitempty"`
+	Image       string   `json:"image,omitempty" devex:"source=image,description=Image reference that is pulled and run"`
 	Container   string   `json:"container,omitempty"`
 	Name        string   `json:"name,omitempty"`
 	Ports       []string `json:"ports,omitempty"`
 	Port        string   `json:"port,omitempty"`
-	Env         []string `json:"env,omitempty"`
+	Env         []string `json:"env,omitempty" devex:"secret,description=Environment values passed into the container"`
 	Volumes     []string `json:"volumes,omitempty"`
 	Volume      string   `json:"volume,omitempty"`
 	Restart     string   `json:"restart,omitempty"`
@@ -30,7 +30,7 @@ type DockerItem struct {
 	Tag         string   `json:"tag,omitempty"`
 	File        string   `json:"file,omitempty"`
 	Context     string   `json:"context,omitempty"`
-	BuildArgs   []string `json:"build_args,omitempty"`
+	BuildArgs   []string `json:"build_args,omitempty" devex:"secret,description=Values passed into the image build"`
 	Target      string   `json:"target,omitempty"`
 	NoCache     bool     `json:"no_cache,omitempty"`
 	Pull        bool     `json:"pull,omitempty"`
@@ -79,7 +79,7 @@ type DockerSettings struct {
 	Name        string         `json:"name,omitempty"`
 	Port        sdk.StringList `json:"port,omitempty"`
 	Ports       sdk.StringList `json:"ports,omitempty"`
-	Env         sdk.StringList `json:"env,omitempty"`
+	Env         sdk.StringList `json:"env,omitempty" devex:"secret,description=Environment values passed into the container"`
 	Volume      sdk.StringList `json:"volume,omitempty"`
 	Volumes     sdk.StringList `json:"volumes,omitempty"`
 	Restart     string         `json:"restart,omitempty"`
@@ -95,8 +95,8 @@ type DockerSettings struct {
 	Tag         string         `json:"tag,omitempty"`
 	File        string         `json:"file,omitempty"`
 	Context     string         `json:"context,omitempty"`
-	BuildArg    sdk.StringList `json:"build_arg,omitempty"`
-	BuildArgs   sdk.StringList `json:"build_args,omitempty"`
+	BuildArg    sdk.StringList `json:"build_arg,omitempty" devex:"secret,description=Value passed into the image build"`
+	BuildArgs   sdk.StringList `json:"build_args,omitempty" devex:"secret,description=Values passed into the image build"`
 	Target      string         `json:"target,omitempty"`
 	NoCache     bool           `json:"no_cache,omitempty"`
 	Pull        bool           `json:"pull,omitempty"`

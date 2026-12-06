@@ -27,9 +27,9 @@ type APTVersion struct {
 // APTItem is the per-item payload accepted by the APT plugin.
 type APTItem struct {
 	sdk.PackagesItem
-	KeyURL         string `json:"key_url,omitempty"`
+	KeyURL         string `json:"key_url,omitempty" devex:"source=key,description=URL of the signing key this repository is trusted by"`
 	KeyPath        string `json:"key_path,omitempty"`
-	SourceLine     string `json:"source_line,omitempty"`
+	SourceLine     string `json:"source_line,omitempty" devex:"source=repository,description=APT source line the packages are installed from"`
 	SourceFile     string `json:"source_file,omitempty"`
 	RequireDearmor bool   `json:"require_dearmor,omitempty"`
 	Query          string `json:"query,omitempty"`
@@ -70,9 +70,9 @@ type APTSettings struct {
 	Upgradable     bool   `json:"upgradable,omitempty"`
 	Manual         bool   `json:"manual,omitempty"`
 	Query          string `json:"query,omitempty"`
-	KeyURL         string `json:"key_url,omitempty"`
+	KeyURL         string `json:"key_url,omitempty" devex:"source=key,description=URL of the signing key this repository is trusted by"`
 	KeyPath        string `json:"key_path,omitempty"`
-	SourceLine     string `json:"source_line,omitempty"`
+	SourceLine     string `json:"source_line,omitempty" devex:"source=repository,description=APT source line the packages are installed from"`
 	SourceFile     string `json:"source_file,omitempty"`
 	RequireDearmor bool   `json:"require_dearmor,omitempty"`
 	FixIssues      bool   `json:"fix_issues,omitempty"`

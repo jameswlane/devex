@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -482,6 +483,17 @@ func runPluginCommand(ctx context.Context, executor pluginExecutor, command stri
 	}
 	_, err = executor.RunPlugin(ctx, plugin, req)
 	return err
+}
+
+// RedactPluginCommand returns a plugin install method command safe to log:
+// every flag value the plugin marked x-devex-secret is replaced, and when no
+// schema can be read, including when no plugin bootstrap is initialized, every
+// flag value is.
+func RedactPluginCommand(ctx context.Context, command string) string {
+	if pluginBootstrap == nil {
+		return pluginschema.RedactFlagValues(command)
+	}
+	return pluginschema.NewChecker(pluginBootstrap.Schemas()).RedactCommand(ctx, command)
 }
 
 // RunPluginCommand runs a plugin install method command through the

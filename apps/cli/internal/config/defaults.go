@@ -36,4 +36,5 @@ var CrossPlatformFiles = []string{
 	"windows.yaml",
 	"security.yaml",
 	"agents.yaml",
+	"plugins.yaml",
 }

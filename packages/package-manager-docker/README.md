@@ -31,6 +31,31 @@ devex package-manager docker pull node:20
 devex package-manager docker health
 ```
 
+## 🔧 Configuration
+
+This plugin owns its configuration schema. Read it with:
+
+```bash
+devex plugin schema package-manager-docker
+```
+
+Settings go in the plugin's block in `~/.config/devex/config/plugins.yaml`, and DevEx
+validates the block against the schema before anything runs:
+
+```yaml
+plugins:
+  package-manager-docker:
+    add_user: true
+    restart: unless-stopped
+    env:
+      - REGISTRY_TOKEN=…
+```
+
+`image` is annotated `x-devex-source: image`, so the images a configuration runs can be
+listed whatever the plugin is. `env`, `build_arg` and
+`build_args` are annotated `x-devex-secret`, so DevEx never prints their
+values in a plan, a log or `devex config show`.
+
 ## 🚀 Platform Support
 
 - **Linux**: All distributions with Docker Engine support
