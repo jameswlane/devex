@@ -171,13 +171,27 @@ func (p *GNOMEPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitt
 	if p.provider == nil {
 		p.initProvider(p.BasePlugin.Info())
 	}
-	if req.Command == sdk.CommandDescribe && strings.TrimSpace(req.TargetCommand) == "" {
+	if req.Command == sdk.CommandDescribe && planDescribe(req) {
 		if req.APIVersion != sdk.APIVersion {
 			return nil, fmt.Errorf("plugin %s requires request api_version %d, got %d", p.Info().Name, sdk.APIVersion, req.APIVersion)
 		}
 		return p.handlePlanDescribe(ctx, req)
 	}
 	return p.provider.ExecuteRequest(ctx, req, emitter)
+}
+
+// planDescribe reports whether describe returns the raw command plan that
+// setup consent and --expected-plan hash. devex plugin run describe
+// install-fonts names the plan as its target; the SDK's structured preview
+// of the same command always sets dry_run and gets a Description instead.
+func planDescribe(req sdk.Request) bool {
+	switch strings.TrimSpace(req.TargetCommand) {
+	case "":
+		return true
+	case "install-extensions", "install-fonts":
+		return !req.Options.DryRun
+	}
+	return false
 }
 
 func (p *GNOMEPlugin) handlePlanDescribe(ctx context.Context, req sdk.Request) ([]sdk.Result, error) {
@@ -196,6 +210,10 @@ func (p *GNOMEPlugin) handlePlanDescribe(ctx context.Context, req sdk.Request) (
 			}
 		}
 		items = append(items, item)
+	}
+	// devex plugin run names the plan as a target: describe install-fonts hack.
+	if target := strings.TrimSpace(req.TargetCommand); target != "" {
+		items = append([]GNOMEItem{{ID: target}}, items...)
 	}
 
 	if len(items) == 0 {

@@ -174,6 +174,21 @@ var _ = Describe("Distribution font install contracts", func() {
 		Expect(fm.InstallFonts(context.Background(), []string{"hack"}, hash, true)).To(MatchError(ContainSubstring("plan changed")))
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})
+	It("serves the hashable font plan when devex plugin run names install-fonts as the describe target", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
+		req := sdktest.NewRequest(sdk.CommandDescribe).
+			TargetCommand("install-fonts").
+			Item(KDEItem{ID: "hack"}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewKDEPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		var plan [][]string
+		Expect(json.Unmarshal(resp.Results[0].Data, &plan)).To(Succeed())
+		Expect(plan).To(Equal([][]string{{"dnf", "install", "-y", "source-foundry-hack-fonts"}}))
+		Expect(recorder.Calls("dnf")).To(BeEmpty())
+	})
 	It("routes font previews without a desktop session", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")

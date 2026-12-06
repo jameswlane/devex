@@ -76,6 +76,28 @@ var _ = Describe("Declared extensions", func() {
 		recorder.Script("gdbus", []string{"call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method", "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "ShellVersion"}, sdktest.Response{Stdout: "(<'48.2'>,)\n"})
 		write(true)
 	})
+	It("serves the hashable plan when devex plugin run names install-extensions as the describe target", func() {
+		req := sdktest.NewRequest("describe").
+			TargetCommand("install-extensions").
+			Settings(map[string]any{"extensions": declaration}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		var commands [][]string
+		Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
+		Expect(run(fmt.Sprintf("%x", sha256.Sum256(resp.Results[0].Data)))).To(Succeed())
+	})
+	It("keeps the structured preview for a dry-run describe of install-extensions", func() {
+		req := sdktest.NewRequest("describe").
+			TargetCommand("install-extensions").
+			Settings(map[string]any{"extensions": declaration}).
+			Build()
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Command).To(Equal("install-extensions"))
+		Expect(desc.Actions).NotTo(BeEmpty())
+	})
 	It("previews without tools, session, cache writes, or network and executes exactly the native argv", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
 		req := sdktest.NewRequest("describe").
