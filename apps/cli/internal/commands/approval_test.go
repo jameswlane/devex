@@ -31,7 +31,14 @@ var _ = Describe("Install with an organization plan approval", func() {
 		installed                 []string
 		installErrs               []error
 	)
-	git := types.CrossPlatformApp{Name: "git", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"}, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "git"}, Windows: types.OSConfig{InstallMethod: "winget", InstallCommand: "git"}}
+	git := types.CrossPlatformApp{
+		Name: "git",
+		Install: []types.InstallOption{
+			{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}},
+			{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"git"}}},
+			{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"git"}}},
+		},
+	}
 
 	BeforeEach(func() {
 		viper.Reset()

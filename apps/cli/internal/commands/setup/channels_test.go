@@ -28,25 +28,33 @@ func channelSetupSettings(homeDir string) config.CrossPlatformSettings {
 				Description: "Moonshot AI coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux: types.OSConfig{
-					InstallMethod:   "curlpipe",
-					DownloadURL:     "https://code.kimi.com/kimi-code/install.sh",
-					InstallScope:    "user",
-					OfficialSupport: true,
-					Alternatives: []types.OSConfig{
-						{
-							InstallMethod:    "mise",
-							InstallCommand:   "node@lts npm:@moonshot-ai/kimi-code@latest",
-							UninstallCommand: "npm:@moonshot-ai/kimi-code",
-							OfficialSupport:  true,
-							Dependencies:     []string{"mise"},
+				Install: []types.InstallOption{
+					{
+						Provider:  "curlpipe",
+						Platforms: []string{"linux"},
+						Official:  true,
+						Scope:     "user",
+						Config:    map[string]any{"options": map[string]any{"url": "https://code.kimi.com/kimi-code/install.sh"}},
+					},
+					{
+						Provider:  "mise",
+						Platforms: []string{"linux"},
+						Official:  true,
+						DependsOn: []string{"mise"},
+						Config: map[string]any{
+							"packages": []string{"node@lts", "npm:@moonshot-ai/kimi-code@latest"},
+							"options":  map[string]any{"uninstall_command": "npm:@moonshot-ai/kimi-code"},
 						},
 					},
+					// Automated setup filters agents by the host it runs on; these
+					// entries keep Kimi Code selectable on macOS and Windows runners.
+					{
+						Provider:  "mise",
+						Platforms: []string{"macos", "windows"},
+						Official:  true,
+						Config:    map[string]any{"packages": []string{"node@24", "npm:@moonshot-ai/kimi-code@latest"}},
+					},
 				},
-				// Automated setup filters agents by the host it runs on; these
-				// blocks keep Kimi Code selectable on macOS and Windows runners.
-				MacOS:   types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:@moonshot-ai/kimi-code@latest", OfficialSupport: true},
-				Windows: types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:@moonshot-ai/kimi-code@latest", OfficialSupport: true},
 			},
 			{
 				Name:                "Ghostty",
@@ -54,17 +62,23 @@ func channelSetupSettings(homeDir string) config.CrossPlatformSettings {
 				Category:            "Optional Apps",
 				Default:             false,
 				DesktopEnvironments: []string{"gnome"},
-				Linux: types.OSConfig{
-					InstallMethod:    "apt",
-					InstallCommand:   "ghostty",
-					UninstallCommand: "ghostty",
-					OfficialSupport:  true,
-					Alternatives: []types.OSConfig{
-						{
-							InstallMethod:    "snap",
-							InstallCommand:   "ghostty --classic",
-							UninstallCommand: "ghostty",
-							OfficialSupport:  false,
+				Install: []types.InstallOption{
+					{
+						Provider:  "apt",
+						Platforms: []string{"linux"},
+						Official:  true,
+						Config: map[string]any{
+							"packages": []string{"ghostty"},
+							"options":  map[string]any{"uninstall_command": "ghostty"},
+						},
+					},
+					{
+						Provider:  "snap",
+						Platforms: []string{"linux"},
+						Official:  false,
+						Config: map[string]any{
+							"packages": []string{"ghostty"},
+							"options":  map[string]any{"flags": []string{"--classic"}, "uninstall_command": "ghostty"},
 						},
 					},
 				},
@@ -145,7 +159,7 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		}
 		Expect(kimiMise).NotTo(BeNil())
 		Expect(kimiMise.SelectedChannel()).To(Equal("mise"))
-		Expect(kimiMise.GetOSConfig().InstallMethod).To(Equal("mise"))
+		Expect(kimiMise.SelectedOption().Provider).To(Equal("mise"))
 		Expect(hasMiseSwitched).To(BeTrue())
 
 		// Confirmation view reflects the selected channel.
@@ -159,13 +173,14 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
 			Name:     "Sandboxed Agent",
 			Category: CategoryAICodingAgents,
-			Linux: types.OSConfig{
-				InstallMethod:        "curlpipe",
-				DownloadURL:          "https://example.invalid/install.sh",
-				InstallScope:         "user",
-				OfficialSupport:      true,
+			Install: []types.InstallOption{{
+				Provider:             "curlpipe",
+				Platforms:            []string{"linux"},
+				Official:             true,
+				Scope:                "user",
 				SandboxPrerequisites: []string{"Kimi Code"},
-			},
+				Config:               map[string]any{"options": map[string]any{"url": "https://example.invalid/install.sh"}},
+			}},
 		})
 		model := NewSetupModel(repo, settings, plat)
 		model.selections.selectedAIAgents["Sandboxed Agent"] = true
@@ -215,7 +230,7 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		}
 		Expect(ghostty).NotTo(BeNil())
 		Expect(ghostty.SelectedChannel()).To(Equal("snap"))
-		Expect(ghostty.GetOSConfig().InstallMethod).To(Equal("snap"))
+		Expect(ghostty.SelectedOption().Provider).To(Equal("snap"))
 	})
 
 	It("refuses channel switches in interactive setup before installed-state skip checks and before installing (S2)", func() {
@@ -355,7 +370,7 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		var saved types.CrossPlatformApp
 		Expect(json.Unmarshal([]byte(def), &saved)).To(Succeed())
 		Expect(saved.SelectedChannel()).To(Equal("mise"))
-		Expect(saved.GetOSConfig().InstallMethod).To(Equal("mise"))
+		Expect(saved.SelectedOption().Provider).To(Equal("mise"))
 
 		receipt, ok := inventory.ReadReceipt(repo, "Kimi Code")
 		Expect(ok).To(BeTrue())

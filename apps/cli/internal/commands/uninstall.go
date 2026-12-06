@@ -238,14 +238,19 @@ func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSet
 		if definition.Name == "" {
 			return types.AppConfig{}, fmt.Errorf("invalid installed definition for %s: application name is empty", name)
 		}
-		if !hasReceipt {
-			receipt, hasReceipt = inventory.ReadReceipt(repo, definition.Name)
-		}
-		if !hasReceipt {
-			return definition.ToLegacyAppConfig(), nil
-		}
-		if matched, ok := matchCrossPlatformAppToReceipt(definition, receipt); ok {
-			return matched.ToLegacyAppConfig(), nil
+		// Treat a pre-v2 saved definition (which decodes with zero install
+		// options) as absent so uninstall falls through to receipt/catalog/manual
+		// removal instead of returning an empty installer.
+		if len(definition.Install) > 0 {
+			if !hasReceipt {
+				receipt, hasReceipt = inventory.ReadReceipt(repo, definition.Name)
+			}
+			if !hasReceipt {
+				return definition.ToLegacyAppConfig(), nil
+			}
+			if matched, ok := matchCrossPlatformAppToReceipt(definition, receipt); ok {
+				return matched.ToLegacyAppConfig(), nil
+			}
 		}
 	}
 
@@ -266,7 +271,7 @@ func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSet
 	// (including legacy manager-only receipts) win over channel preferences.
 	normalized := normalizeInstallLookup(name)
 	for _, entry := range settings.GetAllApps() {
-		if normalizeInstallLookup(entry.Name) == normalized || normalizeInstallLookup(entry.GetOSConfig().InstallCommand) == normalized {
+		if normalizeInstallLookup(entry.Name) == normalized || normalizeInstallLookup(entry.SelectedOption().InstallCommand()) == normalized {
 			entryReceipt, hasEntryReceipt := receipt, hasReceipt
 			if !hasEntryReceipt {
 				entryReceipt, hasEntryReceipt = inventory.ReadReceipt(repo, entry.Name)

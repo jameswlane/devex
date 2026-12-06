@@ -29,37 +29,25 @@ func TestResolveAppsByNameAndCategory(t *testing.T) {
 				{
 					Name:     "Git",
 					Category: "development",
-					Linux: types.OSConfig{
-						InstallMethod:  "apt",
-						InstallCommand: "git",
-					},
+					Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}},
 				},
 				{
 					Name:     "Docker",
 					Category: "development",
-					Linux: types.OSConfig{
-						InstallMethod:  "apt",
-						InstallCommand: "docker",
-					},
+					Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"docker"}}}},
 				},
 				{
 					Name:     "zsh",
 					Category: "development",
 					Default:  true,
-					Linux: types.OSConfig{
-						InstallMethod:  "apt",
-						InstallCommand: "zsh",
-					},
+					Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"zsh"}}}},
 				},
 			},
 			Utilities: []types.CrossPlatformApp{
 				{
 					Name:     "jq",
 					Category: "utilities",
-					Linux: types.OSConfig{
-						InstallMethod:  "apt",
-						InstallCommand: "jq",
-					},
+					Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"jq"}}}},
 				},
 			},
 		},
@@ -68,10 +56,7 @@ func TestResolveAppsByNameAndCategory(t *testing.T) {
 				{
 					Name:     "PostgreSQL",
 					Category: "databases",
-					Linux: types.OSConfig{
-						InstallMethod:  "apt",
-						InstallCommand: "postgresql",
-					},
+					Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"postgresql"}}}},
 				},
 			},
 		},

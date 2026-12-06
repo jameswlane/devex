@@ -70,8 +70,8 @@ Warning: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-zyppe
 In JSON output the two cases carry the categories `plugin_schema` and
 `plugin_unvalidated`.
 
-Catalog entries whose install method is `plugin` are checked the same way: the
-flags of `install_command` and `uninstall_command` are the provider section
+Catalog entries whose install provider is `plugin` are checked the same way: the
+flags in `plugin.packages` and `plugin.options.uninstall_command` are the provider section
 such an entry carries, and they are validated against the plugin's settings
 schema before an install starts rather than failing part way through it. An
 entry whose plugin is not installed yet is passed over in silence: that plugin

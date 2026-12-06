@@ -18,22 +18,25 @@ Personal overrides use the same tree under `~/.devex/config/environments/`. This
 
 ## Programming languages
 
-Shipped language files use flat installation fields:
+Language files use the same application schema as `applications/`:
 
 ```yaml
 # environments/programming-languages/go.yaml
 name: Go
 description: Go programming language
 category: Programming Languages
-install_method: mise
-install_command: go@latest
-uninstall_command: go
 default: false
-dependencies:
+depends_on:
   - mise
+install:
+  - provider: mise
+    mise:
+      packages: [go@latest]
+      options:
+        uninstall_command: go
 ```
 
-Languages and shell applications also accept the cross-platform blocks described in [applications](/configuration/applications). They appear in `devex list available` alongside the application catalog.
+Languages and shell applications appear in `devex list available` alongside the application catalog.
 
 ## Fonts
 
@@ -58,17 +61,17 @@ Place optional shell installation definitions in `environments/shell/<shell>.yam
 name: zsh
 description: Z shell
 category: Shells
-install_method: apt
-install_command: zsh
-uninstall_command: zsh
 default: false
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [zsh]
 ```
 
-Use platform blocks when a shell needs a different installation method on another OS. A shell name recorded in init metadata is a preference; it does not replace an installation definition.
+Add additional entries to `install` when a shell needs a different provider on another OS. A shell name recorded in init metadata is a preference; it does not replace an installation definition.
 
 ```bash
 devex config edit environment
 devex config validate
 ```
-
-The legacy `environment.yaml`, `programming-languages.yaml`, `fonts.yaml`, and `shell.yaml` files remain readable with a deprecation warning. Move each list entry into a separate file in the relevant directory and remove its list wrapper.

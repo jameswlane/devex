@@ -13,6 +13,17 @@ import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 
 const platforms = ["linux", "macos", "windows"];
+const appLevelPlatformFields = [
+	"depends_on",
+	"conflicts",
+	"hooks",
+	"verify",
+	"system_requirements",
+	"config_files",
+	"themes",
+	"sandbox_prerequisites",
+	"setup_hint",
+];
 const webRoot = fileURLToPath(new URL("../", import.meta.url));
 
 async function yamlFiles(directory) {
@@ -33,24 +44,54 @@ function optionalBoolean(config, field) {
 	}
 }
 
-function platformInfo(config) {
-	if (!config) return null;
-	if (
-		typeof config.install_method !== "string" ||
-		(config.install_command != null &&
-			typeof config.install_command !== "string")
-	) {
-		throw new Error(
-			"platform requires an install_method string and optional install_command string",
-		);
+function osFamilyForPlatformSpec(spec) {
+	const withoutArch = spec.split("/")[0];
+	const target = withoutArch.split("@")[0].trim().toLowerCase();
+	if (!target) return null;
+	if (target === "macos" || target === "darwin") return "macos";
+	if (target === "windows") return "windows";
+	return "linux";
+}
+
+function supportedOSFamilies(installOptions) {
+	const supported = { linux: false, macos: false, windows: false };
+	for (const option of installOptions) {
+		if (!Array.isArray(option.platforms) || option.platforms.length === 0) {
+			supported.linux = true;
+			supported.macos = true;
+			supported.windows = true;
+			continue;
+		}
+		for (const raw of option.platforms) {
+			const family = osFamilyForPlatformSpec(raw);
+			if (family) supported[family] = true;
+		}
 	}
-	optionalBoolean(config, "official_support");
-	return {
-		installMethod: config.install_method,
-		installCommand: config.install_command ?? config.download_url ?? "",
-		alternatives: config.alternatives ?? [],
-		officialSupport: config.official_support ?? false,
-	};
+	return supported;
+}
+
+function validateInstallOptions(install) {
+	if (!Array.isArray(install) || install.length === 0) {
+		throw new Error("application requires a nonempty install array");
+	}
+	for (const option of install) {
+		if (!option || typeof option !== "object" || Array.isArray(option)) {
+			throw new Error("install entry must be an object");
+		}
+		if (typeof option.provider !== "string" || !option.provider.trim()) {
+			throw new Error("install entry requires a nonempty provider string");
+		}
+		if (
+			Object.hasOwn(option, "platforms") &&
+			(!Array.isArray(option.platforms) ||
+				option.platforms.some((value) => typeof value !== "string"))
+		) {
+			throw new Error("install entry platforms must be an array of strings");
+		}
+		optionalBoolean(option, "official");
+		optionalBoolean(option, "self_updating");
+	}
+	return install;
 }
 
 /** Generate the application catalog consumed by registry seeding. */
@@ -83,16 +124,12 @@ export async function generateTools({
 			if (names.has(app.name))
 				throw new Error(`Duplicate application: ${app.name}`);
 			names.add(app.name);
-			const platformData = Object.fromEntries(
-				platforms.map((platform) => [
-					platform,
-					platformInfo(app.all_platforms ?? app[platform]),
-				]),
-			);
-			if (!Object.values(platformData).some(Boolean)) {
-				throw new Error(
-					"application requires at least one installation platform",
-				);
+			const install = validateInstallOptions(app.install);
+			const platformData = { install };
+			for (const field of appLevelPlatformFields) {
+				if (Object.hasOwn(app, field) && app[field] !== undefined) {
+					platformData[field] = app[field];
+				}
 			}
 			tools.push({
 				name: app.name,
@@ -112,7 +149,9 @@ export async function generateTools({
 	const counts = Object.fromEntries(
 		platforms.map((platform) => [
 			platform,
-			tools.filter((tool) => tool.platforms[platform]).length,
+			tools.filter(
+				(tool) => supportedOSFamilies(tool.platforms.install)[platform],
+			).length,
 		]),
 	);
 	const catalog = {

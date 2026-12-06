@@ -9,6 +9,24 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
+// statusPackageName returns the native package identifier for status checks,
+// resolving structured Packages before falling back to InstallCommand or Name.
+func statusPackageName(app *types.AppConfig) string {
+	if app == nil {
+		return ""
+	}
+	if req, err := types.ResolvePackageInstall(app.InstallMethod, app.InstallCommand, app.Packages, app.Options); err == nil && len(req.Packages) > 0 {
+		return req.Packages[0]
+	}
+	if len(app.Packages) > 0 && strings.TrimSpace(app.Packages[0]) != "" {
+		return strings.TrimSpace(app.Packages[0])
+	}
+	if strings.TrimSpace(app.InstallCommand) != "" {
+		return strings.TrimSpace(app.InstallCommand)
+	}
+	return app.Name
+}
+
 // CheckRepositoryStatus verifies package manager registration and repository sources
 func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
 	var issues []string
@@ -16,10 +34,7 @@ func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
 	switch app.InstallMethod {
 	case "apt":
 		// Check if package is from official repositories
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		// Check package origin
 		cmd := exec.CommandContext(ctx, "apt-cache", "policy", packageName)
@@ -59,10 +74,7 @@ func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
 
 	case "dnf", "yum":
 		// Check DNF/YUM repository status
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		// Check which repository the package came from
 		var cmd *exec.Cmd
@@ -96,10 +108,7 @@ func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
 
 	case "pacman":
 		// Check Pacman repository status
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		// Check if package is from official repos or AUR
 		cmd := exec.CommandContext(ctx, "pacman", "-Qi", packageName)
@@ -129,10 +138,7 @@ func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
 
 	case "zypper":
 		// Check Zypper repository status
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		// Check package information
 		cmd := exec.CommandContext(ctx, "zypper", "info", packageName)
@@ -155,10 +161,7 @@ func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
 
 	case "brew":
 		// Check Homebrew repository status
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		// Check if package is from official Homebrew repositories
 		cmd := exec.CommandContext(ctx, "brew", "info", packageName)
@@ -178,10 +181,7 @@ func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
 
 	case "snap":
 		// Check Snap repository status
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		// Check snap info
 		cmd := exec.CommandContext(ctx, "snap", "info", packageName)
@@ -201,10 +201,7 @@ func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
 
 	case "flatpak":
 		// Check Flatpak repository status
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		// Check flatpak info
 		cmd := exec.CommandContext(ctx, "flatpak", "info", packageName)

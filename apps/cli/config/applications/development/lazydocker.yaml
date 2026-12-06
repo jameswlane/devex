@@ -4,79 +4,91 @@ category: Development Tools
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: jesseduffield/lazydocker/lazydocker
-  uninstall_command: lazydocker
-  official_support: true
-  brew_tap: jesseduffield/lazydocker
-  system_requirements:
-    docker_version: 20.10+
-    min_memory_mb: 512
-    min_disk_space_mb: 100
-  alternatives:
-    - channel: brew-core
-      install_method: brew
-      install_command: lazydocker
-      uninstall_command: lazydocker
-      official_support: true
-  dependencies:
-    - docker
-windows:
+install:
+  # Upstream's script installs to ${DIR:-$HOME/.local/bin}, so it must run as
+  # the invoking user, not under sudo where $HOME is root's home.
+  - provider: curlpipe
+    platforms: [linux]
+    official: true
+    scope: user
+    depends_on:
+      - docker
+    verify:
+      binary: lazydocker
+    system_requirements:
+      docker_version: 20.10+
+      min_memory_mb: 512
+      min_disk_space_mb: 100
+      required_services:
+        - docker
+    curlpipe:
+      options:
+        url: https://raw.githubusercontent.com/jesseduffield/lazydocker/master/scripts/install_update_linux.sh
+        uninstall_command: rm -f "$HOME/.local/bin/lazydocker"
+  - provider: pacman
+    platforms: [arch]
+    pacman:
+      packages: [lazydocker]
+      options:
+        uninstall_command: lazydocker
+  - provider: go
+    platforms: [linux]
+    official: true
+    system_requirements:
+      docker_version: 20.10+
+      go_version: 1.19+
+      min_memory_mb: 512
+      min_disk_space_mb: 100
+      required_services:
+        - docker
+    go:
+      packages: [github.com/jesseduffield/lazydocker@latest]
+      options:
+        uninstall_command: lazydocker
+  - provider: asdf
+    platforms: [linux]
+    hooks:
+      pre_install:
+        - shell: asdf plugin add lazydocker https://github.com/comdotlinux/asdf-lazydocker.git
+    asdf:
+      packages: [lazydocker, latest]
+      options:
+        uninstall_command: lazydocker
+  - provider: brew
+    platforms: [macos]
+    official: true
+    depends_on:
+      - docker
+    system_requirements:
+      docker_version: 20.10+
+      min_memory_mb: 512
+      min_disk_space_mb: 100
+    brew:
+      packages: [jesseduffield/lazydocker/lazydocker]
+      options:
+        tap: jesseduffield/lazydocker
+        uninstall_command: lazydocker
+  - id: brew-core
+    provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [lazydocker]
+      options:
+        uninstall_command: lazydocker
   # Upstream documents only scoop and chocolatey, which have no DevEx plugin
   # yet; the winget package is community-maintained. Add the upstream
   # channels back as alternatives once those plugins exist (#813).
-  install_method: winget
-  install_command: JesseDuffield.Lazydocker
-  uninstall_command: JesseDuffield.Lazydocker
-  # The portable zip installs per user, so unattended runs can pass a scope.
-  options:
-    - --scope=user
-  official_support: false
-  system_requirements:
-    docker_version: 20.10+
-    min_memory_mb: 512
-    min_disk_space_mb: 100
-  dependencies:
-    - docker
-linux:
-  # Upstream's script installs to ${DIR:-$HOME/.local/bin}, so it must run as
-  # the invoking user, not under sudo where $HOME is root's home.
-  install_method: curlpipe
-  download_url: https://raw.githubusercontent.com/jesseduffield/lazydocker/master/scripts/install_update_linux.sh
-  install_scope: user
-  installed_binary: lazydocker
-  uninstall_command: rm -f "$HOME/.local/bin/lazydocker"
-  official_support: true
-  system_requirements:
-    docker_version: 20.10+
-    min_memory_mb: 512
-    min_disk_space_mb: 100
-    required_services:
+  - provider: winget
+    platforms: [windows]
+    depends_on:
       - docker
-  alternatives:
-    - install_method: pacman
-      install_command: lazydocker
-      uninstall_command: lazydocker
-      official_support: false
-      platform_requirements:
-        - os: arch
-    - install_method: go
-      install_command: github.com/jesseduffield/lazydocker@latest
-      uninstall_command: lazydocker
-      official_support: true
-      system_requirements:
-        docker_version: 20.10+
-        go_version: 1.19+
-        min_memory_mb: 512
-        min_disk_space_mb: 100
-        required_services:
-          - docker
-    - install_method: asdf
-      install_command: lazydocker latest
-      uninstall_command: lazydocker
-      official_support: false
-      pre_install:
-        - shell: asdf plugin add lazydocker https://github.com/comdotlinux/asdf-lazydocker.git
-  dependencies:
-    - docker
+    system_requirements:
+      docker_version: 20.10+
+      min_memory_mb: 512
+      min_disk_space_mb: 100
+    winget:
+      packages: [JesseDuffield.Lazydocker]
+      options:
+        flags: [--scope=user]
+        uninstall_command: JesseDuffield.Lazydocker

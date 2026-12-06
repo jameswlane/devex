@@ -2,6 +2,8 @@ name: zsh
 description: A powerful shell with many features
 category: System Utilities
 default: false
-linux:
-  install_method: apt
-  install_command: zsh
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [zsh]

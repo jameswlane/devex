@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -27,22 +29,35 @@ var _ = Describe("Registry settings integration", func() {
 		GinkgoT().Setenv("DEVEX_CACHE_DIR", filepath.Join(home, "cache"))
 		GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(home, "data"))
 		GinkgoT().Setenv("DEVEX_CONFIG_DIR", filepath.Join(home, "config"))
-		var dir string
 		// GetUserConfigDir identifies the canonical override root.
 		settings := config.CrossPlatformSettings{HomeDir: home}
-		dir = filepath.Join(settings.GetUserConfigDir(), "applications", "development")
+		dir := filepath.Join(settings.GetUserConfigDir(), "applications", "development")
 		Expect(os.MkdirAll(dir, 0700)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(dir, "git.yaml"), []byte("name: GIT\ndescription: local override\nlinux:\n  install_method: apt\n  install_command: custom-git\n"), 0600)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(dir, "custom.yaml"), []byte("name: custom\nall_platforms:\n  install_method: mise\n  install_command: custom\n"), 0600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "git.yaml"), []byte("name: GIT\ndescription: local override\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [custom-git]\n"), 0600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "custom.yaml"), []byte("name: custom\ninstall:\n  - provider: mise\n    mise:\n      packages: [custom]\n"), 0600)).To(Succeed())
 		loaded, err := config.LoadCatalogSettings(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Catalog.Source).To(Equal("registry"))
-		Expect(loaded.GetAllApps()).To(ContainElement(SatisfyAll(HaveField("Name", "GIT"), HaveField("Linux.InstallCommand", "custom-git"))))
+		ubuntu := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64"}
+		linuxOpt := func(a types.CrossPlatformApp) types.InstallOption {
+			opt, _ := a.SelectedOptionForPlatform("linux", ubuntu)
+			return opt
+		}
+		Expect(loaded.GetAllApps()).To(ContainElement(SatisfyAll(
+			HaveField("Name", "GIT"),
+			WithTransform(func(a types.CrossPlatformApp) string { return linuxOpt(a).InstallCommand() }, Equal("custom-git")),
+		)))
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "custom")))
 		// The registry fixture's apps are all bundled, so the bundled
 		// definitions are kept rather than replaced by the lossy registry ones.
-		Expect(loaded.GetAllApps()).To(ContainElement(SatisfyAll(HaveField("Name", "Docker"), HaveField("Linux.InstallMethod", Not(BeEmpty())))))
-		Expect(loaded.GetAllApps()).To(ContainElement(SatisfyAll(HaveField("Name", "Eza"), HaveField("Linux.InstallMethod", "apt"))))
+		Expect(loaded.GetAllApps()).To(ContainElement(SatisfyAll(
+			HaveField("Name", "Docker"),
+			WithTransform(func(a types.CrossPlatformApp) string { return linuxOpt(a).Provider }, Not(BeEmpty())),
+		)))
+		Expect(loaded.GetAllApps()).To(ContainElement(SatisfyAll(
+			HaveField("Name", "Eza"),
+			WithTransform(func(a types.CrossPlatformApp) string { return linuxOpt(a).Provider }, Equal("apt")),
+		)))
 	})
 	It("provides embedded definitions on a fresh offline home without network", func() {
 		GinkgoT().Setenv("DEVEX_OFFLINE", "true")
@@ -57,7 +72,10 @@ var _ = Describe("Registry settings integration", func() {
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 		// Programming languages ship outside applications/ but are catalog
 		// entries too (#466).
-		Expect(loaded.GetAllApps()).To(ContainElement(SatisfyAll(HaveField("Name", "Go"), HaveField("AllPlatforms.InstallMethod", "mise"))))
+		Expect(loaded.GetAllApps()).To(ContainElement(SatisfyAll(
+			HaveField("Name", "Go"),
+			WithTransform(func(a types.CrossPlatformApp) string { return a.Install[0].Provider }, Equal("mise")),
+		)))
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "Python")))
 	})
 })

@@ -126,14 +126,9 @@ func WithBundled(bundled, registry []types.CrossPlatformApp) []types.CrossPlatfo
 }
 
 func installable(app types.CrossPlatformApp) bool {
-	for _, platform := range []types.OSConfig{app.AllPlatforms, app.Linux, app.MacOS, app.Windows} {
-		if platform.InstallMethod != "" {
+	for _, opt := range app.Install {
+		if opt.Provider != "" {
 			return true
-		}
-		for _, alternative := range platform.Alternatives {
-			if alternative.InstallMethod != "" {
-				return true
-			}
 		}
 	}
 	return false

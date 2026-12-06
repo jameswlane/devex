@@ -7,33 +7,21 @@ import (
 )
 
 var _ = Describe("Homebrew formula and Cask selection", func() {
-	brew := func(config types.OSConfig) types.OSConfig {
-		config.InstallMethod = "brew"
-		app := types.CrossPlatformApp{AllPlatforms: config}
-		return app.GetOSConfig()
-	}
-
-	It("turns brew_cask into the typed --cask option", func() {
-		config := brew(types.OSConfig{InstallCommand: "ghostty", BrewCask: true})
-		Expect(config.Options).To(Equal([]string{"--cask"}))
-	})
-
-	It("does not add a second selector", func() {
-		Expect(brew(types.OSConfig{InstallCommand: "--cask docker", BrewCask: true}).Options).To(BeEmpty())
-		Expect(brew(types.OSConfig{Packages: []string{"docker"}, Options: []string{"--formula"}, BrewCask: true}).Options).To(Equal([]string{"--formula"}))
-	})
-
-	It("leaves formulae and other installers alone", func() {
-		Expect(brew(types.OSConfig{InstallCommand: "git"}).Options).To(BeEmpty())
-		app := types.CrossPlatformApp{AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "git", BrewCask: true}}
-		Expect(app.GetOSConfig().Options).To(BeEmpty())
-	})
-
-	It("does not modify the stored configuration", func() {
-		options := make([]string, 0, 4)
-		app := types.CrossPlatformApp{AllPlatforms: types.OSConfig{InstallMethod: "brew", InstallCommand: "ghostty", BrewCask: true, Options: options}}
-		Expect(app.GetOSConfig().Options).To(Equal([]string{"--cask"}))
-		Expect(app.AllPlatforms.Options).To(BeEmpty())
+	It("carries --cask from brew options.flags into the resolved option and legacy config", func() {
+		app := types.CrossPlatformApp{
+			Name: "ghostty",
+			Install: []types.InstallOption{{
+				Provider: "brew",
+				Config: map[string]any{
+					"packages": []string{"ghostty"},
+					"options":  map[string]any{"flags": []string{"--cask"}},
+				},
+			}},
+		}
+		Expect(app.SelectedOption().Flags()).To(Equal([]string{"--cask"}))
+		legacy := app.ToLegacyAppConfig()
+		Expect(legacy.Options).To(Equal([]string{"--cask"}))
+		Expect(legacy.PackageQueryCommand()).To(Equal("brew install '--cask' 'ghostty'"))
 	})
 
 	DescribeTable("carries the selector into query and removal commands",

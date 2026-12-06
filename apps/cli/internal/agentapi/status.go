@@ -62,7 +62,7 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 	catalogByName := map[string]types.CrossPlatformApp{}
 	for _, entry := range s.GetAllApps() {
 		catalogByName[normalizeInstallLookup(entry.Name)] = entry
-		if cmd := strings.TrimSpace(entry.GetOSConfig().InstallCommand); cmd != "" {
+		if cmd := strings.TrimSpace(entry.SelectedOption().InstallCommand()); cmd != "" {
 			key := normalizeInstallLookup(cmd)
 			if _, exists := catalogByName[key]; !exists {
 				catalogByName[key] = entry

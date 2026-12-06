@@ -62,26 +62,35 @@ category: Development Tools
 default: true
 desktop_environments:
   - all
-linux:
-  install_method: apt
-  install_command: gh
-  uninstall_command: gh
-  official_support: true
-  alternatives:
-    - install_method: snap
-      install_command: gh
-      uninstall_command: gh
-      official_support: true
-macos:
-  install_method: brew
-  install_command: gh
-  uninstall_command: gh
-  official_support: true
-windows:
-  install_method: winget
-  install_command: GitHub.cli
-  uninstall_command: GitHub.cli
-  official_support: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: snap
+    platforms: [linux]
+    official: true
+    snap:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [GitHub.cli]
+      options:
+        uninstall_command: GitHub.cli
 ```
 
 ### Programming Language Configuration
@@ -91,12 +100,15 @@ windows:
 name: Node.js
 description: Node.js runtime
 category: Programming Languages
-install_method: mise
-install_command: node@latest
-uninstall_command: node
 default: false
-dependencies:
+depends_on:
   - mise
+install:
+  - provider: mise
+    mise:
+      packages: [node@latest]
+      options:
+        uninstall_command: node
 ```
 
 ### System Configuration
@@ -227,7 +239,7 @@ err := validator.ValidateDirectoryStructure(configPath)
 ```
 Configuration validation failed with 2 error(s):
   - Required field missing in docker.yaml.name
-  - Invalid install method in node.yaml.install_method: unknown_method
+  - Unknown provider in node.yaml.install[0].provider: unknown_method
   
 Warnings (3):
   - Unknown category in vscode.yaml.category: Custom Tools

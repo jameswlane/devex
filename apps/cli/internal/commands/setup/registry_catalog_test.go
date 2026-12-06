@@ -16,7 +16,7 @@ import (
 var _ = Describe("Registry setup selection", func() {
 	It("offers supported recommended registry applications through the shared snapshot", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"items":[{"name":"registry-tool","default":true,"platforms":{"linux":{"installMethod":"apt","installCommand":"registry-tool"},"macos":null,"windows":null}}],"pagination":{"page":1,"hasNext":false}}`))
+			_, _ = w.Write([]byte(`{"items":[{"name":"registry-tool","default":true,"platforms":{"install":[{"provider":"apt","platforms":["linux"],"apt":{"packages":["registry-tool"]}}]}}],"pagination":{"page":1,"hasNext":false}}`))
 		}))
 		defer server.Close()
 		viper.Reset()

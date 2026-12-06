@@ -134,10 +134,16 @@ configure_ssh: false`,
 					"applications.yaml": map[string]interface{}{
 						"applications": []map[string]interface{}{
 							{
-								"name":           "git",
-								"category":       "development",
-								"description":    "Version control",
-								"install_method": "apt", "install_command": "git",
+								"name":        "git",
+								"category":    "development",
+								"description": "Version control",
+								"install": []map[string]interface{}{
+									{
+										"provider":  "apt",
+										"platforms": []string{"linux"},
+										"apt":       map[string]interface{}{"packages": []string{"git"}},
+									},
+								},
 							},
 						},
 					},
@@ -211,7 +217,7 @@ configure_ssh: false`,
 			It("prints valid JSON with stable categories for --format json and still fails", func() {
 				withProblems := *settings
 				withProblems.ApplicationOverrides = []types.CrossPlatformApp{
-					{Name: "C", Linux: types.OSConfig{InstallMethod: "aptt", InstallCommand: "c"}},
+					{Name: "C", Install: []types.InstallOption{{Provider: "aptt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"c"}}}}},
 				}
 				cmd := commands.NewConfigCmd(mockRepo, withProblems)
 				var out bytes.Buffer
@@ -261,9 +267,9 @@ configure_ssh: false`,
 			It("fails on a dependency cycle and an unknown install method, naming them", func() {
 				withProblems := *settings
 				withProblems.ApplicationOverrides = []types.CrossPlatformApp{
-					{Name: "A", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "a", Dependencies: []string{"B"}}},
-					{Name: "B", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "b", Dependencies: []string{"A"}}},
-					{Name: "C", Linux: types.OSConfig{InstallMethod: "aptt", InstallCommand: "c"}},
+					{Name: "A", DependsOn: []string{"B"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"a"}}}}},
+					{Name: "B", DependsOn: []string{"A"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"b"}}}}},
+					{Name: "C", Install: []types.InstallOption{{Provider: "aptt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"c"}}}}},
 				}
 				cmd := commands.NewConfigCmd(mockRepo, withProblems)
 				cmd.SetArgs([]string{"validate"})
@@ -278,7 +284,7 @@ configure_ssh: false`,
 
 			It("detects content errors in nested application files", func() {
 				path := filepath.Join(configDir, "applications", "development", "git.yaml")
-				content := []byte("description: Missing name\nlinux:\n  install_method: apt\n  install_command: git\n")
+				content := []byte("description: Missing name\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [git]\n")
 				Expect(os.WriteFile(path, content, 0600)).To(Succeed())
 
 				cmd := commands.NewConfigCmd(mockRepo, *settings)

@@ -112,7 +112,7 @@ winget starts.
 
 ## Application configuration
 
-Use `install_method: winget` with the package identifier as `install_command`.
+Use `provider: winget` with the package identifier under `winget.packages`.
 The CLI uses the same identifier to check (`winget list --id`), upgrade
 (`devex upgrade`), and remove the package. `devex update` runs
 `winget source update`.
@@ -123,21 +123,25 @@ name: ripgrep
 description: Fast recursive search
 category: Development Tools
 default: true
-windows:
-  install_method: winget
-  install_command: BurntSushi.ripgrep.MSVC
-  uninstall_command: BurntSushi.ripgrep.MSVC
-  official_support: true
+install:
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [BurntSushi.ripgrep.MSVC]
 ```
 
-To install machine-wide, add the scope to `install_command` (or use
-`packages` with `options: [--scope=machine]`) and run DevEx elevated:
+To install machine-wide, set `flags: [--scope=machine]` under `winget.options`
+and run DevEx elevated:
 
 ```yaml
-windows:
-  install_method: winget
-  install_command: Docker.DockerDesktop --scope machine
-  uninstall_command: Docker.DockerDesktop
+install:
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [Docker.DockerDesktop]
+      options:
+        flags: [--scope=machine]
 ```
 
 The CLI keeps `--scope` for installation, installed-state checks, upgrades, and

@@ -283,13 +283,17 @@ applications:
   - name: ensure-mise
     category: development
     description: Example
-    install_method: apt
-    install_command: jq
+    install:
+      - provider: apt
+        apt:
+          packages: [jq]
   - name: kubectl
     category: container
     description: Kubernetes command-line tool
-    install_method: mise
-    install_command: kubectl@1.37
+    install:
+      - provider: mise
+        mise:
+          packages: [kubectl@1.37]
 `)
 			planner := templates.TemplatePlanner{
 				Manager:         templates.NewTemplateManager(dir),
@@ -545,5 +549,49 @@ lifecycle:
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(prompted).To(ConsistOf("mode", "token"))
+	})
+
+	It("skips template apps whose install list does not match the host while keeping name-only catalog refs", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		dir := GinkgoT().TempDir()
+		templateDir := filepath.Join(dir, "cross-platform")
+		Expect(os.MkdirAll(templateDir, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(templateDir, "manifest.yaml"), []byte(`id: cross-platform
+name: Cross Platform
+version: 1.0.0
+description: Skips unsupported host apps
+`), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(templateDir, "applications.yaml"), []byte(`applications:
+  - name: mac-only-tool
+    description: Only on macOS
+    category: development
+    install:
+      - provider: brew
+        platforms: [macos]
+        brew:
+          packages: [mac-only]
+  - name: docker
+  - name: linux-tool
+    description: Linux tool
+    category: development
+    install:
+      - provider: apt
+        platforms: [linux]
+        apt:
+          packages: [linux-pkg]
+`), 0o600)).To(Succeed())
+
+		manager := templates.NewTemplateManager(dir)
+		spec, err := manager.LoadTemplateSpecFile(filepath.Join(templateDir, "manifest.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+
+		steps := spec.Lifecycle[templates.LifecycleInstall]
+		Expect(steps).To(HaveLen(2))
+		Expect(steps[0].App).NotTo(BeNil())
+		Expect(steps[0].App.Ref).To(Equal("docker"))
+		Expect(steps[1].App).NotTo(BeNil())
+		Expect(steps[1].App.Name).To(Equal("linux-tool"))
+		Expect(steps[1].App.Installer).To(Equal("apt"))
+		Expect(steps[1].App.Args).To(Equal([]string{"linux-pkg"}))
 	})
 })

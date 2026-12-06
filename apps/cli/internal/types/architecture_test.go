@@ -15,17 +15,22 @@ import (
 var _ = Describe("APT source architecture placeholder", func() {
 	source := "deb [arch=%ARCHITECTURE% signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main"
 	app := func() types.CrossPlatformApp {
-		return types.CrossPlatformApp{AllPlatforms: types.OSConfig{
-			InstallMethod: "apt", InstallCommand: "gh",
-			AptSources: []types.AptSource{{SourceRepo: source, SourceName: "/etc/apt/sources.list.d/github-cli.list"}},
-		}}
+		return types.CrossPlatformApp{Install: []types.InstallOption{{
+			Provider: "apt",
+			Config: map[string]any{
+				"packages": []string{"gh"},
+				"options": map[string]any{
+					"apt_sources": []types.AptSource{{SourceRepo: source, SourceName: "/etc/apt/sources.list.d/github-cli.list"}},
+				},
+			},
+		}}}
 	}
 
 	DescribeTable("writes the dpkg architecture into the source line",
 		func(goarch, dpkg string) {
 			defer types.PinCatalogArchForTesting(goarch)()
 			a := app()
-			Expect(a.GetOSConfig().AptSources[0].SourceRepo).To(Equal(
+			Expect(a.SelectedOption().AptSources()[0].SourceRepo).To(Equal(
 				"deb [arch=" + dpkg + " signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main"))
 		},
 		Entry("amd64", "amd64", "amd64"),
@@ -35,9 +40,11 @@ var _ = Describe("APT source architecture placeholder", func() {
 	)
 
 	It("does not modify the stored configuration", func() {
+		defer types.PinCatalogArchForTesting("arm64")()
 		a := app()
-		a.GetOSConfig()
-		Expect(a.AllPlatforms.AptSources[0].SourceRepo).To(Equal(source))
+		Expect(a.SelectedOption().AptSources()[0].SourceRepo).To(ContainSubstring("arch=arm64"))
+		stored := a.Install[0].Config["options"].(map[string]any)["apt_sources"].([]types.AptSource)
+		Expect(stored[0].SourceRepo).To(Equal(source))
 	})
 })
 
@@ -53,9 +60,10 @@ var _ = Describe("Shipped catalog architecture values", func() {
 	DescribeTable("downloads the fastfetch release asset for the host architecture",
 		func(arch, asset string) {
 			app := load("fastfetch")
-			config := app.LinuxConfigForPlatform(platform.DetectionResult{Distribution: "debian", Version: "12", Architecture: arch})
-			Expect(config.InstallMethod).To(Equal("deb"))
-			Expect(config.DownloadURL).To(Equal("https://github.com/fastfetch-cli/fastfetch/releases/latest/download/" + asset))
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: "debian", Version: "12", Architecture: arch})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Provider).To(Equal("deb"))
+			Expect(opt.DownloadURL()).To(Equal("https://github.com/fastfetch-cli/fastfetch/releases/latest/download/" + asset))
 		},
 		Entry("amd64", "amd64", "fastfetch-linux-amd64.deb"),
 		Entry("x86_64", "x86_64", "fastfetch-linux-amd64.deb"),
@@ -65,11 +73,12 @@ var _ = Describe("Shipped catalog architecture values", func() {
 	DescribeTable("downloads the LazyGit and Neovim release assets for the host architecture",
 		func(name, distribution, version, arch, url, sha256 string) {
 			app := load(name)
-			config := app.LinuxConfigForPlatform(platform.DetectionResult{Distribution: distribution, Version: version, Architecture: arch})
-			Expect(config.InstallMethod).To(Equal("curlpipe"))
-			Expect(config.DownloadURL).To(Equal(url))
-			Expect(config.Verification.SHA256).To(Equal(sha256))
-			Expect(config.IsArchitectureSupported(arch)).To(BeTrue())
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: distribution, Version: version, Architecture: arch})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Provider).To(Equal("curlpipe"))
+			Expect(opt.DownloadURL()).To(Equal(url))
+			Expect(opt.Verification().SHA256).To(Equal(sha256))
+			Expect(opt.IsArchitectureSupported(arch)).To(BeTrue())
 		},
 		Entry("LazyGit on amd64 Ubuntu", "lazygit", "ubuntu", "24.04", "amd64",
 			"https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_x86_64.tar.gz",
@@ -96,19 +105,22 @@ var _ = Describe("Shipped catalog architecture values", func() {
 
 	It("gives arm64 Neovim its PATH entry and the primary config files and themes", func() {
 		app := load("neovim")
-		config := app.LinuxConfigForPlatform(platform.DetectionResult{Distribution: "ubuntu", Version: "24.04", Architecture: "arm64"})
-		Expect(config.PostInstall).To(HaveLen(1))
-		Expect(config.PostInstall[0].Path).To(Equal([]string{"/opt/nvim-linux-arm64/bin"}))
-		primary := app.LinuxConfigForPlatform(platform.DetectionResult{Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"})
-		Expect(config.ConfigFiles).To(Equal(primary.ConfigFiles))
-		Expect(config.Themes).To(Equal(primary.Themes))
-		Expect(config.SystemRequirements).To(Equal(primary.SystemRequirements))
+		arm64Opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: "ubuntu", Version: "24.04", Architecture: "arm64"})
+		Expect(ok).To(BeTrue())
+		Expect(arm64Opt.Hooks.PostInstall).To(HaveLen(1))
+		Expect(arm64Opt.Hooks.PostInstall[0].Path).To(Equal([]string{"/opt/nvim-linux-arm64/bin"}))
+		amd64Opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"})
+		Expect(ok).To(BeTrue())
+		Expect(arm64Opt.ConfigFiles).To(Equal(amd64Opt.ConfigFiles))
+		Expect(arm64Opt.Themes).To(Equal(amd64Opt.Themes))
+		Expect(arm64Opt.SystemRequirements).To(Equal(amd64Opt.SystemRequirements))
 	})
 
 	It("keeps the packaged LazyGit on arm64 Debian releases that ship it", func() {
 		app := load("lazygit")
-		config := app.LinuxConfigForPlatform(platform.DetectionResult{Distribution: "debian", Version: "13", Architecture: "arm64"})
-		Expect(config.InstallMethod).To(Equal("apt"))
+		opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: "debian", Version: "13", Architecture: "arm64"})
+		Expect(ok).To(BeTrue())
+		Expect(opt.Provider).To(Equal("apt"))
 	})
 
 	It("uses the placeholder only in APT source lines, where it is replaced", func() {
@@ -129,8 +141,8 @@ var _ = Describe("Shipped catalog architecture values", func() {
 	It("points the GitHub CLI source at the host architecture", func() {
 		defer types.PinCatalogOSForTesting("linux")()
 		defer types.PinCatalogArchForTesting("amd64")()
+		defer types.PinCatalogPlatformForTesting(platform.DetectionResult{Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64"})()
 		app := load("github-cli")
-		app.Linux.PlatformRequirements = nil
-		Expect(app.GetOSConfig().AptSources[0].SourceRepo).To(HavePrefix("deb [arch=amd64 signed-by="))
+		Expect(app.SelectedOption().AptSources()[0].SourceRepo).To(HavePrefix("deb [arch=amd64 signed-by="))
 	})
 })

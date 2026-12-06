@@ -87,12 +87,17 @@ func ResolveExecution(ctx context.Context, s config.CrossPlatformSettings, r Pla
 	if err != nil {
 		return ExecutionSnapshot{Plan: plan}, APIError(err)
 	}
+	clonedRoots := make([]types.CrossPlatformApp, len(roots))
+	for i, app := range roots {
+		clonedRoots[i] = app.Clone()
+	}
+	roots = clonedRoots
 	byName := map[string]types.CrossPlatformApp{}
 	for _, app := range merged.GetAllApps() {
-		byName[normalizeInstallLookup(app.Name)] = app
+		byName[normalizeInstallLookup(app.Name)] = app.Clone()
 	}
 	for _, app := range roots {
-		byName[normalizeInstallLookup(app.Name)] = app
+		byName[normalizeInstallLookup(app.Name)] = app.Clone()
 	}
 	definitions := make([]types.CrossPlatformApp, 0, len(plan.DependencyOrder))
 	for _, name := range plan.DependencyOrder {
@@ -135,10 +140,17 @@ func rootInputs(roots []types.CrossPlatformApp) (execinputs.Inputs, error) {
 	inputs := execinputs.Inputs{Files: map[string]string{}, Markers: map[string]bool{}}
 	var identity *sdk.UserIdentity
 	for _, app := range roots {
-		selected := app.GetOSConfig()
-		configs := append([]types.OSConfig{selected}, selected.Alternatives...)
-		for _, c := range configs {
-			for _, file := range c.ConfigFiles {
+		opts := make([]types.InstallOption, 0, len(app.Install))
+		for _, opt := range app.Install {
+			if opt.AppliesToOS(types.CatalogOS()) {
+				opts = append(opts, app.ResolvedOption(opt))
+			}
+		}
+		if len(opts) == 0 {
+			opts = append(opts, app.SelectedOption())
+		}
+		for _, opt := range opts {
+			for _, file := range opt.ConfigFiles {
 				if source, err := configfiles.Expand(file.Source); err == nil {
 					inputs.Files[source] = execinputs.Fingerprint(source)
 				}
@@ -148,7 +160,7 @@ func rootInputs(roots []types.CrossPlatformApp) (execinputs.Inputs, error) {
 					}
 				}
 			}
-			for _, hook := range append(append([]types.InstallCommand{}, c.PreInstall...), c.PostInstall...) {
+			for _, hook := range append(append([]types.InstallCommand{}, opt.Hooks.PreInstall...), opt.Hooks.PostInstall...) {
 				if hook.Copy == nil {
 					continue
 				}
@@ -174,9 +186,9 @@ func CheckCatalogNames(settings config.CrossPlatformSettings, names []string) er
 	known := map[string]bool{}
 	for _, app := range settings.GetAllApps() {
 		known[normalizeInstallLookup(app.Name)] = true
-		for _, c := range []types.OSConfig{app.Linux, app.MacOS, app.Windows, app.AllPlatforms} {
-			if c.InstallCommand != "" {
-				known[normalizeInstallLookup(c.InstallCommand)] = true
+		for _, opt := range app.Install {
+			if cmd := opt.InstallCommand(); cmd != "" {
+				known[normalizeInstallLookup(cmd)] = true
 			}
 		}
 	}

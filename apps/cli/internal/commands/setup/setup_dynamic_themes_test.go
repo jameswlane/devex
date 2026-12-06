@@ -19,20 +19,24 @@ func TestGetAvailableThemeNames(t *testing.T) {
 				Development: []types.CrossPlatformApp{
 					{
 						Name: "neovim",
-						Linux: types.OSConfig{
+						Install: []types.InstallOption{{
+							Provider:  "apt",
+							Platforms: []string{"linux"},
 							Themes: []types.Theme{
 								{Name: "Tokyo Night", ThemeColor: "#1A1B26", ThemeBackground: "dark"},
 								{Name: "Kanagawa", ThemeColor: "#16161D", ThemeBackground: "dark"},
 							},
-						},
+						}},
 					},
 					{
 						Name: "vscode",
-						Linux: types.OSConfig{
+						Install: []types.InstallOption{{
+							Provider:  "apt",
+							Platforms: []string{"linux"},
 							Themes: []types.Theme{
 								{Name: "Dark Theme", ThemeColor: "#1E1E1E", ThemeBackground: "dark"},
 							},
-						},
+						}},
 					},
 				},
 			},
@@ -40,12 +44,12 @@ func TestGetAvailableThemeNames(t *testing.T) {
 				Development: []types.CrossPlatformApp{
 					{
 						Name: "typora",
-						AllPlatforms: types.OSConfig{
-							InstallMethod: "curlpipe", // Required for GetOSConfig to use AllPlatforms
+						Install: []types.InstallOption{{
+							Provider: "curlpipe",
 							Themes: []types.Theme{
 								{Name: "Standard Theme", ThemeColor: "", ThemeBackground: "light"},
 							},
-						},
+						}},
 					},
 				},
 			},
@@ -70,20 +74,24 @@ func TestGetAvailableThemeNames(t *testing.T) {
 				Development: []types.CrossPlatformApp{
 					{
 						Name: "app1",
-						Linux: types.OSConfig{
+						Install: []types.InstallOption{{
+							Provider:  "apt",
+							Platforms: []string{"linux"},
 							Themes: []types.Theme{
 								{Name: "Tokyo Night", ThemeColor: "#1A1B26", ThemeBackground: "dark"},
 							},
-						},
+						}},
 					},
 					{
 						Name: "app2",
-						Linux: types.OSConfig{
+						Install: []types.InstallOption{{
+							Provider:  "apt",
+							Platforms: []string{"linux"},
 							Themes: []types.Theme{
 								{Name: "Tokyo Night", ThemeColor: "#1A1B26", ThemeBackground: "dark"}, // Duplicate
 								{Name: "Kanagawa", ThemeColor: "#16161D", ThemeBackground: "dark"},
 							},
-						},
+						}},
 					},
 				},
 			},
@@ -103,10 +111,8 @@ func TestGetAvailableThemeNames(t *testing.T) {
 			Terminal: config.TerminalApplicationsConfig{
 				Development: []types.CrossPlatformApp{
 					{
-						Name:  "git",
-						Linux: types.OSConfig{
-							// No themes
-						},
+						Name:    "git",
+						Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}}},
 					},
 				},
 			},
@@ -120,19 +126,19 @@ func TestGetAvailableThemeNames(t *testing.T) {
 		assert.Len(t, themeNames, 2)
 	})
 
-	t.Run("should handle apps with all_platforms configuration", func(t *testing.T) {
-		// Test apps using all_platforms (like mise tools)
+	t.Run("should handle apps with cross-platform install options", func(t *testing.T) {
+		// Test apps with omitted platforms (like mise tools)
 		settings := config.CrossPlatformSettings{
 			Terminal: config.TerminalApplicationsConfig{
 				Development: []types.CrossPlatformApp{
 					{
 						Name: "mise-tool",
-						AllPlatforms: types.OSConfig{
-							InstallMethod: "mise", // Required for GetOSConfig to use AllPlatforms
+						Install: []types.InstallOption{{
+							Provider: "mise",
 							Themes: []types.Theme{
 								{Name: "Universal Theme", ThemeColor: "#000000", ThemeBackground: "dark"},
 							},
-						},
+						}},
 					},
 				},
 			},
@@ -144,27 +150,29 @@ func TestGetAvailableThemeNames(t *testing.T) {
 		assert.Len(t, themeNames, 1)
 	})
 
-	t.Run("should handle mixed OS-specific and all_platforms themes", func(t *testing.T) {
-		// Test mix of OS-specific and all_platforms themes
+	t.Run("should handle mixed OS-specific and cross-platform themes", func(t *testing.T) {
+		// Test mix of OS-specific and cross-platform themes
 		settings := config.CrossPlatformSettings{
 			Terminal: config.TerminalApplicationsConfig{
 				Development: []types.CrossPlatformApp{
 					{
 						Name: "linux-app",
-						Linux: types.OSConfig{
+						Install: []types.InstallOption{{
+							Provider:  "apt",
+							Platforms: []string{"linux"},
 							Themes: []types.Theme{
 								{Name: "Linux Theme", ThemeColor: "#FF0000", ThemeBackground: "dark"},
 							},
-						},
+						}},
 					},
 					{
 						Name: "cross-platform-app",
-						AllPlatforms: types.OSConfig{
-							InstallMethod: "curlpipe", // Required for GetOSConfig to use AllPlatforms
+						Install: []types.InstallOption{{
+							Provider: "curlpipe",
 							Themes: []types.Theme{
 								{Name: "Cross Platform Theme", ThemeColor: "#00FF00", ThemeBackground: "light"},
 							},
-						},
+						}},
 					},
 				},
 			},

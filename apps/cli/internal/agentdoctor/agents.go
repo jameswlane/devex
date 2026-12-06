@@ -409,10 +409,19 @@ func loadCatalogSandboxPrereqs() map[string][]string {
 			if err := yaml.Unmarshal(data, &app); err != nil {
 				return nil
 			}
-			if len(app.Linux.SandboxPrerequisites) > 0 {
-				prereqs := make([]string, len(app.Linux.SandboxPrerequisites))
-				copy(prereqs, app.Linux.SandboxPrerequisites)
-				catalogPrereqs[filepath.Base(path)] = prereqs
+			prereqs := app.SandboxPrerequisites
+			if len(prereqs) == 0 {
+				for _, opt := range app.Install {
+					if opt.AppliesToOS("linux") && len(opt.SandboxPrerequisites) > 0 {
+						prereqs = opt.SandboxPrerequisites
+						break
+					}
+				}
+			}
+			if len(prereqs) > 0 {
+				copied := make([]string, len(prereqs))
+				copy(copied, prereqs)
+				catalogPrereqs[filepath.Base(path)] = copied
 			}
 			return nil
 		})

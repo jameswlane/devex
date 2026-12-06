@@ -436,9 +436,9 @@ export class RegistryTransformationService {
 		if (applications.length === 0) return [];
 
 		const hash = this.generateDataHash(applications);
-		// v2: platforms are the stored documents (#479); don't serve entries
-		// cached in the old shape.
-		const cacheKey = this.getCacheKey("applications:v2", hash);
+		// v3: catalog v2 install options live under platforms.install (#857);
+		// don't serve entries cached in an older shape.
+		const cacheKey = this.getCacheKey("applications:v3", hash);
 
 		try {
 			const cached = await redis.get(cacheKey);

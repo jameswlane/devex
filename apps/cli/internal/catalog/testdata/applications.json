@@ -8,123 +8,52 @@
 			"official": false,
 			"default": true,
 			"platforms": {
-				"linux": {
-					"alternatives": [
-						{
-							"install_method": "pacman",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza",
-							"platform_requirements": [
-								{
-									"os": "arch"
-								}
-							]
-						},
-						{
-							"install_method": "dnf",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza",
-							"platform_requirements": [
-								{
-									"os": "fedora"
-								}
-							]
-						},
-						{
-							"install_method": "zypper",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza",
-							"platform_requirements": [
-								{
-									"os": "opensuse"
-								}
-							]
-						},
-						{
-							"install_method": "emerge",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza",
-							"platform_requirements": [
-								{
-									"os": "gentoo"
-								}
-							]
-						},
-						{
-							"install_method": "xbps",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza",
-							"platform_requirements": [
-								{
-									"os": "void"
-								}
-							]
-						},
-						{
-							"install_method": "pkg",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza",
-							"platform_requirements": [
-								{
-									"os": "freebsd"
-								}
-							]
-						},
-						{
-							"install_method": "pkg_add",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza",
-							"platform_requirements": [
-								{
-									"os": "openbsd"
-								}
-							]
-						},
-						{
-							"install_method": "nixpkgs",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza",
-							"platform_requirements": [
-								{
-									"os": "nixos"
-								}
-							]
-						},
-						{
-							"install_method": "cargo",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza"
+				"install": [
+					{
+						"provider": "pacman",
+						"platforms": ["arch"],
+						"official": true,
+						"pacman": {
+							"packages": ["eza"],
+							"options": {
+								"uninstall_command": "eza"
+							}
 						}
-					]
-				},
-				"macos": {
-					"alternatives": []
-				},
-				"windows": {
-					"alternatives": [
-						{
-							"install_method": "scoop",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza"
-						},
-						{
-							"install_method": "cargo",
-							"install_command": "eza",
-							"official_support": true,
-							"uninstall_command": "eza"
+					},
+					{
+						"provider": "dnf",
+						"platforms": ["fedora"],
+						"official": true,
+						"dnf": {
+							"packages": ["eza"],
+							"options": {
+								"uninstall_command": "eza"
+							}
 						}
-					]
-				}
+					},
+					{
+						"provider": "cargo",
+						"platforms": ["linux", "windows"],
+						"official": true,
+						"cargo": {
+							"packages": ["eza"],
+							"options": {
+								"uninstall_command": "eza"
+							}
+						}
+					},
+					{
+						"provider": "scoop",
+						"platforms": ["windows"],
+						"official": true,
+						"scoop": {
+							"packages": ["eza"],
+							"options": {
+								"uninstall_command": "eza"
+							}
+						}
+					}
+				]
 			},
 			"tags": [],
 			"desktopEnvironments": [],
@@ -139,201 +68,61 @@
 			"official": false,
 			"default": true,
 			"platforms": {
-				"linux": {
-					"alternatives": [
-						{
+				"install": [
+					{
+						"provider": "dnf",
+						"platforms": ["fedora@>=41"],
+						"official": true,
+						"hooks": {
 							"pre_install": [
 								{
-									"shell": "dnf install dnf5-plugins"
+									"shell": "dnf install -y dnf5-plugins",
+									"scope": "system"
 								},
 								{
-									"shell": "dnf config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo"
-								}
-							],
-							"install_method": "dnf",
-							"install_command": "gh",
-							"official_support": true,
-							"uninstall_command": "gh",
-							"platform_requirements": [
-								{
-									"os": "fedora"
-								},
-								{
-									"version": "41+"
+									"shell": "dnf config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo",
+									"scope": "system"
 								}
 							]
 						},
-						{
-							"pre_install": [
-								{
-									"shell": "dnf install 'dnf-command(config-manager)'"
-								},
-								{
-									"shell": "dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo"
-								}
-							],
-							"install_method": "dnf",
-							"install_command": "gh",
-							"official_support": true,
-							"uninstall_command": "gh",
-							"platform_requirements": [
-								{
-									"os": "rhel",
-									"version": "9+"
-								},
-								{
-									"os": "centos",
-									"version": "9+"
-								}
-							]
-						},
-						{
-							"pre_install": [
-								{
-									"shell": "type -p yum-config-manager >/dev/null || yum install yum-utils"
-								},
-								{
-									"shell": "yum-config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo"
-								}
-							],
-							"install_method": "yum",
-							"install_command": "gh",
-							"official_support": true,
-							"uninstall_command": "gh",
-							"platform_requirements": [
-								{
-									"os": "amazonlinux",
-									"version": "2"
-								}
-							]
-						},
-						{
-							"pre_install": [
-								{
-									"shell": "zypper addrepo https://cli.github.com/packages/rpm/gh-cli.repo"
-								},
-								{
-									"shell": "zypper ref"
-								}
-							],
-							"install_method": "zypper",
-							"install_command": "gh",
-							"official_support": true,
-							"uninstall_command": "gh",
-							"platform_requirements": [
-								{
-									"os": "opensuse"
-								},
-								{
-									"os": "suse"
-								}
-							]
-						},
-						{
-							"install_method": "pacman",
-							"install_command": "github-cli",
-							"official_support": false,
-							"uninstall_command": "github-cli",
-							"platform_requirements": [
-								{
-									"os": "arch"
-								}
-							]
-						},
-						{
-							"install_method": "emerge",
-							"install_command": "github-cli",
-							"official_support": false,
-							"uninstall_command": "github-cli",
-							"platform_requirements": [
-								{
-									"os": "gentoo"
-								}
-							]
-						},
-						{
-							"install_method": "xbps",
-							"install_command": "github-cli",
-							"official_support": false,
-							"uninstall_command": "github-cli",
-							"platform_requirements": [
-								{
-									"os": "void"
-								}
-							]
-						},
-						{
-							"install_method": "pkg",
-							"install_command": "gh",
-							"official_support": false,
-							"uninstall_command": "gh",
-							"platform_requirements": [
-								{
-									"os": "freebsd"
-								}
-							]
-						},
-						{
-							"install_method": "pkg_add",
-							"install_command": "github-cli",
-							"official_support": false,
-							"uninstall_command": "github-cli",
-							"platform_requirements": [
-								{
-									"os": "openbsd"
-								}
-							]
-						},
-						{
-							"install_method": "nixpkgs",
-							"install_command": "gh",
-							"official_support": false,
-							"uninstall_command": "gh",
-							"platform_requirements": [
-								{
-									"os": "nixos"
-								}
-							]
-						},
-						{
-							"install_method": "apk",
-							"install_command": "github-cli",
-							"official_support": false,
-							"uninstall_command": "github-cli",
-							"platform_requirements": [
-								{
-									"os": "alpine"
-								}
-							]
+						"dnf": {
+							"packages": ["gh"],
+							"options": {
+								"uninstall_command": "gh"
+							}
 						}
-					]
-				},
-				"macos": {
-					"alternatives": [
-						{
-							"install_method": "macports",
-							"install_command": "gh",
-							"official_support": false,
-							"uninstall_command": "gh"
+					},
+					{
+						"provider": "pacman",
+						"platforms": ["arch"],
+						"pacman": {
+							"packages": ["github-cli"],
+							"options": {
+								"uninstall_command": "github-cli"
+							}
 						}
-					]
-				},
-				"windows": {
-					"alternatives": [
-						{
-							"install_method": "chocolatey",
-							"install_command": "gh",
-							"official_support": false,
-							"uninstall_command": "gh"
-						},
-						{
-							"install_method": "scoop",
-							"install_command": "gh",
-							"official_support": false,
-							"uninstall_command": "gh"
+					},
+					{
+						"provider": "macports",
+						"platforms": ["macos"],
+						"macports": {
+							"packages": ["gh"],
+							"options": {
+								"uninstall_command": "gh"
+							}
 						}
-					]
-				}
+					},
+					{
+						"provider": "scoop",
+						"platforms": ["windows"],
+						"scoop": {
+							"packages": ["gh"],
+							"options": {
+								"uninstall_command": "gh"
+							}
+						}
+					}
+				]
 			},
 			"tags": [],
 			"desktopEnvironments": [],

@@ -51,18 +51,24 @@ func channelTestSettings(homeDir string) config.CrossPlatformSettings {
 				Description: "Moonshot AI coding agent CLI",
 				Category:    "AI Coding Agents",
 				Default:     false,
-				Linux: types.OSConfig{
-					InstallMethod:    "curlpipe",
-					DownloadURL:      "https://code.kimi.com/kimi-code/install.sh",
-					InstallScope:     "user",
-					UninstallCommand: "rm -f ~/.kimi-code/bin/kimi",
-					OfficialSupport:  true,
-					Alternatives: []types.OSConfig{
-						{
-							InstallMethod:    "mise",
-							InstallCommand:   "node@lts npm:@moonshot-ai/kimi-code@latest",
-							UninstallCommand: "npm:@moonshot-ai/kimi-code",
-							OfficialSupport:  true,
+				Install: []types.InstallOption{
+					{
+						Provider:  "curlpipe",
+						Platforms: []string{"linux"},
+						Official:  true,
+						Scope:     "user",
+						Config: map[string]any{"options": map[string]any{
+							"url":               "https://code.kimi.com/kimi-code/install.sh",
+							"uninstall_command": "rm -f ~/.kimi-code/bin/kimi",
+						}},
+					},
+					{
+						Provider:  "mise",
+						Platforms: []string{"linux"},
+						Official:  true,
+						Config: map[string]any{
+							"packages": []string{"node@lts", "npm:@moonshot-ai/kimi-code@latest"},
+							"options":  map[string]any{"uninstall_command": "npm:@moonshot-ai/kimi-code"},
 						},
 					},
 				},
@@ -72,17 +78,23 @@ func channelTestSettings(homeDir string) config.CrossPlatformSettings {
 				Description: "GPU-accelerated terminal",
 				Category:    "Terminal Emulators",
 				Default:     false,
-				Linux: types.OSConfig{
-					InstallMethod:    "apt",
-					InstallCommand:   "ghostty",
-					UninstallCommand: "ghostty",
-					OfficialSupport:  true,
-					Alternatives: []types.OSConfig{
-						{
-							InstallMethod:    "snap",
-							InstallCommand:   "ghostty --classic",
-							UninstallCommand: "ghostty",
-							OfficialSupport:  false,
+				Install: []types.InstallOption{
+					{
+						Provider:  "apt",
+						Platforms: []string{"linux"},
+						Official:  true,
+						Config: map[string]any{
+							"packages": []string{"ghostty"},
+							"options":  map[string]any{"uninstall_command": "ghostty"},
+						},
+					},
+					{
+						Provider:  "snap",
+						Platforms: []string{"linux"},
+						Official:  false,
+						Config: map[string]any{
+							"packages": []string{"ghostty"},
+							"options":  map[string]any{"flags": []string{"--classic"}, "uninstall_command": "ghostty"},
 						},
 					},
 				},
@@ -92,17 +104,21 @@ func channelTestSettings(homeDir string) config.CrossPlatformSettings {
 				Description: "Tool whose curlpipe channel cannot uninstall automatically",
 				Category:    "Development Tools",
 				Default:     false,
-				Linux: types.OSConfig{
-					InstallMethod:   "curlpipe",
-					DownloadURL:     "https://example.invalid/install.sh",
-					InstallScope:    "user",
-					OfficialSupport: true,
-					Alternatives: []types.OSConfig{
-						{
-							InstallMethod:    "mise",
-							InstallCommand:   "scriptonly@latest",
-							UninstallCommand: "scriptonly",
-							OfficialSupport:  false,
+				Install: []types.InstallOption{
+					{
+						Provider:  "curlpipe",
+						Platforms: []string{"linux"},
+						Official:  true,
+						Scope:     "user",
+						Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/install.sh"}},
+					},
+					{
+						Provider:  "mise",
+						Platforms: []string{"linux"},
+						Official:  false,
+						Config: map[string]any{
+							"packages": []string{"scriptonly@latest"},
+							"options":  map[string]any{"uninstall_command": "scriptonly"},
 						},
 					},
 				},
@@ -156,9 +172,10 @@ var _ = Describe("Install Channels CLI", func() {
 	Describe("dependencies on a per-app channel preference (CR r10)", func() {
 		BeforeEach(func() {
 			settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
-				Name:     "Ghostty Theme",
-				Category: "Terminal Emulators",
-				Linux:    types.OSConfig{InstallMethod: "apt", InstallCommand: "ghostty-theme", Dependencies: []string{"ghostty"}, OfficialSupport: true},
+				Name:      "Ghostty Theme",
+				Category:  "Terminal Emulators",
+				DependsOn: []string{"ghostty"},
+				Install:   []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Official: true, Config: map[string]any{"packages": []string{"ghostty-theme"}}}},
 			})
 			viper.Set("channels", map[string]string{"Ghostty": "snap"})
 		})
@@ -168,15 +185,16 @@ var _ = Describe("Install Channels CLI", func() {
 				types.CrossPlatformApp{
 					Name:     "Tool",
 					Category: "Development Tools",
-					Linux: types.OSConfig{
-						InstallMethod: "apt", InstallCommand: "tool-pkg", OfficialSupport: true,
-						Alternatives: []types.OSConfig{{InstallMethod: "snap", InstallCommand: "tool-snap"}},
+					Install: []types.InstallOption{
+						{Provider: "apt", Platforms: []string{"linux"}, Official: true, Config: map[string]any{"packages": []string{"tool-pkg"}}},
+						{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool-snap"}}},
 					},
 				},
 				types.CrossPlatformApp{
-					Name:     "Tool Plugin",
-					Category: "Development Tools",
-					Linux:    types.OSConfig{InstallMethod: "apt", InstallCommand: "tool-plugin", Dependencies: []string{"tool-pkg"}, OfficialSupport: true},
+					Name:      "Tool Plugin",
+					Category:  "Development Tools",
+					DependsOn: []string{"tool-pkg"},
+					Install:   []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Official: true, Config: map[string]any{"packages": []string{"tool-plugin"}}}},
 				},
 			)
 			viper.Set("channels", map[string]string{"Ghostty": "snap", "Tool": "snap"})
@@ -408,8 +426,11 @@ var _ = Describe("Install Channels CLI", func() {
 			// The saved definition selected apt, but the receipt records snap,
 			// whose catalog package differs from the saved snap alternative.
 			saved := settings.ApplicationOverrides[1]
-			saved.Linux.Alternatives = append([]types.OSConfig(nil), saved.Linux.Alternatives...)
-			saved.Linux.Alternatives[0].InstallCommand = "ghostty-legacy --classic"
+			saved.Install = append([]types.InstallOption(nil), saved.Install...)
+			saved.Install[1].Config = map[string]any{
+				"packages": []string{"ghostty-legacy"},
+				"options":  map[string]any{"flags": []string{"--classic"}, "uninstall_command": "ghostty"},
+			}
 			data, err := json.Marshal(saved)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(repo.AddApp("Ghostty")).To(Succeed())
@@ -424,7 +445,8 @@ var _ = Describe("Install Channels CLI", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(results).To(HaveLen(1))
 			Expect(checked.InstallMethod).To(Equal("snap"))
-			Expect(checked.InstallCommand).To(Equal("ghostty --classic"))
+			Expect(checked.Packages).To(Equal([]string{"ghostty"}))
+			Expect(checked.Options).To(Equal([]string{"--classic"}))
 		})
 	})
 
@@ -511,7 +533,16 @@ var _ = Describe("Install Channels CLI", func() {
 				return recorder, nil
 			}
 			retired := settings.ApplicationOverrides[1]
-			retired.Linux = types.OSConfig{Channel: "retired-snap", InstallMethod: "snap", InstallCommand: "ghostty --classic", UninstallCommand: "ghostty", OfficialSupport: true}
+			retired.Install = []types.InstallOption{{
+				ID:        "retired-snap",
+				Provider:  "snap",
+				Platforms: []string{"linux"},
+				Official:  true,
+				Config: map[string]any{
+					"packages": []string{"ghostty"},
+					"options":  map[string]any{"flags": []string{"--classic"}, "uninstall_command": "ghostty"},
+				},
+			}}
 			data, err := json.Marshal(retired)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(repo.Set("installed-app-definition:ghostty", string(data))).To(Succeed())

@@ -63,7 +63,7 @@ func (m *SetupModel) installPlan() []planItem {
 	if databases := m.getDatabaseApps(); len(databases) > 0 {
 		dependencies := m.newPlanDependencies()
 		for _, app := range databases {
-			dependencies.add(app.Name, m.platformConfig(app).Dependencies)
+			dependencies.add(app.Name, m.platformOption(app).DependsOn)
 		}
 		plan = append(plan, dependencies.items("databases: ", existing)...)
 		for _, app := range databases {
@@ -112,7 +112,7 @@ func (m *SetupModel) orderByDependencies(plan []planItem) []planItem {
 			return
 		}
 		state[i] = 1
-		for _, dependency := range m.platformConfig(plan[i].app).Dependencies {
+		for _, dependency := range m.platformOption(plan[i].app).DependsOn {
 			if j, ok := index[dependencyKey(dependency)]; ok && j != i {
 				visit(j)
 			}

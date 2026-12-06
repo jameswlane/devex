@@ -1,6 +1,8 @@
 name: gpg
 description: A tool for secure communication and data storage
 category: Dependency
-linux:
-  install_method: apt
-  install_command: gpg
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [gpg]

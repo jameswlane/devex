@@ -18,19 +18,19 @@ func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[strin
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
 	for _, app := range apps {
-		cfg := app.GetOSConfig()
-		if cfg.InstalledBinary != "" {
-			if installers.BinaryInstalled(cfg) {
+		opt := app.SelectedOption()
+		if opt.Verify.Binary != "" {
+			if installers.BinaryInstalled(opt) {
 				mu.Lock()
 				result[app.Name] = true
 				mu.Unlock()
 			}
 			continue
 		}
-		if cfg.InstallMethod != "mise" && cfg.InstallMethod != "flatpak" {
+		if opt.Provider != "mise" && opt.Provider != "flatpak" {
 			continue
 		}
-		request, err := types.ResolvePackageInstall(cfg.InstallMethod, cfg.InstallCommand, cfg.Packages, cfg.Options)
+		request, err := opt.ResolvePackages()
 		if err != nil || len(request.Packages) == 0 || len(request.Options) > 0 {
 			continue
 		}
@@ -46,10 +46,10 @@ func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[strin
 			defer func() { <-slots }()
 			for _, pkg := range request.Packages {
 				args := []string{"info", pkg}
-				if cfg.InstallMethod == "mise" {
+				if opt.Provider == "mise" {
 					args = []string{"where", pkg}
 				}
-				if exec.CommandContext(ctx, cfg.InstallMethod, args...).Run() != nil {
+				if exec.CommandContext(ctx, opt.Provider, args...).Run() != nil {
 					return
 				} //nolint:gosec // fixed manager names and argv, no shell
 			}

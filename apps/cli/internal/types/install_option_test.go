@@ -1,0 +1,360 @@
+package types_test
+
+import (
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
+)
+
+var _ = Describe("Catalog v2 InstallOption", func() {
+	Describe("selection specificity", func() {
+		It("ranks exact distro > nearest ID_LIKE parent > OS-only/empty, breaking ties by list order", func() {
+			app := types.CrossPlatformApp{
+				Name: "demo",
+				Install: []types.InstallOption{
+					{ID: "any", Provider: "mise"},
+					{ID: "linux-only", Provider: "snap", Platforms: []string{"linux"}},
+					{ID: "debian-parent", Provider: "apt", Platforms: []string{"debian"}},
+					{ID: "ubuntu-parent", Provider: "apt", Platforms: []string{"ubuntu"}},
+					{ID: "mint-exact", Provider: "apt", Platforms: []string{"linuxmint"}},
+				},
+			}
+
+			// Exact distro wins over ID_LIKE parents and OS-only.
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: "linuxmint", DistributionLike: []string{"ubuntu", "debian"}, Architecture: "amd64",
+			})
+			Expect(ok).To(BeTrue())
+			Expect(opt.OptionID()).To(Equal("mint-exact"))
+
+			// Nearest ID_LIKE parent ("ubuntu" at index 0) beats farther parent ("debian" at index 1).
+			opt, ok = app.SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: "pop", DistributionLike: []string{"ubuntu", "debian"}, Architecture: "amd64",
+			})
+			Expect(ok).To(BeTrue())
+			Expect(opt.OptionID()).To(Equal("ubuntu-parent"))
+
+			// OS-only and empty platforms tie at rank 1000, so list order picks "any" before "linux-only".
+			opt, ok = app.SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: "gentoo", Architecture: "amd64",
+			})
+			Expect(ok).To(BeTrue())
+			Expect(opt.OptionID()).To(Equal("any"))
+		})
+
+		It("reports unsupported when no option matches the host platform", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(types.PinCatalogArchForTesting("amd64"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+				OS: "linux", Distribution: "fedora", Version: "44", Architecture: "amd64",
+			}))
+
+			app := types.CrossPlatformApp{
+				Name: "debian-only",
+				Install: []types.InstallOption{
+					{Provider: "apt", Platforms: []string{"debian", "ubuntu"}},
+				},
+			}
+			Expect(app.IsSupported()).To(BeFalse())
+			Expect(app.SelectedOption().Provider).To(BeEmpty())
+		})
+
+		It("requires an explicit channel selection to match the host platform", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(types.PinCatalogArchForTesting("amd64"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+				OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64",
+			}))
+
+			app := types.CrossPlatformApp{
+				Name: "tool",
+				Install: []types.InstallOption{
+					{Provider: "apt", Platforms: []string{"debian", "ubuntu"}},
+					{Provider: "dnf", Platforms: []string{"fedora"}},
+				},
+			}
+			_, err := app.WithChannel("dnf")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(`channel "dnf" is not available on linux`))
+		})
+	})
+
+	Describe("YAML decoding and marshaling", func() {
+		It("decodes the provider-named section and round-trips cleanly", func() {
+			raw := `name: ripgrep
+description: Fast search
+category: Development
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+`
+			var app types.CrossPlatformApp
+			Expect(yaml.Unmarshal([]byte(raw), &app)).To(Succeed())
+			Expect(app.Install).To(HaveLen(1))
+			opt := app.Install[0]
+			Expect(opt.Provider).To(Equal("apt"))
+			Expect(opt.OptionID()).To(Equal("apt"))
+			Expect(opt.Official).To(BeTrue())
+			Expect(opt.Packages()).To(Equal([]string{"ripgrep"}))
+			Expect(opt.UninstallCommand()).To(Equal("ripgrep"))
+
+			marshaled, err := yaml.Marshal(app)
+			Expect(err).NotTo(HaveOccurred())
+			var roundTrip types.CrossPlatformApp
+			Expect(yaml.Unmarshal(marshaled, &roundTrip)).To(Succeed())
+			Expect(roundTrip.Install[0].Packages()).To(Equal([]string{"ripgrep"}))
+			Expect(roundTrip.Install[0].UninstallCommand()).To(Equal("ripgrep"))
+		})
+
+		It("accepts an install option with no provider section", func() {
+			raw := `name: hook-app
+install:
+  - provider: curlpipe
+    platforms: [linux]
+    hooks:
+      post_install:
+        - shell: echo hi
+`
+			var app types.CrossPlatformApp
+			Expect(yaml.Unmarshal([]byte(raw), &app)).To(Succeed())
+			Expect(app.Install).To(HaveLen(1))
+			Expect(app.Install[0].IsHookDrivenCurlpipe()).To(BeTrue())
+		})
+
+		It("rejects a provider section named after a different provider", func() {
+			raw := `name: mismatched
+install:
+  - provider: apt
+    brew:
+      packages: [ripgrep]
+`
+			var app types.CrossPlatformApp
+			err := yaml.Unmarshal([]byte(raw), &app)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(`unknown field "brew"`))
+		})
+
+		It("rejects unknown fields in an install option", func() {
+			raw := `name: bad
+install:
+  - provider: apt
+    install_method: apt
+    apt:
+      packages: [ripgrep]
+`
+			var app types.CrossPlatformApp
+			err := yaml.Unmarshal([]byte(raw), &app)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(`unknown field "install_method"`))
+		})
+	})
+
+	Describe("option id defaulting and uniqueness validation", func() {
+		It("defaults id to provider and rejects duplicate ids on overlapping platforms", func() {
+			app := types.CrossPlatformApp{
+				Name: "btop",
+				Install: []types.InstallOption{
+					{Provider: "dnf", Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"btop"}}},
+					{Provider: "dnf", Platforms: []string{"rhel"}, Config: map[string]any{"packages": []string{"btop"}}},
+				},
+			}
+			Expect(app.Install[0].OptionID()).To(Equal("dnf"))
+			err := app.Validate()
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(`duplicate install option id "dnf"`))
+		})
+
+		It("allows distinct ids for overlapping platform options of the same provider", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+				OS: "linux", Distribution: "fedora", Version: "44", Architecture: "amd64",
+			}))
+			app := types.CrossPlatformApp{
+				Name: "btop",
+				Install: []types.InstallOption{
+					{Provider: "dnf", Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"btop"}}},
+					{ID: "dnf-rhel", Provider: "dnf", Platforms: []string{"rhel"}, Config: map[string]any{"packages": []string{"btop"}}},
+				},
+			}
+			Expect(app.Validate()).To(Succeed())
+		})
+
+		It("allows shared implicit ids when options are disjoint by OS or architecture", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(types.PinCatalogArchForTesting("amd64"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04"}))
+			app := types.CrossPlatformApp{
+				Name: "tool",
+				Install: []types.InstallOption{
+					{Provider: "curlpipe", Platforms: []string{"linux/amd64"}, Config: map[string]any{"options": map[string]any{"url": "https://example.invalid/amd64.tar.gz"}}},
+					{Provider: "curlpipe", Platforms: []string{"linux/arm64"}, Config: map[string]any{"options": map[string]any{"url": "https://example.invalid/arm64.tar.gz"}}},
+					{Provider: "curlpipe", Platforms: []string{"macos"}, Config: map[string]any{"options": map[string]any{"url": "https://example.invalid/macos.sh"}}},
+				},
+			}
+			Expect(app.Validate()).To(Succeed())
+		})
+
+		It("rejects the reserved id 'official'", func() {
+			app := types.CrossPlatformApp{
+				Name: "tool",
+				Install: []types.InstallOption{
+					{ID: "official", Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool"}}},
+				},
+			}
+			err := app.Validate()
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(`reserved`))
+		})
+	})
+
+	Describe("hoisting and override precedence", func() {
+		It("unions depends_on and replaces non-merged fields when set on the option", func() {
+			app := types.CrossPlatformApp{
+				Name:                 "editor",
+				DependsOn:            []string{"curl", "git"},
+				Verify:               types.Verify{Binary: "editor"},
+				Hooks:                types.Hooks{PostInstall: []types.InstallCommand{{Shell: "echo app"}}},
+				SystemRequirements:   types.SystemRequirements{MinMemoryMB: 1024},
+				ConfigFiles:          []types.ConfigFile{{Source: "app.conf", Destination: "~/.editor"}},
+				Themes:               []types.Theme{{Name: "dark"}},
+				SandboxPrerequisites: []string{"bubblewrap"},
+				Install: []types.InstallOption{
+					{
+						ID:        "default",
+						Provider:  "apt",
+						Platforms: []string{"debian"},
+						DependsOn: []string{"git", "gnupg"},
+						Config:    map[string]any{"packages": []string{"editor"}},
+					},
+					{
+						ID:                   "override",
+						Provider:             "curlpipe",
+						Platforms:            []string{"fedora"},
+						DependsOn:            []string{"tar"},
+						Verify:               types.Verify{Binary: "/opt/editor/bin/editor"},
+						Hooks:                types.Hooks{PreInstall: []types.InstallCommand{{Shell: "echo opt"}}},
+						SystemRequirements:   types.SystemRequirements{MinMemoryMB: 2048},
+						ConfigFiles:          []types.ConfigFile{{Source: "opt.conf", Destination: "~/.editor-opt"}},
+						Themes:               []types.Theme{{Name: "light"}},
+						SandboxPrerequisites: []string{"socat"},
+						Config:               map[string]any{"options": map[string]any{"url": "https://example.invalid/editor.tar.gz"}},
+					},
+				},
+			}
+
+			defOpt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "debian", Architecture: "amd64"})
+			Expect(ok).To(BeTrue())
+			Expect(defOpt.DependsOn).To(Equal([]string{"curl", "git", "gnupg"}))
+			Expect(defOpt.Verify.Binary).To(Equal("editor"))
+			Expect(defOpt.Hooks.PostInstall).To(Equal([]types.InstallCommand{{Shell: "echo app"}}))
+			Expect(defOpt.SystemRequirements.MinMemoryMB).To(Equal(1024))
+			Expect(defOpt.ConfigFiles).To(Equal([]types.ConfigFile{{Source: "app.conf", Destination: "~/.editor"}}))
+			Expect(defOpt.Themes).To(Equal([]types.Theme{{Name: "dark"}}))
+			Expect(defOpt.SandboxPrerequisites).To(Equal([]string{"bubblewrap"}))
+
+			ovOpt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "fedora", Architecture: "amd64"})
+			Expect(ok).To(BeTrue())
+			Expect(ovOpt.DependsOn).To(Equal([]string{"curl", "git", "tar"}))
+			Expect(ovOpt.Verify.Binary).To(Equal("/opt/editor/bin/editor"))
+			Expect(ovOpt.Hooks.PreInstall).To(Equal([]types.InstallCommand{{Shell: "echo opt"}}))
+			Expect(ovOpt.Hooks.PostInstall).To(BeEmpty()) // replaced without merging
+			Expect(ovOpt.SystemRequirements.MinMemoryMB).To(Equal(2048))
+			Expect(ovOpt.ConfigFiles).To(Equal([]types.ConfigFile{{Source: "opt.conf", Destination: "~/.editor-opt"}}))
+			Expect(ovOpt.Themes).To(Equal([]types.Theme{{Name: "light"}}))
+			Expect(ovOpt.SandboxPrerequisites).To(Equal([]string{"socat"}))
+		})
+	})
+
+	Describe("typed accessors", func() {
+		It("reads all provider-section fields cleanly and replaces %ARCHITECTURE% without mutating config", func() {
+			DeferCleanup(types.PinCatalogArchForTesting("arm64"))
+			raw := `name: sample
+install:
+  - provider: curlpipe
+    curlpipe:
+      packages: [sample]
+      options:
+        flags: [--user]
+        uninstall_command: sample-rm
+        url: https://example.invalid/sample.tar.gz
+        tap: example/tap
+        extract_path: /opt/sample
+        destination: /tmp/sample.tar.gz
+        cleanup_files: [/tmp/sample.tar.gz]
+        verification:
+          sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        apt_sources:
+          - key_source: https://example.invalid/key.gpg
+            key_name: /etc/apt/keyrings/sample.gpg
+            source_repo: "deb [arch=%ARCHITECTURE%] https://example.invalid stable main"
+            source_name: /etc/apt/sources.list.d/sample.list
+`
+			var app types.CrossPlatformApp
+			Expect(yaml.Unmarshal([]byte(raw), &app)).To(Succeed())
+			opt := app.Install[0]
+			Expect(opt.Packages()).To(Equal([]string{"sample"}))
+			Expect(opt.Flags()).To(Equal([]string{"--user"}))
+			Expect(opt.UninstallCommand()).To(Equal("sample-rm"))
+			Expect(opt.DownloadURL()).To(Equal("https://example.invalid/sample.tar.gz"))
+			Expect(opt.BrewTap()).To(Equal("example/tap"))
+			Expect(opt.ExtractPath()).To(Equal("/opt/sample"))
+			Expect(opt.Destination()).To(Equal("/tmp/sample.tar.gz"))
+			Expect(opt.CleanupFiles()).To(Equal([]string{"/tmp/sample.tar.gz"}))
+			Expect(opt.Verification().SHA256).To(Equal("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+
+			sources := opt.AptSources()
+			Expect(sources).To(HaveLen(1))
+			Expect(sources[0].SourceRepo).To(Equal("deb [arch=arm64] https://example.invalid stable main"))
+
+			// Stored map still holds the original placeholder.
+			rawSources := opt.Config["options"].(map[string]any)["apt_sources"].([]any)
+			Expect(rawSources[0].(map[string]any)["source_repo"]).To(Equal("deb [arch=%ARCHITECTURE%] https://example.invalid stable main"))
+
+			// SetDestination returns a copy without mutating the original.
+			updated := opt.SetDestination("/var/tmp/other.tar.gz")
+			Expect(updated.Destination()).To(Equal("/var/tmp/other.tar.gz"))
+			Expect(opt.Destination()).To(Equal("/tmp/sample.tar.gz"))
+		})
+	})
+
+	Describe("ParsePlatformSpec validation", func() {
+		It("rejects invalid target tokens, unknown architectures, and versions on macOS or Windows", func() {
+			for _, bad := range []string{
+				"linux with spaces",
+				"-ubuntu",
+				"ubuntu!/amd64",
+				"linux/mips64",
+				"linux/riscv64",
+				"macos@>=14",
+				"darwin@14.0/arm64",
+				"windows@>=11",
+			} {
+				_, err := types.ParsePlatformSpec(bad)
+				Expect(err).To(HaveOccurred(), "expected %q to be rejected", bad)
+			}
+
+			for _, good := range []string{
+				"linux",
+				"ubuntu@>=22.04/amd64",
+				"debian@>=12/x86_64",
+				"fedora/aarch64",
+				"linux/386",
+				"linux/arm",
+				"macos/arm64",
+				"darwin/amd64",
+				"windows/amd64",
+				"pop_os",
+			} {
+				_, err := types.ParsePlatformSpec(good)
+				Expect(err).NotTo(HaveOccurred(), "expected %q to be accepted", good)
+			}
+		})
+	})
+})

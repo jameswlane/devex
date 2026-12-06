@@ -251,18 +251,20 @@ func TestStreamingInstaller_Integration(t *testing.T) {
 		{
 			Name:        "test-echo",
 			Description: "Test echo command",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "echo 'Installing test-echo'",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "echo 'Installing test-echo'"}},
+			}},
 		},
 		{
 			Name:        "test-whoami",
 			Description: "Test whoami command",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "whoami",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "whoami"}},
+			}},
 		},
 	}
 
@@ -294,10 +296,11 @@ func TestStreamingInstaller_CommandValidationIntegration(t *testing.T) {
 		{
 			Name:        "dangerous-app",
 			Description: "App with dangerous command",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "rm -rf / && echo 'hacked'",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "rm -rf / && echo 'hacked'"}},
+			}},
 		},
 	}
 
@@ -327,10 +330,11 @@ func TestStreamingInstaller_ContextCancellationIntegration(t *testing.T) {
 		{
 			Name:        "test-app",
 			Description: "Simple test app",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "echo 'should not execute'",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "echo 'should not execute'"}},
+			}},
 		},
 	}
 
@@ -363,10 +367,11 @@ func TestStreamingInstaller_RepositoryError(t *testing.T) {
 		{
 			Name:        "test-app",
 			Description: "Test application",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "echo 'test'",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "echo 'test'"}},
+			}},
 		},
 	}
 
@@ -389,18 +394,21 @@ func TestStreamingInstaller_PrePostInstallCommands(t *testing.T) {
 		{
 			Name:        "complex-app",
 			Description: "App with pre/post install commands",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "echo 'main install'",
-				PreInstall: []types.InstallCommand{
-					{Command: "echo 'pre-install step 1'"},
-					{Command: "echo 'pre-install step 2'"},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "echo 'main install'"}},
+				Hooks: types.Hooks{
+					PreInstall: []types.InstallCommand{
+						{Command: "echo 'pre-install step 1'"},
+						{Command: "echo 'pre-install step 2'"},
+					},
+					PostInstall: []types.InstallCommand{
+						{Command: "echo 'post-install step 1'"},
+						{Command: "echo 'post-install step 2'"},
+					},
 				},
-				PostInstall: []types.InstallCommand{
-					{Command: "echo 'post-install step 1'"},
-					{Command: "echo 'post-install step 2'"},
-				},
-			},
+			}},
 		},
 	}
 
@@ -429,14 +437,17 @@ func TestStreamingInstaller_SleepCommand(t *testing.T) {
 		{
 			Name:        "sleep-app",
 			Description: "App with sleep command",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "echo 'before sleep'",
-				PostInstall: []types.InstallCommand{
-					{Sleep: 1}, // 1 second sleep
-					{Command: "echo 'after sleep'"},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "echo 'before sleep'"}},
+				Hooks: types.Hooks{
+					PostInstall: []types.InstallCommand{
+						{Sleep: 1}, // 1 second sleep
+						{Command: "echo 'after sleep'"},
+					},
 				},
-			},
+			}},
 		},
 	}
 
@@ -470,10 +481,11 @@ func TestStreamingInstaller_SleepCancellation(t *testing.T) {
 		{
 			Name:        "simple-app",
 			Description: "Simple test app",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "echo 'test'",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "echo 'test'"}},
+			}},
 		},
 	}
 
@@ -509,26 +521,29 @@ func TestStreamingInstaller_MultipleAppsWithErrors(t *testing.T) {
 		{
 			Name:        "good-app-1",
 			Description: "First good app",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "echo 'good app 1'",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "echo 'good app 1'"}},
+			}},
 		},
 		{
 			Name:        "bad-app",
 			Description: "App with bad command",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "rm -rf /", // Should be blocked
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "rm -rf /"}}, // Should be blocked
+			}},
 		},
 		{
 			Name:        "good-app-2",
 			Description: "Second good app",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "echo 'good app 2'",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "echo 'good app 2'"}},
+			}},
 		},
 	}
 
@@ -597,10 +612,11 @@ func TestStreamingInstaller_ConcurrentInstallations(t *testing.T) {
 				{
 					Name:        fmt.Sprintf("concurrent-app-%d", index),
 					Description: fmt.Sprintf("Concurrent test app %d", index),
-					Linux: types.OSConfig{
-						InstallMethod:  "generic",
-						InstallCommand: fmt.Sprintf("echo 'concurrent install %d'", index),
-					},
+					Install: []types.InstallOption{{
+						Provider:  "generic",
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"options": map[string]any{"command": fmt.Sprintf("echo 'concurrent install %d'", index)}},
+					}},
 				},
 			}
 
@@ -635,10 +651,11 @@ func TestStreamingInstaller_LargeNumberOfApps(t *testing.T) {
 		apps[i] = types.CrossPlatformApp{
 			Name:        fmt.Sprintf("bulk-app-%d", i),
 			Description: fmt.Sprintf("Bulk test app %d", i),
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: fmt.Sprintf("echo 'bulk install %d'", i),
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": fmt.Sprintf("echo 'bulk install %d'", i)}},
+			}},
 		}
 	}
 
@@ -675,10 +692,11 @@ func BenchmarkStreamingInstaller_SingleApp(b *testing.B) {
 		{
 			Name:        "benchmark-app",
 			Description: "Benchmark test app",
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: "echo 'benchmark'",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": "echo 'benchmark'"}},
+			}},
 		},
 	}
 
@@ -701,10 +719,11 @@ func BenchmarkStreamingInstaller_MultipleApps(b *testing.B) {
 		apps[i] = types.CrossPlatformApp{
 			Name:        fmt.Sprintf("benchmark-app-%d", i),
 			Description: fmt.Sprintf("Benchmark test app %d", i),
-			Linux: types.OSConfig{
-				InstallMethod:  "generic",
-				InstallCommand: fmt.Sprintf("echo 'benchmark %d'", i),
-			},
+			Install: []types.InstallOption{{
+				Provider:  "generic",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"options": map[string]any{"command": fmt.Sprintf("echo 'benchmark %d'", i)}},
+			}},
 		}
 	}
 

@@ -4,95 +4,115 @@ category: Utilities
 default: true
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: bat
-  uninstall_command: bat
-  official_support: true
-  alternatives:
-    - install_method: macports
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-windows:
-  install_method: winget
-  install_command: sharkdp.bat
-  uninstall_command: sharkdp.bat
-  official_support: true
-  alternatives:
-    - install_method: chocolatey
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-    - install_method: scoop
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-linux:
-  install_method: apt
-  install_command: bat
-  uninstall_command: bat
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
-  alternatives:
-    - install_method: dnf
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-      platform_requirements:
-        - os: fedora
-        - os: centos
-        - os: rhel
-    - install_method: pacman
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: emerge
-      install_command: sys-apps/bat
-      uninstall_command: sys-apps/bat
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: eopkg
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: xbps
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: apk
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-      platform_requirements:
-        - os: alpine
-    - install_method: nixpkgs
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: snap
-      install_command: bat
-      uninstall_command: bat
-      official_support: false
-    - install_method: cargo
-      install_command: bat
-      uninstall_command: bat
-      official_support: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [sys-apps/bat]
+      options:
+        uninstall_command: sys-apps/bat
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: snap
+    platforms: [linux]
+    snap:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: cargo
+    platforms: [linux]
+    official: true
+    cargo:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: macports
+    platforms: [macos]
+    official: true
+    macports:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [sharkdp.bat]
+      options:
+        uninstall_command: sharkdp.bat
+  - provider: chocolatey
+    platforms: [windows]
+    official: true
+    chocolatey:
+      packages: [bat]
+      options:
+        uninstall_command: bat
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    scoop:
+      packages: [bat]
+      options:
+        uninstall_command: bat

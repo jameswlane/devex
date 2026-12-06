@@ -29,9 +29,12 @@ var _ = Describe("Confirmation execution contract", func() {
 		})
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query")
 		model := &SetupModel{step: StepConfirmation,
-			system:     SystemInfo{hasDesktop: true, shells: []string{"bash"}, desktopAppDetails: []types.CrossPlatformApp{{Name: "editor", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "editor"}}}},
+			system:     SystemInfo{hasDesktop: true, shells: []string{"bash"}, desktopAppDetails: []types.CrossPlatformApp{{Name: "editor", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"editor"}}}}}}},
 			selections: UISelections{selectedDesktopApps: map[string]bool{"editor": true}, excludedDefaults: map[string]bool{"bat": true}},
-			settings:   config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{{Name: "bat", Default: true, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "bat"}}, {Name: "editor", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "editor"}}}},
+			settings: config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
+				{Name: "bat", Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"bat"}}}}},
+				{Name: "editor", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"editor"}}}}},
+			}},
 		}
 		view := model.renderInstallPlan()
 		Expect(view).To(ContainSubstring("[ ] bat"))

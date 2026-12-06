@@ -45,22 +45,27 @@ var _ = Describe("Application config_files lifecycle", func() {
 				source = filepath.Join(home, "source")
 				destination = filepath.Join(home, ".config", "example", "config")
 				Expect(os.WriteFile(source, []byte("configured"), 0600)).To(Succeed())
-				app = types.CrossPlatformApp{Name: "config-test", AllPlatforms: types.OSConfig{
-					InstallMethod: "generic", InstallCommand: "config-test", ConfigFiles: []types.ConfigFile{{Source: "$CONFIG_TEST_HOME/source", Destination: "~/.config/example/config"}},
-				}}
+				app = types.CrossPlatformApp{
+					Name:        "config-test",
+					ConfigFiles: []types.ConfigFile{{Source: "$CONFIG_TEST_HOME/source", Destination: "~/.config/example/config"}},
+					Install: []types.InstallOption{{
+						Provider: "generic",
+						Config:   map[string]any{"packages": []string{"config-test"}},
+					}},
+				}
 			})
 			run := func(ctx SpecContext) {
 				if path == "plain" {
 					installers.EnableTestMode()
 					defer installers.DisableTestMode()
-					app.AllPlatforms.InstallMethod = "apt"
+					app.Install[0].Provider = "apt"
 					Expect(installers.InstallCrossPlatformApp(ctx, app, config.CrossPlatformSettings{}, mocks.NewMockRepository())).To(Succeed())
 				} else {
 					installer := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
 					defer installer.cancel()
 					installer.performanceAnalyzer = nil
 					installer.executor = configStageExecutor{CommandExecutor: installer.executor, observe: func(command string) {
-						if command == "config-test" && len(app.AllPlatforms.PostInstall) > 0 {
+						if command == "config-test" && len(app.Hooks.PostInstall) > 0 {
 							Expect(destination).NotTo(BeAnExistingFile(), "config_files run after package installation")
 						}
 						if command == "config-post-test" {
@@ -76,7 +81,7 @@ var _ = Describe("Application config_files lifecycle", func() {
 			}
 			It("copies the selected platform files before post-install hooks and records ownership", func(ctx SpecContext) {
 				after := filepath.Join(home, "after")
-				app.AllPlatforms.PostInstall = []types.InstallCommand{{Command: "config-post-test", Copy: &types.CopyCommand{Source: destination, Destination: after}}}
+				app.Hooks.PostInstall = []types.InstallCommand{{Command: "config-post-test", Copy: &types.CopyCommand{Source: destination, Destination: after}}}
 				run(ctx)
 				if path == "plain" {
 					data, err := os.ReadFile(after)
@@ -131,7 +136,7 @@ var _ = Describe("Application config_files lifecycle", func() {
 						DeferCleanup(func() { Expect(os.Chmod(denied, 0700)).To(Succeed()) })
 						invalid.Destination = filepath.Join(denied, "invalid")
 					}
-					app.AllPlatforms.ConfigFiles = append([]types.ConfigFile{invalid}, app.AllPlatforms.ConfigFiles...)
+					app.ConfigFiles = append([]types.ConfigFile{invalid}, app.ConfigFiles...)
 					run(ctx)
 					result, err := configfiles.ReadResult(app.Name)
 					Expect(err).NotTo(HaveOccurred())

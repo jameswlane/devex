@@ -54,7 +54,10 @@ func (f fakeRepo) Get(key string) (string, error) {
 }
 
 func aptApp(name string, packages ...string) types.CrossPlatformApp {
-	return types.CrossPlatformApp{Name: name, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: strings.Join(packages, " ")}}
+	return types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{
+		Provider: "apt", Platforms: []string{"linux"},
+		Config: map[string]any{"packages": packages},
+	}}}
 }
 
 var _ = Describe("Inventory", func() {
@@ -169,7 +172,7 @@ var _ = Describe("Inventory", func() {
 		})
 
 		It("records no version for a manager it cannot query, and reports no change", func() {
-			mise := types.CrossPlatformApp{Name: "node", Linux: types.OSConfig{InstallMethod: "mise", InstallCommand: "node@22"}}
+			mise := types.CrossPlatformApp{Name: "node", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@22"}}}}}
 			Expect(inventory.Record(context.Background(), repo, mise, recordOptions)).To(Succeed())
 			Expect(repo.values[inventory.ReceiptKey("node")]).To(SatisfyAll(ContainSubstring(`"manager":"mise"`), Not(ContainSubstring(`"version"`))))
 		})
@@ -183,7 +186,7 @@ var _ = Describe("Inventory", func() {
 					aptApp("Git", "git"), // tracked under another case: not unmanaged
 					aptApp("htop", "htop"),
 					aptApp("absent", "absent-pkg"),
-					{Name: "node", Linux: types.OSConfig{InstallMethod: "mise", InstallCommand: "node"}},
+					{Name: "node", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node"}}}}},
 				}
 			}
 		})
@@ -229,7 +232,7 @@ var _ = Describe("Inventory", func() {
 	})
 
 	It("marks managers it cannot query as unknown, not missing", func() {
-		repo.definitions["git"] = types.CrossPlatformApp{Name: "git", Linux: types.OSConfig{InstallMethod: "mise", InstallCommand: "go"}}
+		repo.definitions["git"] = types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"go"}}}}}
 		result, err := inventory.Build(context.Background(), repo, options)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Items[1]).To(SatisfyAll(HaveField("Name", "git"), HaveField("State", "unknown"), HaveField("Detail", ContainSubstring("not queried"))))
@@ -322,35 +325,30 @@ var _ = Describe("Inventory", func() {
 			return result.Items[0]
 		}
 
-		It("queries only the application ID of a full flatpak install command", func() {
-			item := build(types.CrossPlatformApp{Name: "zen", Linux: types.OSConfig{InstallMethod: "flatpak", InstallCommand: "flatpak install flathub io.github.zen_browser.zen"}})
+		It("queries only the application ID of a flatpak package", func() {
+			item := build(types.CrossPlatformApp{Name: "zen", Install: []types.InstallOption{{Provider: "flatpak", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"io.github.zen_browser.zen"}}}}})
 			Expect(queried).To(Equal([]string{"io.github.zen_browser.zen"}))
 			Expect(item).To(SatisfyAll(HaveField("State", "installed"), HaveField("Packages", []string{"io.github.zen_browser.zen"})))
 		})
 
-		DescribeTable("drops snap options wherever they appear",
-			func(command string) {
-				item := build(types.CrossPlatformApp{Name: "neovim", Linux: types.OSConfig{InstallMethod: "snap", InstallCommand: command}})
-				Expect(queried).To(Equal([]string{"nvim"}))
-				Expect(item.State).To(Equal("installed"))
-			},
-			Entry("after the name", "nvim --classic"),
-			Entry("before the name", "--classic nvim"),
-			Entry("with a valued option", "sudo snap install --channel=stable nvim --classic"),
-		)
+		It("uses structured packages and never queries snap flags", func() {
+			item := build(types.CrossPlatformApp{Name: "neovim", Install: []types.InstallOption{{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"nvim"}, "options": map[string]any{"flags": []string{"--classic", "--channel=stable"}}}}}})
+			Expect(queried).To(Equal([]string{"nvim"}))
+			Expect(item.State).To(Equal("installed"))
+		})
 
-		It("unquotes quoted package names", func() {
-			build(types.CrossPlatformApp{Name: "tools", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: `"git" 'curl'`}})
+		It("queries all structured packages", func() {
+			build(types.CrossPlatformApp{Name: "tools", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git", "curl"}}}}})
 			Expect(queried).To(Equal([]string{"git", "curl"}))
 		})
 
 		It("uses structured packages and never queries their options", func() {
-			build(types.CrossPlatformApp{Name: "code", Linux: types.OSConfig{InstallMethod: "snap", Packages: []string{"code"}, Options: []string{"--classic"}}})
+			build(types.CrossPlatformApp{Name: "code", Install: []types.InstallOption{{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"code"}, "options": map[string]any{"flags": []string{"--classic"}}}}}})
 			Expect(queried).To(Equal([]string{"code"}))
 		})
 
 		It("reports a command it cannot read as unknown without querying fragments", func() {
-			item := build(types.CrossPlatformApp{Name: "odd", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git && make install"}})
+			item := build(types.CrossPlatformApp{Name: "odd", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git && make install"}}}}})
 			Expect(queried).To(BeEmpty())
 			Expect(item).To(SatisfyAll(HaveField("State", "unknown"), HaveField("Detail", ContainSubstring("cannot read package identifiers"))))
 		})
@@ -371,7 +369,7 @@ var _ = Describe("Inventory", func() {
 		DescribeTable("never reports a downloaded package file as missing",
 			func(method, command string) {
 				repo = fakeRepo{apps: []string{"artifact"}, definitions: map[string]types.CrossPlatformApp{
-					"artifact": {Name: "artifact", Linux: types.OSConfig{InstallMethod: method, InstallCommand: command}},
+					"artifact": {Name: "artifact", Install: []types.InstallOption{{Provider: method, Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{command}}}}},
 				}}
 				result, err := inventory.Build(context.Background(), repo, options)
 				Expect(err).NotTo(HaveOccurred())
@@ -384,9 +382,12 @@ var _ = Describe("Inventory", func() {
 			Entry("a local deb installed with apt", "apt", "./tool_1.0_amd64.deb"),
 		)
 
-		It("queries the package name of a deb downloaded from download_url", func() {
+		It("queries the package name of a deb downloaded from url", func() {
 			repo = fakeRepo{apps: []string{"fastfetch"}, definitions: map[string]types.CrossPlatformApp{
-				"fastfetch": {Name: "fastfetch", Linux: types.OSConfig{InstallMethod: "deb", InstallCommand: "fastfetch", DownloadURL: "https://example.invalid/fastfetch.deb"}},
+				"fastfetch": {Name: "fastfetch", Install: []types.InstallOption{{
+					Provider: "deb", Platforms: []string{"linux"},
+					Config: map[string]any{"packages": []string{"fastfetch"}, "options": map[string]any{"url": "https://example.invalid/fastfetch.deb"}},
+				}}},
 			}}
 			result, err := inventory.Build(context.Background(), repo, options)
 			Expect(err).NotTo(HaveOccurred())

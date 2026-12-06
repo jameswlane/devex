@@ -4,15 +4,7 @@ category: Development Tools
 default: false
 desktop_environments:
   - all
-linux:
-  install_method: apt
-  install_command: code
-  installed_binary: code
-  uninstall_command: code
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
+hooks:
   pre_install:
     - scope: system
       shell: |
@@ -33,3 +25,13 @@ linux:
         EOF
         echo "code code/add-microsoft-repo boolean true" | debconf-set-selections
         apt-get update
+verify:
+  binary: code
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [code]
+      options:
+        uninstall_command: code

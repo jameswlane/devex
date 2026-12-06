@@ -139,7 +139,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				snapshot, err := agentapi.ResolveExecution(ctx, settings, planReq, currentExecutionPolicy(), currentExecutionTrust())
 				if err == nil {
 					for _, app := range snapshot.Roots {
-						_ = system.CheckApplicationRequirements(ctx, app.Name, app.GetOSConfig().SystemRequirements, func(message string) { fmt.Fprintln(cmd.ErrOrStderr(), message) })
+						_ = system.CheckApplicationRequirements(ctx, app.Name, app.SelectedOption().SystemRequirements, func(message string) { fmt.Fprintln(cmd.ErrOrStderr(), message) })
 					}
 				}
 				// The digest lets a caller confirm this plan and install exactly it
@@ -720,14 +720,18 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 			}
 		}
 		// Preview reports failures without executing hooks or installations.
-		_ = system.CheckApplicationRequirements(ctx, app.Name, app.GetOSConfig().SystemRequirements, func(message string) { fmt.Fprintln(out, message) })
-		if len(app.GetOSConfig().PreInstall)+len(app.GetOSConfig().PostInstall) > 0 {
+		opt := app.SelectedOption()
+		_ = system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { fmt.Fprintln(out, message) })
+		if len(opt.Hooks.PreInstall)+len(opt.Hooks.PostInstall) > 0 {
 			hooks, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hooks"})
 			if err != nil {
 				return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 			}
 			fmt.Fprintf(out, "  Hooks and configuration copies: scope=user, intended user=%s\n", hooks.IntendedUser.Username)
-			for _, hook := range append(app.GetOSConfig().PreInstall, app.GetOSConfig().PostInstall...) {
+			allHooks := make([]types.InstallCommand, 0, len(opt.Hooks.PreInstall)+len(opt.Hooks.PostInstall))
+			allHooks = append(allHooks, opt.Hooks.PreInstall...)
+			allHooks = append(allHooks, opt.Hooks.PostInstall...)
+			for _, hook := range allHooks {
 				privilege, err := utils.InstallHookPrivilege(hook)
 				if err != nil {
 					return fmt.Errorf("preview %s hook: %w", app.Name, err)
@@ -741,20 +745,19 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 				}
 			}
 		}
-		configfiles.Apply(ctx, app.Name, app.GetOSConfig().ConfigFiles, true, func(message string) { fmt.Fprintln(out, message) })
+		configfiles.Apply(ctx, app.Name, opt.ConfigFiles, true, func(message string) { fmt.Fprintln(out, message) })
 
-		osConfig := app.GetOSConfig()
-		pluginName := types.InstallPluginName(osConfig.InstallMethod, osConfig.InstallCommand)
+		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
 		privReq := sdk.NewRequest(sdk.CommandInstall)
-		if osConfig.InstallMethod == types.InstallMethodPlugin {
-			if _, _, parsedReq, parseErr := installers.BuildPluginCommandRequest(osConfig.InstallCommand); parseErr == nil {
+		if opt.Provider == types.InstallMethodPlugin {
+			if _, _, parsedReq, parseErr := installers.BuildPluginCommandRequest(opt.InstallCommand()); parseErr == nil {
 				privReq = parsedReq
 			}
 		} else {
-			if osConfig.InstallScope != "" {
-				privReq.Options.Scope = osConfig.InstallScope
+			if opt.Scope != "" {
+				privReq.Options.Scope = opt.Scope
 			}
-			if request, reqErr := types.ResolvePackageInstall(osConfig.InstallMethod, osConfig.InstallCommand, osConfig.Packages, osConfig.Options); reqErr == nil {
+			if request, reqErr := opt.ResolvePackages(); reqErr == nil {
 				_, _, scope := sdk.ParseFlagArgs(request.Options)
 				if scope != "" {
 					privReq.Options.Scope = scope

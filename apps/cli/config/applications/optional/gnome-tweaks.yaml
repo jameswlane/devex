@@ -3,7 +3,10 @@ description: Advanced GNOME 3 settings
 category: Optional Apps
 desktop_environments:
   - gnome
-linux:
-  install_method: apt
-  install_command: gnome-tweaks
-  uninstall_command: gnome-tweaks
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [gnome-tweaks]
+      options:
+        uninstall_command: gnome-tweaks

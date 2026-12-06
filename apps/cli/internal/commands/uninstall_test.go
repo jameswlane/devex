@@ -276,17 +276,23 @@ var _ = Describe("Uninstall Command", func() {
 
 	Describe("application resolution", func() {
 		It("uses the stored definition for a tracked inline app", func() {
+			configFiles := []types.ConfigFile{{Destination: filepath.Join(tempDir, "inline.conf")}}
+			cleanupFiles := []string{filepath.Join(tempDir, "inline-data")}
 			definition := types.CrossPlatformApp{
-				Name:     "inline-app",
-				Category: "Custom",
-				AllPlatforms: types.OSConfig{
-					InstallMethod:    "apt",
-					InstallCommand:   "inline-package",
-					UninstallCommand: "inline-package",
-					Dependencies:     []string{"inline-dependency"},
-					ConfigFiles:      []types.ConfigFile{{Destination: filepath.Join(tempDir, "inline.conf")}},
-					CleanupFiles:     []string{filepath.Join(tempDir, "inline-data")},
-				},
+				Name:        "inline-app",
+				Category:    "Custom",
+				DependsOn:   []string{"inline-dependency"},
+				ConfigFiles: configFiles,
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config: map[string]any{
+						"packages": []string{"inline-package"},
+						"options": map[string]any{
+							"uninstall_command": "inline-package",
+							"cleanup_files":     cleanupFiles,
+						},
+					},
+				}},
 			}
 			data, err := json.Marshal(definition)
 			Expect(err).NotTo(HaveOccurred())
@@ -300,21 +306,24 @@ var _ = Describe("Uninstall Command", func() {
 			Expect(resolved.InstallMethod).To(Equal("apt"))
 			Expect(resolved.UninstallCommand).To(Equal("inline-package"))
 			Expect(resolved.Dependencies).To(Equal([]string{"inline-dependency"}))
-			Expect(resolved.ConfigFiles).To(Equal(definition.AllPlatforms.ConfigFiles))
-			Expect(resolved.CleanupFiles).To(Equal(definition.AllPlatforms.CleanupFiles))
+			Expect(resolved.ConfigFiles).To(Equal(configFiles))
+			Expect(resolved.CleanupFiles).To(Equal(cleanupFiles))
 		})
 
 		It("merges a tracked name with its bundled catalog definition", func() {
+			configFiles := []types.ConfigFile{{Destination: filepath.Join(tempDir, "bundled.conf")}}
 			definition := types.CrossPlatformApp{
-				Name:     "bundled-app",
-				Category: "Utilities",
-				AllPlatforms: types.OSConfig{
-					InstallMethod:    "apt",
-					InstallCommand:   "bundled-package",
-					UninstallCommand: "bundled-package",
-					Dependencies:     []string{"bundled-dependency"},
-					ConfigFiles:      []types.ConfigFile{{Destination: filepath.Join(tempDir, "bundled.conf")}},
-				},
+				Name:        "bundled-app",
+				Category:    "Utilities",
+				DependsOn:   []string{"bundled-dependency"},
+				ConfigFiles: configFiles,
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config: map[string]any{
+						"packages": []string{"bundled-package"},
+						"options":  map[string]any{"uninstall_command": "bundled-package"},
+					},
+				}},
 			}
 			settings.Terminal.Utilities = []types.CrossPlatformApp{definition}
 			Expect(mockRepo.AddApp(definition.Name)).To(Succeed())
@@ -325,7 +334,7 @@ var _ = Describe("Uninstall Command", func() {
 			Expect(resolved.Category).To(Equal("Utilities"))
 			Expect(resolved.InstallMethod).To(Equal("apt"))
 			Expect(resolved.Dependencies).To(Equal([]string{"bundled-dependency"}))
-			Expect(resolved.ConfigFiles).To(Equal(definition.AllPlatforms.ConfigFiles))
+			Expect(resolved.ConfigFiles).To(Equal(configFiles))
 		})
 
 		It("finds a tracked app by its kebab-case name", func() {
@@ -341,7 +350,10 @@ var _ = Describe("Uninstall Command", func() {
 		})
 
 		It("prefers an exact catalog name over a tracked kebab-case match", func() {
-			settings.Terminal.Utilities = []types.CrossPlatformApp{{Name: "Claude Code", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "claude"}}}
+			settings.Terminal.Utilities = []types.CrossPlatformApp{{
+				Name:    "Claude Code",
+				Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"claude"}}}},
+			}}
 			Expect(mockRepo.AddApp("Claude.Code")).To(Succeed())
 			canonical := func(name string) string {
 				resolved, err := commands.CanonicalUninstallName(mockRepo, settings, name)
@@ -353,7 +365,10 @@ var _ = Describe("Uninstall Command", func() {
 		})
 
 		It("keeps the exact name of a saved definition whose tracking row is gone", func() {
-			settings.Terminal.Utilities = []types.CrossPlatformApp{{Name: "Claude Code", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "claude"}}}
+			settings.Terminal.Utilities = []types.CrossPlatformApp{{
+				Name:    "Claude Code",
+				Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"claude"}}}},
+			}}
 			Expect(mockRepo.Set("installed-app-definition:claude.code", `{"name":"Claude.Code"}`)).To(Succeed())
 			resolved, err := commands.CanonicalUninstallName(mockRepo, settings, "Claude.Code")
 			Expect(err).NotTo(HaveOccurred())
@@ -363,16 +378,16 @@ var _ = Describe("Uninstall Command", func() {
 		It("keeps support for known catalog apps installed outside DevEx", func() {
 			definition := types.CrossPlatformApp{
 				Name: "external-app",
-				AllPlatforms: types.OSConfig{
-					InstallMethod:  "apt",
-					InstallCommand: "external-package",
-				},
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{"external-package"}},
+				}},
 			}
 			settings.Terminal.Utilities = []types.CrossPlatformApp{definition}
 
 			resolved, err := commands.ResolveUninstallApp(mockRepo, settings, definition.Name)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resolved.InstallCommand).To(Equal("external-package"))
+			Expect(resolved.Packages).To(Equal([]string{"external-package"}))
 		})
 
 		It("handles an exact nil lookup without panicking", func() {
@@ -384,6 +399,25 @@ var _ = Describe("Uninstall Command", func() {
 		It("reports saved-definition read errors", func() {
 			_, err := commands.ResolveUninstallApp(&mocks.FailingMockRepository{}, settings, "test-app")
 			Expect(err).To(MatchError(ContainSubstring("failed to read installed definition")))
+		})
+
+		It("treats a pre-v2 saved definition with zero install options as absent and falls through to catalog", func() {
+			catalogApp := types.CrossPlatformApp{
+				Name: "legacy-app",
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{"legacy-pkg"}},
+				}},
+			}
+			settings.Terminal.Utilities = []types.CrossPlatformApp{catalogApp}
+			Expect(mockRepo.AddApp("legacy-app")).To(Succeed())
+			// Pre-v2 saved JSON has no "install" array so it decodes with zero install options.
+			Expect(mockRepo.Set("installed-app-definition:legacy-app", `{"name":"legacy-app","linux":{"install_method":"apt","install_command":"legacy-pkg"}}`)).To(Succeed())
+
+			resolved, err := commands.ResolveUninstallApp(mockRepo, settings, "legacy-app")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolved.InstallMethod).To(Equal("apt"))
+			Expect(resolved.Packages).To(Equal([]string{"legacy-pkg"}))
 		})
 	})
 
@@ -413,17 +447,28 @@ var _ = Describe("Uninstall Command", func() {
 				Expect(os.WriteFile(binary, []byte("installed"), 0600)).To(Succeed())
 				Expect(os.WriteFile(testApp.ConfigFiles[0].Destination, []byte("config"), 0600)).To(Succeed())
 				Expect(os.WriteFile(testApp.CleanupFiles[0], []byte("data"), 0600)).To(Succeed())
-				definition := types.CrossPlatformApp{Name: testApp.Name, AllPlatforms: types.OSConfig{
-					InstallMethod: "curlpipe", InstallCommand: "https://example.com/install.sh",
-					UninstallCommand: removal, ConfigFiles: testApp.ConfigFiles, CleanupFiles: testApp.CleanupFiles,
-				}}
+				uninstallCmd := removal
 				if succeeds {
 					if runtime.GOOS == "windows" {
 						Skip("curlpipe inline uninstall uses POSIX sh")
 					}
 					// Verify shell quoting, environment expansion and flags are preserved.
 					GinkgoT().Setenv("DEVEX_TEST_REMOVAL_BINARY", binary)
-					definition.AllPlatforms.UninstallCommand = `rm -f -- "$DEVEX_TEST_REMOVAL_BINARY"`
+					uninstallCmd = `rm -f -- "$DEVEX_TEST_REMOVAL_BINARY"`
+				}
+				definition := types.CrossPlatformApp{
+					Name:        testApp.Name,
+					ConfigFiles: testApp.ConfigFiles,
+					Install: []types.InstallOption{{
+						Provider: "curlpipe",
+						Config: map[string]any{
+							"options": map[string]any{
+								"url":               "https://example.com/install.sh",
+								"uninstall_command": uninstallCmd,
+								"cleanup_files":     testApp.CleanupFiles,
+							},
+						},
+					}},
 				}
 				data, err := json.Marshal(definition)
 				Expect(err).NotTo(HaveOccurred())
@@ -473,10 +518,10 @@ var _ = Describe("Uninstall Command", func() {
 		It("executes a stored inline definition with the install-command fallback and clears its records", func() {
 			definition := types.CrossPlatformApp{
 				Name: "inline-app",
-				AllPlatforms: types.OSConfig{
-					InstallMethod:  "apt",
-					InstallCommand: "inline-package",
-				},
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{"inline-package"}},
+				}},
 			}
 			data, err := json.Marshal(definition)
 			Expect(err).NotTo(HaveOccurred())
@@ -488,7 +533,7 @@ var _ = Describe("Uninstall Command", func() {
 			cmd.SetArgs([]string{"--app", definition.Name, "--force"})
 
 			Expect(cmd.Execute()).To(Succeed())
-			Expect(installer.uninstallCommands).To(Equal([]string{"inline-package"}))
+			Expect(installer.uninstallCommands).To(Equal([]string{"apt install 'inline-package'"}))
 			_, err = mockRepo.GetApp(definition.Name)
 			Expect(err).To(HaveOccurred())
 			stored, err := mockRepo.Get("installed-app-definition:inline-app")
@@ -499,10 +544,10 @@ var _ = Describe("Uninstall Command", func() {
 		It("executes a catalog definition with the install-command fallback", func() {
 			definition := types.CrossPlatformApp{
 				Name: "catalog-app",
-				AllPlatforms: types.OSConfig{
-					InstallMethod:  "apt",
-					InstallCommand: "catalog-package",
-				},
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{"catalog-package"}},
+				}},
 			}
 			settings.Terminal.Utilities = []types.CrossPlatformApp{definition}
 			Expect(mockRepo.AddApp(definition.Name)).To(Succeed())
@@ -512,19 +557,19 @@ var _ = Describe("Uninstall Command", func() {
 			cmd.SetArgs([]string{"--app", definition.Name, "--force"})
 
 			Expect(cmd.Execute()).To(Succeed())
-			Expect(installer.uninstallCommands).To(Equal([]string{"catalog-package"}))
+			Expect(installer.uninstallCommands).To(Equal([]string{"apt install 'catalog-package'"}))
 		})
 
-		It("resolves a legacy inline app from runtime configuration", func() {
+		It("resolves an inline app from runtime configuration", func() {
 			viper.Reset()
 			DeferCleanup(viper.Reset)
 			viper.Set("applications", []any{map[string]any{
 				"name":     "legacy-inline",
 				"category": "Custom",
-				"all_platforms": map[string]any{
-					"install_method":  "apt",
-					"install_command": "legacy-package",
-				},
+				"install": []any{map[string]any{
+					"provider": "apt",
+					"apt":      map[string]any{"packages": []string{"legacy-package"}},
+				}},
 			}})
 			Expect(mockRepo.AddApp("legacy-inline")).To(Succeed())
 			installer := &recordingInstaller{}
@@ -533,19 +578,26 @@ var _ = Describe("Uninstall Command", func() {
 			cmd.SetArgs([]string{"--app", "legacy-inline", "--force"})
 
 			Expect(cmd.Execute()).To(Succeed())
-			Expect(installer.uninstallCommands).To(Equal([]string{"legacy-package"}))
+			Expect(installer.uninstallCommands).To(Equal([]string{"apt install 'legacy-package'"}))
 		})
 
 		It("prefers the saved definition over a runtime inline override", func() {
-			definition := types.CrossPlatformApp{Name: "test-app", AllPlatforms: types.OSConfig{
-				InstallMethod: "apt", InstallCommand: "saved-package",
-			}}
+			definition := types.CrossPlatformApp{
+				Name: "test-app",
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{"saved-package"}},
+				}},
+			}
 			data, err := json.Marshal(definition)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mockRepo.Set("installed-app-definition:test-app", string(data))).To(Succeed())
 			viper.Set("applications", []any{map[string]any{
-				"name":          "test-app",
-				"all_platforms": map[string]any{"install_method": "apt", "install_command": "current-package"},
+				"name": "test-app",
+				"install": []any{map[string]any{
+					"provider": "apt",
+					"apt":      map[string]any{"packages": []string{"current-package"}},
+				}},
 			}})
 			installer := &recordingInstaller{}
 			useRecordingInstaller(installer)
@@ -553,23 +605,23 @@ var _ = Describe("Uninstall Command", func() {
 			cmd.SetArgs([]string{"--app", "test-app", "--force"})
 
 			Expect(cmd.Execute()).To(Succeed())
-			Expect(installer.uninstallCommands).To(Equal([]string{"saved-package"}))
+			Expect(installer.uninstallCommands).To(Equal([]string{"apt install 'saved-package'"}))
 		})
 
 		It("retains the tracking and saved-definition records when uninstall fails", func() {
 			definition := types.CrossPlatformApp{
 				Name: "inline-app",
-				AllPlatforms: types.OSConfig{
-					InstallMethod:  "apt",
-					InstallCommand: "inline-package",
-				},
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{"inline-package"}},
+				}},
 			}
 			data, err := json.Marshal(definition)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mockRepo.AddApp(definition.Name)).To(Succeed())
 			Expect(mockRepo.Set("installed-app-definition:inline-app", string(data))).To(Succeed())
 			installer := &recordingInstaller{uninstallErrors: map[string]error{
-				"inline-package": fmt.Errorf("remove failed"),
+				"apt install 'inline-package'": fmt.Errorf("remove failed"),
 			}}
 			useRecordingInstaller(installer)
 			cmd := commands.NewUninstallCmd(mockRepo, settings)
@@ -598,15 +650,19 @@ var _ = Describe("Uninstall Command", func() {
 			}
 			Expect(mockRepo.SaveApp(failing)).To(Succeed())
 			Expect(mockRepo.SaveApp(broken)).To(Succeed())
-			brokenDefinition := types.CrossPlatformApp{Name: broken.Name, AllPlatforms: types.OSConfig{
-				InstallMethod: "apt", InstallCommand: broken.InstallCommand,
-			}}
+			brokenDefinition := types.CrossPlatformApp{
+				Name: broken.Name,
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{broken.InstallCommand}},
+				}},
+			}
 			data, err := json.Marshal(brokenDefinition)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mockRepo.Set("installed-app-definition:broken-app", string(data))).To(Succeed())
 			installer := &recordingInstaller{
 				uninstallErrors: map[string]error{"failing-package": fmt.Errorf("remove failed")},
-				statusErrors:    map[string]error{"broken-package": fmt.Errorf("discovery failed")},
+				statusErrors:    map[string]error{"apt install 'broken-package'": fmt.Errorf("discovery failed")},
 			}
 			useRecordingInstaller(installer)
 			cmd := commands.NewUninstallCmd(mockRepo, settings)
@@ -629,15 +685,15 @@ var _ = Describe("Uninstall Command", func() {
 		It("clears tracking and saved-definition records after confirmed absence", func() {
 			definition := types.CrossPlatformApp{
 				Name: "test-app",
-				AllPlatforms: types.OSConfig{
-					InstallMethod:  "apt",
-					InstallCommand: "test-app",
-				},
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{"test-app"}},
+				}},
 			}
 			data, err := json.Marshal(definition)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mockRepo.Set("installed-app-definition:test-app", string(data))).To(Succeed())
-			installer := &recordingInstaller{installed: map[string]bool{"test-app": false}}
+			installer := &recordingInstaller{installed: map[string]bool{"apt install 'test-app'": false}}
 			useRecordingInstaller(installer)
 			cmd := commands.NewUninstallCmd(mockRepo, settings)
 			cmd.SetArgs([]string{"--app", "test-app", "--force"})
@@ -655,10 +711,10 @@ var _ = Describe("Uninstall Command", func() {
 			BeforeEach(func() {
 				definition := types.CrossPlatformApp{
 					Name: "test-app",
-					AllPlatforms: types.OSConfig{
-						InstallMethod: "apt",
-						Packages:      []string{"docker", "docker-buildx", "docker-compose"},
-					},
+					Install: []types.InstallOption{{
+						Provider: "apt",
+						Config:   map[string]any{"packages": []string{"docker", "docker-buildx", "docker-compose"}},
+					}},
 				}
 				data, err := json.Marshal(definition)
 				Expect(err).NotTo(HaveOccurred())
@@ -711,10 +767,10 @@ var _ = Describe("Uninstall Command", func() {
 		It("does not block removal when a list-only plugin cannot probe installation status", func() {
 			definition := types.CrossPlatformApp{
 				Name: "dnf-app",
-				AllPlatforms: types.OSConfig{
-					InstallMethod:  "dnf",
-					InstallCommand: "dnf-package",
-				},
+				Install: []types.InstallOption{{
+					Provider: "dnf",
+					Config:   map[string]any{"packages": []string{"dnf-package"}},
+				}},
 			}
 			data, err := json.Marshal(definition)
 			Expect(err).NotTo(HaveOccurred())
@@ -727,7 +783,7 @@ var _ = Describe("Uninstall Command", func() {
 			cmd.SetArgs([]string{"--app", definition.Name, "--force"})
 
 			Expect(cmd.Execute()).To(Succeed())
-			Expect(installer.uninstallCommands).To(Equal([]string{"dnf-package"}))
+			Expect(installer.uninstallCommands).To(Equal([]string{"dnf install 'dnf-package'"}))
 			_, err = mockRepo.GetApp(definition.Name)
 			Expect(err).To(HaveOccurred())
 			stored, err := mockRepo.Get("installed-app-definition:dnf-app")
@@ -739,15 +795,15 @@ var _ = Describe("Uninstall Command", func() {
 			func(installed bool) {
 				definition := types.CrossPlatformApp{
 					Name: "test-app",
-					AllPlatforms: types.OSConfig{
-						InstallMethod:  "apt",
-						InstallCommand: "test-app",
-					},
+					Install: []types.InstallOption{{
+						Provider: "apt",
+						Config:   map[string]any{"packages": []string{"test-app"}},
+					}},
 				}
 				data, err := json.Marshal(definition)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(mockRepo.Set("installed-app-definition:test-app", string(data))).To(Succeed())
-				installer := &recordingInstaller{installed: map[string]bool{"test-app": installed}}
+				installer := &recordingInstaller{installed: map[string]bool{"apt install 'test-app'": installed}}
 				useRecordingInstaller(installer)
 				repo := &definitionSetErrorRepository{Repository: mockRepo}
 				cmd := commands.NewUninstallCmd(repo, settings)

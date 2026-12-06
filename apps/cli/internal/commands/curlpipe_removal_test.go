@@ -19,9 +19,9 @@ import (
 
 var _ = Describe("Inline curlpipe removal", func() {
 	It("returns the typed manual-removal error with the application name", func() {
-		app := types.CrossPlatformApp{Name: "neovim", AllPlatforms: types.OSConfig{
-			InstallMethod: "curlpipe", InstallCommand: "https://example.com/install.sh",
-		}}
+		app := types.CrossPlatformApp{Name: "neovim", Install: []types.InstallOption{{
+			Provider: "curlpipe", Config: map[string]any{"options": map[string]any{"url": "https://example.com/install.sh"}},
+		}}}
 		err := uninstallApplication(&cobra.Command{}, app, nil)
 		var manual *sdk.ManualRemovalRequiredError
 		Expect(errors.As(err, &manual)).To(BeTrue())
@@ -43,9 +43,9 @@ var _ = Describe("Inline curlpipe removal", func() {
 			Skip("curlpipe inline uninstall uses POSIX sh")
 		}
 		marker := filepath.Join(GinkgoT().TempDir(), "removed")
-		app := types.CrossPlatformApp{Name: "example", AllPlatforms: types.OSConfig{
-			InstallMethod: "curlpipe", UninstallCommand: fmt.Sprintf("printf removed > '%s'", marker),
-		}}
+		app := types.CrossPlatformApp{Name: "example", Install: []types.InstallOption{{
+			Provider: "curlpipe", Config: map[string]any{"options": map[string]any{"uninstall_command": fmt.Sprintf("printf removed > '%s'", marker)}},
+		}}}
 		cmd := &cobra.Command{}
 		cmd.SetContext(context.Background())
 		Expect(uninstallApplication(cmd, app, nil)).To(Succeed())
@@ -59,9 +59,9 @@ var _ = Describe("Inline curlpipe removal", func() {
 			Skip("curlpipe inline uninstall uses POSIX sh")
 		}
 		marker := filepath.Join(GinkgoT().TempDir(), "removed")
-		app := types.CrossPlatformApp{Name: "example", AllPlatforms: types.OSConfig{
-			InstallMethod: "curlpipe", UninstallCommand: fmt.Sprintf("printf removed > '%s'", marker),
-		}}
+		app := types.CrossPlatformApp{Name: "example", Install: []types.InstallOption{{
+			Provider: "curlpipe", Config: map[string]any{"options": map[string]any{"uninstall_command": fmt.Sprintf("printf removed > '%s'", marker)}},
+		}}}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		cmd := &cobra.Command{}

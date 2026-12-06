@@ -4,9 +4,13 @@ category: Development Tools
 default: false
 desktop_environments:
   - all
-windows:
-  install_method: winget
-  install_command: Microsoft.PowerShell
-  uninstall_command: Microsoft.PowerShell
-  installed_binary: pwsh
-  official_support: true
+verify:
+  binary: pwsh
+install:
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Microsoft.PowerShell]
+      options:
+        uninstall_command: Microsoft.PowerShell

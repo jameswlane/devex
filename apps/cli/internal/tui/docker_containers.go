@@ -46,9 +46,14 @@ func dockerContainerExists(ctx context.Context, name string, sudo bool) bool {
 // executeDockerInstall creates a database container. An existing container with
 // the same name is left untouched, so rerunning setup never fails on
 // "name already in use" or replaces the user's container.
-func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app types.CrossPlatformApp, osConfig *types.OSConfig) error {
+func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
 	si.sendLog("INFO", fmt.Sprintf("Starting Docker installation for %s", app.Name))
-	command := strings.TrimSpace(osConfig.InstallCommand)
+	command := strings.TrimSpace(opt.InstallCommand())
+	if command == "" {
+		if args, err := opt.ShellPackageArguments(); err == nil {
+			command = "docker run " + args
+		}
+	}
 	name := dockerContainerName(command)
 	if name == "" {
 		return si.executeCommandStream(ctx, command)

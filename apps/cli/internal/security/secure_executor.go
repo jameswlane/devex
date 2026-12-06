@@ -30,15 +30,15 @@ func NewSecureCommandExecutorWithApps(level SecurityLevel, apps []types.CrossPla
 
 	// Extract commands from app configurations and whitelist them
 	for _, app := range apps {
-		osConfig := app.GetOSConfig()
+		opt := app.SelectedOption()
 
-		// Whitelist commands from install_command
-		if osConfig.InstallCommand != "" {
-			executor.whitelistCommandFromString(osConfig.InstallCommand)
+		// Whitelist commands from install command
+		if cmd := opt.InstallCommand(); cmd != "" {
+			executor.whitelistCommandFromString(cmd)
 		}
 
 		// Whitelist commands from pre_install
-		for _, cmd := range osConfig.PreInstall {
+		for _, cmd := range opt.Hooks.PreInstall {
 			executor.whitelistCommandFromString(cmd.Command)
 			if cmd.Shell != "" {
 				executor.whitelistCommandFromString(cmd.Shell)
@@ -46,7 +46,7 @@ func NewSecureCommandExecutorWithApps(level SecurityLevel, apps []types.CrossPla
 		}
 
 		// Whitelist commands from post_install
-		for _, cmd := range osConfig.PostInstall {
+		for _, cmd := range opt.Hooks.PostInstall {
 			executor.whitelistCommandFromString(cmd.Command)
 			if cmd.Shell != "" {
 				executor.whitelistCommandFromString(cmd.Shell)

@@ -65,13 +65,14 @@ const mockToolsResponse = {
 			official: true,
 			default: false,
 			platforms: {
-				linux: {
-					install_method: "apt",
-					install_command: "apt install test1",
-					official_support: true,
-				},
-				macos: null,
-				windows: null,
+				install: [
+					{
+						provider: "apt",
+						platforms: ["linux"],
+						official: true,
+						apt: { packages: ["test1"] },
+					},
+				],
 			},
 			tags: ["Development", "test"],
 		},
@@ -83,21 +84,14 @@ const mockToolsResponse = {
 			official: true,
 			default: false,
 			platforms: {
-				linux: {
-					install_method: "devex",
-					install_command: "test-plugin-1",
-					official_support: true,
-				},
-				macos: {
-					install_method: "devex",
-					install_command: "test-plugin-1",
-					official_support: true,
-				},
-				windows: {
-					install_method: "devex",
-					install_command: "test-plugin-1",
-					official_support: true,
-				},
+				install: [
+					{
+						provider: "devex",
+						platforms: ["linux", "macos", "windows"],
+						official: true,
+						devex: { packages: ["test-plugin-1"] },
+					},
+				],
 			},
 			tags: ["Plugin", "test"],
 			pluginType: "utility",
@@ -464,11 +458,13 @@ describe("ToolSearch", () => {
 							official: true,
 							default: false,
 							platforms: {
-								all: {
-									install_method: "docker",
-									install_command: "mysql:8",
-									official_support: true,
-								},
+								install: [
+									{
+										provider: "docker",
+										official: true,
+										docker: { packages: ["mysql:8"] },
+									},
+								],
 							},
 							tags: ["database"],
 						},

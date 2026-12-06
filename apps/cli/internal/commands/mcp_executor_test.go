@@ -117,12 +117,12 @@ var _ = Describe("MCP executor", func() {
 		defer callsMu.Unlock()
 		return append([]string(nil), installerCalls...)
 	}
-	define := func(name string, definition types.OSConfig) {
-		data, err := json.Marshal(types.CrossPlatformApp{Name: name, AllPlatforms: definition})
+	define := func(name string, definition types.InstallOption) {
+		data, err := json.Marshal(types.CrossPlatformApp{Name: name, Install: []types.InstallOption{definition}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(repo.Set("installed-app-definition:"+normalizeInstallLookup(name), string(data))).To(Succeed())
 	}
-	track := func(name string, definition types.OSConfig) {
+	track := func(name string, definition types.InstallOption) {
 		Expect(repo.AddApp(name)).To(Succeed())
 		define(name, definition)
 	}
@@ -155,8 +155,15 @@ var _ = Describe("MCP executor", func() {
 			writeFile(dataB, "b")
 		})
 
-		canary := func(command string, cleanup ...string) types.OSConfig {
-			return types.OSConfig{InstallMethod: "curlpipe", InstallCommand: "https://example.invalid/install.sh", UninstallCommand: command, CleanupFiles: cleanup}
+		canary := func(command string, cleanup ...string) types.InstallOption {
+			opts := map[string]any{
+				"url":               "https://example.invalid/install.sh",
+				"uninstall_command": command,
+			}
+			if len(cleanup) > 0 {
+				opts["cleanup_files"] = cleanup
+			}
+			return types.InstallOption{Provider: "curlpipe", Config: map[string]any{"options": opts}}
 		}
 
 		It("previews the command, deleted paths and a definition digest", func() {
@@ -293,7 +300,7 @@ var _ = Describe("MCP executor", func() {
 			if runtime.GOOS == "windows" {
 				Skip("POSIX 0500 directory mode does not prevent owner writes on Windows")
 			}
-			track("canary", types.OSConfig{InstallMethod: "apt", InstallCommand: "canary", CleanupFiles: []string{dataA}})
+			track("canary", types.InstallOption{Provider: "apt", Config: map[string]any{"packages": []string{"canary"}, "options": map[string]any{"cleanup_files": []string{dataA}}}})
 			getUninstallInstaller = func(context.Context, string) types.BaseInstaller {
 				return &mcpAbsentInstaller{&mcpRecordingInstaller{mu: &callsMu, calls: &installerCalls}}
 			}
@@ -332,7 +339,7 @@ var _ = Describe("MCP executor", func() {
 		It("refuses to plan an application that configuration defines but DevEx does not track", func() {
 			viper.Set("applications", []any{map[string]any{
 				"name": "configured-only", "description": "x", "category": "Testing",
-				"linux": map[string]any{"install_method": "apt", "install_command": "configured-only"},
+				"install": []any{map[string]any{"provider": "apt", "platforms": []any{"linux"}, "apt": map[string]any{"packages": []any{"configured-only"}}}},
 			}})
 
 			_, err := executor.PlanUninstall(ctx, []string{"configured-only"}, mcpserver.UninstallOptions{})
@@ -342,7 +349,7 @@ var _ = Describe("MCP executor", func() {
 		})
 
 		It("refuses a target that stopped being tracked after approval", func() {
-			track("tool", types.OSConfig{InstallMethod: "apt", InstallCommand: "tool"})
+			track("tool", types.InstallOption{Provider: "apt", Config: map[string]any{"packages": []string{"tool"}}})
 			targets, err := executor.PlanUninstall(ctx, []string{"tool"}, mcpserver.UninstallOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(repo.DeleteApp("tool")).To(Succeed())
@@ -360,7 +367,7 @@ var _ = Describe("MCP executor", func() {
 		var targets []mcpserver.UninstallTarget
 
 		BeforeEach(func() {
-			track("tool", types.OSConfig{InstallMethod: "apt", InstallCommand: "tool"})
+			track("tool", types.InstallOption{Provider: "apt", Config: map[string]any{"packages": []string{"tool"}}})
 			var err error
 			targets, err = executor.PlanUninstall(ctx, []string{"tool"}, mcpserver.UninstallOptions{})
 			Expect(err).NotTo(HaveOccurred())
@@ -373,7 +380,7 @@ var _ = Describe("MCP executor", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(outcomes).To(Equal([]mcpserver.Outcome{{App: "tool", Status: "removed"}}))
 			Expect(pluginInits).To(Equal(1))
-			Expect(calls()).To(Equal([]string{"uninstall tool"}))
+			Expect(calls()).To(Equal([]string{"uninstall apt install 'tool'"}))
 		})
 
 		It("reports a plugin initialization failure without removing anything", func() {
@@ -401,7 +408,7 @@ var _ = Describe("MCP executor", func() {
 		BeforeEach(func() {
 			viper.Set("applications", []any{map[string]any{
 				"name": "canary-app", "description": "x", "category": "Testing",
-				"linux": map[string]any{"install_method": "apt", "install_command": "canary-app"},
+				"install": []any{map[string]any{"provider": "apt", "platforms": []any{"linux"}, "apt": map[string]any{"packages": []any{"canary-app"}}}},
 			}})
 		})
 

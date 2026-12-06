@@ -344,7 +344,7 @@ func resolveTrackedApp(repo types.Repository, settings config.CrossPlatformSetti
 		resolved.Name = app.Name
 		return resolved
 	}
-	if app.InstallMethod != "" && app.InstallCommand != "" {
+	if app.InstallMethod != "" && (app.InstallCommand != "" || len(app.Packages) > 0) {
 		return app
 	}
 	configured, err := settings.GetApplicationByName(app.Name)
@@ -937,6 +937,8 @@ func extractGenericVersion(output string) string {
 	return ""
 }
 
+var getStatusDependencyInstaller = installers.GetInstaller
+
 func checkDependencies(ctx context.Context, deps []string, settings config.CrossPlatformSettings) []status.DependencyStatus {
 	depStatuses := make([]status.DependencyStatus, 0, len(deps))
 
@@ -947,8 +949,8 @@ func checkDependencies(ctx context.Context, deps []string, settings config.Cross
 
 		// Try to get the dependency as an app
 		if depApp, err := settings.GetApplicationByName(dep); err == nil {
-			if installer := installers.GetInstaller(ctx, depApp.InstallMethod); installer != nil {
-				installed, _ := installer.IsInstalled(depApp.InstallCommand)
+			if installer := getStatusDependencyInstaller(ctx, depApp.InstallMethod); installer != nil {
+				installed, _ := installer.IsInstalled(depApp.PackageQueryCommand())
 				depStatus.Installed = installed
 				if depStatus.Installed {
 					depStatus.Version = getAppVersion(ctx, depApp)

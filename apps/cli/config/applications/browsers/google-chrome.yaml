@@ -4,15 +4,7 @@ category: Web Browsers
 default: false
 desktop_environments:
   - all
-linux:
-  install_method: apt
-  install_command: google-chrome-stable
-  installed_binary: google-chrome
-  uninstall_command: google-chrome-stable
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
+hooks:
   pre_install:
     - scope: system
       shell: |
@@ -31,3 +23,13 @@ linux:
         printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main\n' \
           > /etc/apt/sources.list.d/google-chrome.list
         apt-get update
+verify:
+  binary: google-chrome
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [google-chrome-stable]
+      options:
+        uninstall_command: google-chrome-stable

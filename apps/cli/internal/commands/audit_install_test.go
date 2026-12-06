@@ -39,7 +39,7 @@ var _ = Describe("Plain installation audit", func() {
 		if outcome == "failed" {
 			recorder.Script("bash", []string{"-c", "audit-hook"}, sdktest.Response{ExitCode: 1})
 		}
-		app := types.CrossPlatformApp{Name: "audit-app", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "audit-package", PreInstall: []types.InstallCommand{{Shell: "audit-hook"}}}}
+		app := types.CrossPlatformApp{Name: "audit-app", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"audit-package"}}, Hooks: types.Hooks{PreInstall: []types.InstallCommand{{Shell: "audit-hook"}}}}}}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		if outcome == "canceled" {
@@ -91,7 +91,7 @@ var _ = Describe("Plain installation audit", func() {
 		source := filepath.Join(dir, "source")
 		destination := filepath.Join(os.Getenv("HOME"), ".config", "audit-config", "destination")
 		Expect(os.WriteFile(source, []byte("configuration"), 0o600)).To(Succeed())
-		app := types.CrossPlatformApp{Name: "audit-config", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "audit-package", ConfigFiles: []types.ConfigFile{{Source: source, Destination: destination}}}}
+		app := types.CrossPlatformApp{Name: "audit-config", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"audit-package"}}, ConfigFiles: []types.ConfigFile{{Source: source, Destination: destination}}}}}
 		Expect(runPlainInstall(context.Background(), &bytes.Buffer{}, []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)).To(Succeed())
 		content, err := os.ReadFile(destination)
 		Expect(err).NotTo(HaveOccurred())
@@ -117,7 +117,7 @@ var _ = Describe("Plain installation audit", func() {
 		var logs bytes.Buffer
 		log.InitDefaultLogger(&logs)
 		DeferCleanup(log.InitTestLogger)
-		app := types.CrossPlatformApp{Name: "audit-app", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "audit-package"}}
+		app := types.CrossPlatformApp{Name: "audit-app", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"audit-package"}}}}}
 		Expect(runPlainInstall(context.Background(), &bytes.Buffer{}, []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)).To(Succeed())
 		Expect(logs.String()).To(ContainSubstring("Installation audit write failed"))
 	})

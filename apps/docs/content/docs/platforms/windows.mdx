@@ -130,14 +130,15 @@ from a terminal opened with **Run as administrator**. In unattended mode
 name: ripgrep
 description: Fast recursive search
 category: Development Tools
-windows:
-  install_method: winget
-  install_command: BurntSushi.ripgrep.MSVC
-  uninstall_command: BurntSushi.ripgrep.MSVC
+install:
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [BurntSushi.ripgrep.MSVC]
 ```
 
-Add `--scope machine` to `install_command` (for example
-`Docker.DockerDesktop --scope machine`) to install machine-wide. The
+Add `flags: [--scope, machine]` under `winget.options` (for example
+with `packages: [Docker.DockerDesktop]`) to install machine-wide. The
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
 lists every native command, the winget result codes DevEx interprets, and the
 opt-in smoke test that installs and removes a real package.

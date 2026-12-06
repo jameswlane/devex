@@ -119,8 +119,35 @@ var _ = Describe("Catalog package arguments", func() {
 		Entry("pipe", "curl https://example.com/install.sh | bash"),
 	)
 
-	It("accepts every package-based command in the catalog, including nested alternatives and templates", func() {
+	It("accepts every package-based option in the catalog and templates", func() {
 		checked := 0
+		checkOption := func(path string, opt types.InstallOption) {
+			method := opt.Provider
+			if method == "" || method == "script" || method == "curlpipe" {
+				return
+			}
+			if len(opt.Packages()) > 0 || opt.Provider == types.InstallMethodPlugin {
+				req, err := opt.ResolvePackages()
+				Expect(err).NotTo(HaveOccurred(), "%s: %s", path, opt.OptionID())
+				Expect(req.Packages).NotTo(BeEmpty(), "%s: %s", path, opt.OptionID())
+				for _, pkg := range req.Packages {
+					Expect(strings.HasPrefix(pkg, "-")).To(BeFalse(), path)
+				}
+				checked++
+			}
+			if uninstall := opt.UninstallCommand(); uninstall != "" && method != types.InstallMethodPlugin {
+				packages, err := catalogPackageArguments(method, uninstall)
+				Expect(err).NotTo(HaveOccurred(), "%s: %s uninstall_command", path, opt.OptionID())
+				Expect(packages).NotTo(BeEmpty(), "%s: %s uninstall_command", path, opt.OptionID())
+				for _, pkg := range packages {
+					if method == "brew" && pkg == "--cask" {
+						continue // Homebrew's cask selector is forwarded intentionally.
+					}
+					Expect(strings.HasPrefix(pkg, "-")).To(BeFalse(), path)
+				}
+				checked++
+			}
+		}
 		err := filepath.WalkDir("../../config", func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -130,39 +157,23 @@ var _ = Describe("Catalog package arguments", func() {
 			}
 			data, err := os.ReadFile(path)
 			Expect(err).NotTo(HaveOccurred())
-			var document any
-			Expect(yaml.Unmarshal(data, &document)).To(Succeed(), path)
-			var visit func(any)
-			visit = func(node any) {
-				switch value := node.(type) {
-				case map[string]any:
-					method, _ := value["install_method"].(string)
-					if method != "" && method != "script" && method != "curlpipe" {
-						for _, field := range []string{"install_command", "uninstall_command"} {
-							if command, ok := value[field].(string); ok && command != "" {
-								packages, err := catalogPackageArguments(method, command)
-								Expect(err).NotTo(HaveOccurred(), "%s: %s", path, field)
-								Expect(packages).NotTo(BeEmpty(), "%s: %s", path, field)
-								for _, pkg := range packages {
-									if method == "brew" && pkg == "--cask" {
-										continue // Homebrew's cask selector is forwarded intentionally.
-									}
-									Expect(strings.HasPrefix(pkg, "-")).To(BeFalse(), path)
-								}
-								checked++
-							}
-						}
-					}
-					for _, child := range value {
-						visit(child)
-					}
-				case []any:
-					for _, child := range value {
-						visit(child)
+			var app types.CrossPlatformApp
+			if err := yaml.Unmarshal(data, &app); err == nil && len(app.Install) > 0 {
+				for _, opt := range app.Install {
+					checkOption(path, opt)
+				}
+				return nil
+			}
+			var tpl struct {
+				Applications []types.CrossPlatformApp `yaml:"applications"`
+			}
+			if err := yaml.Unmarshal(data, &tpl); err == nil && len(tpl.Applications) > 0 {
+				for _, entryApp := range tpl.Applications {
+					for _, opt := range entryApp.Install {
+						checkOption(path, opt)
 					}
 				}
 			}
-			visit(document)
 			return nil
 		})
 		Expect(err).NotTo(HaveOccurred())

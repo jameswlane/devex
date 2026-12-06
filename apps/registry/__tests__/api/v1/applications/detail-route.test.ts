@@ -27,12 +27,19 @@ const { prisma } = (await import("@/lib/prisma")) as unknown as {
 };
 
 describe("GET /api/v1/applications/[id]", () => {
-	it("serves all_platforms under all, like the list response (#479)", async () => {
+	it("serves catalog v2 install options unchanged, like the list response (#479, #857)", async () => {
 		prisma.application.findUnique.mockResolvedValue({
 			id: "app_mysql",
 			name: "MySQL",
 			platforms: {
-				all: { install_method: "docker", install_command: "mysql:8.4" },
+				install: [
+					{
+						provider: "docker",
+						official: true,
+						docker: { packages: ["mysql:8.4"] },
+					},
+				],
+				depends_on: ["docker"],
 			},
 		});
 
@@ -52,14 +59,14 @@ describe("GET /api/v1/applications/[id]", () => {
 		);
 		expect(response.headers.get("Vary")).toBe("Accept-Encoding");
 		expect(data.platforms).toEqual({
-			all: {
-				install_method: "docker",
-				install_command: "mysql:8.4",
-				alternatives: [],
-			},
-			linux: null,
-			macos: null,
-			windows: null,
+			install: [
+				{
+					provider: "docker",
+					official: true,
+					docker: { packages: ["mysql:8.4"] },
+				},
+			],
+			depends_on: ["docker"],
 		});
 	});
 

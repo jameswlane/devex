@@ -64,35 +64,28 @@ async function fetchRegistryData(): Promise<Tool[]> {
 			registryData.plugins ||
 			[]) as any[];
 		for (const plugin of plugins) {
-			// Build platforms object based on actual plugin support
-			const platforms: any = {};
-			const pluginPlatforms = plugin.platforms || [];
-
-			// Map platform names from metadata to expected format
-			if (pluginPlatforms.includes("linux")) {
-				platforms.linux = {
-					install_method: "devex",
-					install_command: plugin.name,
-					official_support: true,
-				};
-			}
+			const pluginPlatforms: string[] = plugin.platforms || [];
+			const mappedPlatforms: string[] = [];
+			if (pluginPlatforms.includes("linux")) mappedPlatforms.push("linux");
 			if (
 				pluginPlatforms.includes("darwin") ||
 				pluginPlatforms.includes("macos")
 			) {
-				platforms.macos = {
-					install_method: "devex",
-					install_command: plugin.name,
-					official_support: true,
-				};
+				mappedPlatforms.push("macos");
 			}
-			if (pluginPlatforms.includes("windows")) {
-				platforms.windows = {
-					install_method: "devex",
-					install_command: plugin.name,
-					official_support: true,
-				};
-			}
+			if (pluginPlatforms.includes("windows")) mappedPlatforms.push("windows");
+
+			const install =
+				mappedPlatforms.length > 0
+					? [
+							{
+								provider: "devex",
+								platforms: mappedPlatforms,
+								official: true,
+								devex: { packages: [plugin.name] },
+							},
+						]
+					: [];
 
 			tools.push({
 				name: plugin.name,
@@ -101,7 +94,7 @@ async function fetchRegistryData(): Promise<Tool[]> {
 				type: "plugin",
 				official: true,
 				default: false,
-				platforms: platforms,
+				platforms: { install },
 				tags: [...(plugin.tags || []), "plugin"],
 				pluginType: plugin.type,
 				priority: plugin.priority,

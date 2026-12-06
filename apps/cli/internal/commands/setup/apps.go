@@ -97,7 +97,7 @@ func (m *SetupModel) getLanguageApps() []types.CrossPlatformApp {
 			return
 		}
 		seen[key] = true
-		for _, dependency := range m.platformConfig(language).Dependencies {
+		for _, dependency := range m.platformOption(language).DependsOn {
 			addLanguage(dependency)
 		}
 		apps = append(apps, language)
@@ -214,29 +214,19 @@ func isDesktopApp(app types.CrossPlatformApp) bool {
 	return false
 }
 
-func hasInstallTarget(cfg types.OSConfig) bool {
-	return cfg.InstallMethod != "" && (cfg.InstallCommand != "" || cfg.DownloadURL != "" || len(cfg.Packages) > 0 || cfg.IsHookDrivenCurlpipe())
+func hasInstallTarget(opt types.InstallOption) bool {
+	return opt.Provider != "" && (opt.InstallCommand() != "" || opt.DownloadURL() != "" || len(opt.Packages()) > 0 || opt.IsHookDrivenCurlpipe())
 }
 
 func isCompatibleWithPlatform(app types.CrossPlatformApp, detectedPlatform platform.DetectionResult) bool {
-	arch := detectedPlatform.Architecture
-	if arch == "" {
-		arch = types.CatalogArch()
+	if detectedPlatform.OS == "" {
+		return app.IsSupported()
 	}
-	if hasInstallTarget(app.AllPlatforms) {
-		return detectedPlatform.OS != "linux" || app.AllPlatforms.IsArchitectureSupported(arch)
+	if detectedPlatform.Architecture == "" {
+		detectedPlatform.Architecture = types.CatalogArch()
 	}
-	switch detectedPlatform.OS {
-	case "linux":
-		cfg := app.LinuxConfigForPlatform(detectedPlatform)
-		return hasInstallTarget(cfg) && cfg.IsArchitectureSupported(arch)
-	case "darwin":
-		return hasInstallTarget(app.MacOS)
-	case "windows":
-		return hasInstallTarget(app.Windows)
-	default:
-		return false
-	}
+	opt, ok := app.SelectedOptionForPlatform(detectedPlatform.OS, detectedPlatform)
+	return ok && hasInstallTarget(opt)
 }
 
 func isCompatibleWithDesktopEnvironment(app types.CrossPlatformApp, detectedPlatform platform.DetectionResult) bool {

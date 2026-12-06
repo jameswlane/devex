@@ -71,7 +71,7 @@ mas too old to accept app IDs, is a query failure and is not treated as absence.
 
 ## Application configuration
 
-Use `install_method: mas` with the app ID as `install_command`. The CLI uses
+Use `provider: mas` with the app ID under `mas.packages`. The CLI uses
 the same ID to check, upgrade (`devex upgrade`), and remove the app.
 `devex update` reports that mas cannot refresh metadata.
 
@@ -81,10 +81,11 @@ name: Xcode
 description: Apple's IDE for macOS and iOS development
 category: Development Tools
 default: false
-macos:
-  install_method: mas
-  install_command: "497799835"
-  uninstall_command: "497799835"
+install:
+  - provider: mas
+    platforms: [macos]
+    mas:
+      packages: ["497799835"]
 ```
 
 Quote the ID so YAML keeps it as a string.

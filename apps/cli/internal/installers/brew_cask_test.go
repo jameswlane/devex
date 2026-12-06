@@ -26,13 +26,12 @@ var _ = Describe("Homebrew Cask dispatch", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
 		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: v2ProcessExecutor{path: path}, ctx: context.Background()}
 
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
 		for _, name := range []string{"ghostty", "docker"} {
 			data, err := os.ReadFile(filepath.Join("../../config/applications/development", name+".yaml"))
 			Expect(err).NotTo(HaveOccurred())
-			var catalog types.CrossPlatformApp
-			Expect(yaml.Unmarshal(data, &catalog)).To(Succeed())
-			// Select the macOS block on any host.
-			app := types.CrossPlatformApp{Name: catalog.Name, AllPlatforms: catalog.MacOS}
+			var app types.CrossPlatformApp
+			Expect(yaml.Unmarshal(data, &app)).To(Succeed())
 			legacy := app.ToLegacyAppConfig()
 
 			if len(legacy.Packages) > 0 || len(legacy.Options) > 0 {

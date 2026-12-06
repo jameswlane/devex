@@ -12,7 +12,14 @@ import (
 func IsAppInstalled(app types.AppConfig) (bool, error) {
 	log.Info("Checking if app is installed", "app", app.Name, "method", app.InstallMethod)
 
-	commands := strings.Fields(app.InstallCommand)
+	var commands []string
+	if req, err := types.ResolvePackageInstall(app.InstallMethod, app.InstallCommand, app.Packages, app.Options); err == nil && len(req.Packages) > 0 {
+		commands = req.Packages
+	} else if len(app.Packages) > 0 {
+		commands = app.Packages
+	} else {
+		commands = strings.Fields(app.InstallCommand)
+	}
 
 	// Check each component based on the installation method
 	for _, cmd := range commands {

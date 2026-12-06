@@ -41,8 +41,8 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, apps []type
 		return err
 	}
 	for _, app := range apps {
-		cfg := app.GetOSConfig()
-		if len(cfg.Dependencies)+len(cfg.Conflicts)+len(cfg.PreInstall)+len(cfg.ConfigFiles)+len(cfg.Themes) > 0 {
+		opt := app.SelectedOption()
+		if len(opt.DependsOn)+len(app.Conflicts)+len(opt.Hooks.PreInstall)+len(opt.ConfigFiles)+len(opt.Themes) > 0 {
 			return nil
 		}
 	}
@@ -50,11 +50,11 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, apps []type
 		var group []types.CrossPlatformApp
 		var packages, targets []string
 		for _, app := range apps {
-			cfg := app.GetOSConfig()
-			if cfg.InstallMethod != manager || si.apt.has(si.apt.preinstalled, app.Name) {
+			opt := app.SelectedOption()
+			if opt.Provider != manager || si.apt.has(si.apt.preinstalled, app.Name) {
 				continue
 			}
-			request, err := types.ResolvePackageInstall(manager, cfg.InstallCommand, cfg.Packages, cfg.Options)
+			request, err := opt.ResolvePackages()
 			if err != nil || len(request.Packages) == 0 || len(request.Options) > 0 {
 				continue
 			}
@@ -65,7 +65,7 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, apps []type
 			if !safe || app.Validate() != nil {
 				continue
 			}
-			if err := system.CheckApplicationRequirements(ctx, app.Name, cfg.SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
+			if err := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
 				continue
 			}
 			group = append(group, app)
@@ -89,14 +89,13 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, apps []type
 		for _, name := range targets {
 			si.recordLifecycle(name, false)
 		}
-		cfg := group[0].GetOSConfig()
-		cfg.InstallCommand = strings.Join(packages, " ")
-		cfg.Packages = nil
+		opt := group[0].SelectedOption().WithPackages(packages)
+		joined := strings.Join(packages, " ")
 		err = state.AuditTargetsStep(ctx, targets, "install-batch", func() error {
 			if manager == "mise" {
-				return si.executeMiseInstall(ctx, group[0], &cfg)
+				return si.executeMiseInstall(ctx, group[0], &opt, joined)
 			}
-			return si.executePackageManagerInstall(ctx, group[0], &cfg)
+			return si.executePackageManagerInstall(ctx, group[0], &opt, joined)
 		})
 		if ctx.Err() != nil {
 			return ctx.Err()

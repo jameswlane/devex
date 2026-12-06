@@ -26,7 +26,16 @@ var _ = Describe("Non-interactive application commands", func() {
 	var installed, removed []string
 	var prepared int
 	app := func(name string, defaultApp bool) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Default: defaultApp, Category: "Utilities", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: name, UninstallCommand: name}}
+		return types.CrossPlatformApp{
+			Name: name, Default: defaultApp, Category: "Utilities",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{name},
+					"options":  map[string]any{"uninstall_command": name},
+				},
+			}},
+		}
 	}
 	setEnv := func(key, value string) {
 		old, present := os.LookupEnv(key)
@@ -78,7 +87,7 @@ var _ = Describe("Non-interactive application commands", func() {
 	})
 	It("previews failed and skipped requirements without bootstrapping or installing", func() {
 		setEnv("DEVEX_MISSING_REQUIREMENT_TEST", "")
-		settings.Terminal.Utilities[0].AllPlatforms.SystemRequirements = types.SystemRequirements{RequiredEnvVars: []string{"DEVEX_MISSING_REQUIREMENT_TEST"}, RubyVersion: "3.0+"}
+		settings.Terminal.Utilities[0].Install[0].SystemRequirements = types.SystemRequirements{RequiredEnvVars: []string{"DEVEX_MISSING_REQUIREMENT_TEST"}, RubyVersion: "3.0+"}
 		viper.Set("dry-run", true)
 		Expect(run(NewInstallCmd(repo, settings), "git", "--non-interactive")).To(Succeed())
 		Expect(out.String()).To(And(ContainSubstring("FAILED Environment variable"), ContainSubstring("SKIPPED Ruby"), ContainSubstring("Would install git")))
@@ -87,7 +96,7 @@ var _ = Describe("Non-interactive application commands", func() {
 	})
 	It("keeps requirement diagnostics on stderr for JSON previews", func() {
 		setEnv("DEVEX_MISSING_REQUIREMENT_TEST", "")
-		settings.Terminal.Utilities[0].AllPlatforms.SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
+		settings.Terminal.Utilities[0].Install[0].SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
 		var diagnostics bytes.Buffer
 		cmd := NewInstallCmd(repo, settings)
 		cmd.SetOut(&out)
@@ -142,10 +151,12 @@ var _ = Describe("Non-interactive application commands", func() {
  - ripgrep
  - name: jq
    category: Utilities
-   all_platforms:
-     install_method: apt
-     install_command: jq
-     uninstall_command: jq
+   install:
+     - provider: apt
+       apt:
+         packages: [jq]
+         options:
+           uninstall_command: jq
 non-interactive: true
 `))).To(Succeed())
 		Expect(run(NewInstallCmd(repo, settings))).To(Succeed())
@@ -170,7 +181,7 @@ non-interactive: true
 		Expect(out.String()).To(ContainSubstring("installed 0 of 2 applications"))
 	})
 	It("lists successfully installed inline applications", func() {
-		viper.Set("applications", []any{map[string]any{"name": "jq", "all_platforms": map[string]any{"install_method": "apt", "install_command": "jq"}}})
+		viper.Set("applications", []any{map[string]any{"name": "jq", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"jq"}}}}}})
 		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
 		out.Reset()
 		Expect(run(NewListCmd(repo, settings), "installed")).To(Succeed())
@@ -196,7 +207,7 @@ non-interactive: true
 		Expect(installed).To(Equal([]string{"ripgrep"}))
 	})
 	It("removes inline applications through the installer without prompting", func() {
-		viper.Set("applications", []any{map[string]any{"name": "jq", "all_platforms": map[string]any{"install_method": "apt", "install_command": "jq", "uninstall_command": "jq"}}})
+		viper.Set("applications", []any{map[string]any{"name": "jq", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"jq"}, "options": map[string]any{"uninstall_command": "jq"}}}}}})
 		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
 		Expect(run(NewRemoveCmd(repo, settings), "jq", "--force")).To(Succeed())
 		Expect(removed).To(Equal([]string{"jq"}))
@@ -204,7 +215,7 @@ non-interactive: true
 		Expect(err).To(HaveOccurred())
 	})
 	It("removes installed inline apps after the original config is gone", func() {
-		viper.Set("applications", []any{map[string]any{"name": "jq", "all_platforms": map[string]any{"install_method": "apt", "install_command": "jq"}}})
+		viper.Set("applications", []any{map[string]any{"name": "jq", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"jq"}}}}}})
 		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
 		viper.Reset()
 		Expect(run(NewRemoveCmd(repo, settings), "jq", "--force")).To(Succeed())

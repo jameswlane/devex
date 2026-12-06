@@ -27,7 +27,7 @@ var _ = Describe("Installer outcome reporting", func() {
 		recorder.Script("mise", []string{"use", "--global", "go@latest"}, sdktest.Response{ExitCode: 1, Stderr: "no such version"})
 
 		tool := func(name, version string) types.CrossPlatformApp {
-			return types.CrossPlatformApp{Name: name, Linux: types.OSConfig{InstallMethod: "mise", InstallCommand: version}}
+			return types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{version}}}}}
 		}
 		apps := []types.CrossPlatformApp{tool("node", "node@lts"), tool("python", "python@latest"), tool("go", "go@latest")}
 		outcomes := tui.NewOutcomeRecorder()

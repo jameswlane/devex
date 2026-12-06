@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +40,12 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+		}))
 		DeferCleanup(types.PinCatalogArchForTesting("amd64"))
 
 		homeDir = GinkgoT().TempDir()
@@ -97,7 +104,9 @@ var _ = Describe("AI Coding Agents catalog", func() {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		DeferCleanup(cancel)
-		cmd := exec.CommandContext(ctx, "sh", "-c", agents["Grok Build"].Linux.UninstallCommand)
+		grokOpt, ok := agents["Grok Build"].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+		Expect(ok).To(BeTrue())
+		cmd := exec.CommandContext(ctx, "sh", "-c", grokOpt.UninstallCommand())
 		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
 		output, err := cmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
@@ -128,7 +137,9 @@ var _ = Describe("AI Coding Agents catalog", func() {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		DeferCleanup(cancel)
-		cmd := exec.CommandContext(ctx, "sh", "-c", agents["Grok Build"].Linux.UninstallCommand)
+		grokOpt, ok := agents["Grok Build"].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+		Expect(ok).To(BeTrue())
+		cmd := exec.CommandContext(ctx, "sh", "-c", grokOpt.UninstallCommand())
 		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
 		Expect(cmd.Run()).To(HaveOccurred())
 	})
@@ -141,10 +152,15 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			}
 			home = GinkgoT().TempDir()
 		})
+		linuxUninstall := func(name string) string {
+			opt, ok := agents[name].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+			Expect(ok).To(BeTrue(), name)
+			return opt.UninstallCommand()
+		}
 		run := func(name string) error {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			DeferCleanup(cancel)
-			cmd := exec.CommandContext(ctx, "sh", "-c", agents[name].Linux.UninstallCommand)
+			cmd := exec.CommandContext(ctx, "sh", "-c", linuxUninstall(name))
 			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "DEVEX_LOCK_WAIT_SECONDS=1"}
 			out, err := cmd.CombinedOutput()
 			GinkgoWriter.Println(string(out))
@@ -181,7 +197,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			harn := touch("bin/harn")
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			DeferCleanup(cancel)
-			cmd := exec.CommandContext(ctx, "sh", "-c", agents["Harn"].Linux.UninstallCommand)
+			cmd := exec.CommandContext(ctx, "sh", "-c", linuxUninstall("Harn"))
 			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "XDG_BIN_DIR=" + filepath.Join(home, "bin")}
 			Expect(cmd.Run()).To(Succeed())
 			Expect(gone(harn)).To(BeTrue())
@@ -194,7 +210,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			two := touch("real/harn")
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			DeferCleanup(cancel)
-			cmd := exec.CommandContext(ctx, "sh", "-c", agents["Harn"].Linux.UninstallCommand)
+			cmd := exec.CommandContext(ctx, "sh", "-c", linuxUninstall("Harn"))
 			// $HOME/bin/link/.. is $HOME/bin logically but $HOME/real physically.
 			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "XDG_BIN_DIR=" + filepath.Join(home, "bin", "link") + "/.."}
 			output, err := cmd.CombinedOutput()
@@ -315,6 +331,13 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Expect(result.Valid).To(BeTrue(), "diagnostics: %+v", result.Diagnostics)
 		Expect(result.Warnings).To(BeZero())
 
+		ubuntu := platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+			Architecture:     "amd64",
+		}
 		for name, app := range agents {
 			Expect(app.Default).To(BeFalse(), "%s must opt in with default: false", name)
 			wantCategory := "AI Coding Agents"
@@ -323,63 +346,51 @@ var _ = Describe("AI Coding Agents catalog", func() {
 				wantCategory = "Local Models"
 			}
 			Expect(app.Category).To(Equal(wantCategory), name)
-			Expect(app.Linux.InstallMethod).NotTo(BeEmpty(), "%s must define a Linux install method", name)
-			Expect(app.Linux.OfficialSupport).To(BeTrue(), "%s Linux primary must have official_support: true", name)
-			Expect(app.Linux.CleanupFiles).To(BeEmpty(), "%s must not list user data in cleanup_files", name)
-			Expect(app.Linux.ConfigFiles).To(BeEmpty(), "%s must not list user config in config_files", name)
+			primary, hasLinux := app.SelectedOptionForPlatform("linux", ubuntu)
+			Expect(hasLinux).To(BeTrue(), "%s must define a Linux install option", name)
+			Expect(primary.Provider).NotTo(BeEmpty(), "%s must define a Linux install method", name)
+			Expect(primary.Official).To(BeTrue(), "%s Linux primary must have official: true", name)
+			Expect(primary.CleanupFiles()).To(BeEmpty(), "%s must not list user data in cleanup_files", name)
+			Expect(primary.ConfigFiles).To(BeEmpty(), "%s must not list user config in config_files", name)
 
-			checkCurlpipe := func(label string, cfg types.OSConfig) {
-				if cfg.InstallMethod != "curlpipe" {
-					return
-				}
-				if cfg.DownloadURL == "" && (len(cfg.PreInstall) > 0 || len(cfg.PostInstall) > 0) {
-					Expect(cfg.InstallScope).To(BeEmpty(), "%s (%s) hook-driven system curlpipe must not set install_scope", name, label)
-				} else {
-					Expect(cfg.InstallScope).To(Equal("user"), "%s (%s) curlpipe must use install_scope: user", name, label)
-					Expect(cfg.DownloadURL).To(HavePrefix("https://"), "%s (%s) curlpipe must use HTTPS download_url", name, label)
-				}
-				Expect(cfg.InstalledBinary).NotTo(BeEmpty(), "%s (%s) curlpipe must declare installed_binary", name, label)
-				Expect(cfg.UninstallCommand).NotTo(BeEmpty(), "%s (%s) curlpipe must declare uninstall_command", name, label)
-			}
-			checkUniqueMethods := func(label string, cfg types.OSConfig) {
-				if cfg.InstallMethod == "" {
-					return
-				}
-				seen := map[string]bool{cfg.InstallMethod: true}
-				for _, alt := range cfg.Alternatives {
-					Expect(seen[alt.InstallMethod]).To(BeFalse(), "%s (%s) has duplicate install_method %q across primary and alternatives", name, label, alt.InstallMethod)
-					seen[alt.InstallMethod] = true
-				}
-			}
-			checkCurlpipe("linux", app.Linux)
-			checkCurlpipe("macos", app.MacOS)
-			checkCurlpipe("windows", app.Windows)
-			checkUniqueMethods("linux", app.Linux)
-			checkUniqueMethods("macos", app.MacOS)
-			checkUniqueMethods("windows", app.Windows)
-
-			for label, cfg := range map[string]types.OSConfig{
-				"linux":   app.Linux,
-				"macos":   app.MacOS,
-				"windows": app.Windows,
-			} {
-				if cfg.InstallMethod == "" {
+			for _, rawOpt := range app.Install {
+				opt := app.ResolvedOption(rawOpt)
+				if opt.Provider != "curlpipe" {
 					continue
 				}
-				seen := map[string]bool{cfg.InstallMethod: true}
-				for _, alt := range cfg.Alternatives {
-					checkCurlpipe(label+"-alt", alt)
-					if alt.InstallMethod == "curlpipe" && installers.IsReleaseArchive(alt.DownloadURL) && len(alt.PlatformRequirements) > 0 {
+				label := opt.OptionID()
+				if opt.DownloadURL() == "" && (len(opt.Hooks.PreInstall) > 0 || len(opt.Hooks.PostInstall) > 0) {
+					Expect(opt.Scope).To(BeEmpty(), "%s (%s) hook-driven system curlpipe must not set scope", name, label)
+				} else {
+					Expect(opt.Scope).To(Equal("user"), "%s (%s) curlpipe must use scope: user", name, label)
+					Expect(opt.DownloadURL()).To(HavePrefix("https://"), "%s (%s) curlpipe must use HTTPS url", name, label)
+				}
+				Expect(opt.InstalledBinary()).NotTo(BeEmpty(), "%s (%s) curlpipe must declare verify.binary", name, label)
+				Expect(opt.UninstallCommand()).NotTo(BeEmpty(), "%s (%s) curlpipe must declare uninstall_command", name, label)
+			}
+
+			for _, probe := range []struct {
+				label string
+				osKey string
+				det   platform.DetectionResult
+			}{
+				{"linux", "linux", ubuntu},
+				{"macos", "darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"}},
+				{"windows", "windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"}},
+			} {
+				seen := map[string]bool{}
+				for _, rawOpt := range app.Install {
+					if !rawOpt.MatchesHost(probe.osKey, probe.det) {
 						continue
 					}
-					Expect(seen[alt.InstallMethod]).To(BeFalse(), "%s (%s) duplicate channel %q", name, label, alt.InstallMethod)
-					seen[alt.InstallMethod] = true
+					Expect(seen[rawOpt.OptionID()]).To(BeFalse(), "%s (%s) duplicate option id %q", name, probe.label, rawOpt.OptionID())
+					seen[rawOpt.OptionID()] = true
 				}
 			}
 
 			legacy := app.ToLegacyAppConfig()
-			Expect(legacy.SelfUpdating).To(Equal(app.Linux.SelfUpdating), name)
-			Expect(legacy.InstallScope).To(Equal(app.Linux.InstallScope), name)
+			Expect(legacy.SelfUpdating).To(Equal(primary.SelfUpdating), name)
+			Expect(legacy.InstallScope).To(Equal(primary.Scope), name)
 		}
 	})
 
@@ -395,27 +406,28 @@ var _ = Describe("AI Coding Agents catalog", func() {
 				Version:          "24.04",
 				Architecture:     "amd64",
 			}
-			resolved := app.LinuxConfigForPlatform(ubuntu)
-			Expect(resolved.InstallMethod).To(Equal(wantMethod))
-			Expect(resolved.InstallScope).To(Equal(wantScope))
+			resolved, hasOpt := app.SelectedOptionForPlatform("linux", ubuntu)
+			Expect(hasOpt).To(BeTrue(), name)
+			Expect(resolved.Provider).To(Equal(wantMethod))
+			Expect(resolved.Scope).To(Equal(wantScope))
 			Expect(resolved.SelfUpdating).To(Equal(wantSelfUpdating))
-			Expect(resolved.UninstallCommand).To(Equal(wantUninstall))
+			Expect(resolved.UninstallCommand()).To(Equal(wantUninstall))
 			Expect(resolved.SandboxPrerequisites).To(Equal(wantSandboxPrereqs))
 
 			switch wantMethod {
 			case "curlpipe":
-				Expect(resolved.DownloadURL).To(Equal(wantTarget))
+				Expect(resolved.DownloadURL()).To(Equal(wantTarget))
 				if wantTarget != "" {
-					Expect(resolved.InstallScope).To(Equal("user"))
+					Expect(resolved.Scope).To(Equal("user"))
 				}
 			case "deb":
-				Expect(resolved.DownloadURL).To(Equal(wantTarget))
+				Expect(resolved.DownloadURL()).To(Equal(wantTarget))
 			case "mise":
-				Expect(resolved.InstallCommand).To(Equal(wantTarget))
-				packages, err := installers.CatalogPackageArguments("mise", resolved.InstallCommand)
+				Expect(resolved.InstallCommand()).To(Equal(wantTarget))
+				packages, err := installers.CatalogPackageArguments("mise", resolved.InstallCommand())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(packages).To(Equal(strings.Fields(wantTarget)))
-				uninstallArgs, err := installers.CatalogPackageArguments("mise", resolved.UninstallCommand)
+				uninstallArgs, err := installers.CatalogPackageArguments("mise", resolved.UninstallCommand())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(uninstallArgs).To(Equal([]string{wantUninstall}))
 			}
@@ -434,7 +446,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 				if !strings.EqualFold(dep, "Node.js") {
 					continue
 				}
-				if resolved.InstallMethod == "mise" && strings.Contains(resolved.InstallCommand, "node@") {
+				if resolved.Provider == "mise" && strings.Contains(resolved.InstallCommand(), "node@") {
 					// The agent's own mise command installs Node.
 					Expect(plan.DependencyOrder).NotTo(ContainElement(dep))
 				} else {
@@ -632,32 +644,48 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			app, ok := agents[name]
 			Expect(ok).To(BeTrue(), "expected %s in ai-agents catalog", name)
 
-			for label, cfg := range map[string]types.OSConfig{
-				"linux":   app.Linux,
-				"macos":   app.MacOS,
-				"windows": app.Windows,
-			} {
-				Expect(cfg.InstallMethod).To(Equal("mise"), "%s (%s)", name, label)
-				Expect(cfg.InstallCommand).To(Equal(wantInstall), "%s (%s)", name, label)
-				Expect(cfg.UninstallCommand).To(Equal(wantUninstall), "%s (%s)", name, label)
-				Expect(cfg.SelfUpdating).To(BeFalse(), "%s (%s)", name, label)
-				Expect(cfg.OfficialSupport).To(BeTrue(), "%s (%s)", name, label)
-				Expect(cfg.Dependencies).To(Equal([]string{"mise"}), "%s (%s)", name, label)
+			probes := []struct {
+				label string
+				osKey string
+				det   platform.DetectionResult
+			}{
+				{"linux", "linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64"}},
+				{"macos", "darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"}},
+				{"windows", "windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"}},
+			}
+			for _, p := range probes {
+				opt, hasOpt := app.SelectedOptionForPlatform(p.osKey, p.det)
+				Expect(hasOpt).To(BeTrue(), "%s (%s)", name, p.label)
+				Expect(opt.Provider).To(Equal("mise"), "%s (%s)", name, p.label)
+				Expect(opt.InstallCommand()).To(Equal(wantInstall), "%s (%s)", name, p.label)
+				Expect(opt.UninstallCommand()).To(Equal(wantUninstall), "%s (%s)", name, p.label)
+				Expect(opt.SelfUpdating).To(BeFalse(), "%s (%s)", name, p.label)
+				Expect(opt.Official).To(BeTrue(), "%s (%s)", name, p.label)
+				Expect(opt.DependsOn).To(Equal([]string{"mise"}), "%s (%s)", name, p.label)
 
-				// Every channel within a platform block must have a unique install_method.
-				seen := map[string]bool{cfg.InstallMethod: true}
-				for _, alt := range cfg.Alternatives {
-					Expect(seen[alt.InstallMethod]).To(BeFalse(), "%s (%s) duplicate channel %q", name, label, alt.InstallMethod)
-					seen[alt.InstallMethod] = true
+				// Every matching option for a platform must have a unique option id.
+				seen := map[string]bool{}
+				for _, rawOpt := range app.Install {
+					if !rawOpt.MatchesHost(p.osKey, p.det) {
+						continue
+					}
+					Expect(seen[rawOpt.OptionID()]).To(BeFalse(), "%s (%s) duplicate channel %q", name, p.label, rawOpt.OptionID())
+					seen[rawOpt.OptionID()] = true
 				}
 			}
 
 			if wantBrewAlt {
-				for label, cfg := range map[string]types.OSConfig{"linux": app.Linux, "macos": app.MacOS} {
-					Expect(cfg.Alternatives).To(HaveLen(1), "%s (%s)", name, label)
-					Expect(cfg.Alternatives[0].InstallMethod).To(Equal("brew"), "%s (%s)", name, label)
-					Expect(cfg.Alternatives[0].OfficialSupport).To(BeFalse(), "%s (%s)", name, label)
-					Expect(cfg.Alternatives[0].InstalledBinary).To(Equal("vibe"), "%s (%s)", name, label)
+				for _, p := range probes[:2] {
+					var opts []types.InstallOption
+					for _, rawOpt := range app.Install {
+						if rawOpt.MatchesHost(p.osKey, p.det) {
+							opts = append(opts, app.ResolvedOption(rawOpt))
+						}
+					}
+					Expect(opts).To(HaveLen(2), "%s (%s)", name, p.label)
+					Expect(opts[1].Provider).To(Equal("brew"), "%s (%s)", name, p.label)
+					Expect(opts[1].Official).To(BeFalse(), "%s (%s)", name, p.label)
+					Expect(opts[1].InstalledBinary()).To(Equal("vibe"), "%s (%s)", name, p.label)
 				}
 			}
 
@@ -709,16 +737,17 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			Version:          "24.04",
 			Architecture:     "amd64",
 		}
-		resolved := app.LinuxConfigForPlatform(ubuntu)
-		Expect(resolved.InstallMethod).To(Equal("curlpipe"))
-		Expect(resolved.InstallScope).To(BeEmpty())
-		Expect(resolved.InstalledBinary).To(Equal("/usr/local/bin/ollama"), "absolute so a mise ollama on PATH is not mistaken for the system install")
-		Expect(resolved.DownloadURL).To(BeEmpty())
-		Expect(resolved.Dependencies).To(Equal([]string{"curl", "zstd"}))
-		Expect(resolved.PostInstall).To(HaveLen(1))
-		Expect(resolved.PostInstall[0].Scope).To(Equal("system"))
-		Expect(resolved.PostInstall[0].Shell).NotTo(ContainSubstring("install.sh"))
-		Expect(resolved.UninstallCommand).To(And(
+		resolved, ok := app.SelectedOptionForPlatform("linux", ubuntu)
+		Expect(ok).To(BeTrue())
+		Expect(resolved.Provider).To(Equal("curlpipe"))
+		Expect(resolved.Scope).To(BeEmpty())
+		Expect(resolved.InstalledBinary()).To(Equal("/usr/local/bin/ollama"), "absolute so a mise ollama on PATH is not mistaken for the system install")
+		Expect(resolved.DownloadURL()).To(BeEmpty())
+		Expect(resolved.DependsOn).To(Equal([]string{"curl", "zstd"}))
+		Expect(resolved.Hooks.PostInstall).To(HaveLen(1))
+		Expect(resolved.Hooks.PostInstall[0].Scope).To(Equal("system"))
+		Expect(resolved.Hooks.PostInstall[0].Shell).NotTo(ContainSubstring("install.sh"))
+		Expect(resolved.UninstallCommand()).To(And(
 			ContainSubstring("systemctl stop ollama"),
 			ContainSubstring("systemctl disable ollama"),
 			ContainSubstring("/etc/systemd/system/ollama.service"),
@@ -728,11 +757,15 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			ContainSubstring("groupdel ollama"),
 			ContainSubstring("/usr/share/ollama"),
 		))
-		Expect(app.MacOS.InstallMethod).To(Equal("brew"))
-		Expect(app.MacOS.InstallCommand).To(Equal("ollama-app"))
-		Expect(app.MacOS.BrewCask).To(BeTrue())
-		Expect(app.Windows.InstallMethod).To(Equal("winget"))
-		Expect(app.Windows.InstallCommand).To(Equal("Ollama.Ollama"))
+		macOpt, hasMac := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
+		Expect(hasMac).To(BeTrue())
+		Expect(macOpt.Provider).To(Equal("brew"))
+		Expect(macOpt.InstallCommand()).To(Equal("ollama-app"))
+		Expect(slices.Contains(macOpt.Flags(), "--cask")).To(BeTrue())
+		winOpt, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
+		Expect(hasWin).To(BeTrue())
+		Expect(winOpt.Provider).To(Equal("winget"))
+		Expect(winOpt.InstallCommand()).To(Equal("Ollama.Ollama"))
 
 		// On a host without curl and zstd, both install before Ollama (#721).
 		hostPath := os.Getenv("PATH")
@@ -764,19 +797,25 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		// Not in the table above: its .deb is limited to Debian and Ubuntu, so the
 		// host-detecting install plan would pick the AppImage on macOS CI.
 		ubuntu := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64"}
-		deb := app.LinuxConfigForPlatform(ubuntu)
-		Expect(deb.InstallMethod).To(Equal("deb"))
-		Expect(deb.DownloadURL).To(Equal("https://lmstudio.ai/download/latest/linux/x64?format=deb"))
-		Expect(deb.UninstallCommand).To(Equal("lm-studio"))
+		deb, hasDeb := app.SelectedOptionForPlatform("linux", ubuntu)
+		Expect(hasDeb).To(BeTrue())
+		Expect(deb.Provider).To(Equal("deb"))
+		Expect(deb.DownloadURL()).To(Equal("https://lmstudio.ai/download/latest/linux/x64?format=deb"))
+		Expect(deb.UninstallCommand()).To(Equal("lm-studio"))
 
-		resolved := app.LinuxConfigForPlatform(fedora)
-		Expect(resolved.InstallMethod).To(Equal("appimage"))
-		Expect(resolved.DownloadURL).To(Equal("https://lmstudio.ai/download/latest/linux/x64"))
-		Expect(resolved.InstalledBinary).To(Equal("LM-Studio.AppImage"))
-		Expect(app.MacOS.InstallMethod).To(Equal("brew"))
-		Expect(app.MacOS.InstallCommand).To(Equal("lm-studio"))
-		Expect(app.MacOS.BrewCask).To(BeTrue())
-		Expect(app.Windows.InstallMethod).To(Equal("winget"))
-		Expect(app.Windows.InstallCommand).To(Equal("ElementLabs.LMStudio"))
+		resolved, hasFedora := app.SelectedOptionForPlatform("linux", fedora)
+		Expect(hasFedora).To(BeTrue())
+		Expect(resolved.Provider).To(Equal("appimage"))
+		Expect(resolved.DownloadURL()).To(Equal("https://lmstudio.ai/download/latest/linux/x64"))
+		Expect(resolved.InstalledBinary()).To(Equal("LM-Studio.AppImage"))
+		macOpt, hasMac := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
+		Expect(hasMac).To(BeTrue())
+		Expect(macOpt.Provider).To(Equal("brew"))
+		Expect(macOpt.InstallCommand()).To(Equal("lm-studio"))
+		Expect(slices.Contains(macOpt.Flags(), "--cask")).To(BeTrue())
+		winOpt, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
+		Expect(hasWin).To(BeTrue())
+		Expect(winOpt.Provider).To(Equal("winget"))
+		Expect(winOpt.InstallCommand()).To(Equal("ElementLabs.LMStudio"))
 	})
 })

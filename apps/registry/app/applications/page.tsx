@@ -11,17 +11,7 @@ export interface Application {
 	type: string;
 	official: boolean;
 	default: boolean;
-	platforms: {
-		linux: {
-			alternatives: any[];
-		};
-		macos: {
-			alternatives: any[];
-		};
-		windows: {
-			alternatives: any[];
-		};
-	};
+	platforms: PlatformDocuments;
 	tags: string[];
 	desktopEnvironments: string[];
 	githubUrl?: string;
@@ -54,7 +44,10 @@ export interface ApplicationsResponse {
 }
 
 // Import required dependencies for direct database access
-import { platformDocuments } from "@/lib/application-platforms";
+import {
+	type PlatformDocuments,
+	platformDocuments,
+} from "@/lib/application-platforms";
 import {
 	listApplicationCategories,
 	matchFilterValue,

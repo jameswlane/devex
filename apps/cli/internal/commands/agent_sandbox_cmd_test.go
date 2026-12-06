@@ -156,14 +156,17 @@ var _ = Describe("Agent sandbox command", func() {
 		app := types.CrossPlatformApp{
 			Name:     "Claude Code",
 			Category: "AI Coding Agents",
-			Linux: types.OSConfig{
-				InstallMethod:        "curlpipe",
-				DownloadURL:          "https://claude.ai/install.sh",
-				InstallScope:         "user",
-				InstalledBinary:      "claude",
-				UninstallCommand:     `rm -f "$HOME/.local/bin/claude"`,
+			Install: []types.InstallOption{{
+				Provider:             "curlpipe",
+				Platforms:            []string{"linux"},
+				Scope:                "user",
+				Verify:               types.Verify{Binary: "claude"},
 				SandboxPrerequisites: []string{"Bubblewrap", "socat"},
-			},
+				Config: map[string]any{"options": map[string]any{
+					"url":               "https://claude.ai/install.sh",
+					"uninstall_command": `rm -f "$HOME/.local/bin/claude"`,
+				}},
+			}},
 		}
 
 		var out bytes.Buffer
@@ -221,14 +224,17 @@ var _ = Describe("Agent sandbox command", func() {
 		app := types.CrossPlatformApp{
 			Name:     "Codex CLI",
 			Category: "AI Coding Agents",
-			Linux: types.OSConfig{
-				InstallMethod:        "curlpipe",
-				DownloadURL:          "https://claude.ai/install.sh",
-				InstallScope:         "user",
-				InstalledBinary:      "claude",
-				UninstallCommand:     `rm -f "$HOME/.local/bin/claude"`,
+			Install: []types.InstallOption{{
+				Provider:             "curlpipe",
+				Platforms:            []string{"linux"},
+				Scope:                "user",
+				Verify:               types.Verify{Binary: "claude"},
 				SandboxPrerequisites: []string{"Bubblewrap"},
-			},
+				Config: map[string]any{"options": map[string]any{
+					"url":               "https://claude.ai/install.sh",
+					"uninstall_command": `rm -f "$HOME/.local/bin/claude"`,
+				}},
+			}},
 		}
 
 		var out bytes.Buffer

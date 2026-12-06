@@ -3,8 +3,12 @@
 import { existsSync, readFileSync } from "fs";
 import fs from "fs/promises";
 import path from "path";
-import { PrismaClient } from "../generated/prisma/client";
-import { platformSupportFlags } from "../lib/application-platforms";
+import { type Prisma, PrismaClient } from "../generated/prisma/client";
+import {
+	type PlatformDocuments,
+	platformDocuments,
+	platformSupportFlags,
+} from "../lib/application-platforms";
 import { prismaConnectionOptions } from "../lib/prisma-connection";
 import { recordRegistryStatsSnapshot } from "../lib/registry-stats";
 
@@ -53,38 +57,7 @@ interface WebTool {
 	type: "application" | "plugin";
 	official: boolean;
 	default: boolean;
-	platforms: {
-		linux?: {
-			installMethod: string;
-			installCommand: string;
-			alternatives: Array<{
-				install_method: string;
-				install_command: string;
-				official_support?: boolean;
-			}>;
-			officialSupport: boolean;
-		} | null;
-		macos?: {
-			installMethod: string;
-			installCommand: string;
-			alternatives: Array<{
-				install_method: string;
-				install_command: string;
-				official_support?: boolean;
-			}>;
-			officialSupport: boolean;
-		} | null;
-		windows?: {
-			installMethod: string;
-			installCommand: string;
-			alternatives: Array<{
-				install_method: string;
-				install_command: string;
-				official_support?: boolean;
-			}>;
-			officialSupport: boolean;
-		} | null;
-	};
+	platforms: PlatformDocuments;
 	tags: string[];
 	desktopEnvironments?: string[];
 }
@@ -144,17 +117,10 @@ async function getGitHubPath(
 	}
 }
 
-// Stores the same snake_case keys as scripts/sync-database.ts, which the API
-// serves unchanged (see lib/application-platforms.ts).
-export function createPlatformInfo(platformData: any) {
-	if (!platformData) return null;
-
-	return {
-		install_method: platformData.installMethod,
-		install_command: platformData.installCommand,
-		official_support: platformData.officialSupport || false,
-		alternatives: platformData.alternatives || [],
-	};
+// Normalizes a catalog v2 platforms document for storage, matching
+// scripts/sync-database.ts and lib/application-platforms.ts.
+export function createPlatformInfo(platformData: unknown): PlatformDocuments {
+	return platformDocuments(platformData);
 }
 
 async function seedApplications() {
@@ -205,19 +171,7 @@ async function seedApplications() {
 		for (const app of applications) {
 			console.log(`  Seeding application: ${app.name}`);
 
-			// Create optimized JSON platform structure
-			const platforms = {
-				linux: app.platforms.linux
-					? createPlatformInfo(app.platforms.linux)
-					: null,
-				macos: app.platforms.macos
-					? createPlatformInfo(app.platforms.macos)
-					: null,
-				windows: app.platforms.windows
-					? createPlatformInfo(app.platforms.windows)
-					: null,
-			};
-
+			const platforms = createPlatformInfo(app.platforms);
 			const supportFlags = platformSupportFlags(platforms);
 			const githubPath = await getGitHubPath("application", app.name);
 
@@ -230,7 +184,7 @@ async function seedApplications() {
 					default: app.default,
 					tags: app.tags,
 					desktopEnvironments: app.desktopEnvironments || [],
-					platforms: platforms,
+					platforms: platforms as Prisma.InputJsonObject,
 					...supportFlags,
 					githubUrl: GITHUB_BASE_URL,
 					githubPath: githubPath,
@@ -244,7 +198,7 @@ async function seedApplications() {
 					default: app.default,
 					tags: app.tags,
 					desktopEnvironments: app.desktopEnvironments || [],
-					platforms: platforms,
+					platforms: platforms as Prisma.InputJsonObject,
 					...supportFlags,
 					githubUrl: GITHUB_BASE_URL,
 					githubPath: githubPath,

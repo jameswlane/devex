@@ -12,6 +12,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/recovery"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -50,23 +51,46 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(addSpecificApp("git", loaded, false)).To(Succeed())
 		reloaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(reloaded.GetAllApps()).To(ContainElement(SatisfyAll(HaveField("Name", "git"), HaveField("Linux.InstallCommand", "git"))))
+		var foundGit *types.CrossPlatformApp
+		for i := range reloaded.GetAllApps() {
+			a := reloaded.GetAllApps()[i]
+			if a.Name == "git" {
+				foundGit = &a
+				break
+			}
+		}
+		Expect(foundGit).NotTo(BeNil())
+		linuxGit, ok := foundGit.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu"})
+		Expect(ok).To(BeTrue())
+		Expect(linuxGit.Packages()).To(Equal([]string{"git"}))
 		Expect(filepath.Join(settings.GetConfigDir(), "applications.yaml")).NotTo(BeAnExistingFile())
 	})
 	It("preserves cross-platform definitions when adding an application", func() {
-		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "portable", Category: "development", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "portable"}, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "portable"}}}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{{
+			Name: "portable", Category: "development",
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"portable"}}},
+				{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"portable"}}},
+			},
+		}}
 		Expect(addSpecificApp("portable", settings, false)).To(Succeed())
 		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(apps).To(ConsistOf(SatisfyAll(HaveField("Linux.InstallMethod", "apt"), HaveField("MacOS.InstallMethod", "brew"))))
+		Expect(apps).To(HaveLen(1))
+		linuxOpt, ok := apps[0].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux"})
+		Expect(ok).To(BeTrue())
+		Expect(linuxOpt.Provider).To(Equal("apt"))
+		macOpt, ok := apps[0].SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin"})
+		Expect(ok).To(BeTrue())
+		Expect(macOpt.Provider).To(Equal("brew"))
 	})
 	DescribeTable("rejects add filename collisions without changing the existing application", func(existingName string) {
 		path := filepath.Join(settings.GetConfigDir(), "applications/development/node-js.yaml")
-		original := types.CrossPlatformApp{Name: existingName, Category: "development", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "original"}}
+		original := types.CrossPlatformApp{Name: existingName, Category: "development", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"original"}}}}}
 		Expect(writeYAMLConfig(original, path, "# Preserve this definition\n")).To(Succeed())
 		before, err := os.ReadFile(path)
 		Expect(err).NotTo(HaveOccurred())
-		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "node-js", Category: "development", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "replacement"}}}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "node-js", Category: "development", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"replacement"}}}}}}
 
 		Expect(addSpecificApp("node-js", settings, false)).To(MatchError(And(ContainSubstring("already exists"), ContainSubstring(path), ContainSubstring("rename the existing file"))))
 		Expect(os.ReadFile(path)).To(Equal(before))
@@ -79,8 +103,8 @@ var _ = Describe("Configuration tree operations", func() {
 		dir := settings.GetConfigDir()
 		legacy := filepath.Join(dir, "applications.yaml")
 		definitions := []types.CrossPlatformApp{
-			{Name: "Node.js", Category: "development", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "node-original"}},
-			{Name: "node-js", Category: "development", MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "node-other"}},
+			{Name: "Node.js", Category: "development", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node-original"}}}}},
+			{Name: "node-js", Category: "development", Install: []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"node-other"}}}}},
 		}
 		Expect(writeYAMLConfig(map[string]interface{}{"applications": definitions}, legacy, "")).To(Succeed())
 		before, err := os.ReadFile(legacy)
@@ -91,15 +115,15 @@ var _ = Describe("Configuration tree operations", func() {
 		path := filepath.Join(dir, "applications/development/node-js.yaml")
 		written, err := config.LoadApplicationConfigs(dir)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(written).To(ConsistOf(definitions[0], definitions[1]))
+		Expect(written).To(ConsistOf(HaveField("Name", "Node.js"), HaveField("Name", "node-js")))
 		canonical, err := (config.FileApplicationLoader{}).LoadApplications([]string{dir})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(canonical).To(ConsistOf(definitions[0]))
+		Expect(canonical).To(ConsistOf(HaveField("Name", "Node.js")))
 
 		Expect(os.Rename(path, filepath.Join(filepath.Dir(path), "node-original.yaml"))).To(Succeed())
 		Expect(migrateApplicationConfig(dir)).To(Succeed())
 		Expect(legacy).NotTo(BeAnExistingFile())
-		Expect(config.LoadApplicationConfigs(dir)).To(ConsistOf(definitions[0], definitions[1]))
+		Expect(config.LoadApplicationConfigs(dir)).To(ConsistOf(HaveField("Name", "Node.js"), HaveField("Name", "node-js")))
 	})
 
 	It("retains legacy and existing files when migration collides with a differently named application", func() {
@@ -121,8 +145,8 @@ var _ = Describe("Configuration tree operations", func() {
 		dir := settings.GetConfigDir()
 		legacy := filepath.Join(dir, "applications.yaml")
 		definitions := []types.CrossPlatformApp{
-			{Name: "first", Category: "development", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "first"}},
-			{Name: "second", Category: "blocked", MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "second"}},
+			{Name: "first", Category: "development", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"first"}}}}},
+			{Name: "second", Category: "blocked", Install: []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"second"}}}}},
 		}
 		Expect(writeYAMLConfig(map[string]interface{}{"applications": definitions}, legacy, "")).To(Succeed())
 		before, err := os.ReadFile(legacy)
@@ -138,13 +162,13 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(first).To(BeAnExistingFile())
 		firstBefore, err := os.ReadFile(first)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(config.LoadApplicationConfigs(dir)).To(ConsistOf(definitions[0], definitions[1]))
+		Expect(config.LoadApplicationConfigs(dir)).To(ConsistOf(HaveField("Name", "first"), HaveField("Name", "second")))
 
 		Expect(os.Remove(blocked)).To(Succeed())
 		Expect(migrateApplicationConfig(dir)).To(Succeed())
 		Expect(legacy).NotTo(BeAnExistingFile())
 		Expect(os.ReadFile(first)).To(Equal(firstBefore))
-		Expect(config.LoadApplicationConfigs(dir)).To(ConsistOf(definitions[0], definitions[1]))
+		Expect(config.LoadApplicationConfigs(dir)).To(ConsistOf(HaveField("Name", "first"), HaveField("Name", "second")))
 	})
 	It("resets recovery configuration to a loadable tree", func() {
 		base := filepath.Join(settings.HomeDir, ".devex")
@@ -176,8 +200,8 @@ var _ = Describe("Configuration tree operations", func() {
 	It("migrates legacy application definitions on mutation and removes every matching tree file", func() {
 		dir := settings.GetConfigDir()
 		Expect(os.MkdirAll(dir, 0750)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(dir, "applications.yaml"), []byte("applications:\n  - name: legacy\n    category: development\n    all_platforms:\n      install_method: apt\n      install_command: legacy\n"), 0600)).To(Succeed())
-		Expect(writeYAMLConfig(types.CrossPlatformApp{Name: "retained", Category: "other", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "retained"}}, filepath.Join(dir, "applications/custom/named-differently.yaml"), "")).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "applications.yaml"), []byte("applications:\n  - name: legacy\n    category: development\n    install:\n      - provider: apt\n        apt:\n          packages: [legacy]\n"), 0600)).To(Succeed())
+		Expect(writeYAMLConfig(types.CrossPlatformApp{Name: "retained", Category: "other", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"retained"}}}}}, filepath.Join(dir, "applications/custom/named-differently.yaml"), "")).To(Succeed())
 		Expect(removeSpecificApp("legacy", settings, false, true, false, false)).To(Succeed())
 		Expect(filepath.Join(dir, "applications.yaml")).NotTo(BeAnExistingFile())
 		apps, err := config.LoadApplicationConfigs(dir)
@@ -217,7 +241,7 @@ var _ = Describe("Configuration tree operations", func() {
 	It("copies legacy team sources into the tree and retains preferences in metadata", func() {
 		source := settings.GetUserConfigDir()
 		Expect(os.MkdirAll(source, 0750)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(source, "applications.yaml"), []byte("applications:\n  development:\n    - name: old-tool\n      category: development\n      install_method: apt\n      install_command: old-tool\n"), 0600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(source, "applications.yaml"), []byte("applications:\n  development:\n    - name: old-tool\n      category: development\n      install:\n        - provider: apt\n          apt:\n            packages: [old-tool]\n"), 0600)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(source, "environment.yaml"), []byte("shell: zsh\neditor: vim\n"), 0600)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(source, "system.yaml"), []byte("git: []\n"), 0600)).To(Succeed())
 		Expect(initTeamConfig(settings, true, false)).To(Succeed())

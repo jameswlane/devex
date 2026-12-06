@@ -27,12 +27,12 @@ func getAvailableThemeNames(settings config.CrossPlatformSettings) []string {
 	// Convert CrossPlatformApp slice to interface{} slice for GetAvailableThemes
 	for _, category := range appCategories {
 		for _, app := range category {
-			// Get themes from the appropriate OS config
-			osConfig := app.GetOSConfig()
-			if len(osConfig.Themes) > 0 {
+			// Get themes from the selected install option
+			opt := app.SelectedOption()
+			if len(opt.Themes) > 0 {
 				appWithThemes := map[string]interface{}{
 					"name":   app.Name,
-					"themes": convertThemesToInterface(osConfig.Themes),
+					"themes": convertThemesToInterface(opt.Themes),
 				}
 				allApps = append(allApps, appWithThemes)
 			}

@@ -4,99 +4,123 @@ category: Utilities
 default: true
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: tldr
-  uninstall_command: tldr
-  official_support: true
-  alternatives:
-    - install_method: macports
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-windows:
-  install_method: winget
-  install_command: tldr-pages.tlrc
-  uninstall_command: tldr-pages.tlrc
-  official_support: true
-  alternatives:
-    - install_method: chocolatey
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-    - install_method: scoop
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-linux:
-  install_method: apt
-  install_command: tealdeer
-  uninstall_command: tealdeer
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
-  alternatives:
-    - install_method: dnf
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-      platform_requirements:
-        - os: fedora
-        - os: centos
-        - os: rhel
-    - install_method: pacman
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: emerge
-      install_command: app-doc/tldr
-      uninstall_command: app-doc/tldr
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: eopkg
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: xbps
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: apk
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-      platform_requirements:
-        - os: alpine
-    - install_method: nixpkgs
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: pip
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-    - install_method: npm
-      install_command: tldr
-      uninstall_command: tldr
-      official_support: true
-    - install_method: cargo
-      install_command: tealdeer
-      uninstall_command: tealdeer
-      official_support: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [tealdeer]
+      options:
+        uninstall_command: tealdeer
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [app-doc/tldr]
+      options:
+        uninstall_command: app-doc/tldr
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: pip
+    platforms: [linux]
+    official: true
+    pip:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: npm
+    platforms: [linux]
+    official: true
+    npm:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: cargo
+    platforms: [linux]
+    official: true
+    cargo:
+      packages: [tealdeer]
+      options:
+        uninstall_command: tealdeer
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: macports
+    platforms: [macos]
+    official: true
+    macports:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [tldr-pages.tlrc]
+      options:
+        uninstall_command: tldr-pages.tlrc
+  - provider: chocolatey
+    platforms: [windows]
+    official: true
+    chocolatey:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    scoop:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr

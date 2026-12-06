@@ -48,7 +48,7 @@ var _ = Describe("Install privilege previews", func() {
 		script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"name\":\"package-manager-brew\",\"commands\":[{\"name\":\"install\",\"privilege\":{\"scope\":\"user\"}}]}'\nelse\n exit 42\nfi\n"
 		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-package-manager-brew"), []byte(script), 0755)).To(Succeed())
 		var out bytes.Buffer
-		apps := []types.CrossPlatformApp{{Name: "example", AllPlatforms: types.OSConfig{InstallMethod: "brew"}}}
+		apps := []types.CrossPlatformApp{{Name: "example", Install: []types.InstallOption{{Provider: "brew"}}}}
 		Expect(previewInstallation(context.Background(), apps, nil, &out)).To(Succeed())
 		current, err := user.Current()
 		Expect(err).NotTo(HaveOccurred())
@@ -57,7 +57,7 @@ var _ = Describe("Install privilege previews", func() {
 	})
 	It("shows unspecified privilege for legacy or unavailable plugins", func() {
 		var out bytes.Buffer
-		apps := []types.CrossPlatformApp{{Name: "example", AllPlatforms: types.OSConfig{InstallMethod: "legacy"}}}
+		apps := []types.CrossPlatformApp{{Name: "example", Install: []types.InstallOption{{Provider: "legacy"}}}}
 		Expect(previewInstallation(context.Background(), apps, nil, &out)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("scope: unspecified"))
 	})
@@ -67,9 +67,9 @@ var _ = Describe("Install privilege previews", func() {
 		source, destination := filepath.Join(home, "source"), filepath.Join(home, "config")
 		Expect(os.WriteFile(source, []byte("new"), 0600)).To(Succeed())
 		Expect(os.WriteFile(destination, []byte("original"), 0600)).To(Succeed())
-		apps := []types.CrossPlatformApp{{Name: "preview-config", AllPlatforms: types.OSConfig{
-			InstallMethod: "unavailable", ConfigFiles: []types.ConfigFile{{Source: "$HOME/source", Destination: "~/config"}},
-		}}}
+		apps := []types.CrossPlatformApp{{Name: "preview-config", Install: []types.InstallOption{{
+			Provider: "unavailable", ConfigFiles: []types.ConfigFile{{Source: "$HOME/source", Destination: "~/config"}},
+		}}}}
 		var out bytes.Buffer
 		Expect(previewInstallation(ctx, apps, nil, &out)).To(Succeed())
 		Expect(out.String()).To(And(ContainSubstring("Copy "+source), ContainSubstring("Back up "+destination), ContainSubstring(".devex-bak")))
@@ -97,7 +97,7 @@ var _ = Describe("Install privilege previews", func() {
 		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-package-manager-brew"), []byte(script), 0o755)).To(Succeed())
 
 		var out bytes.Buffer
-		apps := []types.CrossPlatformApp{{Name: "example", AllPlatforms: types.OSConfig{InstallMethod: "brew"}}}
+		apps := []types.CrossPlatformApp{{Name: "example", Install: []types.InstallOption{{Provider: "brew"}}}}
 		Expect(previewInstallation(context.Background(), apps, nil, &out)).To(Succeed())
 		Expect(marker).NotTo(BeAnExistingFile())
 	})

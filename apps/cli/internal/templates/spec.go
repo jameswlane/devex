@@ -580,18 +580,115 @@ func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConf
 		return nil, fmt.Errorf("failed to read applications file: %w", err)
 	}
 
-	var appFile struct {
-		Applications []types.AppConfig `yaml:"applications"`
+	var raw struct {
+		Applications []yaml.Node `yaml:"applications"`
 	}
-	if err := yaml.Unmarshal(data, &appFile); err != nil {
+	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse applications file: %w", err)
 	}
-	for i := range appFile.Applications {
-		if appFile.Applications[i].InstallMethod == "curlpipe" && appFile.Applications[i].DownloadURL == "" {
-			appFile.Applications[i].DownloadURL = appFile.Applications[i].InstallCommand
+	return decodeTemplateApplicationNodes(raw.Applications)
+}
+
+func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error) {
+	apps := make([]types.AppConfig, 0, len(nodes))
+	for i := range nodes {
+		var cross types.CrossPlatformApp
+		if err := nodes[i].Decode(&cross); err != nil {
+			return nil, fmt.Errorf("failed to parse applications file entry %d: %w", i, err)
+		}
+		if len(cross.Install) == 0 {
+			// Catalog reference entry (for example `- name: docker`).
+			apps = append(apps, types.AppConfig{
+				BaseConfig: types.BaseConfig{
+					Name:        cross.Name,
+					Description: cross.Description,
+					Category:    cross.Category,
+				},
+				Default: cross.Default,
+			})
+			continue
+		}
+		// Convert the host-matching install option to AppConfig for template steps;
+		// skip entries whose install list has no option matching the current host.
+		opt := cross.SelectedOption()
+		if opt.Provider == "" {
+			if supported := supportedTemplateAppPlatforms(cross); len(supported) > 0 {
+				log.Info(fmt.Sprintf("Skipped %s: not supported on %s (supported platforms: %s)", cross.Name, types.CatalogOS(), strings.Join(supported, ", ")))
+			} else {
+				log.Info(fmt.Sprintf("Skipped %s: not supported on %s", cross.Name, types.CatalogOS()))
+			}
+			continue
+		}
+		installCmd := opt.InstallCommand()
+		var packages, options []string
+		if opt.Provider != types.InstallMethodPlugin && len(opt.Packages()) > 0 {
+			packages = opt.Packages()
+			options = opt.Flags()
+			installCmd = ""
+		}
+		apps = append(apps, types.AppConfig{
+			BaseConfig: types.BaseConfig{
+				Name:        cross.Name,
+				Description: cross.Description,
+				Category:    cross.Category,
+			},
+			Default:            cross.Default,
+			Channel:            opt.OptionID(),
+			InstallMethod:      opt.Provider,
+			InstallCommand:     installCmd,
+			InstallScope:       opt.Scope,
+			SelfUpdating:       opt.SelfUpdating,
+			Packages:           packages,
+			Options:            options,
+			UninstallCommand:   opt.UninstallCommand(),
+			Dependencies:       opt.DependsOn,
+			PreInstall:         opt.Hooks.PreInstall,
+			PostInstall:        opt.Hooks.PostInstall,
+			ConfigFiles:        opt.ConfigFiles,
+			Themes:             opt.Themes,
+			AptSources:         opt.AptSources(),
+			CleanupFiles:       opt.CleanupFiles(),
+			Conflicts:          cross.Conflicts,
+			DownloadURL:        opt.DownloadURL(),
+			Verification:       opt.Verification(),
+			InstallDir:         opt.Destination(),
+			InstalledBinary:    opt.Verify.Binary,
+			SystemRequirements: opt.SystemRequirements,
+		})
+	}
+	return apps, nil
+}
+
+func supportedTemplateAppPlatforms(app types.CrossPlatformApp) []string {
+	var linux, macos, windows bool
+	for _, opt := range app.Install {
+		if opt.Provider == "" {
+			continue
+		}
+		if len(opt.Platforms) == 0 {
+			return []string{"Linux", "macOS", "Windows"}
+		}
+		if opt.AppliesToOS("linux") {
+			linux = true
+		}
+		if opt.AppliesToOS("darwin") {
+			macos = true
+		}
+		if opt.AppliesToOS("windows") {
+			windows = true
 		}
 	}
-	return appFile.Applications, nil
+	var platforms []string
+	if linux {
+		platforms = append(platforms, "Linux")
+	}
+	if macos {
+		platforms = append(platforms, "macOS")
+	}
+	if windows {
+		platforms = append(platforms, "Windows")
+	}
+	return platforms
 }
 
 // ensureMiseStepID names the step that installs mise for legacy templates.
@@ -618,7 +715,7 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 	var miseStepID string
 	for i, app := range apps {
 		appCopy := app
-		if app.InstallMethod == "" && app.InstallCommand == "" {
+		if app.InstallMethod == "" && app.InstallCommand == "" && len(app.Packages) == 0 {
 			steps = append(steps, TemplateStepSpec{
 				ID: slugifyTemplateID(app.Name), Order: (i + 1) * 10,
 				App: &TemplateAppAction{Ref: app.Name},
@@ -640,6 +737,10 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 			}
 			dependsOn = []string{miseStepID}
 		}
+		args := splitInstallCommand(app.InstallCommand)
+		if len(args) == 0 && len(app.Packages) > 0 {
+			args = append(append([]string(nil), app.Options...), app.Packages...)
+		}
 		steps = append(steps, TemplateStepSpec{
 			ID:        slugifyTemplateID(app.Name),
 			Order:     (i + 1) * 10,
@@ -649,7 +750,7 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 				Category:  app.Category,
 				Installer: app.InstallMethod,
 				Command:   "install",
-				Args:      splitInstallCommand(app.InstallCommand),
+				Args:      args,
 				App:       &appCopy,
 			},
 		})

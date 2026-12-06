@@ -48,7 +48,7 @@ var _ = Describe("Scheduled TUI installs", func() {
 		viper.Set("install-concurrency", 2)
 		defer viper.Set("install-concurrency", old)
 		apps := []types.CrossPlatformApp{aptApp("consumer", "consumer"), aptApp("base", "base")}
-		apps[0].AllPlatforms.Dependencies = []string{"base"}
+		apps[0].DependsOn = []string{"base"}
 		var order []string
 		Expect(runInstallLanes(context.Background(), apps, func(context.Context, []types.CrossPlatformApp) error { order = append(order, "prepare"); return nil }, func(_ context.Context, _ int, app types.CrossPlatformApp) error {
 			order = append(order, app.Name)

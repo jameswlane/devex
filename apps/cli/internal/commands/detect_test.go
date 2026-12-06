@@ -51,7 +51,10 @@ var _ = Describe("Detect commands", func() {
 		project             string
 	)
 	app := func(name string) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Description: name + " runtime", Category: "development", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: strings.ToLower(strings.ReplaceAll(name, ".", ""))}}
+		return types.CrossPlatformApp{
+			Name: name, Description: name + " runtime", Category: "development",
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{strings.ToLower(strings.ReplaceAll(name, ".", ""))}}}},
+		}
 	}
 
 	BeforeEach(func() {
@@ -185,7 +188,7 @@ var _ = Describe("Detect commands", func() {
 
 		It("previews catalog dependencies exactly as --yes adds them", func() {
 			settings.ApplicationOverrides = append(settings.ApplicationOverrides, app("Build Essential"))
-			settings.ApplicationOverrides[0].Linux.Dependencies = []string{"Build Essential"}
+			settings.ApplicationOverrides[0].DependsOn = []string{"Build Essential"}
 			preview := dryRunJSON()
 			Expect(preview.Added).To(Equal([]string{"Build Essential", "Go", "Node.js"}))
 			Expect(diagnostics.String()).To(ContainSubstring("Configuration preview: add Build Essential, Go, Node.js"))
@@ -200,8 +203,8 @@ var _ = Describe("Detect commands", func() {
 
 		It("plans a dependency shared by several suggestions once", func() {
 			settings.ApplicationOverrides = append(settings.ApplicationOverrides, app("git"))
-			settings.ApplicationOverrides[0].Linux.Dependencies = []string{"git"}
-			settings.ApplicationOverrides[1].Linux.Dependencies = []string{"git"}
+			settings.ApplicationOverrides[0].DependsOn = []string{"git"}
+			settings.ApplicationOverrides[1].DependsOn = []string{"git"}
 			Expect(dryRunJSON().Added).To(Equal([]string{"git", "Go", "Node.js"}))
 
 			Expect(execute("apply", project, "--yes", "--format", "json")).To(Succeed())
@@ -222,13 +225,13 @@ var _ = Describe("Detect commands", func() {
 		})
 
 		It("fails the dry run on an invalid definition", func() {
-			settings.ApplicationOverrides[1].Linux.InstallCommand = ""
-			Expect(execute("apply", project, "--dry-run")).To(MatchError(ContainSubstring("linux.install_command")))
+			settings.ApplicationOverrides[1].Install[0].Config = nil
+			Expect(execute("apply", project, "--dry-run")).To(MatchError(ContainSubstring("install[0]")))
 			unchanged()
 		})
 
 		It("validates the suggestions together before adding any of them", func() {
-			settings.ApplicationOverrides[1].Linux.Conflicts = []string{"Go"}
+			settings.ApplicationOverrides[1].Conflicts = []string{"Go"}
 			Expect(execute("apply", project, "--dry-run")).To(MatchError(ContainSubstring("remove one application")))
 			Expect(execute("apply", project, "--yes")).To(MatchError(ContainSubstring("remove one application")))
 			unchanged()

@@ -26,147 +26,120 @@ var _ = Describe("Channel validation", func() {
 		Expect(os.WriteFile(path, []byte(content), 0600)).To(Succeed())
 	}
 
-	It("rejects duplicate channel names within one platform block", func() {
+	It("rejects duplicate option ids on overlapping platforms", func() {
 		path := filepath.Join(settings.GetUserConfigDir(), "applications", "development", "dup.yaml")
 		write(path, `name: dup-tool
-description: Tool with duplicate channel names
+description: Tool with duplicate option ids
 category: Development Tools
-linux:
-  install_method: apt
-  install_command: dup-tool
-  official_support: true
-  alternatives:
-    - install_method: apt
-      install_command: dup-tool-ppa
-      official_support: false
+install:
+  - provider: apt
+    platforms: [linux]
+    official: true
+    apt:
+      packages: [dup-tool]
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [dup-tool-ppa]
 `)
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeFalse())
 		Expect(result.Diagnostics).To(ContainElement(And(
 			HaveField("File", path),
-			HaveField("Field", "linux.alternatives[0].channel"),
-			HaveField("Message", ContainSubstring(`Duplicate channel name "apt"`)),
+			HaveField("Field", "install[1].id"),
+			HaveField("Message", ContainSubstring(`Duplicate option id "apt"`)),
 		)))
 	})
 
-	It("accepts two channels sharing an install_method when distinguished with explicit channel keys", func() {
+	It("accepts two options sharing a provider when distinguished with explicit id keys", func() {
 		path := filepath.Join(settings.GetUserConfigDir(), "applications", "development", "distinct.yaml")
 		write(path, `name: distinct-tool
-description: Tool with explicit channel keys
+description: Tool with explicit option ids
 category: Development Tools
-linux:
-  install_method: apt
-  install_command: distinct-tool
-  official_support: true
-  alternatives:
-    - channel: apt-ppa
-      install_method: apt
-      install_command: distinct-tool-ppa
-      official_support: false
+install:
+  - provider: apt
+    platforms: [linux]
+    official: true
+    apt:
+      packages: [distinct-tool]
+  - id: apt-ppa
+    provider: apt
+    platforms: [linux]
+    apt:
+      packages: [distinct-tool-ppa]
 `)
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 	})
 
-	It("accepts platform variants of one channel that each declare platform_requirements", func() {
+	It("accepts platform variants of one provider that are disjoint by architecture", func() {
 		path := filepath.Join(settings.GetUserConfigDir(), "applications", "development", "variants.yaml")
 		write(path, `name: variant-tool
 description: Tool with per-architecture archives
 category: Development Tools
-linux:
-  install_method: apt
-  install_command: variant-tool
-  official_support: true
-  platform_requirements:
-    - os: linux
-      arch: amd64
-  alternatives:
-    - install_method: apt
-      install_command: variant-tool-arm64
-      official_support: true
-      platform_requirements:
-        - os: linux
-          arch: arm64
+install:
+  - provider: apt
+    platforms: [linux/amd64]
+    official: true
+    apt:
+      packages: [variant-tool]
+  - provider: apt
+    platforms: [linux/arm64]
+    official: true
+    apt:
+      packages: [variant-tool-arm64]
 `)
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 	})
 
-	DescribeTable("rejects same-name entries that are not per-architecture builds of one method",
-		func(altMethod, altArch string) {
+	DescribeTable("rejects same-id entries that are not disjoint platform/arch builds of one provider",
+		func(altProvider, extraYAML string) {
 			path := filepath.Join(settings.GetUserConfigDir(), "applications", "development", "shadow.yaml")
 			write(path, `name: shadow-tool
 description: Tool whose entries shadow each other
 category: Development Tools
-linux:
-  install_method: apt
-  install_command: shadow-tool
-  official_support: true
-  platform_requirements:
-    - os: linux
-      arch: amd64
-  alternatives:
-    - channel: apt
-      install_method: `+altMethod+`
-      install_command: shadow-tool
-      official_support: true
-      platform_requirements:
-        - os: linux
-          arch: `+altArch+`
+install:
+  - provider: apt
+    platforms: [linux/amd64]
+    official: true
+    apt:
+      packages: [shadow-tool]
+  - id: apt
+    provider: `+altProvider+`
+    `+extraYAML+`
 `)
 			result, err := config.ValidateConfig(context.Background(), settings, true)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring(`Duplicate channel name "apt"`))))
+			Expect(result.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring(`Duplicate option id "apt"`))))
 		},
-		Entry("same architecture", "apt", "x86_64"),
-		Entry("an amd64 primary followed by two arm64 entries", "apt", "arm64\n    - channel: apt\n      install_method: apt\n      install_command: shadow-tool\n      official_support: true\n      platform_requirements:\n        - os: linux\n          arch: arm64"),
-		Entry("different install methods", "snap", "arm64"),
+		Entry("same architecture", "apt", "platforms: [linux/x86_64]\n    official: true\n    apt:\n      packages: [shadow-tool]"),
+		Entry("an amd64 entry followed by two arm64 entries", "apt", "platforms: [linux/arm64]\n    official: true\n    apt:\n      packages: [shadow-tool]\n  - id: apt\n    provider: apt\n    platforms: [linux/arm64]\n    official: true\n    apt:\n      packages: [shadow-tool]"),
+		Entry("different providers", "snap", "platforms: [linux/arm64]\n    official: true\n    snap:\n      packages: [shadow-tool]"),
 	)
 
-	It("rejects a platform whose primary has official_support: false while an alternative has official_support: true", func() {
-		path := filepath.Join(settings.GetUserConfigDir(), "applications", "development", "unofficial-primary.yaml")
-		write(path, `name: bad-order
-description: Tool with unofficial primary and official alternative
-category: Development Tools
-linux:
-  install_method: snap
-  install_command: bad-order
-  official_support: false
-  alternatives:
-    - install_method: apt
-      install_command: bad-order
-      official_support: true
-`)
-		result, err := config.ValidateConfig(context.Background(), settings, true)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result.Valid).To(BeFalse())
-		Expect(result.Diagnostics).To(ContainElement(And(
-			HaveField("File", path),
-			HaveField("Field", "linux.official_support"),
-			HaveField("Message", ContainSubstring("official_support: false")),
-		)))
-	})
-
-	It("rejects the reserved channel name 'official'", func() {
+	It("rejects the reserved option id 'official'", func() {
 		path := filepath.Join(settings.GetUserConfigDir(), "applications", "development", "reserved.yaml")
 		write(path, `name: reserved-channel
-description: Tool using reserved channel name
+description: Tool using reserved option id
 category: Development Tools
-linux:
-  channel: official
-  install_method: apt
-  install_command: reserved-channel
-  official_support: true
+install:
+  - id: official
+    provider: apt
+    platforms: [linux]
+    official: true
+    apt:
+      packages: [reserved-channel]
 `)
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeFalse())
 		Expect(result.Diagnostics).To(ContainElement(And(
 			HaveField("File", path),
-			HaveField("Field", "linux.channel"),
+			HaveField("Field", "install[0].id"),
 			HaveField("Message", ContainSubstring("reserved")),
 		)))
 	})

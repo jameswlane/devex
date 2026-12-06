@@ -27,10 +27,11 @@ name: Xcode
 description: Apple's IDE for macOS and iOS development
 category: Development Tools
 default: false
-macos:
-  install_method: mas
-  install_command: "497799835"
-  uninstall_command: "497799835"
+install:
+  - provider: mas
+    platforms: [macos]
+    mas:
+      packages: ["497799835"]
 ```
 
 Install mas first (`brew install mas`) and sign in to the App Store app; mas

@@ -31,20 +31,19 @@ const loadApp = (file: string) =>
 		readFileSync(path.join(catalog, file), "utf-8"),
 	) as ApplicationYaml;
 
-describe("application platforms (#479)", () => {
+describe("application platforms (#479, #857)", () => {
 	beforeEach(() => vi.clearAllMocks());
 
-	it("syncs desktop_environments and each platform document as written", () => {
-		const bat = loadApp("development/bat.yaml") as ApplicationYaml & {
-			linux: Record<string, unknown>;
-		};
+	it("syncs desktop_environments and catalog v2 install options as written", () => {
+		const bat = loadApp("development/bat.yaml");
 		const data = applicationPlatformData(bat);
 
 		expect(data.desktopEnvironments).toEqual(["all"]);
-		expect(data.platforms.linux).toEqual(bat.linux);
-		expect(data.platforms.linux).toMatchObject({
-			install_method: "apt",
-			install_command: "bat",
+		expect(data.platforms.install).toEqual(bat.install);
+		expect(data.platforms.install[0]).toMatchObject({
+			provider: "apt",
+			platforms: ["debian", "ubuntu"],
+			apt: { packages: ["bat"] },
 		});
 		expect(data).toMatchObject({
 			supportsLinux: true,
@@ -53,16 +52,18 @@ describe("application platforms (#479)", () => {
 		});
 	});
 
-	it("syncs all_platforms under all", () => {
+	it("syncs unscoped install options as supporting all platforms", () => {
 		const mysql = loadApp("databases/mysql.yaml");
 		const data = applicationPlatformData(mysql);
 
-		expect(data.platforms).toEqual({ all: mysql.all_platforms });
-		expect(data.platforms.all).toMatchObject({ install_method: "docker" });
-		expect(data.supportsLinux && data.supportsMacOS).toBe(true);
+		expect(data.platforms.install).toEqual(mysql.install);
+		expect(data.platforms.install[0]).toMatchObject({ provider: "docker" });
+		expect(
+			data.supportsLinux && data.supportsMacOS && data.supportsWindows,
+		).toBe(true);
 	});
 
-	it("serves the full stored document from the registry transformation", async () => {
+	it("serves the full stored v2 document from the registry transformation", async () => {
 		const bat = applicationPlatformData(loadApp("development/bat.yaml"));
 		// The shape /api/v1/registry passes in: raw rows from the database.
 		const [app] = await transformationService.transformApplications([
@@ -79,26 +80,26 @@ describe("application platforms (#479)", () => {
 			},
 		]);
 
-		expect(app.platforms.linux).toEqual(bat.platforms.linux);
-		expect(app.platforms.linux?.install_method).toBe("apt");
-		expect(app.platforms.macos?.install_command).toBe("bat");
+		expect(app.platforms).toEqual(bat.platforms);
+		expect(app.platforms.install[0]?.provider).toBe("apt");
 		expect(app.desktopEnvironments).toEqual(["all"]);
 		// List and registry responses go through the same function, so
 		// transforming an already-converted document changes nothing.
 		expect(platformDocuments(app.platforms)).toEqual(app.platforms);
 	});
 
-	it("keeps all and fills missing platforms and alternatives", () => {
-		expect(platformDocuments({ all: { install_method: "docker" } })).toEqual({
-			all: { install_method: "docker", alternatives: [] },
-			linux: null,
-			macos: null,
-			windows: null,
+	it("preserves app-level v2 fields and defaults install to an empty array", () => {
+		expect(
+			platformDocuments({
+				install: [{ provider: "docker", docker: { packages: ["mysql:8"] } }],
+				depends_on: ["docker"],
+			}),
+		).toEqual({
+			install: [{ provider: "docker", docker: { packages: ["mysql:8"] } }],
+			depends_on: ["docker"],
 		});
 		expect(platformDocuments(null)).toEqual({
-			linux: null,
-			macos: null,
-			windows: null,
+			install: [],
 		});
 	});
 });

@@ -5,7 +5,10 @@ desktop_environments:
   - kde
   - gnome
   - xfce
-linux:
-  install_method: apt
-  install_command: kdeconnect
-  uninstall_command: kdeconnect
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [kdeconnect]
+      options:
+        uninstall_command: kdeconnect

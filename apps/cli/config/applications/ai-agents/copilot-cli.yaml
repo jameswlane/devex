@@ -4,32 +4,40 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: copilot-cli
-  uninstall_command: copilot-cli
-  brew_cask: true
-  self_updating: true
-  official_support: true
-windows:
-  install_method: winget
-  install_command: GitHub.Copilot
-  uninstall_command: GitHub.Copilot
-  self_updating: true
-  official_support: true
-linux:
+install:
   # Unpinned bootstrap script: GitHub updates install.sh on release and does
   # not publish a checksum for the script itself. The script downloads
   # SHA256SUMS.txt from github/copilot-cli releases and verifies the binary
   # tarball with sha256sum before extracting to $HOME/.local/bin/copilot.
-  install_method: curlpipe
-  download_url: https://raw.githubusercontent.com/github/copilot-cli/main/install.sh
-  install_scope: user
-  installed_binary: copilot
-  self_updating: true
-  uninstall_command: rm -f "$HOME/.local/bin/copilot"
-  official_support: true
-  # Linux local sandboxing uses the bubblewrap backend (bwrap >= 0.5.0):
-  # https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/about-cloud-and-local-sandboxes
-  sandbox_prerequisites:
-    - Bubblewrap
+  - provider: curlpipe
+    platforms: [linux]
+    official: true
+    scope: user
+    self_updating: true
+    verify:
+      binary: copilot
+    # Linux local sandboxing uses the bubblewrap backend (bwrap >= 0.5.0):
+    # https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/about-cloud-and-local-sandboxes
+    sandbox_prerequisites:
+      - Bubblewrap
+    curlpipe:
+      options:
+        url: https://raw.githubusercontent.com/github/copilot-cli/main/install.sh
+        uninstall_command: rm -f "$HOME/.local/bin/copilot"
+  - provider: brew
+    platforms: [macos]
+    official: true
+    self_updating: true
+    brew:
+      packages: [copilot-cli]
+      options:
+        flags: [--cask]
+        uninstall_command: copilot-cli
+  - provider: winget
+    platforms: [windows]
+    official: true
+    self_updating: true
+    winget:
+      packages: [GitHub.Copilot]
+      options:
+        uninstall_command: GitHub.Copilot

@@ -38,6 +38,12 @@ var _ = Describe("AI Code Editors catalog", func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+		}))
 		DeferCleanup(types.PinCatalogArchForTesting("amd64"))
 		DeferCleanup(platform.SetGraphicalDesktopForTesting(true))
 
@@ -91,22 +97,33 @@ var _ = Describe("AI Code Editors catalog", func() {
 		Expect(result.Valid).To(BeTrue(), "diagnostics: %+v", result.Diagnostics)
 		Expect(result.Warnings).To(BeZero())
 
+		ubuntu := platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+			Architecture:     "amd64",
+		}
 		for name, app := range editors {
 			Expect(app.Default).To(BeFalse(), "%s must opt in with default: false", name)
 			Expect(app.Category).To(Equal("AI Code Editors"), name)
 			Expect(app.DesktopEnvironments).To(Equal([]string{types.DesktopEnvironmentGraphical}), name)
 			Expect(app.RequiresGraphicalDesktop()).To(BeTrue(), name)
-			Expect(app.Linux.InstallMethod).NotTo(BeEmpty(), "%s must define a Linux install method", name)
-			Expect(app.Linux.OfficialSupport).To(BeTrue(), "%s Linux primary must have official_support: true", name)
-			Expect(app.Linux.CleanupFiles).To(BeEmpty(), "%s must not list user data in cleanup_files", name)
-			Expect(app.Linux.ConfigFiles).To(BeEmpty(), "%s must not list user config in config_files", name)
-			Expect(app.MacOS).To(Equal(types.OSConfig{}), "%s must not declare an unverified macOS section", name)
-			Expect(app.Windows).To(Equal(types.OSConfig{}), "%s must not declare an unverified Windows section", name)
+			primary, hasLinux := app.SelectedOptionForPlatform("linux", ubuntu)
+			Expect(hasLinux).To(BeTrue(), "%s must define a Linux install option", name)
+			Expect(primary.Provider).NotTo(BeEmpty(), "%s must define a Linux install method", name)
+			Expect(primary.Official).To(BeTrue(), "%s Linux primary must have official: true", name)
+			Expect(primary.CleanupFiles()).To(BeEmpty(), "%s must not list user data in cleanup_files", name)
+			Expect(primary.ConfigFiles).To(BeEmpty(), "%s must not list user config in config_files", name)
+			_, hasMac := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
+			Expect(hasMac).To(BeFalse(), "%s must not declare an unverified macOS option", name)
+			_, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
+			Expect(hasWin).To(BeFalse(), "%s must not declare an unverified Windows option", name)
 
-			switch app.Linux.InstallMethod {
+			switch primary.Provider {
 			case "apt":
-				Expect(app.Linux.AptSources).NotTo(BeEmpty(), "%s apt editor must declare apt_sources", name)
-				for _, src := range app.Linux.AptSources {
+				Expect(primary.AptSources()).NotTo(BeEmpty(), "%s apt editor must declare apt_sources", name)
+				for _, src := range primary.AptSources() {
 					Expect(src.KeySource).To(HavePrefix("https://"), name)
 					Expect(hexFingerprint40.MatchString(src.KeyFingerprint)).To(BeTrue(), "%s fingerprint %q must be 40 hex chars", name, src.KeyFingerprint)
 					Expect(src.RequireDearmor).To(BeTrue(), "%s armored key must set require_dearmor: true", name)
@@ -115,21 +132,23 @@ var _ = Describe("AI Code Editors catalog", func() {
 					Expect(src.KeyName).To(HavePrefix("/etc/apt/keyrings/"), name)
 				}
 			case "curlpipe":
-				Expect(app.Linux.InstalledBinary).NotTo(BeEmpty(), name)
-				Expect(app.Linux.UninstallCommand).NotTo(BeEmpty(), name)
-				if app.Linux.IsHookDrivenCurlpipe() {
+				Expect(primary.InstalledBinary()).NotTo(BeEmpty(), name)
+				Expect(primary.UninstallCommand()).NotTo(BeEmpty(), name)
+				if primary.IsHookDrivenCurlpipe() {
 					// A hook-driven install must pin and verify what it downloads.
-					Expect(app.Linux.PostInstall).NotTo(BeEmpty(), name)
-					Expect(app.Linux.PostInstall[0].Shell).To(ContainSubstring("sha256sum -c"), name)
+					Expect(primary.Hooks.PostInstall).NotTo(BeEmpty(), name)
+					Expect(primary.Hooks.PostInstall[0].Shell).To(ContainSubstring("sha256sum -c"), name)
 				} else {
-					Expect(app.Linux.InstallScope).To(Equal("user"), name)
-					Expect(app.Linux.DownloadURL).To(HavePrefix("https://"), name)
+					Expect(primary.Scope).To(Equal("user"), name)
+					Expect(primary.DownloadURL()).To(HavePrefix("https://"), name)
 				}
 			case "deb":
-				Expect(app.Linux.DownloadURL).To(HavePrefix("https://"), name)
-				Expect(app.Linux.Verification.SHA256).To(MatchRegexp(`^[0-9a-f]{64}$`), name)
-				for _, alt := range app.Linux.Alternatives {
-					Expect(alt.Verification.SHA256).To(MatchRegexp(`^[0-9a-f]{64}$`), name)
+				Expect(primary.DownloadURL()).To(HavePrefix("https://"), name)
+				for _, rawOpt := range app.Install {
+					opt := app.ResolvedOption(rawOpt)
+					if opt.Provider == "deb" {
+						Expect(opt.Verification().SHA256).To(MatchRegexp(`^[0-9a-f]{64}$`), name)
+					}
 				}
 			}
 		}
@@ -154,22 +173,23 @@ var _ = Describe("AI Code Editors catalog", func() {
 				Version:          "24.04",
 				Architecture:     "amd64",
 			}
-			resolved := app.LinuxConfigForPlatform(ubuntu)
-			Expect(resolved.InstallMethod).To(Equal(wantMethod))
-			Expect(resolved.InstalledBinary).To(Equal(wantBinary))
-			Expect(resolved.InstallScope).To(Equal(wantScope))
+			resolved, hasOpt := app.SelectedOptionForPlatform("linux", ubuntu)
+			Expect(hasOpt).To(BeTrue(), name)
+			Expect(resolved.Provider).To(Equal(wantMethod))
+			Expect(resolved.InstalledBinary()).To(Equal(wantBinary))
+			Expect(resolved.Scope).To(Equal(wantScope))
 			Expect(resolved.SelfUpdating).To(Equal(wantSelfUpdating))
 			if wantUninstall == "" {
-				Expect(resolved.UninstallCommand).NotTo(BeEmpty())
+				Expect(resolved.UninstallCommand()).NotTo(BeEmpty())
 			} else {
-				Expect(resolved.UninstallCommand).To(Equal(wantUninstall))
+				Expect(resolved.UninstallCommand()).To(Equal(wantUninstall))
 			}
 
 			switch wantMethod {
 			case "apt":
-				Expect(resolved.InstallCommand).To(Equal(wantTarget))
+				Expect(resolved.InstallCommand()).To(Equal(wantTarget))
 			case "curlpipe", "deb":
-				Expect(resolved.DownloadURL).To(Equal(wantTarget))
+				Expect(resolved.DownloadURL()).To(Equal(wantTarget))
 			}
 
 			// Graphical desktop: planned and dry-run prints "Would install <name>".
@@ -232,10 +252,11 @@ var _ = Describe("AI Code Editors catalog", func() {
 			Version:          "24.04",
 			Architecture:     "amd64",
 		}
-		resolved := cursor.LinuxConfigForPlatform(ubuntu)
-		Expect(resolved.PreInstall).NotTo(BeEmpty())
+		resolved, hasOpt := cursor.SelectedOptionForPlatform("linux", ubuntu)
+		Expect(hasOpt).To(BeTrue())
+		Expect(resolved.Hooks.PreInstall).NotTo(BeEmpty())
 		found := false
-		for _, hook := range resolved.PreInstall {
+		for _, hook := range resolved.Hooks.PreInstall {
 			if hook.Scope == "system" &&
 				strings.Contains(hook.Shell, "cursor cursor/add-cursor-repo boolean false") &&
 				strings.Contains(hook.Shell, "debconf-set-selections") {
@@ -243,7 +264,7 @@ var _ = Describe("AI Code Editors catalog", func() {
 				break
 			}
 		}
-		Expect(found).To(BeTrue(), "expected Cursor pre_install system hook to preseed cursor/add-cursor-repo=false, got: %+v", resolved.PreInstall)
+		Expect(found).To(BeTrue(), "expected Cursor pre_install system hook to preseed cursor/add-cursor-repo=false, got: %+v", resolved.Hooks.PreInstall)
 	})
 
 	It("emits deterministic JSON plan warnings and digest when editors are skipped on headless hosts", func() {
@@ -314,8 +335,10 @@ var _ = Describe("AI Code Editors catalog", func() {
 		windsurf, ok := editors["Windsurf"]
 		Expect(ok).To(BeTrue())
 		Expect(windsurf.IsSupported()).To(BeFalse())
-		Expect(windsurf.Linux.IsArchitectureSupported("arm64")).To(BeFalse())
-		Expect(windsurf.Linux.IsArchitectureSupported("amd64")).To(BeTrue())
+		_, arm64OK := windsurf.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "arm64"})
+		Expect(arm64OK).To(BeFalse())
+		_, amd64OK := windsurf.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64"})
+		Expect(amd64OK).To(BeTrue())
 
 		_, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Windsurf"}})
 		Expect(err).To(HaveOccurred())
@@ -333,8 +356,33 @@ var _ = Describe("AI Code Editors catalog", func() {
 	})
 	It("supports Cursor only on the architectures its apt repo serves", func() {
 		cursor := editors["Cursor"]
-		Expect(cursor.Linux.IsArchitectureSupported("amd64")).To(BeTrue())
-		Expect(cursor.Linux.IsArchitectureSupported("arm64")).To(BeTrue())
-		Expect(cursor.Linux.IsArchitectureSupported("arm")).To(BeFalse())
+		ubuntu := func(arch string) platform.DetectionResult {
+			return platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: arch}
+		}
+		_, amd64OK := cursor.SelectedOptionForPlatform("linux", ubuntu("amd64"))
+		_, arm64OK := cursor.SelectedOptionForPlatform("linux", ubuntu("arm64"))
+		_, armOK := cursor.SelectedOptionForPlatform("linux", ubuntu("arm"))
+		Expect(amd64OK).To(BeTrue())
+		Expect(arm64OK).To(BeTrue())
+		Expect(armOK).To(BeFalse())
+	})
+
+	It("resolves curl and gpg as catalog dependencies when planning Cursor, Windsurf, and GitHub CLI", func() {
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogArchForTesting("amd64"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+			Architecture:     "amd64",
+		}))
+
+		for _, name := range []string{"Cursor", "Windsurf", "GitHub CLI"} {
+			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
+			Expect(err).NotTo(HaveOccurred(), "planning %s failed", name)
+			Expect(plan.DependencyOrder).To(ContainElements("curl", "gpg", name), "expected curl and gpg catalog dependencies for %s", name)
+		}
 	})
 })

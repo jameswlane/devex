@@ -50,12 +50,14 @@ var _ = Describe("Local model runtimes", func() {
 
 			Expect(app.Name).To(Equal("Ollama"))
 			Expect(app.Default).To(BeFalse())
-			Expect(app.Linux.InstalledBinary).To(Equal("/usr/local/bin/ollama"))
-			Expect(app.Linux.DownloadURL).NotTo(ContainSubstring("install.sh"))
-			Expect(app.Linux.InstallCommand).NotTo(ContainSubstring("install.sh"))
-			Expect(app.Linux.PostInstall).NotTo(BeEmpty())
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			linuxOpt := app.SelectedOption()
+			Expect(linuxOpt.Verify.Binary).To(Equal("/usr/local/bin/ollama"))
+			Expect(linuxOpt.DownloadURL()).NotTo(ContainSubstring("install.sh"))
+			Expect(linuxOpt.InstallCommand()).NotTo(ContainSubstring("install.sh"))
+			Expect(linuxOpt.Hooks.PostInstall).NotTo(BeEmpty())
 
-			installShell := app.Linux.PostInstall[0].Shell
+			installShell := linuxOpt.Hooks.PostInstall[0].Shell
 			Expect(installShell).NotTo(ContainSubstring("install.sh"))
 			Expect(installShell).To(ContainSubstring(unit))
 			Expect(installShell).To(ContainSubstring("/usr/local/lib/ollama"))
@@ -70,7 +72,7 @@ var _ = Describe("Local model runtimes", func() {
 			Expect(validator.ValidateCommandForApp(installShell, app.Name)).To(Succeed())
 
 			// Uninstall must remove every path install creates.
-			uninstall := app.Linux.UninstallCommand
+			uninstall := linuxOpt.UninstallCommand()
 			for _, path := range []string{
 				"/etc/systemd/system/ollama.service",
 				"/usr/local/bin/ollama",

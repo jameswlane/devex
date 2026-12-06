@@ -4,95 +4,104 @@ category: System Utilities
 default: true
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: eza
-  uninstall_command: eza
-  official_support: true
-windows:
-  install_method: winget
-  install_command: eza-community.eza
-  uninstall_command: eza-community.eza
-  official_support: true
-  alternatives:
-    - install_method: scoop
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-    - install_method: cargo
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-linux:
-  install_method: apt
-  install_command: eza
-  uninstall_command: eza
-  official_support: true
-  apt_sources:
-    - key_source: https://raw.githubusercontent.com/eza-community/eza/main/deb.asc
-      key_name: /etc/apt/keyrings/gierens.gpg
-      source_repo: deb [signed-by=/etc/apt/keyrings/gierens.gpg] http://deb.gierens.de stable main
-      source_name: /etc/apt/sources.list.d/gierens.list
-      require_dearmor: true
-  platform_requirements:
-    - os: debian
-      dependencies:
-        - curl
-        - gpg
-    - os: ubuntu
-      dependencies:
-        - curl
-        - gpg
-  alternatives:
-    - install_method: pacman
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-      platform_requirements:
-        - os: arch
-    - install_method: dnf
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-      platform_requirements:
-        - os: fedora
-    - install_method: zypper
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: emerge
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: xbps
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: pkg
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-      platform_requirements:
-        - os: freebsd
-    - install_method: pkg_add
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-      platform_requirements:
-        - os: openbsd
-    - install_method: nixpkgs
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: cargo
-      install_command: eza
-      uninstall_command: eza
-      official_support: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    depends_on:
+      - curl
+      - gpg
+    apt:
+      packages: [eza]
+      options:
+        apt_sources:
+          - key_source: https://raw.githubusercontent.com/eza-community/eza/main/deb.asc
+            key_name: /etc/apt/keyrings/gierens.gpg
+            source_repo: deb [signed-by=/etc/apt/keyrings/gierens.gpg] http://deb.gierens.de stable main
+            source_name: /etc/apt/sources.list.d/gierens.list
+            require_dearmor: true
+        uninstall_command: eza
+  - provider: pacman
+    platforms: [arch]
+    official: true
+    pacman:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: dnf
+    platforms: [fedora]
+    official: true
+    dnf:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: pkg
+    platforms: [freebsd]
+    official: true
+    pkg:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: pkg_add
+    platforms: [openbsd]
+    official: true
+    pkg_add:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [eza-community.eza]
+      options:
+        uninstall_command: eza-community.eza
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    scoop:
+      packages: [eza]
+      options:
+        uninstall_command: eza
+  - provider: cargo
+    platforms: [linux, windows]
+    official: true
+    cargo:
+      packages: [eza]
+      options:
+        uninstall_command: eza

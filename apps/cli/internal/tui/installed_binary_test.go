@@ -26,11 +26,11 @@ var _ = Describe("Installed binary detection", func() {
 		}
 		Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), mode)).To(Succeed())
 	}
-	scriptApp := func(cfg types.OSConfig) types.CrossPlatformApp {
-		if cfg.InstallMethod == "" {
-			cfg.InstallMethod = "curlpipe"
+	scriptApp := func(opt types.InstallOption) types.CrossPlatformApp {
+		if opt.Provider == "" {
+			opt.Provider = "curlpipe"
 		}
-		return types.CrossPlatformApp{Name: "tool", Linux: cfg, MacOS: cfg, Windows: cfg}
+		return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{opt}}
 	}
 
 	BeforeEach(func() {
@@ -42,13 +42,16 @@ var _ = Describe("Installed binary detection", func() {
 
 	It("skips a script-installed app whose executable is on PATH", func() {
 		writeExecutable(pathDir, "mise", 0o755)
-		app := scriptApp(types.OSConfig{InstallCommand: "curl https://mise.run | sh", InstalledBinary: "mise"})
+		app := scriptApp(types.InstallOption{
+			Verify: types.Verify{Binary: "mise"},
+			Config: map[string]any{"options": map[string]any{"url": "https://mise.run"}},
+		})
 		Expect(InstalledApps(context.Background(), []types.CrossPlatformApp{app})).To(HaveKey("tool"))
 	})
 
 	It("finds executables in ~/.local/bin even when it is not on PATH yet", func() {
 		writeExecutable(filepath.Join(home, ".local", "bin"), "mise", 0o755)
-		app := scriptApp(types.OSConfig{InstalledBinary: "mise"})
+		app := scriptApp(types.InstallOption{Verify: types.Verify{Binary: "mise"}})
 		Expect(InstalledApps(context.Background(), []types.CrossPlatformApp{app})).To(HaveKey("tool"))
 	})
 
@@ -59,8 +62,15 @@ var _ = Describe("Installed binary detection", func() {
 		}
 		writeExecutable(filepath.Join(home, "Applications"), appImageName, 0o755)
 		writeExecutable(filepath.Join(home, "opt", "tool", "bin"), "nvim", 0o755)
-		appimage := scriptApp(types.OSConfig{InstallMethod: "appimage", Destination: "~/Applications/", InstalledBinary: appImageName})
-		tarball := scriptApp(types.OSConfig{InstalledBinary: "nvim", PostInstall: []types.InstallCommand{{Path: []string{filepath.Join(home, "opt", "tool", "bin")}}}})
+		appimage := scriptApp(types.InstallOption{
+			Provider: "appimage",
+			Verify:   types.Verify{Binary: appImageName},
+			Config:   map[string]any{"options": map[string]any{"destination": "~/Applications/"}},
+		})
+		tarball := scriptApp(types.InstallOption{
+			Verify: types.Verify{Binary: "nvim"},
+			Hooks:  types.Hooks{PostInstall: []types.InstallCommand{{Path: []string{filepath.Join(home, "opt", "tool", "bin")}}}},
+		})
 		tarball.Name = "tarball"
 		Expect(InstalledApps(context.Background(), []types.CrossPlatformApp{appimage, tarball})).To(SatisfyAll(HaveKey("tool"), HaveKey("tarball")))
 	})
@@ -72,7 +82,7 @@ var _ = Describe("Installed binary detection", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var curl types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &curl)).To(Succeed())
-		Expect(curl.GetOSConfig().InstallMethod).To(Equal("dnf"))
+		Expect(curl.SelectedOption().Provider).To(Equal("dnf"))
 		Expect(InstalledApps(context.Background(), []types.CrossPlatformApp{curl})).NotTo(HaveKey("curl"))
 
 		writeExecutable(pathDir, "curl", 0o755)
@@ -81,13 +91,13 @@ var _ = Describe("Installed binary detection", func() {
 
 	It("installs when the executable is missing or not executable", func() {
 		writeExecutable(pathDir, "mise", 0o644)
-		app := scriptApp(types.OSConfig{InstalledBinary: "mise"})
+		app := scriptApp(types.InstallOption{Verify: types.Verify{Binary: "mise"}})
 		Expect(InstalledApps(context.Background(), []types.CrossPlatformApp{app})).NotTo(HaveKey("tool"))
 	})
 
 	It("leaves script apps without a declared executable in the plan", func() {
 		writeExecutable(pathDir, "tool", 0o755)
-		app := scriptApp(types.OSConfig{InstallCommand: "curl https://example.com/install | sh"})
+		app := scriptApp(types.InstallOption{Config: map[string]any{"options": map[string]any{"url": "https://example.com/install.sh"}}})
 		Expect(InstalledApps(context.Background(), []types.CrossPlatformApp{app})).NotTo(HaveKey("tool"))
 	})
 })

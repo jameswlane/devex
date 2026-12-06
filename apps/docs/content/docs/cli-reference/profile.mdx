@@ -73,9 +73,11 @@ name: work-tool
 description: Example
 category: Utilities
 default: true
-linux:
-  install_method: apt
-  install_command: jq
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [jq]
 YAML
 devex profile switch work --dry-run   # shows "Default applications added: work-tool"
 devex profile switch work

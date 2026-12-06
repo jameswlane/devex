@@ -31,7 +31,17 @@ var _ = Describe("Template initialization layout", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(apps).To(ContainElement(HaveField("Name", "template-tool")))
 			if additive {
-				Expect(apps).To(ContainElement(SatisfyAll(HaveField("Name", "git"), HaveField("Linux.InstallCommand", "git"))))
+				var gitApp *types.CrossPlatformApp
+				for i := range apps {
+					if apps[i].Name == "git" {
+						gitApp = &apps[i]
+						break
+					}
+				}
+				Expect(gitApp).NotTo(BeNil())
+				opt, ok := gitApp.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+				Expect(ok).To(BeTrue())
+				Expect(opt.InstallCommand()).To(Equal("git"))
 			} else {
 				Expect(apps).To(HaveLen(1))
 			}

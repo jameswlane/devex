@@ -83,34 +83,31 @@ var _ = Describe("Remove Command", func() {
 
 			// Create initial configuration with test apps
 			initialConfig := struct {
-				Applications []types.AppConfig `yaml:"applications"`
+				Applications []types.CrossPlatformApp `yaml:"applications"`
 			}{
-				Applications: []types.AppConfig{
+				Applications: []types.CrossPlatformApp{
 					{
-						BaseConfig: types.BaseConfig{
-							Name:        "git",
-							Description: "Version control system",
-							Category:    "development",
-						},
-						Default: true,
+						Name:        "git",
+						Description: "Version control system",
+						Category:    "development",
+						Default:     true,
+						Install:     []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"git"}}}},
 					},
 					{
-						BaseConfig: types.BaseConfig{
-							Name:        "docker",
-							Description: "Container platform",
-							Category:    "container",
-						},
-						Dependencies: []string{"git"},
-						Default:      false,
+						Name:        "docker",
+						Description: "Container platform",
+						Category:    "container",
+						DependsOn:   []string{"git"},
+						Default:     false,
+						Install:     []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"docker"}}}},
 					},
 					{
-						BaseConfig: types.BaseConfig{
-							Name:        "vscode",
-							Description: "Code editor",
-							Category:    "development",
-						},
-						Dependencies: []string{"git"},
-						Default:      false,
+						Name:        "vscode",
+						Description: "Code editor",
+						Category:    "development",
+						DependsOn:   []string{"git"},
+						Default:     false,
+						Install:     []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"code"}}}},
 					},
 				},
 			}

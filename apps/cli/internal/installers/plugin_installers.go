@@ -586,37 +586,8 @@ func InstallCrossPlatformApp(ctx context.Context, app types.CrossPlatformApp, se
 		return fmt.Errorf("app validation failed: %w", err)
 	}
 
-	// Get OS-specific configuration
-	osConfig := app.GetOSConfig()
-
-	// Create AppConfig for direct installation
-	appConfig := types.AppConfig{
-		BaseConfig: types.BaseConfig{
-			Name:        app.Name,
-			Description: app.Description,
-			Category:    app.Category,
-		},
-		SystemRequirements: osConfig.SystemRequirements,
-		Default:            app.Default,
-		InstallMethod:      osConfig.InstallMethod,
-		InstallCommand:     osConfig.InstallCommand,
-		InstallScope:       osConfig.InstallScope,
-		SelfUpdating:       osConfig.SelfUpdating,
-		Packages:           osConfig.Packages,
-		Options:            osConfig.Options,
-		UninstallCommand:   osConfig.UninstallCommand,
-		Dependencies:       osConfig.Dependencies,
-		PreInstall:         osConfig.PreInstall,
-		PostInstall:        osConfig.PostInstall,
-		ConfigFiles:        osConfig.ConfigFiles,
-		AptSources:         osConfig.AptSources,
-		CleanupFiles:       osConfig.CleanupFiles,
-		Conflicts:          osConfig.Conflicts,
-		DownloadURL:        osConfig.DownloadURL,
-		Verification:       osConfig.Verification,
-		InstallDir:         osConfig.Destination,
-		InstalledBinary:    osConfig.InstalledBinary,
-	}
+	// Convert to AppConfig for direct installation
+	appConfig := app.ToLegacyAppConfig()
 
 	// Install the app directly
 	return InstallApp(ctx, appConfig, settings, repo)
@@ -796,6 +767,9 @@ func InstallArtifact(ctx context.Context, app types.AppConfig) error {
 	if installer == nil {
 		return fmt.Errorf("artifact installer unavailable: %s", app.InstallMethod)
 	}
+	if app.DownloadURL != "" && app.InstallMethod != "appimage" {
+		return installer.Install(app.DownloadURL, nil)
+	}
 	return installer.Install(app.InstallCommand, nil)
 }
 
@@ -805,11 +779,25 @@ func (p *PluginBasedInstaller) InstallArtifact(ctx context.Context, app types.Ap
 		return fmt.Errorf("plugin bootstrap not initialized")
 	}
 	command := app.InstallCommand
-	if app.DownloadURL != "" && app.InstallMethod != "appimage" {
-		command = app.DownloadURL
-	}
 	packages := app.Packages
 	options := app.Options
+	if app.DownloadURL != "" {
+		if app.InstallMethod == "appimage" {
+			// An AppImage option may declare [url, binary] in packages, only
+			// [binary] alongside options.url, or only options.url.
+			if len(packages) == 1 && packages[0] != app.DownloadURL && !strings.Contains(packages[0], "://") {
+				packages = []string{app.DownloadURL, packages[0]}
+			} else if len(packages) == 0 && command == "" {
+				command = app.DownloadURL
+			}
+		} else {
+			// When a URL is declared (e.g. deb, curlpipe, tarball), it is the
+			// artifact argument; app.Packages retains the package identity for
+			// queries and removal.
+			command = app.DownloadURL
+			packages = nil
+		}
+	}
 	var err error
 	if app.InstallMethod != "curlpipe" {
 		request, resolveErr := types.ResolvePackageInstall(app.InstallMethod, command, packages, options)

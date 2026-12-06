@@ -1,6 +1,8 @@
 name: wget
 description: A tool for retrieving files from the web
 category: Dependency
-linux:
-  install_method: apt
-  install_command: wget
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [wget]

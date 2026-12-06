@@ -40,10 +40,11 @@ var _ = Describe("MCP execution snapshots", func() {
 		source, destination, hook = filepath.Join(home, "source"), filepath.Join(home, "destination"), filepath.Join(home, "hook")
 		GinkgoT().Setenv("MCP_HOOK", hook)
 		Expect(os.WriteFile(source, []byte("approved"), 0600)).To(Succeed())
-		app := types.CrossPlatformApp{Name: "snapshot-tool", Description: "fixture", Category: "Testing", AllPlatforms: types.OSConfig{
-			InstallMethod: "apt", InstallCommand: "snapshot-tool", ConfigFiles: []types.ConfigFile{{Source: source, Destination: destination}},
-			PostInstall: []types.InstallCommand{{Shell: `touch "$MCP_HOOK"`}},
-		}}
+		app := types.CrossPlatformApp{Name: "snapshot-tool", Description: "fixture", Category: "Testing", Install: []types.InstallOption{{
+			Provider: "apt", Config: map[string]any{"packages": []string{"snapshot-tool"}},
+			ConfigFiles: []types.ConfigFile{{Source: source, Destination: destination}},
+			Hooks:       types.Hooks{PostInstall: []types.InstallCommand{{Shell: `touch "$MCP_HOOK"`}}},
+		}}}
 		e = &mcpExecutor{repo: mocks.NewMockRepository(), settings: config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{app}}, log: &bytes.Buffer{}}
 		oldInit, oldPrepare := initializeMCPPlugins, prepareApplicationInstallers
 		DeferCleanup(func() { initializeMCPPlugins, prepareApplicationInstallers = oldInit, oldPrepare })
@@ -111,11 +112,11 @@ var _ = Describe("MCP execution snapshots", func() {
 		initializeMCPPlugins = func(context.Context) (*bootstrap.PluginBootstrap, error) {
 			Expect(viper.MergeConfigMap(map[string]any{"offline": true})).To(Succeed())
 			e.settings.Security.Level = 2
-			e.settings.ApplicationOverrides[0].AllPlatforms.InstallCommand = "unapproved-command"
+			e.settings.ApplicationOverrides[0].Install[0].Config = map[string]any{"packages": []string{"unapproved-command"}}
 			return &bootstrap.PluginBootstrap{}, nil
 		}
 		installApplication = func(_ context.Context, app types.CrossPlatformApp, settings config.CrossPlatformSettings, _ types.Repository) error {
-			Expect(app.AllPlatforms.InstallCommand).To(Equal("snapshot-tool"))
+			Expect(app.SelectedOption().Packages()).To(Equal([]string{"snapshot-tool"}))
 			Expect(settings.ResolvedSecurity).To(Equal(snapshot.Security))
 			Expect(viper.GetBool("offline")).To(BeFalse())
 			Expect(bootstrap.GetRegistryURL()).To(Equal(snapshot.Trust.PluginRegistryURL))
@@ -132,7 +133,7 @@ var _ = Describe("MCP execution snapshots", func() {
 	})
 
 	It("honors the verified rollback policy through the shared lifecycle", func() {
-		e.settings.ApplicationOverrides[0].AllPlatforms = types.OSConfig{InstallMethod: "docker", InstallCommand: "snapshot-tool"}
+		e.settings.ApplicationOverrides[0].Install = []types.InstallOption{{Provider: "docker", Config: map[string]any{"packages": []string{"snapshot-tool"}}}}
 		viper.Set("rollback-on-failure", true)
 		oldInstall := installApplication
 		DeferCleanup(func() { installApplication = oldInstall })
@@ -159,7 +160,14 @@ var _ = Describe("MCP execution snapshots", func() {
 		dataPath := filepath.Join(home, "cleanup", "data")
 		Expect(os.MkdirAll(filepath.Dir(dataPath), 0700)).To(Succeed())
 		Expect(os.WriteFile(dataPath, []byte("retain for retry"), 0600)).To(Succeed())
-		app := types.CrossPlatformApp{Name: "cleanup-tool", AllPlatforms: types.OSConfig{InstallMethod: "curlpipe", InstallCommand: "https://example.invalid/install.sh", UninstallCommand: "true", CleanupFiles: []string{dataPath}}}
+		app := types.CrossPlatformApp{Name: "cleanup-tool", Install: []types.InstallOption{{
+			Provider: "curlpipe",
+			Config: map[string]any{"options": map[string]any{
+				"url":               "https://example.invalid/install.sh",
+				"uninstall_command": "true",
+				"cleanup_files":     []string{dataPath},
+			}},
+		}}}
 		definition, err := json.Marshal(app)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(e.repo.AddApp(app.Name)).To(Succeed())

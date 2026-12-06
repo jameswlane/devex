@@ -17,14 +17,15 @@ var _ = Describe("Streaming release archive installs", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
-		osConfig := app.Linux
-		Expect(validateDownloadURL(osConfig.DownloadURL)).To(HaveOccurred(), "the script allowlist rejects GitHub release URLs")
+		opt := app.Install[0]
+		Expect(validateDownloadURL(opt.DownloadURL())).To(HaveOccurred(), "the script allowlist rejects GitHub release URLs")
 		// Clearing the pin stops the archive installer before any download.
-		osConfig.Verification.SHA256 = ""
-		osConfig.Destination = GinkgoT().TempDir() // absolute on every OS
+		opts := opt.Config["options"].(map[string]any)
+		opts["verification"] = map[string]any{"sha256": ""}
+		opt = opt.SetDestination(GinkgoT().TempDir()) // absolute on every OS
 
 		installer := &StreamingInstaller{ctx: context.Background(), config: DefaultInstallerConfig()}
-		err = installer.executeCurlPipeInstall(context.Background(), app, &osConfig)
+		err = installer.executeCurlPipeInstall(context.Background(), app, &opt)
 		Expect(err).To(MatchError(ContainSubstring("needs verification.sha256")))
 		Expect(err.Error()).NotTo(ContainSubstring("URL validation failed"))
 	}, Entry("lazygit", "lazygit"), Entry("neovim", "neovim"))

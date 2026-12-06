@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"fmt"
 	"os/user"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -64,7 +64,12 @@ func (a AppConfig) IsHookDrivenCurlpipe() bool {
 
 // Validate checks the validity of the AppConfig structure.
 func (a *AppConfig) Validate() error {
-	if err := (OSConfig{InstallMethod: a.InstallMethod, InstallCommand: a.InstallCommand, Packages: a.Packages, Options: a.Options, PreInstall: a.PreInstall, PostInstall: a.PostInstall}).ValidateShellActions(); err != nil {
+	if len(a.Packages) > 0 || len(a.Options) > 0 {
+		if _, err := ResolvePackageInstall(a.InstallMethod, a.InstallCommand, a.Packages, a.Options); err != nil {
+			return err
+		}
+	}
+	if err := (Hooks{PreInstall: a.PreInstall, PostInstall: a.PostInstall}).Validate(); err != nil {
 		return err
 	}
 	if a.Name == "" {
@@ -110,12 +115,12 @@ func (d *DockerOptions) Validate() error {
 
 // AptSource defines a source repository for APT.
 type AptSource struct {
-	KeySource      string `mapstructure:"key_source" yaml:"key_source"`
-	KeyName        string `mapstructure:"key_name" yaml:"key_name"`
-	KeyFingerprint string `mapstructure:"key_fingerprint" yaml:"key_fingerprint"` // SECURITY: GPG key fingerprint for validation
-	SourceRepo     string `mapstructure:"source_repo" yaml:"source_repo"`
-	SourceName     string `mapstructure:"source_name" yaml:"source_name"`
-	RequireDearmor bool   `mapstructure:"require_dearmor" yaml:"require_dearmor"`
+	KeySource      string `mapstructure:"key_source" yaml:"key_source" json:"key_source"`
+	KeyName        string `mapstructure:"key_name" yaml:"key_name" json:"key_name"`
+	KeyFingerprint string `mapstructure:"key_fingerprint" yaml:"key_fingerprint,omitempty" json:"key_fingerprint,omitempty"` // SECURITY: GPG key fingerprint for validation
+	SourceRepo     string `mapstructure:"source_repo" yaml:"source_repo" json:"source_repo"`
+	SourceName     string `mapstructure:"source_name" yaml:"source_name" json:"source_name"`
+	RequireDearmor bool   `mapstructure:"require_dearmor" yaml:"require_dearmor,omitempty" json:"require_dearmor,omitempty"`
 }
 
 // ConfigFile defines a source and destination for configuration files.
@@ -352,59 +357,6 @@ type ShellConfig interface {
 
 // Cross-Platform Configuration Types
 
-// OSConfig defines OS-specific installation configuration
-// PlatformRequirement defines OS and version requirements for an installation method
-type PlatformRequirement struct {
-	OS                   string   `mapstructure:"os" yaml:"os"`
-	Version              string   `mapstructure:"version" yaml:"version,omitempty"`
-	Arch                 string   `mapstructure:"arch" yaml:"arch,omitempty"`
-	PlatformDependencies []string `mapstructure:"dependencies" yaml:"dependencies,omitempty"`
-}
-
-type OSConfig struct {
-	Verification         sdk.ArtifactVerification `mapstructure:"verification" yaml:"verification,omitempty"`
-	Packages             []string                 `mapstructure:"packages" yaml:"packages,omitempty"`
-	Options              []string                 `mapstructure:"options" yaml:"options,omitempty"`
-	Channel              string                   `mapstructure:"channel" yaml:"channel,omitempty"`
-	InstallMethod        string                   `mapstructure:"install_method" yaml:"install_method"`
-	InstallCommand       string                   `mapstructure:"install_command" yaml:"install_command"`
-	InstallScope         string                   `mapstructure:"install_scope" yaml:"install_scope,omitempty"`
-	SelfUpdating         bool                     `mapstructure:"self_updating" yaml:"self_updating,omitempty"`
-	UninstallCommand     string                   `mapstructure:"uninstall_command" yaml:"uninstall_command"`
-	OfficialSupport      bool                     `mapstructure:"official_support" yaml:"official_support,omitempty"`
-	PlatformRequirements []PlatformRequirement    `mapstructure:"platform_requirements" yaml:"platform_requirements,omitempty"`
-	AptSources           []AptSource              `mapstructure:"apt_sources" yaml:"apt_sources,omitempty"`
-	BrewCask             bool                     `mapstructure:"brew_cask" yaml:"brew_cask,omitempty"`
-	BrewTap              string                   `mapstructure:"brew_tap" yaml:"brew_tap,omitempty"`
-	DownloadURL          string                   `mapstructure:"download_url" yaml:"download_url,omitempty"`
-	// InstalledBinary names the executable a script or download installs
-	// (curlpipe, appimage). Setup skips the app when it is already present.
-	InstalledBinary      string             `mapstructure:"installed_binary" yaml:"installed_binary,omitempty"`
-	ExtractPath          string             `mapstructure:"extract_path" yaml:"extract_path,omitempty"`
-	Destination          string             `mapstructure:"destination" yaml:"destination,omitempty"`
-	Dependencies         []string           `mapstructure:"dependencies" yaml:"dependencies,omitempty"`
-	SandboxPrerequisites []string           `mapstructure:"sandbox_prerequisites" yaml:"sandbox_prerequisites,omitempty"`
-	SystemRequirements   SystemRequirements `mapstructure:"system_requirements" yaml:"system_requirements,omitempty"`
-	PreInstall           []InstallCommand   `mapstructure:"pre_install" yaml:"pre_install,omitempty"`
-	PostInstall          []InstallCommand   `mapstructure:"post_install" yaml:"post_install,omitempty"`
-	Alternatives         []OSConfig         `mapstructure:"alternatives" yaml:"alternatives,omitempty"`
-	ConfigFiles          []ConfigFile       `mapstructure:"config_files" yaml:"config_files,omitempty"`
-	Themes               []Theme            `mapstructure:"themes" yaml:"themes,omitempty"`
-	CleanupFiles         []string           `mapstructure:"cleanup_files" yaml:"cleanup_files,omitempty"`
-	Conflicts            []string           `mapstructure:"conflicts" yaml:"conflicts,omitempty"`
-}
-
-// IsHookDrivenCurlpipe reports whether this OS config uses curlpipe purely as
-// a hook-driven installation (pre_install/post_install hooks with no
-// download_url or package command).
-func (config OSConfig) IsHookDrivenCurlpipe() bool {
-	return config.InstallMethod == "curlpipe" &&
-		config.DownloadURL == "" &&
-		config.InstallCommand == "" &&
-		len(config.Packages) == 0 &&
-		(len(config.PreInstall) > 0 || len(config.PostInstall) > 0)
-}
-
 // AppSlug is the kebab-case form of an application name, which is also how
 // catalog files are named: "Claude Code" becomes "claude-code".
 func AppSlug(name string) string {
@@ -424,23 +376,29 @@ func AppSlug(name string) string {
 	return b.String()
 }
 
-// CrossPlatformApp defines an application with OS-specific installation methods
+// CrossPlatformApp defines an application with shared base fields and an
+// ordered list of installation options.
 type CrossPlatformApp struct {
-	Name                string   `mapstructure:"name" yaml:"name"`
-	Description         string   `mapstructure:"description" yaml:"description"`
-	Category            string   `mapstructure:"category" yaml:"category"`
-	Default             bool     `mapstructure:"default" yaml:"default"`
-	DesktopEnvironments []string `mapstructure:"desktop_environments" yaml:"desktop_environments,omitempty"`
-	Linux               OSConfig `mapstructure:"linux" yaml:"linux,omitempty"`
-	MacOS               OSConfig `mapstructure:"macos" yaml:"macos,omitempty"`
-	Windows             OSConfig `mapstructure:"windows" yaml:"windows,omitempty"`
-	AllPlatforms        OSConfig `mapstructure:"all_platforms" yaml:"all_platforms,omitempty"`
-	// SetupHint is a next step `devex setup` shows when it installs the app,
-	// such as how to check that the tool works.
-	SetupHint       string `mapstructure:"setup_hint" yaml:"setup_hint,omitempty"`
-	defaultChannel  string
-	selectedChannel string
-	catalogOrder    []string
+	Name                 string             `mapstructure:"name" yaml:"name"`
+	Description          string             `mapstructure:"description" yaml:"description"`
+	Category             string             `mapstructure:"category" yaml:"category"`
+	Default              bool               `mapstructure:"default" yaml:"default"`
+	DesktopEnvironments  []string           `mapstructure:"desktop_environments" yaml:"desktop_environments,omitempty"`
+	DependsOn            []string           `mapstructure:"depends_on" yaml:"depends_on,omitempty"`
+	Conflicts            []string           `mapstructure:"conflicts" yaml:"conflicts,omitempty"`
+	ConfigFiles          []ConfigFile       `mapstructure:"config_files" yaml:"config_files,omitempty"`
+	Themes               []Theme            `mapstructure:"themes" yaml:"themes,omitempty"`
+	Hooks                Hooks              `mapstructure:"hooks" yaml:"hooks,omitempty"`
+	Verify               Verify             `mapstructure:"verify" yaml:"verify,omitempty"`
+	SetupHint            string             `mapstructure:"setup_hint" yaml:"setup_hint,omitempty"`
+	SystemRequirements   SystemRequirements `mapstructure:"system_requirements" yaml:"system_requirements,omitempty"`
+	SandboxPrerequisites []string           `mapstructure:"sandbox_prerequisites" yaml:"sandbox_prerequisites,omitempty"`
+	Install              []InstallOption    `mapstructure:"install" yaml:"install,omitempty"`
+
+	// SelectedOptionID records an explicit option id chosen via WithChannel so
+	// persisted installed definitions preserve the installed channel while
+	// keeping Install in catalog order.
+	SelectedOptionID string `mapstructure:"-" yaml:"-" json:"selected_option_id,omitempty"`
 }
 
 var catalogPlatform = sync.OnceValue(platform.DetectPlatform)
@@ -461,11 +419,6 @@ func PinCatalogOSForTesting(goos string) (restore func()) {
 	previous := catalogOS
 	catalogOS = goos
 	return func() { catalogOS = previous }
-}
-
-// GetOSConfig returns the appropriate OS configuration for the current platform
-func (app *CrossPlatformApp) GetOSConfig() OSConfig {
-	return app.selectOSConfig().withBrewSelection().withArchitecture(catalogArch)
 }
 
 // ArchitecturePlaceholder in an APT source line stands for the host's dpkg
@@ -505,138 +458,6 @@ func dpkgArchitecture(goarch string) string {
 	}
 }
 
-// withArchitecture replaces the architecture placeholder in APT source lines,
-// so APT receives a real arch= value instead of skipping the repository.
-func (config OSConfig) withArchitecture(goarch string) OSConfig {
-	if len(config.AptSources) == 0 {
-		return config
-	}
-	arch := dpkgArchitecture(goarch)
-	sources := make([]AptSource, len(config.AptSources))
-	for i, source := range config.AptSources {
-		source.SourceRepo = strings.ReplaceAll(source.SourceRepo, ArchitecturePlaceholder, arch)
-		sources[i] = source
-	}
-	config.AptSources = sources
-	return config
-}
-
-// withBrewSelection turns the legacy brew_cask flag into the typed --cask
-// option, so installation dispatch cannot drop the Cask selection.
-func (config OSConfig) withBrewSelection() OSConfig {
-	if config.InstallMethod != "brew" || !config.BrewCask {
-		return config
-	}
-	for _, option := range config.Options {
-		if option == "--cask" || option == "--formula" {
-			return config
-		}
-	}
-	for _, token := range strings.Fields(config.InstallCommand) {
-		if token == "--cask" || token == "--formula" {
-			return config
-		}
-	}
-	config.Options = append(append([]string{}, config.Options...), "--cask")
-	return config
-}
-
-func (app *CrossPlatformApp) selectOSConfig() OSConfig {
-	// Check if all_platforms is defined (cross-platform tools like mise)
-	if app.AllPlatforms.InstallMethod != "" {
-		return app.AllPlatforms
-	}
-
-	// Return OS-specific config
-	switch catalogOS {
-	case "linux":
-		if app.selectedChannel != "" || len(app.Linux.PlatformRequirements) == 0 {
-			return app.Linux
-		}
-		return app.LinuxConfigForPlatform(currentCatalogPlatform())
-	case "darwin":
-		return app.MacOS
-	case "windows":
-		return app.Windows
-	default:
-		return OSConfig{} // Empty config for unsupported OS
-	}
-}
-
-// LinuxConfigForDistribution selects a Linux configuration without a known version.
-// Version-constrained requirements need LinuxConfigForPlatform to establish a match.
-func (app *CrossPlatformApp) LinuxConfigForDistribution(distribution string, like ...string) OSConfig {
-	return app.LinuxConfigForPlatform(platform.DetectionResult{
-		Distribution: distribution, DistributionLike: like, Architecture: runtime.GOARCH,
-	})
-}
-
-// LinuxConfigForPlatform preserves the primary unless its requirements do not match.
-func (app *CrossPlatformApp) LinuxConfigForPlatform(detected platform.DetectionResult) OSConfig {
-	if len(app.Linux.PlatformRequirements) == 0 {
-		return app.Linux
-	}
-	if app.Linux.matchesLinuxPlatform(detected) {
-		return app.Linux
-	}
-	// Exact ID wins over ID_LIKE; os-release orders related IDs by proximity.
-	for _, id := range linuxRequirementIDs(detected) {
-		for _, alternative := range app.Linux.Alternatives {
-			if alternative.matchesRequirement(id, detected) {
-				return alternative
-			}
-		}
-	}
-	return app.Linux
-}
-
-// linuxRequirementIDs lists the IDs a Linux requirement may name, nearest first:
-// the detected ID, its os-release ID_LIKE parents, then generic "linux".
-func linuxRequirementIDs(detected platform.DetectionResult) []string {
-	ids := append([]string{detected.Distribution}, detected.DistributionLike...)
-	return append(ids, "linux")
-}
-
-// matchesLinuxPlatform reports whether any requirement matches the detected
-// distribution (or an ID_LIKE parent), version and architecture.
-func (config OSConfig) matchesLinuxPlatform(detected platform.DetectionResult) bool {
-	for _, id := range linuxRequirementIDs(detected) {
-		if config.matchesRequirement(id, detected) {
-			return true
-		}
-	}
-	return false
-}
-
-// matchesRequirement reports whether a requirement names id and admits the
-// detected version and architecture.
-func (config OSConfig) matchesRequirement(id string, detected platform.DetectionResult) bool {
-	if id == "" {
-		return false
-	}
-	for _, requirement := range config.PlatformRequirements {
-		if requirement.OS != id || (requirement.Arch != "" && catalogArchitecture(requirement.Arch) != catalogArchitecture(detected.Architecture)) {
-			continue
-		}
-		if requirement.Version != "" {
-			version, err := semver.NewVersion(detected.Version)
-			if err != nil {
-				continue
-			}
-			constraint := requirement.Version
-			if strings.HasSuffix(constraint, "+") {
-				constraint = ">=" + strings.TrimSuffix(constraint, "+")
-			}
-			required, err := semver.NewConstraint(constraint)
-			if err != nil || !required.Check(version) {
-				continue
-			}
-		}
-		return true
-	}
-	return false
-}
-
 func catalogArchitecture(arch string) string {
 	switch arch {
 	case "x86_64":
@@ -652,57 +473,110 @@ func catalogArchitecture(arch string) string {
 // marks applications that must be skipped on headless Linux hosts.
 const DesktopEnvironmentGraphical = "graphical"
 
-// IsArchitectureSupported reports whether config allows arch. When no platform
-// requirement declares an arch constraint (or any requirement leaves arch
-// empty), the config is architecture-independent.
-func (config OSConfig) IsArchitectureSupported(arch string) bool {
-	if len(config.PlatformRequirements) == 0 || arch == "" {
-		return true
+// ResolvedOption folds app-level base fields into opt according to override
+// precedence:
+//   - depends_on unions app.DependsOn and opt.DependsOn (preserving order)
+//   - hooks, verify, system_requirements, config_files, themes, and
+//     sandbox_prerequisites use the option-level value when set, replacing the
+//     app-level value without merging.
+func (app CrossPlatformApp) ResolvedOption(opt InstallOption) InstallOption {
+	opt.DependsOn = unionStrings(app.DependsOn, opt.DependsOn)
+	if opt.Hooks.IsEmpty() {
+		opt.Hooks = app.Hooks
 	}
-	target := catalogArchitecture(arch)
-	for _, req := range config.PlatformRequirements {
-		if req.Arch == "" {
-			return true
-		}
-		if catalogArchitecture(req.Arch) == target {
-			return true
-		}
+	if opt.Verify.IsEmpty() {
+		opt.Verify = app.Verify
 	}
-	return false
+	if reflect.DeepEqual(opt.SystemRequirements, SystemRequirements{}) {
+		opt.SystemRequirements = app.SystemRequirements
+	}
+	if len(opt.ConfigFiles) == 0 {
+		opt.ConfigFiles = app.ConfigFiles
+	}
+	if len(opt.Themes) == 0 {
+		opt.Themes = app.Themes
+	}
+	if len(opt.SandboxPrerequisites) == 0 {
+		opt.SandboxPrerequisites = app.SandboxPrerequisites
+	}
+	return opt
 }
 
-// SupportedArchitectures returns the deduplicated normalized architectures
-// declared in PlatformRequirements, or nil when any requirement is
-// architecture-independent.
-func (config OSConfig) SupportedArchitectures() []string {
-	if len(config.PlatformRequirements) == 0 {
+func unionStrings(base, extra []string) []string {
+	if len(base) == 0 && len(extra) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(config.PlatformRequirements))
-	var arches []string
-	for _, req := range config.PlatformRequirements {
-		if req.Arch == "" {
-			return nil
-		}
-		arch := catalogArchitecture(req.Arch)
-		if !seen[arch] {
-			seen[arch] = true
-			arches = append(arches, arch)
+	seen := map[string]bool{}
+	var out []string
+	for _, list := range [][]string{base, extra} {
+		for _, item := range list {
+			key := strings.ToLower(strings.TrimSpace(item))
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, item)
 		}
 	}
-	return arches
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
-// IsSupported checks if the app is supported on the current platform
-func (app *CrossPlatformApp) IsSupported() bool {
-	config := app.GetOSConfig()
-	if config.InstallMethod == "" {
-		return false
+// selectRawOption picks the matching option for (goos, detected). When
+// explicitID is non-empty, only options with that id are considered.
+// Among matching options, prefers exact distro ID > ID_LIKE parent (nearest
+// first) > OS-only or empty platforms; ties go by list order.
+func (app CrossPlatformApp) selectRawOption(goos string, detected platform.DetectionResult, explicitID string) (InstallOption, bool) {
+	bestRank := rankNoMatch
+	bestIdx := -1
+	for i, opt := range app.Install {
+		if explicitID != "" && !strings.EqualFold(opt.OptionID(), explicitID) {
+			continue
+		}
+		rank, ok := opt.PlatformRank(goos, detected)
+		if !ok {
+			continue
+		}
+		if rank < bestRank {
+			bestRank = rank
+			bestIdx = i
+		}
 	}
-	if catalogOS == "linux" && !config.IsArchitectureSupported(catalogArch) {
-		return false
+	if bestIdx < 0 {
+		return InstallOption{}, false
 	}
-	return true
+	return app.Install[bestIdx], true
+}
+
+// SelectedOption returns the resolved install option for the current host
+// platform (honoring any channel chosen via WithChannel) with app-level fields
+// folded in. Returns a zero InstallOption when unsupported on this host.
+func (app CrossPlatformApp) SelectedOption() InstallOption {
+	opt, ok := app.SelectedOptionForPlatform(catalogOS, currentCatalogPlatform())
+	if !ok {
+		return InstallOption{}
+	}
+	return opt
+}
+
+// SelectedOptionForPlatform returns the resolved install option matching
+// (goos, detected) with app-level fields folded in. ok is false when no option
+// matches.
+func (app CrossPlatformApp) SelectedOptionForPlatform(goos string, detected platform.DetectionResult) (InstallOption, bool) {
+	raw, ok := app.selectRawOption(goos, detected, app.SelectedOptionID)
+	if !ok {
+		return InstallOption{}, false
+	}
+	return app.ResolvedOption(raw), true
+}
+
+// IsSupported reports whether the application has an install option matching
+// the current platform.
+func (app CrossPlatformApp) IsSupported() bool {
+	opt, ok := app.selectRawOption(catalogOS, currentCatalogPlatform(), app.SelectedOptionID)
+	return ok && strings.TrimSpace(opt.Provider) != ""
 }
 
 // RequiresGraphicalDesktop reports whether the application declares a graphical
@@ -743,38 +617,33 @@ func (app *CrossPlatformApp) IsCompatibleWithDesktopEnvironment(desktopEnv strin
 	return false
 }
 
-// IsPlatformSupported reports whether the detected platform meets the
-// requirements. On Linux, each requirement is checked against the detected
-// distribution and its ID_LIKE parents, version and architecture, so an Arch
-// rule never matches Debian, Ubuntu or Fedora.
-func (config *OSConfig) IsPlatformSupported() bool {
-	return config.meetsPlatformRequirements()
-}
-
-// GetBestOSConfig returns the best matching OS configuration based on platform requirements
-func (app *CrossPlatformApp) GetBestOSConfig() OSConfig {
-	// First try the default OS config
-	defaultConfig := app.GetOSConfig()
-	if defaultConfig.IsPlatformSupported() {
-		return defaultConfig
-	}
-
-	// Check alternatives for platform-specific matches
-	for _, alt := range defaultConfig.Alternatives {
-		if alt.IsPlatformSupported() {
-			return alt
-		}
-	}
-
-	// Return default if no better match found
-	return defaultConfig
-}
-
 // Validate checks if the CrossPlatformApp configuration is valid
 func (app *CrossPlatformApp) Validate() error {
-	for _, config := range []OSConfig{app.AllPlatforms, app.Linux, app.MacOS, app.Windows} {
-		if err := config.ValidateShellActions(); err != nil {
+	if err := app.Hooks.Validate(); err != nil {
+		return err
+	}
+	for i, opt := range app.Install {
+		if err := opt.ValidateShellActions(); err != nil {
 			return err
+		}
+		if strings.EqualFold(strings.TrimSpace(opt.ID), ChannelOfficial) {
+			return fmt.Errorf("install[%d]: id %q is reserved", i, ChannelOfficial)
+		}
+		for _, p := range opt.Platforms {
+			if _, err := ParsePlatformSpec(p); err != nil {
+				return fmt.Errorf("install[%d]: %w", i, err)
+			}
+		}
+		id := strings.ToLower(opt.OptionID())
+		if id != "" {
+			for j := 0; j < i; j++ {
+				if strings.ToLower(app.Install[j].OptionID()) != id {
+					continue
+				}
+				if !OptionsDisjointOnPlatforms(app.Install[j], opt) {
+					return fmt.Errorf("install[%d]: duplicate install option id %q", i, opt.OptionID())
+				}
+			}
 		}
 	}
 	if app.Name == "" {
@@ -785,17 +654,50 @@ func (app *CrossPlatformApp) Validate() error {
 		return fmt.Errorf("app %s is not supported on %s", app.Name, catalogOS)
 	}
 
-	osConfig := app.GetOSConfig()
-	if osConfig.InstallMethod == "" {
-		return fmt.Errorf("install method is required for app %s on %s", app.Name, catalogOS)
+	opt := app.SelectedOption()
+	if opt.Provider == "" {
+		return fmt.Errorf("provider is required for app %s on %s", app.Name, catalogOS)
 	}
 
 	return nil
 }
 
-// ToLegacyAppConfig converts a CrossPlatformApp to the legacy AppConfig format
+// Clone returns a deep copy of CrossPlatformApp so mutating slices or provider
+// configuration maps on the original cannot affect snapshots.
+func (app CrossPlatformApp) Clone() CrossPlatformApp {
+	cloned := app
+	cloned.DesktopEnvironments = append([]string(nil), app.DesktopEnvironments...)
+	cloned.DependsOn = append([]string(nil), app.DependsOn...)
+	cloned.Conflicts = append([]string(nil), app.Conflicts...)
+	cloned.Hooks = Hooks{
+		PreInstall:  append([]InstallCommand(nil), app.Hooks.PreInstall...),
+		PostInstall: append([]InstallCommand(nil), app.Hooks.PostInstall...),
+	}
+	cloned.ConfigFiles = append([]ConfigFile(nil), app.ConfigFiles...)
+	cloned.Themes = append([]Theme(nil), app.Themes...)
+	cloned.SandboxPrerequisites = append([]string(nil), app.SandboxPrerequisites...)
+	if app.Install != nil {
+		cloned.Install = make([]InstallOption, len(app.Install))
+		for i, opt := range app.Install {
+			cloned.Install[i] = opt.Clone()
+		}
+	}
+	return cloned
+}
+
+// ToLegacyAppConfig converts a CrossPlatformApp to the flat AppConfig format
+// used by repositories, templates, and package query helpers.
 func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
-	osConfig := app.GetOSConfig()
+	opt := app.SelectedOption()
+
+	var installCommand string
+	var packages, options []string
+	if opt.Provider == InstallMethodPlugin || opt.Provider == "docker" || len(opt.Packages()) == 0 {
+		installCommand = opt.InstallCommand()
+	} else {
+		packages = opt.Packages()
+		options = opt.Flags()
+	}
 
 	return AppConfig{
 		BaseConfig: BaseConfig{
@@ -804,26 +706,27 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 			Category:    app.Category,
 		},
 		Default:            app.Default,
-		Channel:            osConfig.ChannelName(),
-		InstallMethod:      osConfig.InstallMethod,
-		InstallCommand:     osConfig.InstallCommand,
-		InstallScope:       osConfig.InstallScope,
-		SelfUpdating:       osConfig.SelfUpdating,
-		Packages:           osConfig.Packages,
-		Options:            osConfig.Options,
-		UninstallCommand:   osConfig.UninstallCommand,
-		Dependencies:       osConfig.Dependencies,
-		PreInstall:         osConfig.PreInstall,
-		PostInstall:        osConfig.PostInstall,
-		ConfigFiles:        osConfig.ConfigFiles,
-		AptSources:         osConfig.AptSources,
-		CleanupFiles:       osConfig.CleanupFiles,
-		Conflicts:          osConfig.Conflicts,
-		DownloadURL:        osConfig.DownloadURL,
-		Verification:       osConfig.Verification,
-		InstallDir:         osConfig.Destination,
-		InstalledBinary:    osConfig.InstalledBinary,
-		SystemRequirements: osConfig.SystemRequirements,
+		Channel:            opt.OptionID(),
+		InstallMethod:      opt.Provider,
+		InstallCommand:     installCommand,
+		InstallScope:       opt.Scope,
+		SelfUpdating:       opt.SelfUpdating,
+		Packages:           packages,
+		Options:            options,
+		UninstallCommand:   opt.UninstallCommand(),
+		Dependencies:       opt.DependsOn,
+		PreInstall:         opt.Hooks.PreInstall,
+		PostInstall:        opt.Hooks.PostInstall,
+		ConfigFiles:        opt.ConfigFiles,
+		Themes:             opt.Themes,
+		AptSources:         opt.AptSources(),
+		CleanupFiles:       opt.CleanupFiles(),
+		Conflicts:          app.Conflicts,
+		DownloadURL:        opt.DownloadURL(),
+		Verification:       opt.Verification(),
+		InstallDir:         opt.Destination(),
+		InstalledBinary:    opt.Verify.Binary,
+		SystemRequirements: opt.SystemRequirements,
 	}
 }
 

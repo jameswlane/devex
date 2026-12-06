@@ -4,95 +4,115 @@ category: Utilities
 default: true
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: ripgrep
-  uninstall_command: ripgrep
-  official_support: true
-  alternatives:
-    - install_method: macports
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-windows:
-  install_method: winget
-  install_command: BurntSushi.ripgrep.MSVC
-  uninstall_command: BurntSushi.ripgrep.MSVC
-  official_support: true
-  alternatives:
-    - install_method: chocolatey
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-    - install_method: scoop
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-linux:
-  install_method: apt
-  install_command: ripgrep
-  uninstall_command: ripgrep
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
-  alternatives:
-    - install_method: dnf
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-      platform_requirements:
-        - os: fedora
-        - os: centos
-        - os: rhel
-    - install_method: pacman
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: emerge
-      install_command: sys-apps/ripgrep
-      uninstall_command: sys-apps/ripgrep
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: eopkg
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: xbps
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: apk
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-      platform_requirements:
-        - os: alpine
-    - install_method: nixpkgs
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: snap
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: false
-    - install_method: cargo
-      install_command: ripgrep
-      uninstall_command: ripgrep
-      official_support: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [sys-apps/ripgrep]
+      options:
+        uninstall_command: sys-apps/ripgrep
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: snap
+    platforms: [linux]
+    snap:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: cargo
+    platforms: [linux]
+    official: true
+    cargo:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: macports
+    platforms: [macos]
+    official: true
+    macports:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [BurntSushi.ripgrep.MSVC]
+      options:
+        uninstall_command: BurntSushi.ripgrep.MSVC
+  - provider: chocolatey
+    platforms: [windows]
+    official: true
+    chocolatey:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    scoop:
+      packages: [ripgrep]
+      options:
+        uninstall_command: ripgrep

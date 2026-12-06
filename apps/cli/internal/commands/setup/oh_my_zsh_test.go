@@ -259,8 +259,9 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		settings := config.CrossPlatformSettings{
 			HomeDir: home,
 			ApplicationOverrides: []types.CrossPlatformApp{{
-				Name: "git", Default: true,
-				AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"},
+				Name:    "git",
+				Default: true,
+				Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"git"}}}},
 			}},
 		}
 

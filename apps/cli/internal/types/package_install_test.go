@@ -15,13 +15,13 @@ var _ = Describe("Structured package configuration", func() {
 	It("decodes structured YAML and preserves fields in legacy conversions", func() {
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal([]byte(`name: editor
-all_platforms:
-  install_method: snap
-  packages: [nvim, ghostty]
-  options: [--classic, --channel=latest/edge]
+install:
+  - provider: snap
+    snap:
+      packages: [nvim, ghostty]
+      options:
+        flags: [--classic, --channel=latest/edge]
 `), &app)).To(Succeed())
-		// Use Linux too so the test follows platform selection on Linux hosts.
-		app.Linux = app.AllPlatforms
 		Expect(app.Validate()).To(Succeed())
 		legacy := app.ToLegacyAppConfig()
 		Expect(legacy.Validate()).To(Succeed())
@@ -34,8 +34,14 @@ all_platforms:
 			Skip("POSIX sh argument quoting test requires sh")
 		}
 		literal := `track with spaces;$(printf injected)'"`
-		config := types.OSConfig{InstallMethod: "snap", Packages: []string{"nvim"}, Options: []string{"--channel", literal}}
-		arguments, err := config.ShellPackageArguments()
+		opt := types.InstallOption{
+			Provider: "snap",
+			Config: map[string]any{
+				"packages": []string{"nvim"},
+				"options":  map[string]any{"flags": []string{"--channel", literal}},
+			},
+		}
+		arguments, err := opt.ShellPackageArguments()
 		Expect(err).NotTo(HaveOccurred())
 		output, err := exec.CommandContext(context.Background(), "sh", "-c", "printf '%s\\n' "+arguments).Output()
 		Expect(err).NotTo(HaveOccurred())
@@ -76,7 +82,13 @@ all_platforms:
 		request, err := types.ResolvePackageInstall("zypper", "-t pattern devel_basis", nil, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(request).To(Equal(types.PackageInstallRequest{Packages: []string{"devel_basis"}, Options: []string{"--type=pattern"}}))
-		arguments, err := types.OSConfig{InstallMethod: "zypper", Packages: []string{"devel_basis"}, Options: []string{"--type=pattern"}}.ShellPackageArguments()
+		arguments, err := types.InstallOption{
+			Provider: "zypper",
+			Config: map[string]any{
+				"packages": []string{"devel_basis"},
+				"options":  map[string]any{"flags": []string{"--type=pattern"}},
+			},
+		}.ShellPackageArguments()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(arguments).To(Equal("'--type=pattern' 'devel_basis'"))
 	})
@@ -89,8 +101,14 @@ all_platforms:
 		Entry("missing value", "devel_basis -t", "requires a value"),
 		Entry("other zypper option", "--no-recommends git", "unsupported zypper package option"),
 	)
-	It("validates options on nested alternatives", func() {
-		app := types.CrossPlatformApp{Name: "editor", Linux: types.OSConfig{InstallMethod: "snap", Packages: []string{"nvim"}, Alternatives: []types.OSConfig{{InstallMethod: "snap", Packages: []string{"nvim"}, Options: []string{"--channel"}}}}}
+	It("validates options across all install entries", func() {
+		app := types.CrossPlatformApp{
+			Name: "editor",
+			Install: []types.InstallOption{
+				{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"nvim"}}},
+				{ID: "snap-edge", Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"nvim"}, "options": map[string]any{"flags": []string{"--channel"}}}},
+			},
+		}
 		Expect(app.Validate()).To(HaveOccurred())
 	})
 })

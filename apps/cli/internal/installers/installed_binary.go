@@ -26,8 +26,8 @@ func HasInstalledQuery(method string) bool {
 // PATH or in the directories script installers commonly use but the current
 // shell may not have on PATH yet: ~/.local/bin, ~/bin, the app's destination
 // and its declared post-install path entries.
-func BinaryInstalled(cfg types.OSConfig) bool {
-	name := cfg.InstalledBinary
+func BinaryInstalled(opt types.InstallOption) bool {
+	name := opt.Verify.Binary
 	if name == "" {
 		return false
 	}
@@ -41,10 +41,10 @@ func BinaryInstalled(cfg types.OSConfig) bool {
 	if home, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
 	}
-	if cfg.Destination != "" {
-		dirs = append(dirs, expandHome(cfg.Destination))
+	if dest := opt.Destination(); dest != "" {
+		dirs = append(dirs, expandHome(dest))
 	}
-	for _, step := range cfg.PostInstall {
+	for _, step := range opt.Hooks.PostInstall {
 		for _, dir := range step.Path {
 			dirs = append(dirs, expandHome(dir))
 		}
@@ -59,10 +59,14 @@ func BinaryInstalled(cfg types.OSConfig) bool {
 
 // AppBinaryInstalled is BinaryInstalled for a resolved application record.
 func AppBinaryInstalled(app types.AppConfig) bool {
-	return BinaryInstalled(types.OSConfig{
-		InstalledBinary: app.InstalledBinary,
-		Destination:     app.InstallDir,
-		PostInstall:     app.PostInstall,
+	opts := map[string]any{}
+	if app.InstallDir != "" {
+		opts["destination"] = app.InstallDir
+	}
+	return BinaryInstalled(types.InstallOption{
+		Verify: types.Verify{Binary: app.InstalledBinary},
+		Hooks:  types.Hooks{PostInstall: app.PostInstall},
+		Config: types.ProviderConfig(nil, opts),
 	})
 }
 

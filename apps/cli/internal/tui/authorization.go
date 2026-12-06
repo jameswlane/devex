@@ -18,15 +18,15 @@ var ErrSudoAuthorization = errors.New("sudo authorization expired; run `sudo -v`
 // NeedsElevation reports whether selected installation work requires system access.
 func NeedsElevation(apps []types.CrossPlatformApp) bool {
 	for _, app := range apps {
-		cfg := app.GetOSConfig()
-		switch cfg.InstallMethod {
+		opt := app.SelectedOption()
+		switch opt.Provider {
 		case "apt", "dnf", "yum", "pacman", "zypper", "apk", "emerge", "eopkg", "snap", "xbps", "deb", "rpm":
 			return true
 		}
-		if strings.Contains(cfg.InstallCommand, "sudo ") {
+		if strings.Contains(opt.InstallCommand(), "sudo ") {
 			return true
 		}
-		for _, hook := range append(append([]types.InstallCommand{}, cfg.PreInstall...), cfg.PostInstall...) {
+		for _, hook := range append(append([]types.InstallCommand{}, opt.Hooks.PreInstall...), opt.Hooks.PostInstall...) {
 			if strings.Contains(hook.Command+hook.Shell, "sudo ") || hook.Scope == "system" {
 				return true
 			}

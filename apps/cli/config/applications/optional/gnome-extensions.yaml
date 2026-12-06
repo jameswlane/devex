@@ -3,7 +3,10 @@ description: Browser extension for managing GNOME Shell extensions
 category: Optional Apps
 desktop_environments:
   - gnome
-linux:
-  install_method: apt
-  install_command: chrome-gnome-shell
-  uninstall_command: chrome-gnome-shell
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [chrome-gnome-shell]
+      options:
+        uninstall_command: chrome-gnome-shell

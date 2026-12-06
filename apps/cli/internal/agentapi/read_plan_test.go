@@ -41,8 +41,8 @@ var _ = Describe("Read and plan contracts", func() {
 	BeforeEach(func() {
 		viper.Reset()
 		settings = config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir(), ApplicationOverrides: []types.CrossPlatformApp{
-			{Name: "base", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "base", UninstallCommand: "base"}},
-			{Name: "app", Default: true, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "app", UninstallCommand: "app", Dependencies: []string{"base"}}},
+			{Name: "base", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"base"}, "options": map[string]any{"uninstall_command": "base"}}}}},
+			{Name: "app", Default: true, DependsOn: []string{"base"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"app"}, "options": map[string]any{"uninstall_command": "app"}}}}},
 		}}
 		repo = &readSpy{Repository: mocks.NewMockRepository()}
 	})
@@ -63,7 +63,17 @@ var _ = Describe("Read and plan contracts", func() {
 		Expect(data).To(MatchJSON(fixture))
 	})
 	It("uses the execution selection policy for explicit and inline overrides", func() {
-		viper.Set("applications", []any{map[string]any{"name": "inline", "linux": map[string]any{"install_method": "apt", "install_command": "inline", "uninstall_command": "inline"}}})
+		viper.Set("applications", []any{map[string]any{
+			"name": "inline",
+			"install": []any{map[string]any{
+				"provider":  "apt",
+				"platforms": []any{"linux"},
+				"apt": map[string]any{
+					"packages": []any{"inline"},
+					"options":  map[string]any{"uninstall_command": "inline"},
+				},
+			}},
+		}})
 		apps, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(apps).To(HaveLen(1))
@@ -87,8 +97,8 @@ var _ = Describe("Read and plan contracts", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
 		defer server.Close()
 		app := &settings.ApplicationOverrides[1]
-		app.Linux.DownloadURL = server.URL + "/SECRET"
-		app.Linux.PreInstall = []types.InstallCommand{{Command: "echo SECRET"}}
+		app.Install[0].Config["options"].(map[string]any)["url"] = server.URL + "/SECRET"
+		app.Install[0].Hooks.PreInstall = []types.InstallCommand{{Command: "echo SECRET"}}
 		viper.Set("api_token", "SECRET")
 		before := snapshot(settings.HomeDir)
 		effective, err := agentapi.Effective(context.Background(), settings)

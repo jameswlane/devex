@@ -189,8 +189,8 @@ func TestAutoExitTiming(t *testing.T) {
 
 		// Hints come from the planned apps' catalog entries.
 		model.settings.ApplicationOverrides = []types.CrossPlatformApp{
-			{Name: "Tool", Default: true, SetupHint: "Check Tool with 'tool doctor'.", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "tool"}},
-			{Name: "Other", Default: true, AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "other"}},
+			{Name: "Tool", Default: true, SetupHint: "Check Tool with 'tool doctor'.", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"tool"}}}}},
+			{Name: "Other", Default: true, Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"other"}}}}},
 		}
 		view = model.View()
 		assert.Contains(t, view, "Next steps:\n• Check Tool with 'tool doctor'.\n", "Should list the planned app's setup hint")
@@ -210,7 +210,7 @@ func TestAutoExitTiming(t *testing.T) {
 		assert.Contains(t, view, "exec zsh", "Should say how to activate the shell")
 
 		model.settings.ApplicationOverrides = []types.CrossPlatformApp{
-			{Name: "Tool", Default: true, SetupHint: "Check Tool with 'tool doctor'.", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "tool"}},
+			{Name: "Tool", Default: true, SetupHint: "Check Tool with 'tool doctor'.", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"tool"}}}}},
 		}
 		assert.Contains(t, model.View(), "• Check Tool with 'tool doctor'.", "Should list the planned app's setup hint")
 	})

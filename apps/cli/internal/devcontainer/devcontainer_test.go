@@ -18,11 +18,14 @@ import (
 )
 
 func apt(name string, packages ...string) types.CrossPlatformApp {
-	command := name
+	pkgs := []string{name}
 	if len(packages) > 0 {
-		command = packages[0]
+		pkgs = packages
 	}
-	return types.CrossPlatformApp{Name: name, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: command}}
+	return types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{
+		Provider: "apt", Platforms: []string{"linux"},
+		Config: map[string]any{"packages": pkgs},
+	}}}
 }
 
 var _ = Describe("Devcontainer generation", func() {
@@ -45,12 +48,12 @@ var _ = Describe("Devcontainer generation", func() {
 			Expect(result.AptPackages).To(BeEmpty())
 		},
 		Entry("GUI application", apt("Ghostty"), "desktop application"),
-		Entry("desktop-specific", types.CrossPlatformApp{Name: "ext", DesktopEnvironments: []string{"gnome"}, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "ext"}}, "desktop application"),
-		Entry("flatpak", types.CrossPlatformApp{Name: "f", Linux: types.OSConfig{InstallMethod: "flatpak", InstallCommand: "org.x"}}, "desktop application (flatpak)"),
-		Entry("snap", types.CrossPlatformApp{Name: "s", Linux: types.OSConfig{InstallMethod: "snap", InstallCommand: "s"}}, "snap packages need snapd, which containers do not run"),
-		Entry("third-party repository", types.CrossPlatformApp{Name: "r", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "r", AptSources: []types.AptSource{{SourceRepo: "deb x"}}}}, "needs a third-party apt repository; add the repository to the Dockerfile yourself"),
-		Entry("hooks", types.CrossPlatformApp{Name: "h", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "h", PostInstall: []types.InstallCommand{{Shell: "echo"}}}}, "has setup hooks that DevEx runs on the host"),
-		Entry("other installer", types.CrossPlatformApp{Name: "m", Linux: types.OSConfig{InstallMethod: "curlpipe", InstallCommand: "https://x"}}, "installed with curlpipe; add it to the Dockerfile or a Feature yourself"),
+		Entry("desktop-specific", types.CrossPlatformApp{Name: "ext", DesktopEnvironments: []string{"gnome"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"ext"}}}}}, "desktop application"),
+		Entry("flatpak", types.CrossPlatformApp{Name: "f", Install: []types.InstallOption{{Provider: "flatpak", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"org.x"}}}}}, "desktop application (flatpak)"),
+		Entry("snap", types.CrossPlatformApp{Name: "s", Install: []types.InstallOption{{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"s"}}}}}, "snap packages need snapd, which containers do not run"),
+		Entry("third-party repository", types.CrossPlatformApp{Name: "r", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"r"}, "options": map[string]any{"apt_sources": []types.AptSource{{SourceRepo: "deb x"}}}}}}}, "needs a third-party apt repository; add the repository to the Dockerfile yourself"),
+		Entry("hooks", types.CrossPlatformApp{Name: "h", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Hooks: types.Hooks{PostInstall: []types.InstallCommand{{Shell: "echo"}}}, Config: map[string]any{"packages": []string{"h"}}}}}, "has setup hooks that DevEx runs on the host"),
+		Entry("other installer", types.CrossPlatformApp{Name: "m", Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Config: map[string]any{"options": map[string]any{"url": "https://x"}}}}}, "installed with curlpipe; add it to the Dockerfile or a Feature yourself"),
 		Entry("no Linux definition", types.CrossPlatformApp{Name: "mac"}, "no Linux install definition"),
 		Entry("shell syntax in the command", apt("weird", "pkg && rm -rf /"), "its apt install command is not a plain package list"),
 	)

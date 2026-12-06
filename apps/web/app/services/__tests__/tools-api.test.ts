@@ -11,17 +11,20 @@ const mockTools: Tool[] = [
 		official: true,
 		default: true,
 		platforms: {
-			linux: {
-				install_method: "apt",
-				install_command: "docker.io",
-				official_support: true,
-			},
-			macos: {
-				install_method: "brew",
-				install_command: "docker",
-				official_support: true,
-			},
-			windows: null,
+			install: [
+				{
+					provider: "apt",
+					platforms: ["linux"],
+					official: true,
+					apt: { packages: ["docker.io"] },
+				},
+				{
+					provider: "brew",
+					platforms: ["macos"],
+					official: true,
+					brew: { packages: ["docker"] },
+				},
+			],
 		},
 		tags: ["containers", "deployment", "devops"],
 	},
@@ -33,21 +36,26 @@ const mockTools: Tool[] = [
 		official: true,
 		default: false,
 		platforms: {
-			linux: {
-				install_method: "apt",
-				install_command: "redis-server",
-				official_support: true,
-			},
-			macos: {
-				install_method: "brew",
-				install_command: "redis",
-				official_support: true,
-			},
-			windows: {
-				install_method: "chocolatey",
-				install_command: "redis",
-				official_support: false,
-			},
+			install: [
+				{
+					provider: "apt",
+					platforms: ["linux"],
+					official: true,
+					apt: { packages: ["redis-server"] },
+				},
+				{
+					provider: "brew",
+					platforms: ["macos"],
+					official: true,
+					brew: { packages: ["redis"] },
+				},
+				{
+					provider: "chocolatey",
+					platforms: ["windows"],
+					official: false,
+					chocolatey: { packages: ["redis"] },
+				},
+			],
 		},
 		tags: ["database", "cache", "memory"],
 	},
@@ -59,21 +67,14 @@ const mockTools: Tool[] = [
 		official: true,
 		default: true,
 		platforms: {
-			linux: {
-				install_method: "devex",
-				install_command: "git",
-				official_support: true,
-			},
-			macos: {
-				install_method: "devex",
-				install_command: "git",
-				official_support: true,
-			},
-			windows: {
-				install_method: "devex",
-				install_command: "git",
-				official_support: true,
-			},
+			install: [
+				{
+					provider: "devex",
+					platforms: ["linux", "macos", "windows"],
+					official: true,
+					devex: { packages: ["git"] },
+				},
+			],
 		},
 		tags: ["git", "version-control", "plugin"],
 	},
@@ -208,7 +209,7 @@ describe("ToolsService", () => {
 			expect(windowsResult).toHaveLength(2); // Docker has null Windows support
 		});
 
-		it("should match an all-platforms tool for every platform filter", () => {
+		it("should match an unscoped install option for every platform filter", () => {
 			const allOnly: Tool = {
 				name: "MySQL",
 				description: "Relational database",
@@ -217,11 +218,13 @@ describe("ToolsService", () => {
 				official: true,
 				default: false,
 				platforms: {
-					all: {
-						install_method: "docker",
-						install_command: "mysql:8",
-						official_support: true,
-					},
+					install: [
+						{
+							provider: "docker",
+							official: true,
+							docker: { packages: ["mysql:8"] },
+						},
+					],
 				},
 				tags: ["database"],
 			};

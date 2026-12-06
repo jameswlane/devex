@@ -4,96 +4,114 @@ category: Utilities
 default: true
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: fzf
-  uninstall_command: fzf
-  official_support: true
-  post_install:
-    - shell_init:
-        bash: 'eval "$(fzf --bash)"'
-        zsh: 'source <(fzf --zsh)'
-        fish: 'fzf --fish | source'
-  alternatives:
-    - install_method: macports
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-windows:
-  install_method: winget
-  install_command: junegunn.fzf
-  uninstall_command: junegunn.fzf
-  official_support: true
-  alternatives:
-    - install_method: chocolatey
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-    - install_method: scoop
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-linux:
-  install_method: apt
-  install_command: fzf
-  uninstall_command: fzf
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
-  alternatives:
-    - install_method: dnf
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-      platform_requirements:
-        - os: fedora
-        - os: centos
-        - os: rhel
-    - install_method: pacman
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: emerge
-      install_command: app-shells/fzf
-      uninstall_command: app-shells/fzf
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: eopkg
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: xbps
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: apk
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-      platform_requirements:
-        - os: alpine
-    - install_method: nixpkgs
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: snap
-      install_command: fzf
-      uninstall_command: fzf
-      official_support: false
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [app-shells/fzf]
+      options:
+        uninstall_command: app-shells/fzf
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: snap
+    platforms: [linux]
+    snap:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: brew
+    platforms: [macos]
+    official: true
+    hooks:
+      post_install:
+        - shell_init:
+            bash: 'eval "$(fzf --bash)"'
+            zsh: 'source <(fzf --zsh)'
+            fish: 'fzf --fish | source'
+    brew:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: macports
+    platforms: [macos]
+    official: true
+    macports:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [junegunn.fzf]
+      options:
+        uninstall_command: junegunn.fzf
+  - provider: chocolatey
+    platforms: [windows]
+    official: true
+    chocolatey:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    scoop:
+      packages: [fzf]
+      options:
+        uninstall_command: fzf

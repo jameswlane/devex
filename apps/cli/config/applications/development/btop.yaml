@@ -4,51 +4,65 @@ category: System Monitoring
 default: false
 desktop_environments:
   - all
-linux:
-  install_method: apt
-  install_command: btop
-  uninstall_command: btop
-  official_support: true
-  alternatives:
-    - install_method: dnf
-      install_command: btop
-      uninstall_command: btop
-      official_support: true
-      platform_requirements:
-        - os: fedora
-    - channel: dnf-rhel
-      install_method: dnf
-      install_command: btop
-      uninstall_command: btop
-      official_support: true
-      platform_requirements:
-        - os: rhel
-        - os: rocky
-        - os: almalinux
+install:
+  - provider: apt
+    platforms: [linux]
+    official: true
+    apt:
+      packages: [btop]
+      options:
+        uninstall_command: btop
+  - provider: dnf
+    platforms: [fedora]
+    official: true
+    dnf:
+      packages: [btop]
+      options:
+        uninstall_command: btop
+  - id: dnf-rhel
+    provider: dnf
+    platforms: [rhel, rocky, almalinux]
+    official: true
+    hooks:
       pre_install:
         - scope: system
           shell: dnf install -y epel-release
-    - install_method: zypper
-      install_command: btop
-      uninstall_command: btop
-      official_support: true
-      platform_requirements:
-        - os: opensuse-tumbleweed
-    - install_method: snap
-      install_command: btop
-      uninstall_command: btop
-      official_support: true
+    dnf:
+      packages: [btop]
+      options:
+        uninstall_command: btop
+  - provider: zypper
+    platforms: [opensuse-tumbleweed]
+    official: true
+    zypper:
+      packages: [btop]
+      options:
+        uninstall_command: btop
+  - provider: snap
+    platforms: [linux]
+    official: true
+    hooks:
       post_install:
         - shell: snap connect btop:removable-media
-    - channel: snap-desktop
-      install_method: snap
-      install_command: btop-desktop
-      uninstall_command: btop-desktop
-      official_support: true
+    snap:
+      packages: [btop]
+      options:
+        uninstall_command: btop
+  - id: snap-desktop
+    provider: snap
+    platforms: [linux]
+    official: true
+    hooks:
       post_install:
         - shell: snap connect btop-desktop:removable-media
-macos:
-  install_method: brew
-  install_command: btop
-  uninstall_command: btop
-  official_support: true
+    snap:
+      packages: [btop-desktop]
+      options:
+        uninstall_command: btop-desktop
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [btop]
+      options:
+        uninstall_command: btop

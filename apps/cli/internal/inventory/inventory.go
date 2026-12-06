@@ -131,11 +131,11 @@ func Build(ctx context.Context, repo Reader, options Options) (Inventory, error)
 			}
 			result.Drift = append(result.Drift, Drift{App: record.Name, Kind: "no_definition", Detail: detail})
 		}
-		config := definition.GetOSConfig()
-		if config.InstallMethod != "" {
-			item.Manager = config.InstallMethod
+		opt := definition.SelectedOption()
+		if opt.Provider != "" {
+			item.Manager = opt.Provider
 		}
-		if err := inspect(ctx, &item, config, options.Query); err != nil {
+		if err := inspect(ctx, &item, opt, options.Query); err != nil {
 			return result, err
 		}
 		if item.State == StateMissing {
@@ -187,12 +187,12 @@ func queryable(manager string) bool {
 // inspect resolves the native package identifiers of a definition and checks
 // them. It returns an error only when the context ends; every other failure
 // leaves the item unknown with a detail.
-func inspect(ctx context.Context, item *Item, config types.OSConfig, query Query) error {
-	request, parseErr := types.ResolvePackageInstall(config.InstallMethod, config.InstallCommand, config.Packages, config.Options)
+func inspect(ctx context.Context, item *Item, opt types.InstallOption, query Query) error {
+	request, parseErr := opt.ResolvePackages()
 	if parseErr == nil {
 		item.Packages = request.Packages
-	} else if len(config.Packages) > 0 {
-		item.Packages = append([]string(nil), config.Packages...)
+	} else if pkgs := opt.Packages(); len(pkgs) > 0 {
+		item.Packages = append([]string(nil), pkgs...)
 	}
 	switch {
 	case item.Manager == "unknown":
@@ -283,12 +283,12 @@ func addUnmanaged(ctx context.Context, result *Inventory, tracked []types.AppCon
 			continue
 		}
 		known[key] = true
-		config := app.GetOSConfig()
-		if !queryable(config.InstallMethod) {
+		opt := app.SelectedOption()
+		if !queryable(opt.Provider) {
 			continue
 		}
-		item := Item{Name: app.Name, ManagedBy: "none", Manager: config.InstallMethod, Packages: []string{}, State: StateUnknown}
-		if err := inspect(ctx, &item, config, options.Query); err != nil {
+		item := Item{Name: app.Name, ManagedBy: "none", Manager: opt.Provider, Packages: []string{}, State: StateUnknown}
+		if err := inspect(ctx, &item, opt, options.Query); err != nil {
 			return err
 		}
 		if item.State != StateInstalled {

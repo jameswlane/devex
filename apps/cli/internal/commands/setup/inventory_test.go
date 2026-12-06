@@ -17,7 +17,7 @@ var _ = Describe("Completion change inventory", func() {
 	var model *SetupModel
 
 	aptDefault := func(name string) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Default: true, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: name}}
+		return types.CrossPlatformApp{Name: name, Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{name}}}}}
 	}
 
 	BeforeEach(func() {

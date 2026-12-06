@@ -70,7 +70,7 @@ var _ = Describe("Implicit dependency execution contract", func() {
 			Expect(plan[0].group).To(Equal(planDependency))
 			Expect(plan[0].reason).To(Equal("databases: PostgreSQL"))
 			Expect(plan[1].app.Name).To(Equal("PostgreSQL"))
-			Expect(plan[1].app.GetOSConfig().Dependencies).To(ConsistOf("docker"))
+			Expect(plan[1].app.SelectedOption().DependsOn).To(ConsistOf("docker"))
 
 			model.refreshPluginPreviews(context.Background(), plan)
 			Expect(described).To(Equal([]pluginStep{{plugin: "package-manager-docker", command: "ensure-installed", args: []string{"--add-user"}, minVersion: "0.1.9"}}))
@@ -84,7 +84,7 @@ var _ = Describe("Implicit dependency execution contract", func() {
 
 		It("plans no Docker for a database configured to install another way", func() {
 			postgres := types.CrossPlatformApp{Name: "PostgreSQL", Category: "Databases",
-				AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "postgresql"}}
+				Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"postgresql"}}}}}
 			plan := databaseModel(catalogDocker, postgres).installPlan()
 			Expect(plan).To(HaveLen(1))
 			Expect(plan[0].app.Name).To(Equal("PostgreSQL"))

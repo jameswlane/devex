@@ -2,9 +2,11 @@ name: MongoDB
 description: MongoDB document database
 category: Databases
 default: false
-all_platforms:
-  install_method: docker
-  # The container listens on localhost only.
-  install_command: docker run -d --name mongodb --restart unless-stopped -p 127.0.0.1:27017:27017 mongo:7
-  dependencies:
-    - docker
+depends_on:
+  - docker
+install:
+  - provider: docker
+    docker:
+      packages: ['mongo:7']
+      options:
+        flags: [-d, --name=mongodb, --restart=unless-stopped, '-p=127.0.0.1:27017:27017']

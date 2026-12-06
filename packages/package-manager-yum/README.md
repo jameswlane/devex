@@ -1,6 +1,6 @@
 # DevEx YUM Package Manager Plugin
 
-YUM package manager plugin for DevEx. It serves apps whose `install_method` is
+YUM package manager plugin for DevEx. It serves apps whose install `provider` is
 `yum`, and is the required package manager plugin on CentOS.
 
 ## Supported systems

@@ -36,7 +36,7 @@ func fixtureSettings() config.CrossPlatformSettings {
 		HomeDir: GinkgoT().TempDir(),
 		ApplicationOverrides: []types.CrossPlatformApp{{
 			Name: "git", Description: "Version control", Category: "Development",
-			AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"},
+			Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"git"}}}},
 		}},
 	}
 }

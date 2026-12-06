@@ -25,6 +25,40 @@ type Template struct {
 	Desktop      *DesktopTemplate    `yaml:"desktop,omitempty"`
 }
 
+// UnmarshalYAML decodes flat template YAML, translating v2 application entries
+// through the same host-aware decoder used by directory templates.
+func (t *Template) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			switch value.Content[i].Value {
+			case "metadata", "applications", "environment", "system", "desktop":
+			default:
+				return fmt.Errorf("line %d: field %s not found in type templates.Template", value.Content[i].Line, value.Content[i].Value)
+			}
+		}
+	}
+	var raw struct {
+		Metadata     TemplateMetadata    `yaml:"metadata"`
+		Applications []yaml.Node         `yaml:"applications"`
+		Environment  EnvironmentTemplate `yaml:"environment"`
+		System       SystemTemplate      `yaml:"system"`
+		Desktop      *DesktopTemplate    `yaml:"desktop,omitempty"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	apps, err := decodeTemplateApplicationNodes(raw.Applications)
+	if err != nil {
+		return err
+	}
+	t.Metadata = raw.Metadata
+	t.Applications = apps
+	t.Environment = raw.Environment
+	t.System = raw.System
+	t.Desktop = raw.Desktop
+	return nil
+}
+
 // TemplateMetadata contains template information
 type TemplateMetadata struct {
 	Name          string   `yaml:"name"`
@@ -218,7 +252,7 @@ func (tm *TemplateManager) ValidateTemplate(template Template) error {
 	// Validate applications
 	for _, app := range template.Applications {
 		// Name-only entries are catalog references, resolved by the planner.
-		if app.Name != "" && app.InstallMethod == "" && app.InstallCommand == "" {
+		if app.Name != "" && app.InstallMethod == "" && app.InstallCommand == "" && len(app.Packages) == 0 {
 			continue
 		}
 		if err := app.Validate(); err != nil {

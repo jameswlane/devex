@@ -1,31 +1,14 @@
 /**
  * Platform utilities for maintaining synchronized platform support data
- * Ensures boolean columns stay in sync with JSON platform data
+ * Ensures boolean columns stay in sync with catalog v2 JSON platform data
  */
 
-export interface PlatformData {
-	linux?: {
-		supported?: boolean;
-		installMethod?: string;
-		installCommand?: string;
-		officialSupport?: boolean;
-		alternatives?: string[];
-	};
-	macos?: {
-		supported?: boolean;
-		installMethod?: string;
-		installCommand?: string;
-		officialSupport?: boolean;
-		alternatives?: string[];
-	};
-	windows?: {
-		supported?: boolean;
-		installMethod?: string;
-		installCommand?: string;
-		officialSupport?: boolean;
-		alternatives?: string[];
-	};
-}
+import {
+	type PlatformDocuments,
+	platformSupportFlags,
+} from "./application-platforms";
+
+export type PlatformData = PlatformDocuments;
 
 export interface PlatformSupport {
 	supportsLinux: boolean;
@@ -35,33 +18,9 @@ export interface PlatformSupport {
 
 /**
  * Extract platform support flags from JSON platform data
- * This function analyzes the platform JSON structure and determines
- * which platforms are actually supported
  */
-export function extractPlatformSupport(platforms: any): PlatformSupport {
-	const platformData = platforms as PlatformData;
-
-	return {
-		supportsLinux: !!(
-			platformData?.linux?.supported === true ||
-			(platformData?.linux &&
-				platformData.linux.supported !== false &&
-				(platformData.linux.installMethod || platformData.linux.installCommand))
-		),
-		supportsMacOS: !!(
-			platformData?.macos?.supported === true ||
-			(platformData?.macos &&
-				platformData.macos.supported !== false &&
-				(platformData.macos.installMethod || platformData.macos.installCommand))
-		),
-		supportsWindows: !!(
-			platformData?.windows?.supported === true ||
-			(platformData?.windows &&
-				platformData.windows.supported !== false &&
-				(platformData.windows.installMethod ||
-					platformData.windows.installCommand))
-		),
-	};
+export function extractPlatformSupport(platforms: unknown): PlatformSupport {
+	return platformSupportFlags(platforms);
 }
 
 /**
@@ -82,64 +41,35 @@ export function createApplicationDataWithPlatforms(
 }
 
 /**
- * Validate platform data structure
- * Ensures the platform JSON follows the expected schema
+ * Validate catalog v2 platform data structure
  */
-export function validatePlatformData(platforms: any): boolean {
-	if (!platforms || typeof platforms !== "object") {
+export function validatePlatformData(platforms: unknown): boolean {
+	if (!platforms || typeof platforms !== "object" || Array.isArray(platforms)) {
 		return false;
 	}
-
-	const validPlatforms = ["linux", "macos", "windows"];
-
-	for (const [platform, config] of Object.entries(platforms)) {
-		if (!validPlatforms.includes(platform)) {
-			continue; // Allow unknown platforms for future extensibility
+	const record = platforms as Record<string, unknown>;
+	if (!Array.isArray(record.install)) {
+		return false;
+	}
+	for (const option of record.install) {
+		if (!option || typeof option !== "object" || Array.isArray(option)) {
+			return false;
 		}
-
-		if (config && typeof config === "object") {
-			const platformConfig = config as any;
-
-			// Validate boolean fields
-			if (
-				platformConfig.supported !== undefined &&
-				typeof platformConfig.supported !== "boolean"
-			) {
-				return false;
-			}
-
-			if (
-				platformConfig.officialSupport !== undefined &&
-				typeof platformConfig.officialSupport !== "boolean"
-			) {
-				return false;
-			}
-
-			// Validate string fields
-			if (
-				platformConfig.installMethod !== undefined &&
-				typeof platformConfig.installMethod !== "string"
-			) {
-				return false;
-			}
-
-			if (
-				platformConfig.installCommand !== undefined &&
-				typeof platformConfig.installCommand !== "string"
-			) {
-				return false;
-			}
-
-			// Validate array fields
-			if (
-				platformConfig.alternatives !== undefined &&
-				!Array.isArray(platformConfig.alternatives)
-			) {
-				return false;
-			}
+		const opt = option as Record<string, unknown>;
+		if (typeof opt.provider !== "string" || !opt.provider.trim()) {
+			return false;
+		}
+		if (
+			opt.platforms !== undefined &&
+			(!Array.isArray(opt.platforms) ||
+				opt.platforms.some((value) => typeof value !== "string"))
+		) {
+			return false;
+		}
+		if (opt.official !== undefined && typeof opt.official !== "boolean") {
+			return false;
 		}
 	}
-
 	return true;
 }
 

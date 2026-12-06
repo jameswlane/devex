@@ -58,18 +58,23 @@ func dependencyKey(name string) string {
 func (m *SetupModel) languageDependencies(name string) []string {
 	for _, language := range m.languageEntries() {
 		if strings.EqualFold(language.Name, name) {
-			return language.GetOSConfig().Dependencies
+			return m.platformOption(language).DependsOn
 		}
 	}
 	return nil
 }
 
-// platformConfig is app's configuration for the platform setup runs on.
-func (m *SetupModel) platformConfig(app types.CrossPlatformApp) types.OSConfig {
+// platformOption is app's install option for the platform setup runs on.
+func (m *SetupModel) platformOption(app types.CrossPlatformApp) types.InstallOption {
 	if m.system.detectedPlatform.OS == "" {
-		return app.GetOSConfig()
+		return app.SelectedOption()
 	}
-	return osConfigForPlatform(app, m.system.detectedPlatform.OS)
+	detected := m.system.detectedPlatform
+	if detected.Architecture == "" {
+		detected.Architecture = types.CatalogArch()
+	}
+	opt, _ := app.SelectedOptionForPlatform(detected.OS, detected)
+	return opt
 }
 
 // add records the prerequisites that requester's dependencies reach.
@@ -90,19 +95,19 @@ func (d *planDependencies) walk(requester string, chain []string, dependencies [
 			continue
 		}
 		visiting[key] = true
-		cfg := d.m.platformConfig(app)
+		opt := d.m.platformOption(app)
 		if d.languages[key] {
-			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), cfg.Dependencies, visiting)
+			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), opt.DependsOn, visiting)
 			continue
 		}
-		if cfg.InstallMethod != types.InstallMethodPlugin {
+		if opt.Provider != types.InstallMethodPlugin {
 			continue
 		}
 		if d.m.system.detectedPlatform.OS != "" && !isCompatibleWithPlatform(app, d.m.system.detectedPlatform) {
 			continue
 		}
 		// A prerequisite's own prerequisites install before it.
-		d.walk(app.Name, []string{app.Name}, cfg.Dependencies, visiting)
+		d.walk(app.Name, []string{app.Name}, opt.DependsOn, visiting)
 		if _, planned := d.requesters[key]; !planned {
 			d.order = append(d.order, key)
 		}
@@ -143,40 +148,19 @@ func (d *planDependencies) prerequisitesOf(name string) []string {
 	return d.needs[dependencyKey(name)]
 }
 
-// withDependsOn returns app with names added to every configuration's
-// dependencies, so the install scheduler starts app only after them.
+// withDependsOn returns app with names added to its app-level depends_on list,
+// so every resolved install option starts only after them.
 func withDependsOn(app types.CrossPlatformApp, names []string) types.CrossPlatformApp {
 	if len(names) == 0 {
 		return app
 	}
-	add := func(cfg types.OSConfig) types.OSConfig {
-		if cfg.InstallMethod == "" {
-			return cfg
+	deps := append([]string(nil), app.DependsOn...)
+	for _, name := range names {
+		if !containsFold(deps, name) {
+			deps = append(deps, name)
 		}
-		deps := append([]string(nil), cfg.Dependencies...)
-		for _, name := range names {
-			if !containsFold(deps, name) {
-				deps = append(deps, name)
-			}
-		}
-		cfg.Dependencies = deps
-		return cfg
 	}
-	addAll := func(cfg types.OSConfig) types.OSConfig {
-		cfg = add(cfg)
-		alternatives := make([]types.OSConfig, len(cfg.Alternatives))
-		for i, alternative := range cfg.Alternatives {
-			alternatives[i] = add(alternative)
-		}
-		if len(alternatives) > 0 {
-			cfg.Alternatives = alternatives
-		}
-		return cfg
-	}
-	app.Linux = addAll(app.Linux)
-	app.MacOS = addAll(app.MacOS)
-	app.Windows = addAll(app.Windows)
-	app.AllPlatforms = addAll(app.AllPlatforms)
+	app.DependsOn = deps
 	return app
 }
 
@@ -195,14 +179,15 @@ func (m *SetupModel) withPluginStep(item planItem) planItem {
 	if item.channelErr != nil {
 		return item
 	}
-	cfg := m.platformConfig(item.app)
-	if cfg.InstallMethod != types.InstallMethodPlugin {
+	opt := m.platformOption(item.app)
+	if opt.Provider != types.InstallMethodPlugin {
 		return item
 	}
-	plugin, args, err := types.ParsePluginCommand(cfg.InstallCommand)
+	cmd := opt.InstallCommand()
+	plugin, args, err := types.ParsePluginCommand(cmd)
 	if err != nil || len(args) == 0 {
 		return item
 	}
-	item.pluginStep = &pluginStep{plugin: plugin, command: args[0], args: args[1:], minVersion: types.PluginCommandMinVersion(cfg.InstallCommand)}
+	item.pluginStep = &pluginStep{plugin: plugin, command: args[0], args: args[1:], minVersion: types.PluginCommandMinVersion(cmd)}
 	return item
 }

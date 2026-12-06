@@ -22,16 +22,18 @@ var _ = Describe("Receipt channel recording", func() {
 		repo := mocks.NewMockRepository()
 		app := types.CrossPlatformApp{
 			Name: "neovim",
-			Linux: types.OSConfig{
-				InstallMethod:   "curlpipe",
-				DownloadURL:     "https://example.invalid/nvim.tar.gz",
-				OfficialSupport: true,
-				Alternatives: []types.OSConfig{
-					{
-						Channel:        "apt-ppa",
-						InstallMethod:  "apt",
-						InstallCommand: "neovim",
-					},
+			Install: []types.InstallOption{
+				{
+					Provider:  "curlpipe",
+					Official:  true,
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/nvim.tar.gz"}},
+				},
+				{
+					ID:        "apt-ppa",
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"packages": []string{"neovim"}},
 				},
 			},
 		}

@@ -7,10 +7,13 @@ category: AI Agent Harnesses
 default: false
 desktop_environments:
   - graphical
-macos:
-  install_method: brew
-  install_command: cmux
-  uninstall_command: cmux
-  brew_cask: true
-  self_updating: true
-  official_support: true
+install:
+  - provider: brew
+    platforms: [macos]
+    official: true
+    self_updating: true
+    brew:
+      packages: [cmux]
+      options:
+        flags: [--cask]
+        uninstall_command: cmux

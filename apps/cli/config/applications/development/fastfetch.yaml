@@ -4,130 +4,138 @@ category: System Utilities
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: fastfetch
-  uninstall_command: fastfetch
-  official_support: true
-  alternatives:
-    - install_method: macports
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-windows:
-  install_method: winget
-  install_command: fastfetch
-  uninstall_command: fastfetch
-  official_support: true
-  alternatives:
-    - install_method: scoop
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-    - install_method: chocolatey
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-linux:
-  install_method: deb
-  install_command: fastfetch
-  uninstall_command: fastfetch
-  download_url: https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb
-  official_support: true
-  platform_requirements:
-    - os: debian
-      version: 11+
-      arch: amd64
-    - os: ubuntu
-      version: 20.04+
-      arch: amd64
-  post_install:
-    - shell: export PATH=$PATH:/usr/bin:/usr/local/bin && hash -r
-  alternatives:
-    - install_method: deb
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      download_url: https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-aarch64.deb
-      official_support: true
-      platform_requirements:
-        - os: debian
-          version: 11+
-          arch: arm64
-        - os: ubuntu
-          version: 20.04+
-          arch: arm64
+install:
+  - provider: deb
+    platforms: [debian@>=11/amd64, ubuntu@>=20.04/amd64]
+    official: true
+    hooks:
       post_install:
         - shell: export PATH=$PATH:/usr/bin:/usr/local/bin && hash -r
-    - install_method: apt
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: debian
-          version: 13+
-    - install_method: pacman
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: arch
-    - install_method: dnf
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: fedora
-    - install_method: emerge
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: apk
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: alpine
-    - install_method: nixpkgs
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: zypper
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: eopkg
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: xbps
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: brew
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: linux
-    - install_method: pkg
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: freebsd
-    - install_method: pkg_add
-      install_command: fastfetch
-      uninstall_command: fastfetch
-      official_support: true
-      platform_requirements:
-        - os: openbsd
+    deb:
+      packages: [fastfetch]
+      options:
+        url: https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb
+        uninstall_command: fastfetch
+  - provider: deb
+    platforms: [debian@>=11/arm64, ubuntu@>=20.04/arm64]
+    official: true
+    hooks:
+      post_install:
+        - shell: export PATH=$PATH:/usr/bin:/usr/local/bin && hash -r
+    deb:
+      packages: [fastfetch]
+      options:
+        url: https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-aarch64.deb
+        uninstall_command: fastfetch
+  - provider: apt
+    platforms: [debian@>=13]
+    official: true
+    apt:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: pacman
+    platforms: [arch]
+    official: true
+    pacman:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: dnf
+    platforms: [fedora]
+    official: true
+    dnf:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: brew
+    platforms: [linux, macos]
+    official: true
+    brew:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: pkg
+    platforms: [freebsd]
+    official: true
+    pkg:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: pkg_add
+    platforms: [openbsd]
+    official: true
+    pkg_add:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: macports
+    platforms: [macos]
+    official: true
+    macports:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    scoop:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch
+  - provider: chocolatey
+    platforms: [windows]
+    official: true
+    chocolatey:
+      packages: [fastfetch]
+      options:
+        uninstall_command: fastfetch

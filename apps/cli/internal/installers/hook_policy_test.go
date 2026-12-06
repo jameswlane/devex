@@ -22,7 +22,12 @@ var _ = Describe("Noninteractive hook policy", func() {
 
 	It("blocks unmet requirements before pre-install hooks or packages", func() {
 		GinkgoT().Setenv("DEVEX_MISSING_REQUIREMENT_TEST", "")
-		app := types.CrossPlatformApp{Name: "example", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "example", PreInstall: []types.InstallCommand{{Shell: "echo mutated"}}, SystemRequirements: types.SystemRequirements{RequiredEnvVars: []string{"DEVEX_MISSING_REQUIREMENT_TEST"}}}}
+		app := types.CrossPlatformApp{
+			Name:               "example",
+			Hooks:              types.Hooks{PreInstall: []types.InstallCommand{{Shell: "echo mutated"}}},
+			SystemRequirements: types.SystemRequirements{RequiredEnvVars: []string{"DEVEX_MISSING_REQUIREMENT_TEST"}},
+			Install:            []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"example"}}}},
+		}
 		err := InstallCrossPlatformApp(context.Background(), app, config.CrossPlatformSettings{}, nil)
 		Expect(err).To(MatchError(And(ContainSubstring("system requirements failed"), ContainSubstring("DEVEX_MISSING_REQUIREMENT_TEST"))))
 		Expect(recorder.Calls("bash")).To(BeEmpty())
@@ -61,13 +66,13 @@ var _ = Describe("Noninteractive hook policy", func() {
 
 	It("executes post-install hooks for hook-driven curlpipe apps without requiring a download URL", func() {
 		app := types.CrossPlatformApp{
-			Name: "hook-curlpipe",
-			AllPlatforms: types.OSConfig{
-				InstallMethod:    "curlpipe",
-				InstalledBinary:  "hook-tool",
-				UninstallCommand: "true",
-				PostInstall:      []types.InstallCommand{{Shell: "echo installed-via-hook"}},
-			},
+			Name:   "hook-curlpipe",
+			Verify: types.Verify{Binary: "hook-tool"},
+			Hooks:  types.Hooks{PostInstall: []types.InstallCommand{{Shell: "echo installed-via-hook"}}},
+			Install: []types.InstallOption{{
+				Provider: "curlpipe",
+				Config:   map[string]any{"options": map[string]any{"uninstall_command": "true"}},
+			}},
 		}
 		Expect(InstallCrossPlatformApp(context.Background(), app, config.CrossPlatformSettings{}, nil)).To(Succeed())
 		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{"-c", "echo installed-via-hook"}}}))

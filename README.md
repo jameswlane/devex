@@ -165,18 +165,19 @@ Custom configurations are stored under `~/.devex/`:
 
 DevEx prioritizes custom configurations in `~/.devex/`. If not found, it falls back to defaults in the `assets/` directory.
 
-#### Example: `apps.yaml`
+#### Example: `applications/editors/vscode.yaml`
 
 ```yaml
-apps:
-   - name: "Visual Studio Code"
-     description: "Code editor from Microsoft"
-     category: "Editors"
-     install_method: "apt"
-     install_command: "code"
-     dependencies:
-        - "gnome-shell"
-        - "git"
+name: Visual Studio Code
+description: Code editor from Microsoft
+category: Editors
+depends_on:
+  - git
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [code]
 ```
 
 ### Plugin Configuration

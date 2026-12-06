@@ -118,7 +118,7 @@ func matchCrossPlatformAppToReceipt(def types.CrossPlatformApp, receipt inventor
 		return types.CrossPlatformApp{}, false
 	}
 	if recMgr := strings.TrimSpace(receipt.Manager); recMgr != "" && recMgr != "unknown" {
-		if strings.EqualFold(def.GetOSConfig().InstallMethod, recMgr) {
+		if strings.EqualFold(def.SelectedOption().Provider, recMgr) {
 			return def, true
 		}
 		if inferred := channels.InferRecordedChannel(receipt, def); inferred != "" {

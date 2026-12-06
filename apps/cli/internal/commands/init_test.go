@@ -79,8 +79,11 @@ var _ = Describe("Init command configuration layout", func() {
   - name: imported-tool
     description: Imported tool
     category: development
-    install_method: apt
-    install_command: imported-tool
+    install:
+      - provider: apt
+        platforms: [linux]
+        apt:
+          packages: [imported-tool]
 environment:
   programming_languages: []
   fonts: []

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -26,7 +27,16 @@ import (
 
 var _ = Describe("Plain install package batching", func() {
 	aptApp := func(name, packages string) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Description: name + " test app", Category: "Development", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: packages, UninstallCommand: packages}}
+		return types.CrossPlatformApp{
+			Name: name, Description: name + " test app", Category: "Development",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": strings.Fields(packages),
+					"options":  map[string]any{"uninstall_command": packages},
+				},
+			}},
+		}
 	}
 
 	It("runs one apt-get update and one batched install, then each app's own lifecycle", func() {
@@ -103,7 +113,7 @@ var _ = Describe("Plain install package batching", func() {
 		keyName := filepath.Join(dir, "githubcli-archive-keyring.gpg")
 		recorder.Script("bash", []string{"-c", utils.NonInteractiveSudoShell("curl -fsSL " + keyURL + " | sudo -n gpg --dearmor -o " + keyName)}, sdktest.Response{ExitCode: 22, Stderr: "curl: (22) The requested URL returned error: 404\n"})
 		gh := aptApp("GitHub CLI", "gh")
-		gh.AllPlatforms.AptSources = []types.AptSource{{
+		gh.Install[0].Config["options"].(map[string]any)["apt_sources"] = []types.AptSource{{
 			KeySource:      keyURL,
 			KeyName:        keyName,
 			RequireDearmor: true,
@@ -112,7 +122,7 @@ var _ = Describe("Plain install package batching", func() {
 		}}
 		// A later app's source is still written although an earlier one failed.
 		other := aptApp("other", "other")
-		other.AllPlatforms.AptSources = []types.AptSource{{SourceName: filepath.Join(dir, "other.list"), SourceRepo: "deb https://example.test stable main"}}
+		other.Install[0].Config["options"].(map[string]any)["apt_sources"] = []types.AptSource{{SourceName: filepath.Join(dir, "other.list"), SourceRepo: "deb https://example.test stable main"}}
 		var ran []string
 		installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
 			ran = append(ran, app.Name)
@@ -137,11 +147,19 @@ var _ = Describe("Plain install package batching", func() {
 
 	// An app with options never enters the batch, so the batch never writes its sources.
 	unbatchedSourceApp := func(dir string) types.CrossPlatformApp {
-		gh := aptApp("GitHub CLI", "")
-		gh.AllPlatforms.Packages = []string{"gh"}
-		gh.AllPlatforms.Options = []string{"--no-install-recommends"}
-		gh.AllPlatforms.AptSources = []types.AptSource{{SourceName: filepath.Join(dir, "github-cli.list"), SourceRepo: "deb https://cli.github.com/packages stable main"}}
-		return gh
+		return types.CrossPlatformApp{
+			Name: "GitHub CLI", Description: "GitHub CLI test app", Category: "Development",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"gh"},
+					"options": map[string]any{
+						"flags":       []string{"--no-install-recommends"},
+						"apt_sources": []types.AptSource{{SourceName: filepath.Join(dir, "github-cli.list"), SourceRepo: "deb https://cli.github.com/packages stable main"}},
+					},
+				},
+			}},
+		}
 	}
 	shellCommands := func(recorder *sdktest.Recorder) []string {
 		calls := recorder.Calls("bash")
@@ -305,7 +323,7 @@ var _ = Describe("Plain install package batching", func() {
 		// Test mode reports apt, but not mise, as available.
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)
-		tool := types.CrossPlatformApp{Name: "tool", Description: "tool test app", Category: "Development", AllPlatforms: types.OSConfig{InstallMethod: "mise", InstallCommand: "node", PreInstall: []types.InstallCommand{{Shell: "true"}}}}
+		tool := types.CrossPlatformApp{Name: "tool", Description: "tool test app", Category: "Development", Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"node"}}, Hooks: types.Hooks{PreInstall: []types.InstallCommand{{Shell: "true"}}}}}}
 		batch, err := preparePackageBatch(context.Background(), []types.CrossPlatformApp{tool, aptApp("bat", "bat")}, mocks.NewMockRepository(), config.CrossPlatformSettings{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(batch.BatchInstalled).To(BeEmpty())

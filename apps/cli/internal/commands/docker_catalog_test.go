@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -54,16 +55,19 @@ var _ = Describe("Docker application catalog", func() {
 
 	DescribeTable("hands Docker Engine to the Docker plugin on each Linux distribution",
 		func(distribution string, parents []string, channel string) {
-			config := docker.LinuxConfigForDistribution(distribution, parents...)
-			Expect(config.ChannelName()).To(Equal(channel))
-			Expect(config.InstallMethod).To(Equal(types.InstallMethodPlugin))
-			Expect(config.InstallCommand).To(Equal("package-manager-docker@0.1.9 ensure-installed --add-user"))
-			Expect(config.UninstallCommand).To(Equal("package-manager-docker@0.1.10 remove-engine"))
-			Expect(config.InstalledBinary).To(Equal("docker"))
-			Expect(config.SelfUpdating).To(BeTrue())
-			Expect(config.PreInstall).To(BeEmpty())
-			Expect(config.PostInstall).To(BeEmpty())
-			Expect(config.CleanupFiles).To(BeEmpty())
+			opt, ok := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: distribution, DistributionLike: parents, Architecture: "amd64",
+			})
+			Expect(ok).To(BeTrue())
+			Expect(opt.ChannelName()).To(Equal(channel))
+			Expect(opt.Provider).To(Equal(types.InstallMethodPlugin))
+			Expect(opt.InstallCommand()).To(Equal("package-manager-docker@0.1.9 ensure-installed --add-user"))
+			Expect(opt.UninstallCommand()).To(Equal("package-manager-docker@0.1.10 remove-engine"))
+			Expect(opt.InstalledBinary()).To(Equal("docker"))
+			Expect(opt.SelfUpdating).To(BeTrue())
+			Expect(opt.Hooks.PreInstall).To(BeEmpty())
+			Expect(opt.Hooks.PostInstall).To(BeEmpty())
+			Expect(opt.CleanupFiles()).To(BeEmpty())
 		},
 		Entry("Debian", "debian", nil, "apt"),
 		Entry("Ubuntu", "ubuntu", nil, "apt"),
@@ -77,23 +81,34 @@ var _ = Describe("Docker application catalog", func() {
 	)
 
 	It("uses Docker Desktop on macOS and Windows", func() {
-		Expect(docker.MacOS.InstallMethod).To(Equal("brew"))
-		Expect(docker.MacOS.BrewCask).To(BeTrue())
-		Expect(docker.MacOS.InstallCommand).To(Equal("--cask docker"))
-		Expect(docker.MacOS.UninstallCommand).To(Equal("--cask docker"))
-		Expect(docker.Windows.UninstallCommand).To(Equal("Docker.DockerDesktop"))
-		Expect(docker.Windows.InstallMethod).To(Equal("winget"))
-		Expect(docker.Windows.InstallCommand).To(Equal("Docker.DockerDesktop"))
+		macOpt, hasMac := docker.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
+		Expect(hasMac).To(BeTrue())
+		Expect(macOpt.Provider).To(Equal("brew"))
+		Expect(slices.Contains(macOpt.Flags(), "--cask")).To(BeTrue())
+		Expect(macOpt.Packages()).To(Equal([]string{"docker"}))
+		Expect(macOpt.UninstallCommand()).To(Equal("--cask docker"))
+		winOpt, hasWin := docker.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
+		Expect(hasWin).To(BeTrue())
+		Expect(winOpt.UninstallCommand()).To(Equal("Docker.DockerDesktop"))
+		Expect(winOpt.Provider).To(Equal("winget"))
+		Expect(winOpt.InstallCommand()).To(Equal("Docker.DockerDesktop"))
 	})
-	DescribeTable("keeps apt for existing catalog applications on derivative and unmatched distros", func(name string) {
+	DescribeTable("keeps apt for existing catalog applications on Debian/Ubuntu derivative distros", func(name string) {
 		data, err := os.ReadFile(filepath.Join("..", "..", "config", "applications", "development", name+".yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
-		for _, id := range []string{"linuxmint", "pop", "elementary", "zorin", "unmatched"} {
-			Expect(app.LinuxConfigForDistribution(id).InstallMethod).To(Equal("apt"), id)
-			Expect(app.LinuxConfigForDistribution(id, "ubuntu", "debian")).To(Equal(app.Linux), id)
+		ubuntuOpt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64"})
+		Expect(ok).To(BeTrue())
+		Expect(ubuntuOpt.Provider).To(Equal("apt"))
+		for _, id := range []string{"linuxmint", "pop", "elementary", "zorin"} {
+			derivOpt, hasDeriv := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: id, DistributionLike: []string{"ubuntu", "debian"}, Architecture: "amd64"})
+			Expect(hasDeriv).To(BeTrue(), id)
+			Expect(derivOpt).To(Equal(ubuntuOpt), id)
 		}
+		fallbackOpt, hasFallback := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "unmatched", Architecture: "amd64"})
+		Expect(hasFallback).To(BeTrue(), "unmatched")
+		Expect(fallbackOpt.Provider).NotTo(BeEmpty(), "unmatched")
 	}, Entry("bat", "bat"), Entry("fzf", "fzf"), Entry("ripgrep", "ripgrep"), Entry("eza", "eza"), Entry("fd-find", "fd-find"), Entry("zoxide", "zoxide"), Entry("tldr", "tldr"))
 
 	DescribeTable("preserves curlpipe release-archive primaries on Ubuntu and Debian", func(name, distro, version string) {
@@ -101,12 +116,12 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
-		selected := app.LinuxConfigForPlatform(platform.DetectionResult{Distribution: distro, Version: version, Architecture: "amd64"})
-		Expect(selected.InstallMethod).To(Equal("curlpipe"))
-		Expect(selected).To(Equal(app.Linux))
-		Expect(installers.IsReleaseArchive(selected.DownloadURL)).To(BeTrue(), selected.DownloadURL)
-		Expect(selected.InstalledBinary).NotTo(BeEmpty())
-		Expect(selected.Destination).NotTo(BeEmpty())
+		selected, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: distro, Version: version, Architecture: "amd64"})
+		Expect(ok).To(BeTrue())
+		Expect(selected.Provider).To(Equal("curlpipe"))
+		Expect(installers.IsReleaseArchive(selected.DownloadURL())).To(BeTrue(), selected.DownloadURL())
+		Expect(selected.InstalledBinary()).NotTo(BeEmpty())
+		Expect(selected.Destination()).NotTo(BeEmpty())
 	},
 		Entry("neovim Ubuntu 22.04", "neovim", "ubuntu", "22.04"),
 		Entry("neovim Ubuntu 24.04", "neovim", "ubuntu", "24.04"),
@@ -123,9 +138,11 @@ var _ = Describe("Docker application catalog", func() {
 		// CI runners have Docker on PATH; this table runs with no engine left.
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		repo := mocks.NewMockRepository()
+		dockerOpt, hasDockerOpt := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+		Expect(hasDockerOpt).To(BeTrue())
 		installer := &recordingInstaller{uninstallErrors: map[string]error{}}
 		if uninstallFails {
-			installer.uninstallErrors[docker.Linux.UninstallCommand] = fmt.Errorf("package removal failed")
+			installer.uninstallErrors[dockerOpt.UninstallCommand()] = fmt.Errorf("package removal failed")
 		}
 		useRecordingInstaller(installer)
 		calls := 0
@@ -144,11 +161,21 @@ var _ = Describe("Docker application catalog", func() {
 		// Pin Linux apt config independently of the host distribution.
 		configPath := filepath.Join(GinkgoT().TempDir(), "docker.conf")
 		Expect(os.WriteFile(configPath, []byte("docker config"), 0600)).To(Succeed())
-		app := types.AppConfig{ConfigFiles: []types.ConfigFile{{Destination: configPath}}, BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "apt", InstallCommand: docker.Linux.InstallCommand, UninstallCommand: docker.Linux.UninstallCommand}
+		app := types.AppConfig{ConfigFiles: []types.ConfigFile{{Destination: configPath}}, BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "apt", InstallCommand: dockerOpt.InstallCommand(), UninstallCommand: dockerOpt.UninstallCommand()}
 		Expect(repo.SaveApp(app)).To(Succeed())
-		definition, err := json.Marshal(types.CrossPlatformApp{Name: "Docker", AllPlatforms: types.OSConfig{
-			InstallMethod: app.InstallMethod, InstallCommand: app.InstallCommand, UninstallCommand: app.UninstallCommand, ConfigFiles: app.ConfigFiles,
-		}})
+		definition, err := json.Marshal(types.CrossPlatformApp{
+			Name:        "Docker",
+			ConfigFiles: app.ConfigFiles,
+			Install: []types.InstallOption{{
+				Provider: app.InstallMethod,
+				Config: map[string]any{
+					"options": map[string]any{
+						"command":           app.InstallCommand,
+						"uninstall_command": app.UninstallCommand,
+					},
+				},
+			}},
+		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(repo.Set("installed-app-definition:docker", string(definition))).To(Succeed())
 		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
@@ -196,7 +223,13 @@ var _ = Describe("Docker application catalog", func() {
 		// A definition saved by an older DevEx keeps its older uninstall command.
 		saved := "package-manager-docker@0.1.9 remove-engine"
 		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "plugin", UninstallCommand: saved})).To(Succeed())
-		definition, err := json.Marshal(types.CrossPlatformApp{Name: "Docker", AllPlatforms: types.OSConfig{InstallMethod: "plugin", UninstallCommand: saved}})
+		definition, err := json.Marshal(types.CrossPlatformApp{
+			Name: "Docker",
+			Install: []types.InstallOption{{
+				Provider: "plugin",
+				Config:   map[string]any{"options": map[string]any{"uninstall_command": saved}},
+			}},
+		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(repo.Set("installed-app-definition:docker", string(definition))).To(Succeed())
 
@@ -228,9 +261,20 @@ var _ = Describe("Docker application catalog", func() {
 			Skip("Linux Docker Engine data")
 		}
 		repo := mocks.NewMockRepository()
-		definition, err := json.Marshal(types.CrossPlatformApp{Name: "Docker", AllPlatforms: types.OSConfig{
-			InstallMethod: "apt", InstallCommand: docker.Linux.InstallCommand, UninstallCommand: docker.Linux.UninstallCommand,
-		}})
+		dockerOpt, hasDockerOpt := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+		Expect(hasDockerOpt).To(BeTrue())
+		definition, err := json.Marshal(types.CrossPlatformApp{
+			Name: "Docker",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"options": map[string]any{
+						"command":           dockerOpt.InstallCommand(),
+						"uninstall_command": dockerOpt.UninstallCommand(),
+					},
+				},
+			}},
+		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "apt"})).To(Succeed())
 		Expect(repo.Set("installed-app-definition:docker", string(definition))).To(Succeed())

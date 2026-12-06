@@ -375,18 +375,21 @@ nano ~/.devex/applications.yaml
 Example custom application:
 
 ```yaml
-applications:
-  development:
-    - name: my-custom-tool
-      description: "My custom development tool"
-      category: "Custom Tools"
-      default: false
-      linux:
-        install_method: curlpipe
-        install_command: "https://install.my-tool.com/install.sh"
-      macos:
-        install_method: brew
-        install_command: my-tool
+# ~/.config/devex/config/applications/custom/my-custom-tool.yaml
+name: my-custom-tool
+description: "My custom development tool"
+category: "Custom Tools"
+default: false
+install:
+  - provider: curlpipe
+    platforms: [linux]
+    curlpipe:
+      options:
+        url: "https://install.my-tool.com/install.sh"
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [my-tool]
 ```
 
 ### Theme Configuration

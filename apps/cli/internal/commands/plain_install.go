@@ -46,13 +46,13 @@ var nativeInstaller = installers.GetInstaller
 
 // Query the native manager rather than trusting a potentially stale tracking row.
 var nativeApplicationInstalled = func(ctx context.Context, app types.CrossPlatformApp) (bool, error) {
-	cfg := app.GetOSConfig()
-	if cfg.InstallMethod != "apt" && cfg.InstallMethod != "dnf" && cfg.InstallMethod != "pacman" && cfg.InstallMethod != "zypper" {
+	opt := app.SelectedOption()
+	if opt.Provider != "apt" && opt.Provider != "dnf" && opt.Provider != "pacman" && opt.Provider != "zypper" {
 		return false, nil
 	}
-	installer := nativeInstaller(ctx, cfg.InstallMethod)
+	installer := nativeInstaller(ctx, opt.Provider)
 	if installer == nil {
-		return false, fmt.Errorf("no installer for %s", cfg.InstallMethod)
+		return false, fmt.Errorf("no installer for %s", opt.Provider)
 	}
 	// Query what status queries: structured packages and the selected kind.
 	return installer.IsInstalled(app.ToLegacyAppConfig().PackageQueryCommand())
@@ -256,7 +256,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 func declaredSandboxPrerequisites(apps []types.CrossPlatformApp) map[string]bool {
 	declared := map[string]bool{}
 	for _, app := range apps {
-		for _, name := range app.GetOSConfig().SandboxPrerequisites {
+		for _, name := range app.SelectedOption().SandboxPrerequisites {
 			declared[strings.ToLower(strings.TrimSpace(name))] = true
 		}
 	}

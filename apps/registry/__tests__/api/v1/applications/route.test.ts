@@ -82,18 +82,27 @@ const mockApplication = {
 	githubPath: "/path/to/app",
 	// Stored as the YAML catalog writes it (scripts/sync-database.ts)
 	platforms: {
-		linux: {
-			install_method: "apt",
-			install_command: "test-app",
-			uninstall_command: "test-app",
-			official_support: true,
-			platform_requirements: [{ os: "debian" }],
-			alternatives: [{ install_method: "dnf", install_command: "test-app" }],
-		},
-		macos: {
-			install_method: "brew",
-			install_command: "test-app",
-		},
+		install: [
+			{
+				provider: "apt",
+				platforms: ["debian"],
+				official: true,
+				apt: {
+					packages: ["test-app"],
+					options: { uninstall_command: "test-app" },
+				},
+			},
+			{
+				provider: "dnf",
+				platforms: ["fedora"],
+				dnf: { packages: ["test-app"] },
+			},
+			{
+				provider: "brew",
+				platforms: ["macos"],
+				brew: { packages: ["test-app"] },
+			},
+		],
 	},
 	createdAt: new Date(),
 	updatedAt: new Date(),
@@ -108,14 +117,14 @@ const mockFormattedApplication = {
 	default: false,
 	tags: ["test", "development"],
 	platforms: {
-		linux: {
-			supported: true,
-			installMethod: "apt",
-			installCommand: "apt install test-app",
-			officialSupport: true,
-		},
-		macos: { supported: false },
-		windows: { supported: false },
+		install: [
+			{
+				provider: "apt",
+				platforms: ["debian"],
+				official: true,
+				apt: { packages: ["test-app"] },
+			},
+		],
 	},
 	githubUrl: "https://github.com/test/app",
 };
@@ -339,11 +348,10 @@ describe("/api/v1/applications", () => {
 			const response = await GET(req);
 			const data = await response.json();
 
-			// Platform information is now embedded in the JSON platforms field
+			// Catalog v2 install options are embedded in the JSON platforms field
 			expect(data.items[0]).toHaveProperty("platforms");
-			expect(data.items[0].platforms).toHaveProperty("linux");
-			expect(data.items[0].platforms).toHaveProperty("macos");
-			expect(data.items[0].platforms).toHaveProperty("windows");
+			expect(data.items[0].platforms).toHaveProperty("install");
+			expect(Array.isArray(data.items[0].platforms.install)).toBe(true);
 		});
 
 		it("should order results correctly", async () => {
@@ -418,22 +426,27 @@ describe("/api/v1/applications", () => {
 					desktopEnvironments: ["gnome"],
 					githubPath: "/path/to/app",
 					platforms: {
-						linux: {
-							install_method: "apt",
-							install_command: "test-app",
-							uninstall_command: "test-app",
-							official_support: true,
-							platform_requirements: [{ os: "debian" }],
-							alternatives: [
-								{ install_method: "dnf", install_command: "test-app" },
-							],
-						},
-						macos: {
-							install_method: "brew",
-							install_command: "test-app",
-							alternatives: [],
-						},
-						windows: null,
+						install: [
+							{
+								provider: "apt",
+								platforms: ["debian"],
+								official: true,
+								apt: {
+									packages: ["test-app"],
+									options: { uninstall_command: "test-app" },
+								},
+							},
+							{
+								provider: "dnf",
+								platforms: ["fedora"],
+								dnf: { packages: ["test-app"] },
+							},
+							{
+								provider: "brew",
+								platforms: ["macos"],
+								brew: { packages: ["test-app"] },
+							},
+						],
 					},
 				}),
 			]);

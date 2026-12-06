@@ -24,10 +24,11 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 	DescribeTable("selects the upstream-documented method",
 		func(name, distro, version, method string, like ...string) {
 			app := load(name)
-			config := app.LinuxConfigForPlatform(platform.DetectionResult{
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
 				Distribution: distro, DistributionLike: like, Version: version, Architecture: "amd64",
 			})
-			Expect(config.InstallMethod).To(Equal(method))
+			Expect(ok).To(BeTrue())
+			Expect(opt.Provider).To(Equal(method))
 		},
 		Entry("LazyGit on Fedora", "lazygit", "fedora", "44", "dnf"),
 		Entry("LazyGit on CentOS Stream", "lazygit", "centos", "9", "dnf", "rhel", "fedora"),
@@ -54,22 +55,24 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 			"opensuse-tumbleweed": "/openSUSE_Factory/devel:languages:go.repo",
 			"opensuse-leap":       "/$VERSION_ID/devel:languages:go.repo",
 		} {
-			config := app.LinuxConfigForPlatform(platform.DetectionResult{Distribution: distro, DistributionLike: []string{"suse", "opensuse"}, Version: "16.0", Architecture: "amd64"})
-			Expect(config.InstallMethod).To(Equal("zypper"), distro)
-			Expect(config.PreInstall).NotTo(BeEmpty(), distro)
-			Expect(config.PreInstall[0].Shell).To(ContainSubstring(repo), distro)
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: distro, DistributionLike: []string{"suse", "opensuse"}, Version: "16.0", Architecture: "amd64"})
+			Expect(ok).To(BeTrue(), distro)
+			Expect(opt.Provider).To(Equal("zypper"), distro)
+			Expect(opt.Hooks.PreInstall).NotTo(BeEmpty(), distro)
+			Expect(opt.Hooks.PreInstall[0].Shell).To(ContainSubstring(repo), distro)
 		}
 	})
 
-	It("adds no third-party APT repository for Ghostty on older Debian and Ubuntu", func() {
+	It("falls back to snap without third-party APT sources for Ghostty on older Debian and Ubuntu", func() {
 		app := load("ghostty")
 		for _, detected := range []platform.DetectionResult{
 			{Distribution: "debian", Version: "12", Architecture: "amd64"},
 			{Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "22.04", Architecture: "amd64"},
 		} {
-			config := app.LinuxConfigForPlatform(detected)
-			Expect(config.InstallMethod).To(Equal("apt"), detected.Distribution)
-			Expect(config.AptSources).To(BeEmpty(), detected.Distribution)
+			opt, ok := app.SelectedOptionForPlatform("linux", detected)
+			Expect(ok).To(BeTrue(), detected.Distribution)
+			Expect(opt.Provider).To(Equal("snap"), detected.Distribution)
+			Expect(opt.AptSources()).To(BeEmpty(), detected.Distribution)
 		}
 	})
 
@@ -80,9 +83,10 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 			"ghostty": "dnf copr enable -y scottames/ghostty",
 		} {
 			app := load(name)
-			config := app.LinuxConfigForPlatform(fedora)
-			Expect(config.PreInstall).NotTo(BeEmpty(), name)
-			Expect(config.PreInstall[0].Shell).To(Equal(copr), name)
+			opt, ok := app.SelectedOptionForPlatform("linux", fedora)
+			Expect(ok).To(BeTrue(), name)
+			Expect(opt.Hooks.PreInstall).NotTo(BeEmpty(), name)
+			Expect(opt.Hooks.PreInstall[0].Shell).To(Equal(copr), name)
 		}
 	})
 })

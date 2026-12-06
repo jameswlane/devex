@@ -17,6 +17,6 @@ var _ = Describe("Legacy download verification metadata", func() {
 		Expect(app.Verification.Policy).To(Equal("required"))
 		Expect(app.Verification.SHA256).To(Equal("expected"))
 		converted := config.CrossPlatformAppFromLegacy(*app)
-		Expect(converted.AllPlatforms.Verification).To(Equal(app.Verification))
+		Expect(converted.SelectedOption().Verification()).To(Equal(app.Verification))
 	})
 })

@@ -168,40 +168,28 @@ func TestGetAvailableDesktopApps(t *testing.T) {
 						Category:            "Utility", // Use exact category from isDesktopApp
 						Default:             false,
 						DesktopEnvironments: []string{"gnome"},
-						Linux: types.OSConfig{
-							InstallMethod:  "apt",
-							InstallCommand: "gnome-tweaks",
-						},
+						Install:             []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gnome-tweaks"}}}},
 					},
 					{
 						Name:                "KDE Connect",
 						Category:            "Communication",
 						Default:             false,
 						DesktopEnvironments: []string{"kde", "gnome", "xfce"},
-						Linux: types.OSConfig{
-							InstallMethod:  "apt",
-							InstallCommand: "kdeconnect",
-						},
+						Install:             []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"kdeconnect"}}}},
 					},
 					{
 						Name:                "Universal Browser",
 						Category:            "Browsers",
 						Default:             false,
 						DesktopEnvironments: []string{"all"},
-						Linux: types.OSConfig{
-							InstallMethod:  "apt",
-							InstallCommand: "browser",
-						},
+						Install:             []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"browser"}}}},
 					},
 					{
 						Name:     "Legacy App",
 						Category: "Utility", // Use exact category from isDesktopApp
 						Default:  false,
 						// No DesktopEnvironments field
-						Linux: types.OSConfig{
-							InstallMethod:  "apt",
-							InstallCommand: "legacy-app",
-						},
+						Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"legacy-app"}}}},
 					},
 				},
 			},
@@ -242,20 +230,14 @@ func TestGetAvailableDesktopApps(t *testing.T) {
 						Category:            "Utility", // Use exact category from isDesktopApp
 						Default:             false,
 						DesktopEnvironments: []string{"gnome"},
-						Linux: types.OSConfig{
-							InstallMethod:  "apt",
-							InstallCommand: "gnome-tweaks",
-						},
+						Install:             []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gnome-tweaks"}}}},
 					},
 					{
 						Name:                "KDE Connect",
 						Category:            "Communication",
 						Default:             false,
 						DesktopEnvironments: []string{"kde", "gnome", "xfce"},
-						Linux: types.OSConfig{
-							InstallMethod:  "apt",
-							InstallCommand: "kdeconnect",
-						},
+						Install:             []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"kdeconnect"}}}},
 					},
 				},
 			},

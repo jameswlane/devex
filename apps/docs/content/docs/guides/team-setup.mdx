@@ -87,8 +87,10 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
         applications:
           development:
             - name: node
-              install_method: mise
-              install_command: node@lts
+              install:
+                - provider: mise
+                  mise:
+                    packages: [node@lts]
               default: true
               
             - name: pnpm
@@ -111,13 +113,17 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
         applications:
           development:
             - name: python
-              install_method: mise
-              install_command: python@3.11
+              install:
+                - provider: mise
+                  mise:
+                    packages: [python@3.11]
               default: true
               
             - name: go
-              install_method: mise
-              install_command: go@latest
+              install:
+                - provider: mise
+                  mise:
+                    packages: [go@latest]
               default: true
               
           databases:
@@ -187,9 +193,11 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
           
         - name: xcode
           default: true
-          macos:
-            install_method: mas
-            install_command: "497799835"
+          install:
+            - provider: mas
+              platforms: [macos]
+              mas:
+                packages: ["497799835"]
     ```
   </Step>
 </Steps>
@@ -334,13 +342,17 @@ Configure DevEx for GitHub Codespaces:
 applications:
   development:
     - name: node
-      install_method: mise
-      install_command: node@lts
       default: true
+      install:
+        - provider: mise
+          mise:
+            packages: [node@lts]
     - name: python
-      install_method: mise
-      install_command: python@3.11
       default: true
+      install:
+        - provider: mise
+          mise:
+            packages: [python@3.11]
 ```
 
 ## CI/CD Integration
@@ -519,15 +531,17 @@ devex update apply --group all --after-validation
     **Problem**: Team members have different tool versions
     
     **Solution**:
-    ```bash
+    ```yaml
     # Pin versions in team configuration
     applications:
       development:
         - name: node
-          install_method: mise
-          install_command: node@18.17.0  # Specific version
-          global: true
-    
+          install:
+            - provider: mise
+              mise:
+                packages: [node@18.17.0]  # Specific version
+    ```
+    ```bash
     # Verify team alignment
     devex report versions --team
     ```
@@ -541,15 +555,19 @@ devex update apply --group all --after-validation
     applications:
       development:
         - name: universal-tool
-          linux:
-            install_method: apt
-            install_command: tool-name
-          macos:
-            install_method: brew
-            install_command: tool-name
-          windows:
-            install_method: winget
-            install_command: Publisher.ToolName
+          install:
+            - provider: apt
+              platforms: [debian, ubuntu]
+              apt:
+                packages: [tool-name]
+            - provider: brew
+              platforms: [macos]
+              brew:
+                packages: [tool-name]
+            - provider: winget
+              platforms: [windows]
+              winget:
+                packages: [Publisher.ToolName]
     ```
   </Tab>
   

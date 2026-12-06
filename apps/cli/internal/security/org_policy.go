@@ -323,40 +323,72 @@ func (p *OrgPolicy) CheckApp(app types.CrossPlatformApp) error {
 	if err := p.checkRules(p.Applications, "applications", app.Name); err != nil {
 		return err
 	}
-	return p.checkOSConfig(app.GetOSConfig())
+	return p.checkOption(app.SelectedOption())
 }
 
-// CheckAppConfig applies application policy to the legacy installation shape.
+// CheckAppConfig applies application policy to the flat AppConfig shape.
 func (p *OrgPolicy) CheckAppConfig(app types.AppConfig) error {
 	if p == nil {
 		return nil
 	}
-	return p.CheckApp(types.CrossPlatformApp{Name: app.Name, AllPlatforms: types.OSConfig{
-		InstallMethod: app.InstallMethod, InstallCommand: app.InstallCommand,
-		InstallScope: app.InstallScope, SelfUpdating: app.SelfUpdating,
-		UninstallCommand: app.UninstallCommand, Packages: app.Packages, Options: app.Options,
-		Dependencies: app.Dependencies, PreInstall: app.PreInstall, PostInstall: app.PostInstall,
-		ConfigFiles: app.ConfigFiles, Themes: app.Themes, AptSources: app.AptSources, CleanupFiles: app.CleanupFiles,
-		Conflicts: app.Conflicts, DownloadURL: app.DownloadURL, Verification: app.Verification,
-		Destination: app.InstallDir,
-	}})
+	opts := map[string]any{}
+	if len(app.Options) > 0 {
+		opts["flags"] = app.Options
+	}
+	if app.UninstallCommand != "" {
+		opts["uninstall_command"] = app.UninstallCommand
+	}
+	if app.DownloadURL != "" {
+		opts["url"] = app.DownloadURL
+	}
+	if len(app.AptSources) > 0 {
+		opts["apt_sources"] = app.AptSources
+	}
+	if len(app.CleanupFiles) > 0 {
+		opts["cleanup_files"] = app.CleanupFiles
+	}
+	if app.InstallDir != "" {
+		opts["destination"] = app.InstallDir
+	}
+	if app.Verification != (sdk.ArtifactVerification{}) {
+		opts["verification"] = app.Verification
+	}
+	pkgs := app.Packages
+	if len(pkgs) == 0 && app.InstallCommand != "" {
+		pkgs = strings.Fields(app.InstallCommand)
+	}
+	return p.CheckApp(types.CrossPlatformApp{
+		Name:        app.Name,
+		DependsOn:   app.Dependencies,
+		Conflicts:   app.Conflicts,
+		ConfigFiles: app.ConfigFiles,
+		Themes:      app.Themes,
+		Hooks:       types.Hooks{PreInstall: app.PreInstall, PostInstall: app.PostInstall},
+		Verify:      types.Verify{Binary: app.InstalledBinary},
+		Install: []types.InstallOption{{
+			Provider:     app.InstallMethod,
+			Scope:        app.InstallScope,
+			SelfUpdating: app.SelfUpdating,
+			Config:       types.ProviderConfig(pkgs, opts),
+		}},
+	})
 }
 
-// checkOSConfig checks the configuration GetOSConfig selected for this
-// platform; unused alternatives never run, so they are not checked.
-func (p *OrgPolicy) checkOSConfig(config types.OSConfig) error {
-	if err := p.checkRules(p.InstallMethods, "install_methods", config.InstallMethod); err != nil {
+// checkOption checks the option SelectedOption chose for this platform;
+// unselected options never run, so they are not checked.
+func (p *OrgPolicy) checkOption(opt types.InstallOption) error {
+	if err := p.checkRules(p.InstallMethods, "install_methods", opt.Provider); err != nil {
 		return err
 	}
-	if err := p.CheckPlugin(types.InstallPluginName(config.InstallMethod, config.InstallCommand)); err != nil {
+	if err := p.CheckPlugin(types.InstallPluginName(opt.Provider, opt.InstallCommand())); err != nil {
 		return err
 	}
-	for _, source := range appSources(config) {
+	for _, source := range appSources(opt) {
 		if err := p.checkSource(source); err != nil {
 			return err
 		}
 	}
-	for _, hook := range append(append([]types.InstallCommand{}, config.PreInstall...), config.PostInstall...) {
+	for _, hook := range append(append([]types.InstallCommand{}, opt.Hooks.PreInstall...), opt.Hooks.PostInstall...) {
 		if err := p.CheckHook(hook.Shell, sdk.OperationScope(hook.Scope)); err != nil {
 			return err
 		}
@@ -364,7 +396,7 @@ func (p *OrgPolicy) checkOSConfig(config types.OSConfig) error {
 	return nil
 }
 
-func appSources(config types.OSConfig) []string {
+func appSources(opt types.InstallOption) []string {
 	var sources []string
 	// Fields may hold more than a URL, such as an APT source line
 	// "deb [signed-by=...] https://repo suite main", so check every token.
@@ -378,19 +410,20 @@ func appSources(config types.OSConfig) []string {
 			}
 		}
 	}
-	add(config.InstallCommand, config.DownloadURL, config.BrewTap, config.Verification.SignatureURL, config.Verification.PublicKeyPath)
-	for _, source := range config.AptSources {
+	verif := opt.Verification()
+	add(opt.InstallCommand(), opt.DownloadURL(), opt.BrewTap(), verif.SignatureURL, verif.PublicKeyPath)
+	for _, source := range opt.AptSources() {
 		add(source.KeySource, source.SourceRepo)
 	}
-	for _, file := range config.ConfigFiles {
+	for _, file := range opt.ConfigFiles {
 		add(file.Source)
 	}
-	for _, theme := range config.Themes {
+	for _, theme := range opt.Themes {
 		for _, file := range theme.Files {
 			add(file.Source)
 		}
 	}
-	for _, hook := range append(append([]types.InstallCommand{}, config.PreInstall...), config.PostInstall...) {
+	for _, hook := range append(append([]types.InstallCommand{}, opt.Hooks.PreInstall...), opt.Hooks.PostInstall...) {
 		if hook.Copy != nil {
 			add(hook.Copy.Source)
 		}

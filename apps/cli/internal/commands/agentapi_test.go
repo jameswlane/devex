@@ -26,7 +26,17 @@ var _ = Describe("Agent JSON command adapters", func() {
 		viper.Reset()
 		out.Reset()
 		repo = mocks.NewMockRepository()
-		settings = config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir(), ApplicationOverrides: []types.CrossPlatformApp{{Name: "tool", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "tool", UninstallCommand: "tool"}}}}
+		settings = config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir(), ApplicationOverrides: []types.CrossPlatformApp{{
+			Name: "tool",
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config: map[string]any{
+					"packages": []string{"tool"},
+					"options":  map[string]any{"uninstall_command": "tool"},
+				},
+			}},
+		}}}
 	})
 	AfterEach(func() { viper.Reset() })
 	run := func(cmd *cobra.Command, args ...string) error {

@@ -35,7 +35,16 @@ var _ = BeforeEach(func() {
 
 var _ = Describe("Automated setup package batching", func() {
 	aptApp := func(name, packages string) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Description: name + " test app", Category: "Development", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: packages, UninstallCommand: packages}}
+		return types.CrossPlatformApp{
+			Name: name, Description: name + " test app", Category: "Development",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": strings.Fields(packages),
+					"options":  map[string]any{"uninstall_command": packages},
+				},
+			}},
+		}
 	}
 
 	It("runs one apt-get update and one batched install, then each app's own lifecycle", func() {
@@ -121,10 +130,19 @@ var _ = Describe("Automated setup package batching", func() {
 		dir := GinkgoT().TempDir()
 		source := filepath.Join(dir, "github-cli.list")
 		// Options keep the app out of the batch, so the batch never writes its sources.
-		gh := aptApp("GitHub CLI", "")
-		gh.AllPlatforms.Packages = []string{"gh"}
-		gh.AllPlatforms.Options = []string{"--no-install-recommends"}
-		gh.AllPlatforms.AptSources = []types.AptSource{{SourceName: source, SourceRepo: "deb https://cli.github.com/packages stable main"}}
+		gh := types.CrossPlatformApp{
+			Name: "GitHub CLI", Description: "GitHub CLI test app", Category: "Development",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"gh"},
+					"options": map[string]any{
+						"flags":       []string{"--no-install-recommends"},
+						"apt_sources": []types.AptSource{{SourceName: source, SourceRepo: "deb https://cli.github.com/packages stable main"}},
+					},
+				},
+			}},
+		}
 		var written bool
 		installAutomatedApp = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
 			for _, call := range recorder.Calls("bash") {

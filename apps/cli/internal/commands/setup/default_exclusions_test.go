@@ -28,16 +28,16 @@ var _ = Describe("Default exclusion configuration", func() {
 	BeforeEach(func() {
 		viper.Reset()
 		settings = config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
-			{Name: "bat", Default: true, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "bat"}},
-			{Name: "gh", Default: true, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "gh"}},
-			{Name: "macos-only", Default: true, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "macos-only"}},
+			{Name: "bat", Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"bat"}}}}},
+			{Name: "gh", Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gh"}}}}},
+			{Name: "macos-only", Default: true, Install: []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"macos-only"}}}}},
 		}}
 		DeferCleanup(viper.Reset)
 	})
 
 	It("plans only defaults compatible with the detected platform in an automated run", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
-			Name: "everywhere", Default: true, AllPlatforms: types.OSConfig{InstallMethod: "mise", InstallCommand: "everywhere@latest"},
+			Name: "everywhere", Default: true, Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"everywhere@latest"}}}},
 		})
 		model, err := createAutomatedSetupModel(mocks.NewMockRepository(), settings)
 		Expect(err).NotTo(HaveOccurred())

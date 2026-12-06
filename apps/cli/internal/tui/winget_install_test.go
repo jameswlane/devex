@@ -36,45 +36,45 @@ var _ = Describe("Interactive winget install", func() {
 		DeferCleanup(func() { installPackagesWithPlugin = original })
 	})
 
-	install := func(osConfig types.OSConfig) error {
+	install := func(opt types.InstallOption) error {
 		app := types.CrossPlatformApp{Name: "Claude Code"}
-		return installer.executeInstallCommand(context.Background(), app, &osConfig)
+		return installer.executeInstallCommand(context.Background(), app, &opt)
 	}
 
 	It("sends the package ID to the winget plugin, under the install deadline, instead of running it as a command", func() {
-		Expect(install(types.OSConfig{InstallMethod: "winget", InstallCommand: "Anthropic.ClaudeCode"})).To(Succeed())
-		Expect(requests).To(Equal([]request{{method: "winget", command: "Anthropic.ClaudeCode", deadline: true}}))
+		Expect(install(types.InstallOption{Provider: "winget", Config: map[string]any{"packages": []string{"Anthropic.ClaudeCode"}}})).To(Succeed())
+		Expect(requests).To(Equal([]request{{method: "winget", packages: []string{"Anthropic.ClaudeCode"}, deadline: true}}))
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 
 	It("passes structured packages and scope options to the plugin unchanged", func() {
-		Expect(install(types.OSConfig{InstallMethod: "winget", Packages: []string{"Docker.DockerDesktop"}, Options: []string{"--scope=machine"}})).To(Succeed())
+		Expect(install(types.InstallOption{Provider: "winget", Config: map[string]any{"packages": []string{"Docker.DockerDesktop"}, "options": map[string]any{"flags": []string{"--scope=machine"}}}})).To(Succeed())
 		Expect(requests).To(Equal([]request{{method: "winget", packages: []string{"Docker.DockerDesktop"}, options: []string{"--scope=machine"}, deadline: true}}))
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 
 	It("returns the plugin's failure", func() {
 		installPackagesWithPlugin = func(context.Context, string, string, []string, []string) error { return errors.New("winget exit 1") }
-		Expect(install(types.OSConfig{InstallMethod: "winget", InstallCommand: "Ollama.Ollama"})).To(MatchError("winget exit 1"))
+		Expect(install(types.InstallOption{Provider: "winget", Config: map[string]any{"packages": []string{"Ollama.Ollama"}}})).To(MatchError("winget exit 1"))
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 
 	It("reports an unavailable winget plugin without running a command", func() {
 		installPackagesWithPlugin = originalInstallPackagesWithPlugin
-		Expect(install(types.OSConfig{InstallMethod: "winget", InstallCommand: "Anthropic.ClaudeCode"})).To(MatchError(ContainSubstring("package-manager-winget is unavailable")))
+		Expect(install(types.InstallOption{Provider: "winget", Config: map[string]any{"packages": []string{"Anthropic.ClaudeCode"}}})).To(MatchError(ContainSubstring("package-manager-winget is unavailable")))
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 
 	It("rejects a package manager that has no plugin instead of running its package name (#813)", func() {
 		for _, method := range []string{"scoop", "chocolatey"} {
-			Expect(install(types.OSConfig{InstallMethod: method, InstallCommand: "lazydocker"})).To(MatchError(ContainSubstring("install method '" + method + "' is not supported")))
+			Expect(install(types.InstallOption{Provider: method, Config: map[string]any{"packages": []string{"lazydocker"}}})).To(MatchError(ContainSubstring("install method '" + method + "' is not supported")))
 		}
 		Expect(requests).To(BeEmpty())
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 
 	It("still runs a script method's command", func() {
-		Expect(install(types.OSConfig{InstallMethod: "script", InstallCommand: "echo hi"})).To(Succeed())
+		Expect(install(types.InstallOption{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "echo hi"}}})).To(Succeed())
 		Expect(executor.GetCommands()).To(ContainElement(ContainSubstring("echo hi")))
 	})
 })

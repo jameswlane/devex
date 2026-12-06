@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/fs"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // ApplicationLoader loads an application catalog from configuration tiers ordered
@@ -36,6 +38,33 @@ func (FileApplicationLoader) LoadApplications(configDirs []string) ([]types.Cros
 	return apps, nil
 }
 
+func readConfigYAML(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	if info.Size() > maxFileSize {
+		return nil, fmt.Errorf("configuration file %s exceeds maximum size (%d bytes)", path, maxFileSize)
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // paths come from configuration tiers
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return data, nil
+}
+
+func validateAppShellActions(app types.CrossPlatformApp) error {
+	if err := app.Hooks.Validate(); err != nil {
+		return err
+	}
+	for _, opt := range app.Install {
+		if err := opt.ValidateShellActions(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func loadCrossPlatformAppDirectory(dir string) ([]types.CrossPlatformApp, error) {
 	files, err := configFilesIfPresent(dir, 4)
 	if err != nil {
@@ -45,21 +74,19 @@ func loadCrossPlatformAppDirectory(dir string) ([]types.CrossPlatformApp, error)
 	apps := make([]types.CrossPlatformApp, 0, len(files))
 	for _, relativePath := range files {
 		path := filepath.Join(dir, relativePath)
-		fileViper, err := loadYamlFileToViper(path)
+		data, err := readConfigYAML(path)
 		if err != nil {
 			return nil, fmt.Errorf("load application config %s: %w", path, err)
 		}
 		var app types.CrossPlatformApp
-		if err := fileViper.Unmarshal(&app); err != nil {
+		if err := yaml.Unmarshal(data, &app); err != nil {
 			return nil, fmt.Errorf("decode application config %s: %w", path, err)
 		}
 		if strings.TrimSpace(app.Name) == "" {
 			return nil, fmt.Errorf("application config %s must define name", path)
 		}
-		for _, osConfig := range []types.OSConfig{app.AllPlatforms, app.Linux, app.MacOS, app.Windows} {
-			if err := osConfig.ValidateShellActions(); err != nil {
-				return nil, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
-			}
+		if err := validateAppShellActions(app); err != nil {
+			return nil, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
 		}
 		apps = append(apps, app)
 	}
@@ -75,42 +102,23 @@ func loadEnvironmentAppDirectory(dir string) ([]types.CrossPlatformApp, error) {
 	apps := make([]types.CrossPlatformApp, 0, len(files))
 	for _, relativePath := range files {
 		path := filepath.Join(dir, relativePath)
-		fileViper, err := loadYamlFileToViper(path)
+		data, err := readConfigYAML(path)
 		if err != nil {
 			return nil, fmt.Errorf("load environment config %s: %w", path, err)
 		}
-		app, err := decodeEnvironmentApp(path, fileViper)
-		if err != nil {
-			return nil, err
+		var app types.CrossPlatformApp
+		if err := yaml.Unmarshal(data, &app); err != nil {
+			return nil, fmt.Errorf("decode environment config %s: %w", path, err)
+		}
+		if strings.TrimSpace(app.Name) == "" {
+			return nil, fmt.Errorf("environment config %s must define name", path)
+		}
+		if err := validateAppShellActions(app); err != nil {
+			return nil, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
 		}
 		apps = append(apps, app)
 	}
 	return apps, nil
-}
-
-// decodeEnvironmentApp decodes one programming-language or shell definition,
-// which may use either the cross-platform or the flat legacy layout.
-func decodeEnvironmentApp(path string, fileViper *viper.Viper) (types.CrossPlatformApp, error) {
-	var app types.CrossPlatformApp
-	if err := fileViper.Unmarshal(&app); err != nil {
-		return app, fmt.Errorf("decode environment config %s: %w", path, err)
-	}
-	var legacy types.AppConfig
-	if err := fileViper.Unmarshal(&legacy); err != nil {
-		return app, fmt.Errorf("decode environment config %s: %w", path, err)
-	}
-	if strings.TrimSpace(legacy.Name) == "" {
-		return app, fmt.Errorf("environment config %s must define name", path)
-	}
-	if app.AllPlatforms.InstallMethod == "" && app.Linux.InstallMethod == "" && app.MacOS.InstallMethod == "" && app.Windows.InstallMethod == "" {
-		app = CrossPlatformAppFromLegacy(legacy)
-	}
-	for _, osConfig := range []types.OSConfig{app.AllPlatforms, app.Linux, app.MacOS, app.Windows} {
-		if err := osConfig.ValidateShellActions(); err != nil {
-			return app, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
-		}
-	}
-	return app, nil
 }
 
 func configFilesIfPresent(dir string, maxDepth int) ([]string, error) {
@@ -221,29 +229,28 @@ func loadLegacyInitApplications(configDirs []string) ([]types.CrossPlatformApp, 
 		path := filepath.Join(configDir, "applications.yaml")
 		exists, err := fs.Exists(path)
 		if err != nil {
-			return nil, fmt.Errorf("check legacy application config %s: %w", path, err)
+			return nil, fmt.Errorf("check application config %s: %w", path, err)
 		}
 		if !exists {
 			continue
 		}
 
-		fileViper, err := loadYamlFileToViper(path)
+		data, err := readConfigYAML(path)
 		if err != nil {
-			return nil, fmt.Errorf("load legacy application config %s: %w", path, err)
+			return nil, fmt.Errorf("load application config %s: %w", path, err)
 		}
-		data, err := yaml.Marshal(fileViper.AllSettings())
-		if err != nil {
-			return nil, fmt.Errorf("read legacy application config %s: %w", path, err)
+		if len(bytes.TrimSpace(data)) == 0 {
+			continue
 		}
 		var root struct {
 			Applications yaml.Node `yaml:"applications"`
 		}
 		if err := yaml.Unmarshal(data, &root); err != nil {
-			return nil, fmt.Errorf("decode legacy application config %s: %w", path, err)
+			return nil, fmt.Errorf("decode application config %s: %w", path, err)
 		}
 		tierApps, err := decodeLegacyApplicationNode(&root.Applications)
 		if err != nil {
-			return nil, fmt.Errorf("decode legacy application config %s: %w", path, err)
+			return nil, fmt.Errorf("decode application config %s: %w", path, err)
 		}
 		apps = mergeApplications(apps, tierApps)
 	}
@@ -272,10 +279,8 @@ func decodeLegacyApplicationNode(node *yaml.Node) ([]types.CrossPlatformApp, err
 			if err != nil {
 				return nil, err
 			}
-			for _, osConfig := range []types.OSConfig{app.AllPlatforms, app.Linux, app.MacOS, app.Windows} {
-				if err := osConfig.ValidateShellActions(); err != nil {
-					return nil, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
-				}
+			if err := validateAppShellActions(app); err != nil {
+				return nil, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
 			}
 			apps = append(apps, app)
 		}
@@ -302,45 +307,72 @@ func decodeLegacyApplication(node *yaml.Node) (types.CrossPlatformApp, error) {
 	if err := node.Decode(&app); err != nil {
 		return types.CrossPlatformApp{}, err
 	}
-	if app.AllPlatforms.InstallMethod != "" || app.Linux.InstallMethod != "" || app.MacOS.InstallMethod != "" || app.Windows.InstallMethod != "" {
-		return app, nil
-	}
-
-	var legacy types.AppConfig
-	if err := node.Decode(&legacy); err != nil {
-		return types.CrossPlatformApp{}, err
-	}
-	return CrossPlatformAppFromLegacy(legacy), nil
+	return app, nil
 }
 
+// CrossPlatformAppFromLegacy converts an AppConfig struct (for example from a
+// template step or repository record) into a CrossPlatformApp.
 func CrossPlatformAppFromLegacy(legacy types.AppConfig) types.CrossPlatformApp {
+	opts := map[string]any{}
+	var pkgs, flags []string
+	if legacy.InstallMethod != "" {
+		if req, err := types.ResolvePackageInstall(legacy.InstallMethod, legacy.InstallCommand, legacy.Packages, legacy.Options); err == nil {
+			pkgs = req.Packages
+			flags = req.Options
+		} else {
+			pkgs = legacy.Packages
+			flags = legacy.Options
+			if len(pkgs) == 0 && legacy.InstallCommand != "" {
+				opts["command"] = legacy.InstallCommand
+			}
+		}
+	}
+	if len(flags) > 0 {
+		opts["flags"] = flags
+	}
+	if legacy.UninstallCommand != "" {
+		opts["uninstall_command"] = legacy.UninstallCommand
+	}
+	if legacy.DownloadURL != "" {
+		opts["url"] = legacy.DownloadURL
+	}
+	if len(legacy.AptSources) > 0 {
+		opts["apt_sources"] = legacy.AptSources
+	}
+	if len(legacy.CleanupFiles) > 0 {
+		opts["cleanup_files"] = legacy.CleanupFiles
+	}
+	if legacy.InstallDir != "" {
+		opts["destination"] = legacy.InstallDir
+	}
+	if legacy.Verification != (sdk.ArtifactVerification{}) {
+		opts["verification"] = legacy.Verification
+	}
+
+	var install []types.InstallOption
+	if legacy.InstallMethod != "" {
+		install = []types.InstallOption{{
+			ID:           legacy.Channel,
+			Provider:     legacy.InstallMethod,
+			Scope:        legacy.InstallScope,
+			SelfUpdating: legacy.SelfUpdating,
+			Config:       types.ProviderConfig(pkgs, opts),
+		}}
+	}
+
 	return types.CrossPlatformApp{
-		Name:        legacy.Name,
-		Description: legacy.Description,
-		Category:    legacy.Category,
-		Default:     legacy.Default,
-		AllPlatforms: types.OSConfig{
-			InstallMethod:      legacy.InstallMethod,
-			InstallCommand:     legacy.InstallCommand,
-			InstallScope:       legacy.InstallScope,
-			SelfUpdating:       legacy.SelfUpdating,
-			Packages:           legacy.Packages,
-			Options:            legacy.Options,
-			UninstallCommand:   legacy.UninstallCommand,
-			Dependencies:       legacy.Dependencies,
-			SystemRequirements: legacy.SystemRequirements,
-			PreInstall:         legacy.PreInstall,
-			PostInstall:        legacy.PostInstall,
-			ConfigFiles:        legacy.ConfigFiles,
-			Themes:             legacy.Themes,
-			AptSources:         legacy.AptSources,
-			CleanupFiles:       legacy.CleanupFiles,
-			Conflicts:          legacy.Conflicts,
-			DownloadURL:        legacy.DownloadURL,
-			Verification:       legacy.Verification,
-			Destination:        legacy.InstallDir,
-			InstalledBinary:    legacy.InstalledBinary,
-		},
+		Name:               legacy.Name,
+		Description:        legacy.Description,
+		Category:           legacy.Category,
+		Default:            legacy.Default,
+		DependsOn:          legacy.Dependencies,
+		Conflicts:          legacy.Conflicts,
+		ConfigFiles:        legacy.ConfigFiles,
+		Themes:             legacy.Themes,
+		Hooks:              types.Hooks{PreInstall: legacy.PreInstall, PostInstall: legacy.PostInstall},
+		Verify:             types.Verify{Binary: legacy.InstalledBinary},
+		SystemRequirements: legacy.SystemRequirements,
+		Install:            install,
 	}
 }
 
@@ -527,6 +559,187 @@ func loadAgentsConfigFile(path string) (AgentsConfig, bool, error) {
 	return cfg, true, nil
 }
 
+type consolidatedAppPresence struct {
+	terminal         bool
+	terminalOptional bool
+	desktop          bool
+	desktopOptional  bool
+	databases        bool
+	languages        bool
+	shell            bool
+}
+
+type consolidatedAppSections struct {
+	present          consolidatedAppPresence
+	terminal         TerminalApplicationsConfig
+	terminalOptional TerminalOptionalConfig
+	desktop          DesktopApplicationsConfig
+	desktopOptional  DesktopOptionalConfig
+	databases        DatabasesConfig
+	languages        ProgrammingLanguagesConfig
+	shell            ShellConfig
+}
+
+func (c *consolidatedAppSections) applyTier(tier CrossPlatformSettings, present consolidatedAppPresence) {
+	if present.terminal {
+		c.terminal = tier.Terminal
+		c.present.terminal = true
+	}
+	if present.terminalOptional {
+		c.terminalOptional = tier.TerminalOptional
+		c.present.terminalOptional = true
+	}
+	if present.desktop {
+		c.desktop = tier.Desktop
+		c.present.desktop = true
+	}
+	if present.desktopOptional {
+		c.desktopOptional = tier.DesktopOptional
+		c.present.desktopOptional = true
+	}
+	if present.databases {
+		c.databases = tier.Databases
+		c.present.databases = true
+	}
+	if present.languages || tier.ProgrammingLanguages != nil {
+		c.languages = tier.ProgrammingLanguages
+		c.present.languages = true
+	}
+	if present.shell || tier.Shell != nil {
+		c.shell = tier.Shell
+		c.present.shell = true
+	}
+}
+
+func (c *consolidatedAppSections) assignTo(settings *CrossPlatformSettings) {
+	settings.Terminal = c.terminal
+	settings.TerminalOptional = c.terminalOptional
+	settings.Desktop = c.desktop
+	settings.DesktopOptional = c.desktopOptional
+	settings.Databases = c.databases
+	if c.present.languages {
+		settings.ProgrammingLanguages = c.languages
+	} else {
+		settings.ProgrammingLanguages = nil
+	}
+	if c.present.shell {
+		settings.Shell = c.shell
+	} else {
+		settings.Shell = nil
+	}
+}
+
+// loadTierConsolidatedApps decodes application sections from consolidated YAML
+// files (terminal.yaml, desktop.yaml, databases.yaml, programming-languages.yaml,
+// shell.yaml, etc.) with yaml.v3 so InstallOption.Config (mapstructure:"-") is
+// preserved.
+func loadTierConsolidatedApps(configDir string, target *CrossPlatformSettings) (consolidatedAppPresence, error) {
+	var present consolidatedAppPresence
+	for _, filename := range CrossPlatformFiles {
+		path := filepath.Join(configDir, filename)
+		exists, err := fs.Exists(path)
+		if err != nil {
+			return consolidatedAppPresence{}, fmt.Errorf("check configuration %s: %w", path, err)
+		}
+		if !exists {
+			continue
+		}
+		data, err := readConfigYAML(path)
+		if err != nil {
+			return consolidatedAppPresence{}, fmt.Errorf("load configuration %s: %w", path, err)
+		}
+		if len(bytes.TrimSpace(data)) == 0 {
+			continue
+		}
+		var doc yaml.Node
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			return consolidatedAppPresence{}, fmt.Errorf("decode configuration %s: %w", path, err)
+		}
+		if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+			continue
+		}
+		root := doc.Content[0]
+		if root.Kind != yaml.MappingNode {
+			continue
+		}
+		entries := rootMappingEntries(root)
+		for i := 0; i+1 < len(entries); i += 2 {
+			key := strings.ToLower(strings.TrimSpace(entries[i].Value))
+			val := entries[i+1]
+			if val.Kind == yaml.AliasNode && val.Alias != nil {
+				val = val.Alias
+			}
+			// Viper ignored an empty mapping, so a later file's
+			// `terminal_applications: {}` must not erase an earlier group.
+			if val.Kind == yaml.MappingNode && len(val.Content) == 0 {
+				continue
+			}
+			switch key {
+			case "terminal_applications":
+				var section TerminalApplicationsConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.Terminal = section
+				present.terminal = true
+			case "terminal_optional_applications":
+				var section TerminalOptionalConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.TerminalOptional = section
+				present.terminalOptional = true
+			case "desktop_applications":
+				var section DesktopApplicationsConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.Desktop = section
+				present.desktop = true
+			case "desktop_optional_applications":
+				var section DesktopOptionalConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.DesktopOptional = section
+				present.desktopOptional = true
+			case "database_applications":
+				var section DatabasesConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.Databases = section
+				present.databases = true
+			case "programming_languages":
+				var section ProgrammingLanguagesConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.ProgrammingLanguages = section
+				present.languages = true
+			case "shell":
+				// environment.yaml may contain a scalar shell preference string
+				// (e.g. "shell: bash"); skip non-sequence values.
+				if val.Kind != yaml.SequenceNode {
+					continue
+				}
+				var section ShellConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.Shell = section
+				present.shell = true
+			}
+		}
+	}
+	for _, app := range target.GetAllApps() {
+		if err := validateAppShellActions(app); err != nil {
+			return consolidatedAppPresence{}, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
+		}
+	}
+	return present, nil
+}
+
 func loadGitConfig(path string) ([]types.GitConfig, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -599,4 +812,31 @@ func mergeDesktopEnvConfig(current *DesktopEnvConfig, override DesktopEnvConfig)
 	if override.Dock != nil {
 		current.Dock = override.Dock
 	}
+}
+
+// rootMappingEntries returns a mapping's key/value nodes with YAML merge keys
+// (`<<`) expanded in place, merged entries first, so the file's own keys, which
+// follow them, take precedence as they did when Viper decoded the file.
+func rootMappingEntries(node *yaml.Node) []*yaml.Node {
+	var merged, own []*yaml.Node
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, val := node.Content[i], node.Content[i+1]
+		if key.Tag != "!!merge" {
+			own = append(own, key, val)
+			continue
+		}
+		targets := []*yaml.Node{val}
+		if val.Kind == yaml.SequenceNode {
+			targets = val.Content
+		}
+		for _, target := range targets {
+			if target.Kind == yaml.AliasNode && target.Alias != nil {
+				target = target.Alias
+			}
+			if target.Kind == yaml.MappingNode {
+				merged = append(merged, rootMappingEntries(target)...)
+			}
+		}
+	}
+	return append(merged, own...)
 }

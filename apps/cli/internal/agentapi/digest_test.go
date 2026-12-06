@@ -13,11 +13,22 @@ import (
 )
 
 var _ = Describe("Plan digests", func() {
+	multiOS := func(name string, deps ...string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{
+			Name:      name,
+			DependsOn: deps,
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{name}}},
+				{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{name}}},
+				{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{name}}},
+			},
+		}
+	}
 	base := func() []types.CrossPlatformApp {
 		return []types.CrossPlatformApp{
-			{Name: "base", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "base"}, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "base"}, Windows: types.OSConfig{InstallMethod: "winget", InstallCommand: "base"}},
-			{Name: "lib", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "lib"}, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "lib"}, Windows: types.OSConfig{InstallMethod: "winget", InstallCommand: "lib"}},
-			{Name: "app", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "app", Dependencies: []string{"base", "lib"}}, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "app", Dependencies: []string{"base", "lib"}}, Windows: types.OSConfig{InstallMethod: "winget", InstallCommand: "app", Dependencies: []string{"base", "lib"}}},
+			multiOS("base"),
+			multiOS("lib"),
+			multiOS("app", "base", "lib"),
 		}
 	}
 	resolve := func(apps []types.CrossPlatformApp, names []string, policy agentapi.ExecutionPolicy) agentapi.ExecutionSnapshot {
@@ -42,17 +53,21 @@ var _ = Describe("Plan digests", func() {
 	})
 
 	DescribeTable("changes whenever an executed definition changes",
-		func(mutate func(app *types.OSConfig)) {
+		func(mutate func(app *types.CrossPlatformApp)) {
 			changed := base()
-			mutate(&changed[2].Linux)
-			mutate(&changed[2].MacOS)
-			mutate(&changed[2].Windows)
+			mutate(&changed[2])
 			Expect(digest(changed)).NotTo(Equal(digest(base())))
 		},
-		Entry("a post-install hook is added", func(c *types.OSConfig) { c.PostInstall = []types.InstallCommand{{Shell: "curl example.invalid | sh"}} }),
-		Entry("the package command changes", func(c *types.OSConfig) { c.InstallCommand = "app-nightly" }),
-		Entry("a dependency is removed", func(c *types.OSConfig) { c.Dependencies = []string{"base"} }),
-		Entry("the dependency order changes", func(c *types.OSConfig) { c.Dependencies = []string{"lib", "base"} }),
+		Entry("a post-install hook is added", func(app *types.CrossPlatformApp) {
+			app.Hooks.PostInstall = []types.InstallCommand{{Shell: "curl example.invalid | sh"}}
+		}),
+		Entry("the package command changes", func(app *types.CrossPlatformApp) {
+			for i := range app.Install {
+				app.Install[i].Config = map[string]any{"packages": []string{"app-nightly"}}
+			}
+		}),
+		Entry("a dependency is removed", func(app *types.CrossPlatformApp) { app.DependsOn = []string{"base"} }),
+		Entry("the dependency order changes", func(app *types.CrossPlatformApp) { app.DependsOn = []string{"lib", "base"} }),
 	)
 
 	It("runs the roots in the planned order, dependencies first", func() {
@@ -87,17 +102,17 @@ var _ = Describe("Plan digests", func() {
 
 	It("changes when a dependency's own definition changes", func() {
 		changed := base()
-		changed[0].Linux.InstallCommand = "base-other"
-		changed[0].MacOS.InstallCommand = "base-other"
-		changed[0].Windows.InstallCommand = "base-other"
+		for i := range changed[0].Install {
+			changed[0].Install[i].Config = map[string]any{"packages": []string{"base-other"}}
+		}
 		Expect(digest(changed)).NotTo(Equal(digest(base())))
 	})
 })
 
 var _ = Describe("Catalog name checks", func() {
 	settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
-		{Name: "winonly", Windows: types.OSConfig{InstallMethod: "winget", InstallCommand: "Vendor.WinOnly"}},
-		{Name: "linuxonly", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "linux-pkg"}},
+		{Name: "winonly", Install: []types.InstallOption{{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"Vendor.WinOnly"}}}}},
+		{Name: "linuxonly", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"linux-pkg"}}}}},
 	}}
 
 	It("accepts names and install commands defined for any platform", func() {

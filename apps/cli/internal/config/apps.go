@@ -77,36 +77,10 @@ func ListAppsByCategory(settings CrossPlatformSettings, categories []string) ([]
 	return filteredApps, nil
 }
 
-// convertToAppConfig converts a CrossPlatformApp to AppConfig format for backward compatibility
+// convertToAppConfig converts a CrossPlatformApp to AppConfig format
 func convertToAppConfig(app types.CrossPlatformApp) *types.AppConfig {
-	osConfig := app.GetOSConfig()
-	return &types.AppConfig{
-		BaseConfig: types.BaseConfig{
-			Name:        app.Name,
-			Description: app.Description,
-			Category:    app.Category,
-		},
-		Default:          app.Default,
-		Channel:          osConfig.ChannelName(),
-		InstallMethod:    osConfig.InstallMethod,
-		InstallCommand:   osConfig.InstallCommand,
-		InstallScope:     osConfig.InstallScope,
-		SelfUpdating:     osConfig.SelfUpdating,
-		Packages:         osConfig.Packages,
-		Options:          osConfig.Options,
-		UninstallCommand: osConfig.UninstallCommand,
-		Dependencies:     osConfig.Dependencies,
-		PreInstall:       osConfig.PreInstall,
-		PostInstall:      osConfig.PostInstall,
-		ConfigFiles:      osConfig.ConfigFiles,
-		AptSources:       osConfig.AptSources,
-		CleanupFiles:     osConfig.CleanupFiles,
-		Conflicts:        osConfig.Conflicts,
-		DownloadURL:      osConfig.DownloadURL,
-		Verification:     osConfig.Verification,
-		InstallDir:       osConfig.Destination,
-		InstalledBinary:  osConfig.InstalledBinary,
-	}
+	legacy := app.ToLegacyAppConfig()
+	return &legacy
 }
 
 // FindAppByName retrieves an app by its name from the cross-platform settings.

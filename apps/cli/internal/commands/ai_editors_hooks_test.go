@@ -182,11 +182,15 @@ var _ = Describe("AI Code Editors catalog hooks", func() {
 
 		BeforeEach(func() {
 			app = loadShippedApp("applications/ai-agents/antigravity.yaml")
-			Expect(app.Linux.PostInstall).To(HaveLen(1))
-			Expect(app.Linux.PostInstall[0].Scope).To(Equal("system"))
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64",
+			})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Hooks.PostInstall).To(HaveLen(1))
+			Expect(opt.Hooks.PostInstall[0].Scope).To(Equal("system"))
 			sandbox = newHookSandbox()
-			install = app.Linux.PostInstall[0].Shell
-			uninstall = app.Linux.UninstallCommand
+			install = opt.Hooks.PostInstall[0].Shell
+			uninstall = opt.UninstallCommand()
 		})
 
 		withFixtureSum := func(script, sum string) string {
@@ -335,17 +339,21 @@ var _ = Describe("AI Code Editors catalog hooks", func() {
 
 		BeforeEach(func() {
 			app = loadShippedApp("applications/ai-agents/kiro.yaml")
-			Expect(app.Linux.PreInstall).To(HaveLen(1))
-			Expect(app.Linux.Alternatives).To(HaveLen(1))
-			Expect(app.Linux.Alternatives[0].PreInstall).To(HaveLen(1))
-			Expect(app.Linux.Alternatives[0].PreInstall[0].Shell).To(Equal(app.Linux.PreInstall[0].Shell), "both architectures must guard the same releases")
+			Expect(app.Install).To(HaveLen(2))
+			opt0 := app.ResolvedOption(app.Install[0])
+			opt1 := app.ResolvedOption(app.Install[1])
+			Expect(opt0.Hooks.PreInstall).To(HaveLen(1))
+			Expect(opt1.Hooks.PreInstall).To(HaveLen(1))
+			Expect(opt1.Hooks.PreInstall[0].Shell).To(Equal(opt0.Hooks.PreInstall[0].Shell), "both architectures must guard the same releases")
 		})
 
 		DescribeTable("picks the package for the architecture, whatever the release",
 			func(plat platform.DetectionResult, wantURL string) {
 				DeferCleanup(types.PinCatalogOSForTesting("linux"))
 				DeferCleanup(types.PinCatalogArchForTesting(plat.Architecture))
-				Expect(app.LinuxConfigForPlatform(plat).DownloadURL).To(Equal(wantURL))
+				opt, ok := app.SelectedOptionForPlatform("linux", plat)
+				Expect(ok).To(BeTrue())
+				Expect(opt.DownloadURL()).To(Equal(wantURL))
 			},
 			Entry("Debian testing on arm64 (no VERSION_ID)", platform.DetectionResult{OS: "linux", Distribution: "debian", Architecture: "arm64"},
 				"https://prod.download.desktop.kiro.dev/releases/stable/linux-arm64/signed/1.4.154/deb/kiro-ide-1.4.154-stable-linux-arm64.deb"),
@@ -359,7 +367,8 @@ var _ = Describe("AI Code Editors catalog hooks", func() {
 			func(osRelease string, wantOK bool, wantMessage string) {
 				sandbox := newHookSandbox()
 				Expect(os.WriteFile(sandbox.path("etc/os-release"), []byte(osRelease), 0o600)).To(Succeed())
-				out, err := sandbox.run(app.Linux.PreInstall[0].Shell)
+				opt := app.ResolvedOption(app.Install[0])
+				out, err := sandbox.run(opt.Hooks.PreInstall[0].Shell)
 				if wantOK {
 					Expect(err).NotTo(HaveOccurred(), out)
 					return

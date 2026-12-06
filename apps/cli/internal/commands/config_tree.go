@@ -23,9 +23,13 @@ func initializeConfigTree(dir string, team bool) error {
 		if err != nil {
 			return err
 		}
-		app := types.CrossPlatformApp{Name: "git", Description: "Version control system", Category: "development", Default: true,
-			Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"},
-			MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "git"}}
+		app := types.CrossPlatformApp{
+			Name: "git", Description: "Version control system", Category: "development", Default: true,
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}},
+				{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"git"}}},
+			},
+		}
 		if err := writeYAMLConfig(app, path, "# Shared team application\n"); err != nil {
 			return err
 		}

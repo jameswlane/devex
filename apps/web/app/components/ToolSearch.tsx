@@ -319,7 +319,7 @@ export function ToolSearch() {
 										</span>
 									) : (
 										<span className="text-gray-600">
-											{getPlatformInfo(tool, platforms[0])?.install_method ||
+											{getPlatformInfo(tool, platforms[0])?.provider ||
 												"auto-detect"}
 										</span>
 									)}

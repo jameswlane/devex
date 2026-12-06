@@ -16,16 +16,16 @@ func Applications(apps []types.CrossPlatformApp, install func(context.Context, i
 	}
 	// A dependency may also name an app by its install command (gh).
 	for _, app := range apps {
-		command := strings.ToLower(strings.TrimSpace(app.GetOSConfig().InstallCommand))
+		command := strings.ToLower(strings.TrimSpace(app.SelectedOption().InstallCommand()))
 		if _, taken := names[command]; command != "" && !taken {
 			names[command] = app.Name
 		}
 	}
 	tasks := make([]Task, len(apps))
 	for i, app := range apps {
-		cfg := app.GetOSConfig()
-		t := Task{ID: app.Name, Resource: ManagerResource(cfg.InstallMethod), Exclusive: len(cfg.PreInstall)+len(cfg.PostInstall)+len(cfg.Themes)+len(cfg.ConfigFiles)+len(cfg.Conflicts) > 0}
-		for _, dep := range cfg.Dependencies {
+		opt := app.SelectedOption()
+		t := Task{ID: app.Name, Resource: ManagerResource(opt.Provider), Exclusive: len(opt.Hooks.PreInstall)+len(opt.Hooks.PostInstall)+len(opt.Themes)+len(opt.ConfigFiles)+len(app.Conflicts) > 0}
+		for _, dep := range opt.DependsOn {
 			if name, ok := names[strings.ToLower(strings.TrimSpace(dep))]; ok && name != app.Name {
 				t.DependsOn = append(t.DependsOn, name)
 			}
