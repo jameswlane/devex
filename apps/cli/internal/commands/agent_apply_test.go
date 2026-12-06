@@ -122,6 +122,14 @@ var _ = Describe("Agent apply and diff commands", func() {
 		Expect(fake.req.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(fake.req.Command).To(Equal("apply"))
 		Expect(fake.req.Items).To(HaveLen(2))
+		// Each item's id names the agent, so the result the plugin reports
+		// for it matches; without one the transport fails every item.
+		for _, raw := range fake.req.Items {
+			var item struct{ ID, Name string }
+			Expect(json.Unmarshal(raw, &item)).To(Succeed())
+			Expect(item.ID).NotTo(BeEmpty())
+			Expect(item.ID).To(Equal(item.Name))
+		}
 
 		var spec resolvedAgentPluginSpec
 		Expect(json.Unmarshal(fake.specBytes, &spec)).To(Succeed())

@@ -31,6 +31,8 @@ type Spec struct {
 
 // AgentSpec describes the resolved configuration for one coding agent.
 type AgentSpec struct {
+	// ID names the request item so its result matches it; it is the agent name.
+	ID              string          `json:"id,omitempty"`
 	Name            string          `json:"name"`
 	Preset          string          `json:"preset,omitempty"`
 	Instructions    string          `json:"instructions,omitempty"`

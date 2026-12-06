@@ -130,6 +130,19 @@ var _ = Describe("tool-agents plugin", func() {
 			Expect(filepath.Join(home, ".claude", "CLAUDE.md")).To(BeAnExistingFile())
 		})
 
+		It("accepts the id the CLI gives each agent item and reports a result for it", func() {
+			env := newTestEnv(home, nil, "claude")
+			plugin := NewAgentsPluginWithDeps(env, &bytes.Buffer{})
+			req := sdktest.NewRequest("apply").
+				Item(AgentSpec{ID: AgentClaude, Name: AgentClaude, Instructions: "Items with ids"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal(AgentClaude))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		})
+
 		It("describes planned file changes without writing", func() {
 			env := newTestEnv(home, nil, "claude")
 			plugin := NewAgentsPluginWithDeps(env, &bytes.Buffer{})

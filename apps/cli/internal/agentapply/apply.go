@@ -313,7 +313,11 @@ func Execute(ctx context.Context, executor PluginExecutor, spec ResolvedPluginSp
 	req.Settings = settingsRaw
 	req.Options.DryRun = diffOnly
 	for _, agent := range spec.Agents {
-		raw, marshalErr := sdk.MarshalItem(agent)
+		// Each item carries an id so the plugin's per-agent result matches it.
+		raw, marshalErr := sdk.MarshalItem(struct {
+			ID string `json:"id"`
+			ResolvedAgentSpec
+		}{agent.Name, agent})
 		if marshalErr != nil {
 			return fmt.Errorf("encode agent item %s: %w", agent.Name, marshalErr)
 		}
