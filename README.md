@@ -51,7 +51,9 @@ devex list apps
 
 ## 🔌 Plugin System
 
-DevEx features a comprehensive plugin architecture with 36 specialized plugins:
+DevEx features a comprehensive plugin architecture with 36 specialized plugins.
+Each plugin owns its own configuration schema — see
+[Plugin Configuration](#plugin-configuration).
 
 ### Package Manager Plugins
 - **Linux**: apt, dnf, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb
@@ -176,6 +178,39 @@ apps:
         - "gnome-shell"
         - "git"
 ```
+
+### Plugin Configuration
+
+DevEx knows nothing about a plugin's own options. Each plugin publishes a JSON
+Schema for the settings it accepts, and `~/.devex/plugins.yaml` holds one block
+per plugin:
+
+```yaml
+plugins:
+  package-manager-brew:
+    cask: true
+  package-manager-mise:
+    enabled: false   # DevEx refuses to run this plugin
+```
+
+DevEx reads the schema from the installed plugin, caches it by plugin version
+and binary checksum, validates your block against it, and sends the block with
+every request the plugin receives:
+
+```bash
+# print the schema a plugin owns
+devex plugin schema package-manager-brew
+
+# an invalid block fails before anything is installed
+devex config validate
+devex install --dry-run
+```
+
+A field a plugin marks `x-devex-secret` is never printed in a plan, a log or
+`devex config show`. A field marked `x-devex-source` names something the plugin
+will trust — a URL, repository, tap, remote or signing key — so a configuration's
+trusted sources can be listed whatever the plugin is. See
+[plugin settings](https://docs.devex.sh/configuration/plugins).
 
 ### Formatting
 

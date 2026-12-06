@@ -34,6 +34,28 @@ devex package-manager curlpipe verify checksum.sha256
 devex package-manager curlpipe list-methods
 ```
 
+## 🔧 Configuration
+
+This plugin owns its configuration schema. Read it with:
+
+```bash
+devex plugin schema package-manager-curlpipe
+```
+
+Settings go in the plugin's block in `~/.devex/plugins.yaml`, and DevEx
+validates the block against the schema before anything runs:
+
+```yaml
+plugins:
+  package-manager-curlpipe:
+    verification_policy: require
+    user: true
+```
+
+`url` and `signature_url` are annotated `x-devex-source: url` and
+`public_key` `x-devex-source: key`, so a configuration's trusted scripts and
+signing keys can be listed whatever the plugin is.
+
 ## 🚀 Platform Support
 
 - **Cross-Platform**: Linux, macOS, Windows (WSL)

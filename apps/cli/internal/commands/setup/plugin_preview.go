@@ -10,6 +10,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
@@ -29,13 +30,22 @@ func (s pluginStep) key() string {
 }
 
 func (s pluginStep) String() string {
-	return displayText(strings.Join(append([]string{s.plugin, s.command}, s.args...), " "))
+	return displayText(s.commandLine())
+}
+
+// commandLine is the command line the step runs.
+func (s pluginStep) commandLine() string {
+	return strings.Join(append([]string{s.plugin, s.command}, s.args...), " ")
 }
 
 // pluginPreview is a plugin step's description, or why there is none.
 type pluginPreview struct {
 	description *sdk.Description
 	reason      string
+	// display is the step's command line with the flag values its plugin
+	// marked x-devex-secret replaced, read while the preview was built. It is
+	// empty when the step was not previewed.
+	display string
 	// failed means the plugin rejected the step or could not be prepared,
 	// rather than being unable to preview it.
 	failed bool
@@ -99,10 +109,23 @@ func (m *SetupModel) previewPluginStep(ctx context.Context, step pluginStep) plu
 		// A dry run changes nothing, not even the plugin directory; the
 		// preview then says the plugin is not installed yet.
 		if preview, failed := m.ensurePreviewPlugin(ctx, step); failed {
+			preview.display = m.displayCommand(ctx, step)
 			return preview
 		}
 	}
-	return m.describePluginStep(ctx, step)
+	preview := m.describePluginStep(ctx, step)
+	preview.display = m.displayCommand(ctx, step)
+	return preview
+}
+
+// displayCommand reads the step's plugin schema here, where a plugin can be
+// asked, so the plan is drawn without a secret in it and without running
+// anything during a redraw.
+func (m *SetupModel) displayCommand(ctx context.Context, step pluginStep) string {
+	if m.pluginBootstrap == nil {
+		return step.commandLine()
+	}
+	return pluginschema.NewChecker(m.pluginBootstrap.Schemas()).RedactKnownSecrets(ctx, step.commandLine())
 }
 
 // ensurePreviewPlugin installs or updates a step's plugin. When that fails,
@@ -163,18 +186,24 @@ func displayText(text string) string {
 // renderPluginPreview lists a plugin step's changes with the same detail as a
 // catalog entry, or one line saying the step was not previewed.
 func renderPluginPreview(step pluginStep, preview pluginPreview) []string {
+	// The preview carries the command with its secret values already
+	// replaced; a step that was never previewed falls back to its own text.
+	shown := displayText(preview.display)
+	if preview.display == "" {
+		shown = step.String()
+	}
 	description := preview.description
 	if description == nil {
 		reason := preview.reason
 		if reason == "" {
 			reason = "no preview available"
 		}
-		return []string{fmt.Sprintf("      plugin: Run %s — not previewed (%s)", step, displayText(reason))}
+		return []string{fmt.Sprintf("      plugin: Run %s — not previewed (%s)", shown, displayText(reason))}
 	}
 	if description.AlreadySatisfied {
-		return append([]string{fmt.Sprintf("      plugin: %s — nothing to change", step)}, renderPluginNotes(description.Notes)...)
+		return append([]string{fmt.Sprintf("      plugin: %s — nothing to change", shown)}, renderPluginNotes(description.Notes)...)
 	}
-	lines := []string{"      plugin: " + step.String()}
+	lines := []string{"      plugin: " + shown}
 	for _, download := range description.Downloads {
 		lines = append(lines, fmt.Sprintf("      Download: %s (%s)", displayText(download.URL), displayText(describeVerification(download.Verification))))
 	}

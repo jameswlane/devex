@@ -1,0 +1,159 @@
+package sdk_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+// tapSource is a nested provider section: a custom plugin type's own fields.
+type tapSource struct {
+	Name string `json:"name" devex:"required,description=Tap name"`
+	URL  string `json:"url,omitempty" devex:"source=url"`
+}
+
+// customItem is the provider section a sample custom plugin accepts inside a
+// catalog install option, on top of the fields every item carries.
+type customItem struct {
+	sdk.ItemBase
+	Tap      string      `json:"tap,omitempty" devex:"source=tap,description=Tap the formula comes from"`
+	Cask     bool        `json:"cask,omitempty"`
+	Taps     []tapSource `json:"taps,omitempty"`
+	Replaces sdk.StringList
+}
+
+// customSettings is the sample plugin's plugin-wide block.
+type customSettings struct {
+	sdk.SettingsBase
+	Token   string `json:"token,omitempty" devex:"secret,description=Registry token"`
+	Scope   string `json:"scope,omitempty" devex:"enum=user|system"`
+	Retries int    `json:"retries,omitempty"`
+}
+
+func section(schema map[string]any, name string) map[string]any {
+	properties, ok := schema["properties"].(map[string]any)
+	Expect(ok).To(BeTrue(), "schema has properties")
+	body, ok := properties[name].(map[string]any)
+	Expect(ok).To(BeTrue(), "schema has a %s section", name)
+	return body
+}
+
+func field(schema map[string]any, name string) map[string]any {
+	properties, ok := schema["properties"].(map[string]any)
+	Expect(ok).To(BeTrue(), "object has properties")
+	value, ok := properties[name].(map[string]any)
+	Expect(ok).To(BeTrue(), "object declares %s", name)
+	return value
+}
+
+var _ = Describe("Config schemas", func() {
+	Describe("generated from Go structs", func() {
+		var doc map[string]any
+
+		BeforeEach(func() {
+			provider := sdk.NewProvider[customItem, customSettings](sdk.PluginInfo{
+				Name: "package-manager-sample", Version: "1.2.3",
+			})
+			doc = provider.Schema()
+		})
+
+		It("describes the item and settings sections", func() {
+			Expect(doc["$schema"]).To(Equal(sdk.SchemaDialect))
+			Expect(doc["title"]).To(Equal("package-manager-sample"))
+			Expect(doc["version"]).To(Equal("1.2.3"))
+			item := section(doc, "item")
+			Expect(item["type"]).To(Equal("object"))
+			Expect(item["additionalProperties"]).To(BeFalse())
+			Expect(field(item, "cask")["type"]).To(Equal("boolean"))
+		})
+
+		It("promotes the fields of an embedded ItemBase", func() {
+			item := section(doc, "item")
+			Expect(field(item, "id")["type"]).To(Equal("string"))
+			Expect(field(item, "packages")["type"]).To(Equal("array"))
+			Expect(field(item, "options")["type"]).To(Equal("object"))
+		})
+
+		It("describes nested objects and lists", func() {
+			taps := field(section(doc, "item"), "taps")
+			Expect(taps["type"]).To(Equal("array"))
+			element, ok := taps["items"].(map[string]any)
+			Expect(ok).To(BeTrue())
+			Expect(element["required"]).To(Equal([]string{"name"}))
+			Expect(field(element, "url")[sdk.AnnotationSource]).To(Equal("url"))
+		})
+
+		It("accepts a string or a list where StringList does", func() {
+			Expect(field(section(doc, "item"), "Replaces")).To(HaveKey("oneOf"))
+		})
+
+		It("marks the sources a plugin will trust", func() {
+			Expect(field(section(doc, "item"), "tap")[sdk.AnnotationSource]).To(Equal("tap"))
+			Expect(field(section(doc, "item"), "tap")["description"]).To(Equal("Tap the formula comes from"))
+		})
+
+		It("marks secrets, enumerations and required fields", func() {
+			settings := section(doc, "settings")
+			Expect(field(settings, "token")[sdk.AnnotationSecret]).To(BeTrue())
+			Expect(field(settings, "scope")["enum"]).To(Equal([]string{"user", "system"}))
+			Expect(field(settings, "retries")["type"]).To(Equal("integer"))
+		})
+
+		It("always allows the settings the CLI reads itself", func() {
+			Expect(field(section(doc, "settings"), "enabled")["type"]).To(Equal("boolean"))
+		})
+
+		It("marks a setting the CLI consumes as the CLI's own", func() {
+			// customSettings embeds SettingsBase, so the property is the
+			// provider's own declaration; the CLI still consumes it and never
+			// forwards it, so it is not a flag the provider accepts.
+			Expect(field(section(doc, "settings"), "enabled")[sdk.AnnotationCLIOwned]).To(BeTrue())
+		})
+	})
+
+	It("gives a simple package manager the default PackagesItem schema", func() {
+		provider := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "package-manager-plain"})
+		item := section(provider.Schema(), "item")
+		Expect(item["properties"]).To(HaveKey("id"))
+		Expect(item["properties"]).To(HaveKey("packages"))
+		// The settings block still accepts what the CLI itself reads, marked
+		// as the CLI's own.
+		settings := section(provider.Schema(), "settings")
+		Expect(settings["properties"]).To(HaveKey("enabled"))
+		Expect(field(settings, "enabled")[sdk.AnnotationCLIOwned]).To(BeTrue())
+	})
+
+	It("lets a plugin publish a schema of its own", func() {
+		provider := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "custom"}).
+			HandleSchema(func() map[string]any { return map[string]any{"title": "handwritten"} })
+		Expect(provider.Schema()).To(Equal(map[string]any{"title": "handwritten"}))
+	})
+
+	Describe("--schema", func() {
+		It("prints the schema for every provider", func() {
+			provider := sdk.NewProvider[customItem, customSettings](sdk.PluginInfo{Name: "package-manager-sample"})
+			var stdout, stderr bytes.Buffer
+			Expect(sdk.RunWithContext(context.Background(), provider, []string{"--schema"}, &stdout, &stderr)).To(Equal(0))
+			var doc sdk.ConfigSchema
+			Expect(json.Unmarshal(stdout.Bytes(), &doc)).To(Succeed())
+			Expect(doc.Title).To(Equal("package-manager-sample"))
+			Expect(doc.Properties.Item).To(HaveKey("properties"))
+			Expect(doc.Properties.Settings).To(HaveKey("properties"))
+			Expect(stderr.String()).To(BeEmpty())
+		})
+
+		It("is also answered by the standard schema command", func() {
+			provider := sdk.NewProvider[customItem, customSettings](sdk.PluginInfo{Name: "package-manager-sample"})
+			results, err := provider.ExecuteRequest(context.Background(), sdk.NewRequest(sdk.CommandSchema), nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(results).To(HaveLen(1))
+			var doc sdk.ConfigSchema
+			Expect(json.Unmarshal(results[0].Data, &doc)).To(Succeed())
+			Expect(doc.Properties.Settings).To(HaveKey("properties"))
+		})
+	})
+})

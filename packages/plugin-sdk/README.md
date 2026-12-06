@@ -175,6 +175,69 @@ func main() {
 
 See `packages/package-manager-apk/main.go` for a complete package-manager implementation.
 
+## Owning your configuration schema
+
+A plugin owns its own configuration. The SDK generates a JSON Schema from the
+`Item` and `Settings` types a provider is built with, and every provider answers
+it:
+
+```bash
+devex-plugin-package-manager-example --schema
+devex plugin run package-manager-example schema
+devex plugin schema package-manager-example
+```
+
+The document has two sections. `item` is the provider section a catalog install
+option may carry, and `settings` is the block allowed under
+`plugins.<name>` in the user's configuration. The CLI validates both against
+the schema, caches it by plugin name, version and binary checksum, and sends the
+settings block in every request.
+
+Embed `sdk.ItemBase` in your item type for the fields the CLI fills on every
+item (`id`, `packages`, `options`); `sdk.PackagesItem` is that same type under
+its original name, so a simple package manager needs no item type of its own.
+Embed `sdk.SettingsBase` in your settings type to accept the settings the CLI
+reads itself. The generated settings schema always includes them, whether or
+not your type embeds it, because the CLI consumes them and never forwards them:
+
+| Setting | Meaning |
+| --- | --- |
+| `enabled: false` | The CLI refuses to run this plugin at all. It consumes the setting rather than forwarding it, so `--enabled` is not a flag your provider receives. |
+
+The `devex` struct tag annotates a field. Its parts are comma-separated, so a
+description cannot contain a comma:
+
+```go
+type ExampleItem struct {
+	sdk.ItemBase
+	URL   string `json:"url,omitempty" devex:"required,source=url,description=Script that is downloaded and run"`
+	Key   string `json:"key,omitempty" devex:"source=key"`
+	Scope string `json:"scope,omitempty" devex:"enum=user|system"`
+}
+
+type ExampleSettings struct {
+	sdk.SettingsBase
+	Token string `json:"token,omitempty" devex:"secret,description=Registry token"`
+}
+```
+
+| Tag part | Effect |
+| --- | --- |
+| `required` | The field is listed in the schema's `required`. Nothing is required unless it says so. The CLI applies it to a complete section; a settings block and a command's flags are partial, so it checks their names and types and leaves a missing required setting to you. |
+| `source` or `source=<kind>` | Emits `x-devex-source: <kind>` (default `url`). The value names something the plugin will trust: a URL, repository, tap, remote or signing key. DevEx publishes them so a configuration's trusted sources can be listed without knowing your fields. |
+| `secret` | Emits `x-devex-secret: true`. The CLI never prints the value in a plan, a log, an error or `devex config show`. |
+| `description=<text>` | Sets the field's `description`. |
+| `enum=a\|b\|c` | Sets the field's `enum`. |
+
+Structs become objects with `additionalProperties: false`, so a key the plugin
+does not define is reported as an unknown field. Embedded structs are flattened
+the way `encoding/json` promotes their fields, maps become objects, slices
+become arrays, `sdk.StringList` accepts a string or a list of strings, and
+`json.RawMessage` and `any` accept any JSON.
+
+`HandleSchema` replaces the generated document when a plugin would rather
+publish one it writes itself.
+
 ## Testing plugins
 
 Use the [`sdktest`](sdktest/README.md) package:

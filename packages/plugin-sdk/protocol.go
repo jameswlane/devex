@@ -78,13 +78,6 @@ func (l *StringList) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// PackagesItem is the default item type for simple package manager providers.
-type PackagesItem struct {
-	ID       string         `json:"id"`
-	Packages []string       `json:"packages,omitempty"`
-	Options  map[string]any `json:"options,omitempty"`
-}
-
 // EventType classifies one NDJSON line in the plugin response stream.
 type EventType string
 

@@ -49,26 +49,26 @@ devex package-manager apt search "text editor"
 
 ## 🔧 Configuration
 
-### APT Configuration
-```yaml
-# ~/.devex/package-manager-apt.yaml
-apt:
-  repositories:
-    - url: "http://archive.ubuntu.com/ubuntu"
-      distribution: "jammy"
-      components: ["main", "restricted", "universe", "multiverse"]
-    - ppa: "ppa:git-core/ppa"  # Git stable PPA
-  
-  preferences:
-    auto_upgrade: false
-    install_recommends: true
-    install_suggests: false
-    download_only: false
-  
-  cache:
-    update_interval: 86400  # 24 hours
-    cleanup_auto: true
+This plugin owns its configuration schema. Read it with:
+
+```bash
+devex plugin schema package-manager-apt
 ```
+
+Settings go in the plugin's block in `~/.devex/plugins.yaml`, and DevEx
+validates the block against the schema before anything runs:
+
+```yaml
+plugins:
+  package-manager-apt:
+    install_recommends: false   # error: unknown field "install_recommends"
+    fix_broken: true
+    autoremove: true
+```
+
+`key_url` is annotated `x-devex-source: key` and `source_line`
+`x-devex-source: repository`, so a configuration's trusted signing keys
+and repositories can be listed whatever the plugin is.
 
 ## 🧪 Testing
 

@@ -1098,7 +1098,7 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	case "mise":
 		return si.executeMiseInstall(ctx, app, osConfig)
 	case types.InstallMethodPlugin:
-		si.sendLog("INFO", fmt.Sprintf("Installing %s by running %s", app.Name, osConfig.InstallCommand))
+		si.sendLog("INFO", fmt.Sprintf("Installing %s by running %s", app.Name, installers.RedactPluginCommand(ctx, osConfig.InstallCommand)))
 		timeout := si.config.InstallationTimeout
 		if timeout <= 0 {
 			timeout = DefaultInstallerConfig().InstallationTimeout

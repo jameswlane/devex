@@ -12,14 +12,14 @@ import (
 // CurlpipeItem is the per-item payload accepted by the curlpipe plugin.
 type CurlpipeItem struct {
 	sdk.PackagesItem
-	URL                string `json:"url,omitempty"`
+	URL                string `json:"url,omitempty" devex:"source=url,description=URL of the install script that is downloaded and run"`
 	Force              bool   `json:"force,omitempty"`
 	User               bool   `json:"user,omitempty"`
 	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty"`
+	VerificationPolicy string `json:"verification_policy,omitempty" devex:"enum=require|prefer|allow"`
 	SHA256             string `json:"sha256,omitempty"`
-	SignatureURL       string `json:"signature_url,omitempty"`
-	PublicKey          string `json:"public_key,omitempty"`
+	SignatureURL       string `json:"signature_url,omitempty" devex:"source=url,description=URL of the script's detached signature"`
+	PublicKey          string `json:"public_key,omitempty" devex:"source=key,description=Public key the signature is verified with"`
 	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
 }
 
@@ -55,10 +55,10 @@ type CurlpipeSettings struct {
 	Force              bool   `json:"force,omitempty"`
 	User               bool   `json:"user,omitempty"`
 	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty"`
+	VerificationPolicy string `json:"verification_policy,omitempty" devex:"enum=require|prefer|allow"`
 	SHA256             string `json:"sha256,omitempty"`
-	SignatureURL       string `json:"signature_url,omitempty"`
-	PublicKey          string `json:"public_key,omitempty"`
+	SignatureURL       string `json:"signature_url,omitempty" devex:"source=url,description=URL of the script's detached signature"`
+	PublicKey          string `json:"public_key,omitempty" devex:"source=key,description=Public key the signature is verified with"`
 	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
 }
 

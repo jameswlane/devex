@@ -29,6 +29,9 @@ import (
 
 type rootRuntime struct {
 	pluginBootstrap *bootstrap.PluginBootstrap
+	// settings carries the loaded configuration, so the plugin system can be
+	// given the `plugins:` section every request needs.
+	settings config.CrossPlatformSettings
 }
 
 type rootOptions struct {
@@ -43,7 +46,11 @@ func NewRootCmd(version string, repo types.Repository, settings config.CrossPlat
 func newRootCmd(version string, repo types.Repository, settings config.CrossPlatformSettings, options rootOptions) *cobra.Command {
 	mcpVersion = version
 	inventoryVersion = version
-	runtime := &rootRuntime{}
+	runtime := &rootRuntime{settings: settings}
+	// Commands build a plugin bootstrap of their own in several places. Record
+	// the configured blocks once so every one of them refuses a disabled
+	// plugin and sends the settings the user configured.
+	bootstrap.SetConfiguredPluginSettings(settings.Plugins)
 	setupCmd := NewSetupCmd(repo, settings)
 	if options.runSetup == nil {
 		options.runSetup = setupCmd.RunE
@@ -204,7 +211,7 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 	cmd.AddCommand(NewInitCmd(repo, settings))
 	cmd.AddCommand(NewAddCmd(repo, settings))
 	cmd.AddCommand(NewRemoveCmdWithPluginProvider(repo, settings, runtime.getPluginBootstrap))
-	cmd.AddCommand(NewConfigCmd(repo, settings))
+	cmd.AddCommand(NewConfigCmdWithPluginProvider(repo, settings, runtime.getPluginBootstrap))
 	cmd.AddCommand(NewUndoCmd(repo, settings))
 	cmd.AddCommand(NewRecoveryCmd(repo, settings))
 	cmd.AddCommand(NewTemplateCmd(repo, settings, runtime.getPluginBootstrap))
@@ -225,7 +232,7 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 	cmd.AddCommand(NewShellCmd(repo, settings))
 	cmd.AddCommand(NewSystemCmd(settings))
 	cmd.AddCommand(NewCompletionCmd())
-	cmd.AddCommand(bootstrap.NewPluginManagementCmd())
+	cmd.AddCommand(bootstrap.NewPluginManagementCmdWithSettings(settings.Plugins))
 	cmd.SetHelpCommand(NewHelpCmd(repo, settings))
 
 	// Define persistent flags (available to all subcommands)
@@ -440,6 +447,8 @@ func (r *rootRuntime) initializePluginSystem(ctx context.Context) error {
 		return nil // Don't fail the entire CLI
 	}
 
+	r.pluginBootstrap.SetPluginSettings(r.settings.Plugins)
+
 	if err := r.pluginBootstrap.Initialize(ctx); err != nil {
 		log.Warn("Failed to bootstrap plugins", "error", err)
 		return nil // Don't fail the entire CLI
@@ -465,6 +474,7 @@ func (r *rootRuntime) discoverLocalPlugins(ctx context.Context) error {
 		log.Debug("Local plugin discovery unavailable", "error", err)
 		return nil
 	}
+	pluginBootstrap.SetPluginSettings(r.settings.Plugins)
 	if err := pluginBootstrap.Initialize(ctx); err != nil {
 		log.Debug("Local plugin discovery failed", "error", err)
 		return nil

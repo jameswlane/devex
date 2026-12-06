@@ -46,6 +46,15 @@ type CrossPlatformSettings struct {
 	DesktopEnvironments  DesktopEnvironmentsConfig  `mapstructure:",inline"`
 	Security             SecurityConfigField        `mapstructure:"security"`
 	Agents               AgentsConfig               `mapstructure:"agents"`
+	// Plugins holds the plugin-wide settings blocks under `plugins:`, keyed
+	// by plugin name. Each block belongs to its plugin: the CLI validates it
+	// against that plugin's settings schema and sends it in every request,
+	// without knowing any of its fields.
+	Plugins map[string]map[string]any `mapstructure:"plugins"`
+	// PluginSchemas, when set, validates the sections plugins own against
+	// the schemas those plugins publish. It is nil while configuration is
+	// loaded, because loading must not depend on the plugin system.
+	PluginSchemas PluginSchemaChecker `mapstructure:"-"`
 	// ResolvedSecurity, when set, is the effective command-security policy
 	// resolved for a confirmed install. It is used instead of resolving the
 	// embedded settings or reading security.yaml again.

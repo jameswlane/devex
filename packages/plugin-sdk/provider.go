@@ -21,6 +21,13 @@ type RequestHandler interface {
 	ExecuteRequest(ctx context.Context, req Request, emitter *EventEmitter) ([]Result, error)
 }
 
+// SchemaHandler is implemented by a handler that can describe its own config.
+// Provider[Item, Settings] implements it, so `--schema` works for every
+// provider built on the SDK.
+type SchemaHandler interface {
+	Schema() map[string]any
+}
+
 // EventEmitter writes NDJSON events to the plugin response stream.
 type EventEmitter struct {
 	mu      sync.Mutex
@@ -209,6 +216,23 @@ func (p *Provider[Item, Settings]) HandleSchema(fn func() map[string]any) *Provi
 	return p
 }
 
+// Schema returns the plugin's config schema: the provider section allowed
+// inside a catalog install option ("item") and the plugin-wide block allowed
+// under plugins.<name> in the user's configuration ("settings"). It is
+// generated from the provider's Item and Settings types unless HandleSchema
+// registered a generator of its own.
+func (p *Provider[Item, Settings]) Schema() map[string]any {
+	if p.schemaFn != nil {
+		return p.schemaFn()
+	}
+	return SchemaDocument(
+		p.info.Name,
+		p.info.Version,
+		reflect.TypeOf((*Item)(nil)).Elem(),
+		reflect.TypeOf((*Settings)(nil)).Elem(),
+	)
+}
+
 // Info returns the plugin manifest advertised by --plugin-info.
 func (p *Provider[Item, Settings]) Info() PluginInfo {
 	info := p.info
@@ -310,23 +334,7 @@ func (p *Provider[Item, Settings]) decodePayload(req Request) ([]Item, Settings,
 }
 
 func (p *Provider[Item, Settings]) executeSchema() ([]Result, error) {
-	var schema map[string]any
-	if p.schemaFn != nil {
-		schema = p.schemaFn()
-	} else {
-		var zeroItem Item
-		var zeroSettings Settings
-		schema = map[string]any{
-			"$schema": "https://json-schema.org/draft/2020-12/schema",
-			"title":   p.info.Name,
-			"type":    "object",
-			"properties": map[string]any{
-				"item":     minimalTypeSchema(reflect.TypeOf(zeroItem)),
-				"settings": minimalTypeSchema(reflect.TypeOf(zeroSettings)),
-			},
-		}
-	}
-	data, err := json.Marshal(schema)
+	data, err := json.Marshal(p.Schema())
 	if err != nil {
 		return nil, fmt.Errorf("marshal schema: %w", err)
 	}
@@ -335,60 +343,6 @@ func (p *Provider[Item, Settings]) executeSchema() ([]Result, error) {
 		Status: StatusPlanned,
 		Data:   data,
 	}}, nil
-}
-
-func minimalTypeSchema(t reflect.Type) map[string]any {
-	if t == nil {
-		return map[string]any{"type": "object"}
-	}
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct {
-		return map[string]any{"type": "object"}
-	}
-	props := make(map[string]any)
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-		if !field.IsExported() {
-			continue
-		}
-		name := field.Name
-		if tag := field.Tag.Get("json"); tag != "" {
-			if tag == "-" {
-				continue
-			}
-			if part, _, _ := strings.Cut(tag, ","); part != "" {
-				name = part
-			}
-		}
-		props[name] = map[string]any{"type": jsonSchemaType(field.Type)}
-	}
-	return map[string]any{
-		"type":       "object",
-		"properties": props,
-	}
-}
-
-func jsonSchemaType(t reflect.Type) string {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	switch t.Kind() {
-	case reflect.String:
-		return "string"
-	case reflect.Bool:
-		return "boolean"
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return "integer"
-	case reflect.Float32, reflect.Float64:
-		return "number"
-	case reflect.Slice, reflect.Array:
-		return "array"
-	default:
-		return "object"
-	}
 }
 
 func (p *Provider[Item, Settings]) executeDescribe(ctx context.Context, cc *CommandContext, req Request) ([]Result, error) {
@@ -452,8 +406,12 @@ func Run(handler RequestHandler, args []string, stdout, stderr io.Writer) int {
 // RunWithContext executes handler for CLI argv using the caller's context.
 func RunWithContext(ctx context.Context, handler RequestHandler, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintf(stderr, "Usage: %s --plugin-info | --request <file> --response <file>\n", handler.Info().Name)
+		_, _ = fmt.Fprintf(stderr, "Usage: %s --plugin-info | --schema | --request <file> --response <file>\n", handler.Info().Name)
 		return 1
+	}
+
+	if len(args) == 1 && args[0] == "--schema" {
+		return printSchema(ctx, handler, stdout, stderr)
 	}
 
 	if len(args) == 1 && args[0] == "--plugin-info" {
@@ -507,6 +465,40 @@ func RunWithContext(ctx context.Context, handler RequestHandler, args []string, 
 
 	emitter := NewEventEmitter(respFile, stderr)
 	return dispatchRequest(ctx, handler, req, emitter, stderr)
+}
+
+// printSchema writes the plugin's config schema to stdout. A plugin that
+// wraps its provider in a type of its own still answers the standard schema
+// command, so every provider built on the SDK has a --schema.
+func printSchema(ctx context.Context, handler RequestHandler, stdout, stderr io.Writer) int {
+	if schemas, ok := handler.(SchemaHandler); ok {
+		output, err := json.MarshalIndent(schemas.Schema(), "", "  ")
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "Failed to marshal plugin schema: %v\n", err)
+			return 1
+		}
+		_, _ = fmt.Fprintln(stdout, string(output))
+		return 0
+	}
+	results, err := handler.ExecuteRequest(ctx, NewRequest(CommandSchema), nil)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "Error: plugin %s cannot describe its configuration: %v\n", handler.Info().Name, err)
+		return 1
+	}
+	for _, result := range results {
+		if len(result.Data) == 0 {
+			continue
+		}
+		var indented bytes.Buffer
+		if err := json.Indent(&indented, result.Data, "", "  "); err != nil {
+			_, _ = fmt.Fprintln(stdout, string(result.Data))
+			return 0
+		}
+		_, _ = fmt.Fprintln(stdout, indented.String())
+		return 0
+	}
+	_, _ = fmt.Fprintf(stderr, "Error: plugin %s does not describe its configuration\n", handler.Info().Name)
+	return 1
 }
 
 func dispatchRequest(ctx context.Context, handler RequestHandler, req Request, emitter *EventEmitter, stderr io.Writer) (exitCode int) {

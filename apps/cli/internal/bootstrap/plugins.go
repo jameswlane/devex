@@ -28,6 +28,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/cobra"
@@ -110,6 +111,11 @@ type PluginBootstrap struct {
 	skipDownload   bool
 	cache          *BootstrapCache
 	downloadErrors map[string]error
+	// pluginSettings holds the `plugins:` section of the user's
+	// configuration, keyed by plugin name. Every request carries its
+	// plugin's block, and `enabled: false` stops the plugin running.
+	pluginSettings map[string]map[string]any
+	schemas        *pluginschema.Store
 }
 
 // GetRegistryURL returns the plugin registry URL from environment or default
@@ -157,6 +163,31 @@ func getRegistryURLFromConfig() string {
 	}
 
 	return ""
+}
+
+// configuredPluginSettings is the `plugins:` section of the loaded
+// configuration. Commands build a plugin bootstrap in a dozen places, and each
+// one must honour a plugin the user disabled and send the block the user
+// configured, so the loaded sections are recorded once and every bootstrap
+// starts from them.
+var (
+	configuredPluginSettingsMu sync.RWMutex
+	configuredPluginSettings   map[string]map[string]any
+)
+
+// SetConfiguredPluginSettings records the loaded `plugins:` section for every
+// plugin bootstrap built afterwards. The CLI calls it once, while loading the
+// configuration.
+func SetConfiguredPluginSettings(settings map[string]map[string]any) {
+	configuredPluginSettingsMu.Lock()
+	defer configuredPluginSettingsMu.Unlock()
+	configuredPluginSettings = settings
+}
+
+func defaultPluginSettings() map[string]map[string]any {
+	configuredPluginSettingsMu.RLock()
+	defer configuredPluginSettingsMu.RUnlock()
+	return configuredPluginSettings
 }
 
 // NewPluginBootstrap creates a new plugin bootstrap instance
@@ -209,13 +240,15 @@ func NewPluginBootstrap(skipDownload bool) (*PluginBootstrap, error) {
 	downloader.SetLogger(loggerAdapter)
 
 	b := &PluginBootstrap{
-		homeDir:      homeDir,
-		detector:     platform.NewDetector(),
-		downloader:   downloader,
-		manager:      sdk.NewExecutableManager(pluginDir),
-		skipDownload: skipDownload,
-		cache:        &BootstrapCache{},
+		homeDir:        homeDir,
+		detector:       platform.NewDetector(),
+		downloader:     downloader,
+		manager:        sdk.NewExecutableManager(pluginDir),
+		skipDownload:   skipDownload,
+		cache:          &BootstrapCache{},
+		pluginSettings: defaultPluginSettings(),
 	}
+	b.schemas = pluginschema.NewStore(homeDir, b)
 	// Every caller of the manager, including setup's direct use of it, is
 	// kept from discovering or running plugins the organization policy denies.
 	b.manager.SetPluginFilter(b.checkOrgPolicy)
@@ -519,6 +552,93 @@ func (b *PluginBootstrap) checkOrgPolicy(pluginName string) error {
 	return security.PluginFilter(b.homeDir)(pluginName)
 }
 
+// SetPluginSettings installs the `plugins:` section of the user's
+// configuration, keyed by plugin name. Every later request carries its
+// plugin's block.
+func (b *PluginBootstrap) SetPluginSettings(settings map[string]map[string]any) {
+	b.pluginSettings = settings
+}
+
+// InstalledPlugins lists the plugins installed on this machine.
+func (b *PluginBootstrap) InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata {
+	if b == nil || b.manager == nil {
+		return nil
+	}
+	return b.manager.ListPluginsWithContext(ctx)
+}
+
+// Schemas reads and caches the config schemas plugins own.
+func (b *PluginBootstrap) Schemas() *pluginschema.Store {
+	if b == nil {
+		return nil
+	}
+	if b.schemas == nil {
+		b.schemas = pluginschema.NewStore(b.homeDir, b)
+	}
+	return b.schemas
+}
+
+// applyPluginSettings merges the user's `plugins.<name>` block into a request
+// and refuses a plugin the configuration disabled. Settings already on the
+// request win, so a flag typed on a command line overrides a configured value.
+func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Request) error {
+	if req.Command == sdk.CommandSchema {
+		// A disabled plugin still describes its configuration, so the block
+		// that disabled it can be validated.
+		return nil
+	}
+	block := b.pluginSettings[pluginName]
+	if pluginschema.Disabled(block) {
+		return fmt.Errorf("plugin %s is disabled: remove `enabled: false` from plugins.%s in your configuration to use it", pluginName, pluginName)
+	}
+	configured := pluginschema.ProviderSettings(block)
+	if len(configured) == 0 {
+		// A flag may still name a setting the CLI consumes; no provider
+		// receives one, so it is dropped here too.
+		return pluginschema.DropCLIOwned(req)
+	}
+	// Merge as encoded JSON so a request value reaches the plugin exactly as
+	// it arrived, without a round trip through float64.
+	merged := make(map[string]json.RawMessage, len(configured))
+	for key, value := range configured {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("encode configured setting %s for plugin %s: %w", key, pluginName, err)
+		}
+		merged[key] = encoded
+	}
+	if len(req.Settings) > 0 && string(req.Settings) != "null" {
+		var fromRequest map[string]json.RawMessage
+		if err := json.Unmarshal(req.Settings, &fromRequest); err != nil {
+			// The request carries settings of a shape this plugin defines
+			// itself; configured keys cannot be merged into it.
+			return nil
+		}
+		for key, value := range fromRequest {
+			// The plugin's decoder matches a field name without regard to
+			// case, so a configured `apitoken` and a typed `--apiToken` are
+			// the same setting: the typed one must replace it, not join it.
+			for configured := range merged {
+				if configured != key && strings.EqualFold(configured, key) {
+					delete(merged, configured)
+				}
+			}
+			merged[key] = value
+		}
+	}
+	for key := range merged {
+		if pluginschema.CLIOwned(key) {
+			delete(merged, key)
+		}
+	}
+	raw, err := sdk.MarshalSettings(merged)
+	if err != nil {
+		return err
+	}
+	req.Settings = raw
+	return nil
+}
+
 // DescribePlugin asks an installed plugin what req would change, without
 // running it. Unlike RunPlugin it never downloads the plugin: a plugin that
 // is not installed yet cannot be previewed.
@@ -531,6 +651,9 @@ func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName string,
 	}
 	if req.Environment == (sdk.Environment{}) {
 		req.Environment = b.Environment()
+	}
+	if err := b.applyPluginSettings(pluginName, &req); err != nil {
+		return sdk.Description{}, err
 	}
 	return b.manager.DescribePlugin(ctx, pluginName, req)
 }
@@ -563,6 +686,9 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 	}
 	if req.Environment == (sdk.Environment{}) {
 		req.Environment = b.Environment()
+	}
+	if err := b.applyPluginSettings(pluginName, &req); err != nil {
+		return sdk.Response{}, err
 	}
 
 	plugin, installed := b.manager.ListPluginsWithContext(ctx)[pluginName]
@@ -628,6 +754,9 @@ func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName str
 	if req.Environment == (sdk.Environment{}) {
 		req.Environment = b.Environment()
 	}
+	if err := b.applyPluginSettings(pluginName, &req); err != nil {
+		return sdk.Response{}, err
+	}
 	return b.manager.Run(ctx, pluginName, req, opts)
 }
 
@@ -646,7 +775,14 @@ func (b *PluginBootstrap) SetSilent(silent bool) {
 // NewPluginManagementCmd registers the management surface before Cobra resolves arguments.
 // Initialization is deferred so help works without network or filesystem access.
 func NewPluginManagementCmd() *cobra.Command {
-	return (&PluginBootstrap{}).createPluginManagementCmd()
+	return NewPluginManagementCmdWithSettings(nil)
+}
+
+// NewPluginManagementCmdWithSettings is NewPluginManagementCmd with the
+// `plugins:` section of the user's configuration, so a plugin run carries the
+// settings every other request carries.
+func NewPluginManagementCmdWithSettings(settings map[string]map[string]any) *cobra.Command {
+	return (&PluginBootstrap{pluginSettings: settings}).createPluginManagementCmd()
 }
 
 func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
@@ -672,7 +808,12 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				configured := b.pluginSettings
 				*b = *initialized
+				b.pluginSettings = configured
+				// The schema store holds the bootstrap it reads plugins
+				// through, so rebind it to this one after the copy.
+				b.schemas = pluginschema.NewStore(b.homeDir, b)
 			}
 			if err := cmd.Context().Err(); err != nil {
 				return err
@@ -723,8 +864,57 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 		return b.handleRunPlugin(cmd, remaining)
 	}}
 	registry := &cobra.Command{Use: "registry", Short: "Show plugin registry configuration", Args: cobra.NoArgs, RunE: b.handleRegistryInfo}
-	cmd.AddCommand(list, search, install, remove, update, info, run, registry)
+	schema := &cobra.Command{
+		Use:   "schema <name>",
+		Short: "Show the config schema a plugin owns",
+		Long: `Show the JSON Schema a plugin owns for its own configuration.
+
+The schema has two sections. "item" is the provider section a catalog install
+option may carry, and "settings" is the block allowed under plugins.<name> in
+your configuration. Fields marked x-devex-source name something the plugin
+will trust; fields marked x-devex-secret are never printed by DevEx.`,
+		Example: "  devex plugin schema package-manager-brew",
+		Args:    pluginNamesArgs(1),
+		RunE:    b.handlePluginSchema,
+	}
+	cmd.AddCommand(list, search, install, remove, update, info, run, registry, schema)
 	return cmd
+}
+
+// handlePluginSchema prints the config schema a plugin owns, read from the
+// plugin itself and cached by plugin name, version and checksum.
+func (b *PluginBootstrap) handlePluginSchema(cmd *cobra.Command, args []string) error {
+	if err := b.checkOrgPolicy(args[0]); err != nil {
+		return err
+	}
+	doc, err := b.Schemas().Load(cmd.Context(), args[0])
+	if err != nil {
+		return err
+	}
+	// Print the schema document itself, so a generic JSON Schema tool applies
+	// the provider's constraints, with the plugin's identity alongside it.
+	sections := map[string]any{}
+	if doc.Item != nil {
+		sections["item"] = doc.Item
+	}
+	if doc.Settings != nil {
+		sections["settings"] = doc.Settings
+	}
+	output, err := json.MarshalIndent(map[string]any{
+		"$schema":              sdk.SchemaDialect,
+		"title":                doc.Plugin,
+		"version":              doc.Version,
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           sections,
+		"plugin":               doc.Plugin,
+		"checksum":             doc.Checksum,
+	}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal plugin schema: %w", err)
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), string(output))
+	return err
 }
 
 // parsePluginRunFlags applies global flags that precede the plugin name and
@@ -973,6 +1163,11 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	req.TargetCommand = target
 	req.Environment = b.Environment()
 	req.Options.Unattended = !interaction.IsInteractiveMode()
+	// A manual run carries the same configured settings as any other request,
+	// with the flags typed here winning over them.
+	if err := b.applyPluginSettings(args[0], &req); err != nil {
+		return err
+	}
 	opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}}
 	if viper.GetBool("dry-run") {
 		req.Options.DryRun = true

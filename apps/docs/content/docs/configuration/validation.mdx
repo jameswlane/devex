@@ -54,6 +54,18 @@ Fonts, Git, global settings and desktop files each use their own typed schema.
 SSH and terminal settings intentionally accept open maps. Unknown-key checks
 also inspect nested structures and installation alternatives.
 
+## Sections plugins own
+
+Blocks under `plugins:` and the provider sections of catalog plugin commands are
+validated against the schema each plugin publishes, not against anything DevEx
+knows. A rejected section is an error with category `plugin_schema`; its field
+names the section and a JSON pointer to the offending key, such as
+`plugins.package-manager-docker/add_users`. A section whose plugin is not
+installed, or that an offline run cannot ask, is a warning with category
+`plugin_unvalidated` and is kept, never dropped. Reading a schema runs the
+installed plugin's `schema` command; it never downloads a plugin. See
+[plugin settings](/configuration/plugins).
+
 JSON output contains `valid`, `errors`, `warnings`, `infos` and `diagnostics`. Each diagnostic
 includes `severity`, `category`, `message`, and source `file` and `field` when
 available. Severity is `error`, `warning` or `info`. Warnings and infos do not

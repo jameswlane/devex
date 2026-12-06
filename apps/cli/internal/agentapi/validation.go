@@ -23,6 +23,8 @@ const (
 	CategoryDependencyCycle      = config.CategoryDependencyCycle
 	CategoryDependencyNative     = config.CategoryDependencyNative
 	CategoryInstallMethodPlanned = config.CategoryInstallMethodPlanned
+	CategoryPluginSchema         = config.CategoryPluginSchema
+	CategoryPluginUnvalidated    = config.CategoryPluginUnvalidated
 )
 
 // ValidateConfig delegates to the validator shared with configuration loading.

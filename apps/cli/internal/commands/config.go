@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,10 +57,20 @@ type ConfigSummary struct {
 	TotalSize        int64      `yaml:"total_size" json:"total_size"`
 	LastModified     time.Time  `yaml:"last_modified" json:"last_modified"`
 	ValidationErrors []string   `yaml:"validation_errors,omitempty" json:"validation_errors,omitempty"`
+	// Plugins is the `plugins:` section as configured, with every value a
+	// plugin marked x-devex-secret replaced.
+	Plugins map[string]any `yaml:"plugins,omitempty" json:"plugins,omitempty"`
 }
 
 // NewConfigCmd creates a new config command
 func NewConfigCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
+	return NewConfigCmdWithPluginProvider(repo, settings, nil)
+}
+
+// NewConfigCmdWithPluginProvider is NewConfigCmd with the plugin system that
+// reads the config schemas plugins own, so `config validate` and `config show`
+// can check and redact the sections those plugins define.
+func NewConfigCmdWithPluginProvider(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
 		Short: "Manage DevEx configuration files",
@@ -89,10 +101,10 @@ Examples:
 	}
 
 	// Add subcommands
-	cmd.AddCommand(newConfigShowCmd(settings))
+	cmd.AddCommand(newConfigShowCmd(settings, getPluginBootstrap))
 	cmd.AddCommand(newConfigEffectiveCmd(settings))
 	cmd.AddCommand(newConfigEditCmd(settings))
-	cmd.AddCommand(newConfigValidateCmd(settings))
+	cmd.AddCommand(newConfigValidateCmd(settings, getPluginBootstrap))
 	cmd.AddCommand(newConfigDiffCmd(settings))
 	cmd.AddCommand(newConfigInheritanceCmd(settings))
 	cmd.AddCommand(newConfigTeamCmd(settings))
@@ -110,7 +122,7 @@ Examples:
 }
 
 // newConfigShowCmd creates the show subcommand
-func newConfigShowCmd(settings config.CrossPlatformSettings) *cobra.Command {
+func newConfigShowCmd(settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
 		format   string
 		detailed bool
@@ -128,6 +140,9 @@ for all configuration files in your DevEx setup.`,
 			if err != nil {
 				return fmt.Errorf("failed to build config summary: %w", err)
 			}
+			// Plugin settings are shown redacted: a value a plugin marked
+			// x-devex-secret never reaches the terminal.
+			summary.Plugins = redactedPluginSettings(cmd.Context(), settings, getPluginBootstrap)
 
 			switch format {
 			case "json":
@@ -187,7 +202,7 @@ Examples:
 }
 
 // newConfigValidateCmd creates the validate subcommand
-func newConfigValidateCmd(settings config.CrossPlatformSettings) *cobra.Command {
+func newConfigValidateCmd(settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
 		fix    bool
 		strict bool
@@ -226,6 +241,7 @@ Examples:
 			if format != "table" && format != "json" {
 				return fmt.Errorf("unsupported output format %q: use table or json", format)
 			}
+			settings.PluginSchemas = pluginSchemaChecker(settings.HomeDir, getPluginBootstrap)
 			return validateConfigurationFiles(cmd.Context(), cmd.OutOrStdout(), settings, fix, strict, format)
 		},
 	}
@@ -453,6 +469,16 @@ func outputConfigTable(summary *ConfigSummary, detailed bool) error {
 	}
 
 	fmt.Println()
+
+	// Plugin settings, with every value a plugin marked x-devex-secret
+	// already replaced by the caller.
+	if len(summary.Plugins) > 0 {
+		fmt.Printf("%s Plugin Settings:\n", cyan("🔌"))
+		for _, plugin := range slices.Sorted(maps.Keys(summary.Plugins)) {
+			fmt.Printf("  %s: %v\n", plugin, summary.Plugins[plugin])
+		}
+		fmt.Println()
+	}
 
 	// Summary statistics
 	fmt.Printf("%s Statistics:\n", cyan("📊"))
@@ -687,6 +713,7 @@ func renderValidationTable(out io.Writer, configs []struct {
 	}
 
 	var graph []agentapi.Diagnostic
+	var plugins []agentapi.Diagnostic
 	for _, d := range result.Diagnostics {
 		switch d.Category {
 		case agentapi.CategorySchema:
@@ -697,6 +724,8 @@ func renderValidationTable(out io.Writer, configs []struct {
 			_, _ = fmt.Fprintf(out, "  %s: %s in %s.%s\n", label, d.Message, d.File, d.Field)
 		case agentapi.CategoryInstallMethodUnknown, agentapi.CategoryDependencyCycle:
 			graph = append(graph, d)
+		case agentapi.CategoryPluginSchema, agentapi.CategoryPluginUnvalidated:
+			plugins = append(plugins, d)
 		}
 	}
 
@@ -707,6 +736,23 @@ func renderValidationTable(out io.Writer, configs []struct {
 		_, _ = fmt.Fprintf(out, "%s\n", red(fmt.Sprintf("❌ %d problem(s)", len(graph))))
 		for _, d := range graph {
 			_, _ = fmt.Fprintf(out, "  Error: %s in %s.%s\n", d.Message, d.File, d.Field)
+		}
+	}
+
+	_, _ = fmt.Fprintf(out, "Checking plugin configuration... ")
+	if len(plugins) == 0 {
+		_, _ = fmt.Fprintf(out, "%s\n", green("✅ Every section a plugin owns matches its schema"))
+	} else {
+		_, _ = fmt.Fprintf(out, "%s\n", yellow(fmt.Sprintf("%d finding(s)", len(plugins))))
+		for _, d := range plugins {
+			label, where := "Error", d.Field
+			if d.Severity != agentapi.SeverityError {
+				label = "Warning"
+			}
+			if d.File != "" {
+				where = d.File + ": " + where
+			}
+			_, _ = fmt.Fprintf(out, "  %s: %s: %s\n", label, where, d.Message)
 		}
 	}
 
