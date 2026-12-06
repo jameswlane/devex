@@ -42,29 +42,26 @@ devex package-manager brew search editor
 Formulae (command-line tools) need no selector:
 
 ```yaml
-macos:
-  install_method: brew
-  install_command: git
-  uninstall_command: git
+install:
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [git]
 ```
 
-Casks (GUI apps) select `--cask`. Use the typed option, or put it in the command:
+Casks (GUI apps) select `--cask` via `brew.options.flags`:
 
 ```yaml
-macos:
-  install_method: brew
-  packages: [ghostty]
-  options: [--cask]
+install:
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [ghostty]
+      options:
+        flags: [--cask]
 ```
 
-```yaml
-macos:
-  install_method: brew
-  install_command: --cask docker
-  uninstall_command: --cask docker
-```
-
-The legacy `brew_cask: true` flag is still read and means `options: [--cask]`. DevEx applies the same selector to installation, the installed check and removal. Use `--formula` when a formula and a Cask share a name and you want the formula.
+DevEx applies the same selector to installation, the installed check and removal. Use `--formula` when a formula and a Cask share a name and you want the formula.
 
 ## Identity and executable discovery
 

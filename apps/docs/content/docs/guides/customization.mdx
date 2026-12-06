@@ -56,21 +56,27 @@ applications:
       condition:
         platform: "darwin"
         project_type: "mobile"
-      macos:
-        install_method: mas
-        install_command: "497799835"
+      install:
+        - provider: mas
+          platforms: [macos]
+          mas:
+            packages: ["497799835"]
         
     - name: android-studio
       description: "Android development IDE"
       condition:
         project_type: "mobile"
-      linux:
-        install_method: flatpak
-        install_command: com.google.AndroidStudio
-      macos:
-        install_method: brew
-        install_command: android-studio
-        options: [--cask]
+      install:
+        - provider: flatpak
+          platforms: [linux]
+          flatpak:
+            packages: [com.google.AndroidStudio]
+        - provider: brew
+          platforms: [macos]
+          brew:
+            packages: [android-studio]
+            options:
+              flags: [--cask]
 ```
 
 ### Dynamic Variables
@@ -85,16 +91,22 @@ variables:
   company_domain: "company.com"
   team_name: "frontend"
 
-# Referenced in applications.yaml
+# Referenced in application definitions
 applications:
   development:
     - name: node
-      install_method: mise
-      install_command: "node@${nodejs_version}"
+      install:
+        - provider: mise
+          mise:
+            packages: ["node@${nodejs_version}"]
       
     - name: company-cli
-      install_method: curlpipe
-      install_command: "https://cli.${company_domain}/install.sh"
+      install:
+        - provider: curlpipe
+          platforms: [linux, macos]
+          curlpipe:
+            options:
+              url: "https://cli.${company_domain}/install.sh"
 ```
 
 ## Custom Application Definitions
@@ -351,18 +363,24 @@ template:
       # Language-specific tools
       - name: "node"
         condition: "primary_language == 'javascript'"
-        install_method: "mise"
-        install_command: "node@lts"
+        install:
+          - provider: mise
+            mise:
+              packages: [node@lts]
         
       - name: "python"
         condition: "primary_language == 'python'"
-        install_method: "mise"
-        install_command: "python@3.11"
+        install:
+          - provider: mise
+            mise:
+              packages: [python@3.11]
         
       - name: "go"
         condition: "primary_language == 'go'"
-        install_method: "mise"
-        install_command: "go@latest"
+        install:
+          - provider: mise
+            mise:
+              packages: [go@latest]
         
     databases:
       - name: "postgresql"
@@ -720,13 +738,21 @@ devex config test --dry-run
 applications:
   security:
     - name: company-vpn
-      install_method: custom
-      source: "https://vpn.company.com/install"
+      install:
+        - provider: curlpipe
+          platforms: [linux, macos]
+          curlpipe:
+            options:
+              url: "https://vpn.company.com/install"
       required: true
       
     - name: security-agent
-      install_method: custom
-      source: "https://security.company.com/agent"
+      install:
+        - provider: curlpipe
+          platforms: [linux, macos]
+          curlpipe:
+            options:
+              url: "https://security.company.com/agent"
       required: true
       
   development:

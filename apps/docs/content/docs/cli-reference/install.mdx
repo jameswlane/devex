@@ -361,35 +361,43 @@ The install command reads from these configuration files:
 ### Applications Configuration
 
 ```yaml
-# ~/.local/share/devex/config/applications.yaml
-applications:
-  development:
-    - name: docker
-      description: 'Container platform'
-      category: 'Development Tools'
-      default: true
-      linux:
-        install_method: 'apt'
-        install_command: 'docker-ce'
+# ~/.local/share/devex/config/applications/development/docker.yaml
+name: docker
+description: 'Container platform'
+category: 'Development Tools'
+default: true
+hooks:
+  post_install:
+    - shell: "sudo systemctl enable docker"
+    - shell: "sudo usermod -aG docker $USER"
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [docker-ce]
+      options:
         apt_sources:
           - key_source: "https://download.docker.com/linux/ubuntu/gpg"
             source_repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu jammy stable"
-        post_install:
-          - shell: "sudo systemctl enable docker"
-          - shell: "sudo usermod -aG docker $USER"
 ```
 
 ### Environment Configuration
 
 ```yaml
-# ~/.local/share/devex/config/environment.yaml
-programming_languages:
-  - name: "Node.js LTS"
-    install_method: "mise"
-    install_command: "node@lts"
-    default: true
-    post_install:
-      - shell: "npm install -g yarn pnpm"
+# ~/.local/share/devex/config/environments/programming-languages/node.yaml
+name: "Node.js LTS"
+description: "JavaScript runtime environment"
+category: "Programming Languages"
+default: true
+depends_on:
+  - mise
+hooks:
+  post_install:
+    - shell: "npm install -g yarn pnpm"
+install:
+  - provider: mise
+    mise:
+      packages: [node@lts]
 ```
 
 ## Performance and Optimization

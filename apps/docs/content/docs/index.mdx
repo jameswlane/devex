@@ -37,56 +37,47 @@ DevEx uses four main configuration files:
 ### Structure
 
 ```yaml
-applications:
-  development:
-    - name: "Application Name"
-      description: "Application description"
-      category: "Development Tools"
-      default: true
-      linux:
-        install_method: "apt"
-        install_command: "package-name"
-        uninstall_command: "package-name"
-        dependencies:
-          - "git"
-          - "curl"
-        pre_install:
-          - shell: "command to run before install"
-        post_install:
-          - shell: "command to run after install"
-        config_files:
-          - source: "~/.local/share/devex/assets/app/config.yml"
-            destination: "~/.config/app/config.yml"
+# applications/development/example.yaml
+name: "Application Name"
+description: "Application description"
+category: "Development Tools"
+default: true
+depends_on:
+  - "git"
+  - "curl"
+hooks:
+  pre_install:
+    - shell: "command to run before install"
+  post_install:
+    - shell: "command to run after install"
+config_files:
+  - source: "~/.local/share/devex/assets/app/config.yml"
+    destination: "~/.config/app/config.yml"
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [package-name]
+      options:
         apt_sources:
           - key_source: "https://example.com/key.gpg"
             key_name: "/etc/apt/keyrings/app-keyring.gpg"
             source_repo: "deb [signed-by=/etc/apt/keyrings/app-keyring.gpg] https://repo.example.com stable main"
             source_name: "/etc/apt/sources.list.d/app.list"
             require_dearmor: true
-      macos:
-        install_method: "brew"
-        install_command: "application-name"
-      windows:
-        install_method: "winget"
-        install_command: "Publisher.ApplicationName"
-
-  databases:
-    # Database applications configuration
-
-  system_tools:
-    # System utility applications
-
-  optional:
-    # Optional applications (default: false)
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [application-name]
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [Publisher.ApplicationName]
 ```
 
 ### Cross-Platform Support
 
-Each application can define platform-specific configurations:
-
-- **linux**: Configuration for Linux distributions
-- **macos**: Configuration for macOS systems  
-- **windows**: Configuration for Windows systems
+Each application defines an ordered `install` list of install options. Each option targets one or more `platforms` (such as `linux`, `debian`, `ubuntu`, `fedora`, `macos`, or `windows`) — or omits `platforms` to match every OS.
 
 ### Installation Methods
 
@@ -122,40 +113,49 @@ DevEx supports multiple installation methods per platform:
 ### Structure
 
 ```yaml
-programming_languages:
-  - name: "Node.js LTS"
-    description: "JavaScript runtime environment"
-    category: "Programming Languages"
-    install_method: "mise"
-    install_command: "node@lts"
-    default: true
-    shell_updates:
-      - "export NODE_OPTIONS='--max-old-space-size=4096'"
+# environments/programming-languages/node.yaml
+name: "Node.js LTS"
+description: "JavaScript runtime environment"
+category: "Programming Languages"
+default: true
+depends_on:
+  - mise
+install:
+  - provider: mise
+    mise:
+      packages: [node@lts]
+      options:
+        uninstall_command: node
+```
 
-  - name: "Python 3.11"
-    install_method: "mise"
-    install_command: "python@3.11"
-    post_install:
-      - shell: "pip install --upgrade pip"
-      - shell: "pip install virtualenv"
+```yaml
+# environments/programming-languages/python.yaml
+name: "Python 3.11"
+description: "Python programming language"
+category: "Programming Languages"
+depends_on:
+  - mise
+hooks:
+  post_install:
+    - shell: "pip install --upgrade pip"
+    - shell: "pip install virtualenv"
+install:
+  - provider: mise
+    mise:
+      packages: [python@3.11]
+      options:
+        uninstall_command: python
+```
 
-fonts:
-  - name: "JetBrains Mono"
-    description: "A typeface for developers"
-    method: "url"
-    url: "https://download.jetbrains.com/fonts/JetBrainsMono-2.304.zip"
-    destination: "~/.local/share/fonts/"
-    post_install:
-      - shell: "fc-cache -fv"
-
-shell:
-  default_shell: "zsh"
-  oh_my_zsh: true
-  plugins:
-    - "git"
-    - "docker"
-    - "kubectl"
-  theme: "agnoster"
+```yaml
+# environments/fonts/jetbrains-mono.yaml
+name: "JetBrains Mono"
+description: "A typeface for developers"
+method: "url"
+url: "https://download.jetbrains.com/fonts/JetBrainsMono-2.304.zip"
+destination: "~/.local/share/fonts/"
+post_install:
+  - shell: "fc-cache -fv"
 ```
 
 ### Programming Language Management

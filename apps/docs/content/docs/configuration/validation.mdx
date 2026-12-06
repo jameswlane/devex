@@ -14,15 +14,14 @@ devex config validate --strict --format json
 Loading, init, add, import and `config validate` use the same semantic validator.
 Validation reads the runtime precedence stream: defaults, environment defaults,
 team, team environment, user, and user environment. `DEVEX_ENV` selects the
-active environment. Legacy files and canonical directory files use the same
-precedence as loading; later application definitions replace earlier ones by name.
+active environment. Later application definitions replace earlier ones by name.
 Optional absent tiers are valid.
 
 ## Modes and severity
 
 Normal mode reports unknown schema keys as warnings. Strict mode promotes those
 keys to errors. Both modes reject malformed YAML, invalid application structures,
-unknown installation methods and cycles between known applications. Errors cause
+unknown install providers and cycles between known applications. Errors cause
 a nonzero exit; mutations stop before destination files, backups or undo state
 are written. Import prepares an isolated candidate configuration first. The
 `--validate=false` flag is retained for compatibility; candidate semantic
@@ -30,29 +29,25 @@ validation always runs.
 
 Init and add use normal mode, as does ordinary loading. Warnings do not block
 these operations. Run strict validation in CI to prevent ignored fields from
-entering shared configurations. For example, `dependencies` belongs inside an OS
-configuration such as `linux.dependencies`; it is not an application root field.
-Unknown fields include their file, field path, YAML line and column.
+entering shared configurations. Unknown fields include their file, field path, YAML line and column.
 
-Installation methods are checked against the offline capability catalog, including
-alternatives. A supported method does not require an already downloaded plugin
-and validation never downloads one. Recognized planned methods produce `info` diagnostics:
+Install providers are checked against the offline capability catalog across every
+option in `install`. A supported provider does not require an already downloaded plugin
+and validation never downloads one. Recognized planned providers produce `info` diagnostics:
 the definition is valid, but that capability cannot execute until implemented.
-Infos do not promise that every alternative can run on the current machine.
+Infos do not promise that every install option can run on the current machine.
 
-Dependencies matching known application names or package aliases participate in
+Dependencies (`depends_on`) matching known application names or package aliases participate in
 cycle detection. A cycle diagnostic includes its path, for example
 `A -> B -> A`. Unmatched dependencies produce `info` diagnostics and remain native package
 names; validation does not attempt a network lookup or treat them as missing apps.
-Platform requirements also refer to native packages.
 
 ## Diagnostics and file schemas
 
-Application files contain one cross-platform application at the YAML root.
-Environment language and shell entries also accept legacy application definitions.
+Application, language, and shell files contain one cross-platform application at the YAML root.
 Fonts, Git, global settings and desktop files each use their own typed schema.
 SSH and terminal settings intentionally accept open maps. Unknown-key checks
-also inspect nested structures and installation alternatives.
+also inspect nested structures and every entry in `install`.
 
 ## Sections plugins own
 
@@ -77,4 +72,4 @@ the command returns its validation error.
 semantic checks. `--fix` currently reports that automatic fixes are unavailable;
 correct the reported files manually.
 
-For paths, precedence and legacy migration, see the [configuration overview](/configuration).
+For paths and precedence, see the [configuration overview](/configuration).

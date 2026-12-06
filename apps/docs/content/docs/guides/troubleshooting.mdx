@@ -272,13 +272,12 @@ variables:
   nodejs_version: "18.17.0"
   company_domain: "example.com"
 
-# ~/.devex/applications.yaml
-applications:
-  development:
-    - name: node
-      install_command: "node@${nodejs_version}"
-    - name: company-cli
-      install_command: "https://cli.${company_domain}/install.sh"
+# ~/.config/devex/config/applications/development/node.yaml
+name: node
+install:
+  - provider: mise
+    mise:
+      packages: ["node@${nodejs_version}"]
 ```
 
 **Solutions:**

@@ -217,36 +217,50 @@ name: mytool
 description: Internal build helper
 category: development
 default: false
-linux:
-    install_method: apt
-    install_command: mytool
-    uninstall_command: mytool
-    pre_install:
-        - shell: mkdir -p $HOME/.mytool
-    post_install:
-        - shell: mytool --version
-macos:
-    install_method: brew
-    install_command: acme/tap/mytool
-    uninstall_command: mytool
-windows:
-    install_method: mise
-    install_command: mytool
-    uninstall_command: mytool
+install:
+    - provider: apt
+      platforms:
+        - linux
+      hooks:
+        pre_install:
+            - shell: mkdir -p $HOME/.mytool
+        post_install:
+            - shell: mytool --version
+      apt:
+        options:
+            uninstall_command: mytool
+        packages:
+            - mytool
+    - provider: brew
+      platforms:
+        - macos
+      brew:
+        options:
+            uninstall_command: mytool
+        packages:
+            - acme/tap/mytool
+    - provider: mise
+      platforms:
+        - windows
+      mise:
+        options:
+            uninstall_command: mytool
+        packages:
+            - mytool
 ```
 
 **Rules**
 
-- **Methods**: only install methods that have a DevEx package-manager plugin and run on that platform are accepted.
-  An unknown, planned (no plugin yet) or wrong-platform method is rejected with the list of supported methods.
-  Download methods (`curlpipe`, `appimage`) need checksum verification, which flags cannot express; write those in the YAML directly.
-- **Packages**: `--<platform>-package` is a single identifier and is stored as `install_command`. Whitespace, a leading `-`
+- **Methods**: only install providers that have a DevEx package-manager plugin and run on that platform are accepted.
+  An unknown, planned (no plugin yet) or wrong-platform provider is rejected with the list of supported providers.
+  Download providers (`curlpipe`, `appimage`) need checksum verification, which flags cannot express; write those in the YAML directly.
+- **Packages**: `--<platform>-package` is a single identifier and is stored under `<provider>.packages`. Whitespace, a leading `-`
   and shell characters (``; | & $ ` ( ) < >`` and quotes) are rejected, so a package name can never smuggle in an argument or a command.
   Put anything else in a hook.
 - **Hooks**: `--<platform>-pre-install` and `--<platform>-post-install` can be repeated and run in order. They are checked with the same
   command policy used at install time (`security.yaml` level and overrides), so a hook that would be refused later is refused now.
-  Hooks are kept as separate `shell:` entries; the package name is never interpolated into them.
-- **Platforms**: define any of `linux`, `macos`, `windows`, or `all` (written as `all_platforms`, which takes precedence).
+  Hooks are kept as separate `shell:` entries under `hooks.pre_install` / `hooks.post_install`; the package name is never interpolated into them.
+- **Platforms**: define any of `linux`, `macos`, `windows`, or `all` (written with `platforms` omitted on the install option, matching every OS).
 - **Prompts**: with a terminal attached, `devex add --custom` asks for anything the flags left out (name, description, category,
   platforms, method, package and optional hooks) and re-asks when a value is invalid. In CI or with `--format json` it never prompts
   and reports what is missing.
@@ -403,11 +417,10 @@ DevEx analyzes three types of dependencies:
 Applications that explicitly require the target application:
 
 ```yaml
-applications:
-  development:
-    - name: docker-compose
-      dependencies:
-        - docker  # Direct dependency
+# applications/development/docker-compose.yaml
+name: docker-compose
+depends_on:
+  - docker  # Direct dependency
 ```
 
 #### System Dependencies
@@ -565,16 +578,17 @@ Both add and remove commands modify your configuration files:
   
   <Tab value="environment.yaml">
     ```yaml
-    # Programming languages managed via add/remove
-    programming_languages:
-      - name: "Node.js LTS"
-        install_method: "mise"
-        default: true
-        # Added via: devex add node
-      - name: "Python 3.11"
-        install_method: "mise"
-        default: false
-        # Added via: devex add python
+    # environments/programming-languages/node.yaml
+    name: "Node.js LTS"
+    description: "JavaScript runtime"
+    category: "Programming Languages"
+    default: true
+    depends_on:
+      - mise
+    install:
+      - provider: mise
+        mise:
+          packages: [node@lts]
     ```
   </Tab>
   

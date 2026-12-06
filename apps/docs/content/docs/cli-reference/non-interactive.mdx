@@ -24,10 +24,11 @@ applications:
   - name: jq
     description: Command-line JSON processor
     category: Utilities
-    linux:
-      install_method: apt
-      install_command: jq
-      uninstall_command: jq
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt:
+          packages: [jq]
 ```
 
 When `applications` is present, it replaces the default application list. Explicit application arguments still take precedence and can select from both known applications and inline definitions. An unknown name fails before anything is installed.

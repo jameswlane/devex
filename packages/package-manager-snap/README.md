@@ -54,10 +54,10 @@ Licensed under the [Apache-2.0 License](../../../LICENSE).
 
 ## App-definition options
 
-The CLI preserves Snap options from both structured `packages` / `options`
-fields and legacy `install_command` strings. For example, `packages: [nvim]`
-with `options: [--classic, --channel=latest/edge]` reaches this plugin as native
-argv. See the [configuration migration guide](../../apps/cli/docs/configuration/package-options.md).
+The CLI forwards Snap flags from `snap.options.flags` alongside `snap.packages`.
+For example, `packages: [nvim]` with `options.flags: [--classic, --channel=latest/edge]`
+reaches this plugin as native argv. See the
+[package options guide](../../apps/cli/docs/configuration/package-options.md).
 Both `update` and `upgrade` run `snap refresh`.
 
 ## Operations

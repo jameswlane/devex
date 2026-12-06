@@ -30,7 +30,7 @@ APT.
 ### Databases and Docker
 
 Choosing a database in `devex setup` adds Docker as a dependency, because each
-database entry lists `dependencies: [docker]`. The Docker plugin installs Docker
+database entry lists `depends_on: [docker]`. The Docker plugin installs Docker
 Engine (`package-manager-docker ensure-installed --add-user`, which is also what
 `devex install docker` runs), following Docker's documented install for Debian,
 Ubuntu, Fedora and RHEL, or Arch's own packages. The confirmation lists
@@ -38,7 +38,7 @@ everything it will do: add Docker's apt or dnf repository and signing key,
 install the packages, enable `docker.service` and add you to the `docker`
 group. If Docker is already running and you can reach it, setup skips Docker.
 Each database runs as a container bound to `127.0.0.1` (`postgres16`, `mysql8`,
-`redis`, `mongodb`), defined by its `install_command` in
+`redis`, `mongodb`), defined by its `docker:` section in
 `config/applications/databases/`. If a container with that name already exists,
 setup leaves it as it is. Until you log out and back in, your session isn't in
 the `docker` group yet, so setup creates the containers with `sudo`.
@@ -63,9 +63,9 @@ separate from those command tests.
 
 ### Arch-based distributions
 
-A catalog entry's `platform_requirements` are matched against the detected
+An install option's `platforms` constraints are matched against the detected
 system: its `/etc/os-release` `ID`, the parents listed in `ID_LIKE` (nearest
-first), the `VERSION_ID` and the CPU architecture. An `os: arch` rule matches
+first), the `VERSION_ID` and the CPU architecture. A `platforms: [arch]` rule matches
 Arch, and also Manjaro and EndeavourOS (`ID_LIKE=arch`). It never matches
 Debian, Ubuntu or Fedora.
 

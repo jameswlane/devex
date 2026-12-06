@@ -28,23 +28,24 @@ name: git
 description: A distributed version control system
 category: Dependency
 default: true
-linux:
-  install_method: apt
-  install_command: git
-  uninstall_command: git
-macos:
-  install_method: brew
-  install_command: git
-  uninstall_command: git
-windows:
-  install_method: winget
-  install_command: Git.Git
-  uninstall_command: Git.Git
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [git]
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [git]
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [Git.Git]
 ```
 
-`name` identifies the application. `description` is required by validation. `category` is a display and filtering label; it does not need to match the directory name. `default` marks an application for default selection. `linux`, `macos`, and `windows` contain platform-specific installation settings.
+`name` identifies the application. `description` is required by validation. `category` is a display and filtering label; it does not need to match the directory name. `default` marks an application for default selection. `install` is an ordered list of installation options; each entry names a `provider`, optional `platforms` constraints, and a provider-named section holding its packages and provider-specific options.
 
-For tools installed the same way on every platform, use `all_platforms`:
+For tools installed the same way on every platform, omit `platforms` on the install option:
 
 ```yaml
 # applications/development/example-tool.yaml
@@ -52,35 +53,44 @@ name: example-tool
 description: Example tool managed by mise
 category: Development Tools
 default: false
-all_platforms:
-  install_method: mise
-  install_command: example-tool@latest
-  uninstall_command: example-tool
+install:
+  - provider: mise
+    mise:
+      packages: [example-tool@latest]
+      options:
+        uninstall_command: example-tool
 ```
 
-An OS configuration can also define `channel`, `official_support`, `dependencies`, `pre_install`, `post_install`, `config_files`, `themes`, `download_url`, `destination`, `install_scope`, `self_updating`, and alternative installation configurations. Follow a shipped application with the same installer when adding these fields.
+An application can declare shared top-level fields — `depends_on`, `conflicts`, `hooks` (`pre_install` / `post_install`), `verify` (`binary`), `system_requirements`, `config_files`, `themes`, and `sandbox_prerequisites` — and individual install options can declare `id`, `official`, `scope`, `self_updating`, or option-level overrides of those shared fields (where `depends_on` unions with the top-level list, and other overrides replace the top-level value for that option). Follow a shipped application with the same provider when adding these fields.
 
-`dependencies` names other catalog applications, by name or install command. `devex install` installs each missing one, and its own dependencies, before the application that needs it, and `--dry-run` lists them in the plan. A dependency is skipped when DevEx already tracks it, when its `installed_binary`, its name or its single-package install command is found on `PATH`, or when it is a mise tool that the application's own mise command already installs (an npm agent's `node@24` covers `Node.js`). Entries that name no catalog application stay native package names for the package manager. `devex update` and `devex upgrade` never add dependencies.
+`depends_on` names other catalog applications, by name or package identifier. `devex install` installs each missing one, and its own dependencies, before the application that needs it, and `--dry-run` lists them in the plan. A dependency is skipped when DevEx already tracks it, when its `verify.binary`, its name, or its single package is found on `PATH`, or when it is a mise tool that the application's own mise packages already install (an npm agent's `node@24` covers `Node.js`). Entries that name no catalog application stay native package names for the package manager. `devex update` and `devex upgrade` never add dependencies.
 
 ## Install Channels
 
 DevEx ships **official by default, community by choice**:
 
-- Each platform block (`linux`, `macos`, `windows`, `all_platforms`) has a primary configuration and optional `alternatives`.
-- A channel's name defaults to its `install_method` (for example `apt`, `curlpipe`, `mise`, `brew`). Set `channel:` explicitly when a platform block defines multiple entries with the same `install_method` (such as `dnf` for Fedora and `dnf-rhel` for RHEL).
-- Channel names must be unique within a platform block, and `official` is reserved to select the vendor-official channel.
-- A primary entry cannot set `official_support: false` when any alternative in the same platform block has `official_support: true`.
+- Each application defines an ordered `install` list of install options. Every option whose `platforms` constraint matches the current host (or omits `platforms`) is eligible.
+- An option's channel name defaults to its `provider` (for example `apt`, `curlpipe`, `mise`, `brew`). Set `id:` explicitly when two matching options share the same `provider` (such as `dnf` for Fedora and `dnf-rhel` for RHEL).
+- Option channel IDs must be unique among options that can match the same platform, and `official` is reserved to select the vendor-official option.
+- The first matching option for a platform cannot set `official: false` when a later matching option has `official: true`.
 
 ```yaml
-linux:
-  install_method: curlpipe
-  official_support: true
-  download_url: https://code.kimi.com/kimi-code/install.sh
-  install_scope: user
-  alternatives:
-    - install_method: mise
-      install_command: node@lts npm:@moonshot-ai/kimi-code@latest
-      official_support: true
+install:
+  - provider: curlpipe
+    platforms: [linux, macos]
+    official: true
+    scope: user
+    verify:
+      binary: kimi
+    curlpipe:
+      options:
+        url: https://code.kimi.com/kimi-code/install.sh
+        destination: ~/.kimi-code/bin
+  - provider: mise
+    platforms: [linux, macos]
+    official: true
+    mise:
+      packages: [node@lts, "npm:@moonshot-ai/kimi-code@latest"]
 ```
 
 ### Configuring Default Channel Preferences
@@ -106,7 +116,7 @@ You can also override preferences for a single invocation with `--channel <name>
 
 The `AI Coding Agents` category (`applications/ai-agents/*.yaml`) ships opt-in (`default: false`) definitions for terminal coding agents. Install individual agents with `devex install "Claude Code"` or install the category with `devex install --categories "AI Coding Agents"`.
 
-User-scoped installer scripts (`install_scope: user`) run without `sudo` so binaries install into the invoking user's home directory. Agents with `self_updating: true` manage their own updates and are skipped by `devex update` and `devex upgrade`. `devex upgrade` upgrades mise agents with `mise upgrade` and reruns the vendor install script for script-installed agents that don't update themselves. It doesn't cover Homebrew yet, so update those agents with `brew upgrade`. `devex install` sets mise up first when an agent needs it. Uninstall removes only the binary or managed package and preserves user configuration and credentials (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.gemini`, `~/.copilot`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.kimi-code`, `~/.aider*`, `~/.config/goose`).
+User-scoped installer scripts (`scope: user`) run without `sudo` so binaries install into the invoking user's home directory. Agents with `self_updating: true` manage their own updates and are skipped by `devex update` and `devex upgrade`. `devex upgrade` upgrades mise agents with `mise upgrade` and reruns the vendor install script for script-installed agents that don't update themselves. It doesn't cover Homebrew yet, so update those agents with `brew upgrade`. `devex install` sets mise up first when an agent needs it. Uninstall removes only the binary or managed package and preserves user configuration and credentials (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.gemini`, `~/.copilot`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.kimi-code`, `~/.aider*`, `~/.config/goose`).
 
 | Agent | Linux | macOS | Windows | Updates | Uninstall removes |
 | --- | --- | --- | --- | --- | --- |
@@ -171,56 +181,67 @@ Desktop GUI harnesses (`Orca`, `Superset`, `Conductor`, `cmux`) declare `desktop
 
 ### Homebrew formulae and Casks
 
-On macOS, `install_method: brew` installs a formula unless you select a Cask. Select GUI apps with `options: [--cask]` (or `install_command: --cask NAME`); the older `brew_cask: true` flag means the same thing. DevEx uses the selection for installation, `devex status` checks and removal. `--cask` and `--formula` are the only Homebrew options accepted.
+On macOS, `provider: brew` installs a formula unless you select a Cask. Select GUI apps with `options.flags: [--cask]`. DevEx uses the selection for installation, `devex status` checks and removal. `--cask` and `--formula` are the only Homebrew flags accepted.
 
 ```yaml
-macos:
-  install_method: brew
-  packages: [ghostty]
-  options: [--cask]
+install:
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [ghostty]
+      options:
+        flags: [--cask]
 ```
 
 Homebrew runs as your user, never as root. When DevEx is started with `sudo`, it switches back to the invoking user. If `brew` isn't on `PATH`, DevEx looks in `/opt/homebrew/bin` (Apple Silicon) and `/usr/local/bin` (Intel).
 
 ### Zypper packages and patterns
 
-On openSUSE and SUSE Linux Enterprise, `install_method: zypper` installs packages unless you select a [software pattern](https://doc.opensuse.org/documentation/leap/reference/html/book-reference/cha-sw-cl.html). Select one with `options: [--type=pattern]` (or `options: [-t, pattern]`, or `install_command: -t pattern NAME`). One type applies to every name in the entry, and `package` and `pattern` are the only types accepted. DevEx uses the selection for installation, `devex status` checks and removal.
+On openSUSE and SUSE Linux Enterprise, `provider: zypper` installs packages unless you select a [software pattern](https://doc.opensuse.org/documentation/leap/reference/html/book-reference/cha-sw-cl.html). Select one with `options.flags: [--type=pattern]` (or `[-t, pattern]`). One type applies to every package in the option, and `package` and `pattern` are the only types accepted. DevEx uses the selection for installation, `devex status` checks and removal.
 
 ```yaml
-linux:
-  install_method: zypper
-  packages: [devel_basis]
-  options: [--type=pattern]
+install:
+  - provider: zypper
+    platforms: [opensuse]
+    zypper:
+      packages: [devel_basis]
+      options:
+        flags: [--type=pattern]
 ```
 
 Removing a pattern removes only the pattern itself, as `zypper remove -t pattern` does; the packages it installed stay. Install, removal and upgrade run with `--non-interactive`. A reboot that a package asks for is reported as a notice, not as a failure. In the plugin, `update` refreshes repository metadata (`zypper refresh`) and `upgrade` upgrades installed packages (`zypper update`).
 
 ### Plugin steps
 
-`install_method: plugin` installs an app by running a plugin's own command. `install_command` is the plugin name followed by the command and its arguments. The shipped `mise` entry uses it:
+`provider: plugin` installs an app by running a plugin's own command. `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it:
 
 ```yaml
-linux:
-  install_method: plugin
-  install_command: package-manager-mise ensure-installed
-  installed_binary: mise
+verify:
+  binary: mise
+install:
+  - id: curlpipe
+    provider: plugin
+    platforms: [linux, macos]
+    plugin:
+      packages: [package-manager-mise, ensure-installed]
 ```
 
-Set `installed_binary` so `devex status` and `devex setup` can tell whether the app is already present. Removal needs an explicit `uninstall_command` in the same form; without one, DevEx reports that the app must be removed manually instead of running the install command again. When a plugin can preview a command, the `devex setup` Confirmation screen shows the changes it will make.
+Set `verify.binary` so `devex status` and `devex setup` can tell whether the app is already present. Removal needs an explicit `plugin.options.uninstall_command` in the same form; without one, DevEx reports that the app must be removed manually instead of running the install command again. When a plugin can preview a command, the `devex setup` Confirmation screen shows the changes it will make.
 
-`devex setup` adds these entries to its plan for you: when a selected language, database or AI agent lists one in `dependencies` (directly, or through a language it depends on), the entry is installed first and shown under "Required by your selections". For example, every language installed through mise lists `dependencies: [mise]`, and every database that runs in a container lists `dependencies: [docker]`.
+`devex setup` adds these entries to its plan for you: when a selected language, database or AI agent lists one in `depends_on` (directly, or through a language it depends on), the entry is installed first and shown under "Required by your selections". For example, every language installed through mise lists `depends_on: [mise]`, and every database that runs in a container lists `depends_on: [docker]`.
 
 An entry can also set a top-level `setup_hint`. When `devex setup` plans the app, it shows the hint as a next step on its completion screen, for example `setup_hint: "Check mise with 'mise doctor', and list its tools with 'mise list'."`.
 
 ## Custom install hooks
 
-`pre_install` and `post_install` accept explicit `shell` scripts. Treat application YAML and any referenced scripts as trusted executable code: command validation is a pattern-based policy, not a shell sandbox. Both interactive and noninteractive installation validate the original script with the configured security level, global overrides, and the application's `app_overrides` before execution. A rejection names the application and points to `security.yaml`; review the hook first and use a narrowly scoped override only for code you trust.
+`hooks.pre_install` and `hooks.post_install` accept explicit `shell` scripts. Treat application YAML and any referenced scripts as trusted executable code: command validation is a pattern-based policy, not a shell sandbox. Both interactive and noninteractive installation validate the original script with the configured security level, global overrides, and the application's `app_overrides` before execution. A rejection names the application and points to `security.yaml`; review the hook first and use a narrowly scoped override only for code you trust.
 
 ```yaml
-post_install:
-  - shell: |
-      printf '%s\n' "Configuring $USER"
-      mkdir -p "$HOME/.config/example" && printf '%s\n' 'ready'
+hooks:
+  post_install:
+    - shell: |
+        printf '%s\n' "Configuring $USER"
+        mkdir -p "$HOME/.config/example" && printf '%s\n' 'ready'
 ```
 
 Each script is passed intact as one argument to `bash -c`. Quotes, pipes, redirections, compound commands, globs, and command substitutions follow Bash rules. Variables expand in Bash at execution time, respecting single quotes and escapes; DevEx does not substitute environment values into script text beforehand. Quote variable expansions when they should remain one argument.
@@ -231,7 +252,7 @@ Use the declarative `shell_init` and `path` actions for shell startup configurat
 
 ## Overrides
 
-A higher-priority application with the same case-insensitive `name` replaces the whole lower-priority definition, including its platform blocks. Include every platform you want the override to support. Changing the filename or category does not create a separate application with that name.
+A higher-priority application with the same case-insensitive `name` replaces the whole lower-priority definition, including its `install` list. Include every install option you want the override to support. Changing the filename or category does not create a separate application with that name.
 
 ```bash
 devex list available
@@ -242,24 +263,22 @@ devex config edit applications
 
 The editor opens every nested application YAML file in the default configuration directory. For a personal override, edit its file under `$DEVEX_CONFIG_DIR/config/applications/` (normally `~/.config/devex/config/applications/`) directly.
 
-## Migrating legacy applications
-
-`applications.yaml` and the older grouped files such as `terminal.yaml` still load with a deprecation warning. For each entry, create a separate application file and remove the legacy list/category wrapper. Convert flat `install_method` and `install_command` fields to an appropriate platform block or `all_platforms` block. Remove the legacy entry after verifying the new file with `devex config validate` and `devex list available`.
-
 ## Application configuration files
 
-Add `config_files` to the selected platform block (or `all_platforms`). Each entry copies one regular file. An optional `requires_any` list limits the copy to systems where at least one listed marker file already exists; marker paths use the same expansion rules as sources and destinations:
+Add `config_files` at the application root (or on an individual `install` option to override it for that option). Each entry copies one regular file. An optional `requires_any` list limits the copy to systems where at least one listed marker file already exists; marker paths use the same expansion rules as sources and destinations:
 
 ```yaml
-linux:
-  install_method: apt
-  install_command: neovim
-  config_files:
-    - source: ~/.local/share/devex/assets/defaults/neovim/lazyvim.json
-      destination: ${HOME}/.config/nvim/lazyvim.json
-      requires_any:
-        - ~/.config/nvim/lua/config/lazy.lua
-        - ~/.config/nvim/lazy-lock.json
+config_files:
+  - source: ~/.local/share/devex/assets/defaults/neovim/lazyvim.json
+    destination: ${HOME}/.config/nvim/lazyvim.json
+    requires_any:
+      - ~/.config/nvim/lua/config/lazy.lua
+      - ~/.config/nvim/lazy-lock.json
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [neovim]
 ```
 
 Confirmation shows each mapping and its marker requirements. If no marker exists, installation logs a skip and does not create the destination, its parent directories, or a managed-file record. Empty marker paths and traversal segments fail configuration validation.
@@ -363,23 +382,22 @@ environment variable takes precedence. Supply the registry origin; the CLI appen
 
 ## System requirements
 
-Declare `system_requirements` inside the platform configuration (or
-`all_platforms`). DevEx checks these requirements before pre-install hooks,
-APT source setup, and package installation. These checks never install missing
-tools, start services, or grant consent for installation.
+Declare `system_requirements` at the application root (or on an individual `install` option to override it for that option). DevEx checks these requirements before pre-install hooks, APT source setup, and package installation. These checks never install missing tools, start services, or grant consent for installation.
 
 ```yaml
-linux:
-  install_method: apt
-  install_command: example
-  system_requirements:
-    min_memory_mb: 2048
-    min_disk_space_mb: 1024
-    git_version: "2.30+"
-    required_commands: [curl]
-    required_services: [docker]
-    required_ports: [8080]
-    required_env_vars: [EXAMPLE_TOKEN]
+system_requirements:
+  min_memory_mb: 2048
+  min_disk_space_mb: 1024
+  git_version: "2.30+"
+  required_commands: [curl]
+  required_services: [docker]
+  required_ports: [8080]
+  required_env_vars: [EXAMPLE_TOKEN]
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [example]
 ```
 
 Insufficient memory or disk, missing commands or environment variables,
