@@ -160,7 +160,6 @@ func (fm *FontManager) Describe(args []string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Println(string(data))
 	return data, nil
 }
 

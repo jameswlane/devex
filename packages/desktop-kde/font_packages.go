@@ -163,7 +163,6 @@ func (fm *FontManager) Describe(fonts []string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Println(string(data))
 	return data, nil
 }
 

@@ -262,13 +262,12 @@ var _ = Describe("KDE command contracts", func() {
 				resp, err = runKDE(plugin, "describe", nil)
 				Expect(err).NotTo(HaveOccurred())
 			})
-			var commands [][]string
-			Expect(json.Unmarshal([]byte(output), &commands)).To(Succeed())
-			Expect(commands).NotTo(BeEmpty())
+			// The plan travels only as result data; devex prints it once.
+			Expect(output).To(BeEmpty())
 			Expect(resp.Results).To(HaveLen(1))
-			var resultCommands [][]string
-			Expect(json.Unmarshal(resp.Results[0].Data, &resultCommands)).To(Succeed())
-			Expect(resultCommands).To(Equal(commands))
+			var commands [][]string
+			Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
+			Expect(commands).NotTo(BeEmpty())
 			noNativeCalls()
 		}, fails: func() {
 			recorder.Fallback("kwriteconfig5", sdktest.Response{ExitCode: 42})
@@ -1017,14 +1016,12 @@ var _ = Describe("KDE command contracts", func() {
 	)
 
 	It("previews exactly the native commands configure runs, with no preview side effects", func() {
-		var err error
-		preview := sdktest.CaptureStdout(GinkgoT(), func() {
-			_, err = runKDE(plugin, "describe", nil)
-		})
+		resp, err := runKDE(plugin, "describe", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
+		Expect(resp.Results).To(HaveLen(1))
 		var commands [][]string
-		Expect(json.Unmarshal([]byte(preview), &commands)).To(Succeed())
+		Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
 		canonical, err := json.Marshal(commands)
 		Expect(err).NotTo(HaveOccurred())
 		hash := fmt.Sprintf("%x", sha256.Sum256(canonical))

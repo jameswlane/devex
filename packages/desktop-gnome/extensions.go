@@ -284,7 +284,6 @@ func (em *ExtensionManager) Describe(ctx context.Context, filename string) ([]by
 	if err != nil {
 		return nil, err
 	}
-	fmt.Println(string(data))
 	return data, nil
 }
 

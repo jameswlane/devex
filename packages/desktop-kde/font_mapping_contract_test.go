@@ -36,10 +36,7 @@ var _ = Describe("Distribution font install contracts", func() {
 		fm := NewFontManager()
 		var preview string
 		warning := captureFontStderr(func() {
-			preview = sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err := fm.Describe(nil)
-				Expect(err).NotTo(HaveOccurred())
-			})
+			preview = describeFonts(fm, nil)
 		})
 		Expect(warning).To(ContainSubstring("sourcecodepro"))
 		var plan [][]string
@@ -67,10 +64,7 @@ var _ = Describe("Distribution font install contracts", func() {
 		fm := NewFontManager()
 		var preview string
 		warning := captureFontStderr(func() {
-			preview = sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err := fm.Describe(nil)
-				Expect(err).NotTo(HaveOccurred())
-			})
+			preview = describeFonts(fm, nil)
 		})
 		Expect(warning).To(BeEmpty())
 		var plan [][]string
@@ -92,10 +86,7 @@ var _ = Describe("Distribution font install contracts", func() {
 		fm := NewFontManager()
 		var preview string
 		warning := captureFontStderr(func() {
-			preview = sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err := fm.Describe(nil)
-				Expect(err).NotTo(HaveOccurred())
-			})
+			preview = describeFonts(fm, nil)
 		})
 		Expect(warning).To(ContainSubstring("oxygen"))
 		var plan [][]string
@@ -123,10 +114,7 @@ var _ = Describe("Distribution font install contracts", func() {
 		fm := NewFontManager()
 		var preview string
 		warning := captureFontStderr(func() {
-			preview = sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err := fm.Describe(nil)
-				Expect(err).NotTo(HaveOccurred())
-			})
+			preview = describeFonts(fm, nil)
 		})
 		Expect(warning).To(BeEmpty())
 		var plan [][]string
@@ -152,10 +140,7 @@ var _ = Describe("Distribution font install contracts", func() {
 	It("rejects a manager change after preview", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dnf")
 		fm := NewFontManager()
-		preview := sdktest.CaptureStdout(GinkgoT(), func() {
-			_, err := fm.Describe([]string{"hack"})
-			Expect(err).NotTo(HaveOccurred())
-		})
+		preview := describeFonts(fm, []string{"hack"})
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(preview[:len(preview)-1])))
 		path, err := exec.LookPath("apt-get")
 		Expect(err).NotTo(HaveOccurred())
@@ -181,10 +166,7 @@ var _ = Describe("Distribution font install contracts", func() {
 	It("rejects a cache-tool change after preview", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "fc-cache")
 		fm := NewFontManager()
-		preview := sdktest.CaptureStdout(GinkgoT(), func() {
-			_, err := fm.Describe([]string{"hack"})
-			Expect(err).NotTo(HaveOccurred())
-		})
+		preview := describeFonts(fm, []string{"hack"})
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(preview[:len(preview)-1])))
 		path, err := exec.LookPath("fc-cache")
 		Expect(err).NotTo(HaveOccurred())
@@ -199,14 +181,20 @@ var _ = Describe("Distribution font install contracts", func() {
 			Item(KDEItem{ID: "install-fonts"}).
 			Item(KDEItem{ID: "hack"}).
 			Build()
-		var err error
-		preview := sdktest.CaptureStdout(GinkgoT(), func() {
-			_, err = sdktest.RunProvider(context.Background(), NewKDEPlugin(), req)
-		})
+		resp, err := sdktest.RunProvider(context.Background(), NewKDEPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
 		var plan [][]string
-		Expect(json.Unmarshal([]byte(preview), &plan)).To(Succeed())
+		Expect(json.Unmarshal(resp.Results[0].Data, &plan)).To(Succeed())
 		Expect(plan).To(Equal([][]string{{"dnf", "install", "-y", "source-foundry-hack-fonts"}}))
 		Expect(recorder.Calls("dnf")).To(BeEmpty())
 	})
 })
+
+// describeFonts returns the font plan the way the CLI hashes it: the JSON
+// line followed by a newline.
+func describeFonts(fm *FontManager, fonts []string) string {
+	data, err := fm.Describe(fonts)
+	Expect(err).NotTo(HaveOccurred())
+	return string(data) + "\n"
+}

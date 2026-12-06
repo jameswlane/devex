@@ -128,8 +128,14 @@ var _ = Describe("GNOME command contracts", func() {
 
 	contracts := []desktopContract{
 		{command: "describe", routes: func() {
-			resp, err := runGNOME(plugin, "describe", nil)
-			Expect(err).NotTo(HaveOccurred())
+			var resp sdk.Response
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				var err error
+				resp, err = runGNOME(plugin, "describe", nil)
+				Expect(err).NotTo(HaveOccurred())
+			})
+			// The plan travels only as result data; devex prints it once.
+			Expect(output).To(BeEmpty())
 			Expect(resp.Results).To(HaveLen(1))
 			var commands [][]string
 			Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
