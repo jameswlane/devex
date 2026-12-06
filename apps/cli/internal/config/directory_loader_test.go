@@ -193,3 +193,33 @@ func writeConfigFile(path, content string) {
 	Expect(os.MkdirAll(filepath.Dir(path), 0750)).To(Succeed())
 	Expect(os.WriteFile(path, []byte(content), 0600)).To(Succeed())
 }
+
+var _ = Describe("Plugin settings across configuration tiers", func() {
+	It("keeps every plugin's block when a higher tier configures one of them", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		writeConfigFile(filepath.Join(homeDir, ".local/share/devex/config/plugins.yaml"), `
+plugins:
+  package-manager-mise:
+    enabled: false
+  package-manager-brew:
+    tap: homebrew/core
+`)
+		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+plugins:
+  package-manager-brew:
+    cask: true
+`)
+
+		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		// The lower tier's disable survives, and inside the one plugin both
+		// tiers configure, the higher tier adds to what the lower one set.
+		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{"enabled": false}))
+		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-brew", map[string]any{
+			"tap":  "homebrew/core",
+			"cask": true,
+		}))
+	})
+})

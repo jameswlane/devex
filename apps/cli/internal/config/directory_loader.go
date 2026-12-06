@@ -157,10 +157,49 @@ func loadLegacyConfigDirectory(configDir string) (*viper.Viper, error) {
 					continue
 				}
 			}
+			if key == "plugins" {
+				// Each block under `plugins:` belongs to one plugin, so a
+				// tier that configures one plugin must not drop what a lower
+				// tier said about the others.
+				v.Set(key, mergePluginSections(v.Get(key), value))
+				continue
+			}
 			v.Set(key, value)
 		}
 	}
 	return v, nil
+}
+
+// mergePluginSections merges a higher tier's `plugins:` section into the one
+// read so far. Blocks for different plugins all survive, and for one plugin
+// the higher tier overrides only the settings it states.
+func mergePluginSections(lower, higher any) any {
+	incoming, ok := higher.(map[string]any)
+	if !ok {
+		return higher
+	}
+	existing, _ := lower.(map[string]any)
+	merged := make(map[string]any, len(existing)+len(incoming))
+	for plugin, block := range existing {
+		merged[plugin] = block
+	}
+	for plugin, block := range incoming {
+		lowerBlock, had := merged[plugin].(map[string]any)
+		higherBlock, isBlock := block.(map[string]any)
+		if !had || !isBlock {
+			merged[plugin] = block
+			continue
+		}
+		settings := make(map[string]any, len(lowerBlock)+len(higherBlock))
+		for key, value := range lowerBlock {
+			settings[key] = value
+		}
+		for key, value := range higherBlock {
+			settings[key] = value
+		}
+		merged[plugin] = settings
+	}
+	return merged
 }
 
 func isLegacyConfigFile(filename string) bool {

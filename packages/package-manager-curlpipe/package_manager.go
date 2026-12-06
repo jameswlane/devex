@@ -16,7 +16,7 @@ type CurlpipeItem struct {
 	Force              bool   `json:"force,omitempty"`
 	User               bool   `json:"user,omitempty"`
 	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty" devex:"enum=require|prefer|allow"`
+	VerificationPolicy string `json:"verification_policy,omitempty" devex:"enum=optional|required"`
 	SHA256             string `json:"sha256,omitempty"`
 	SignatureURL       string `json:"signature_url,omitempty" devex:"source=url,description=URL of the script's detached signature"`
 	PublicKey          string `json:"public_key,omitempty" devex:"source=key,description=Public key the signature is verified with"`
@@ -55,7 +55,7 @@ type CurlpipeSettings struct {
 	Force              bool   `json:"force,omitempty"`
 	User               bool   `json:"user,omitempty"`
 	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty" devex:"enum=require|prefer|allow"`
+	VerificationPolicy string `json:"verification_policy,omitempty" devex:"enum=optional|required"`
 	SHA256             string `json:"sha256,omitempty"`
 	SignatureURL       string `json:"signature_url,omitempty" devex:"source=url,description=URL of the script's detached signature"`
 	PublicKey          string `json:"public_key,omitempty" devex:"source=key,description=Public key the signature is verified with"`

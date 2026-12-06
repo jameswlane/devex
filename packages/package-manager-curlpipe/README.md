@@ -42,13 +42,13 @@ This plugin owns its configuration schema. Read it with:
 devex plugin schema package-manager-curlpipe
 ```
 
-Settings go in the plugin's block in `~/.devex/plugins.yaml`, and DevEx
+Settings go in the plugin's block in `~/.config/devex/config/plugins.yaml`, and DevEx
 validates the block against the schema before anything runs:
 
 ```yaml
 plugins:
   package-manager-curlpipe:
-    verification_policy: require
+    verification_policy: required
     user: true
 ```
 

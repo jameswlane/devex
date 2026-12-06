@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
+
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -115,6 +117,12 @@ func (c *Checker) CheckPluginCommand(ctx context.Context, file, app, field, comm
 		return nil
 	}
 	if doc.Settings == nil {
+		return nil
+	}
+	if olderThan(doc.Version, types.PluginCommandMinVersion(command)) {
+		// The step names a newer plugin than this machine has, and the
+		// install updates the plugin before running it. These flags will meet
+		// that release's schema, not the one installed here.
 		return nil
 	}
 	// Flags reach the provider, not the CLI, and they carry text: validate
@@ -284,6 +292,24 @@ func redactFlags(command string, match func(key string) bool) string {
 		}
 	}
 	return strings.Join(fields, " ")
+}
+
+// olderThan reports whether the installed plugin release is older than the one
+// a step requires. An unreadable version on either side counts as older, so a
+// schema that may not be the right one is never used to refuse a command.
+func olderThan(installed, required string) bool {
+	if required == "" {
+		return false
+	}
+	want, err := semver.NewVersion(required)
+	if err != nil {
+		return false
+	}
+	have, err := semver.NewVersion(installed)
+	if err != nil {
+		return true
+	}
+	return have.LessThan(want)
 }
 
 func (c *Checker) load(ctx context.Context, plugin string) (*Doc, error) {

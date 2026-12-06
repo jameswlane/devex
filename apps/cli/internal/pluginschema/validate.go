@@ -148,7 +148,7 @@ func validateObject(schema map[string]any, value map[string]any, pointer string,
 			if !ok {
 				continue
 			}
-			if _, present := value[name]; !present {
+			if !hasProperty(value, name) {
 				issues = append(issues, Issue{
 					Pointer: pointer + "/" + escapePointer(name),
 					Message: "is required",
@@ -331,6 +331,21 @@ func propertyFor(properties map[string]any, key string) (any, bool) {
 	return nil, false
 }
 
+// hasProperty reports whether value carries the named property, matching the
+// name the way propertyFor does: a setting written in another case reaches the
+// plugin, so it satisfies what the plugin requires.
+func hasProperty(value map[string]any, name string) bool {
+	if _, present := value[name]; present {
+		return true
+	}
+	for key := range value {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
+}
+
 func sortedKeys(values map[string]any) []string {
 	keys := make([]string, 0, len(values))
 	for key := range values {
@@ -359,6 +374,16 @@ type Source struct {
 // Sources returns every annotated source value in a section.
 func Sources(schema map[string]any, value any) []Source {
 	var sources []Source
+	// Alternative branches can annotate the same value, so each source is
+	// listed once.
+	seen := map[Source]bool{}
+	add := func(source Source) {
+		if seen[source] {
+			return
+		}
+		seen[source] = true
+		sources = append(sources, source)
+	}
 	walk(schema, value, "", func(node map[string]any, pointer string, leaf any) {
 		kind, ok := node[sdk.AnnotationSource].(string)
 		if !ok || kind == "" {
@@ -367,12 +392,12 @@ func Sources(schema map[string]any, value any) []Source {
 		switch typed := leaf.(type) {
 		case string:
 			if typed != "" {
-				sources = append(sources, Source{Kind: kind, Value: typed, Pointer: pointer})
+				add(Source{Kind: kind, Value: typed, Pointer: pointer})
 			}
 		case []any:
 			for i, element := range typed {
 				if text, ok := element.(string); ok && text != "" {
-					sources = append(sources, Source{Kind: kind, Value: text, Pointer: fmt.Sprintf("%s/%d", pointer, i)})
+					add(Source{Kind: kind, Value: text, Pointer: fmt.Sprintf("%s/%d", pointer, i)})
 				}
 			}
 		}
@@ -386,17 +411,47 @@ func Sources(schema map[string]any, value any) []Source {
 // it was spelled. A flag sets a top-level property, so this is what a command
 // needs to redact.
 func SecretFields(schema map[string]any) map[string]bool {
-	properties, ok := schema["properties"].(map[string]any)
-	if !ok {
+	secrets := map[string]bool{}
+	collectSecretFields(schema, secrets, 0)
+	if len(secrets) == 0 {
 		return nil
 	}
-	secrets := map[string]bool{}
-	for name, property := range properties {
-		if node, ok := property.(map[string]any); ok && isSecret(node) {
-			secrets[strings.ToLower(name)] = true
+	return secrets
+}
+
+// collectSecretFields records the secret property names schema declares,
+// including the ones its alternative branches declare: a plugin that publishes
+// its own schema may put a property in a oneOf branch, and a value is redacted
+// whenever any branch calls it secret.
+func collectSecretFields(schema map[string]any, secrets map[string]bool, depth int) {
+	if len(schema) == 0 || depth > maxValidationDepth {
+		return
+	}
+	if properties, ok := schema["properties"].(map[string]any); ok {
+		for name, property := range properties {
+			if node, ok := property.(map[string]any); ok && isSecret(node) {
+				secrets[strings.ToLower(name)] = true
+			}
 		}
 	}
-	return secrets
+	for _, branch := range alternatives(schema) {
+		collectSecretFields(branch, secrets, depth+1)
+	}
+}
+
+// alternatives returns the branch schemas a node offers instead of, or
+// alongside, its own properties.
+func alternatives(schema map[string]any) []map[string]any {
+	var branches []map[string]any
+	for _, keyword := range [...]string{"oneOf", "anyOf", "allOf"} {
+		options, _ := schema[keyword].([]any)
+		for _, option := range options {
+			if branch, ok := option.(map[string]any); ok {
+				branches = append(branches, branch)
+			}
+		}
+	}
+	return branches
 }
 
 // RedactedValue replaces every x-devex-secret value in plan output, logs and
@@ -469,6 +524,12 @@ func walkAt(schema map[string]any, value any, pointer string, visit func(map[str
 		return
 	}
 	visit(schema, pointer, value)
+	// A plugin that publishes its own schema may describe this value in
+	// alternative branches, and a secret declared in any of them is a secret
+	// here.
+	for _, branch := range alternatives(schema) {
+		walkAt(branch, value, pointer, visit, depth+1)
+	}
 	switch typed := value.(type) {
 	case map[string]any:
 		properties, _ := schema["properties"].(map[string]any)

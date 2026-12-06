@@ -288,6 +288,23 @@ var _ = Describe("Plugin-owned schemas", func() {
 			Expect(findings).To(BeEmpty())
 		})
 
+		It("stays quiet about a command that needs a newer plugin than is installed", func() {
+			// The install updates the plugin first, so these flags will meet
+			// the newer release's schema, not the one installed here.
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				plugin+"@2.0.0 ensure-installed --casks=false")
+			Expect(findings).To(BeEmpty())
+		})
+
+		It("checks a command whose plugin requirement the installed version meets", func() {
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				plugin+"@1.0.0 ensure-installed --casks=false")
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Message).To(Equal(`unsupported flag --casks; did you mean "cask"?`))
+		})
+
 		It("names the closest flag when one is misspelled", func() {
 			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
 				"applications/development/sample.yaml", "Sample", "linux.install_command",
@@ -339,6 +356,25 @@ var _ = Describe("Plugin-owned schemas", func() {
 				"applications/development/sample.yaml", "Sample", "linux.install_command",
 				plugin+" ensure-installed --cask=true")
 			Expect(findings).To(BeEmpty())
+		})
+	})
+
+	Describe("a setting the plugin requires", func() {
+		It("reports it missing from a section that must be complete", func() {
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			issues := pluginschema.Validate(doc.Item, map[string]any{"registry": map[string]any{}})
+			Expect(issues).To(HaveLen(1))
+			Expect(issues[0].String()).To(Equal("/registry/url: is required"))
+		})
+
+		It("accepts it written in another case, as the plugin decodes it", func() {
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			issues := pluginschema.Validate(doc.Item, map[string]any{
+				"registry": map[string]any{"URL": "https://registry.example"},
+			})
+			Expect(issues).To(BeEmpty())
 		})
 	})
 
@@ -401,6 +437,26 @@ var _ = Describe("Plugin-owned schemas", func() {
 			Expect(issues).To(HaveLen(1))
 			Expect(issues[0].Pointer).To(Equal("/secrets"))
 			Expect(issues[0].Message).To(Equal("does not match what this plugin accepts here"))
+		})
+
+		It("finds a secret a hand-written schema declares in an alternative branch", func() {
+			// A plugin may publish its own schema instead of one generated
+			// from its types, and put a property in a oneOf branch.
+			branched := map[string]any{
+				"type": "object",
+				"oneOf": []any{
+					map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"token": map[string]any{"type": "string", sdk.AnnotationSecret: true},
+						},
+					},
+					map[string]any{"type": "object", "properties": map[string]any{"tap": map[string]any{"type": "string"}}},
+				},
+			}
+			Expect(pluginschema.SecretFields(branched)).To(Equal(map[string]bool{"token": true}))
+			Expect(pluginschema.Redact(branched, map[string]any{"token": "ghp_do_not_print_me"})).
+				To(Equal(map[string]any{"token": pluginschema.RedactedValue}))
 		})
 
 		It("redacts a whole block whose schema it cannot read", func() {

@@ -182,7 +182,7 @@ apps:
 ### Plugin Configuration
 
 DevEx knows nothing about a plugin's own options. Each plugin publishes a JSON
-Schema for the settings it accepts, and `~/.devex/plugins.yaml` holds one block
+Schema for the settings it accepts, and `~/.config/devex/config/plugins.yaml` holds one block
 per plugin:
 
 ```yaml
@@ -190,7 +190,7 @@ plugins:
   package-manager-brew:
     cask: true
   package-manager-mise:
-    enabled: false   # DevEx refuses to run this plugin
+    enabled: false   # DevEx asks this plugin to do nothing
 ```
 
 DevEx reads the schema from the installed plugin, caches it by plugin version

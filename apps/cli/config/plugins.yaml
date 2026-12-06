@@ -14,7 +14,8 @@
 # `devex config show`.
 #
 # `enabled: false` is the one setting DevEx reads itself: it stops DevEx from
-# running that plugin at all.
+# asking that plugin to do anything. The plugin is still listed and still
+# answers `devex plugin schema`, so its block can be validated.
 #
 # plugins:
 #   package-manager-brew:

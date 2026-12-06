@@ -55,7 +55,7 @@ This plugin owns its configuration schema. Read it with:
 devex plugin schema package-manager-apt
 ```
 
-Settings go in the plugin's block in `~/.devex/plugins.yaml`, and DevEx
+Settings go in the plugin's block in `~/.config/devex/config/plugins.yaml`, and DevEx
 validates the block against the schema before anything runs:
 
 ```yaml

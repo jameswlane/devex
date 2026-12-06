@@ -109,15 +109,19 @@ tell which of its values are secret. A message that rejects a secret value
 names only its type, and DevEx never reports what is inside such a value.
 
 A catalog command's flags are redacted the same way: the setup plan and the
-install log print `--env=[redacted]` rather than the value. The log goes
-further, because a log file outlives the run: when the plugin is not installed
-yet, so its schema cannot be read at all, every flag value in the logged
-command is replaced.
+install log print `--env=[redacted]` rather than the value. The two differ when
+the plugin is not installed yet, so its schema cannot be read at all. The log
+then replaces every flag value in the command, because a log file outlives the
+run and is shared. The plan keeps showing the values, because a plan you cannot
+read is a plan you cannot check, and it is on your own screen; once the plugin
+is installed, which is before any step runs, its secrets are redacted there
+too.
 
 ## Settings DevEx reads itself
 
 `enabled` is the one setting DevEx consumes rather than forwarding. Setting it
-to `false` stops DevEx running that plugin at all:
+to `false` stops DevEx asking that plugin to do anything: no install,
+uninstall or other command runs through it.
 
 ```yaml
 plugins:
@@ -129,8 +133,10 @@ plugins:
 Error: plugin package-manager-snap is disabled: remove `enabled: false` from plugins.package-manager-snap in your configuration to use it
 ```
 
-A disabled plugin still answers `devex plugin schema`, so the block that
-disabled it can be validated.
+A disabled plugin is still listed and still answers `devex plugin schema`, so
+it can be seen and the block that disabled it can be validated. DevEx reads a
+plugin's metadata and schema whether or not it is enabled; what the setting
+stops is the work.
 
 DevEx consumes `enabled` rather than forwarding it, so it is not a flag a
 plugin accepts: `--enabled` in a catalog command is reported as an unsupported

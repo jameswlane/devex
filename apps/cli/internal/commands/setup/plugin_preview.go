@@ -125,6 +125,9 @@ func (m *SetupModel) displayCommand(ctx context.Context, step pluginStep) string
 	if m.pluginBootstrap == nil {
 		return step.commandLine()
 	}
+	// Reading the schema runs the plugin, which the plan must not wait on.
+	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
+	defer cancel()
 	return pluginschema.NewChecker(m.pluginBootstrap.Schemas()).RedactKnownSecrets(ctx, step.commandLine())
 }
 

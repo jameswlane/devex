@@ -189,7 +189,12 @@ func RequireValidConfig(ctx context.Context, settings CrossPlatformSettings) err
 	if !result.Valid {
 		for _, d := range result.Diagnostics {
 			if d.Severity == SeverityError {
-				return fmt.Errorf("configuration validation failed: %s: %s: %s", d.File, d.Field, d.Message)
+				// A definition passed on the command line has no file.
+				where := d.Field
+				if d.File != "" {
+					where = d.File + ": " + where
+				}
+				return fmt.Errorf("configuration validation failed: %s: %s", where, d.Message)
 			}
 		}
 	}

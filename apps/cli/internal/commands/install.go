@@ -109,7 +109,11 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 			// Sections plugins own are checked before anything is planned, so
 			// a misconfigured provider fails the dry run rather than an
 			// install already under way.
-			if err := config.RequirePluginConfig(ctx, pluginSchemaChecker(settings.HomeDir, getPluginBootstrap), settings); err != nil {
+			// Inline application definitions from --config are merged after
+			// this gate, so the checker travels with the settings and the
+			// sections those definitions carry are validated too.
+			settings.PluginSchemas = pluginSchemaChecker(settings.HomeDir, getPluginBootstrap)
+			if err := config.RequirePluginConfig(ctx, settings.PluginSchemas, settings); err != nil {
 				if format, _ := cmd.Flags().GetString("format"); format == "json" {
 					return writeAPIJSON(cmd, nil, &agentapi.Error{Category: "invalid_config", Message: err.Error()})
 				}

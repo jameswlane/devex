@@ -7,6 +7,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -195,5 +196,30 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 			}}
 			Expect(config.RequirePluginConfig(ctx, checker, settings)).To(Succeed())
 		})
+	})
+})
+
+var _ = Describe("Plugin settings in a run fingerprint", func() {
+	It("is unchanged by the checker a command attaches, and changes with the settings", func() {
+		GinkgoT().Setenv("DEVEX_STATE_DIR", filepath.Join(GinkgoT().TempDir(), "state"))
+		apps := []types.CrossPlatformApp{{Name: "git"}}
+		plain := config.CrossPlatformSettings{HomeDir: "/home/user"}
+		withChecker := plain
+		withChecker.PluginSchemas = &stubChecker{}
+
+		// The checker is a runtime object: an interrupted install resumes
+		// whether or not the command that resumes it attached one.
+		first, err := state.ApplicationFingerprint(apps, plain)
+		Expect(err).NotTo(HaveOccurred())
+		second, err := state.ApplicationFingerprint(apps, withChecker)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second).To(Equal(first))
+
+		// Plugin settings are configuration: changing them ends the resume.
+		configured := plain
+		configured.Plugins = map[string]map[string]any{"package-manager-brew": {"cask": true}}
+		changed, err := state.ApplicationFingerprint(apps, configured)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).NotTo(Equal(first))
 	})
 })
