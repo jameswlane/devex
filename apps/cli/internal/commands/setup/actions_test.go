@@ -34,9 +34,9 @@ var _ = Describe("Dynamic desktop installation", func() {
 		GinkgoT().Setenv("XDG_CACHE_HOME", GinkgoT().TempDir())
 		GinkgoT().Setenv("XDG_STATE_HOME", GinkgoT().TempDir())
 		settings = config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{
-			{Name: "editor", AllPlatforms: types.OSConfig{InstallMethod: "generic", InstallCommand: "true"}},
-			{Name: "browser", AllPlatforms: types.OSConfig{InstallMethod: "generic", InstallCommand: "true"}},
-			{Name: "unselected", Default: true, AllPlatforms: types.OSConfig{InstallMethod: "generic", InstallCommand: "false"}},
+			{Name: "editor", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "true"}}}}},
+			{Name: "browser", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "true"}}}}},
+			{Name: "unselected", Default: true, Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "false"}}}}},
 		}}
 		action = &types.StepAction{Type: types.ActionTypeInstall, Params: map[string]interface{}{"install_desktop_apps": "{{.selected_desktop_apps}}"}}
 		state = &types.SetupState{Answers: map[string]interface{}{"selected_desktop_apps": []interface{}{"editor", "browser", "editor"}}}
@@ -66,10 +66,10 @@ var _ = Describe("Dynamic desktop installation", func() {
 		// writes to the temp home without bash expanding anything in it.
 		shellRecorder := "'" + strings.ReplaceAll(filepath.ToSlash(recorder), "'", `'\''`) + "'"
 		for i := range 2 {
-			cfg := &settings.ApplicationOverrides[i].AllPlatforms
+			opt := &settings.ApplicationOverrides[i].Install[0]
 			name := settings.ApplicationOverrides[i].Name
-			cfg.PreInstall = []types.InstallCommand{{Shell: "echo pre-" + name + " >> " + shellRecorder}}
-			cfg.PostInstall = []types.InstallCommand{{Shell: "echo post-" + name + " >> " + shellRecorder}}
+			opt.Hooks.PreInstall = []types.InstallCommand{{Shell: "echo pre-" + name + " >> " + shellRecorder}}
+			opt.Hooks.PostInstall = []types.InstallCommand{{Shell: "echo post-" + name + " >> " + shellRecorder}}
 		}
 		model := newModel()
 		calls := 0
@@ -95,7 +95,7 @@ var _ = Describe("Dynamic desktop installation", func() {
 	It("aggregates missing definitions and lifecycle failures and returns them from the wizard", func() {
 		state.Answers["selected_desktop_apps"] = []string{"editor", "missing", "browser"}
 		for i := range 2 {
-			settings.ApplicationOverrides[i].AllPlatforms.PreInstall = []types.InstallCommand{{Shell: "false"}}
+			settings.ApplicationOverrides[i].Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "false"}}
 		}
 		model := newModel()
 		model.actionExecutor.installApps = func(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings) error {
@@ -143,7 +143,7 @@ var _ = Describe("Dynamic desktop installation", func() {
 			Name:                "Cursor",
 			Category:            "AI Code Editors",
 			DesktopEnvironments: []string{types.DesktopEnvironmentGraphical},
-			Linux:               types.OSConfig{InstallMethod: "apt", InstallCommand: "cursor"},
+			Install:             []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"cursor"}}}},
 		}
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, cursor)
 

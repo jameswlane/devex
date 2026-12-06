@@ -252,7 +252,10 @@ var _ = Describe("MCP mutating tools", func() {
 	It("rejects a plan whose application definitions changed", func() {
 		session := connect()
 		plan := prepare(session, "git")
-		viper.Set("applications", []any{map[string]any{"name": "git", "description": "changed", "category": "Dependency", "linux": map[string]any{"install_method": "apt", "install_command": "git-other"}}})
+		viper.Set("applications", []any{map[string]any{
+			"name": "git", "description": "changed", "category": "Dependency",
+			"install": []any{map[string]any{"provider": "apt", "platforms": []any{"linux"}, "apt": map[string]any{"packages": []any{"git-other"}}}},
+		}})
 
 		Expect(errorText(call(session, "install_apps", map[string]any{"plan_id": plan.PlanID, "digest": plan.Digest}))).To(ContainSubstring("changed since the plan"))
 		Expect(executor.installed).To(BeEmpty())
@@ -377,21 +380,22 @@ var _ = Describe("MCP mutating tools", func() {
 			HomeDir: GinkgoT().TempDir(),
 			ApplicationOverrides: []types.CrossPlatformApp{
 				{
-					Name:        "Codex CLI",
-					Description: "OpenAI Codex CLI",
-					Category:    "AI Coding Agents",
-					Linux: types.OSConfig{
-						InstallMethod:        "curlpipe",
-						DownloadURL:          "https://example.invalid/codex.sh",
-						OfficialSupport:      true,
-						SandboxPrerequisites: []string{"Bubblewrap"},
-						Alternatives: []types.OSConfig{
-							{
-								InstallMethod:        "mise",
-								InstallCommand:       "npm:@openai/codex@latest",
-								OfficialSupport:      true,
-								SandboxPrerequisites: []string{"Bubblewrap"},
-							},
+					Name:                 "Codex CLI",
+					Description:          "OpenAI Codex CLI",
+					Category:             "AI Coding Agents",
+					SandboxPrerequisites: []string{"Bubblewrap"},
+					Install: []types.InstallOption{
+						{
+							Provider:  "curlpipe",
+							Official:  true,
+							Platforms: []string{"linux"},
+							Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/codex.sh"}},
+						},
+						{
+							Provider:  "mise",
+							Official:  true,
+							Platforms: []string{"linux"},
+							Config:    map[string]any{"packages": []string{"npm:@openai/codex@latest"}},
 						},
 					},
 				},
@@ -399,11 +403,12 @@ var _ = Describe("MCP mutating tools", func() {
 					Name:        "Bubblewrap",
 					Description: "Unprivileged sandboxing tool",
 					Category:    "Security",
-					Linux: types.OSConfig{
-						InstallMethod:   "apt",
-						InstallCommand:  "bubblewrap",
-						OfficialSupport: true,
-					},
+					Install: []types.InstallOption{{
+						Provider:  "apt",
+						Official:  true,
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"packages": []string{"bubblewrap"}},
+					}},
 				},
 			},
 		}
@@ -444,16 +449,17 @@ var _ = Describe("MCP mutating tools", func() {
 					Name:        "Ghostty",
 					Description: "GPU-accelerated terminal",
 					Category:    "Terminal Emulators",
-					Linux: types.OSConfig{
-						InstallMethod:   "apt",
-						InstallCommand:  "ghostty",
-						OfficialSupport: true,
-						Alternatives: []types.OSConfig{
-							{
-								InstallMethod:   "snap",
-								InstallCommand:  "ghostty --classic",
-								OfficialSupport: false,
-							},
+					Install: []types.InstallOption{
+						{
+							Provider:  "apt",
+							Official:  true,
+							Platforms: []string{"linux"},
+							Config:    map[string]any{"packages": []string{"ghostty"}},
+						},
+						{
+							Provider:  "snap",
+							Platforms: []string{"linux"},
+							Config:    map[string]any{"packages": []string{"ghostty"}, "options": map[string]any{"flags": []string{"--classic"}}},
 						},
 					},
 				},

@@ -4,139 +4,145 @@ category: Development Tools
 default: true
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: gh
-  uninstall_command: gh
-  official_support: true
-  alternatives:
-    - install_method: macports
-      install_command: gh
-      uninstall_command: gh
-      official_support: false
-windows:
-  install_method: winget
-  install_command: GitHub.cli
-  uninstall_command: GitHub.cli
-  official_support: true
-  alternatives:
-    - install_method: chocolatey
-      install_command: gh
-      uninstall_command: gh
-      official_support: false
-    - install_method: scoop
-      install_command: gh
-      uninstall_command: gh
-      official_support: false
-linux:
-  install_method: apt
-  install_command: gh
-  uninstall_command: gh
-  official_support: true
-  apt_sources:
-    - key_source: https://cli.github.com/packages/githubcli-archive-keyring.gpg
-      key_name: /etc/apt/keyrings/githubcli-archive-keyring.gpg
-      key_fingerprint: 7F38BBB59D064DBCB3D84D725612B36462313325
-      source_repo: deb [arch=%ARCHITECTURE% signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main
-      source_name: /etc/apt/sources.list.d/github-cli.list
-  platform_requirements:
-    - os: debian
-      dependencies:
-        - curl
-        - gnupg
-    - os: ubuntu
-      dependencies:
-        - curl
-        - gnupg
-  alternatives:
-    - install_method: dnf
-      install_command: gh
-      uninstall_command: gh
-      official_support: true
-      platform_requirements:
-        - os: fedora
-          version: 41+
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    depends_on:
+      - curl
+      - gnupg
+    apt:
+      packages: [gh]
+      options:
+        apt_sources:
+          - key_source: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+            key_name: /etc/apt/keyrings/githubcli-archive-keyring.gpg
+            key_fingerprint: 7F38BBB59D064DBCB3D84D725612B36462313325
+            source_repo: deb [arch=%ARCHITECTURE% signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main
+            source_name: /etc/apt/sources.list.d/github-cli.list
+        uninstall_command: gh
+  - provider: dnf
+    platforms: [fedora@>=41]
+    official: true
+    hooks:
       pre_install:
         - scope: system
           shell: dnf install -y dnf5-plugins
         - scope: system
           shell: test -e /etc/yum.repos.d/gh-cli.repo || dnf config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo
-    - channel: dnf-rhel
-      install_method: dnf
-      install_command: gh
-      uninstall_command: gh
-      official_support: true
-      platform_requirements:
-        - os: rhel
-          version: 9+
-        - os: centos
-          version: 9+
+    dnf:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - id: dnf-rhel
+    provider: dnf
+    platforms: [rhel@>=9, centos@>=9]
+    official: true
+    hooks:
       pre_install:
         - scope: system
           shell: dnf install -y 'dnf-command(config-manager)'
         - scope: system
           shell: dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
-    - install_method: yum
-      install_command: gh
-      uninstall_command: gh
-      official_support: true
-      platform_requirements:
-        - os: amazonlinux
-          version: '2'
+    dnf:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: yum
+    platforms: [amazonlinux@2]
+    official: true
+    hooks:
       pre_install:
         - scope: system
           shell: type -p yum-config-manager >/dev/null || yum install -y yum-utils
         - scope: system
           shell: yum-config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
-    - install_method: zypper
-      install_command: gh
-      uninstall_command: gh
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-        - os: suse
+    yum:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: zypper
+    platforms: [opensuse, suse]
+    official: true
+    hooks:
       pre_install:
         - shell: zypper addrepo https://cli.github.com/packages/rpm/gh-cli.repo
         - shell: zypper ref
-    - install_method: pacman
-      install_command: github-cli
-      uninstall_command: github-cli
-      official_support: false
-      platform_requirements:
-        - os: arch
-    - install_method: emerge
-      install_command: github-cli
-      uninstall_command: github-cli
-      official_support: false
-      platform_requirements:
-        - os: gentoo
-    - install_method: xbps
-      install_command: github-cli
-      uninstall_command: github-cli
-      official_support: false
-      platform_requirements:
-        - os: void
-    - install_method: pkg
-      install_command: gh
-      uninstall_command: gh
-      official_support: false
-      platform_requirements:
-        - os: freebsd
-    - install_method: pkg_add
-      install_command: github-cli
-      uninstall_command: github-cli
-      official_support: false
-      platform_requirements:
-        - os: openbsd
-    - install_method: nixpkgs
-      install_command: gh
-      uninstall_command: gh
-      official_support: false
-      platform_requirements:
-        - os: nixos
-    - install_method: apk
-      install_command: github-cli
-      uninstall_command: github-cli
-      official_support: false
-      platform_requirements:
-        - os: alpine
+    zypper:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: pacman
+    platforms: [arch]
+    pacman:
+      packages: [github-cli]
+      options:
+        uninstall_command: github-cli
+  - provider: emerge
+    platforms: [gentoo]
+    emerge:
+      packages: [github-cli]
+      options:
+        uninstall_command: github-cli
+  - provider: xbps
+    platforms: [void]
+    xbps:
+      packages: [github-cli]
+      options:
+        uninstall_command: github-cli
+  - provider: pkg
+    platforms: [freebsd]
+    pkg:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: pkg_add
+    platforms: [openbsd]
+    pkg_add:
+      packages: [github-cli]
+      options:
+        uninstall_command: github-cli
+  - provider: nixpkgs
+    platforms: [nixos]
+    nixpkgs:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: apk
+    platforms: [alpine]
+    apk:
+      packages: [github-cli]
+      options:
+        uninstall_command: github-cli
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: macports
+    platforms: [macos]
+    macports:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [GitHub.cli]
+      options:
+        uninstall_command: GitHub.cli
+  - provider: chocolatey
+    platforms: [windows]
+    chocolatey:
+      packages: [gh]
+      options:
+        uninstall_command: gh
+  - provider: scoop
+    platforms: [windows]
+    scoop:
+      packages: [gh]
+      options:
+        uninstall_command: gh

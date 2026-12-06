@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -25,24 +26,19 @@ var _ = Describe("curlpipe install scope in the catalog", func() {
 			var app types.CrossPlatformApp
 			Expect(yaml.Unmarshal(data, &app)).To(Succeed(), path)
 
-			check := func(label string, cfg types.OSConfig) {
-				if cfg.InstallMethod != "curlpipe" || cfg.IsHookDrivenCurlpipe() {
-					return
+			for _, rawOpt := range app.Install {
+				opt := app.ResolvedOption(rawOpt)
+				if opt.Provider != "curlpipe" || opt.IsHookDrivenCurlpipe() {
+					continue
 				}
-				if cfg.DownloadURL != "" && installers.IsReleaseArchive(cfg.DownloadURL) {
-					return
+				if opt.DownloadURL() != "" && installers.IsReleaseArchive(opt.DownloadURL()) {
+					continue
 				}
-				if !strings.Contains(cfg.UninstallCommand, "$HOME") {
-					return
+				if !strings.Contains(opt.UninstallCommand(), "$HOME") {
+					continue
 				}
 				checked++
-				Expect(cfg.InstallScope).To(Equal("user"), "%s (%s) installs into $HOME, so its curlpipe script must use install_scope: user", app.Name, label)
-			}
-			for label, cfg := range map[string]types.OSConfig{"linux": app.Linux, "macos": app.MacOS, "windows": app.Windows, "all_platforms": app.AllPlatforms} {
-				check(label, cfg)
-				for _, alt := range cfg.Alternatives {
-					check(label+"-alt", alt)
-				}
+				Expect(opt.Scope).To(Equal("user"), "%s (%s) installs into $HOME, so its curlpipe script must use scope: user", app.Name, opt.OptionID())
 			}
 		}
 		Expect(checked).To(BeNumerically(">", 0))
@@ -53,9 +49,11 @@ var _ = Describe("curlpipe install scope in the catalog", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
-		Expect(app.Linux.InstallMethod).To(Equal("curlpipe"))
-		Expect(app.Linux.InstallScope).To(Equal("user"))
-		Expect(app.Linux.DownloadURL).To(HavePrefix("https://"))
-		Expect(app.Linux.InstallCommand).To(BeEmpty())
+		opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+		Expect(ok).To(BeTrue())
+		Expect(opt.Provider).To(Equal("curlpipe"))
+		Expect(opt.Scope).To(Equal("user"))
+		Expect(opt.DownloadURL()).To(HavePrefix("https://"))
+		Expect(opt.InstallCommand()).To(BeEmpty())
 	})
 })

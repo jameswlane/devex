@@ -22,7 +22,7 @@ func dependencyAliases(apps []types.CrossPlatformApp) map[string]string {
 		aliases[key] = key
 	}
 	for _, app := range apps {
-		if command := normalizeInstallLookup(app.GetOSConfig().InstallCommand); command != "" {
+		if command := normalizeInstallLookup(app.SelectedOption().InstallCommand()); command != "" {
 			if _, taken := aliases[command]; !taken {
 				aliases[command] = normalizeInstallLookup(app.Name)
 			}
@@ -71,8 +71,8 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			return
 		}
 		visiting[key] = true
-		cfg := app.GetOSConfig()
-		for _, name := range cfg.Dependencies {
+		opt := app.SelectedOption()
+		for _, name := range opt.DependsOn {
 			depKey := aliases[normalizeInstallLookup(name)]
 			if depKey == "" || depKey == key || emitted[depKey] || visiting[depKey] {
 				continue
@@ -85,7 +85,7 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			if !ok || !dependency.IsSupported() {
 				continue
 			}
-			if miseCommandSupplies(cfg, dependency.GetOSConfig()) || dependencyPresent(repo, dependency) {
+			if miseCommandSupplies(opt, dependency.SelectedOption()) || dependencyPresent(repo, dependency) {
 				continue
 			}
 			resolved, _, err := channels.ResolveForInstall(dependency, prefs, channels.InstalledChannelForApp(repo, dependency))
@@ -96,7 +96,7 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			visit(resolved)
 		}
 		// Selected sandbox prerequisites order before the app too.
-		for _, name := range cfg.SandboxPrerequisites {
+		for _, name := range opt.SandboxPrerequisites {
 			prereqKey := normalizeInstallLookup(name)
 			if chosen, requested := selected[prereqKey]; requested && prereqKey != key {
 				visit(chosen)
@@ -128,11 +128,11 @@ func dependencyPresent(repo types.Repository, app types.CrossPlatformApp) bool {
 			return true
 		}
 	}
-	cfg := app.GetOSConfig()
-	if installers.BinaryInstalled(cfg) {
+	opt := app.SelectedOption()
+	if installers.BinaryInstalled(opt) {
 		return true
 	}
-	for _, command := range dependencyCommands(app.Name, cfg) {
+	for _, command := range dependencyCommands(app.Name, opt) {
 		if _, err := exec.LookPath(command); err == nil {
 			return true
 		}
@@ -143,7 +143,7 @@ func dependencyPresent(repo types.Repository, app types.CrossPlatformApp) bool {
 // dependencyCommands returns the executable names an app most likely
 // provides: its name (git, tmux, mise) and its single-package install
 // command (gh for GitHub CLI) or mise tool names (node for node@lts).
-func dependencyCommands(name string, cfg types.OSConfig) []string {
+func dependencyCommands(name string, opt types.InstallOption) []string {
 	var commands []string
 	add := func(command string) {
 		command = strings.TrimSpace(command)
@@ -158,17 +158,17 @@ func dependencyCommands(name string, cfg types.OSConfig) []string {
 		commands = append(commands, command)
 	}
 	add(strings.ToLower(name))
-	if cfg.InstallMethod == "mise" {
+	if opt.Provider == "mise" {
 		// Only a single-tool command names the app's own binary: in
 		// "node@24 npm:pkg" node is the runtime, not the app.
-		if tools := miseTools(cfg.InstallCommand); len(tools) == 1 {
+		if tools := miseTools(opt.InstallCommand()); len(tools) == 1 {
 			tool := tools[0]
 			if i := strings.LastIndexAny(tool, ":/"); i >= 0 {
 				tool = tool[i+1:]
 			}
 			add(tool)
 		}
-	} else if fields := strings.Fields(cfg.InstallCommand); len(fields) == 1 {
+	} else if fields := strings.Fields(opt.InstallCommand()); len(fields) == 1 {
 		add(fields[0])
 	}
 	return commands
@@ -177,16 +177,16 @@ func dependencyCommands(name string, cfg types.OSConfig) []string {
 // miseCommandSupplies reports whether a mise dependency is a tool that the
 // dependent's own mise command already installs, such as Node.js (node@lts)
 // for an npm agent installed with "node@24 npm:...".
-func miseCommandSupplies(dependent, dependency types.OSConfig) bool {
-	if dependent.InstallMethod != "mise" || dependency.InstallMethod != "mise" {
+func miseCommandSupplies(dependent, dependency types.InstallOption) bool {
+	if dependent.Provider != "mise" || dependency.Provider != "mise" {
 		return false
 	}
-	needed := miseTools(dependency.InstallCommand)
+	needed := miseTools(dependency.InstallCommand())
 	if len(needed) == 0 {
 		return false
 	}
 	supplied := map[string]bool{}
-	for _, tool := range miseTools(dependent.InstallCommand) {
+	for _, tool := range miseTools(dependent.InstallCommand()) {
 		supplied[tool] = true
 	}
 	for _, tool := range needed {

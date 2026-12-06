@@ -439,9 +439,16 @@ func runAdd(cmd *cobra.Command, name string, settings config.CrossPlatformSettin
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "Configuration preview: add %s\n", strings.Join(names, ", "))
 	for _, app := range plan {
-		for platform, definition := range map[string]types.OSConfig{"linux": app.Linux, "macos": app.MacOS, "windows": app.Windows, "all_platforms": app.AllPlatforms} {
-			if len(definition.Dependencies) > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "%s %s dependencies: %s (uncatalogued names remain native packages)\n", app.Name, platform, strings.Join(definition.Dependencies, ", "))
+		if len(app.DependsOn) > 0 {
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s dependencies: %s (uncatalogued names remain native packages)\n", app.Name, strings.Join(app.DependsOn, ", "))
+		}
+		for _, opt := range app.Install {
+			if len(opt.DependsOn) > 0 {
+				label := strings.Join(opt.Platforms, ",")
+				if label == "" {
+					label = opt.OptionID()
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s %s dependencies: %s (uncatalogued names remain native packages)\n", app.Name, label, strings.Join(opt.DependsOn, ", "))
 			}
 		}
 	}

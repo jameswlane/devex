@@ -1,6 +1,8 @@
 name: git
 description: A distributed version control system
 category: Dependency
-linux:
-  install_method: apt
-  install_command: git
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [git]

@@ -480,18 +480,24 @@ terminal_applications:
       description: "Version control system"
       category: "Development Tools"
       default: true
-      linux:
-        install_method: "apt"
-        install_command: "git"
-        uninstall_command: "git"
+      install:
+        - provider: "apt"
+          platforms: ["linux"]
+          apt:
+            packages: ["git"]
+            options:
+              uninstall_command: "git"
     - name: "docker"
       description: "Container platform"
       category: "Development Tools"
       default: false
-      linux:
-        install_method: "apt"
-        install_command: "docker.io"
-        uninstall_command: "docker.io"
+      install:
+        - provider: "apt"
+          platforms: ["linux"]
+          apt:
+            packages: ["docker.io"]
+            options:
+              uninstall_command: "docker.io"
 `
 			err := os.WriteFile(defaultTerminalPath, []byte(defaultTerminalConfig), 0644)
 			Expect(err).ToNot(HaveOccurred())
@@ -505,25 +511,34 @@ terminal_applications:
       description: "Version control system"
       category: "Development Tools"
       default: true
-      linux:
-        install_method: "apt"
-        install_command: "git"
-        uninstall_command: "git"
+      install:
+        - provider: "apt"
+          platforms: ["linux"]
+          apt:
+            packages: ["git"]
+            options:
+              uninstall_command: "git"
     - name: "docker"
       description: "Container platform"
       category: "Development Tools"
       default: true  # User enabled this
-      linux:
-        install_method: "apt"
-        install_command: "docker.io"
-        uninstall_command: "docker.io"
+      install:
+        - provider: "apt"
+          platforms: ["linux"]
+          apt:
+            packages: ["docker.io"]
+            options:
+              uninstall_command: "docker.io"
     - name: "custom-tool"
       description: "User's custom development tool"
       category: "Custom"
       default: true
-      linux:
-        install_method: "curlpipe"
-        install_command: "https://example.com/install.sh"
+      install:
+        - provider: "curlpipe"
+          platforms: ["linux"]
+          curlpipe:
+            options:
+              url: "https://example.com/install.sh"
 `
 			err = os.WriteFile(overrideTerminalPath, []byte(overrideTerminalConfig), 0644)
 			Expect(err).ToNot(HaveOccurred())

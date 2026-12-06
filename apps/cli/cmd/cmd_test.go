@@ -189,7 +189,7 @@ var _ = Describe("CLI startup regression coverage", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		repo := repository.NewRepository(db)
 		Expect(repo.AddApp("tracked-editor")).To(Succeed())
-		definition, err := json.Marshal(types.CrossPlatformApp{Name: "tracked-editor", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "tracked-package"}})
+		definition, err := json.Marshal(types.CrossPlatformApp{Name: "tracked-editor", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"tracked-package"}}}}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(repo.Set("installed-app-definition:tracked-editor", string(definition))).To(Succeed())
 		Expect(db.Close()).To(Succeed())
@@ -211,7 +211,7 @@ var _ = Describe("Runtime registry catalog", func() {
 	It("uses the registry for filtered JSON listings and explicit install resolution", func(ctx SpecContext) {
 		// A registry-only application in the registry's snake_case schema; the
 		// bundled applications stay in the catalog alongside it.
-		fixture := []byte(`{"items":[{"name":"registry-only","description":"Only in the registry","category":"Dependency","default":false,"desktopEnvironments":[],"platforms":{"linux":{"install_method":"apt","install_command":"registry-only","uninstall_command":"registry-only"},"macos":{"install_method":"brew","install_command":"registry-only","uninstall_command":"registry-only"},"windows":{"install_method":"winget","install_command":"registry-only","uninstall_command":"registry-only"}}}],"pagination":{"total":1,"count":1,"limit":100,"offset":0,"page":1,"totalPages":1,"hasNext":false,"hasPrevious":false}}`)
+		fixture := []byte(`{"items":[{"name":"registry-only","description":"Only in the registry","category":"Dependency","default":false,"desktopEnvironments":[],"platforms":{"install":[{"provider":"apt","platforms":["linux"],"apt":{"packages":["registry-only"],"options":{"uninstall_command":"registry-only"}}},{"provider":"brew","platforms":["macos"],"brew":{"packages":["registry-only"],"options":{"uninstall_command":"registry-only"}}},{"provider":"winget","platforms":["windows"],"winget":{"packages":["registry-only"],"options":{"uninstall_command":"registry-only"}}}]}}],"pagination":{"total":1,"count":1,"limit":100,"offset":0,"page":1,"totalPages":1,"hasNext":false,"hasPrevious":false}}`)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(fixture) }))
 		defer server.Close()
 		home := GinkgoT().TempDir()

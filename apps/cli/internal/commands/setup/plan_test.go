@@ -25,7 +25,7 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 	)
 
 	aptDefault := func(name string) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Default: true, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: name}}
+		return types.CrossPlatformApp{Name: name, Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{name}}}}}
 	}
 
 	BeforeEach(func() {
@@ -55,7 +55,7 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 				ApplicationOverrides: []types.CrossPlatformApp{
 					aptDefault("bat"),
 					aptDefault("gh"),
-					{Name: "macos-only", Default: true, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "x"}},
+					{Name: "macos-only", Default: true, Install: []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"x"}}}}},
 					miseCatalogEntry(),
 				},
 				ProgrammingLanguages: []types.CrossPlatformApp{
@@ -191,12 +191,19 @@ var _ = Describe("Consent hook preview", func() {
 		model := &SetupModel{step: StepConfirmation,
 			system:     SystemInfo{shells: []string{"bash"}, themes: []string{"Tokyo Night"}},
 			selections: UISelections{selectedTheme: 0},
-			settings: config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{{Name: "example", Default: true,
-				Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "example",
-					PostInstall: []types.InstallCommand{{Shell: "example init"}, {ShellInit: map[string]string{"bash": "example init bash", "zsh": "example init zsh"}}, {Path: []string{"/opt/example/bin"}}},
+			settings: config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{{
+				Name:    "example",
+				Default: true,
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"packages": []string{"example"}},
+					Hooks: types.Hooks{
+						PostInstall: []types.InstallCommand{{Shell: "example init"}, {ShellInit: map[string]string{"bash": "example init bash", "zsh": "example init zsh"}}, {Path: []string{"/opt/example/bin"}}},
+					},
 					ConfigFiles: []types.ConfigFile{{Source: "example.conf", Destination: "~/.config/example/config", RequiresAny: []string{"~/.config/example/init.lua"}}},
 					Themes:      []types.Theme{{Name: "Tokyo Night", Files: []types.ConfigFile{{Source: "theme.lua", Destination: "~/.config/example/theme.lua", RequiresAny: []string{"~/.config/example/lazy-lock.json"}}}}},
-				},
+				}},
 			}}},
 		}
 		view := model.renderInstallPlan()

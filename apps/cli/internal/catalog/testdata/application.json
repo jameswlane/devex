@@ -9,12 +9,15 @@
 	"version": "latest",
 	"latestVersion": null,
 	"platforms": {
-		"linux": {
-			"install_method": "apt",
-			"install_command": "git"
-		},
-		"macos": null,
-		"windows": null
+		"install": [
+			{
+				"provider": "apt",
+				"platforms": ["linux"],
+				"apt": {
+					"packages": ["git"]
+				}
+			}
+		]
 	},
 	"supportsLinux": true,
 	"supportsMacOS": false,

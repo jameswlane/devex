@@ -4,61 +4,42 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-macos:
-  # Unpinned bootstrap script: Moonshot AI updates install.sh on release and
-  # publishes no checksum for the script itself. The script fetches
-  # manifest.json from code.kimi.com and verifies the downloaded kimi binary's
-  # SHA-256 checksum before installing into $HOME/.kimi-code/bin/kimi.
-  install_method: curlpipe
-  download_url: https://code.kimi.com/kimi-code/install.sh
-  install_scope: user
-  installed_binary: kimi
-  # Where the install script puts the binary, so status finds it before PATH is reloaded.
-  destination: ~/.kimi-code/bin
-  self_updating: false
-  uninstall_command: rm -f "$HOME/.kimi-code/bin/kimi" "$HOME/.kimi-code/bin/kimi.bak"
-  official_support: true
-  alternatives:
-    - install_method: mise
-      install_command: node@lts npm:@moonshot-ai/kimi-code@latest
-      uninstall_command: npm:@moonshot-ai/kimi-code
-      self_updating: false
-      official_support: true
-      dependencies:
-        - Node.js
-windows:
-  # Kimi Code also needs Git for Windows (it runs commands in Git Bash); the
-  # catalog has no Windows Git entry to depend on yet.
-  install_method: mise
-  install_command: node@lts npm:@moonshot-ai/kimi-code@latest
-  uninstall_command: npm:@moonshot-ai/kimi-code
-  self_updating: false
-  official_support: true
-  dependencies:
-    - Node.js
-linux:
+install:
   # Unpinned bootstrap script: Moonshot AI updates install.sh on release and
   # publishes no checksum for the script itself. The script fetches
   # manifest.json from code.kimi.com and verifies the downloaded kimi binary's
   # SHA-256 checksum before installing into $HOME/.kimi-code/bin/kimi.
   # Uninstall removes only the binary/backup shim and leaves ~/.kimi-code
   # credentials and config intact.
-  install_method: curlpipe
-  download_url: https://code.kimi.com/kimi-code/install.sh
-  install_scope: user
-  installed_binary: kimi
-  # Where the install script puts the binary, so status finds it before PATH is reloaded.
-  destination: ~/.kimi-code/bin
-  self_updating: false
-  uninstall_command: rm -f "$HOME/.kimi-code/bin/kimi" "$HOME/.kimi-code/bin/kimi.bak"
-  official_support: true
-  alternatives:
-    - install_method: mise
-      # Node 24, not node@lts: mise's lts is Node 26, whose Linux binaries need
-      # libatomic.so.1, which fresh Debian/Ubuntu images lack (#703).
-      install_command: node@24 npm:@moonshot-ai/kimi-code@latest
-      uninstall_command: npm:@moonshot-ai/kimi-code
-      self_updating: false
-      official_support: true
-      dependencies:
-        - Node.js
+  - provider: curlpipe
+    platforms: [linux, macos]
+    official: true
+    scope: user
+    verify:
+      binary: kimi
+    curlpipe:
+      options:
+        url: https://code.kimi.com/kimi-code/install.sh
+        # Where the install script puts the binary, so status finds it before PATH is reloaded.
+        destination: ~/.kimi-code/bin
+        uninstall_command: rm -f "$HOME/.kimi-code/bin/kimi" "$HOME/.kimi-code/bin/kimi.bak"
+  - provider: mise
+    platforms: [linux]
+    official: true
+    depends_on:
+      - Node.js
+    mise:
+      packages: [node@24, 'npm:@moonshot-ai/kimi-code@latest']
+      options:
+        uninstall_command: npm:@moonshot-ai/kimi-code
+  # Kimi Code also needs Git for Windows (it runs commands in Git Bash); the
+  # catalog has no Windows Git entry to depend on yet.
+  - provider: mise
+    platforms: [macos, windows]
+    official: true
+    depends_on:
+      - Node.js
+    mise:
+      packages: [node@lts, 'npm:@moonshot-ai/kimi-code@latest']
+      options:
+        uninstall_command: npm:@moonshot-ai/kimi-code

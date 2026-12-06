@@ -24,19 +24,23 @@ var _ = Describe("Application install channels", func() {
 		variantApp := func() types.CrossPlatformApp {
 			return types.CrossPlatformApp{
 				Name: "squad",
-				Linux: types.OSConfig{
-					InstallMethod:        "curlpipe",
-					DownloadURL:          "https://example.invalid/squad_amd64.tar.gz",
-					OfficialSupport:      true,
-					PlatformRequirements: []types.PlatformRequirement{{OS: "linux", Arch: "amd64"}},
-					Alternatives: []types.OSConfig{
-						{
-							InstallMethod:        "curlpipe",
-							DownloadURL:          "https://example.invalid/squad_arm64.tar.gz",
-							OfficialSupport:      true,
-							PlatformRequirements: []types.PlatformRequirement{{OS: "linux", Arch: "arm64"}},
-						},
-						{InstallMethod: "mise", InstallCommand: "squad@latest"},
+				Install: []types.InstallOption{
+					{
+						Provider:  "curlpipe",
+						Official:  true,
+						Platforms: []string{"linux/amd64"},
+						Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/squad_amd64.tar.gz"}},
+					},
+					{
+						Provider:  "curlpipe",
+						Official:  true,
+						Platforms: []string{"linux/arm64"},
+						Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/squad_arm64.tar.gz"}},
+					},
+					{
+						Provider:  "mise",
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"packages": []string{"squad@latest"}},
 					},
 				},
 			}
@@ -55,7 +59,7 @@ var _ = Describe("Application install channels", func() {
 			Expect(err).NotTo(HaveOccurred())
 			back, err := fromMise.WithChannel("curlpipe")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(back.GetOSConfig().DownloadURL).To(Equal("https://example.invalid/squad_arm64.tar.gz"))
+			Expect(back.SelectedOption().DownloadURL()).To(Equal("https://example.invalid/squad_arm64.tar.gz"))
 		})
 
 		It("takes official status from the variant available on this architecture", func() {
@@ -64,24 +68,23 @@ var _ = Describe("Application install channels", func() {
 				OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "arm64",
 			}))
 			app := variantApp()
-			app.Linux.Alternatives[0].OfficialSupport = false
+			app.Install[1].Official = false
 			Expect(app.Channels()[0]).To(And(HaveField("Name", "curlpipe"), HaveField("Available", true), HaveField("Official", false)))
 		})
 
 		It("keeps the amd64 variant on amd64", func() {
 			selected, err := variantApp().WithChannel("curlpipe")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(selected.GetOSConfig().DownloadURL).To(Equal("https://example.invalid/squad_amd64.tar.gz"))
+			Expect(selected.SelectedOption().DownloadURL()).To(Equal("https://example.invalid/squad_amd64.tar.gz"))
 		})
 	})
 
 	It("refuses --channel official when every official channel is unavailable here", func() {
 		app := types.CrossPlatformApp{
 			Name: "tool",
-			Linux: types.OSConfig{
-				InstallMethod: "dnf", InstallCommand: "tool", OfficialSupport: true,
-				PlatformRequirements: []types.PlatformRequirement{{OS: "fedora"}},
-				Alternatives:         []types.OSConfig{{InstallMethod: "mise", InstallCommand: "tool@latest"}},
+			Install: []types.InstallOption{
+				{Provider: "dnf", Official: true, Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"tool"}}},
+				{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool@latest"}}},
 			},
 		}
 		_, err := app.WithChannel(types.ChannelOfficial)
@@ -93,37 +96,31 @@ var _ = Describe("Application install channels", func() {
 			Name:        "codex",
 			Description: "Coding agent CLI",
 			Category:    "AI Coding Agents",
-			Linux: types.OSConfig{
-				InstallMethod:   "curlpipe",
-				DownloadURL:     "https://example.invalid/install.sh",
-				OfficialSupport: true,
-				Alternatives: []types.OSConfig{
-					{
-						InstallMethod:   "mise",
-						InstallCommand:  "codex@latest",
-						OfficialSupport: false,
-					},
-					{
-						Channel:         "dnf-fedora",
-						InstallMethod:   "dnf",
-						InstallCommand:  "codex",
-						OfficialSupport: false,
-						PlatformRequirements: []types.PlatformRequirement{
-							{OS: "fedora"},
-						},
-					},
+			Install: []types.InstallOption{
+				{
+					Provider:  "curlpipe",
+					Official:  true,
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/install.sh"}},
 				},
-			},
-			MacOS: types.OSConfig{
-				InstallMethod:   "brew",
-				InstallCommand:  "codex",
-				BrewCask:        true,
-				OfficialSupport: true,
-				Alternatives: []types.OSConfig{
-					{
-						InstallMethod:   "mise",
-						InstallCommand:  "codex@latest",
-						OfficialSupport: false,
+				{
+					Provider:  "mise",
+					Platforms: []string{"linux", "macos"},
+					Config:    map[string]any{"packages": []string{"codex@latest"}},
+				},
+				{
+					ID:        "dnf-fedora",
+					Provider:  "dnf",
+					Platforms: []string{"fedora"},
+					Config:    map[string]any{"packages": []string{"codex"}},
+				},
+				{
+					Provider:  "brew",
+					Official:  true,
+					Platforms: []string{"macos"},
+					Config: map[string]any{
+						"packages": []string{"codex"},
+						"options":  map[string]any{"flags": []string{"--cask"}},
 					},
 				},
 			},
@@ -131,14 +128,14 @@ var _ = Describe("Application install channels", func() {
 	}
 
 	Describe("ChannelName", func() {
-		It("uses explicit channel key when set and falls back to install_method", func() {
-			Expect((types.OSConfig{InstallMethod: "apt"}).ChannelName()).To(Equal("apt"))
-			Expect((types.OSConfig{Channel: "apt-debian", InstallMethod: "apt"}).ChannelName()).To(Equal("apt-debian"))
+		It("uses explicit id when set and falls back to provider", func() {
+			Expect((types.InstallOption{Provider: "apt"}).ChannelName()).To(Equal("apt"))
+			Expect((types.InstallOption{ID: "apt-debian", Provider: "apt"}).ChannelName()).To(Equal("apt-debian"))
 		})
 	})
 
 	Describe("Channels", func() {
-		It("lists primary and alternatives with official, default and availability metadata", func() {
+		It("lists options for the current OS with official, default and availability metadata", func() {
 			app := newMultiChannelApp()
 			Expect(app.Channels()).To(Equal([]types.ChannelInfo{
 				{Name: "curlpipe", InstallMethod: "curlpipe", Official: true, Default: true, Available: true},
@@ -147,11 +144,11 @@ var _ = Describe("Application install channels", func() {
 			}))
 		})
 
-		It("keeps default and official metadata intact after WithChannel selects an alternative", func() {
+		It("keeps default and official metadata intact after WithChannel selects another option", func() {
 			app := newMultiChannelApp()
 			selected, err := app.WithChannel("mise")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(selected.GetOSConfig().InstallMethod).To(Equal("mise"))
+			Expect(selected.SelectedOption().Provider).To(Equal("mise"))
 			Expect(selected.SelectedChannel()).To(Equal("mise"))
 
 			channels := selected.Channels()
@@ -165,13 +162,13 @@ var _ = Describe("Application install channels", func() {
 	})
 
 	Describe("WithChannel", func() {
-		It("selects an available alternative channel without mutating the original", func() {
+		It("selects an available option without mutating the original", func() {
 			app := newMultiChannelApp()
 			selected, err := app.WithChannel("mise")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(selected.GetOSConfig().InstallMethod).To(Equal("mise"))
-			Expect(selected.GetOSConfig().InstallCommand).To(Equal("codex@latest"))
-			Expect(app.GetOSConfig().InstallMethod).To(Equal("curlpipe"))
+			Expect(selected.SelectedOption().Provider).To(Equal("mise"))
+			Expect(selected.SelectedOption().InstallCommand()).To(Equal("codex@latest"))
+			Expect(app.SelectedOption().Provider).To(Equal("curlpipe"))
 		})
 
 		It("resolves the special 'official' keyword to the official channel", func() {
@@ -181,24 +178,21 @@ var _ = Describe("Application install channels", func() {
 
 			official, err := miseApp.WithChannel("official")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(official.GetOSConfig().InstallMethod).To(Equal("curlpipe"))
+			Expect(official.SelectedOption().Provider).To(Equal("curlpipe"))
 			Expect(official.SelectedChannel()).To(Equal("curlpipe"))
 		})
 
 		It("falls back to the default channel for 'official' when none is marked official", func() {
 			app := types.CrossPlatformApp{
 				Name: "tool",
-				Linux: types.OSConfig{
-					InstallMethod:  "apt",
-					InstallCommand: "tool",
-					Alternatives: []types.OSConfig{
-						{InstallMethod: "mise", InstallCommand: "tool@latest"},
-					},
+				Install: []types.InstallOption{
+					{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool"}}},
+					{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool@latest"}}},
 				},
 			}
 			official, err := app.WithChannel("official")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(official.GetOSConfig().InstallMethod).To(Equal("apt"))
+			Expect(official.SelectedOption().Provider).To(Equal("apt"))
 		})
 
 		It("returns a helpful error listing available channels for an unknown channel", func() {
@@ -208,7 +202,7 @@ var _ = Describe("Application install channels", func() {
 			Expect(err.Error()).To(Equal(`codex has no channel "brew" on linux; available channels: curlpipe (official, default), mise`))
 		})
 
-		It("returns a helpful error for a channel whose platform_requirements do not match", func() {
+		It("returns a helpful error for a channel whose platforms do not match", func() {
 			app := newMultiChannelApp()
 			_, err := app.WithChannel("dnf-fedora")
 			Expect(err).To(HaveOccurred())
@@ -217,18 +211,20 @@ var _ = Describe("Application install channels", func() {
 			Expect(err.Error()).To(ContainSubstring(`available channels: curlpipe (official, default), mise`))
 		})
 
-		It("preserves architecture placeholder substitution and brew cask selection on chosen channels", func() {
+		It("preserves architecture placeholder substitution and brew cask flags on chosen channels", func() {
 			aptApp := types.CrossPlatformApp{
 				Name: "editor",
-				Linux: types.OSConfig{
-					InstallMethod:  "snap",
-					InstallCommand: "editor",
-					Alternatives: []types.OSConfig{
-						{
-							InstallMethod:  "apt",
-							InstallCommand: "editor",
-							AptSources: []types.AptSource{
-								{SourceRepo: "deb [arch=%ARCHITECTURE%] https://example.invalid stable main"},
+				Install: []types.InstallOption{
+					{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"editor"}}},
+					{
+						Provider:  "apt",
+						Platforms: []string{"linux"},
+						Config: map[string]any{
+							"packages": []string{"editor"},
+							"options": map[string]any{
+								"apt_sources": []types.AptSource{
+									{SourceRepo: "deb [arch=%ARCHITECTURE%] https://example.invalid stable main"},
+								},
 							},
 						},
 					},
@@ -236,26 +232,27 @@ var _ = Describe("Application install channels", func() {
 			}
 			selectedApt, err := aptApp.WithChannel("apt")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(selectedApt.GetOSConfig().AptSources[0].SourceRepo).To(ContainSubstring("arch=amd64"))
+			Expect(selectedApt.SelectedOption().AptSources()[0].SourceRepo).To(ContainSubstring("arch=amd64"))
 
 			DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "darwin", Distribution: "macos", Architecture: "arm64"}))
 			macApp := types.CrossPlatformApp{
 				Name: "codex",
-				MacOS: types.OSConfig{
-					InstallMethod:  "mise",
-					InstallCommand: "codex@latest",
-					Alternatives: []types.OSConfig{
-						{
-							InstallMethod:  "brew",
-							InstallCommand: "codex",
-							BrewCask:       true,
+				Install: []types.InstallOption{
+					{Provider: "mise", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"codex@latest"}}},
+					{
+						Provider:  "brew",
+						Platforms: []string{"macos"},
+						Config: map[string]any{
+							"packages": []string{"codex"},
+							"options":  map[string]any{"flags": []string{"--cask"}},
 						},
 					},
 				},
 			}
 			selectedBrew, err := macApp.WithChannel("brew")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(selectedBrew.GetOSConfig().Options).To(ContainElement("--cask"))
+			Expect(selectedBrew.SelectedOption().Flags()).To(ContainElement("--cask"))
 		})
 	})
 })

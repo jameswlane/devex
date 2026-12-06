@@ -652,20 +652,20 @@ func (m *Model) renderLeftPane(width int) string {
 
 // getAppDetails extracts detailed information about an app for display
 func (m *Model) getAppDetails(app types.CrossPlatformApp) AppDisplayInfo {
-	osConfig := app.GetOSConfig()
+	opt := app.SelectedOption()
 
 	return AppDisplayInfo{
 		Name:            app.Name,
 		Description:     app.Description,
 		Category:        app.Category,
-		Channel:         osConfig.ChannelName(),
-		InstallMethod:   osConfig.InstallMethod,
-		OfficialSupport: osConfig.OfficialSupport,
-		Dependencies:    osConfig.Dependencies,
-		Conflicts:       osConfig.Conflicts,
+		Channel:         opt.OptionID(),
+		InstallMethod:   opt.Provider,
+		OfficialSupport: opt.Official,
+		Dependencies:    opt.DependsOn,
+		Conflicts:       app.Conflicts,
 		EstimatedSize:   estimateAppSize(app),
-		EstimatedTime:   estimateInstallTime(osConfig.InstallMethod),
-		InstallLocation: getInstallLocation(osConfig),
+		EstimatedTime:   estimateInstallTime(opt.Provider),
+		InstallLocation: getInstallLocation(opt),
 	}
 }
 
@@ -727,10 +727,10 @@ func estimateAppSize(app types.CrossPlatformApp) string {
 		}
 	}
 
-	osConfig := app.GetOSConfig()
+	opt := app.SelectedOption()
 
 	// Size estimates based on installation method
-	switch osConfig.InstallMethod {
+	switch opt.Provider {
 	case "snap":
 		return "~50-200MB"
 	case "flatpak":
@@ -772,12 +772,12 @@ func estimateInstallTime(method string) time.Duration {
 }
 
 // getInstallLocation determines where the app will be installed
-func getInstallLocation(osConfig types.OSConfig) string {
-	if osConfig.Destination != "" {
-		return osConfig.Destination
+func getInstallLocation(opt types.InstallOption) string {
+	if dest := opt.Destination(); dest != "" {
+		return dest
 	}
 
-	switch osConfig.InstallMethod {
+	switch opt.Provider {
 	case "apt", "dnf", "pacman":
 		return "/usr/bin"
 	case "snap":

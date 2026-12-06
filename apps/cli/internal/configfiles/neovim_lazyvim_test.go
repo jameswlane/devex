@@ -71,12 +71,12 @@ const reportTheme = `lua io.stdout:write("\nTHEME " .. tostring(vim.g.colors_nam
 func neovimMappings() ([]types.ConfigFile, []types.ConfigFile) {
 	data, err := os.ReadFile("../../config/applications/development/neovim.yaml")
 	Expect(err).NotTo(HaveOccurred())
-	var app struct {
-		Linux types.OSConfig `yaml:"linux"`
-	}
+	var app types.CrossPlatformApp
 	Expect(yaml.Unmarshal(data, &app)).To(Succeed())
-	Expect(app.Linux.Themes).NotTo(BeEmpty())
-	return app.Linux.ConfigFiles, app.Linux.Themes[0].Files
+	Expect(app.Install).NotTo(BeEmpty())
+	opt := app.ResolvedOption(app.Install[0])
+	Expect(opt.Themes).NotTo(BeEmpty())
+	return opt.ConfigFiles, opt.Themes[0].Files
 }
 
 // installAssets copies the repository assets to where setup places them.

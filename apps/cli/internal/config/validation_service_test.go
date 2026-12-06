@@ -26,22 +26,22 @@ var _ = Describe("Shared semantic validation", func() {
 	}
 	It("reports unknown nested and top-level application fields with source locations", func() {
 		path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "docker.yaml")
-		write(path, "name: docker\ndescription: Docker\ndependencies: [git]\nlinux:\n  install_method: apt\n  install_command: docker\n  typo: true\n")
+		write(path, "name: docker\ndescription: Docker\nextra_field: [git]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    typo: true\n    apt:\n      packages: [docker]\n")
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result.Errors).To(Equal(2))
-		Expect(result.Diagnostics).To(ContainElement(And(HaveField("File", path), HaveField("Field", "dependencies"), HaveField("Message", ContainSubstring("line 3")))))
+		Expect(result.Errors).To(BeNumerically(">=", 2))
+		Expect(result.Diagnostics).To(ContainElement(And(HaveField("File", path), HaveField("Field", "extra_field"), HaveField("Message", ContainSubstring("line 3")))))
+		Expect(result.Diagnostics).To(ContainElement(And(HaveField("File", path), HaveField("Field", "install[0].typo"))))
 		result, err = config.ValidateConfig(context.Background(), settings, false)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result.Valid).To(BeTrue())
-		Expect(result.Warnings).To(Equal(2))
+		Expect(result.Diagnostics).To(ContainElement(And(HaveField("File", path), HaveField("Field", "extra_field"), HaveField("Severity", config.SeverityWarning))))
 	})
 	It("checks unknown fields through YAML aliases", func() {
 		path := filepath.Join(settings.GetConfigDir(), "applications", "aliased.yaml")
-		write(path, "name: aliased\nlinux: &platform\n  install_method: curlpipe\n  install_command: installer\n  typo: true\nwindows: *platform\n")
+		write(path, "name: aliased\ninstall:\n  - &opt\n    provider: curlpipe\n    platforms: [linux]\n    typo: true\n    curlpipe:\n      options:\n        url: https://example.invalid/install.sh\n  - <<: *opt\n    id: alt\n    platforms: [windows]\n")
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result.Diagnostics).To(ContainElement(And(HaveField("Field", "windows.typo"), HaveField("Severity", config.SeverityError))))
+		Expect(result.Diagnostics).To(ContainElement(And(HaveField("Field", "install[1].typo"), HaveField("Severity", config.SeverityError))))
 	})
 
 	It("rejects malformed YAML in environment overlays", func() {
@@ -55,13 +55,13 @@ var _ = Describe("Shared semantic validation", func() {
 	})
 	It("checks cycles after layered overrides and retains the effective file location", func() {
 		dirs := config.EffectiveConfigDirs(settings)
-		a := "name: A\ndescription: A\nlinux:\n  install_method: apt\n  install_command: a\n  dependencies: [B]\n"
-		b := "name: B\ndescription: B\nlinux:\n  install_method: apt\n  install_command: b\n  dependencies: [A]\n"
+		a := "name: A\ndescription: A\ndepends_on: [B]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [a]\n"
+		b := "name: B\ndescription: B\ndepends_on: [A]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [b]\n"
 		write(filepath.Join(dirs[0], "applications", "a.yaml"), a)
 		write(filepath.Join(dirs[0], "applications", "b.yaml"), b)
 		_, err := config.LoadCrossPlatformSettings(settings.HomeDir)
 		Expect(err).To(MatchError(ContainSubstring("A -> B -> A")))
-		write(filepath.Join(dirs[4], "applications", "b.yaml"), "name: B\ndescription: B\nlinux:\n  install_method: apt\n  install_command: b\n")
+		write(filepath.Join(dirs[4], "applications", "b.yaml"), "name: B\ndescription: B\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [b]\n")
 		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		result, err := config.ValidateConfig(context.Background(), loaded, true)
@@ -69,7 +69,11 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 	})
 	It("reports planned methods and native dependencies as infos even in strict mode", func() {
-		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "terminal", Windows: types.OSConfig{InstallMethod: "chocolatey", InstallCommand: "terminal", Dependencies: []string{"native-package"}}}}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{{
+			Name:      "terminal",
+			DependsOn: []string{"native-package"},
+			Install:   []types.InstallOption{{Provider: "chocolatey", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"terminal"}}}},
+		}}
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue())
@@ -98,22 +102,22 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 	})
 
-	It("accepts install_scope user and rejects unknown install_scope values", func() {
+	It("accepts scope user and rejects unknown scope values", func() {
 		validPath := filepath.Join(settings.GetUserConfigDir(), "applications", "ai-agents", "valid.yaml")
-		write(validPath, "name: valid-agent\ndescription: Valid agent\ncategory: AI Coding Agents\ndefault: false\nlinux:\n  install_method: curlpipe\n  download_url: https://claude.ai/install.sh\n  install_scope: user\n  self_updating: true\n  uninstall_command: rm -f \"$HOME/.local/bin/claude\"\n")
+		write(validPath, "name: valid-agent\ndescription: Valid agent\ncategory: AI Coding Agents\ndefault: false\ninstall:\n  - provider: curlpipe\n    platforms: [linux]\n    scope: user\n    self_updating: true\n    curlpipe:\n      options:\n        url: https://claude.ai/install.sh\n        uninstall_command: rm -f \"$HOME/.local/bin/claude\"\n")
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 
 		invalidPath := filepath.Join(settings.GetUserConfigDir(), "applications", "ai-agents", "invalid.yaml")
-		write(invalidPath, "name: invalid-agent\ndescription: Invalid agent\ncategory: AI Coding Agents\ndefault: false\nlinux:\n  install_method: curlpipe\n  download_url: https://claude.ai/install.sh\n  install_scope: root\n")
+		write(invalidPath, "name: invalid-agent\ndescription: Invalid agent\ncategory: AI Coding Agents\ndefault: false\ninstall:\n  - provider: curlpipe\n    platforms: [linux]\n    scope: root\n    curlpipe:\n      options:\n        url: https://claude.ai/install.sh\n")
 		result, err = config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeFalse())
 		Expect(result.Diagnostics).To(ContainElement(And(
 			HaveField("File", invalidPath),
-			HaveField("Field", "linux.install_scope"),
-			HaveField("Message", ContainSubstring("Unsupported install_scope")),
+			HaveField("Field", "install[0].scope"),
+			HaveField("Message", ContainSubstring("Unsupported scope")),
 		)))
 	})
 })

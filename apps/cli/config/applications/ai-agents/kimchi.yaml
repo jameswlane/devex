@@ -5,25 +5,9 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-macos:
-  # Official install docs: https://github.com/getkimchi/kimchi#quick-start
-  install_method: brew
-  install_command: getkimchi/tap/kimchi
-  uninstall_command: getkimchi/tap/kimchi
-  brew_tap: getkimchi/tap
-  installed_binary: kimchi
-  self_updating: false
-  official_support: true
-  alternatives:
-    - install_method: mise
-      install_command: github:getkimchi/kimchi@latest
-      uninstall_command: github:getkimchi/kimchi
-      installed_binary: kimchi
-      self_updating: false
-      official_support: false
-      dependencies:
-        - mise
-linux:
+verify:
+  binary: kimchi
+install:
   # Official docs: https://github.com/getkimchi/kimchi#quick-start. Installed
   # through mise's github backend from Kimchi's official GitHub release
   # archives (kimchi_linux_<arch>.tar.gz) instead of its install.sh, which is
@@ -32,19 +16,29 @@ linux:
   # checksums.txt. mise owns upgrades (devex upgrade); uninstall removes only
   # the mise tool and keeps ~/.config/kimchi. Windows is omitted because Kimchi
   # only documents PowerShell install.ps1 and WSL.
-  install_method: mise
-  install_command: github:getkimchi/kimchi@latest
-  uninstall_command: github:getkimchi/kimchi
-  installed_binary: kimchi
-  self_updating: false
-  official_support: true
-  dependencies:
-    - mise
-  alternatives:
-    - install_method: brew
-      install_command: getkimchi/tap/kimchi
-      uninstall_command: getkimchi/tap/kimchi
-      brew_tap: getkimchi/tap
-      installed_binary: kimchi
-      self_updating: false
-      official_support: true
+  - provider: mise
+    platforms: [linux]
+    official: true
+    depends_on:
+      - mise
+    mise:
+      packages: ['github:getkimchi/kimchi@latest']
+      options:
+        uninstall_command: github:getkimchi/kimchi
+  # Official install docs: https://github.com/getkimchi/kimchi#quick-start
+  - provider: brew
+    platforms: [linux, macos]
+    official: true
+    brew:
+      packages: [getkimchi/tap/kimchi]
+      options:
+        tap: getkimchi/tap
+        uninstall_command: getkimchi/tap/kimchi
+  - provider: mise
+    platforms: [macos]
+    depends_on:
+      - mise
+    mise:
+      packages: ['github:getkimchi/kimchi@latest']
+      options:
+        uninstall_command: github:getkimchi/kimchi

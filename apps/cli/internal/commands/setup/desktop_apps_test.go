@@ -18,10 +18,11 @@ func desktopAppForTest(name, category string) types.CrossPlatformApp {
 		Name:        name,
 		Category:    category,
 		Description: name + " description",
-		Linux: types.OSConfig{
-			InstallMethod:  "apt",
-			InstallCommand: strings.ToLower(strings.ReplaceAll(name, " ", "-")),
-		},
+		Install: []types.InstallOption{{
+			Provider:  "apt",
+			Platforms: []string{"linux"},
+			Config:    map[string]any{"packages": []string{strings.ToLower(strings.ReplaceAll(name, " ", "-"))}},
+		}},
 	}
 }
 
@@ -42,8 +43,7 @@ var _ = Describe("Desktop application selection", func() {
 		defaultBrowser := desktopAppForTest("Default Browser", "Browsers")
 		defaultBrowser.Default = true
 		macOnly := desktopAppForTest("Mac Only", "Browsers")
-		macOnly.Linux = types.OSConfig{}
-		macOnly.MacOS = types.OSConfig{InstallMethod: "brew", InstallCommand: "mac-only"}
+		macOnly.Install = []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"mac-only"}}}}
 
 		settings := desktopSettingsForTest(
 			desktopAppForTest("Ruby", "Programming Languages"),
@@ -152,25 +152,23 @@ var _ = Describe("Desktop application selection", func() {
 			Category:            "Text Editors",
 			Description:         "Zed editor",
 			DesktopEnvironments: []string{types.DesktopEnvironmentGraphical},
-			Linux: types.OSConfig{
-				InstallMethod: "curlpipe",
-				DownloadURL:   "https://zed.dev/install.sh",
-				InstallScope:  "user",
-			},
+			Install: []types.InstallOption{{
+				Provider:  "curlpipe",
+				Platforms: []string{"linux"},
+				Scope:     "user",
+				Config:    map[string]any{"options": map[string]any{"url": "https://zed.dev/install.sh"}},
+			}},
 		}
 		windsurf := types.CrossPlatformApp{
 			Name:                "Windsurf",
 			Category:            "Text Editors",
 			Description:         "Windsurf editor",
 			DesktopEnvironments: []string{types.DesktopEnvironmentGraphical},
-			Linux: types.OSConfig{
-				InstallMethod:  "apt",
-				InstallCommand: "devin-desktop",
-				PlatformRequirements: []types.PlatformRequirement{
-					{OS: "debian", Arch: "amd64"},
-					{OS: "ubuntu", Arch: "amd64"},
-				},
-			},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian/amd64", "ubuntu/amd64"},
+				Config:    map[string]any{"packages": []string{"devin-desktop"}},
+			}},
 		}
 		settings := desktopSettingsForTest(zed, windsurf)
 
@@ -225,22 +223,23 @@ var _ = Describe("custom setup system info", func() {
 })
 
 var _ = Describe("setup architecture filter", func() {
-	It("honours arch requirements on AllPlatforms configs", func() {
-		app := types.CrossPlatformApp{Name: "Arch Editor", AllPlatforms: types.OSConfig{
-			InstallMethod: "apt", InstallCommand: "arch-editor",
-			PlatformRequirements: []types.PlatformRequirement{{OS: "ubuntu", Arch: "amd64"}},
-		}}
-		Expect(isCompatibleWithPlatform(app, platform.DetectionResult{OS: "linux", Architecture: "amd64"})).To(BeTrue())
-		Expect(isCompatibleWithPlatform(app, platform.DetectionResult{OS: "linux", Architecture: "arm64"})).To(BeFalse())
+	It("honours arch requirements on install options", func() {
+		app := types.CrossPlatformApp{Name: "Arch Editor", Install: []types.InstallOption{{
+			Provider:  "apt",
+			Platforms: []string{"ubuntu/amd64"},
+			Config:    map[string]any{"packages": []string{"arch-editor"}},
+		}}}
+		Expect(isCompatibleWithPlatform(app, platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})).To(BeTrue())
+		Expect(isCompatibleWithPlatform(app, platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "arm64"})).To(BeFalse())
 	})
 })
 
 var _ = Describe("AI editors in the AI agents setup step", func() {
 	It("lists graphical editors only on graphical hosts and supported architectures", func() {
 		cursor := types.CrossPlatformApp{Name: "Cursor", Category: CategoryAIEditors, DesktopEnvironments: []string{types.DesktopEnvironmentGraphical},
-			Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "cursor"}}
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"cursor"}}}}}
 		windsurf := types.CrossPlatformApp{Name: "Windsurf", Category: CategoryAIEditors, DesktopEnvironments: []string{types.DesktopEnvironmentGraphical},
-			Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "devin-desktop", PlatformRequirements: []types.PlatformRequirement{{OS: "ubuntu", Arch: "amd64"}}}}
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"ubuntu/amd64"}, Config: map[string]any{"packages": []string{"devin-desktop"}}}}}
 		settings := desktopSettingsForTest(cursor, windsurf)
 		names := func(dp platform.DetectionResult) []string {
 			apps := getAvailableAIAgentApps(settings, dp)

@@ -586,37 +586,8 @@ func InstallCrossPlatformApp(ctx context.Context, app types.CrossPlatformApp, se
 		return fmt.Errorf("app validation failed: %w", err)
 	}
 
-	// Get OS-specific configuration
-	osConfig := app.GetOSConfig()
-
-	// Create AppConfig for direct installation
-	appConfig := types.AppConfig{
-		BaseConfig: types.BaseConfig{
-			Name:        app.Name,
-			Description: app.Description,
-			Category:    app.Category,
-		},
-		SystemRequirements: osConfig.SystemRequirements,
-		Default:            app.Default,
-		InstallMethod:      osConfig.InstallMethod,
-		InstallCommand:     osConfig.InstallCommand,
-		InstallScope:       osConfig.InstallScope,
-		SelfUpdating:       osConfig.SelfUpdating,
-		Packages:           osConfig.Packages,
-		Options:            osConfig.Options,
-		UninstallCommand:   osConfig.UninstallCommand,
-		Dependencies:       osConfig.Dependencies,
-		PreInstall:         osConfig.PreInstall,
-		PostInstall:        osConfig.PostInstall,
-		ConfigFiles:        osConfig.ConfigFiles,
-		AptSources:         osConfig.AptSources,
-		CleanupFiles:       osConfig.CleanupFiles,
-		Conflicts:          osConfig.Conflicts,
-		DownloadURL:        osConfig.DownloadURL,
-		Verification:       osConfig.Verification,
-		InstallDir:         osConfig.Destination,
-		InstalledBinary:    osConfig.InstalledBinary,
-	}
+	// Convert to AppConfig for direct installation
+	appConfig := app.ToLegacyAppConfig()
 
 	// Install the app directly
 	return InstallApp(ctx, appConfig, settings, repo)

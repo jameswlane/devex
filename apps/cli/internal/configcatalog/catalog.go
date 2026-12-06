@@ -33,6 +33,9 @@ func Validate(ctx context.Context, root string) ([]config.Diagnostic, error) {
 	diagnostics := result.Diagnostics
 	apps, err := (config.FileApplicationLoader{}).LoadApplications([]string{filepath.Join(root, "config")})
 	if err != nil {
+		if len(diagnostics) > 0 {
+			return diagnostics, nil
+		}
 		return diagnostics, err
 	}
 	known := map[string]bool{}
@@ -201,8 +204,8 @@ func checkReferences(node *yaml.Node, field, root, dir string, add func(string, 
 			if field != "" {
 				location = field + "." + key
 			}
-			if key == "install_method" && config.ClassifyInstallMethod(value.Value) == config.MethodUnknown {
-				add(location, "unsupported install method: "+value.Value)
+			if key == "provider" && strings.Contains(field, "install[") && config.ClassifyInstallMethod(value.Value) == config.MethodUnknown {
+				add(location, "unsupported provider: "+value.Value)
 			}
 			if key == "source" && value.Kind == yaml.ScalarNode {
 				source := value.Value

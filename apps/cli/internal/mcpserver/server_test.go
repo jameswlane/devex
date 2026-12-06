@@ -224,11 +224,16 @@ var _ = Describe("Read-only MCP server", func() {
 			"description": "A test application",
 			"category":    "Testing",
 			"default":     true,
-			"linux": map[string]any{
-				"install_method":    "curlpipe",
-				"install_command":   "https://example.invalid/install.sh?token=SECRET_CANARY_VALUE",
-				"uninstall_command": "rm -rf SECRET_CANARY_VALUE",
-			},
+			"install": []any{map[string]any{
+				"provider":  "curlpipe",
+				"platforms": []any{"linux"},
+				"curlpipe": map[string]any{
+					"options": map[string]any{
+						"url":               "https://example.invalid/install.sh?token=SECRET_CANARY_VALUE",
+						"uninstall_command": "rm -rf SECRET_CANARY_VALUE",
+					},
+				},
+			}},
 		}})
 		session := connect()
 

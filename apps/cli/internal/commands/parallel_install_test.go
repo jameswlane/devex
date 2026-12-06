@@ -43,7 +43,7 @@ var _ = Describe("Parallel plain installations", func() {
 				return ctx.Err()
 			}
 		}
-		apps := []types.CrossPlatformApp{{Name: "one", AllPlatforms: types.OSConfig{InstallMethod: "mise"}}, {Name: "two", AllPlatforms: types.OSConfig{InstallMethod: "flatpak"}}}
+		apps := []types.CrossPlatformApp{{Name: "one", Install: []types.InstallOption{{Provider: "mise"}}}, {Name: "two", Install: []types.InstallOption{{Provider: "flatpak"}}}}
 		var output bytes.Buffer
 		go func() {
 			done <- runPlainInstall(ctx, &output, apps, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)

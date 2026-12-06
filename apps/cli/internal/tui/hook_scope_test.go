@@ -29,9 +29,11 @@ var _ = Describe("Interactive hook scope", func() {
 		installer := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
 		DeferCleanup(installer.cancel)
 		installer.performanceAnalyzer = nil
-		app := types.CrossPlatformApp{Name: "example", AllPlatforms: types.OSConfig{
-			InstallMethod: "generic", InstallCommand: "true", PostInstall: []types.InstallCommand{hook},
-		}}
+		app := types.CrossPlatformApp{
+			Name:    "example",
+			Hooks:   types.Hooks{PostInstall: []types.InstallCommand{hook}},
+			Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "true"}}}},
+		}
 		return installer.InstallApp(ctx, app, config.CrossPlatformSettings{})
 	}
 
@@ -54,10 +56,11 @@ var _ = Describe("Interactive hook scope", func() {
 		installer := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
 		DeferCleanup(installer.cancel)
 		installer.performanceAnalyzer = nil
-		app := types.CrossPlatformApp{Name: "hook-built", AllPlatforms: types.OSConfig{
-			InstallMethod: "curlpipe", InstallScope: "user",
-			PostInstall: []types.InstallCommand{{Scope: "user", Shell: `echo built > "$HOME/hook-built"`}},
-		}}
+		app := types.CrossPlatformApp{
+			Name:    "hook-built",
+			Hooks:   types.Hooks{PostInstall: []types.InstallCommand{{Scope: "user", Shell: `echo built > "$HOME/hook-built"`}}},
+			Install: []types.InstallOption{{Provider: "curlpipe", Scope: "user"}},
+		}
 		Expect(installer.InstallApp(ctx, app, config.CrossPlatformSettings{})).To(Succeed())
 		Expect(filepath.Join(home, "hook-built")).To(BeAnExistingFile())
 	})

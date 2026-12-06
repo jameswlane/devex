@@ -1,9 +1,12 @@
 name: Zig
 description: ''
 category: Programming Languages
-install_method: mise
-install_command: zig@latest
-uninstall_command: zig
 default: false
-dependencies:
+depends_on:
   - mise
+install:
+  - provider: mise
+    mise:
+      packages: [zig@latest]
+      options:
+        uninstall_command: zig

@@ -108,28 +108,50 @@ func InstallMethodSupportsPlatform(method, platform string) bool {
 	}
 }
 
-// platformConfigs returns an app's non-empty platform entries by key.
-func platformConfigs(app types.CrossPlatformApp) map[string]types.OSConfig {
-	configs := map[string]types.OSConfig{}
-	for key, osConfig := range map[string]types.OSConfig{
-		"linux": app.Linux, "macos": app.MacOS, "windows": app.Windows, "all_platforms": app.AllPlatforms,
-	} {
-		if osConfig.InstallMethod != "" {
-			configs[key] = osConfig
+// optionOSFamilies returns the OS families ("linux", "macos", "windows")
+// targeted by opt. An option with no platforms targets all three.
+func optionOSFamilies(opt types.InstallOption) []string {
+	if len(opt.Platforms) == 0 {
+		return []string{"linux", "macos", "windows"}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range opt.Platforms {
+		spec, err := types.ParsePlatformSpec(raw)
+		if err != nil {
+			continue
+		}
+		osFamily := spec.OSFamily()
+		if !seen[osFamily] {
+			seen[osFamily] = true
+			out = append(out, osFamily)
 		}
 	}
-	return configs
+	return out
+}
+
+// appOSFamilies returns the set of OS families supported by any install option of app.
+func appOSFamilies(app types.CrossPlatformApp) map[string]bool {
+	out := map[string]bool{}
+	for _, opt := range app.Install {
+		if opt.Provider == "" {
+			continue
+		}
+		for _, osFamily := range optionOSFamilies(opt) {
+			out[osFamily] = true
+		}
+	}
+	return out
 }
 
 // ValidateApplicationGraph checks the effective application set as a whole:
-// install methods (including alternatives) must be known, and per-platform
+// providers must be known and compatible with the option's platforms, and
 // dependencies that name DevEx applications must not form cycles. Dependencies
-// that match no application are native packages and are not reported, and
-// platform-requirement dependencies are always native packages.
+// that match no application are native packages and are not reported.
 //
 // File in each error is the application name.
 func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationError) {
-	index := map[string]string{} // lower-case name or install command -> app name
+	index := map[string]string{} // lower-case name or single package -> app name
 	byName := map[string]string{}
 	definitions := map[string]types.CrossPlatformApp{}
 	for _, app := range apps {
@@ -138,12 +160,10 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 		byName[lower] = app.Name
 		definitions[app.Name] = app
 	}
-	// A single-word install command is a package name, so a dependency on that
-	// package refers to the app. Multi-word commands are scripts or manager
-	// invocations and say nothing about the app's identity.
+	// A single package identifier refers to the app when listed in depends_on.
 	for _, app := range apps {
-		for _, osConfig := range platformConfigs(app) {
-			fields := strings.Fields(osConfig.InstallCommand)
+		for _, opt := range app.Install {
+			fields := strings.Fields(opt.InstallCommand())
 			if len(fields) != 1 {
 				continue
 			}
@@ -153,122 +173,138 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 		}
 	}
 
-	graphs := map[string]map[string][]string{} // platform -> app -> dependency apps
+	graphs := map[string]map[string][]string{} // os -> app -> dependency apps
+	checkConfigFile := func(appName string, file types.ConfigFile, where string) {
+		for i, marker := range file.RequiresAny {
+			location := fmt.Sprintf("%s.requires_any[%d]", where, i)
+			if strings.TrimSpace(marker) == "" {
+				errs = append(errs, ValidationError{File: appName, Field: location, Message: "required marker path must not be empty"})
+			}
+			for _, part := range strings.FieldsFunc(marker, func(r rune) bool { return r == '/' || r == '\\' }) {
+				if part == ".." {
+					errs = append(errs, ValidationError{File: appName, Field: location, Message: "required marker path traversal is forbidden"})
+				}
+			}
+		}
+	}
+	checkSandboxPrerequisites := func(appName string, prereqs []string, where string) {
+		for i, prereq := range prereqs {
+			location := fmt.Sprintf("%s.sandbox_prerequisites[%d]", where, i)
+			if where == "" {
+				location = fmt.Sprintf("sandbox_prerequisites[%d]", i)
+			}
+			trimmed := strings.TrimSpace(prereq)
+			if trimmed == "" {
+				errs = append(errs, ValidationError{File: appName, Field: location, Message: "sandbox prerequisite name must not be empty"})
+				continue
+			}
+			target, ok := byName[strings.ToLower(trimmed)]
+			if !ok {
+				errs = append(errs, ValidationError{File: appName, Field: location, Message: fmt.Sprintf("unknown sandbox prerequisite %q: must name an application in the catalog", prereq)})
+				continue
+			}
+			if target == appName {
+				errs = append(errs, ValidationError{File: appName, Field: location, Message: fmt.Sprintf("application %q cannot list itself as a sandbox prerequisite", appName)})
+			}
+		}
+	}
+
 	for _, app := range apps {
-		for _, platform := range sortedKeys(platformConfigs(app)) {
-			osConfig := platformConfigs(app)[platform]
-			field := platform
-			checkMethod := func(method, where string) {
-				if capabilities := pluginInstallMethods[method]; len(capabilities) > 0 && platform != "all_platforms" && !slices.Contains(capabilities, platform) {
-					errs = append(errs, ValidationError{File: app.Name, Field: where, Message: fmt.Sprintf("install method %q is incompatible with %s", method, platform)})
-				}
-				if ClassifyInstallMethod(method) == MethodUnknown {
-					errs = append(errs, ValidationError{
-						File: app.Name, Field: where,
-						Message: fmt.Sprintf("unknown install method %q; supported methods: %s", method, strings.Join(sortedKeys(pluginInstallMethods), ", ")),
-					})
-				}
+		for i, file := range app.ConfigFiles {
+			checkConfigFile(app.Name, file, fmt.Sprintf("config_files[%d]", i))
+		}
+		for i, theme := range app.Themes {
+			for j, file := range theme.Files {
+				checkConfigFile(app.Name, file, fmt.Sprintf("themes[%d].files[%d]", i, j))
 			}
-			checkMethod(osConfig.InstallMethod, field+".install_method")
-			for i, alternative := range osConfig.Alternatives {
-				checkMethod(alternative.InstallMethod, fmt.Sprintf("%s.alternatives[%d].install_method", field, i))
-			}
-			checkConfigFile := func(file types.ConfigFile, where string) {
-				for i, marker := range file.RequiresAny {
-					location := fmt.Sprintf("%s.requires_any[%d]", where, i)
-					if strings.TrimSpace(marker) == "" {
-						errs = append(errs, ValidationError{File: app.Name, Field: location, Message: "required marker path must not be empty"})
-					}
-					for _, part := range strings.FieldsFunc(marker, func(r rune) bool { return r == '/' || r == '\\' }) {
-						if part == ".." {
-							errs = append(errs, ValidationError{File: app.Name, Field: location, Message: "required marker path traversal is forbidden"})
-						}
-					}
-				}
-			}
-			for i, file := range osConfig.ConfigFiles {
-				checkConfigFile(file, fmt.Sprintf("%s.config_files[%d]", field, i))
-			}
-			for i, theme := range osConfig.Themes {
-				for j, file := range theme.Files {
-					checkConfigFile(file, fmt.Sprintf("%s.themes[%d].files[%d]", field, i, j))
-				}
-			}
+		}
+		checkSandboxPrerequisites(app.Name, app.SandboxPrerequisites, "")
 
-			for i, conflict := range osConfig.Conflicts {
-				if target, ok := index[strings.ToLower(conflict)]; ok && target != app.Name {
-					targetPlatforms := platformConfigs(definitions[target])
-					if platform != "all_platforms" && targetPlatforms[platform].InstallMethod == "" && targetPlatforms["all_platforms"].InstallMethod == "" {
-						continue
-					}
-					errs = append(errs, ValidationError{File: app.Name, Field: fmt.Sprintf("%s.conflicts[%d]", platform, i), Message: fmt.Sprintf("application %q conflicts with %q; remove one application or choose a compatible catalog definition", app.Name, target)})
-				}
-			}
-
-			checkSandboxPrerequisites := func(prereqs []string, where string) {
-				for i, prereq := range prereqs {
-					location := fmt.Sprintf("%s.sandbox_prerequisites[%d]", where, i)
-					trimmed := strings.TrimSpace(prereq)
-					if trimmed == "" {
-						errs = append(errs, ValidationError{File: app.Name, Field: location, Message: "sandbox prerequisite name must not be empty"})
-						continue
-					}
-					target, ok := byName[strings.ToLower(trimmed)]
-					if !ok {
-						errs = append(errs, ValidationError{File: app.Name, Field: location, Message: fmt.Sprintf("unknown sandbox prerequisite %q: must name an application in the catalog", prereq)})
-						continue
-					}
-					if target == app.Name {
-						errs = append(errs, ValidationError{File: app.Name, Field: location, Message: fmt.Sprintf("application %q cannot list itself as a sandbox prerequisite", app.Name)})
+		appPlatforms := appOSFamilies(app)
+		for i, conflict := range app.Conflicts {
+			if target, ok := index[strings.ToLower(conflict)]; ok && target != app.Name {
+				targetPlatforms := appOSFamilies(definitions[target])
+				overlap := false
+				for osFamily := range appPlatforms {
+					if targetPlatforms[osFamily] {
+						overlap = true
+						break
 					}
 				}
-			}
-			checkSandboxPrerequisites(osConfig.SandboxPrerequisites, field)
-			for i, alternative := range osConfig.Alternatives {
-				checkSandboxPrerequisites(alternative.SandboxPrerequisites, fmt.Sprintf("%s.alternatives[%d]", field, i))
-			}
-
-			for _, dependency := range osConfig.Dependencies {
-				target, ok := index[strings.ToLower(dependency)]
-				if ok && target == app.Name {
-					// e.g. a flatpak app depending on the flatpak package manager.
-					ok = false
-				}
-				if !ok {
-					// Not a DevEx application: a native package (curl, apt, flatpak, …).
+				if !overlap {
 					continue
 				}
-				if graphs[platform] == nil {
-					graphs[platform] = map[string][]string{}
+				errs = append(errs, ValidationError{
+					File:    app.Name,
+					Field:   fmt.Sprintf("conflicts[%d]", i),
+					Message: fmt.Sprintf("application %q conflicts with %q; remove one application or choose a compatible catalog definition", app.Name, target),
+				})
+			}
+		}
+
+		for i, opt := range app.Install {
+			field := fmt.Sprintf("install[%d]", i)
+			method := opt.Provider
+			if ClassifyInstallMethod(method) == MethodUnknown {
+				errs = append(errs, ValidationError{
+					File: app.Name, Field: field + ".provider",
+					Message: fmt.Sprintf("unknown install method %q; supported methods: %s", method, strings.Join(sortedKeys(pluginInstallMethods), ", ")),
+				})
+			} else if capabilities := pluginInstallMethods[method]; len(capabilities) > 0 && len(opt.Platforms) > 0 {
+				for _, osFamily := range optionOSFamilies(opt) {
+					if (osFamily == "linux" || osFamily == "macos" || osFamily == "windows") && !slices.Contains(capabilities, osFamily) {
+						errs = append(errs, ValidationError{
+							File: app.Name, Field: field + ".provider",
+							Message: fmt.Sprintf("install method %q is incompatible with %s", method, osFamily),
+						})
+					}
 				}
-				graphs[platform][app.Name] = append(graphs[platform][app.Name], target)
+			}
+
+			for j, file := range opt.ConfigFiles {
+				checkConfigFile(app.Name, file, fmt.Sprintf("%s.config_files[%d]", field, j))
+			}
+			for j, theme := range opt.Themes {
+				for k, file := range theme.Files {
+					checkConfigFile(app.Name, file, fmt.Sprintf("%s.themes[%d].files[%d]", field, j, k))
+				}
+			}
+			checkSandboxPrerequisites(app.Name, opt.SandboxPrerequisites, field)
+
+			resolved := app.ResolvedOption(opt)
+			for _, osFamily := range optionOSFamilies(opt) {
+				if osFamily != "linux" && osFamily != "macos" && osFamily != "windows" {
+					continue
+				}
+				for _, dependency := range resolved.DependsOn {
+					target, ok := index[strings.ToLower(dependency)]
+					if ok && target == app.Name {
+						ok = false
+					}
+					if !ok {
+						continue
+					}
+					if graphs[osFamily] == nil {
+						graphs[osFamily] = map[string][]string{}
+					}
+					if !slices.Contains(graphs[osFamily][app.Name], target) {
+						graphs[osFamily][app.Name] = append(graphs[osFamily][app.Name], target)
+					}
+				}
 			}
 		}
 	}
 
-	// all_platforms takes precedence at runtime and its edges participate in
-	// each OS graph, including edges to applications with OS-specific entries.
-	for _, platform := range []string{"linux", "macos", "windows"} {
-		if graphs[platform] == nil {
-			continue
-		}
-		for _, app := range apps {
-			if app.AllPlatforms.InstallMethod != "" {
-				graphs[platform][app.Name] = graphs["all_platforms"][app.Name]
-			}
-		}
-	}
 	seenCycles := map[string]bool{}
-
-	for _, platform := range sortedKeys(graphs) {
-		for _, cycle := range findCycles(graphs[platform]) {
+	for _, osFamily := range sortedKeys(graphs) {
+		for _, cycle := range findCycles(graphs[osFamily]) {
 			key := canonicalCycle(cycle)
 			if seenCycles[key] {
 				continue
 			}
 			seenCycles[key] = true
 			errs = append(errs, ValidationError{
-				File: cycle[0], Field: platform + ".dependencies",
+				File: cycle[0], Field: osFamily + ".depends_on",
 				Message: "dependency cycle: " + strings.Join(cycle, " -> ") + "; remove a dependency edge or choose a definition without this cycle",
 			})
 		}

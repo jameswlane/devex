@@ -876,17 +876,17 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	startTime := time.Now()
 
 	// Get platform-specific configuration
-	osConfig := app.GetOSConfig()
-	if osConfig.InstallMethod == "" {
+	opt := app.SelectedOption()
+	if opt.Provider == "" {
 		return fmt.Errorf("no configuration available for current platform")
 	}
 	// Fail before any hook runs, so a rejected method leaves nothing behind.
-	if err := unsupportedInstallMethod(osConfig.InstallMethod); err != nil {
+	if err := unsupportedInstallMethod(opt.Provider); err != nil {
 		si.recordFailedInstallation(app.Name, startTime, err)
 		return err
 	}
 
-	if err := system.CheckApplicationRequirements(ctx, app.Name, osConfig.SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
+	if err := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
 		return err
 	}
 
@@ -896,9 +896,9 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	}
 
 	// Handle theme selection if app has themes
-	if len(osConfig.Themes) > 0 {
-		si.sendLog("INFO", fmt.Sprintf("App %s has %d themes available, prompting user for selection", app.Name, len(osConfig.Themes)))
-		if err := state.AuditStep(ctx, "theme-selection", true, func() error { return si.handleThemeSelection(ctx, app.Name, osConfig.Themes) }); err != nil {
+	if len(opt.Themes) > 0 {
+		si.sendLog("INFO", fmt.Sprintf("App %s has %d themes available, prompting user for selection", app.Name, len(opt.Themes)))
+		if err := state.AuditStep(ctx, "theme-selection", true, func() error { return si.handleThemeSelection(ctx, app.Name, opt.Themes) }); err != nil {
 			return fmt.Errorf("theme selection failed: %w", err)
 		}
 	}
@@ -914,20 +914,20 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	si.recordLifecycle(app.Name, false)
 
 	// Handle pre-install commands
-	if err := state.AuditStep(ctx, "pre-install", len(osConfig.PreInstall) > 0, func() error { return si.executeCommands(ctx, osConfig.PreInstall, policy) }); err != nil {
+	if err := state.AuditStep(ctx, "pre-install", len(opt.Hooks.PreInstall) > 0, func() error { return si.executeCommands(ctx, opt.Hooks.PreInstall, policy) }); err != nil {
 		si.recordFailedInstallation(app.Name, startTime, err)
 		return fmt.Errorf("pre-install failed: %w", err)
 	}
 
 	// Check and install platform dependencies before main installation
-	if err := si.checkAndInstallDependencies(ctx, osConfig); err != nil {
+	if err := si.checkAndInstallDependencies(ctx, opt); err != nil {
 		si.recordFailedInstallation(app.Name, startTime, err)
 		return fmt.Errorf("dependency checking failed: %w", err)
 	}
 
 	// Execute main installation command
-	si.sendLog("INFO", fmt.Sprintf("Installing %s using %s...", app.Name, osConfig.InstallMethod))
-	if err := state.AuditStep(ctx, "install", true, func() error { return si.executeInstallCommand(ctx, app, &osConfig) }); err != nil {
+	si.sendLog("INFO", fmt.Sprintf("Installing %s using %s...", app.Name, opt.Provider))
+	if err := state.AuditStep(ctx, "install", true, func() error { return si.executeInstallCommand(ctx, app, &opt) }); err != nil {
 		si.recordFailedInstallation(app.Name, startTime, err)
 		return fmt.Errorf("installation failed: %w", err)
 	}
@@ -935,8 +935,8 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	// Shared lifecycle stage: package install -> config_files -> post-install hooks.
 	// Config-file problems are warnings: recorded as a failed audit step and in the
 	// completion summary, without failing the install.
-	_ = state.AuditStep(ctx, "config-files", len(osConfig.ConfigFiles) > 0, func() error {
-		result := configfiles.Apply(ctx, app.Name, osConfig.ConfigFiles, false, func(message string) {
+	_ = state.AuditStep(ctx, "config-files", len(opt.ConfigFiles) > 0, func() error {
+		result := configfiles.Apply(ctx, app.Name, opt.ConfigFiles, false, func(message string) {
 			level := "INFO"
 			if strings.HasPrefix(message, "Warning:") {
 				level = "WARN"
@@ -958,8 +958,8 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	// The lifecycle stays incomplete so the next run retries the hook.
 	// For hook-driven curlpipe apps, post_install IS the installation step, so failure fails the install.
 	hooksComplete := true
-	if err := state.AuditStep(ctx, "post-install", len(osConfig.PostInstall) > 0, func() error { return si.executeCommands(ctx, osConfig.PostInstall, policy) }); err != nil {
-		if utils.IsHookRejection(err) || osConfig.IsHookDrivenCurlpipe() {
+	if err := state.AuditStep(ctx, "post-install", len(opt.Hooks.PostInstall) > 0, func() error { return si.executeCommands(ctx, opt.Hooks.PostInstall, policy) }); err != nil {
+		if utils.IsHookRejection(err) || opt.IsHookDrivenCurlpipe() {
 			si.recordFailedInstallation(app.Name, startTime, err)
 			return fmt.Errorf("post-install failed: %w", err)
 		}
@@ -974,8 +974,8 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	}
 
 	// Apply selected theme if user made a choice and themes are available
-	if len(osConfig.Themes) > 0 {
-		if err := si.applySelectedTheme(ctx, app.Name, osConfig.Themes); err != nil {
+	if len(opt.Themes) > 0 {
+		if err := si.applySelectedTheme(ctx, app.Name, opt.Themes); err != nil {
 			si.sendLog("WARN", fmt.Sprintf("Failed to apply theme for %s: %v", app.Name, err))
 			// Don't fail installation if theme application fails
 		}
@@ -996,9 +996,8 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	})
 	if err != nil {
 		// Enhanced error context with specific details
-		osConfig := app.GetOSConfig()
 		errorContext := fmt.Sprintf("Failed to save app '%s' to database (method: %s, installer: %s): %v",
-			app.Name, osConfig.InstallMethod, si.getInstallerType(), err)
+			app.Name, opt.Provider, si.getInstallerType(), err)
 		si.sendLog("ERROR", errorContext)
 
 		if si.config.FailOnDatabaseErrors {
@@ -1056,64 +1055,80 @@ func (si *StreamingInstaller) recordFailedInstallation(appName string, startTime
 }
 
 // executeInstallCommand executes the main installation command
-func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app types.CrossPlatformApp, osConfig *types.OSConfig) error {
+func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
 	if si.apt.has(si.apt.batchInstalled, app.Name) {
 		return nil
 	}
+	downloadURL := opt.DownloadURL()
 	// User-scope scripts go through the curlpipe plugin, which runs them as
 	// the invoking user even when DevEx itself is elevated. Release archives
 	// keep the archive installer, as on the plain install path, and
 	// hook-driven definitions install through their own hooks.
-	userScript := osConfig.InstallMethod == "curlpipe" && osConfig.InstallScope == "user" && !installers.IsReleaseArchive(osConfig.DownloadURL) && !osConfig.IsHookDrivenCurlpipe()
-	if osConfig.InstallMethod == "deb" || osConfig.InstallMethod == "appimage" || osConfig.InstallMethod == "winget" || userScript {
+	userScript := opt.Provider == "curlpipe" && opt.Scope == "user" && !installers.IsReleaseArchive(downloadURL) && !opt.IsHookDrivenCurlpipe()
+	if opt.Provider == "deb" || opt.Provider == "appimage" || opt.Provider == "winget" || userScript {
 		timeout := si.config.InstallationTimeout
 		if timeout <= 0 {
 			timeout = DefaultInstallerConfig().InstallationTimeout
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		if osConfig.InstallMethod == "winget" {
+		if opt.Provider == "winget" {
 			// winget has no shell form here: the plugin resolves the package
 			// ID and --scope, as on the plain install path.
-			return installPackagesWithPlugin(ctx, osConfig.InstallMethod, osConfig.InstallCommand, osConfig.Packages, osConfig.Options)
+			return installPackagesWithPlugin(ctx, opt.Provider, "", opt.Packages(), opt.Flags())
 		}
-		return installers.InstallArtifact(ctx, types.AppConfig{InstallMethod: osConfig.InstallMethod, InstallCommand: osConfig.InstallCommand, InstallScope: osConfig.InstallScope, SelfUpdating: osConfig.SelfUpdating, DownloadURL: osConfig.DownloadURL, Packages: osConfig.Packages, Options: osConfig.Options, Verification: osConfig.Verification})
+		return installers.InstallArtifact(ctx, types.AppConfig{
+			InstallMethod: opt.Provider,
+			InstallScope:  opt.Scope,
+			SelfUpdating:  opt.SelfUpdating,
+			DownloadURL:   downloadURL,
+			Packages:      opt.Packages(),
+			Options:       opt.Flags(),
+			Verification:  opt.Verification(),
+		})
 	}
-	if len(osConfig.Packages) > 0 || len(osConfig.Options) > 0 {
-		command, err := osConfig.ShellPackageArguments()
-		if err != nil {
-			return err
-		}
-		copyConfig := *osConfig
-		copyConfig.InstallCommand = command
-		osConfig = &copyConfig
-	}
-	switch osConfig.InstallMethod {
-	case "apt":
-		return si.executeAptInstall(ctx, app, osConfig)
-	case "curlpipe":
-		return si.executeCurlPipeInstall(ctx, app, osConfig)
-	case "docker":
-		return si.executeDockerInstall(ctx, app, osConfig)
-	case "mise":
-		return si.executeMiseInstall(ctx, app, osConfig)
-	case types.InstallMethodPlugin:
-		si.sendLog("INFO", fmt.Sprintf("Installing %s by running %s", app.Name, installers.RedactPluginCommand(ctx, osConfig.InstallCommand)))
+	if opt.Provider == types.InstallMethodPlugin {
+		command := opt.InstallCommand()
+		si.sendLog("INFO", fmt.Sprintf("Installing %s by running %s", app.Name, installers.RedactPluginCommand(ctx, command)))
 		timeout := si.config.InstallationTimeout
 		if timeout <= 0 {
 			timeout = DefaultInstallerConfig().InstallationTimeout
 		}
 		pluginCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		return runPluginCommand(pluginCtx, osConfig.InstallCommand)
+		return runPluginCommand(pluginCtx, command)
+	}
+	switch opt.Provider {
+	case "apt":
+		req, err := opt.ResolvePackages()
+		if err != nil {
+			return err
+		}
+		args := strings.Join(append(append([]string{}, req.Options...), req.Packages...), " ")
+		return si.executeAptInstall(ctx, app, opt, args)
+	case "curlpipe":
+		return si.executeCurlPipeInstall(ctx, app, opt)
+	case "docker":
+		return si.executeDockerInstall(ctx, app, opt)
+	case "mise":
+		args, err := opt.ShellPackageArguments()
+		if err != nil {
+			return err
+		}
+		return si.executeMiseInstall(ctx, app, opt, args)
 	case "dnf", "yum", "pacman", "zypper", "brew", "apk", "emerge", "eopkg", "flatpak", "snap", "xbps", "yay":
-		return si.executePackageManagerInstall(ctx, app, osConfig)
+		req, err := opt.ResolvePackages()
+		if err != nil {
+			return err
+		}
+		args := strings.Join(append(append([]string{}, req.Options...), req.Packages...), " ")
+		return si.executePackageManagerInstall(ctx, app, opt, args)
 	default:
-		if err := unsupportedInstallMethod(osConfig.InstallMethod); err != nil {
+		if err := unsupportedInstallMethod(opt.Provider); err != nil {
 			return err
 		}
 		// Generic command execution
-		return si.executeCommandStream(ctx, osConfig.InstallCommand)
+		return si.executeCommandStream(ctx, opt.InstallCommand())
 	}
 }
 
@@ -1141,13 +1156,13 @@ var installPackagesWithPlugin = func(ctx context.Context, method, command string
 }
 
 // executeAptInstall handles APT package installation with GPG key validation
-func (si *StreamingInstaller) executeAptInstall(ctx context.Context, app types.CrossPlatformApp, osConfig *types.OSConfig) error {
+func (si *StreamingInstaller) executeAptInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption, args string) error {
 	if si.apt.has(si.apt.batchInstalled, app.Name) {
 		si.sendLog("INFO", fmt.Sprintf("%s was installed in the batch APT transaction", app.Name))
 		return nil
 	}
 
-	if err := si.addAptSources(ctx, app.Name, *osConfig); err != nil {
+	if err := si.addAptSources(ctx, app.Name, *opt); err != nil {
 		return err
 	}
 	if err := si.ensureAptLists(ctx); err != nil {
@@ -1156,7 +1171,7 @@ func (si *StreamingInstaller) executeAptInstall(ctx context.Context, app types.C
 
 	// Install package - construct proper APT command
 	// Use 'apt-get' for scripted operations to avoid CLI warnings
-	aptCommand := fmt.Sprintf("sudo -n apt-get install -y %s", osConfig.InstallCommand)
+	aptCommand := fmt.Sprintf("sudo -n apt-get install -y %s", args)
 	return si.executeCommandStream(ctx, aptCommand)
 }
 
@@ -1198,8 +1213,8 @@ func (si *StreamingInstaller) addModernGPGKey(ctx context.Context, keyURL, keyNa
 }
 
 // executePackageManagerInstall handles package manager installations with intelligent updates
-func (si *StreamingInstaller) executePackageManagerInstall(ctx context.Context, app types.CrossPlatformApp, osConfig *types.OSConfig) error {
-	packageManager := osConfig.InstallMethod
+func (si *StreamingInstaller) executePackageManagerInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption, args string) error {
+	packageManager := opt.Provider
 
 	// Package manager cache updates are now handled by respective package manager plugins
 	si.sendLog("INFO", fmt.Sprintf("Package manager %s cache updates handled by plugins", packageManager))
@@ -1208,32 +1223,32 @@ func (si *StreamingInstaller) executePackageManagerInstall(ctx context.Context, 
 	var installCmd string
 	switch packageManager {
 	case "dnf":
-		installCmd = fmt.Sprintf("sudo -n dnf install -y %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("sudo -n dnf install -y %s", args)
 	case "yum":
-		installCmd = fmt.Sprintf("sudo -n yum install -y %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("sudo -n yum install -y %s", args)
 	case "pacman":
-		installCmd = fmt.Sprintf("sudo -n pacman -S --needed --noconfirm %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("sudo -n pacman -S --needed --noconfirm %s", args)
 	case "zypper":
-		installCmd = fmt.Sprintf("sudo -n zypper install -y %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("sudo -n zypper install -y %s", args)
 	case "brew":
-		installCmd = fmt.Sprintf("brew install %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("brew install %s", args)
 	case "apk":
-		installCmd = fmt.Sprintf("sudo -n apk add %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("sudo -n apk add %s", args)
 	case "emerge":
-		installCmd = fmt.Sprintf("sudo -n emerge %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("sudo -n emerge %s", args)
 	case "eopkg":
-		installCmd = fmt.Sprintf("sudo -n eopkg install -y %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("sudo -n eopkg install -y %s", args)
 	case "flatpak":
-		installCmd = fmt.Sprintf("flatpak install -y %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("flatpak install -y %s", args)
 	case "snap":
-		installCmd = fmt.Sprintf("sudo -n snap install %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("sudo -n snap install %s", args)
 	case "xbps":
-		installCmd = fmt.Sprintf("sudo -n xbps-install -y %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("sudo -n xbps-install -y %s", args)
 	case "yay":
-		installCmd = fmt.Sprintf("yay -S --needed --noconfirm --answerdiff=None --answerclean=None %s", osConfig.InstallCommand)
+		installCmd = fmt.Sprintf("yay -S --needed --noconfirm --answerdiff=None --answerclean=None %s", args)
 	default:
 		// Fallback to the configured install command
-		installCmd = osConfig.InstallCommand
+		installCmd = args
 	}
 
 	si.sendLog("INFO", fmt.Sprintf("Installing %s using %s...", app.Name, packageManager))
@@ -1242,27 +1257,28 @@ func (si *StreamingInstaller) executePackageManagerInstall(ctx context.Context, 
 
 // executeCurlPipeInstall handles curl pipe installations with security validation
 // SECURITY: Now validates URLs against trusted domains before execution
-func (si *StreamingInstaller) executeCurlPipeInstall(ctx context.Context, app types.CrossPlatformApp, osConfig *types.OSConfig) error {
-	if osConfig.IsHookDrivenCurlpipe() {
+func (si *StreamingInstaller) executeCurlPipeInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
+	if opt.IsHookDrivenCurlpipe() {
 		si.sendLog("INFO", fmt.Sprintf("Installing %s via install hooks", app.Name))
 		return nil
 	}
+	downloadURL := opt.DownloadURL()
 	// Release archives use the archive installer's own source policy.
-	if installers.IsReleaseArchive(osConfig.DownloadURL) {
-		si.sendLog("INFO", fmt.Sprintf("Installing release archive %s", osConfig.DownloadURL))
-		return installers.InstallReleaseArchive(ctx, releaseArchiveConfig(app, osConfig))
+	if installers.IsReleaseArchive(downloadURL) {
+		si.sendLog("INFO", fmt.Sprintf("Installing release archive %s", downloadURL))
+		return installers.InstallReleaseArchive(ctx, releaseArchiveConfig(app, opt))
 	}
 
 	// SECURITY: Validate URL before attempting download
-	if err := validateDownloadURL(osConfig.DownloadURL); err != nil {
+	if err := validateDownloadURL(downloadURL); err != nil {
 		si.sendLog("ERROR", fmt.Sprintf("URL validation failed for %s: %v", app.Name, err))
 		return fmt.Errorf("URL validation failed: %w", err)
 	}
 
-	si.sendLog("INFO", fmt.Sprintf("Downloading from validated URL: %s", osConfig.DownloadURL))
+	si.sendLog("INFO", fmt.Sprintf("Downloading from validated URL: %s", downloadURL))
 
 	// SECURITY ENHANCEMENT: Download-validate-execute pattern instead of direct pipe
-	return si.downloadValidateExecute(ctx, app.Name, osConfig.DownloadURL, osConfig.Verification)
+	return si.downloadValidateExecute(ctx, app.Name, downloadURL, opt.Verification())
 }
 
 // downloadValidateExecute implements a safer alternative to curl pipe
@@ -1457,12 +1473,12 @@ func (si *StreamingInstaller) cleanupTempScript(filepath string) {
 }
 
 // executeMiseInstall handles mise tool installations with proper command construction
-func (si *StreamingInstaller) executeMiseInstall(ctx context.Context, app types.CrossPlatformApp, osConfig *types.OSConfig) error {
+func (si *StreamingInstaller) executeMiseInstall(ctx context.Context, app types.CrossPlatformApp, _ *types.InstallOption, args string) error {
 	si.sendLog("INFO", fmt.Sprintf("Installing %s using mise...", app.Name))
 
 	// Construct proper mise command with PATH setup and secure execution
 	// This mirrors the logic from the mise installer but adapts it for TUI streaming
-	miseCommand := fmt.Sprintf(`export PATH="$HOME/.local/bin:$PATH" && if command -v mise >/dev/null 2>&1; then mise use --global %s; else echo "mise not found in PATH"; exit 1; fi`, osConfig.InstallCommand)
+	miseCommand := fmt.Sprintf(`export PATH="$HOME/.local/bin:$PATH" && if command -v mise >/dev/null 2>&1; then mise use --global %s; else echo "mise not found in PATH"; exit 1; fi`, args)
 
 	// Execute the mise command using bash
 	bashCommand := fmt.Sprintf("bash -c '%s'", strings.ReplaceAll(miseCommand, "'", "'\"'\"'"))
@@ -2083,7 +2099,7 @@ func expandPath(path string) string {
 }
 
 // checkAndInstallDependencies checks platform-specific dependencies and installs missing ones
-func (si *StreamingInstaller) checkAndInstallDependencies(_ context.Context, _ types.OSConfig) error {
+func (si *StreamingInstaller) checkAndInstallDependencies(_ context.Context, _ types.InstallOption) error {
 	// Dependency installation moved to the package-manager plugins. This used to
 	// re-detect the platform and log three placeholder lines for every app; the
 	// hook stays so callers keep a single place to add real dependency checks.
@@ -2091,13 +2107,13 @@ func (si *StreamingInstaller) checkAndInstallDependencies(_ context.Context, _ t
 }
 
 // releaseArchiveConfig carries the fields a release archive install needs.
-func releaseArchiveConfig(app types.CrossPlatformApp, osConfig *types.OSConfig) types.AppConfig {
+func releaseArchiveConfig(app types.CrossPlatformApp, opt *types.InstallOption) types.AppConfig {
 	return types.AppConfig{
 		BaseConfig:      types.BaseConfig{Name: app.Name},
-		InstallMethod:   osConfig.InstallMethod,
-		DownloadURL:     osConfig.DownloadURL,
-		Verification:    osConfig.Verification,
-		InstallDir:      osConfig.Destination,
-		InstalledBinary: osConfig.InstalledBinary,
+		InstallMethod:   opt.Provider,
+		DownloadURL:     opt.DownloadURL(),
+		Verification:    opt.Verification(),
+		InstallDir:      opt.Destination(),
+		InstalledBinary: opt.Verify.Binary,
 	}
 }

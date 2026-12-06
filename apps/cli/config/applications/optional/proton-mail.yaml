@@ -3,9 +3,12 @@ description: Secure email app by Proton
 category: Optional Apps
 desktop_environments:
   - all
-linux:
-  install_method: deb
-  install_command: https://proton.me/download/mail/linux/1.2.4/ProtonMail-desktop-beta.deb
-  uninstall_command: sudo apt remove protonmail-desktop-beta
-  dependencies:
-    - apt
+depends_on:
+  - apt
+install:
+  - provider: deb
+    platforms: [linux]
+    deb:
+      packages: ['https://proton.me/download/mail/linux/1.2.4/ProtonMail-desktop-beta.deb']
+      options:
+        uninstall_command: sudo apt remove protonmail-desktop-beta

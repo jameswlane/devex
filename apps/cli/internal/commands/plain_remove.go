@@ -14,14 +14,14 @@ import (
 )
 
 var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, repo types.Repository) error {
-	osConfig := app.GetOSConfig()
+	opt := app.SelectedOption()
 	legacy := app.ToLegacyAppConfig()
 	if err := validateCurlpipeRemoval(legacy); err != nil {
 		return err
 	}
-	installer := installers.GetInstaller(cmd.Context(), osConfig.InstallMethod)
-	if installer == nil && osConfig.InstallMethod != "curlpipe" {
-		return fmt.Errorf("install method %q is not supported on this platform", osConfig.InstallMethod)
+	installer := installers.GetInstaller(cmd.Context(), opt.Provider)
+	if installer == nil && opt.Provider != "curlpipe" {
+		return fmt.Errorf("install method %q is not supported on this platform", opt.Provider)
 	}
 	return uninstallConfiguredApplication(cmd.Context(), legacy, installer, repo, false)
 }

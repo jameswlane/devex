@@ -52,13 +52,23 @@ var _ = Describe("Status for apps without a package query", func() {
 		db := datastore.NewInMemorySQLite()
 		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
 		repo = repository.NewRepository(db)
-		curlpipe := func(installed string) types.OSConfig {
-			return types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://example.com/install.sh", InstalledBinary: installed}
-		}
 		settings = config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
-			{Name: "probe-agent", Linux: curlpipe(binary), MacOS: curlpipe(binary), Windows: curlpipe(binary)},
+			{
+				Name:   "probe-agent",
+				Verify: types.Verify{Binary: binary},
+				Install: []types.InstallOption{{
+					Provider: "curlpipe",
+					Config:   map[string]any{"options": map[string]any{"url": "https://example.com/install.sh"}},
+				}},
+			},
 			// snap has no package-specific installed query in the CLI.
-			{Name: "no-query", AllPlatforms: types.OSConfig{InstallMethod: "snap", InstallCommand: "no-query"}},
+			{
+				Name: "no-query",
+				Install: []types.InstallOption{{
+					Provider: "snap",
+					Config:   map[string]any{"packages": []string{"no-query"}},
+				}},
+			},
 		}}
 	})
 

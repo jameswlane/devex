@@ -35,63 +35,88 @@ var _ = Describe("Sandbox prerequisite selection expansion", func() {
 				{
 					Name:     "Bubblewrap",
 					Category: "Dependency",
-					Linux: types.OSConfig{
-						InstallMethod:    "apt",
-						InstallCommand:   "bubblewrap",
-						UninstallCommand: "bubblewrap",
-					},
+					Install: []types.InstallOption{{
+						Provider:  "apt",
+						Platforms: []string{"linux"},
+						Config: map[string]any{
+							"packages": []string{"bubblewrap"},
+							"options":  map[string]any{"uninstall_command": "bubblewrap"},
+						},
+					}},
 				},
 				{
 					Name:     "socat",
 					Category: "Dependency",
-					Linux: types.OSConfig{
-						InstallMethod:    "apt",
-						InstallCommand:   "socat",
-						UninstallCommand: "socat",
-					},
+					Install: []types.InstallOption{{
+						Provider:  "apt",
+						Platforms: []string{"linux"},
+						Config: map[string]any{
+							"packages": []string{"socat"},
+							"options":  map[string]any{"uninstall_command": "socat"},
+						},
+					}},
 				},
 				{
 					Name:     "Claude Code",
 					Category: "AI Coding Agents",
-					Linux: types.OSConfig{
-						InstallMethod:        "curlpipe",
-						DownloadURL:          "https://claude.ai/install.sh",
-						InstallScope:         "user",
-						InstalledBinary:      "claude",
-						UninstallCommand:     `rm -f "$HOME/.local/bin/claude"`,
-						SandboxPrerequisites: []string{"Bubblewrap", "socat"},
-					},
-					MacOS: types.OSConfig{
-						InstallMethod:    "brew",
-						InstallCommand:   "claude-code",
-						UninstallCommand: "claude-code",
+					Install: []types.InstallOption{
+						{
+							Provider:             "curlpipe",
+							Platforms:            []string{"linux"},
+							Scope:                "user",
+							Verify:               types.Verify{Binary: "claude"},
+							SandboxPrerequisites: []string{"Bubblewrap", "socat"},
+							Config: map[string]any{"options": map[string]any{
+								"url":               "https://claude.ai/install.sh",
+								"uninstall_command": `rm -f "$HOME/.local/bin/claude"`,
+							}},
+						},
+						{
+							Provider:  "brew",
+							Platforms: []string{"macos"},
+							Config: map[string]any{
+								"packages": []string{"claude-code"},
+								"options":  map[string]any{"uninstall_command": "claude-code"},
+							},
+						},
 					},
 				},
 				{
 					Name:     "Codex CLI",
 					Category: "AI Coding Agents",
-					Linux: types.OSConfig{
-						InstallMethod:        "mise",
-						InstallCommand:       "codex@latest",
-						UninstallCommand:     "codex",
-						SandboxPrerequisites: []string{"Bubblewrap"},
-					},
-					MacOS: types.OSConfig{
-						InstallMethod:    "brew",
-						InstallCommand:   "codex",
-						UninstallCommand: "codex",
-						// Declared on macOS to verify unsupported prerequisites are skipped.
-						SandboxPrerequisites: []string{"Bubblewrap"},
+					Install: []types.InstallOption{
+						{
+							Provider:             "mise",
+							Platforms:            []string{"linux"},
+							SandboxPrerequisites: []string{"Bubblewrap"},
+							Config: map[string]any{
+								"packages": []string{"codex@latest"},
+								"options":  map[string]any{"uninstall_command": "codex"},
+							},
+						},
+						{
+							Provider:  "brew",
+							Platforms: []string{"macos"},
+							// Declared on macOS to verify unsupported prerequisites are skipped.
+							SandboxPrerequisites: []string{"Bubblewrap"},
+							Config: map[string]any{
+								"packages": []string{"codex"},
+								"options":  map[string]any{"uninstall_command": "codex"},
+							},
+						},
 					},
 				},
 				{
 					Name:     "Gemini CLI",
 					Category: "AI Coding Agents",
-					Linux: types.OSConfig{
-						InstallMethod:    "mise",
-						InstallCommand:   "node@lts npm:@google/gemini-cli@latest",
-						UninstallCommand: "npm:@google/gemini-cli",
-					},
+					Install: []types.InstallOption{{
+						Provider:  "mise",
+						Platforms: []string{"linux"},
+						Config: map[string]any{
+							"packages": []string{"node@lts", "npm:@google/gemini-cli@latest"},
+							"options":  map[string]any{"uninstall_command": "npm:@google/gemini-cli"},
+						},
+					}},
 				},
 			},
 		}
@@ -119,9 +144,10 @@ var _ = Describe("Sandbox prerequisite selection expansion", func() {
 
 	Context("with channel preferences (N4)", func() {
 		BeforeEach(func() {
-			settings.ApplicationOverrides[0].Linux.Alternatives = []types.OSConfig{
-				{InstallMethod: "mise", InstallCommand: "bubblewrap@latest", UninstallCommand: "bubblewrap"},
-			}
+			settings.ApplicationOverrides[0].Install = append(settings.ApplicationOverrides[0].Install, types.InstallOption{
+				Provider: "mise", Platforms: []string{"linux"},
+				Config: map[string]any{"packages": []string{"bubblewrap@latest"}, "options": map[string]any{"uninstall_command": "bubblewrap"}},
+			})
 		})
 
 		It("reports a bad channels: preference for an auto-added prerequisite", func() {
@@ -146,11 +172,11 @@ var _ = Describe("Sandbox prerequisite selection expansion", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
 			types.CrossPlatformApp{
 				Name: "GUI Helper", Category: "Dependency", DesktopEnvironments: []string{"graphical"},
-				Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "gui-helper", UninstallCommand: "gui-helper"},
+				Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gui-helper"}, "options": map[string]any{"uninstall_command": "gui-helper"}}}},
 			},
 			types.CrossPlatformApp{
 				Name: "Terminal Agent", Category: "AI Coding Agents",
-				Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "terminal-agent", UninstallCommand: "terminal-agent", SandboxPrerequisites: []string{"GUI Helper"}},
+				Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, SandboxPrerequisites: []string{"GUI Helper"}, Config: map[string]any{"packages": []string{"terminal-agent"}, "options": map[string]any{"uninstall_command": "terminal-agent"}}}},
 			},
 		)
 		result, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Terminal Agent"}})
@@ -196,7 +222,7 @@ var _ = Describe("Sandbox prerequisite selection expansion", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
 			Name:     "Build Essential",
 			Category: "Dependency",
-			Linux:    types.OSConfig{InstallMethod: "apt", InstallCommand: "build-essential", UninstallCommand: "build-essential"},
+			Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"build-essential"}, "options": map[string]any{"uninstall_command": "build-essential"}}}},
 		})
 		first, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{
 			Names: []string{"Build Essential", "Claude Code"},
@@ -223,7 +249,14 @@ var _ = Describe("Sandbox prerequisite selection expansion", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
 			Name:     "Mac Only Harness",
 			Category: "AI Agent Harnesses",
-			MacOS:    types.OSConfig{InstallMethod: "brew", InstallCommand: "mac-only-harness", UninstallCommand: "mac-only-harness", BrewCask: true},
+			Install: []types.InstallOption{{
+				Provider:  "brew",
+				Platforms: []string{"macos"},
+				Config: map[string]any{
+					"packages": []string{"mac-only-harness"},
+					"options":  map[string]any{"flags": []string{"--cask"}, "uninstall_command": "mac-only-harness"},
+				},
+			}},
 		})
 
 		wantSkip := agentapi.UnsupportedOSSkipMessage("Mac Only Harness", "linux", []string{"macOS"})

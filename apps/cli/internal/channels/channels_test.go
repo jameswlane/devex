@@ -32,25 +32,23 @@ var _ = Describe("Channel resolution", func() {
 	newKimi := func() types.CrossPlatformApp {
 		return types.CrossPlatformApp{
 			Name: "Kimi Code",
-			Linux: types.OSConfig{
-				InstallMethod:   "curlpipe",
-				DownloadURL:     "https://code.kimi.com/kimi-code/install.sh",
-				OfficialSupport: true,
-				Alternatives: []types.OSConfig{
-					{
-						InstallMethod:   "mise",
-						InstallCommand:  "node@lts npm:@moonshot-ai/kimi-code@latest",
-						OfficialSupport: false,
-					},
-					{
-						Channel:         "dnf-fedora",
-						InstallMethod:   "dnf",
-						InstallCommand:  "kimi-code",
-						OfficialSupport: false,
-						PlatformRequirements: []types.PlatformRequirement{
-							{OS: "fedora"},
-						},
-					},
+			Install: []types.InstallOption{
+				{
+					Provider:  "curlpipe",
+					Official:  true,
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"options": map[string]any{"url": "https://code.kimi.com/kimi-code/install.sh"}},
+				},
+				{
+					Provider:  "mise",
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"packages": []string{"node@lts", "npm:@moonshot-ai/kimi-code@latest"}},
+				},
+				{
+					ID:        "dnf-fedora",
+					Provider:  "dnf",
+					Platforms: []string{"fedora"},
+					Config:    map[string]any{"packages": []string{"kimi-code"}},
 				},
 			},
 		}
@@ -59,11 +57,12 @@ var _ = Describe("Channel resolution", func() {
 	newGit := func() types.CrossPlatformApp {
 		return types.CrossPlatformApp{
 			Name: "git",
-			Linux: types.OSConfig{
-				InstallMethod:   "apt",
-				InstallCommand:  "git",
-				OfficialSupport: true,
-			},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Official:  true,
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"git"}},
+			}},
 		}
 	}
 
@@ -85,7 +84,7 @@ var _ = Describe("Channel resolution", func() {
 		selected, ch, err := channels.Resolve(app, prefs, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("mise"))
-		Expect(selected.GetOSConfig().InstallMethod).To(Equal("mise"))
+		Expect(selected.SelectedOption().Provider).To(Equal("mise"))
 	})
 
 	It("applies per-app config override by name or slug above global order", func() {
@@ -97,7 +96,7 @@ var _ = Describe("Channel resolution", func() {
 		selected, ch, err := channels.Resolve(app, prefs, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("mise"))
-		Expect(selected.GetOSConfig().InstallMethod).To(Equal("mise"))
+		Expect(selected.SelectedOption().Provider).To(Equal("mise"))
 	})
 
 	It("picks the first offered and available entry from channel_order", func() {
@@ -108,7 +107,7 @@ var _ = Describe("Channel resolution", func() {
 		selected, ch, err := channels.Resolve(app, prefs, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("mise"))
-		Expect(selected.GetOSConfig().InstallMethod).To(Equal("mise"))
+		Expect(selected.SelectedOption().Provider).To(Equal("mise"))
 	})
 
 	It("supports 'official' in channel_order and explicit overrides", func() {
@@ -116,36 +115,28 @@ var _ = Describe("Channel resolution", func() {
 		selected, ch, err := channels.Resolve(app, channels.Preferences{Order: []string{"official", "mise"}}, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("curlpipe"))
-		Expect(selected.GetOSConfig().OfficialSupport).To(BeTrue())
+		Expect(selected.SelectedOption().Official).To(BeTrue())
 	})
 
-	It("skips 'official' in channel_order when no available channel has official_support: true, while keeping explicit --channel official fallback", func() {
+	It("skips 'official' in channel_order when no available channel has official: true, while keeping explicit --channel official fallback", func() {
 		unofficialApp := types.CrossPlatformApp{
 			Name: "ToolNoOfficial",
-			Linux: types.OSConfig{
-				InstallMethod:   "apt",
-				InstallCommand:  "tool",
-				OfficialSupport: false,
-				Alternatives: []types.OSConfig{
-					{
-						InstallMethod:   "mise",
-						InstallCommand:  "tool@latest",
-						OfficialSupport: false,
-					},
-				},
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool"}}},
+				{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool@latest"}}},
 			},
 		}
 
 		selected, ch, err := channels.Resolve(unofficialApp, channels.Preferences{Order: []string{"official", "mise"}}, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("mise"))
-		Expect(selected.GetOSConfig().InstallMethod).To(Equal("mise"))
+		Expect(selected.SelectedOption().Provider).To(Equal("mise"))
 
 		// Explicit --channel official keeps its fallback-to-default behaviour.
 		explicitSelected, explicitCh, err := channels.Resolve(unofficialApp, channels.Preferences{Channel: "official"}, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(explicitCh).To(Equal("apt"))
-		Expect(explicitSelected.GetOSConfig().InstallMethod).To(Equal("apt"))
+		Expect(explicitSelected.SelectedOption().Provider).To(Equal("apt"))
 	})
 
 	It("falls back to default when no channel_order entry matches", func() {
@@ -177,7 +168,7 @@ var _ = Describe("Channel resolution", func() {
 		selected, ch, err := channels.Resolve(app, prefs, "curlpipe")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("curlpipe"))
-		Expect(selected.GetOSConfig().InstallMethod).To(Equal("curlpipe"))
+		Expect(selected.SelectedOption().Provider).To(Equal("curlpipe"))
 	})
 
 	Describe("ResolveForInstall", func() {
@@ -207,12 +198,10 @@ var _ = Describe("Channel resolution", func() {
 		newMultiDnf := func() types.CrossPlatformApp {
 			return types.CrossPlatformApp{
 				Name: "Tool",
-				Linux: types.OSConfig{
-					InstallMethod: "apt", InstallCommand: "tool", OfficialSupport: true,
-					Alternatives: []types.OSConfig{
-						{Channel: "dnf-a", InstallMethod: "dnf", InstallCommand: "tool-a"},
-						{Channel: "dnf-b", InstallMethod: "dnf", InstallCommand: "tool-b"},
-					},
+				Install: []types.InstallOption{
+					{Provider: "apt", Official: true, Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool"}}},
+					{ID: "dnf-a", Provider: "dnf", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool-a"}}},
+					{ID: "dnf-b", Provider: "dnf", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool-b"}}},
 				},
 			}
 		}
@@ -228,11 +217,9 @@ var _ = Describe("Channel resolution", func() {
 		It("identifies an unavailable channel by a unique package match", func() {
 			app := types.CrossPlatformApp{
 				Name: "Tool",
-				Linux: types.OSConfig{
-					InstallMethod: "mise", InstallCommand: "new-tool@latest", OfficialSupport: true,
-					Alternatives: []types.OSConfig{
-						{Channel: "mise-fedora", InstallMethod: "mise", InstallCommand: "old-tool@latest", PlatformRequirements: []types.PlatformRequirement{{OS: "fedora"}}},
-					},
+				Install: []types.InstallOption{
+					{Provider: "mise", Official: true, Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"new-tool@latest"}}},
+					{ID: "mise-fedora", Provider: "mise", Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"old-tool@latest"}}},
 				},
 			}
 			Expect(channels.InferRecordedChannel(inventory.Receipt{Manager: "mise", Packages: []string{"old-tool@latest"}}, app)).To(Equal("mise-fedora"))
@@ -243,35 +230,42 @@ var _ = Describe("Channel resolution", func() {
 		It("maintains the saved definition when it agrees with the recorded channel", func() {
 			repo := mocks.NewMockRepository()
 			saved := newGit()
-			saved.Linux.InstallCommand = "old-git"
+			saved.Install[0].Config = map[string]any{"packages": []string{"old-git"}}
 			data, err := json.Marshal(saved)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(repo.Set("installed-app-definition:git", string(data))).To(Succeed())
 			Expect(repo.Set(inventory.ReceiptKey("git"), `{"manager":"apt","channel":"apt"}`)).To(Succeed())
 			installed, err := channels.InstalledDefinition(repo, newGit())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(installed.GetOSConfig().InstallCommand).To(Equal("old-git"))
+			Expect(installed.SelectedOption().InstallCommand()).To(Equal("old-git"))
 		})
 
 		It("matches receipt packages as a multiset, so a repeated identifier is not a match (CR r10)", func() {
 			app := types.CrossPlatformApp{
 				Name: "Tool",
-				Linux: types.OSConfig{
-					Channel: "apt-a", InstallMethod: "apt", InstallCommand: "tool tool", OfficialSupport: true,
-					Alternatives: []types.OSConfig{
-						{Channel: "apt-b", InstallMethod: "apt", InstallCommand: "tool gcc"},
-					},
+				Install: []types.InstallOption{
+					{ID: "apt-a", Provider: "apt", Official: true, Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool", "tool"}}},
+					{ID: "apt-b", Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool", "gcc"}}},
 				},
 			}
 			Expect(channels.InferRecordedChannel(inventory.Receipt{Manager: "apt", Packages: []string{"tool", "gcc"}}, app)).To(Equal("apt-b"))
 		})
 
-		It("keeps a legacy saved definition that installs the legacy receipt's packages after a channel rename (CR r10)", func() {
+		It("keeps a saved definition that installs the receipt's packages after a channel rename (CR r10)", func() {
 			catalog := types.CrossPlatformApp{
-				Name:  "Tool",
-				Linux: types.OSConfig{Channel: "apt-vendor", InstallMethod: "apt", InstallCommand: "new-tool", OfficialSupport: true},
+				Name: "Tool",
+				Install: []types.InstallOption{{
+					ID: "apt-vendor", Provider: "apt", Official: true, Platforms: []string{"linux"},
+					Config: map[string]any{"packages": []string{"new-tool"}},
+				}},
 			}
-			saved := types.CrossPlatformApp{Name: "Tool", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "old-tool"}}
+			saved := types.CrossPlatformApp{
+				Name: "Tool",
+				Install: []types.InstallOption{{
+					Provider: "apt", Platforms: []string{"linux"},
+					Config: map[string]any{"packages": []string{"old-tool"}},
+				}},
+			}
 			repo := mocks.NewMockRepository()
 			data, err := json.Marshal(saved)
 			Expect(err).NotTo(HaveOccurred())
@@ -280,12 +274,12 @@ var _ = Describe("Channel resolution", func() {
 
 			installed, err := channels.InstalledDefinition(repo, catalog)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(installed.GetOSConfig().InstallCommand).To(Equal("old-tool"))
+			Expect(installed.SelectedOption().InstallCommand()).To(Equal("old-tool"))
 		})
 
 		It("ignores a saved definition that does not decode (Q1)", func() {
 			repo := mocks.NewMockRepository()
-			Expect(repo.Set("installed-app-definition:tool", `{"Name":"Tool","Linux":{"InstallMethod":"dnf","InstallCommand":7}}`)).To(Succeed())
+			Expect(repo.Set("installed-app-definition:tool", `{"Name":"Tool","Install":"invalid"}`)).To(Succeed())
 			Expect(repo.Set(inventory.ReceiptKey("Tool"), `{"manager":"dnf"}`)).To(Succeed())
 			Expect(channels.InstalledChannelForApp(repo, newMultiDnf())).To(Equal("dnf-a"))
 		})
@@ -293,7 +287,7 @@ var _ = Describe("Channel resolution", func() {
 		It("inspects the saved definition when it agrees with the recorded channel, even after a package rename (Q2)", func() {
 			repo := mocks.NewMockRepository()
 			saved := newGit()
-			saved.Linux.InstallCommand = "old-git"
+			saved.Install[0].Config = map[string]any{"packages": []string{"old-git"}}
 			data, err := json.Marshal(saved)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(repo.Set("installed-app-definition:git", string(data))).To(Succeed())
@@ -302,15 +296,25 @@ var _ = Describe("Channel resolution", func() {
 			definition, found, err := channels.StatusDefinition(repo, newGit(), true, "git")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(found).To(BeTrue())
-			Expect(definition.GetOSConfig().InstallCommand).To(Equal("old-git"))
+			Expect(definition.SelectedOption().InstallCommand()).To(Equal("old-git"))
 		})
 
 		It("fills a destination the catalog added after the saved definition was recorded (#653)", func() {
 			agent := func(destination string) types.CrossPlatformApp {
-				return types.CrossPlatformApp{Name: "Agent", Linux: types.OSConfig{
-					InstallMethod: "curlpipe", DownloadURL: "https://example.com/install.sh",
-					InstalledBinary: "agent", Destination: destination, OfficialSupport: true,
-				}}
+				opts := map[string]any{"url": "https://example.com/install.sh"}
+				if destination != "" {
+					opts["destination"] = destination
+				}
+				return types.CrossPlatformApp{
+					Name:   "Agent",
+					Verify: types.Verify{Binary: "agent"},
+					Install: []types.InstallOption{{
+						Provider:  "curlpipe",
+						Official:  true,
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"options": opts},
+					}},
+				}
 			}
 			repo := mocks.NewMockRepository()
 			data, err := json.Marshal(agent(""))
@@ -321,7 +325,7 @@ var _ = Describe("Channel resolution", func() {
 			definition, found, err := channels.StatusDefinition(repo, agent("~/.agent/bin"), true, "Agent")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(found).To(BeTrue())
-			Expect(definition.GetOSConfig().Destination).To(Equal("~/.agent/bin"))
+			Expect(definition.SelectedOption().Destination()).To(Equal("~/.agent/bin"))
 		})
 
 		It("reports a recorded channel that neither the saved definition nor the catalog has as unresolved (M4)", func() {
@@ -363,15 +367,10 @@ var _ = Describe("Channel resolution", func() {
 			newToolchain := func() types.CrossPlatformApp {
 				return types.CrossPlatformApp{
 					Name: "Build Essential",
-					Linux: types.OSConfig{
-						InstallMethod:        "apt",
-						InstallCommand:       "build-essential",
-						OfficialSupport:      true,
-						PlatformRequirements: []types.PlatformRequirement{{OS: "debian"}, {OS: "ubuntu"}},
-						Alternatives: []types.OSConfig{
-							{InstallMethod: "dnf", InstallCommand: "@development-tools gcc", OfficialSupport: true, PlatformRequirements: []types.PlatformRequirement{{OS: "fedora"}}},
-							{Channel: "dnf-rhel", InstallMethod: "dnf", InstallCommand: "@development gcc", OfficialSupport: true, PlatformRequirements: []types.PlatformRequirement{{OS: "centos", Version: "8+"}, {OS: "rhel", Version: "8+"}}},
-						},
+					Install: []types.InstallOption{
+						{Provider: "apt", Official: true, Platforms: []string{"debian", "ubuntu"}, Config: map[string]any{"packages": []string{"build-essential"}}},
+						{Provider: "dnf", Official: true, Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"@development-tools", "gcc"}}},
+						{ID: "dnf-rhel", Provider: "dnf", Official: true, Platforms: []string{"centos@>=8", "rhel@>=8"}, Config: map[string]any{"packages": []string{"@development", "gcc"}}},
 					},
 				}
 			}
@@ -384,8 +383,14 @@ var _ = Describe("Channel resolution", func() {
 
 			It("maps a pre-channel saved definition to its RHEL variant, as switch checks do (M1)", func() {
 				app := newToolchain()
-				legacy := types.CrossPlatformApp{Name: "Build Essential", Linux: types.OSConfig{InstallMethod: "dnf", InstallCommand: "@development gcc"}}
-				data, err := json.Marshal(legacy)
+				saved := types.CrossPlatformApp{
+					Name: "Build Essential",
+					Install: []types.InstallOption{{
+						Provider: "dnf", Platforms: []string{"linux"},
+						Config: map[string]any{"packages": []string{"@development", "gcc"}},
+					}},
+				}
+				data, err := json.Marshal(saved)
 				Expect(err).NotTo(HaveOccurred())
 				repo := mocks.NewMockRepository()
 				Expect(repo.Set("installed-app-definition:build essential", string(data))).To(Succeed())
@@ -406,7 +411,7 @@ var _ = Describe("Channel resolution", func() {
 
 			It("breaks a package-match tie with the platform default (M2)", func() {
 				app := newToolchain()
-				app.Linux.Alternatives[0].InstallCommand = "@development gcc"
+				app.Install[1].Config = map[string]any{"packages": []string{"@development", "gcc"}}
 				fedora, err := app.WithChannel("dnf")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(channels.InferRecordedChannel(inventory.Receipt{Manager: "dnf", Packages: []string{"@development", "gcc"}}, fedora)).To(Equal("dnf-rhel"))

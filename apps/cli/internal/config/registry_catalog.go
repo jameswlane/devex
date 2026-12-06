@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io/fs"
@@ -93,14 +92,9 @@ func bundledApplications() ([]types.CrossPlatformApp, error) {
 		if err != nil {
 			return nil, err
 		}
-		fileViper := viper.New()
-		fileViper.SetConfigType("yaml")
-		if err := fileViper.ReadConfig(bytes.NewReader(data)); err != nil {
+		var app types.CrossPlatformApp
+		if err := yaml.Unmarshal(data, &app); err != nil {
 			return nil, fmt.Errorf("bundled language %s: %w", path, err)
-		}
-		app, err := decodeEnvironmentApp(path, fileViper)
-		if err != nil {
-			return nil, err
 		}
 		apps = append(apps, app)
 	}

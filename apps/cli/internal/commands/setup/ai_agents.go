@@ -66,36 +66,16 @@ var (
 	applyAIAgentsConfig = defaultApplyAIAgentsConfig
 )
 
-func osConfigForPlatform(app types.CrossPlatformApp, osName string) types.OSConfig {
-	switch osName {
-	case "linux":
-		if app.Linux.InstallMethod != "" || app.Linux.InstallCommand != "" {
-			return app.Linux
-		}
-	case "darwin":
-		if app.MacOS.InstallMethod != "" || app.MacOS.InstallCommand != "" {
-			return app.MacOS
-		}
-	case "windows":
-		if app.Windows.InstallMethod != "" || app.Windows.InstallCommand != "" {
-			return app.Windows
-		}
-	}
-	return app.AllPlatforms
-}
-
 func isAIAgentCompatibleWithPlatform(app types.CrossPlatformApp, detectedPlatform platform.DetectionResult) bool {
 	if detectedPlatform.OS == "" {
 		return app.IsSupported()
 	}
-	cfg := osConfigForPlatform(app, detectedPlatform.OS)
-	if cfg.InstallMethod == "" && cfg.InstallCommand == "" {
+	if !isCompatibleWithPlatform(app, detectedPlatform) {
 		return false
 	}
 	// Editors are skipped on headless hosts and on architectures their
 	// repositories don't serve, as in the desktop apps step.
-	if detectedPlatform.OS == "linux" && app.RequiresGraphicalDesktop() &&
-		(!isCompatibleWithPlatform(app, detectedPlatform) || !isCompatibleWithDesktopEnvironment(app, detectedPlatform)) {
+	if detectedPlatform.OS == "linux" && app.RequiresGraphicalDesktop() && !isCompatibleWithDesktopEnvironment(app, detectedPlatform) {
 		return false
 	}
 	return true
@@ -260,10 +240,10 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 	for _, app := range selected {
 		resolved, chErr := m.resolvePlanApp(app, false)
 		resolvedSelected = append(resolvedSelected, resolvedAgent{app: resolved, err: chErr})
-		cfg := osConfigForPlatform(resolved, m.system.detectedPlatform.OS)
-		dependencies.add(resolved.Name, cfg.Dependencies)
+		opt := m.platformOption(resolved)
+		dependencies.add(resolved.Name, opt.DependsOn)
 		appKey := strings.ToLower(strings.TrimSpace(resolved.Name))
-		for _, prereqName := range cfg.SandboxPrerequisites {
+		for _, prereqName := range opt.SandboxPrerequisites {
 			key := strings.ToLower(strings.TrimSpace(prereqName))
 			if key == "" || key == appKey || existingNames[key] {
 				continue
@@ -279,7 +259,7 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 				prereqErrs[key] = prereqErr
 				// A prerequisite's own declared prerequisites are planned first too.
 				if prereqErr == nil {
-					dependencies.add(resolvedPrereq.Name, osConfigForPlatform(resolvedPrereq, m.system.detectedPlatform.OS).Dependencies)
+					dependencies.add(resolvedPrereq.Name, m.platformOption(resolvedPrereq).DependsOn)
 				}
 			}
 			prereqRequesters[key] = append(prereqRequesters[key], resolved.Name)

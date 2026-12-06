@@ -17,6 +17,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -81,16 +82,22 @@ var _ = Describe("Add custom applications", func() {
 		Expect(app.Name).To(Equal("mytool"))
 		Expect(app.Description).To(Equal("Internal tool"))
 		Expect(app.Category).To(Equal("development"))
-		Expect(app.Linux.InstallMethod).To(Equal("apt"))
-		Expect(app.Linux.InstallCommand).To(Equal("mytool"))
-		Expect(app.Linux.UninstallCommand).To(Equal("mytool"))
-		Expect(app.Linux.PreInstall).To(Equal([]types.InstallCommand{{Shell: "mkdir -p $HOME/.mytool"}}))
-		Expect(app.Linux.PostInstall).To(Equal([]types.InstallCommand{{Shell: "mytool --version"}}))
-		Expect(app.MacOS.InstallMethod).To(Equal("brew"))
-		Expect(app.MacOS.InstallCommand).To(Equal("acme/tap/mytool"))
-		Expect(app.MacOS.UninstallCommand).To(Equal("mytool"))
-		Expect(app.Windows.InstallMethod).To(Equal("mise"))
-		Expect(app.AllPlatforms.InstallMethod).To(BeEmpty())
+		linuxOpt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux"})
+		Expect(ok).To(BeTrue())
+		Expect(linuxOpt.Provider).To(Equal("apt"))
+		Expect(linuxOpt.Packages()).To(Equal([]string{"mytool"}))
+		Expect(linuxOpt.UninstallCommand()).To(Equal("mytool"))
+		Expect(linuxOpt.Hooks.PreInstall).To(Equal([]types.InstallCommand{{Shell: "mkdir -p $HOME/.mytool"}}))
+		Expect(linuxOpt.Hooks.PostInstall).To(Equal([]types.InstallCommand{{Shell: "mytool --version"}}))
+		macOpt, ok := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin"})
+		Expect(ok).To(BeTrue())
+		Expect(macOpt.Provider).To(Equal("brew"))
+		Expect(macOpt.Packages()).To(Equal([]string{"acme/tap/mytool"}))
+		Expect(macOpt.UninstallCommand()).To(Equal("mytool"))
+		winOpt, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows"})
+		Expect(ok).To(BeTrue())
+		Expect(winOpt.Provider).To(Equal("mise"))
+		Expect(app.Install).To(HaveLen(3))
 		Expect(output.String()).To(ContainSubstring("Added: mytool"))
 
 		result, err := config.ValidateConfig(context.Background(), settings, false)
@@ -98,11 +105,14 @@ var _ = Describe("Add custom applications", func() {
 		Expect(result.Valid).To(BeTrue(), "%+v", result.Diagnostics)
 	})
 
-	It("supports all_platforms definitions", func() {
+	It("supports cross-platform definitions", func() {
 		Expect(execute("tool", "--custom", "--all-method", "mise", "--all-package", "tool@1.2", "--yes")).To(Succeed())
 		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(apps).To(ConsistOf(HaveField("AllPlatforms.InstallCommand", "tool@1.2")))
+		Expect(apps).To(HaveLen(1))
+		Expect(apps[0].Install).To(HaveLen(1))
+		Expect(apps[0].Install[0].Platforms).To(BeEmpty())
+		Expect(apps[0].Install[0].Packages()).To(Equal([]string{"tool@1.2"}))
 	})
 
 	It("rejects all_platforms methods that do not run on every platform", func() {
@@ -113,7 +123,7 @@ var _ = Describe("Add custom applications", func() {
 
 	It("shows the YAML on dry run and writes nothing", func() {
 		Expect(execute(with("--dry-run", "--linux-post-install", "mytool --version")...)).To(Succeed())
-		Expect(output.String()).To(And(ContainSubstring("name: mytool"), ContainSubstring("install_method: apt"), ContainSubstring("shell: mytool --version"), ContainSubstring("Would add: mytool")))
+		Expect(output.String()).To(And(ContainSubstring("name: mytool"), ContainSubstring("provider: apt"), ContainSubstring("shell: mytool --version"), ContainSubstring("Would add: mytool")))
 		unchanged()
 	})
 
@@ -127,7 +137,7 @@ var _ = Describe("Add custom applications", func() {
 		Expect(json.Unmarshal(output.Bytes(), &result)).To(Succeed())
 		Expect(result.Added).To(Equal([]string{"mytool"}))
 		Expect(result.DryRun).To(BeTrue())
-		Expect(result.YAML).To(ContainSubstring("install_command: mytool"))
+		Expect(result.YAML).To(And(ContainSubstring("provider: apt"), ContainSubstring("mytool")))
 		unchanged()
 	})
 
@@ -200,7 +210,7 @@ var _ = Describe("Add custom applications", func() {
 		Expect(execute(with("--linux-pre-install", "echo before", "--yes")...)).To(Succeed())
 		data, err := os.ReadFile(toolPath())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(data)).To(And(ContainSubstring("install_command: mytool\n"), ContainSubstring("shell: echo before")))
+		Expect(string(data)).To(And(ContainSubstring("packages:\n"), ContainSubstring("- mytool\n"), ContainSubstring("shell: echo before")))
 	})
 
 	It("rejects invalid names and categories", func() {
@@ -235,8 +245,10 @@ var _ = Describe("Add custom applications", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(apps).To(HaveLen(1))
 			Expect(apps[0].Description).To(Equal("replaced"))
-			Expect(apps[0].Linux.InstallMethod).To(Equal("snap"))
-			Expect(apps[0].Linux.InstallCommand).To(Equal("mytool-snap"))
+			opt, ok := apps[0].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux"})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Provider).To(Equal("snap"))
+			Expect(opt.Packages()).To(Equal([]string{"mytool-snap"}))
 
 			backups, err := filepath.Glob(filepath.Join(filepath.Dir(settings.GetConfigDir()), "backups", "*", "config.tar.gz"))
 			Expect(err).NotTo(HaveOccurred())
@@ -280,13 +292,16 @@ var _ = Describe("Add custom applications", func() {
 	})
 
 	It("refuses to shadow a catalog application without --force", func() {
-		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "git", Description: "Git", Category: "development", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"}}}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "git", Description: "Git", Category: "development", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}}}
 		Expect(execute("git", "--custom", "--linux-method", "apt", "--linux-package", "git", "--yes")).To(MatchError(ContainSubstring("already exists in the catalog")))
 		unchanged()
 		Expect(execute("git", "--custom", "--force", "--linux-method", "apt", "--linux-package", "git-custom", "--yes")).To(Succeed())
 		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(apps).To(ConsistOf(HaveField("Linux.InstallCommand", "git-custom")))
+		Expect(apps).To(HaveLen(1))
+		opt, ok := apps[0].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux"})
+		Expect(ok).To(BeTrue())
+		Expect(opt.Packages()).To(Equal([]string{"git-custom"}))
 	})
 
 	It("refuses a different name that maps to an existing file", func() {
@@ -309,7 +324,9 @@ var _ = Describe("Add custom applications", func() {
 			Expect(apps[0].Name).To(Equal("mytool"))
 			Expect(apps[0].Description).To(Equal("A helpful tool"))
 			Expect(apps[0].Category).To(Equal("development"))
-			Expect(apps[0].Linux.PostInstall).To(Equal([]types.InstallCommand{{Shell: "mytool --version"}}))
+			opt, ok := apps[0].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux"})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Hooks.PostInstall).To(Equal([]types.InstallCommand{{Shell: "mytool --version"}}))
 			Expect(diagnostics.String()).To(ContainSubstring("Configuration preview"))
 		})
 
@@ -319,7 +336,14 @@ var _ = Describe("Add custom applications", func() {
 			Expect(execute("mytool", "--custom", "--linux-method", "apt", "--linux-package", "mytool", "--macos-method", "brew")).To(Succeed())
 			apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(apps).To(ConsistOf(And(HaveField("Description", "tool desc"), HaveField("MacOS.InstallCommand", "mytool"), HaveField("Linux.InstallCommand", "mytool"))))
+			Expect(apps).To(HaveLen(1))
+			Expect(apps[0].Description).To(Equal("tool desc"))
+			macOpt, ok := apps[0].SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin"})
+			Expect(ok).To(BeTrue())
+			Expect(macOpt.Packages()).To(Equal([]string{"mytool"}))
+			linuxOpt, ok := apps[0].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux"})
+			Expect(ok).To(BeTrue())
+			Expect(linuxOpt.Packages()).To(Equal([]string{"mytool"}))
 		})
 
 		It("re-asks after an unsupported method and lists the choices", func() {

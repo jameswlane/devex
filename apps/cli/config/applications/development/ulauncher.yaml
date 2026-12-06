@@ -4,62 +4,68 @@ category: Utilities
 default: false
 desktop_environments:
   - all
-linux:
-  install_method: apt
-  install_command: ulauncher
-  uninstall_command: ulauncher
-  official_support: true
-  platform_requirements:
-    - os: ubuntu
-  pre_install:
-    - shell: add-apt-repository universe -y
-    - shell: add-apt-repository ppa:agornostal/ulauncher -y
-    - shell: apt update
-  alternatives:
-    - install_method: deb
-      install_command: ulauncher_5.15.7_all.deb
-      uninstall_command: ulauncher
-      download_url: https://github.com/Ulauncher/Ulauncher/releases/download/5.15.7/ulauncher_5.15.7_all.deb
-      official_support: true
-      platform_requirements:
-        - os: debian
-        - os: ubuntu
-    - channel: apt-debian
-      install_method: apt
-      install_command: ulauncher
-      uninstall_command: ulauncher
-      official_support: true
-      platform_requirements:
-        - os: debian
-      apt_sources:
-        - key_source: http://keyserver.ubuntu.com/pks/lookup?op=get&search=0xfaf1020699503176
-          key_name: /usr/share/keyrings/ulauncher-archive-keyring.gpg
-          source_repo: deb [signed-by=/usr/share/keyrings/ulauncher-archive-keyring.gpg] http://ppa.launchpad.net/agornostal/ulauncher/ubuntu jammy main
-          source_name: /etc/apt/sources.list.d/ulauncher-jammy.list
-          require_dearmor: true
-    - install_method: yay
-      install_command: ulauncher
-      uninstall_command: ulauncher
-      official_support: true
-      platform_requirements:
-        - os: arch
-    - install_method: makepkg
-      install_command: ulauncher
-      uninstall_command: ulauncher
-      official_support: true
-      platform_requirements:
-        - os: arch
+install:
+  - provider: apt
+    platforms: [ubuntu]
+    official: true
+    hooks:
+      pre_install:
+        - shell: add-apt-repository universe -y
+        - shell: add-apt-repository ppa:agornostal/ulauncher -y
+        - shell: apt update
+      post_install:
+        - shell: gtk-launch ulauncher.desktop
+        - sleep: 2
+    apt:
+      packages: [ulauncher]
+      options:
+        uninstall_command: ulauncher
+  - provider: deb
+    platforms: [debian, ubuntu]
+    official: true
+    deb:
+      packages: [ulauncher_5.15.7_all.deb]
+      options:
+        url: https://github.com/Ulauncher/Ulauncher/releases/download/5.15.7/ulauncher_5.15.7_all.deb
+        uninstall_command: ulauncher
+  - id: apt-debian
+    provider: apt
+    platforms: [debian]
+    official: true
+    apt:
+      packages: [ulauncher]
+      options:
+        apt_sources:
+          - key_source: http://keyserver.ubuntu.com/pks/lookup?op=get&search=0xfaf1020699503176
+            key_name: /usr/share/keyrings/ulauncher-archive-keyring.gpg
+            source_repo: deb [signed-by=/usr/share/keyrings/ulauncher-archive-keyring.gpg] http://ppa.launchpad.net/agornostal/ulauncher/ubuntu jammy main
+            source_name: /etc/apt/sources.list.d/ulauncher-jammy.list
+            require_dearmor: true
+        uninstall_command: ulauncher
+  - provider: yay
+    platforms: [arch]
+    official: true
+    yay:
+      packages: [ulauncher]
+      options:
+        uninstall_command: ulauncher
+  - provider: makepkg
+    platforms: [arch]
+    official: true
+    hooks:
       pre_install:
         - shell: git clone https://aur.archlinux.org/ulauncher.git
         - shell: cd ulauncher
       post_install:
         - shell: makepkg -is
-    - install_method: dnf
-      install_command: ulauncher
-      uninstall_command: ulauncher
-      official_support: true
-      platform_requirements:
-        - os: fedora
-  post_install:
-    - shell: gtk-launch ulauncher.desktop
-    - sleep: 2
+    makepkg:
+      packages: [ulauncher]
+      options:
+        uninstall_command: ulauncher
+  - provider: dnf
+    platforms: [fedora]
+    official: true
+    dnf:
+      packages: [ulauncher]
+      options:
+        uninstall_command: ulauncher

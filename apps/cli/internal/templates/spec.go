@@ -580,18 +580,73 @@ func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConf
 		return nil, fmt.Errorf("failed to read applications file: %w", err)
 	}
 
-	var appFile struct {
-		Applications []types.AppConfig `yaml:"applications"`
+	var raw struct {
+		Applications []yaml.Node `yaml:"applications"`
 	}
-	if err := yaml.Unmarshal(data, &appFile); err != nil {
+	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse applications file: %w", err)
 	}
-	for i := range appFile.Applications {
-		if appFile.Applications[i].InstallMethod == "curlpipe" && appFile.Applications[i].DownloadURL == "" {
-			appFile.Applications[i].DownloadURL = appFile.Applications[i].InstallCommand
+	apps := make([]types.AppConfig, 0, len(raw.Applications))
+	for i := range raw.Applications {
+		var cross types.CrossPlatformApp
+		if err := raw.Applications[i].Decode(&cross); err != nil {
+			return nil, fmt.Errorf("failed to parse applications file entry %d: %w", i, err)
 		}
+		if len(cross.Install) == 0 {
+			// Catalog reference entry (for example `- name: docker`).
+			apps = append(apps, types.AppConfig{
+				BaseConfig: types.BaseConfig{
+					Name:        cross.Name,
+					Description: cross.Description,
+					Category:    cross.Category,
+				},
+				Default: cross.Default,
+			})
+			continue
+		}
+		// Convert the selected (or first) install option to AppConfig for template steps.
+		opt := cross.SelectedOption()
+		if opt.Provider == "" {
+			opt = cross.ResolvedOption(cross.Install[0])
+		}
+		installCmd := opt.InstallCommand()
+		var packages, options []string
+		if opt.Provider != types.InstallMethodPlugin && len(opt.Packages()) > 0 {
+			packages = opt.Packages()
+			options = opt.Flags()
+			installCmd = ""
+		}
+		apps = append(apps, types.AppConfig{
+			BaseConfig: types.BaseConfig{
+				Name:        cross.Name,
+				Description: cross.Description,
+				Category:    cross.Category,
+			},
+			Default:            cross.Default,
+			Channel:            opt.OptionID(),
+			InstallMethod:      opt.Provider,
+			InstallCommand:     installCmd,
+			InstallScope:       opt.Scope,
+			SelfUpdating:       opt.SelfUpdating,
+			Packages:           packages,
+			Options:            options,
+			UninstallCommand:   opt.UninstallCommand(),
+			Dependencies:       opt.DependsOn,
+			PreInstall:         opt.Hooks.PreInstall,
+			PostInstall:        opt.Hooks.PostInstall,
+			ConfigFiles:        opt.ConfigFiles,
+			Themes:             opt.Themes,
+			AptSources:         opt.AptSources(),
+			CleanupFiles:       opt.CleanupFiles(),
+			Conflicts:          cross.Conflicts,
+			DownloadURL:        opt.DownloadURL(),
+			Verification:       opt.Verification(),
+			InstallDir:         opt.Destination(),
+			InstalledBinary:    opt.Verify.Binary,
+			SystemRequirements: opt.SystemRequirements,
+		})
 	}
-	return appFile.Applications, nil
+	return apps, nil
 }
 
 // ensureMiseStepID names the step that installs mise for legacy templates.
@@ -640,6 +695,10 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 			}
 			dependsOn = []string{miseStepID}
 		}
+		args := splitInstallCommand(app.InstallCommand)
+		if len(args) == 0 && len(app.Packages) > 0 {
+			args = append(append([]string(nil), app.Options...), app.Packages...)
+		}
 		steps = append(steps, TemplateStepSpec{
 			ID:        slugifyTemplateID(app.Name),
 			Order:     (i + 1) * 10,
@@ -649,7 +708,7 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 				Category:  app.Category,
 				Installer: app.InstallMethod,
 				Command:   "install",
-				Args:      splitInstallCommand(app.InstallCommand),
+				Args:      args,
 				App:       &appCopy,
 			},
 		})

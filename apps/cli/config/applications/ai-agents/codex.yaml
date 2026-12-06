@@ -4,24 +4,7 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: codex
-  uninstall_command: codex
-  brew_cask: true
-  self_updating: false
-  official_support: true
-windows:
-  # OpenAI documents npm install -g @openai/codex; mise installs that package
-  # without a global npm prefix.
-  install_method: mise
-  install_command: node@lts npm:@openai/codex@latest
-  uninstall_command: npm:@openai/codex
-  self_updating: false
-  official_support: true
-  dependencies:
-    - Node.js
-linux:
+install:
   # OpenAI's standalone installer (https://learn.chatgpt.com/docs/codex/cli),
   # unpinned: OpenAI updates install.sh on release and publishes no checksum
   # for the script itself. The script verifies the release archive against
@@ -30,26 +13,49 @@ linux:
   # so Codex can update itself, so DevEx leaves updates to Codex. Uninstall
   # removes the binary link and the standalone releases, and keeps
   # ~/.codex config, sessions and credentials.
-  install_method: curlpipe
-  download_url: https://chatgpt.com/codex/install.sh
-  install_scope: user
-  installed_binary: codex
-  self_updating: true
-  uninstall_command: rm -f "$HOME/.local/bin/codex" && rm -rf "$HOME/.codex/packages/standalone"
-  official_support: true
-  alternatives:
-    # mise resolves codex to aqua:openai/codex, OpenAI's GitHub release
-    # binaries. A community channel, not one OpenAI documents.
-    - install_method: mise
-      install_command: codex@latest
-      uninstall_command: codex
-      self_updating: false
-      official_support: false
-      dependencies:
-        - mise
-      sandbox_prerequisites:
-        - Bubblewrap
-  # Linux sandbox uses bubblewrap + seccomp; docs instruct installing system
-  # bubblewrap on Linux/WSL2: https://developers.openai.com/codex/concepts/sandboxing
-  sandbox_prerequisites:
-    - Bubblewrap
+  - provider: curlpipe
+    platforms: [linux]
+    official: true
+    scope: user
+    self_updating: true
+    verify:
+      binary: codex
+    # Linux sandbox uses bubblewrap + seccomp; docs instruct installing system
+    # bubblewrap on Linux/WSL2: https://developers.openai.com/codex/concepts/sandboxing
+    sandbox_prerequisites:
+      - Bubblewrap
+    curlpipe:
+      options:
+        url: https://chatgpt.com/codex/install.sh
+        uninstall_command: rm -f "$HOME/.local/bin/codex" && rm -rf "$HOME/.codex/packages/standalone"
+  # mise resolves codex to aqua:openai/codex, OpenAI's GitHub release
+  # binaries. A community channel, not one OpenAI documents.
+  - provider: mise
+    platforms: [linux]
+    depends_on:
+      - mise
+    sandbox_prerequisites:
+      - Bubblewrap
+    mise:
+      packages: [codex@latest]
+      options:
+        uninstall_command: codex
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [codex]
+      options:
+        flags: [--cask]
+        uninstall_command: codex
+  # OpenAI documents npm install -g @openai/codex; mise installs that package
+  # without a global npm prefix.
+  - provider: mise
+    platforms: [windows]
+    official: true
+    depends_on:
+      - Node.js
+    mise:
+      packages: [node@lts, 'npm:@openai/codex@latest']
+      options:
+        uninstall_command: npm:@openai/codex

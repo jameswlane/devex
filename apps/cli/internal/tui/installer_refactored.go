@@ -168,12 +168,12 @@ func (rsi *RefactoredStreamingInstaller) InstallApp(ctx context.Context, app typ
 	startTime := time.Now()
 
 	// Get platform-specific configuration
-	osConfig := app.GetOSConfig()
-	if osConfig.InstallMethod == "" {
+	opt := app.SelectedOption()
+	if opt.Provider == "" {
 		return fmt.Errorf("no configuration available for current platform")
 	}
 
-	if err := system.CheckApplicationRequirements(ctx, app.Name, osConfig.SystemRequirements, func(message string) { rsi.sendLog("INFO", message) }); err != nil {
+	if err := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { rsi.sendLog("INFO", message) }); err != nil {
 		return err
 	}
 
@@ -188,37 +188,37 @@ func (rsi *RefactoredStreamingInstaller) InstallApp(ctx context.Context, app typ
 	}
 
 	// Handle theme selection
-	if len(osConfig.Themes) > 0 {
-		if err := rsi.handleThemeSelection(ctx, app.Name, osConfig.Themes); err != nil {
+	if len(opt.Themes) > 0 {
+		if err := rsi.handleThemeSelection(ctx, app.Name, opt.Themes); err != nil {
 			return fmt.Errorf("theme selection failed: %w", err)
 		}
 	}
 
 	// Execute pre-install commands
-	if len(osConfig.PreInstall) > 0 {
-		if err := rsi.executeCommands(ctx, osConfig.PreInstall); err != nil {
+	if len(opt.Hooks.PreInstall) > 0 {
+		if err := rsi.executeCommands(ctx, opt.Hooks.PreInstall); err != nil {
 			rsi.recordFailedInstallation(app.Name, startTime, err)
 			return fmt.Errorf("pre-install failed: %w", err)
 		}
 	}
 
 	// Execute main installation
-	if err := rsi.executeInstallCommand(ctx, app, &osConfig); err != nil {
+	if err := rsi.executeInstallCommand(ctx, app, &opt); err != nil {
 		rsi.recordFailedInstallation(app.Name, startTime, err)
 		return fmt.Errorf("installation failed: %w", err)
 	}
 
 	// Execute post-install commands
-	if len(osConfig.PostInstall) > 0 {
-		if err := rsi.executeCommands(ctx, osConfig.PostInstall); err != nil {
+	if len(opt.Hooks.PostInstall) > 0 {
+		if err := rsi.executeCommands(ctx, opt.Hooks.PostInstall); err != nil {
 			rsi.recordFailedInstallation(app.Name, startTime, err)
 			return fmt.Errorf("post-install failed: %w", err)
 		}
 	}
 
 	// Apply theme if selected
-	if len(osConfig.Themes) > 0 {
-		if err := rsi.themeManager.ApplyTheme(ctx, app.Name, osConfig.Themes); err != nil {
+	if len(opt.Themes) > 0 {
+		if err := rsi.themeManager.ApplyTheme(ctx, app.Name, opt.Themes); err != nil {
 			rsi.sendLog("WARN", fmt.Sprintf("Failed to apply theme for %s: %v", app.Name, err))
 		}
 	}
@@ -241,42 +241,50 @@ func (rsi *RefactoredStreamingInstaller) InstallApp(ctx context.Context, app typ
 }
 
 // executeInstallCommand executes the main installation using appropriate method
-func (rsi *RefactoredStreamingInstaller) executeInstallCommand(ctx context.Context, app types.CrossPlatformApp, osConfig *types.OSConfig) error {
-	switch osConfig.InstallMethod {
+func (rsi *RefactoredStreamingInstaller) executeInstallCommand(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
+	switch opt.Provider {
 	case "curlpipe":
-		return rsi.executeCurlPipeInstall(ctx, app, osConfig)
+		return rsi.executeCurlPipeInstall(ctx, app, opt)
 	default:
 		// Use existing installer infrastructure for package manager methods
 		// TODO: Integrate with pkg/installers/* packages for proper package management
-		return fmt.Errorf("package manager method '%s' not yet integrated in refactored installer", osConfig.InstallMethod)
+		return fmt.Errorf("package manager method '%s' not yet integrated in refactored installer", opt.Provider)
 	}
 }
 
 // executeCurlPipeInstall handles curl pipe installations using script manager
-func (rsi *RefactoredStreamingInstaller) executeCurlPipeInstall(ctx context.Context, app types.CrossPlatformApp, osConfig *types.OSConfig) error {
-	if osConfig.IsHookDrivenCurlpipe() {
+func (rsi *RefactoredStreamingInstaller) executeCurlPipeInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
+	if opt.IsHookDrivenCurlpipe() {
 		rsi.sendLog("INFO", fmt.Sprintf("Installing %s via install hooks", app.Name))
 		return nil
 	}
-	if installers.IsReleaseArchive(osConfig.DownloadURL) {
-		rsi.sendLog("INFO", fmt.Sprintf("Installing release archive %s", osConfig.DownloadURL))
-		return installers.InstallReleaseArchive(ctx, releaseArchiveConfig(app, osConfig))
+	downloadURL := opt.DownloadURL()
+	if installers.IsReleaseArchive(downloadURL) {
+		rsi.sendLog("INFO", fmt.Sprintf("Installing release archive %s", downloadURL))
+		return installers.InstallReleaseArchive(ctx, releaseArchiveConfig(app, opt))
 	}
-	if osConfig.InstallScope == "user" {
+	if opt.Scope == "user" {
 		// The curlpipe plugin runs user-scope scripts as the invoking user even
 		// when DevEx itself is elevated.
-		return installers.InstallArtifact(ctx, types.AppConfig{InstallMethod: osConfig.InstallMethod, InstallCommand: osConfig.InstallCommand, InstallScope: osConfig.InstallScope, DownloadURL: osConfig.DownloadURL, Packages: osConfig.Packages, Options: osConfig.Options, Verification: osConfig.Verification})
+		return installers.InstallArtifact(ctx, types.AppConfig{
+			InstallMethod: opt.Provider,
+			InstallScope:  opt.Scope,
+			DownloadURL:   downloadURL,
+			Packages:      opt.Packages(),
+			Options:       opt.Flags(),
+			Verification:  opt.Verification(),
+		})
 	}
 	rsi.sendLog("INFO", fmt.Sprintf("Downloading and validating script for %s", app.Name))
 
 	// Download and validate script
-	scriptPath, err := rsi.scriptManager.DownloadAndValidate(ctx, osConfig.DownloadURL)
+	scriptPath, err := rsi.scriptManager.DownloadAndValidate(ctx, downloadURL)
 	if err != nil {
 		return fmt.Errorf("script download/validation failed: %w", err)
 	}
 	defer rsi.scriptManager.Cleanup(scriptPath)
 
-	verified, err := sdk.VerifyArtifact(ctx, scriptPath, osConfig.Verification)
+	verified, err := sdk.VerifyArtifact(ctx, scriptPath, opt.Verification())
 	if err != nil {
 		return fmt.Errorf("download integrity verification failed: %w", err)
 	}

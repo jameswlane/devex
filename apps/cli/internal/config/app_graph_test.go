@@ -9,16 +9,26 @@ import (
 )
 
 func linuxApp(name, method, command string, deps ...string) types.CrossPlatformApp {
-	return types.CrossPlatformApp{Name: name, Linux: types.OSConfig{
-		InstallMethod: method, InstallCommand: command, Dependencies: deps,
-	}}
+	cfg := map[string]any{}
+	if command != "" {
+		cfg["packages"] = []string{command}
+	}
+	return types.CrossPlatformApp{
+		Name:      name,
+		DependsOn: deps,
+		Install: []types.InstallOption{{
+			Provider:  method,
+			Platforms: []string{"linux"},
+			Config:    cfg,
+		}},
+	}
 }
 
 var _ = Describe("Application graph validation", func() {
 	It("accepts supported and planned install methods", func() {
 		apps := []types.CrossPlatformApp{
 			linuxApp("git", "apt", "git"),
-			{Name: "Terminal", Windows: types.OSConfig{InstallMethod: "chocolatey", InstallCommand: "microsoft-windows-terminal"}},
+			{Name: "Terminal", Install: []types.InstallOption{{Provider: "chocolatey", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"microsoft-windows-terminal"}}}}},
 		}
 		Expect(config.ValidateApplicationGraph(apps)).To(BeEmpty())
 		Expect(config.ClassifyInstallMethod("apt")).To(Equal(config.MethodSupported))
@@ -27,28 +37,31 @@ var _ = Describe("Application graph validation", func() {
 		Expect(config.ClassifyInstallMethod("aptt")).To(Equal(config.MethodUnknown))
 	})
 
-	It("rejects methods incompatible with the declared platform while accepting offline alternatives", func() {
-		bad := types.CrossPlatformApp{Name: "git", MacOS: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"}}
-		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{bad})).To(ContainElement(And(HaveField("Field", "macos.install_method"), HaveField("Message", ContainSubstring("incompatible")))))
+	It("rejects methods incompatible with the declared platform while accepting offline options", func() {
+		bad := types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"git"}}}}}
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{bad})).To(ContainElement(And(HaveField("Field", "install[0].provider"), HaveField("Message", ContainSubstring("incompatible")))))
 		good := linuxApp("git", "apt", "git")
-		good.Linux.Alternatives = []types.OSConfig{{InstallMethod: "brew", InstallCommand: "git"}, {InstallMethod: "pip", InstallCommand: "git"}}
+		good.Install = append(good.Install,
+			types.InstallOption{Provider: "brew", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}},
+			types.InstallOption{Provider: "pip", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}},
+		)
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{good})).To(BeEmpty())
 	})
 
-	It("reports unknown install methods, including in alternatives, with their location", func() {
+	It("reports unknown install methods across all options with their location", func() {
 		app := linuxApp("bat", "aptt", "bat")
-		app.Linux.Alternatives = []types.OSConfig{{InstallMethod: "dnff", InstallCommand: "bat"}}
+		app.Install = append(app.Install, types.InstallOption{Provider: "dnff", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"bat"}}})
 
 		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{app})
 
 		Expect(errs).To(HaveLen(2))
-		Expect(errs[0].Error()).To(And(ContainSubstring(`unknown install method "aptt"`), ContainSubstring("bat"), ContainSubstring("linux.install_method")))
-		Expect(errs[1].Error()).To(ContainSubstring("linux.alternatives[0].install_method"))
+		Expect(errs[0].Error()).To(And(ContainSubstring(`unknown install method "aptt"`), ContainSubstring("bat"), ContainSubstring("install[0].provider")))
+		Expect(errs[1].Error()).To(ContainSubstring("install[1].provider"))
 	})
 
 	It("detects cycles spanning all-platform and OS-specific applications", func() {
 		apps := []types.CrossPlatformApp{
-			{Name: "A", AllPlatforms: types.OSConfig{InstallMethod: "mise", InstallCommand: "a", Dependencies: []string{"B"}}},
+			{Name: "A", DependsOn: []string{"B"}, Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"a"}}}}},
 			linuxApp("B", "apt", "b", "A"),
 		}
 		Expect(config.ValidateApplicationGraph(apps)).To(ContainElement(HaveField("Message", ContainSubstring("A -> B -> A"))))
@@ -56,13 +69,12 @@ var _ = Describe("Application graph validation", func() {
 
 	It("reports conflicts by name and package alias only on overlapping platforms", func() {
 		a := linuxApp("A", "apt", "a")
-		a.Linux.Conflicts = []string{"b-package"}
+		a.Conflicts = []string{"b-package"}
 		b := linuxApp("B", "apt", "b-package")
-		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(ContainElement(And(HaveField("Field", "linux.conflicts[0]"), HaveField("Message", ContainSubstring("remove one application")))))
-		b.MacOS = types.OSConfig{InstallMethod: "brew", InstallCommand: "b-package"}
-		b.Linux = types.OSConfig{}
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(ContainElement(And(HaveField("Field", "conflicts[0]"), HaveField("Message", ContainSubstring("remove one application")))))
+		b.Install = []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"b-package"}}}}
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(BeEmpty())
-		b.AllPlatforms = types.OSConfig{InstallMethod: "mise", InstallCommand: "b-package"}
+		b.Install = append(b.Install, types.InstallOption{Provider: "mise", Config: map[string]any{"packages": []string{"b-package"}}})
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).NotTo(BeEmpty())
 	})
 
@@ -96,7 +108,7 @@ var _ = Describe("Application graph validation", func() {
 
 	It("doesn't treat a manager named in an app's own install command as a self-dependency", func() {
 		apps := []types.CrossPlatformApp{
-			linuxApp("Zen Browser", "flatpak", "flatpak install flathub io.github.zen_browser.zen", "flatpak"),
+			linuxApp("Zen Browser", "flatpak", "io.github.zen_browser.zen", "flatpak"),
 			linuxApp("flatpak", "apt", "flatpak"),
 		}
 		Expect(config.ValidateApplicationGraph(apps)).To(BeEmpty())
@@ -104,36 +116,36 @@ var _ = Describe("Application graph validation", func() {
 
 	It("validates config file marker conditions, including theme files", func() {
 		app := linuxApp("Neovim", "apt", "neovim")
-		app.Linux.ConfigFiles = []types.ConfigFile{{Source: "source", Destination: "destination", RequiresAny: []string{""}}}
-		app.Linux.Themes = []types.Theme{{Files: []types.ConfigFile{{Source: "source", Destination: "destination", RequiresAny: []string{"../outside"}}}}}
+		app.Install[0].ConfigFiles = []types.ConfigFile{{Source: "source", Destination: "destination", RequiresAny: []string{""}}}
+		app.Install[0].Themes = []types.Theme{{Files: []types.ConfigFile{{Source: "source", Destination: "destination", RequiresAny: []string{"../outside"}}}}}
 
 		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{app})
 
 		Expect(errs).To(ContainElements(
-			And(HaveField("Field", "linux.config_files[0].requires_any[0]"), HaveField("Message", ContainSubstring("empty"))),
-			And(HaveField("Field", "linux.themes[0].files[0].requires_any[0]"), HaveField("Message", ContainSubstring("traversal"))),
+			And(HaveField("Field", "install[0].config_files[0].requires_any[0]"), HaveField("Message", ContainSubstring("empty"))),
+			And(HaveField("Field", "install[0].themes[0].files[0].requires_any[0]"), HaveField("Message", ContainSubstring("traversal"))),
 		))
-		app.Linux.ConfigFiles[0].RequiresAny = []string{"~/.config/nvim/lazy-lock.json"}
-		app.Linux.Themes[0].Files[0].RequiresAny = []string{"~/.config/nvim/lua/config/lazy.lua"}
+		app.Install[0].ConfigFiles[0].RequiresAny = []string{"~/.config/nvim/lazy-lock.json"}
+		app.Install[0].Themes[0].Files[0].RequiresAny = []string{"~/.config/nvim/lua/config/lazy.lua"}
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(BeEmpty())
 	})
 
 	It("validates that sandbox_prerequisites resolve to catalog applications", func() {
 		bwrap := linuxApp("Bubblewrap", "apt", "bubblewrap")
 		agent := linuxApp("Claude Code", "curlpipe", "")
-		agent.Linux.DownloadURL = "https://claude.ai/install.sh"
-		agent.Linux.SandboxPrerequisites = []string{"Bubblewrap", "missing-prereq", "", "Claude Code"}
+		agent.Install[0].Config = map[string]any{"options": map[string]any{"url": "https://claude.ai/install.sh"}}
+		agent.Install[0].SandboxPrerequisites = []string{"Bubblewrap", "missing-prereq", "", "Claude Code"}
 
 		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{bwrap, agent})
 
 		Expect(errs).To(ContainElements(
-			And(HaveField("Field", "linux.sandbox_prerequisites[1]"), HaveField("Message", ContainSubstring(`unknown sandbox prerequisite "missing-prereq"`))),
-			And(HaveField("Field", "linux.sandbox_prerequisites[2]"), HaveField("Message", ContainSubstring("must not be empty"))),
-			And(HaveField("Field", "linux.sandbox_prerequisites[3]"), HaveField("Message", ContainSubstring("cannot list itself"))),
+			And(HaveField("Field", "install[0].sandbox_prerequisites[1]"), HaveField("Message", ContainSubstring(`unknown sandbox prerequisite "missing-prereq"`))),
+			And(HaveField("Field", "install[0].sandbox_prerequisites[2]"), HaveField("Message", ContainSubstring("must not be empty"))),
+			And(HaveField("Field", "install[0].sandbox_prerequisites[3]"), HaveField("Message", ContainSubstring("cannot list itself"))),
 		))
 		Expect(errs).To(HaveLen(3))
 
-		agent.Linux.SandboxPrerequisites = []string{"bubblewrap"}
+		agent.Install[0].SandboxPrerequisites = []string{"bubblewrap"}
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{bwrap, agent})).To(BeEmpty())
 	})
 })

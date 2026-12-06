@@ -22,10 +22,14 @@ var _ = Describe("plugin install method in the streaming installer (#757)", func
 		}
 
 		installer := &StreamingInstaller{repo: &MockRepository{}, ctx: context.Background(), config: DefaultInstallerConfig()}
-		cfg := types.OSConfig{InstallMethod: types.InstallMethodPlugin, InstallCommand: "package-manager-mise ensure-installed"}
-		app := types.CrossPlatformApp{Name: "mise", Linux: cfg, MacOS: cfg}
+		opt := types.InstallOption{
+			Provider:  types.InstallMethodPlugin,
+			Platforms: []string{"linux", "macos"},
+			Config:    map[string]any{"options": map[string]any{"command": "package-manager-mise ensure-installed"}},
+		}
+		app := types.CrossPlatformApp{Name: "mise", Install: []types.InstallOption{opt}}
 
-		Expect(installer.executeInstallCommand(context.Background(), app, &cfg)).To(Succeed())
+		Expect(installer.executeInstallCommand(context.Background(), app, &opt)).To(Succeed())
 		Expect(commands).To(Equal([]string{"package-manager-mise ensure-installed"}))
 		Expect(hasDeadline).To(BeTrue(), "the plugin step runs under the installation timeout")
 	})

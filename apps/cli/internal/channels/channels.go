@@ -15,7 +15,7 @@ import (
 //  1. Channel (--channel flag or DEVEX_CHANNEL)
 //  2. AppChannels (config `channels: {<app>: <channel>}`)
 //  3. Order (config `channel_order: [official, mise, brew]`)
-//  4. Default (the app's standard GetOSConfig selection)
+//  4. Default (the app's standard SelectedOption selection)
 type Preferences struct {
 	Channel     string
 	AppChannels map[string]string
@@ -87,7 +87,7 @@ func parseStringList(raw any) []string {
 //  2. prefs.Channel (--channel flag or DEVEX_CHANNEL)
 //  3. prefs.AppChannels (per-app `channels:` config entry)
 //  4. prefs.Order (first entry in `channel_order:` offered and available for this app)
-//  5. default (unchanged GetOSConfig behaviour)
+//  5. default (unchanged SelectedOption behaviour)
 func Resolve(app types.CrossPlatformApp, prefs Preferences, recordedChannel string) (types.CrossPlatformApp, string, error) {
 	if rec := strings.TrimSpace(recordedChannel); rec != "" {
 		selected, err := app.WithChannel(rec)
@@ -134,7 +134,7 @@ func Resolve(app types.CrossPlatformApp, prefs Preferences, recordedChannel stri
 //  2. prefs.AppChannels (per-app `channels:` config entry)
 //  3. prefs.Order (first entry in `channel_order:` that actually matches an available channel)
 //  4. recordedChannel (keeps an already-installed channel when no explicit preference matches)
-//  5. default (unchanged GetOSConfig behaviour)
+//  5. default (unchanged SelectedOption behaviour)
 func ResolveForInstall(app types.CrossPlatformApp, prefs Preferences, recordedChannel string) (types.CrossPlatformApp, string, error) {
 	if explicit := strings.TrimSpace(prefs.Channel); explicit != "" {
 		selected, err := app.WithChannel(explicit)
@@ -311,61 +311,51 @@ func pickManagerChannel(app types.CrossPlatformApp, mgr string, packages []strin
 }
 
 // savedChannel maps a saved installed definition to one of app's current
-// channels. Definitions saved before channels existed carry only an
-// install_method, so their package identifiers pick the matching variant.
+// channels. Definitions saved without an explicit option id pick the matching
+// option by provider and package identifiers.
 func savedChannel(app types.CrossPlatformApp, saved types.CrossPlatformApp) string {
-	cfg := saved.GetOSConfig()
-	if name := strings.TrimSpace(cfg.Channel); name != "" {
+	opt := saved.SelectedOption()
+	if name := strings.TrimSpace(opt.ID); name != "" {
 		return name
 	}
 	var packages []string
-	if request, err := types.ResolvePackageInstall(cfg.InstallMethod, cfg.InstallCommand, cfg.Packages, cfg.Options); err == nil {
+	if request, err := opt.ResolvePackages(); err == nil {
 		packages = request.Packages
 	}
-	if name := pickManagerChannel(app, cfg.InstallMethod, packages); name != "" {
+	if name := pickManagerChannel(app, opt.Provider, packages); name != "" {
 		return name
 	}
-	return cfg.ChannelName()
+	return opt.OptionID()
 }
 
-// packagesMatch reports whether app's channel name installs exactly packages,
-// looking the channel up whether or not it is available on this platform.
+// packagesMatch reports whether app's option name installs exactly packages,
+// looking the option up whether or not it is available on this platform.
 func packagesMatch(app types.CrossPlatformApp, name string, packages []string) bool {
 	if selected, err := app.WithChannel(name); err == nil {
-		return samePackages(selected.GetOSConfig(), packages)
+		return samePackages(selected.SelectedOption(), packages)
 	}
-	for _, cfg := range channelConfigs(app) {
-		if strings.EqualFold(cfg.ChannelName(), name) && samePackages(cfg, packages) {
+	for _, opt := range channelOptions(app) {
+		if strings.EqualFold(opt.OptionID(), name) && samePackages(opt, packages) {
 			return true
 		}
 	}
 	return false
 }
 
-// channelConfigs returns the active platform block's primary and alternatives.
-func channelConfigs(app types.CrossPlatformApp) []types.OSConfig {
-	var primary types.OSConfig
-	switch {
-	case app.AllPlatforms.InstallMethod != "":
-		primary = app.AllPlatforms
-	case types.CatalogOS() == "darwin":
-		primary = app.MacOS
-	case types.CatalogOS() == "windows":
-		primary = app.Windows
-	default:
-		primary = app.Linux
+// channelOptions returns the install options targeting the current catalog OS.
+func channelOptions(app types.CrossPlatformApp) []types.InstallOption {
+	var opts []types.InstallOption
+	for _, opt := range app.Install {
+		if opt.AppliesToOS(types.CatalogOS()) {
+			opts = append(opts, opt)
+		}
 	}
-	if primary.InstallMethod == "" {
-		return nil
-	}
-	only := primary
-	only.Alternatives = nil
-	return append([]types.OSConfig{only}, primary.Alternatives...)
+	return opts
 }
 
-// samePackages reports whether cfg installs exactly the packages a receipt lists.
-func samePackages(cfg types.OSConfig, packages []string) bool {
-	request, err := types.ResolvePackageInstall(cfg.InstallMethod, cfg.InstallCommand, cfg.Packages, cfg.Options)
+// samePackages reports whether opt installs exactly the packages a receipt lists.
+func samePackages(opt types.InstallOption, packages []string) bool {
+	request, err := opt.ResolvePackages()
 	if err != nil || len(request.Packages) != len(packages) {
 		return false
 	}
@@ -420,9 +410,9 @@ func InstalledChannelForApp(repo RecordReader, app types.CrossPlatformApp) strin
 		if ch := strings.TrimSpace(receipt.Channel); ch != "" {
 			return ch
 		}
-		// A legacy receipt names only the manager; a saved definition with
-		// that manager says which of its channels was installed.
-		if saved.Name != "" && strings.EqualFold(saved.GetOSConfig().InstallMethod, receipt.Manager) {
+		// A receipt without an explicit channel names only the manager; a saved
+		// definition with that provider says which option was installed.
+		if saved.Name != "" && strings.EqualFold(saved.SelectedOption().Provider, receipt.Manager) {
 			return savedChannel(app, saved)
 		}
 		if ch := InferRecordedChannel(receipt, app); ch != "" {
@@ -469,9 +459,10 @@ func InstalledDefinition(repo RecordReader, app types.CrossPlatformApp) (types.C
 	// A legacy receipt names only the manager and packages; a legacy saved
 	// definition (no explicit channel) that installs those packages is the
 	// installation, even when the catalog has since renamed its channels.
-	if saved.Name != "" && strings.TrimSpace(saved.GetOSConfig().Channel) == "" {
+	if saved.Name != "" && strings.TrimSpace(saved.SelectedOption().ID) == "" {
+		savedOpt := saved.SelectedOption()
 		if receipt, ok := inventory.ReadReceipt(repo, app.Name); ok && strings.TrimSpace(receipt.Channel) == "" &&
-			strings.EqualFold(saved.GetOSConfig().InstallMethod, receipt.Manager) && samePackages(saved.GetOSConfig(), receipt.Packages) {
+			strings.EqualFold(savedOpt.Provider, receipt.Manager) && samePackages(savedOpt, receipt.Packages) {
 			return saved, nil
 		}
 	}
@@ -595,7 +586,7 @@ func lookupAppChannel(app types.CrossPlatformApp, appChannels map[string]string)
 	if ch, ok := normalized[slug]; ok {
 		return ch, true
 	}
-	cmd := strings.TrimSpace(app.GetOSConfig().InstallCommand)
+	cmd := strings.TrimSpace(app.SelectedOption().InstallCommand())
 	if cmd != "" && !strings.ContainsAny(cmd, " \t") {
 		if ch, ok := normalized[normalizeAppKey(cmd)]; ok {
 			return ch, true

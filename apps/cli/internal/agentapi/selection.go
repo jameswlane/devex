@@ -30,16 +30,18 @@ func resolveAppsByName(settings config.CrossPlatformSettings, requested []string
 	for _, app := range apps {
 		if !app.IsSupported() {
 			unsupported[normalizeInstallLookup(app.Name)] = app
-			osConfig := app.GetOSConfig()
-			if osConfig.InstallCommand != "" {
-				unsupported[normalizeInstallLookup(osConfig.InstallCommand)] = app
+			for _, opt := range app.Install {
+				if cmd := opt.InstallCommand(); cmd != "" {
+					if _, taken := unsupported[normalizeInstallLookup(cmd)]; !taken {
+						unsupported[normalizeInstallLookup(cmd)] = app
+					}
+				}
 			}
 			continue
 		}
 		byName[normalizeInstallLookup(app.Name)] = app
-		osConfig := app.GetOSConfig()
-		if osConfig.InstallCommand != "" {
-			byName[normalizeInstallLookup(osConfig.InstallCommand)] = app
+		if cmd := app.SelectedOption().InstallCommand(); cmd != "" {
+			byName[normalizeInstallLookup(cmd)] = app
 		}
 	}
 	// Kebab-case names (claude-code) match catalog names too, after exact
@@ -81,26 +83,23 @@ func resolveAppsByName(settings config.CrossPlatformSettings, requested []string
 		}
 		if !ok {
 			if candidate, exists := unsupported[key]; exists {
-				cfg := candidate.GetOSConfig()
-				if types.CatalogOS() == "linux" && cfg.InstallMethod != "" && !cfg.IsArchitectureSupported(types.CatalogArch()) {
-					archUnsupported = append(archUnsupported, fmt.Sprintf("%s is not supported on %s/%s (supported architectures: %s)", candidate.Name, types.CatalogOS(), types.CatalogArch(), strings.Join(cfg.SupportedArchitectures(), ", ")))
+				if arches := unsupportedArchitecturesForOS(candidate, types.CatalogOS(), types.CatalogArch()); len(arches) > 0 {
+					archUnsupported = append(archUnsupported, fmt.Sprintf("%s is not supported on %s/%s (supported architectures: %s)", candidate.Name, types.CatalogOS(), types.CatalogArch(), strings.Join(arches, ", ")))
 					continue
 				}
-				if cfg.InstallMethod == "" {
-					platforms := GetSupportedPlatforms(candidate)
-					switch {
-					case skipUnsupportedOS:
-						if !seenSkipped[normalizeInstallLookup(candidate.Name)] {
-							seenSkipped[normalizeInstallLookup(candidate.Name)] = true
-							skipWarnings = append(skipWarnings, UnsupportedOSSkipMessage(candidate.Name, types.CatalogOS(), platforms))
-						}
-					case len(platforms) > 0:
-						osUnsupported = append(osUnsupported, fmt.Sprintf("%s is not supported on %s (supported platforms: %s)", candidate.Name, types.CatalogOS(), strings.Join(platforms, ", ")))
-					default:
-						osUnsupported = append(osUnsupported, fmt.Sprintf("%s is not supported on %s", candidate.Name, types.CatalogOS()))
+				platforms := GetSupportedPlatforms(candidate)
+				switch {
+				case skipUnsupportedOS:
+					if !seenSkipped[normalizeInstallLookup(candidate.Name)] {
+						seenSkipped[normalizeInstallLookup(candidate.Name)] = true
+						skipWarnings = append(skipWarnings, UnsupportedOSSkipMessage(candidate.Name, types.CatalogOS(), platforms))
 					}
-					continue
+				case len(platforms) > 0:
+					osUnsupported = append(osUnsupported, fmt.Sprintf("%s is not supported on %s (supported platforms: %s)", candidate.Name, types.CatalogOS(), strings.Join(platforms, ", ")))
+				default:
+					osUnsupported = append(osUnsupported, fmt.Sprintf("%s is not supported on %s", candidate.Name, types.CatalogOS()))
 				}
+				continue
 			}
 			unknown = append(unknown, name)
 			continue
@@ -183,4 +182,31 @@ func dedupeApps(apps []types.CrossPlatformApp) []types.CrossPlatformApp {
 
 func normalizeInstallLookup(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
+}
+
+// unsupportedArchitecturesForOS returns the architectures supported by app on
+// goos when every option targeting goos rejects arch solely due to architecture.
+func unsupportedArchitecturesForOS(app types.CrossPlatformApp, goos, arch string) []string {
+	var arches []string
+	seen := map[string]bool{}
+	matchedOS := false
+	for _, opt := range app.Install {
+		if !opt.AppliesToOS(goos) {
+			continue
+		}
+		matchedOS = true
+		if opt.IsArchitectureSupported(arch) {
+			return nil
+		}
+		for _, supported := range opt.SupportedArchitectures() {
+			if !seen[supported] {
+				seen[supported] = true
+				arches = append(arches, supported)
+			}
+		}
+	}
+	if !matchedOS {
+		return nil
+	}
+	return arches
 }

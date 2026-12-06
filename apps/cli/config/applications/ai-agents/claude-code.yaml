@@ -4,35 +4,39 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: claude-code
-  uninstall_command: claude-code
-  installed_binary: claude
-  brew_cask: true
-  self_updating: false
-  official_support: true
-windows:
-  install_method: winget
-  install_command: Anthropic.ClaudeCode
-  uninstall_command: Anthropic.ClaudeCode
-  installed_binary: claude
-  self_updating: false
-  official_support: true
-linux:
+verify:
+  binary: claude
+install:
   # Unpinned bootstrap script: Anthropic updates install.sh on release and does
   # not publish a checksum for the script itself. The script downloads
   # manifest.json from downloads.claude.ai and verifies the downloaded claude
   # binary's SHA-256 checksum before installing.
-  install_method: curlpipe
-  download_url: https://claude.ai/install.sh
-  install_scope: user
-  installed_binary: claude
-  self_updating: true
-  uninstall_command: rm -f "$HOME/.local/bin/claude" && rm -rf "$HOME/.local/share/claude"
-  official_support: true
-  # Linux sandbox relies on bubblewrap for filesystem/process isolation and
-  # socat for network proxy routing: https://code.claude.com/docs/en/sandboxing
-  sandbox_prerequisites:
-    - Bubblewrap
-    - socat
+  - provider: curlpipe
+    platforms: [linux]
+    official: true
+    scope: user
+    self_updating: true
+    # Linux sandbox relies on bubblewrap for filesystem/process isolation and
+    # socat for network proxy routing: https://code.claude.com/docs/en/sandboxing
+    sandbox_prerequisites:
+      - Bubblewrap
+      - socat
+    curlpipe:
+      options:
+        url: https://claude.ai/install.sh
+        uninstall_command: rm -f "$HOME/.local/bin/claude" && rm -rf "$HOME/.local/share/claude"
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [claude-code]
+      options:
+        flags: [--cask]
+        uninstall_command: claude-code
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Anthropic.ClaudeCode]
+      options:
+        uninstall_command: Anthropic.ClaudeCode

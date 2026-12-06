@@ -43,7 +43,7 @@ var _ = Describe("Rollback application batches", func() {
 		}
 		apps := make([]types.CrossPlatformApp, 0, 3)
 		for _, name := range []string{"first", "second", "third"} {
-			apps = append(apps, types.CrossPlatformApp{Name: name, AllPlatforms: types.OSConfig{InstallMethod: "docker", InstallCommand: name}})
+			apps = append(apps, types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{Provider: "docker", Config: map[string]any{"packages": []string{name}}}}})
 		}
 		settings := config.CrossPlatformSettings{ApplicationOverrides: apps}
 		var output bytes.Buffer
@@ -80,7 +80,7 @@ var _ = Describe("Rollback application batches", func() {
 		installApplication = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
 			return nil
 		}
-		apps := []types.CrossPlatformApp{{Name: "test", AllPlatforms: types.OSConfig{InstallMethod: "docker", InstallCommand: "test"}}}
+		apps := []types.CrossPlatformApp{{Name: "test", Install: []types.InstallOption{{Provider: "docker", Config: map[string]any{"packages": []string{"test"}}}}}}
 		var output bytes.Buffer
 		err := runRollbackBatch(context.Background(), &output, apps, failingRegistrationRepository{mocks.NewMockRepository()}, config.CrossPlatformSettings{ApplicationOverrides: apps}, nil)
 		Expect(err).To(MatchError("tracking failure"))
@@ -117,15 +117,19 @@ var _ = Describe("Rollback application batches", func() {
 
 		apps := []types.CrossPlatformApp{{
 			Name: "Cursor",
-			AllPlatforms: types.OSConfig{
-				InstallMethod:  "apt",
-				InstallCommand: "cursor",
-				AptSources: []types.AptSource{{
-					KeyName:    "/etc/apt/keyrings/cursor.gpg",
-					SourceName: "/etc/apt/sources.list.d/cursor.list",
-					SourceRepo: "deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/cursor.gpg] https://downloads.cursor.com/aptrepo stable main",
-				}},
-			},
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"cursor"},
+					"options": map[string]any{
+						"apt_sources": []types.AptSource{{
+							KeyName:    "/etc/apt/keyrings/cursor.gpg",
+							SourceName: "/etc/apt/sources.list.d/cursor.list",
+							SourceRepo: "deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/cursor.gpg] https://downloads.cursor.com/aptrepo stable main",
+						}},
+					},
+				},
+			}},
 		}}
 		var output bytes.Buffer
 		repo := mocks.NewMockRepository()

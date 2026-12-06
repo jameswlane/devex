@@ -76,26 +76,22 @@ func (s *aptRunState) has(set map[string]bool, key string) bool {
 
 // aptPackages returns the package names of an apt app, or nil when any name is
 // not a plain Debian package name.
-func aptPackages(osConfig types.OSConfig) []string {
-	packages := strings.Fields(osConfig.InstallCommand)
-	if len(osConfig.Packages) > 0 || len(osConfig.Options) > 0 {
-		request, err := types.ResolvePackageInstall("apt", osConfig.InstallCommand, osConfig.Packages, osConfig.Options)
-		if err != nil || len(request.Options) > 0 {
-			return nil
-		}
-		packages = request.Packages
+func aptPackages(opt types.InstallOption) []string {
+	request, err := opt.ResolvePackages()
+	if err != nil || len(request.Options) > 0 {
+		return nil
 	}
-	for _, pkg := range packages {
+	for _, pkg := range request.Packages {
 		if !aptPackageName.MatchString(pkg) {
 			return nil
 		}
 	}
-	return packages
+	return request.Packages
 }
 
 // isAptApp reports whether the app installs through APT on this platform.
 func isAptApp(app types.CrossPlatformApp) bool {
-	return app.GetOSConfig().InstallMethod == "apt"
+	return app.SelectedOption().Provider == "apt"
 }
 
 // lstatAptFile reports whether an APT source or keyring path exists; tests replace it.
@@ -115,8 +111,8 @@ func (si *StreamingInstaller) recordAptManagedFile(path, appName string) {
 // source makes the package lists stale, so the next ensureAptLists updates them.
 // Files that DevEx actually creates (not pre-existing matching files) are
 // recorded in the repository so uninstall only removes files DevEx owns.
-func (si *StreamingInstaller) addAptSources(ctx context.Context, appName string, osConfig types.OSConfig) error {
-	for _, source := range osConfig.AptSources {
+func (si *StreamingInstaller) addAptSources(ctx context.Context, appName string, opt types.InstallOption) error {
+	for _, source := range opt.AptSources() {
 		if si.apt.has(si.apt.sourcesAdded, source.SourceName) {
 			continue
 		}
@@ -230,10 +226,10 @@ func (si *StreamingInstaller) prepareAptRun(ctx context.Context, apps []types.Cr
 		if !isAptApp(app) || app.Validate() != nil {
 			continue
 		}
-		if err := system.CheckApplicationRequirements(ctx, app.Name, app.GetOSConfig().SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
+		if err := system.CheckApplicationRequirements(ctx, app.Name, app.SelectedOption().SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
 			continue
 		}
-		packages := aptPackages(app.GetOSConfig())
+		packages := aptPackages(app.SelectedOption())
 		if len(packages) == 0 {
 			continue
 		}
@@ -248,7 +244,7 @@ func (si *StreamingInstaller) prepareAptRun(ctx context.Context, apps []types.Cr
 	var toBatch []types.CrossPlatformApp
 	for _, app := range candidates {
 		allInstalled := true
-		for _, pkg := range aptPackages(app.GetOSConfig()) {
+		for _, pkg := range aptPackages(app.SelectedOption()) {
 			if !installed[pkg] {
 				allInstalled = false
 				break
@@ -277,7 +273,7 @@ func (si *StreamingInstaller) prepareAptRun(ctx context.Context, apps []types.Cr
 	// its sources would silently get the distribution's package.
 	var sourceErrs []error
 	for _, app := range toBatch {
-		if err := state.AuditTargetsStep(ctx, []string{app.Name}, "apt-sources", func() error { return si.addAptSources(ctx, app.Name, app.GetOSConfig()) }); err != nil {
+		if err := state.AuditTargetsStep(ctx, []string{app.Name}, "apt-sources", func() error { return si.addAptSources(ctx, app.Name, app.SelectedOption()) }); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -296,24 +292,24 @@ func (si *StreamingInstaller) prepareAptRun(ctx context.Context, apps []types.Cr
 	}
 	// Pre-install hooks and dependency graphs must retain scheduler ordering.
 	for _, app := range apps {
-		cfg := app.GetOSConfig()
-		if len(cfg.Dependencies)+len(cfg.Conflicts)+len(cfg.PreInstall)+len(cfg.ConfigFiles)+len(cfg.Themes) > 0 {
+		opt := app.SelectedOption()
+		if len(opt.DependsOn)+len(app.Conflicts)+len(opt.Hooks.PreInstall)+len(opt.ConfigFiles)+len(opt.Themes) > 0 {
 			return nil
 		}
 	}
 	var batchApps []types.CrossPlatformApp
 	var batchPackages []string
 	for _, app := range toBatch {
-		if err := state.AuditTargetsStep(ctx, []string{app.Name}, "apt-sources", func() error { return si.addAptSources(ctx, app.Name, app.GetOSConfig()) }); err != nil {
+		if err := state.AuditTargetsStep(ctx, []string{app.Name}, "apt-sources", func() error { return si.addAptSources(ctx, app.Name, app.SelectedOption()) }); err != nil {
 			// The app's own install reports this error.
 			si.sendLog("WARN", fmt.Sprintf("Leaving %s out of the batch install: %v", app.Name, err))
 			continue
 		}
-		if len(app.GetOSConfig().PreInstall) > 0 {
+		if len(app.SelectedOption().Hooks.PreInstall) > 0 {
 			continue
 		}
 		batchApps = append(batchApps, app)
-		for _, pkg := range aptPackages(app.GetOSConfig()) {
+		for _, pkg := range aptPackages(app.SelectedOption()) {
 			if !installed[pkg] {
 				batchPackages = append(batchPackages, pkg)
 			}
@@ -380,7 +376,7 @@ func InstalledAptApps(ctx context.Context, apps []types.CrossPlatformApp) map[st
 	var packages []string
 	for _, app := range apps {
 		if isAptApp(app) {
-			packages = append(packages, aptPackages(app.GetOSConfig())...)
+			packages = append(packages, aptPackages(app.SelectedOption())...)
 		}
 	}
 	installed := queryInstalledDebPackages(ctx, packages)
@@ -389,7 +385,7 @@ func InstalledAptApps(ctx context.Context, apps []types.CrossPlatformApp) map[st
 		if !isAptApp(app) {
 			continue
 		}
-		pkgs := aptPackages(app.GetOSConfig())
+		pkgs := aptPackages(app.SelectedOption())
 		if len(pkgs) == 0 {
 			continue
 		}

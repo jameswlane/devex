@@ -28,6 +28,31 @@ import (
 )
 
 func aiAgentCatalogSettings(homeDir string) config.CrossPlatformSettings {
+	miseOpt := func(platforms []string, packages ...string) types.InstallOption {
+		return types.InstallOption{Provider: "mise", Platforms: platforms, Config: map[string]any{"packages": packages}}
+	}
+	curlOpt := func(platforms []string, url, binary string) types.InstallOption {
+		return types.InstallOption{
+			Provider:  "curlpipe",
+			Platforms: platforms,
+			Scope:     "user",
+			Verify:    types.Verify{Binary: binary},
+			Config:    map[string]any{"options": map[string]any{"url": url}},
+		}
+	}
+	brewOpt := func(pkg string, cask bool) types.InstallOption {
+		cfg := map[string]any{"packages": []string{pkg}}
+		if cask {
+			cfg["options"] = map[string]any{"flags": []string{"--cask"}}
+		}
+		return types.InstallOption{Provider: "brew", Platforms: []string{"macos"}, Config: cfg}
+	}
+	wingetOpt := func(pkg string) types.InstallOption {
+		return types.InstallOption{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{pkg}}}
+	}
+	all := []string{"linux", "macos", "windows"}
+	unix := []string{"linux", "macos"}
+
 	return config.CrossPlatformSettings{
 		HomeDir: homeDir,
 		ApplicationOverrides: []types.CrossPlatformApp{
@@ -37,224 +62,221 @@ func aiAgentCatalogSettings(homeDir string) config.CrossPlatformSettings {
 				Description: "Unprivileged sandboxing tool",
 				Category:    "Dependency",
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "apt", InstallCommand: "bubblewrap"},
+				Install:     []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"bubblewrap"}}}},
 			},
 			{
 				Name:        "socat",
 				Description: "Multipurpose relay",
 				Category:    "Dependency",
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "apt", InstallCommand: "socat"},
+				Install:     []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"socat"}}}},
 			},
 			{
 				Name:        "Claude Code",
 				Description: "Anthropic's agentic coding CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux: types.OSConfig{
-					InstallMethod:        "curlpipe",
-					DownloadURL:          "https://claude.ai/install.sh",
-					InstallScope:         "user",
-					InstalledBinary:      "claude",
-					SandboxPrerequisites: []string{"Bubblewrap", "socat"},
+				Install: []types.InstallOption{
+					{
+						Provider:             "curlpipe",
+						Platforms:            []string{"linux"},
+						Scope:                "user",
+						Verify:               types.Verify{Binary: "claude"},
+						SandboxPrerequisites: []string{"Bubblewrap", "socat"},
+						Config:               map[string]any{"options": map[string]any{"url": "https://claude.ai/install.sh"}},
+					},
+					brewOpt("claude-code", true),
+					wingetOpt("Anthropic.ClaudeCode"),
 				},
-				MacOS:   types.OSConfig{InstallMethod: "brew", InstallCommand: "claude-code", BrewCask: true},
-				Windows: types.OSConfig{InstallMethod: "winget", InstallCommand: "Anthropic.ClaudeCode"},
 			},
 			{
 				Name:        "Codex CLI",
 				Description: "OpenAI's local coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux: types.OSConfig{
-					InstallMethod:        "mise",
-					InstallCommand:       "codex@latest",
-					Dependencies:         []string{"mise"},
-					SandboxPrerequisites: []string{"Bubblewrap"},
+				Install: []types.InstallOption{
+					{
+						Provider:             "mise",
+						Platforms:            []string{"linux"},
+						DependsOn:            []string{"mise"},
+						SandboxPrerequisites: []string{"Bubblewrap"},
+						Config:               map[string]any{"packages": []string{"codex@latest"}},
+					},
+					brewOpt("codex", true),
+					miseOpt([]string{"windows"}, "node@lts", "npm:@openai/codex@latest"),
 				},
-				MacOS:   types.OSConfig{InstallMethod: "brew", InstallCommand: "codex", BrewCask: true},
-				Windows: types.OSConfig{InstallMethod: "mise", InstallCommand: "node@lts npm:@openai/codex@latest"},
 			},
 			{
 				Name:        "Gemini CLI",
 				Description: "Google's open-source terminal AI coding agent",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "node@lts npm:@google/gemini-cli@latest"},
-				MacOS:       types.OSConfig{InstallMethod: "mise", InstallCommand: "node@lts npm:@google/gemini-cli@latest"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "node@lts npm:@google/gemini-cli@latest"},
+				Install:     []types.InstallOption{miseOpt(all, "node@lts", "npm:@google/gemini-cli@latest")},
 			},
 			{
 				Name:        "Aider",
 				Description: "AI pair programming in your terminal",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:aider-chat[python=3.12]@latest"},
-				MacOS:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:aider-chat[python=3.12]@latest"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:aider-chat[python=3.12]@latest"},
+				Install:     []types.InstallOption{miseOpt(all, "uv@latest", "pipx:aider-chat[python=3.12]@latest")},
 			},
 			{
 				Name:        "fast-agent",
 				Description: "MCP-native AI coding agent and workflow CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:fast-agent-mcp[python=3.12]@latest"},
-				MacOS:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:fast-agent-mcp[python=3.12]@latest"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:fast-agent-mcp[python=3.12]@latest"},
+				Install:     []types.InstallOption{miseOpt(all, "uv@latest", "pipx:fast-agent-mcp[python=3.12]@latest")},
 			},
 			{
 				Name:        "Minion Code",
 				Description: "AI coding assistant built on the Minion agent framework",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:minion-code[python=3.12]@latest"},
-				MacOS:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:minion-code[python=3.12]@latest"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:minion-code[python=3.12]@latest"},
+				Install:     []types.InstallOption{miseOpt(all, "uv@latest", "pipx:minion-code[python=3.12]@latest")},
 			},
 			{
 				Name:        "Mistral Vibe",
 				Description: "Mistral AI's open-source terminal coding agent",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:mistral-vibe[python=3.14]@latest"},
-				MacOS:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:mistral-vibe[python=3.14]@latest"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:mistral-vibe[python=3.14]@latest"},
+				Install:     []types.InstallOption{miseOpt(all, "uv@latest", "pipx:mistral-vibe[python=3.14]@latest")},
 			},
 			{
 				Name:        "Amp",
 				Description: "Amp's frontier agentic coding CLI for the terminal",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://ampcode.com/install.sh", InstallScope: "user", InstalledBinary: "amp"},
-				MacOS:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://ampcode.com/install.sh", InstallScope: "user", InstalledBinary: "amp"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:@ampcode/cli@latest"},
+				Install: []types.InstallOption{
+					curlOpt(unix, "https://ampcode.com/install.sh", "amp"),
+					miseOpt([]string{"windows"}, "node@24", "npm:@ampcode/cli@latest"),
+				},
 			},
 			{
 				Name:        "Autohand Code",
 				Description: "Open-source terminal-native AI coding agent",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:autohand-cli@latest", InstalledBinary: "autohand"},
-				MacOS:       types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:autohand-cli@latest", InstalledBinary: "autohand"},
-				Windows:     types.OSConfig{InstallMethod: "winget", InstallCommand: "Autohand.AutohandCodeCLI"},
+				Verify:      types.Verify{Binary: "autohand"},
+				Install: []types.InstallOption{
+					miseOpt(unix, "node@24", "npm:autohand-cli@latest"),
+					wingetOpt("Autohand.AutohandCodeCLI"),
+				},
 			},
 			{
 				Name:        "Cortex Code",
 				Description: "Snowflake's terminal AI coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://ai.snowflake.com/static/cc-scripts/install.sh", InstallScope: "user", InstalledBinary: "cortex"},
-				MacOS:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://ai.snowflake.com/static/cc-scripts/install.sh", InstallScope: "user", InstalledBinary: "cortex"},
+				Install:     []types.InstallOption{curlOpt(unix, "https://ai.snowflake.com/static/cc-scripts/install.sh", "cortex")},
 			},
 			{
 				Name:        "crow-cli",
 				Description: "Minimal ACP-native AI coding agent",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:crow-cli[python=3.13]@latest"},
-				MacOS:       types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:crow-cli[python=3.13]@latest"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "uv@latest pipx:crow-cli[python=3.13]@latest"},
+				Install:     []types.InstallOption{miseOpt(all, "uv@latest", "pipx:crow-cli[python=3.13]@latest")},
 			},
 			{
 				Name:        "Cursor CLI",
 				Description: "Cursor's standalone terminal AI coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://cursor.com/install", InstallScope: "user", InstalledBinary: "cursor-agent"},
-				MacOS:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://cursor.com/install", InstallScope: "user", InstalledBinary: "cursor-agent"},
+				Install:     []types.InstallOption{curlOpt(unix, "https://cursor.com/install", "cursor-agent")},
 			},
 			{
 				Name:        "Devin",
 				Description: "Cognition's terminal AI coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:devin@latest", InstalledBinary: "devin"},
-				MacOS:       types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:devin@latest", InstalledBinary: "devin"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:devin@latest"},
+				Verify:      types.Verify{Binary: "devin"},
+				Install:     []types.InstallOption{miseOpt(all, "node@24", "npm:devin@latest")},
 			},
 			{
 				Name:        "fx",
 				Description: "Vercel Labs' tiny native Zig coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://fx.sh/setup.sh", InstallScope: "user", InstalledBinary: "fx"},
-				MacOS:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://fx.sh/setup.sh", InstallScope: "user", InstalledBinary: "fx"},
+				Install:     []types.InstallOption{curlOpt(unix, "https://fx.sh/setup.sh", "fx")},
 			},
 			{
 				Name:        "Harn",
 				Description: "Programming language and runtime for AI coding agents",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://harnlang.com/install.sh", InstallScope: "user", InstalledBinary: "harn"},
-				MacOS:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://harnlang.com/install.sh", InstallScope: "user", InstalledBinary: "harn"},
+				Install:     []types.InstallOption{curlOpt(unix, "https://harnlang.com/install.sh", "harn")},
 			},
 			{
 				Name:        "Junie",
 				Description: "JetBrains' LLM-agnostic terminal AI coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://junie.jetbrains.com/install.sh", InstallScope: "user", InstalledBinary: "junie"},
-				MacOS:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://junie.jetbrains.com/install.sh", InstallScope: "user", InstalledBinary: "junie"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:@jetbrains/junie@latest"},
+				Install: []types.InstallOption{
+					curlOpt(unix, "https://junie.jetbrains.com/install.sh", "junie"),
+					miseOpt([]string{"windows"}, "node@24", "npm:@jetbrains/junie@latest"),
+				},
 			},
 			{
 				Name:        "Kilo",
 				Description: "Open-source terminal AI coding agent",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://kilo.ai/cli/install", InstallScope: "user", InstalledBinary: "kilo"},
-				MacOS:       types.OSConfig{InstallMethod: "brew", InstallCommand: "Kilo-Org/tap/kilo"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24 npm:@kilocode/cli@latest"},
+				Install: []types.InstallOption{
+					curlOpt([]string{"linux"}, "https://kilo.ai/cli/install", "kilo"),
+					brewOpt("Kilo-Org/tap/kilo", false),
+					miseOpt([]string{"windows"}, "node@24", "npm:@kilocode/cli@latest"),
+				},
 			},
 			{
 				Name:        "Kimchi",
 				Description: "Multi-model terminal AI coding agent",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "github:getkimchi/kimchi@latest", InstalledBinary: "kimchi"},
-				MacOS:       types.OSConfig{InstallMethod: "brew", InstallCommand: "getkimchi/tap/kimchi"},
+				Verify:      types.Verify{Binary: "kimchi"},
+				Install: []types.InstallOption{
+					miseOpt([]string{"linux"}, "github:getkimchi/kimchi@latest"),
+					brewOpt("getkimchi/tap/kimchi", false),
+				},
 			},
 			{
 				Name:        "Kiro CLI",
 				Description: "Amazon's terminal AI coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://cli.kiro.dev/install", InstallScope: "user", InstalledBinary: "kiro-cli"},
-				MacOS:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://cli.kiro.dev/install", InstallScope: "user", InstalledBinary: "kiro-cli"},
+				Install:     []types.InstallOption{curlOpt(unix, "https://cli.kiro.dev/install", "kiro-cli")},
 			},
 			{
 				Name:        "Muse Code",
 				Description: "Meta's terminal AI coding agent",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://dev.meta.ai/install.sh", InstallScope: "user", InstalledBinary: "muse"},
-				MacOS:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://dev.meta.ai/install.sh", InstallScope: "user", InstalledBinary: "muse"},
+				Install:     []types.InstallOption{curlOpt(unix, "https://dev.meta.ai/install.sh", "muse")},
 			},
 			{
 				Name:        "Poolside",
 				Description: "Poolside's terminal and ACP AI coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "github:poolsideai/pool@latest"},
-				MacOS:       types.OSConfig{InstallMethod: "mise", InstallCommand: "github:poolsideai/pool@latest"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "github:poolsideai/pool@latest"},
+				Install:     []types.InstallOption{miseOpt(all, "github:poolsideai/pool@latest")},
 			},
 			{
 				Name:        "Stakpak",
 				Description: "Open-source DevOps AI coding agent CLI",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "mise", InstallCommand: "github:stakpak/agent@latest"},
-				MacOS:       types.OSConfig{InstallMethod: "brew", InstallCommand: "stakpak/stakpak/stakpak"},
-				Windows:     types.OSConfig{InstallMethod: "mise", InstallCommand: "github:stakpak/agent@latest"},
+				Install: []types.InstallOption{
+					miseOpt([]string{"linux", "windows"}, "github:stakpak/agent@latest"),
+					brewOpt("stakpak/stakpak/stakpak", false),
+				},
 			},
 			{
 				Name:        "VT Code",
 				Description: "Open-source Rust terminal coding agent",
 				Category:    CategoryAICodingAgents,
 				Default:     false,
-				Linux:       types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://raw.githubusercontent.com/vinhnx/vtcode/main/scripts/install.sh", InstallScope: "user", InstalledBinary: "vtcode"},
-				MacOS:       types.OSConfig{InstallMethod: "brew", InstallCommand: "vinhnx/tap/vtcode"},
+				Install: []types.InstallOption{
+					curlOpt([]string{"linux"}, "https://raw.githubusercontent.com/vinhnx/vtcode/main/scripts/install.sh", "vtcode"),
+					brewOpt("vinhnx/tap/vtcode", false),
+				},
 			},
 		},
 	}
@@ -387,9 +409,9 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 
 		It("shows additional group headings only when apps exist in those categories", func() {
 			settings.ApplicationOverrides = append(settings.ApplicationOverrides,
-				types.CrossPlatformApp{Name: "Herdr", Category: CategoryAIAgentHarnesses, Linux: types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://herdr.dev/install.sh", InstallScope: "user", InstalledBinary: "herdr"}},
-				types.CrossPlatformApp{Name: "Cursor", Category: CategoryAIEditors, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "cursor"}},
-				types.CrossPlatformApp{Name: "Ollama", Category: CategoryLocalModels, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "ollama"}},
+				types.CrossPlatformApp{Name: "Herdr", Category: CategoryAIAgentHarnesses, Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Verify: types.Verify{Binary: "herdr"}, Config: map[string]any{"options": map[string]any{"url": "https://herdr.dev/install.sh"}}}}},
+				types.CrossPlatformApp{Name: "Cursor", Category: CategoryAIEditors, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"cursor"}}}}},
+				types.CrossPlatformApp{Name: "Ollama", Category: CategoryLocalModels, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"ollama"}}}}},
 			)
 			model := NewSetupModel(repo, settings, platform.DetectionResult{OS: "linux"})
 			model.step = StepAIAgents

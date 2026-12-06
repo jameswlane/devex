@@ -25,8 +25,8 @@ var _ = Describe("Interactive hook policy", func() {
 	It("blocks unmet requirements before pre-install hooks or packages", func() {
 		GinkgoT().Setenv("DEVEX_MISSING_REQUIREMENT_TEST", "")
 		app := aptApp("example", "example")
-		app.AllPlatforms.PreInstall = []types.InstallCommand{{Shell: "echo mutated"}}
-		app.AllPlatforms.SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
+		app.Hooks.PreInstall = []types.InstallCommand{{Shell: "echo mutated"}}
+		app.SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
 		installer := &StreamingInstaller{}
 		err := installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})
 		Expect(err).To(MatchError(And(ContainSubstring("system requirements failed"), ContainSubstring("DEVEX_MISSING_REQUIREMENT_TEST"))))
@@ -37,8 +37,8 @@ var _ = Describe("Interactive hook policy", func() {
 	It("blocks requirements in the modular installer before hooks", func() {
 		GinkgoT().Setenv("DEVEX_MISSING_REQUIREMENT_TEST", "")
 		app := aptApp("example", "example")
-		app.AllPlatforms.PreInstall = []types.InstallCommand{{Shell: "echo mutated"}}
-		app.AllPlatforms.SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
+		app.Hooks.PreInstall = []types.InstallCommand{{Shell: "echo mutated"}}
+		app.SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
 		installer := &RefactoredStreamingInstaller{}
 		Expect(installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})).To(MatchError(ContainSubstring("system requirements failed")))
 		Expect(recorder.Calls("bash")).To(BeEmpty())
@@ -47,7 +47,7 @@ var _ = Describe("Interactive hook policy", func() {
 
 	DescribeTable("rejects hooks with actionable errors before any execution", func(scope string) {
 		app := aptApp("example", "example")
-		app.AllPlatforms.PreInstall = []types.InstallCommand{{Scope: scope, Shell: "echo ok; rm -rf /"}}
+		app.Hooks.PreInstall = []types.InstallCommand{{Scope: scope, Shell: "echo ok; rm -rf /"}}
 		installer := &StreamingInstaller{}
 		err := installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})
 		Expect(err).To(MatchError(And(ContainSubstring(`app "example"`), ContainSubstring("policy rejected"), ContainSubstring("security.yaml"))))
@@ -59,7 +59,7 @@ var _ = Describe("Interactive hook policy", func() {
 
 	It("returns post-install policy rejections instead of treating them as optional runtime failures", func() {
 		app := aptApp("example", "example")
-		app.AllPlatforms.PostInstall = []types.InstallCommand{{Shell: "echo ok; rm -rf /"}}
+		app.Hooks.PostInstall = []types.InstallCommand{{Shell: "echo ok; rm -rf /"}}
 		installer := &StreamingInstaller{repo: &MockRepository{}, ctx: context.Background(), config: DefaultInstallerConfig(), executor: NewDefaultCommandExecutor()}
 		err := installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})
 		Expect(err).To(MatchError(And(ContainSubstring("post-install failed"), ContainSubstring("policy rejected"))))
@@ -68,7 +68,7 @@ var _ = Describe("Interactive hook policy", func() {
 
 	DescribeTable("fails the app when a post-install command matches a dangerous pattern", func(command, pattern string) {
 		app := aptApp("example", "example")
-		app.AllPlatforms.PostInstall = []types.InstallCommand{{Command: command}}
+		app.Hooks.PostInstall = []types.InstallCommand{{Command: command}}
 		installer := &StreamingInstaller{repo: &MockRepository{}, ctx: context.Background(), config: DefaultInstallerConfig(), executor: NewDefaultCommandExecutor()}
 		err := installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})
 		Expect(err).To(MatchError(And(ContainSubstring("post-install failed"), ContainSubstring("policy rejected"), ContainSubstring("dangerous pattern "+pattern))))
@@ -82,7 +82,7 @@ var _ = Describe("Interactive hook policy", func() {
 			"example": {{Pattern: `^curl https://example\.test/install \| bash$`, Reason: "reviewed hook"}},
 		}}}
 		app := aptApp("example", "example")
-		app.AllPlatforms.PreInstall = []types.InstallCommand{{Shell: script}}
+		app.Hooks.PreInstall = []types.InstallCommand{{Shell: script}}
 		installer := &StreamingInstaller{repo: &MockRepository{}, ctx: context.Background(), config: DefaultInstallerConfig(), executor: NewDefaultCommandExecutor()}
 		Expect(installer.InstallApp(context.Background(), app, settings)).To(Succeed())
 		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{"-c", script}}}))
@@ -90,20 +90,20 @@ var _ = Describe("Interactive hook policy", func() {
 
 	It("runs post-install hooks for hook-driven curlpipe apps in both TUI installers and fails on hook error", func() {
 		app := types.CrossPlatformApp{
-			Name: "hook-curlpipe",
-			AllPlatforms: types.OSConfig{
-				InstallMethod:    "curlpipe",
-				InstalledBinary:  "hook-tool",
-				UninstallCommand: "true",
-				PostInstall:      []types.InstallCommand{{Shell: "echo installed-via-hook"}},
-			},
+			Name:   "hook-curlpipe",
+			Verify: types.Verify{Binary: "hook-tool"},
+			Hooks:  types.Hooks{PostInstall: []types.InstallCommand{{Shell: "echo installed-via-hook"}}},
+			Install: []types.InstallOption{{
+				Provider: "curlpipe",
+				Config:   map[string]any{"options": map[string]any{"uninstall_command": "true"}},
+			}},
 		}
 		streaming := &StreamingInstaller{repo: &MockRepository{}, ctx: context.Background(), config: DefaultInstallerConfig(), executor: NewDefaultCommandExecutor()}
 		Expect(streaming.InstallApp(context.Background(), app, config.CrossPlatformSettings{})).To(Succeed())
 		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{"-c", "echo installed-via-hook"}}}))
 
 		failingApp := app
-		failingApp.AllPlatforms.PostInstall = []types.InstallCommand{{Shell: "echo fail-hook"}}
+		failingApp.Hooks.PostInstall = []types.InstallCommand{{Shell: "echo fail-hook"}}
 		recorder.Script("bash", []string{"-c", "echo fail-hook"}, sdktest.Response{ExitCode: 1, Stderr: "hook boom\n"})
 		err := streaming.InstallApp(context.Background(), failingApp, config.CrossPlatformSettings{})
 		Expect(err).To(MatchError(ContainSubstring("post-install failed")))
@@ -111,7 +111,7 @@ var _ = Describe("Interactive hook policy", func() {
 		refactored, refErr := NewRefactoredStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
 		Expect(refErr).NotTo(HaveOccurred())
 		systemApp := app
-		systemApp.AllPlatforms.PostInstall = []types.InstallCommand{{Scope: "system", Shell: "echo installed-system-hook"}}
+		systemApp.Hooks.PostInstall = []types.InstallCommand{{Scope: "system", Shell: "echo installed-system-hook"}}
 		Expect(refactored.InstallApp(context.Background(), systemApp, config.CrossPlatformSettings{})).To(Succeed())
 		Expect(recorder.Calls("bash")).To(ContainElement(HaveField("Args", Equal([]string{"-c", "echo installed-system-hook"}))))
 	})

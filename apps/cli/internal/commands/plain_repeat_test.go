@@ -33,7 +33,7 @@ var _ = Describe("Plain repeat installation", func() {
 		repo := mocks.NewMockRepository()
 		Expect(repo.AddApp("jq")).To(Succeed())
 		var output bytes.Buffer
-		err := runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{{Name: "jq", AllPlatforms: types.OSConfig{InstallMethod: "dnf", InstallCommand: "jq"}}}, repo, config.CrossPlatformSettings{}, nil)
+		err := runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{{Name: "jq", Install: []types.InstallOption{{Provider: "dnf", Config: map[string]any{"packages": []string{"jq"}}}}}}, repo, config.CrossPlatformSettings{}, nil)
 		if queryFails {
 			Expect(err).To(HaveOccurred())
 			Expect(output.String()).To(ContainSubstring("native query failed"))
@@ -49,7 +49,7 @@ var _ = Describe("Plain repeat installation", func() {
 		}
 	}, Entry("installed", true, false), Entry("stale tracking", false, false), Entry("query failure", false, true))
 
-	DescribeTable("asks the native manager about tracked applications", func(method string, cfg types.OSConfig, query string) {
+	DescribeTable("asks the native manager about tracked applications", func(method string, opt types.InstallOption, query string) {
 		oldInstaller := nativeInstaller
 		DeferCleanup(func() { nativeInstaller = oldInstaller })
 		probe := &queryRecorder{}
@@ -57,16 +57,16 @@ var _ = Describe("Plain repeat installation", func() {
 			Expect(requested).To(Equal(method))
 			return probe
 		}
-		cfg.InstallMethod = method
-		present, err := nativeApplicationInstalled(context.Background(), types.CrossPlatformApp{Name: "jq", AllPlatforms: cfg})
+		opt.Provider = method
+		present, err := nativeApplicationInstalled(context.Background(), types.CrossPlatformApp{Name: "jq", Install: []types.InstallOption{opt}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(present).To(BeTrue())
 		Expect(probe.queries).To(Equal([]string{query}))
 	},
-		Entry("apt", "apt", types.OSConfig{InstallCommand: "jq"}, "jq"),
-		Entry("dnf", "dnf", types.OSConfig{InstallCommand: "jq"}, "jq"),
-		Entry("pacman", "pacman", types.OSConfig{InstallCommand: "jq"}, "jq"),
-		Entry("pacman with structured packages", "pacman", types.OSConfig{Packages: []string{"jq", "yq"}}, "pacman install 'jq' 'yq'"),
+		Entry("apt", "apt", types.InstallOption{Config: map[string]any{"packages": []string{"jq"}}}, "apt install 'jq'"),
+		Entry("dnf", "dnf", types.InstallOption{Config: map[string]any{"packages": []string{"jq"}}}, "dnf install 'jq'"),
+		Entry("pacman", "pacman", types.InstallOption{Config: map[string]any{"packages": []string{"jq"}}}, "pacman install 'jq'"),
+		Entry("pacman with structured packages", "pacman", types.InstallOption{Config: map[string]any{"packages": []string{"jq", "yq"}}}, "pacman install 'jq' 'yq'"),
 	)
 })
 

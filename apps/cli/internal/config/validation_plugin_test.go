@@ -18,6 +18,7 @@ import (
 type stubChecker struct {
 	settings map[string][]pluginschema.Finding
 	commands map[string][]pluginschema.Finding
+	sections map[string][]pluginschema.Finding
 	asked    []string
 }
 
@@ -36,6 +37,16 @@ func (s *stubChecker) CheckPluginCommand(_ context.Context, file, app, field, co
 	s.asked = append(s.asked, field+"="+command)
 	findings := make([]pluginschema.Finding, 0, len(s.commands[command]))
 	for _, finding := range s.commands[command] {
+		finding.File, finding.App, finding.Field = file, app, field+finding.Field
+		findings = append(findings, finding)
+	}
+	return findings
+}
+
+func (s *stubChecker) CheckProviderSection(_ context.Context, file, app, field, provider string, section map[string]any) []pluginschema.Finding {
+	s.asked = append(s.asked, field+"="+provider)
+	findings := make([]pluginschema.Finding, 0, len(s.sections[provider]))
+	for _, finding := range s.sections[provider] {
 		finding.File, finding.App, finding.Field = file, app, field+finding.Field
 		findings = append(findings, finding)
 	}
@@ -97,14 +108,27 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 	It("checks the provider section every catalog plugin command carries", func() {
 		apps := []types.CrossPlatformApp{{
 			Name: "Docker",
-			Linux: types.OSConfig{
-				InstallMethod:    "plugin",
-				InstallCommand:   "package-manager-docker ensure-installed --add-user",
-				UninstallCommand: "package-manager-docker remove-engine",
-				Alternatives: []types.OSConfig{{
-					InstallMethod:  "plugin",
-					InstallCommand: "package-manager-docker ensure-installed --add-users",
-				}},
+			Install: []types.InstallOption{
+				{
+					Provider:  "plugin",
+					Platforms: []string{"linux"},
+					Config: map[string]any{
+						"packages": []string{"package-manager-docker", "ensure-installed"},
+						"options": map[string]any{
+							"flags":             []string{"--add-user"},
+							"uninstall_command": "package-manager-docker remove-engine",
+						},
+					},
+				},
+				{
+					ID:        "plugin-alt",
+					Provider:  "plugin",
+					Platforms: []string{"linux"},
+					Config: map[string]any{
+						"packages": []string{"package-manager-docker", "ensure-installed"},
+						"options":  map[string]any{"flags": []string{"--add-users"}},
+					},
+				},
 			},
 		}}
 		checker := &stubChecker{commands: map[string][]pluginschema.Finding{
@@ -118,23 +142,37 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, apps, sources)
 
 		Expect(checker.asked).To(ContainElements(
-			"linux.install_command=package-manager-docker ensure-installed --add-user",
-			"linux.uninstall_command=package-manager-docker remove-engine",
-			"linux.alternatives[0].install_command=package-manager-docker ensure-installed --add-users",
+			"install[0].plugin.packages=package-manager-docker ensure-installed --add-user",
+			"install[0].plugin.options.uninstall_command=package-manager-docker remove-engine",
+			"install[1].plugin.packages=package-manager-docker ensure-installed --add-users",
 		))
 		Expect(diagnostics).To(HaveLen(1))
 		Expect(diagnostics[0].File).To(Equal("applications/development/docker.yaml"))
-		Expect(diagnostics[0].Field).To(Equal("Docker linux.alternatives[0].install_command/add_users"))
+		Expect(diagnostics[0].Field).To(Equal("Docker install[1].plugin.packages/add_users"))
 	})
 
-	It("ignores install commands that do not run a named plugin", func() {
+	It("checks provider sections on non-plugin options through CheckProviderSection", func() {
 		apps := []types.CrossPlatformApp{{
-			Name:  "LazyDocker",
-			Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "lazydocker"},
+			Name: "LazyDocker",
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"lazydocker"}},
+			}},
 		}}
-		checker := &stubChecker{}
-		Expect(config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, apps, nil)).To(BeEmpty())
-		Expect(checker.asked).To(BeEmpty())
+		checker := &stubChecker{sections: map[string][]pluginschema.Finding{
+			"apt": {{
+				Plugin:  "package-manager-apt",
+				Field:   "/options/unknown_flag",
+				Message: "additional properties not allowed",
+			}},
+		}}
+		sources := map[string]string{"lazydocker": "applications/development/lazydocker.yaml"}
+		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, apps, sources)
+		Expect(checker.asked).To(ContainElement("install[0].apt=apt"))
+		Expect(diagnostics).To(HaveLen(1))
+		Expect(diagnostics[0].File).To(Equal("applications/development/lazydocker.yaml"))
+		Expect(diagnostics[0].Field).To(Equal("LazyDocker install[0].apt/options/unknown_flag"))
 	})
 
 	It("validates nothing when the plugin system is unavailable", func() {
@@ -166,10 +204,14 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 			gated.Plugins = nil
 			gated.ApplicationOverrides = []types.CrossPlatformApp{{
 				Name: "Docker",
-				Linux: types.OSConfig{
-					InstallMethod:  "plugin",
-					InstallCommand: "package-manager-docker ensure-installed --add-users",
-				},
+				Install: []types.InstallOption{{
+					Provider:  "plugin",
+					Platforms: []string{"linux"},
+					Config: map[string]any{
+						"packages": []string{"package-manager-docker", "ensure-installed"},
+						"options":  map[string]any{"flags": []string{"--add-users"}},
+					},
+				}},
 			}}
 			checker := &stubChecker{commands: map[string][]pluginschema.Finding{
 				"package-manager-docker ensure-installed --add-users": {{
@@ -181,7 +223,7 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 			err := config.RequirePluginConfig(ctx, checker, gated)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(definition))
-			Expect(err.Error()).To(ContainSubstring("Docker linux.install_command/add_users"))
+			Expect(err.Error()).To(ContainSubstring("Docker install[0].plugin.packages/add_users"))
 			Expect(err.Error()).To(ContainSubstring("unsupported flag --add-users"))
 		})
 

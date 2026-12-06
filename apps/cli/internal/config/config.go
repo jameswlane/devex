@@ -852,8 +852,8 @@ func (s *CrossPlatformSettings) GetApplicationByName(name string) (*types.AppCon
 		if strings.ToLower(strings.TrimSpace(legacyApp.Name)) == normalizedName {
 			return &legacyApp, nil
 		}
-		osConfig := app.GetOSConfig()
-		if strings.ToLower(strings.TrimSpace(osConfig.InstallCommand)) == normalizedName {
+		opt := app.SelectedOption()
+		if strings.ToLower(strings.TrimSpace(opt.InstallCommand())) == normalizedName {
 			return &legacyApp, nil
 		}
 	}

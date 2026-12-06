@@ -248,7 +248,7 @@ func CheckDependencies(ctx context.Context, dependencies []Dependency) error {
 }
 
 // CheckAndInstallPlatformDependencies checks platform-specific dependencies and installs missing ones
-func (dc *DependencyChecker) CheckAndInstallPlatformDependencies(ctx context.Context, osConfig types.OSConfig, dryRun bool) error {
+func (dc *DependencyChecker) CheckAndInstallPlatformDependencies(ctx context.Context, opt types.InstallOption, dryRun bool) error {
 	startTime := time.Now()
 	defer func() {
 		validationDuration := time.Since(startTime)
@@ -258,20 +258,19 @@ func (dc *DependencyChecker) CheckAndInstallPlatformDependencies(ctx context.Con
 
 	log.Info("Starting platform dependency validation", "platform_os", dc.platform.OS, "platform_distribution", dc.platform.Distribution)
 
-	// Find platform requirements for current OS
 	var platformDeps []string
-	var matchedOS string
-	for _, req := range osConfig.PlatformRequirements {
-		if req.OS == dc.platform.Distribution || req.OS == dc.platform.OS {
-			platformDeps = req.PlatformDependencies
-			matchedOS = req.OS
-			log.Info("Found matching platform requirements", "matched_os", matchedOS, "dependencies", platformDeps, "total_requirements", len(osConfig.PlatformRequirements))
-			break
-		}
+	detected := platform.DetectionResult{
+		OS:           dc.platform.OS,
+		Distribution: dc.platform.Distribution,
+		Version:      dc.platform.Version,
+		Architecture: dc.platform.Architecture,
+	}
+	if len(opt.DependsOn) > 0 && opt.MatchesHost(dc.platform.OS, detected) {
+		platformDeps = opt.DependsOn
 	}
 
 	if len(platformDeps) == 0 {
-		log.Info("No platform-specific dependencies required", "checked_requirements", len(osConfig.PlatformRequirements))
+		log.Info("No platform-specific dependencies required", "checked_platforms", len(opt.Platforms))
 		return nil
 	}
 

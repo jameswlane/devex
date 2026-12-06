@@ -39,20 +39,16 @@ var _ = Describe("List Command", func() {
 						Description: "Version control system",
 						Category:    "development",
 						Default:     true,
-						Linux: types.OSConfig{
-							InstallMethod: "apt",
-						},
+						Install:     []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}}},
 					},
 					{
 						Name:        "docker",
 						Description: "Container platform",
 						Category:    "development",
 						Default:     false,
-						Linux: types.OSConfig{
-							InstallMethod: "apt",
-							Alternatives: []types.OSConfig{
-								{InstallMethod: "docker"},
-							},
+						Install: []types.InstallOption{
+							{Provider: "apt", Platforms: []string{"linux"}},
+							{Provider: "docker", Platforms: []string{"linux"}},
 						},
 					},
 				},
@@ -63,9 +59,7 @@ var _ = Describe("List Command", func() {
 						Name:        "mysql",
 						Description: "MySQL database",
 						Category:    "databases",
-						Linux: types.OSConfig{
-							InstallMethod: "docker",
-						},
+						Install:     []types.InstallOption{{Provider: "docker", Platforms: []string{"linux"}}},
 					},
 				},
 			},
@@ -168,11 +162,11 @@ var _ = Describe("List Command", func() {
 			It("keeps catalog and saved definitions alongside name-only records", func() {
 				settings.Terminal.Development = []types.CrossPlatformApp{{
 					Name: "mise", Category: "development",
-					AllPlatforms: types.OSConfig{InstallMethod: "curlpipe"},
+					Install: []types.InstallOption{{Provider: "curlpipe"}},
 				}}
 				saved := types.CrossPlatformApp{
 					Name: "mise-rust", Category: "languages",
-					AllPlatforms: types.OSConfig{InstallMethod: "mise"},
+					Install: []types.InstallOption{{Provider: "mise"}},
 				}
 				data, err := json.Marshal(saved)
 				Expect(err).NotTo(HaveOccurred())
@@ -536,18 +530,14 @@ func createTestSettings() config.CrossPlatformSettings {
 					Description: "Version control system",
 					Category:    "development",
 					Default:     true,
-					Linux: types.OSConfig{
-						InstallMethod: "apt",
-					},
+					Install:     []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}}},
 				},
 				{
 					Name:        "docker",
 					Description: "Container platform",
 					Category:    "development",
 					Default:     false,
-					Linux: types.OSConfig{
-						InstallMethod: "docker",
-					},
+					Install:     []types.InstallOption{{Provider: "docker", Platforms: []string{"linux"}}},
 				},
 			},
 		},

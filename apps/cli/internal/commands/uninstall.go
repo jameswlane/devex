@@ -266,7 +266,7 @@ func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSet
 	// (including legacy manager-only receipts) win over channel preferences.
 	normalized := normalizeInstallLookup(name)
 	for _, entry := range settings.GetAllApps() {
-		if normalizeInstallLookup(entry.Name) == normalized || normalizeInstallLookup(entry.GetOSConfig().InstallCommand) == normalized {
+		if normalizeInstallLookup(entry.Name) == normalized || normalizeInstallLookup(entry.SelectedOption().InstallCommand()) == normalized {
 			entryReceipt, hasEntryReceipt := receipt, hasReceipt
 			if !hasEntryReceipt {
 				entryReceipt, hasEntryReceipt = inventory.ReadReceipt(repo, entry.Name)

@@ -300,7 +300,7 @@ func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.C
 	isPrerequisite := map[string]bool{}
 	for _, app := range apps {
 		appKey := normalizeInstallLookup(app.Name)
-		for _, name := range app.GetOSConfig().SandboxPrerequisites {
+		for _, name := range app.SelectedOption().SandboxPrerequisites {
 			key := normalizeInstallLookup(name)
 			if key == "" || key == appKey || isPrerequisite[key] {
 				continue
@@ -388,8 +388,8 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 		if err := orgPolicy.CheckApp(app); err != nil {
 			violations = append(violations, err.Error())
 		}
-		c := app.GetOSConfig()
-		deps := append([]string{}, c.Dependencies...)
+		opt := app.SelectedOption()
+		deps := append([]string{}, opt.DependsOn...)
 		for _, dep := range deps {
 			if dependency, ok := byName[aliases[normalizeInstallLookup(dep)]]; ok {
 				if err := visit(dependency); err != nil {
@@ -398,22 +398,22 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 			}
 		}
 		effects := []string{"package_install"}
-		if len(c.PreInstall) > 0 {
+		if len(opt.Hooks.PreInstall) > 0 {
 			effects = append(effects, "pre_install_hooks")
 		}
-		if len(c.PostInstall) > 0 {
+		if len(opt.Hooks.PostInstall) > 0 {
 			effects = append(effects, "post_install_hooks")
 		}
-		if len(c.ConfigFiles) > 0 {
+		if len(opt.ConfigFiles) > 0 {
 			effects = append(effects, "configuration_files")
 		}
-		if len(c.Themes) > 0 {
+		if len(opt.Themes) > 0 {
 			effects = append(effects, "themes")
 		}
-		if len(c.CleanupFiles) > 0 {
+		if len(opt.CleanupFiles()) > 0 {
 			effects = append(effects, "cleanup_files")
 		}
-		if len(c.AptSources) > 0 || c.BrewTap != "" {
+		if len(opt.AptSources()) > 0 || opt.BrewTap() != "" {
 			effects = append(effects, "package_sources")
 		}
 		for i, dep := range deps {
@@ -423,17 +423,17 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 		}
 		result.Apps = append(result.Apps, PlannedApp{
 			Name:           app.Name,
-			Method:         c.InstallMethod,
+			Method:         opt.Provider,
 			Channel:        app.SelectedChannel(),
 			Channels:       availablePlanChannels(app),
-			Plugin:         types.InstallPluginName(c.InstallMethod, c.InstallCommand),
+			Plugin:         types.InstallPluginName(opt.Provider, opt.InstallCommand()),
 			Dependencies:   deps,
 			Effects:        effects,
 			Privileges:     "unknown",
 			UnknownEffects: true,
 		})
 		result.DependencyOrder = append(result.DependencyOrder, app.Name)
-		if config.ClassifyInstallMethod(c.InstallMethod) != config.MethodSupported {
+		if config.ClassifyInstallMethod(opt.Provider) != config.MethodSupported {
 			result.Warnings = append(result.Warnings, "unsupported install method")
 		}
 		return nil
@@ -481,8 +481,8 @@ func Effective(ctx context.Context, s config.CrossPlatformSettings) (EffectiveCo
 		if err := ctx.Err(); err != nil {
 			return result, APIError(err)
 		}
-		c := app.GetOSConfig()
-		result.Applications = append(result.Applications, EffectiveApp{Name: app.Name, Method: c.InstallMethod, Default: app.Default})
+		opt := app.SelectedOption()
+		result.Applications = append(result.Applications, EffectiveApp{Name: app.Name, Method: opt.Provider, Default: app.Default})
 	}
 	return result, nil
 }

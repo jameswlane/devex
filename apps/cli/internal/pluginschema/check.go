@@ -141,6 +141,32 @@ func (c *Checker) CheckPluginCommand(ctx context.Context, file, app, field, comm
 	return findings
 }
 
+// CheckProviderSection validates the provider-owned section of a catalog
+// install option against that provider plugin's item schema. When the plugin is
+// not installed yet or publishes no item schema, nothing is reported (matching
+// CheckPluginCommand on a fresh machine).
+func (c *Checker) CheckProviderSection(ctx context.Context, file, app, field, provider string, section map[string]any) []Finding {
+	if len(section) == 0 || provider == "" || provider == types.InstallMethodPlugin {
+		return nil
+	}
+	plugin := "package-manager-" + provider
+	doc, err := c.load(ctx, plugin)
+	if err != nil || doc.Item == nil {
+		return nil
+	}
+	var findings []Finding
+	for _, issue := range ValidateShape(doc.Item, toAny(section)) {
+		findings = append(findings, Finding{
+			Plugin:  plugin,
+			File:    file,
+			App:     app,
+			Field:   field + issue.Pointer,
+			Message: issue.Message,
+		})
+	}
+	return findings
+}
+
 // providerSchema is a settings schema without the properties the CLI consumes
 // itself. A flag of such a name is not a provider setting, and the provider
 // refuses it at run time, so validation must refuse it too.

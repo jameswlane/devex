@@ -85,13 +85,18 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 		Expect(result.Valid).To(BeTrue(), "diagnostics: %+v", result.Diagnostics)
 		Expect(result.Warnings).To(BeZero())
 
+		ubuntu := platform.DetectionResult{
+			OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64",
+		}
 		for name, app := range connectors {
 			Expect(app.Default).To(BeFalse(), name)
 			Expect(app.Category).To(Equal("AI Agent Connectors"), name)
-			Expect(app.Linux.OfficialSupport).To(BeTrue(), name)
-			Expect(app.Linux.InstalledBinary).NotTo(BeEmpty(), name)
-			Expect(app.Linux.ConfigFiles).To(BeEmpty(), name)
-			Expect(app.Linux.CleanupFiles).To(BeEmpty(), name)
+			opt, ok := app.SelectedOptionForPlatform("linux", ubuntu)
+			Expect(ok).To(BeTrue(), name)
+			Expect(opt.Official).To(BeTrue(), name)
+			Expect(opt.InstalledBinary()).NotTo(BeEmpty(), name)
+			Expect(opt.ConfigFiles).To(BeEmpty(), name)
+			Expect(opt.CleanupFiles()).To(BeEmpty(), name)
 		}
 	})
 
@@ -99,17 +104,18 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 		func(name, wantMethod, wantTarget, wantUninstall string, wantDeps []string) {
 			app, ok := connectors[name]
 			Expect(ok).To(BeTrue(), name)
-			cfg := app.LinuxConfigForPlatform(platform.DetectionResult{
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
 				OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64",
 			})
-			Expect(cfg.InstallMethod).To(Equal(wantMethod))
+			Expect(ok).To(BeTrue(), name)
+			Expect(opt.Provider).To(Equal(wantMethod))
 			if wantMethod == "mise" {
-				Expect(cfg.InstallCommand).To(Equal(wantTarget))
+				Expect(opt.InstallCommand()).To(Equal(wantTarget))
 			} else {
-				Expect(cfg.DownloadURL).To(Equal(wantTarget))
+				Expect(opt.DownloadURL()).To(Equal(wantTarget))
 			}
-			Expect(cfg.UninstallCommand).To(Equal(wantUninstall))
-			Expect(cfg.Dependencies).To(Equal(wantDeps))
+			Expect(opt.UninstallCommand()).To(Equal(wantUninstall))
+			Expect(opt.DependsOn).To(Equal(wantDeps))
 			for _, dep := range wantDeps {
 				if dep == "mise" {
 					continue // bootstrapped by the mise plugin, not a catalog app
@@ -142,10 +148,15 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 
 	DescribeTable("installs each wrapped agent before its connector, only when it is missing (#721)",
 		func(name, binary, agent string) {
-			for _, platform := range []string{"linux", "macos"} {
-				Expect(connectors[name].Linux.PostInstall).To(BeEmpty(), name)
-				Expect(connectors[name].MacOS.PostInstall).To(BeEmpty(), name)
-				if platform == "macos" {
+			ubuntu := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64"}
+			for _, plat := range []string{"linux", "macos"} {
+				linuxOpt, ok := connectors[name].SelectedOptionForPlatform("linux", ubuntu)
+				Expect(ok).To(BeTrue(), name)
+				Expect(linuxOpt.Hooks.PostInstall).To(BeEmpty(), name)
+				macOpt, ok := connectors[name].SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
+				Expect(ok).To(BeTrue(), name)
+				Expect(macOpt.Hooks.PostInstall).To(BeEmpty(), name)
+				if plat == "macos" {
 					DeferCleanup(types.PinCatalogOSForTesting("darwin"))
 				}
 				bin := GinkgoT().TempDir()
@@ -157,11 +168,11 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 				}
 				Expect(os.WriteFile(filepath.Join(bin, node), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
 				plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
-				Expect(err).NotTo(HaveOccurred(), platform)
-				Expect(plan.DependencyOrder).To(ContainElement(agent), platform)
-				Expect(slices.Index(plan.DependencyOrder, agent)).To(BeNumerically("<", slices.Index(plan.DependencyOrder, name)), platform)
+				Expect(err).NotTo(HaveOccurred(), plat)
+				Expect(plan.DependencyOrder).To(ContainElement(agent), plat)
+				Expect(slices.Index(plan.DependencyOrder, agent)).To(BeNumerically("<", slices.Index(plan.DependencyOrder, name)), plat)
 				// The connector's own mise command installs node@24.
-				Expect(plan.DependencyOrder).NotTo(ContainElement("Node.js"), platform)
+				Expect(plan.DependencyOrder).NotTo(ContainElement("Node.js"), plat)
 
 				shim := binary
 				if runtime.GOOS == "windows" {
@@ -169,9 +180,9 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 				}
 				Expect(os.WriteFile(filepath.Join(bin, shim), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
 				plan, err = agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
-				Expect(err).NotTo(HaveOccurred(), platform)
-				Expect(plan.DependencyOrder).NotTo(ContainElement(agent), platform)
-				Expect(plan.DependencyOrder).To(ContainElement(name), platform)
+				Expect(err).NotTo(HaveOccurred(), plat)
+				Expect(plan.DependencyOrder).NotTo(ContainElement(agent), plat)
+				Expect(plan.DependencyOrder).To(ContainElement(name), plat)
 			}
 		},
 		Entry("pi-acp", "pi-acp", "pi", "Pi"),

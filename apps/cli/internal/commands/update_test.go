@@ -76,8 +76,21 @@ var _ = Describe("Package maintenance commands", func() {
 	var out, diagnostics bytes.Buffer
 	var recorder *maintenanceRecorder
 	var initialized int
-	app := func(name, manager, command string) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Category: "Tools", Default: true, AllPlatforms: types.OSConfig{InstallMethod: manager, InstallCommand: command}}
+	app := func(name, manager, pkg string) types.CrossPlatformApp {
+		cfg := map[string]any{}
+		if pkg != "" {
+			cfg["packages"] = []string{pkg}
+		}
+		return types.CrossPlatformApp{Name: name, Category: "Tools", Default: true, Install: []types.InstallOption{{Provider: manager, Config: cfg}}}
+	}
+	appWithFlags := func(name, manager string, packages, flags []string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{
+			Name: name, Category: "Tools", Default: true,
+			Install: []types.InstallOption{{
+				Provider: manager,
+				Config:   map[string]any{"packages": packages, "options": map[string]any{"flags": flags}},
+			}},
+		}
 	}
 	run := func(action string, args ...string) error {
 		cmd := newPackageMaintenanceCmd(action, settings, nil)
@@ -90,7 +103,7 @@ var _ = Describe("Package maintenance commands", func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
-		settings = config.CrossPlatformSettings{Terminal: config.TerminalApplicationsConfig{Utilities: []types.CrossPlatformApp{app("Git", "apt", "apt install git"), app("Curl", "apt", "curl"), app("Editor", "dnf", "editor")}}}
+		settings = config.CrossPlatformSettings{Terminal: config.TerminalApplicationsConfig{Utilities: []types.CrossPlatformApp{app("Git", "apt", "git"), app("Curl", "apt", "curl"), app("Editor", "dnf", "editor")}}}
 		recorder = &maintenanceRecorder{}
 		initialized = 0
 		out.Reset()
@@ -182,21 +195,15 @@ func main() {
 		Expect(out.String()).To(ContainSubstring(`Native invocation: winget upgrade "Git.Git"`))
 	})
 	It("upgrades the packages a structured definition installs and keeps winget scope", func() {
-		structured := app("Docker", "winget", "")
-		structured.AllPlatforms.Packages = []string{"Docker.DockerDesktop"}
-		structured.AllPlatforms.Options = []string{"--scope=machine"}
-		legacy := app("Git", "winget", "Git.Git --scope machine")
-		settings.Terminal.Utilities = []types.CrossPlatformApp{structured, legacy}
+		structured := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"})
+		second := appWithFlags("Git", "winget", []string{"Git.Git"}, []string{"--scope", "machine"})
+		settings.Terminal.Utilities = []types.CrossPlatformApp{structured, second}
 		Expect(run("upgrade", "Docker", "Git", "--dry-run")).To(Succeed())
 		Expect(out.String()).To(ContainSubstring(`Plugin invocation: devex-plugin-package-manager-winget "upgrade" "--scope=machine" "Docker.DockerDesktop" "Git.Git"` + "\n"))
 	})
 	It("groups winget upgrades separately by scope", func() {
-		machine := app("Docker", "winget", "")
-		machine.AllPlatforms.Packages = []string{"Docker.DockerDesktop"}
-		machine.AllPlatforms.Options = []string{"--scope=machine"}
-		user := app("JQ", "winget", "")
-		user.AllPlatforms.Packages = []string{"jqlang.jq"}
-		user.AllPlatforms.Options = []string{"--scope=user"}
+		machine := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"})
+		user := appWithFlags("JQ", "winget", []string{"jqlang.jq"}, []string{"--scope=user"})
 		unscoped := app("Git", "winget", "Git.Git")
 		settings.Terminal.Utilities = []types.CrossPlatformApp{machine, user, unscoped}
 		Expect(run("upgrade", "Docker", "JQ", "Git", "--dry-run")).To(Succeed())
@@ -205,12 +212,8 @@ func main() {
 		Expect(out.String()).To(ContainSubstring(`Plugin invocation: devex-plugin-package-manager-winget "upgrade" "--scope=user" "jqlang.jq"` + "\n"))
 	})
 	It("rejects conflicting winget scopes and accepts repeated identical scopes", func() {
-		conflicting := app("Docker", "winget", "")
-		conflicting.AllPlatforms.Packages = []string{"Docker.DockerDesktop"}
-		conflicting.AllPlatforms.Options = []string{"--scope=user", "--scope=machine"}
-		repeated := app("JQ", "winget", "")
-		repeated.AllPlatforms.Packages = []string{"jqlang.jq"}
-		repeated.AllPlatforms.Options = []string{"--scope=user", "--scope", "user"}
+		conflicting := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--scope=user", "--scope=machine"})
+		repeated := appWithFlags("JQ", "winget", []string{"jqlang.jq"}, []string{"--scope=user", "--scope", "user"})
 		settings.Terminal.Utilities = []types.CrossPlatformApp{conflicting, repeated}
 		Expect(run("upgrade", "Docker", "--dry-run")).To(MatchError(ContainSubstring(`conflicting --scope values "user" and "machine"`)))
 		Expect(out.String()).NotTo(ContainSubstring("Plugin invocation"))
@@ -219,18 +222,15 @@ func main() {
 		Expect(out.String()).To(ContainSubstring(`Plugin invocation: devex-plugin-package-manager-winget "upgrade" "--scope=user" "jqlang.jq"` + "\n"))
 	})
 	It("refuses a structured Zypper pattern upgrade instead of upgrading a package", func() {
-		pattern := app("Devel", "zypper", "")
-		pattern.AllPlatforms.Packages = []string{"devel_basis"}
-		pattern.AllPlatforms.Options = []string{"--type=pattern"}
+		pattern := appWithFlags("Devel", "zypper", []string{"devel_basis"}, []string{"--type=pattern"})
 		settings.Terminal.Utilities = []types.CrossPlatformApp{pattern}
 		Expect(run("upgrade", "Devel", "--dry-run")).To(MatchError(ContainSubstring("unsafe package identifier")))
 		Expect(out.String()).NotTo(ContainSubstring("Plugin invocation"))
 	})
-	It("rejects a definition that mixes packages and install_command", func() {
-		mixed := app("Git", "apt", "git")
-		mixed.AllPlatforms.Packages = []string{"git"}
-		settings.Terminal.Utilities = []types.CrossPlatformApp{mixed}
-		Expect(run("upgrade", "Git", "--dry-run")).To(MatchError(ContainSubstring("use packages or install_command, not both")))
+	It("rejects an unsupported flag on a structured definition", func() {
+		bad := appWithFlags("Git", "apt", []string{"git"}, []string{"--allow-unauthenticated"})
+		settings.Terminal.Utilities = []types.CrossPlatformApp{bad}
+		Expect(run("upgrade", "Git", "--dry-run")).To(MatchError(ContainSubstring("unsupported apt package option")))
 	})
 	It("reports unsupported managers without broadening package scope", func() {
 		settings.Terminal.Utilities = append(settings.Terminal.Utilities, app("World", "emerge", "world"))
@@ -274,12 +274,12 @@ func main() {
 			Name:     "Claude Code",
 			Category: "AI Coding Agents",
 			Default:  false,
-			AllPlatforms: types.OSConfig{
-				InstallMethod: "curlpipe",
-				DownloadURL:   "https://claude.ai/install.sh",
-				InstallScope:  "user",
-				SelfUpdating:  true,
-			},
+			Install: []types.InstallOption{{
+				Provider:     "curlpipe",
+				Scope:        "user",
+				SelfUpdating: true,
+				Config:       map[string]any{"options": map[string]any{"url": "https://claude.ai/install.sh"}},
+			}},
 		}
 		settings.Terminal.Utilities = append(settings.Terminal.Utilities, claude)
 

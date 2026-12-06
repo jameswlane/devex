@@ -29,7 +29,7 @@ var _ = Describe("Profile commands", func() {
 	app := func(profile, name string) {
 		dir := filepath.Join(settings.ProfileDirs(profile)["user"], "applications")
 		Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
-		content := "name: " + name + "\ndescription: x\ncategory: Utilities\ndefault: true\nlinux:\n  install_method: apt\n  install_command: " + name + "\n"
+		content := "name: " + name + "\ndescription: x\ncategory: Utilities\ndefault: true\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [" + name + "]\n"
 		Expect(os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(content), 0o600)).To(Succeed())
 	}
 	execute := func(args ...string) error {

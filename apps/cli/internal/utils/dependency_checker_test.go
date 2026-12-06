@@ -61,63 +61,51 @@ var _ = Describe("DependencyChecker", func() {
 	Describe("Package Name Validation", func() {
 		Context("when checking valid package names", func() {
 			It("should accept valid package names", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"curl", "git", "gnupg2", "build-essential"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"curl", "git", "gnupg2", "build-essential"},
 				}
 
 				// This should not error due to validation
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 			})
 
 			It("should accept package names with common characters", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"lib-test", "test+plus", "test.dot", "test_underscore"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"lib-test", "test+plus", "test.dot", "test_underscore"},
 				}
 
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 			})
 		})
 
 		Context("when checking invalid package names", func() {
 			It("should reject empty package names", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{""},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{""},
 				}
 
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, false)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, false)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("dependency validation failed for package"))
 				Expect(err.Error()).To(ContainSubstring("package name cannot be empty"))
 			})
 
 			It("should reject package names with invalid characters", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"test;rm -rf /"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"test;rm -rf /"},
 				}
 
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, false)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, false)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("dependency validation failed for package"))
 				Expect(err.Error()).To(ContainSubstring("contains invalid characters"))
@@ -129,16 +117,13 @@ var _ = Describe("DependencyChecker", func() {
 					longPackageName = "a" + longPackageName[1:]
 				}
 
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{longPackageName},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{longPackageName},
 				}
 
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, false)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, false)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("dependency validation failed for package"))
 				Expect(err.Error()).To(ContainSubstring("package name too long"))
@@ -149,59 +134,46 @@ var _ = Describe("DependencyChecker", func() {
 	Describe("Platform Matching", func() {
 		Context("when platform requirements match current platform", func() {
 			It("should find matching requirements for distribution", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"curl"},
-						},
-						{
-							OS:                   "ubuntu",
-							PlatformDependencies: []string{"wget"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian", "ubuntu"},
+					DependsOn: []string{"curl"},
 				}
 
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 			})
 
 			It("should find matching requirements for OS", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "linux",
-							PlatformDependencies: []string{"curl"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					DependsOn: []string{"curl"},
 				}
 
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 			})
 		})
 
 		Context("when platform requirements don't match", func() {
-			It("should skip when no platform requirements", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{},
+			It("should skip when no dependencies", func() {
+				opt := types.InstallOption{
+					Provider: "apt",
 				}
 
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, false)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, false)
 				Expect(err).NotTo(HaveOccurred())
 			})
 
 			It("should skip when platform doesn't match", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "windows",
-							PlatformDependencies: []string{"curl"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "winget",
+					Platforms: []string{"windows"},
+					DependsOn: []string{"curl"},
 				}
 
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, false)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, false)
 				Expect(err).NotTo(HaveOccurred())
 			})
 		})
@@ -212,16 +184,13 @@ var _ = Describe("DependencyChecker", func() {
 			cancelCtx, cancel := context.WithCancel(context.Background())
 			cancel() // Cancel immediately
 
-			osConfig := types.OSConfig{
-				PlatformRequirements: []types.PlatformRequirement{
-					{
-						OS:                   "debian",
-						PlatformDependencies: []string{"curl"},
-					},
-				},
+			opt := types.InstallOption{
+				Provider:  "apt",
+				Platforms: []string{"debian"},
+				DependsOn: []string{"curl"},
 			}
 
-			err := depChecker.CheckAndInstallPlatformDependencies(cancelCtx, osConfig, false)
+			err := depChecker.CheckAndInstallPlatformDependencies(cancelCtx, opt, false)
 			// Should handle context cancellation gracefully
 			Expect(err).To(Or(BeNil(), HaveOccurred()))
 		})
@@ -229,16 +198,13 @@ var _ = Describe("DependencyChecker", func() {
 
 	Describe("Dry Run Mode", func() {
 		It("should not install packages in dry run mode", func() {
-			osConfig := types.OSConfig{
-				PlatformRequirements: []types.PlatformRequirement{
-					{
-						OS:                   "debian",
-						PlatformDependencies: []string{"nonexistent-package-12345"},
-					},
-				},
+			opt := types.InstallOption{
+				Provider:  "apt",
+				Platforms: []string{"debian"},
+				DependsOn: []string{"nonexistent-package-12345"},
 			}
 
-			err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+			err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mockPM.installCalled).To(BeFalse())
 		})
@@ -247,39 +213,33 @@ var _ = Describe("DependencyChecker", func() {
 	Describe("Dependency Caching", func() {
 		Context("when checking cached dependencies", func() {
 			It("should use cached results for repeated dependency checks", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"curl", "git"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"curl", "git"},
 				}
 
 				// First check - should cache results
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(depChecker.Cache.Size()).To(BeNumerically(">", 0))
 
 				// Second check - should use cached results
 				initialCacheSize := depChecker.Cache.Size()
-				err = depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err = depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(depChecker.Cache.Size()).To(Equal(initialCacheSize))
 			})
 
 			It("should invalidate cache entries after installation", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"nonexistent-package-test"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"nonexistent-package-test"},
 				}
 
 				// First check should cache the missing dependency
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Verify cache has the entry
@@ -296,17 +256,14 @@ var _ = Describe("DependencyChecker", func() {
 			})
 
 			It("should clear all cache entries", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"curl", "git", "wget"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"curl", "git", "wget"},
 				}
 
 				// Check dependencies to populate cache
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(depChecker.Cache.Size()).To(BeNumerically(">", 0))
 
@@ -331,40 +288,19 @@ var _ = Describe("DependencyChecker", func() {
 				smallCacheChecker := utils.NewDependencyCheckerWithCache(mockPM, testPlatform, 5*time.Minute, 2)
 
 				// Add entries to fill cache
-				osConfig1 := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"curl"},
-						},
-					},
-				}
-				osConfig2 := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"git"},
-						},
-					},
-				}
-				osConfig3 := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"wget"},
-						},
-					},
-				}
+				opt1 := types.InstallOption{Provider: "apt", Platforms: []string{"debian"}, DependsOn: []string{"curl"}}
+				opt2 := types.InstallOption{Provider: "apt", Platforms: []string{"debian"}, DependsOn: []string{"git"}}
+				opt3 := types.InstallOption{Provider: "apt", Platforms: []string{"debian"}, DependsOn: []string{"wget"}}
 
 				// Fill cache to capacity
-				err := smallCacheChecker.CheckAndInstallPlatformDependencies(ctx, osConfig1, true)
+				err := smallCacheChecker.CheckAndInstallPlatformDependencies(ctx, opt1, true)
 				Expect(err).NotTo(HaveOccurred())
-				err = smallCacheChecker.CheckAndInstallPlatformDependencies(ctx, osConfig2, true)
+				err = smallCacheChecker.CheckAndInstallPlatformDependencies(ctx, opt2, true)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(smallCacheChecker.Cache.Size()).To(Equal(2))
 
 				// Add third entry should evict oldest
-				err = smallCacheChecker.CheckAndInstallPlatformDependencies(ctx, osConfig3, true)
+				err = smallCacheChecker.CheckAndInstallPlatformDependencies(ctx, opt3, true)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(smallCacheChecker.Cache.Size()).To(Equal(2))
 			})
@@ -374,13 +310,10 @@ var _ = Describe("DependencyChecker", func() {
 	Describe("Metrics Collection", func() {
 		Context("when tracking dependency operations", func() {
 			It("should track cache hits and misses correctly", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"curl", "git"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"curl", "git"},
 				}
 
 				// Initial metrics should be zero
@@ -390,7 +323,7 @@ var _ = Describe("DependencyChecker", func() {
 				Expect(initialMetrics.CacheMisses).To(Equal(int64(0)))
 
 				// First check - should result in cache misses
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 
 				firstMetrics := depChecker.Metrics.GetMetrics()
@@ -399,7 +332,7 @@ var _ = Describe("DependencyChecker", func() {
 				Expect(firstMetrics.CacheHits).To(Equal(int64(0)))
 
 				// Second check - should result in cache hits
-				err = depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err = depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 
 				secondMetrics := depChecker.Metrics.GetMetrics()
@@ -409,16 +342,13 @@ var _ = Describe("DependencyChecker", func() {
 			})
 
 			It("should track validation and install times", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"curl"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"curl"},
 				}
 
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 
 				metrics := depChecker.Metrics.GetMetrics()
@@ -429,17 +359,14 @@ var _ = Describe("DependencyChecker", func() {
 			})
 
 			It("should reset metrics correctly", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"curl"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"curl"},
 				}
 
 				// Generate some metrics
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Verify metrics exist
@@ -460,17 +387,14 @@ var _ = Describe("DependencyChecker", func() {
 			})
 
 			It("should provide metrics summary logging", func() {
-				osConfig := types.OSConfig{
-					PlatformRequirements: []types.PlatformRequirement{
-						{
-							OS:                   "debian",
-							PlatformDependencies: []string{"curl", "git"},
-						},
-					},
+				opt := types.InstallOption{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"curl", "git"},
 				}
 
 				// Generate some metrics
-				err := depChecker.CheckAndInstallPlatformDependencies(ctx, osConfig, true)
+				err := depChecker.CheckAndInstallPlatformDependencies(ctx, opt, true)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Should not panic when logging metrics

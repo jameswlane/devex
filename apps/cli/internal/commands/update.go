@@ -190,13 +190,13 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 	var skipped []string
 	var failures []error
 	for _, app := range apps {
-		c := app.GetOSConfig()
-		if c.SelfUpdating {
+		opt := app.SelectedOption()
+		if opt.SelfUpdating {
 			skipped = append(skipped, app.Name)
 			continue
 		}
 		supported := false
-		switch c.InstallMethod {
+		switch opt.Provider {
 		case "apt", "dnf", "zypper", "xbps", "eopkg", "winget":
 			supported = true
 		case "apk", "emerge":
@@ -205,16 +205,16 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			supported = action == "upgrade"
 		}
 		if !supported {
-			failures = append(failures, fmt.Errorf("%s: manager %q does not support safe %s through this CLI", app.Name, c.InstallMethod, action))
+			failures = append(failures, fmt.Errorf("%s: manager %q does not support safe %s through this CLI", app.Name, opt.Provider, action))
 			continue
 		}
 		if action == "update" {
-			grouped[maintenanceGroupKey{manager: c.InstallMethod}] = nil
+			grouped[maintenanceGroupKey{manager: opt.Provider}] = nil
 			continue
 		}
-		packages, scope, err := maintenancePackages(c)
-		if c.InstallMethod == "mise" || c.InstallMethod == "curlpipe" {
-			packages, scope, err = reinstallTargets(c)
+		packages, scope, err := maintenancePackages(opt)
+		if opt.Provider == "mise" || opt.Provider == "curlpipe" {
+			packages, scope, err = reinstallTargets(opt)
 		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
@@ -234,7 +234,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			failures = append(failures, fmt.Errorf("%s: unsafe package identifier", app.Name))
 			continue
 		}
-		key := maintenanceGroupKey{manager: c.InstallMethod, scope: scope}
+		key := maintenanceGroupKey{manager: opt.Provider, scope: scope}
 		grouped[key] = append(grouped[key], packages...)
 	}
 	keys := make([]maintenanceGroupKey, 0, len(grouped))
@@ -319,25 +319,25 @@ func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
 // package. Winget returns its --scope separately so user-scope, machine-scope,
 // and unscoped upgrades stay grouped by scope and unattended runs keep the
 // explicit scope required by the winget plugin.
-func maintenancePackages(c types.OSConfig) ([]string, string, error) {
-	request, err := types.ResolvePackageInstall(c.InstallMethod, c.InstallCommand, c.Packages, c.Options)
+func maintenancePackages(opt types.InstallOption) ([]string, string, error) {
+	request, err := opt.ResolvePackages()
 	if err != nil {
 		return nil, "", err
 	}
-	switch c.InstallMethod {
+	switch opt.Provider {
 	case "zypper":
 		return append(request.Options, request.Packages...), "", nil
 	case "winget":
 		scope := ""
 		var extra []string
-		for _, opt := range request.Options {
-			if strings.HasPrefix(opt, "--scope=") {
-				if scope != "" && scope != opt {
-					return nil, "", fmt.Errorf("conflicting --scope values %q and %q", strings.TrimPrefix(scope, "--scope="), strings.TrimPrefix(opt, "--scope="))
+		for _, flag := range request.Options {
+			if strings.HasPrefix(flag, "--scope=") {
+				if scope != "" && scope != flag {
+					return nil, "", fmt.Errorf("conflicting --scope values %q and %q", strings.TrimPrefix(scope, "--scope="), strings.TrimPrefix(flag, "--scope="))
 				}
-				scope = opt
+				scope = flag
 			} else {
-				extra = append(extra, opt)
+				extra = append(extra, flag)
 			}
 		}
 		return append(extra, request.Packages...), scope, nil
@@ -350,34 +350,35 @@ func maintenancePackages(c types.OSConfig) ([]string, string, error) {
 // tools that uninstall removes, or the install script URL. A script pinned by
 // checksum would install the same release again, and a hook-driven entry has
 // no script to run, so both are refused.
-func reinstallTargets(c types.OSConfig) ([]string, string, error) {
-	if c.InstallMethod == "curlpipe" {
-		if c.IsHookDrivenCurlpipe() {
+func reinstallTargets(opt types.InstallOption) ([]string, string, error) {
+	if opt.Provider == "curlpipe" {
+		if opt.IsHookDrivenCurlpipe() {
 			return nil, "", fmt.Errorf("install hooks have no upgrade step; reinstall it with devex install")
 		}
 		if viper.GetBool("offline") {
 			return nil, "", fmt.Errorf("rerunning the install script needs the network; retry without --offline")
 		}
-		if len(c.Verification.Arguments()) > 0 {
+		if len(opt.Verification().Arguments()) > 0 {
 			return nil, "", fmt.Errorf("the install script is pinned by checksum; upgrade it by updating the catalog entry")
 		}
-		target := c.DownloadURL
+		target := opt.DownloadURL()
 		if target == "" {
-			target = strings.TrimSpace(c.InstallCommand)
+			target = strings.TrimSpace(opt.InstallCommand())
 		}
 		if target == "" || strings.ContainsAny(target, " \t") {
 			return nil, "", fmt.Errorf("no single install script URL configured")
 		}
 		scope := ""
-		if c.InstallScope == "user" {
+		if opt.Scope == "user" {
 			scope = "--user"
 		}
 		return []string{target}, scope, nil
 	}
-	if strings.TrimSpace(c.UninstallCommand) == "" {
+	uninstallCmd := opt.UninstallCommand()
+	if strings.TrimSpace(uninstallCmd) == "" {
 		return nil, "", fmt.Errorf("no mise tools configured in uninstall_command")
 	}
-	return strings.Fields(c.UninstallCommand), "", nil
+	return strings.Fields(uninstallCmd), "", nil
 }
 
 // maintenanceNativeCommands documents the audited plugin contracts.

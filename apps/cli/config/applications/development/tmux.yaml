@@ -4,41 +4,43 @@ category: Dependency
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: tmux
-  uninstall_command: tmux
-  official_support: true
-linux:
-  install_method: apt
-  install_command: tmux
-  uninstall_command: tmux
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
-  alternatives:
-    - install_method: dnf
-      install_command: tmux
-      uninstall_command: tmux
-      official_support: true
-      platform_requirements:
-        - os: fedora
-        - os: centos
-        - os: rhel
-    - install_method: pacman
-      install_command: tmux
-      uninstall_command: tmux
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: tmux
-      uninstall_command: tmux
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-        - os: opensuse-tumbleweed
-        - os: opensuse-leap
-        - os: suse
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [tmux]
+      options:
+        uninstall_command: tmux
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [tmux]
+      options:
+        uninstall_command: tmux
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [tmux]
+      options:
+        uninstall_command: tmux
+  - provider: zypper
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
+    official: true
+    zypper:
+      packages: [tmux]
+      options:
+        uninstall_command: tmux
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [tmux]
+      options:
+        uninstall_command: tmux

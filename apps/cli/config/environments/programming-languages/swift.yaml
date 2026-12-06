@@ -1,9 +1,12 @@
 name: Swift
 description: ''
 category: Programming Languages
-install_method: mise
-install_command: swift@latest
-uninstall_command: swift
 default: false
-dependencies:
+depends_on:
   - mise
+install:
+  - provider: mise
+    mise:
+      packages: [swift@latest]
+      options:
+        uninstall_command: swift

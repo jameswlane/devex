@@ -1,0 +1,900 @@
+package types
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/Masterminds/semver/v3"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"gopkg.in/yaml.v3"
+)
+
+// Hooks defines shell or declarative commands run before and after installation.
+type Hooks struct {
+	PreInstall  []InstallCommand `mapstructure:"pre_install" yaml:"pre_install,omitempty" json:"pre_install,omitempty"`
+	PostInstall []InstallCommand `mapstructure:"post_install" yaml:"post_install,omitempty" json:"post_install,omitempty"`
+}
+
+// IsEmpty reports whether no pre-install or post-install hooks are configured.
+func (h Hooks) IsEmpty() bool {
+	return len(h.PreInstall) == 0 && len(h.PostInstall) == 0
+}
+
+// Validate checks every pre-install and post-install hook command.
+func (h Hooks) Validate() error {
+	for _, commands := range [][]InstallCommand{h.PreInstall, h.PostInstall} {
+		for _, command := range commands {
+			if err := command.Validate(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Verify describes how DevEx checks whether an application is installed.
+type Verify struct {
+	// Binary names the executable a script or download installs (curlpipe,
+	// appimage). Setup skips the app when it is already present.
+	Binary string `mapstructure:"binary" yaml:"binary,omitempty" json:"binary,omitempty"`
+}
+
+// IsEmpty reports whether no verification check is configured.
+func (v Verify) IsEmpty() bool {
+	return strings.TrimSpace(v.Binary) == ""
+}
+
+// InstallOption defines one way to install an application through a provider.
+// Provider-specific settings live under a YAML key named after Provider and are
+// stored in Config.
+type InstallOption struct {
+	ID                   string             `mapstructure:"id" yaml:"id,omitempty" json:"id,omitempty"`
+	Provider             string             `mapstructure:"provider" yaml:"provider" json:"provider"`
+	Platforms            []string           `mapstructure:"platforms" yaml:"platforms,omitempty" json:"platforms,omitempty"`
+	Official             bool               `mapstructure:"official" yaml:"official,omitempty" json:"official,omitempty"`
+	Scope                string             `mapstructure:"scope" yaml:"scope,omitempty" json:"scope,omitempty"`
+	SelfUpdating         bool               `mapstructure:"self_updating" yaml:"self_updating,omitempty" json:"self_updating,omitempty"`
+	DependsOn            []string           `mapstructure:"depends_on" yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
+	Hooks                Hooks              `mapstructure:"hooks" yaml:"hooks,omitempty" json:"hooks,omitempty"`
+	Verify               Verify             `mapstructure:"verify" yaml:"verify,omitempty" json:"verify,omitempty"`
+	SystemRequirements   SystemRequirements `mapstructure:"system_requirements" yaml:"system_requirements,omitempty" json:"system_requirements,omitempty"`
+	ConfigFiles          []ConfigFile       `mapstructure:"config_files" yaml:"config_files,omitempty" json:"config_files,omitempty"`
+	Themes               []Theme            `mapstructure:"themes" yaml:"themes,omitempty" json:"themes,omitempty"`
+	SandboxPrerequisites []string           `mapstructure:"sandbox_prerequisites" yaml:"sandbox_prerequisites,omitempty" json:"sandbox_prerequisites,omitempty"`
+
+	// Config holds the provider-owned section decoded from the YAML key named
+	// after Provider (for example `apt:`, `brew:`, `curlpipe:`).
+	Config map[string]any `mapstructure:"-" yaml:"-" json:"config,omitempty"`
+}
+
+var installOptionBaseKeys = map[string]bool{
+	"id":                    true,
+	"provider":              true,
+	"platforms":             true,
+	"official":              true,
+	"scope":                 true,
+	"self_updating":         true,
+	"depends_on":            true,
+	"hooks":                 true,
+	"verify":                true,
+	"system_requirements":   true,
+	"config_files":          true,
+	"themes":                true,
+	"sandbox_prerequisites": true,
+}
+
+type rawInstallOption struct {
+	ID                   string             `yaml:"id,omitempty"`
+	Provider             string             `yaml:"provider"`
+	Platforms            []string           `yaml:"platforms,omitempty"`
+	Official             bool               `yaml:"official,omitempty"`
+	Scope                string             `yaml:"scope,omitempty"`
+	SelfUpdating         bool               `yaml:"self_updating,omitempty"`
+	DependsOn            []string           `yaml:"depends_on,omitempty"`
+	Hooks                Hooks              `yaml:"hooks,omitempty"`
+	Verify               Verify             `yaml:"verify,omitempty"`
+	SystemRequirements   SystemRequirements `yaml:"system_requirements,omitempty"`
+	ConfigFiles          []ConfigFile       `yaml:"config_files,omitempty"`
+	Themes               []Theme            `yaml:"themes,omitempty"`
+	SandboxPrerequisites []string           `yaml:"sandbox_prerequisites,omitempty"`
+}
+
+// UnmarshalYAML decodes an InstallOption and its provider-named section.
+// Any unknown key — including a section named after a different provider — is
+// rejected.
+func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("install option must be a YAML mapping (line %d)", value.Line)
+	}
+
+	// Flatten any YAML merge keys (<<) while preserving key order.
+	entries, err := flattenMappingNode(value)
+	if err != nil {
+		return err
+	}
+
+	var provider string
+	for i := 0; i+1 < len(entries); i += 2 {
+		if entries[i].Value == "provider" {
+			if err := entries[i+1].Decode(&provider); err != nil {
+				return fmt.Errorf("install option provider (line %d): %w", entries[i+1].Line, err)
+			}
+			provider = strings.TrimSpace(provider)
+		}
+	}
+
+	baseNode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	var providerSection *yaml.Node
+	for i := 0; i+1 < len(entries); i += 2 {
+		keyNode, valNode := entries[i], entries[i+1]
+		key := keyNode.Value
+		if installOptionBaseKeys[key] {
+			baseNode.Content = append(baseNode.Content, keyNode, valNode)
+			continue
+		}
+		if provider != "" && key == provider {
+			if providerSection != nil {
+				return fmt.Errorf("duplicate provider section %q (line %d)", key, keyNode.Line)
+			}
+			providerSection = valNode
+			continue
+		}
+		if provider != "" {
+			return fmt.Errorf("unknown field %q in install option for provider %q (line %d, column %d)", key, provider, keyNode.Line, keyNode.Column)
+		}
+		return fmt.Errorf("unknown field %q in install option (line %d, column %d)", key, keyNode.Line, keyNode.Column)
+	}
+
+	var raw rawInstallOption
+	if err := baseNode.Decode(&raw); err != nil {
+		return err
+	}
+	*opt = InstallOption{
+		ID:                   raw.ID,
+		Provider:             strings.TrimSpace(raw.Provider),
+		Platforms:            raw.Platforms,
+		Official:             raw.Official,
+		Scope:                raw.Scope,
+		SelfUpdating:         raw.SelfUpdating,
+		DependsOn:            raw.DependsOn,
+		Hooks:                raw.Hooks,
+		Verify:               raw.Verify,
+		SystemRequirements:   raw.SystemRequirements,
+		ConfigFiles:          raw.ConfigFiles,
+		Themes:               raw.Themes,
+		SandboxPrerequisites: raw.SandboxPrerequisites,
+	}
+
+	if providerSection != nil {
+		target := providerSection
+		if target.Kind == yaml.AliasNode && target.Alias != nil {
+			target = target.Alias
+		}
+		if target.Kind == yaml.ScalarNode && target.Tag == "!!null" {
+			return nil
+		}
+		if target.Kind != yaml.MappingNode {
+			return fmt.Errorf("provider section %q must be a YAML mapping (line %d)", provider, providerSection.Line)
+		}
+		var cfg map[string]any
+		if err := target.Decode(&cfg); err != nil {
+			return fmt.Errorf("decode provider section %q: %w", provider, err)
+		}
+		opt.Config = cfg
+	}
+	return nil
+}
+
+func flattenMappingNode(node *yaml.Node) ([]*yaml.Node, error) {
+	var out []*yaml.Node
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, val := node.Content[i], node.Content[i+1]
+		if key.Tag == "!!merge" {
+			merged := val
+			if merged.Kind == yaml.AliasNode && merged.Alias != nil {
+				merged = merged.Alias
+			}
+			switch merged.Kind {
+			case yaml.MappingNode:
+				sub, err := flattenMappingNode(merged)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, sub...)
+			case yaml.SequenceNode:
+				for _, item := range merged.Content {
+					if item.Kind == yaml.AliasNode && item.Alias != nil {
+						item = item.Alias
+					}
+					if item.Kind != yaml.MappingNode {
+						return nil, fmt.Errorf("YAML merge target must be a mapping (line %d)", item.Line)
+					}
+					sub, err := flattenMappingNode(item)
+					if err != nil {
+						return nil, err
+					}
+					out = append(out, sub...)
+				}
+			default:
+				return nil, fmt.Errorf("YAML merge target must be a mapping (line %d)", val.Line)
+			}
+			continue
+		}
+		out = append(out, key, val)
+	}
+	return out, nil
+}
+
+// MarshalYAML encodes an InstallOption with its provider section emitted under
+// the key named after Provider.
+func (opt InstallOption) MarshalYAML() (any, error) {
+	raw := rawInstallOption{
+		ID:                   opt.ID,
+		Provider:             opt.Provider,
+		Platforms:            opt.Platforms,
+		Official:             opt.Official,
+		Scope:                opt.Scope,
+		SelfUpdating:         opt.SelfUpdating,
+		DependsOn:            opt.DependsOn,
+		Hooks:                opt.Hooks,
+		Verify:               opt.Verify,
+		SystemRequirements:   opt.SystemRequirements,
+		ConfigFiles:          opt.ConfigFiles,
+		Themes:               opt.Themes,
+		SandboxPrerequisites: opt.SandboxPrerequisites,
+	}
+	var node yaml.Node
+	if err := node.Encode(raw); err != nil {
+		return nil, err
+	}
+	if opt.Provider != "" && len(opt.Config) > 0 {
+		var keyNode, valNode yaml.Node
+		keyNode.SetString(opt.Provider)
+		if err := valNode.Encode(opt.Config); err != nil {
+			return nil, err
+		}
+		node.Content = append(node.Content, &keyNode, &valNode)
+	}
+	return &node, nil
+}
+
+// Clone returns a deep copy of opt, including its slices and provider Config map.
+func (opt InstallOption) Clone() InstallOption {
+	cloned := opt
+	cloned.Platforms = append([]string(nil), opt.Platforms...)
+	cloned.DependsOn = append([]string(nil), opt.DependsOn...)
+	cloned.Hooks = Hooks{
+		PreInstall:  append([]InstallCommand(nil), opt.Hooks.PreInstall...),
+		PostInstall: append([]InstallCommand(nil), opt.Hooks.PostInstall...),
+	}
+	cloned.ConfigFiles = append([]ConfigFile(nil), opt.ConfigFiles...)
+	cloned.Themes = append([]Theme(nil), opt.Themes...)
+	cloned.SandboxPrerequisites = append([]string(nil), opt.SandboxPrerequisites...)
+	if opt.Config != nil {
+		cloned.Config = cloneAnyMap(opt.Config)
+	}
+	return cloned
+}
+
+func cloneAnyMap(src map[string]any) map[string]any {
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = cloneAnyValue(v)
+	}
+	return dst
+}
+
+func cloneAnyValue(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return cloneAnyMap(typed)
+	case []any:
+		out := make([]any, len(typed))
+		for i, elem := range typed {
+			out[i] = cloneAnyValue(elem)
+		}
+		return out
+	case []string:
+		return append([]string(nil), typed...)
+	case []AptSource:
+		return append([]AptSource(nil), typed...)
+	default:
+		return v
+	}
+}
+
+// OptionID returns the stable option identifier: its explicit id when set, or
+// else its provider name.
+func (opt InstallOption) OptionID() string {
+	if id := strings.TrimSpace(opt.ID); id != "" {
+		return id
+	}
+	return strings.TrimSpace(opt.Provider)
+}
+
+// ChannelName is an alias for OptionID, matching channel preference and receipt keys.
+func (opt InstallOption) ChannelName() string {
+	return opt.OptionID()
+}
+
+// optionsMap returns the `options` map inside the provider section, or nil.
+func (opt InstallOption) optionsMap() map[string]any {
+	if opt.Config == nil {
+		return nil
+	}
+	raw, ok := opt.Config["options"]
+	if !ok || raw == nil {
+		return nil
+	}
+	if m, ok := raw.(map[string]any); ok {
+		return m
+	}
+	return nil
+}
+
+// Packages returns the package tokens declared in the provider section.
+func (opt InstallOption) Packages() []string {
+	if opt.Config == nil {
+		return nil
+	}
+	return stringSliceValue(opt.Config["packages"])
+}
+
+// Flags returns the native package-manager flag options from options.flags.
+func (opt InstallOption) Flags() []string {
+	opts := opt.optionsMap()
+	if opts == nil {
+		return nil
+	}
+	return stringSliceValue(opts["flags"])
+}
+
+// InstallCommand returns the space-joined command tokens for callers that still
+// pass a single command string (such as plugin steps, docker run previews, or
+// package lookup keys).
+func (opt InstallOption) InstallCommand() string {
+	pkgs := opt.Packages()
+	if opt.Provider == InstallMethodPlugin {
+		tokens := make([]string, 0, len(pkgs)+len(opt.Flags()))
+		tokens = append(tokens, pkgs...)
+		tokens = append(tokens, opt.Flags()...)
+		if len(tokens) > 0 {
+			return strings.Join(tokens, " ")
+		}
+		return stringValue(opt.optionsMap(), "command")
+	}
+	if opt.Provider == "docker" {
+		if cmd := stringValue(opt.optionsMap(), "command"); cmd != "" {
+			return cmd
+		}
+		if len(pkgs) > 0 {
+			flags := opt.Flags()
+			tokens := make([]string, 0, 2+len(flags)*2+len(pkgs))
+			tokens = append(tokens, "docker", "run")
+			for _, flag := range flags {
+				if name, val, ok := strings.Cut(flag, "="); ok {
+					tokens = append(tokens, name, val)
+				} else {
+					tokens = append(tokens, flag)
+				}
+			}
+			tokens = append(tokens, pkgs...)
+			return strings.Join(tokens, " ")
+		}
+		return ""
+	}
+	if len(pkgs) > 0 {
+		return strings.Join(pkgs, " ")
+	}
+	return stringValue(opt.optionsMap(), "command")
+}
+
+// ResolvePackages returns the structured packages and native flags for this
+// install option.
+func (opt InstallOption) ResolvePackages() (PackageInstallRequest, error) {
+	if opt.Provider == InstallMethodPlugin {
+		return ResolvePackageInstall(opt.Provider, opt.InstallCommand(), nil, nil)
+	}
+	return ResolvePackageInstall(opt.Provider, "", opt.Packages(), opt.Flags())
+}
+
+// UninstallCommand returns options.uninstall_command from the provider section.
+func (opt InstallOption) UninstallCommand() string {
+	return stringValue(opt.optionsMap(), "uninstall_command")
+}
+
+// DownloadURL returns options.url from the provider section.
+func (opt InstallOption) DownloadURL() string {
+	return stringValue(opt.optionsMap(), "url")
+}
+
+// BrewTap returns options.tap from the provider section.
+func (opt InstallOption) BrewTap() string {
+	return stringValue(opt.optionsMap(), "tap")
+}
+
+// ExtractPath returns options.extract_path from the provider section.
+func (opt InstallOption) ExtractPath() string {
+	return stringValue(opt.optionsMap(), "extract_path")
+}
+
+// Destination returns options.destination from the provider section.
+func (opt InstallOption) Destination() string {
+	return stringValue(opt.optionsMap(), "destination")
+}
+
+// SetDestination returns a copy of opt with options.destination set to dest
+// without mutating the original provider config map.
+func (opt InstallOption) SetDestination(dest string) InstallOption {
+	copied := opt
+	cfg := make(map[string]any, len(opt.Config)+1)
+	for k, v := range opt.Config {
+		cfg[k] = v
+	}
+	oldOpts := opt.optionsMap()
+	newOpts := make(map[string]any, len(oldOpts)+1)
+	for k, v := range oldOpts {
+		newOpts[k] = v
+	}
+	newOpts["destination"] = dest
+	cfg["options"] = newOpts
+	copied.Config = cfg
+	return copied
+}
+
+// CleanupFiles returns options.cleanup_files from the provider section.
+func (opt InstallOption) CleanupFiles() []string {
+	opts := opt.optionsMap()
+	if opts == nil {
+		return nil
+	}
+	return stringSliceValue(opts["cleanup_files"])
+}
+
+// InstalledBinary returns opt.Verify.Binary.
+func (opt InstallOption) InstalledBinary() string {
+	return opt.Verify.Binary
+}
+
+// AptSources returns options.apt_sources with %ARCHITECTURE% replaced by the
+// host's dpkg architecture. The stored provider configuration is not modified.
+func (opt InstallOption) AptSources() []AptSource {
+	opts := opt.optionsMap()
+	if opts == nil {
+		return nil
+	}
+	raw, ok := opts["apt_sources"]
+	if !ok || raw == nil {
+		return nil
+	}
+	var sources []AptSource
+	switch typed := raw.(type) {
+	case []AptSource:
+		sources = append([]AptSource(nil), typed...)
+	default:
+		data, err := yaml.Marshal(raw)
+		if err != nil {
+			return nil
+		}
+		if err := yaml.Unmarshal(data, &sources); err != nil {
+			return nil
+		}
+	}
+	if len(sources) == 0 {
+		return nil
+	}
+	arch := dpkgArchitecture(catalogArch)
+	for i := range sources {
+		sources[i].SourceRepo = strings.ReplaceAll(sources[i].SourceRepo, ArchitecturePlaceholder, arch)
+	}
+	return sources
+}
+
+// Verification returns options.verification from the provider section.
+func (opt InstallOption) Verification() sdk.ArtifactVerification {
+	opts := opt.optionsMap()
+	if opts == nil {
+		return sdk.ArtifactVerification{}
+	}
+	raw, ok := opts["verification"]
+	if !ok || raw == nil {
+		return sdk.ArtifactVerification{}
+	}
+	if v, ok := raw.(sdk.ArtifactVerification); ok {
+		return v
+	}
+	if v, ok := raw.(*sdk.ArtifactVerification); ok && v != nil {
+		return *v
+	}
+	data, err := yaml.Marshal(raw)
+	if err != nil {
+		return sdk.ArtifactVerification{}
+	}
+	var v sdk.ArtifactVerification
+	if err := yaml.Unmarshal(data, &v); err != nil {
+		return sdk.ArtifactVerification{}
+	}
+	return v
+}
+
+// IsHookDrivenCurlpipe reports whether this option uses curlpipe purely as a
+// hook-driven installation (hooks with no download URL or packages).
+func (opt InstallOption) IsHookDrivenCurlpipe() bool {
+	return opt.Provider == "curlpipe" &&
+		opt.DownloadURL() == "" &&
+		len(opt.Packages()) == 0 &&
+		!opt.Hooks.IsEmpty()
+}
+
+// ShellPackageArguments quotes each structured argument for the legacy streaming
+// installer. The plugin path uses argv directly and does not use this adapter.
+func (opt InstallOption) ShellPackageArguments() (string, error) {
+	request, err := opt.ResolvePackages()
+	if err != nil {
+		return "", err
+	}
+	args := append(append([]string{}, request.Options...), request.Packages...)
+	for i, arg := range args {
+		args[i] = "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'"
+	}
+	return strings.Join(args, " "), nil
+}
+
+// WithPackages returns a copy of opt with its provider section's packages
+// replaced, leaving the original option untouched.
+func (opt InstallOption) WithPackages(packages []string) InstallOption {
+	copied := opt
+	cfg := make(map[string]any, len(opt.Config)+1)
+	for k, v := range opt.Config {
+		cfg[k] = v
+	}
+	if len(packages) > 0 {
+		cfg["packages"] = append([]string(nil), packages...)
+	} else {
+		delete(cfg, "packages")
+	}
+	copied.Config = cfg
+	return copied
+}
+
+// ProviderConfig constructs a provider section map with optional packages and
+// options map. Nil/empty entries are omitted.
+func ProviderConfig(packages []string, options map[string]any) map[string]any {
+	cfg := map[string]any{}
+	if len(packages) > 0 {
+		cfg["packages"] = append([]string(nil), packages...)
+	}
+	if len(options) > 0 {
+		opts := make(map[string]any, len(options))
+		for k, v := range options {
+			opts[k] = v
+		}
+		cfg["options"] = opts
+	}
+	if len(cfg) == 0 {
+		return nil
+	}
+	return cfg
+}
+
+func stringValue(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	v, ok := m[key]
+	if !ok || v == nil {
+		return ""
+	}
+	s, _ := v.(string)
+	return s
+}
+
+func stringSliceValue(raw any) []string {
+	if raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		if len(v) == 0 {
+			return nil
+		}
+		return append([]string(nil), v...)
+	case []any:
+		if len(v) == 0 {
+			return nil
+		}
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// PlatformSpec is the parsed form of a platform constraint string:
+// `<os-or-distro>[@<version-constraint>][/<arch>]`.
+type PlatformSpec struct {
+	Target  string // lowercased OS or distro ID ("linux", "macos", "windows", "ubuntu", "debian", ...)
+	Version string // optional semver constraint (for example ">=12", "<25.10")
+	Arch    string // optional normalized architecture ("amd64", "arm64", ...)
+}
+
+// ParsePlatformSpec parses `<os-or-distro>[@<version-constraint>][/<arch>]`.
+func ParsePlatformSpec(raw string) (PlatformSpec, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return PlatformSpec{}, fmt.Errorf("platform entry must not be empty")
+	}
+	var spec PlatformSpec
+	osPart, archPart, hasArch := strings.Cut(s, "/")
+	if hasArch {
+		archPart = strings.TrimSpace(archPart)
+		if archPart == "" || strings.Contains(archPart, "/") {
+			return PlatformSpec{}, fmt.Errorf("invalid platform architecture in %q", raw)
+		}
+		spec.Arch = catalogArchitecture(strings.ToLower(archPart))
+	}
+	targetPart, verPart, hasVer := strings.Cut(osPart, "@")
+	if hasVer {
+		verPart = strings.TrimSpace(verPart)
+		if verPart == "" {
+			return PlatformSpec{}, fmt.Errorf("invalid platform version constraint in %q", raw)
+		}
+		if _, err := parseVersionConstraint(verPart); err != nil {
+			return PlatformSpec{}, fmt.Errorf("invalid platform version constraint %q in %q: %w", verPart, raw, err)
+		}
+		spec.Version = verPart
+	}
+	targetPart = strings.ToLower(strings.TrimSpace(targetPart))
+	if targetPart == "" {
+		return PlatformSpec{}, fmt.Errorf("missing OS or distribution in platform %q", raw)
+	}
+	if targetPart == "darwin" {
+		targetPart = "macos"
+	}
+	spec.Target = targetPart
+	return spec, nil
+}
+
+func parseVersionConstraint(raw string) (*semver.Constraints, error) {
+	constraint := strings.TrimSpace(raw)
+	if strings.HasSuffix(constraint, "+") {
+		constraint = ">=" + strings.TrimSuffix(constraint, "+")
+	}
+	return semver.NewConstraint(constraint)
+}
+
+// OSFamily returns the operating system family this platform spec targets:
+// "macos", "windows", "freebsd", "openbsd", or "linux" (for "linux" and all
+// Linux distribution IDs).
+func (s PlatformSpec) OSFamily() string {
+	switch s.Target {
+	case "macos", "darwin":
+		return "macos"
+	case "windows":
+		return "windows"
+	case "freebsd":
+		return "freebsd"
+	case "openbsd":
+		return "openbsd"
+	default:
+		return "linux"
+	}
+}
+
+func normalizeOSName(goos string) string {
+	switch strings.ToLower(strings.TrimSpace(goos)) {
+	case "darwin", "macos":
+		return "macos"
+	default:
+		return strings.ToLower(strings.TrimSpace(goos))
+	}
+}
+
+const (
+	rankExactDistro = 0
+	rankOSOnly      = 1000
+	rankNoMatch     = 1 << 20
+)
+
+// PlatformRank returns how specifically opt matches (goos, detected), with
+// smaller numbers being more specific:
+//   - 0: exact distro ID
+//   - 1 + i: ID_LIKE parent at index i (nearest first)
+//   - 1000: OS-only (`linux`/`macos`/`windows`) or empty `platforms`
+//
+// ok is false when no entry in opt.Platforms matches the host.
+func (opt InstallOption) PlatformRank(goos string, detected platform.DetectionResult) (int, bool) {
+	if strings.TrimSpace(opt.Provider) == "" {
+		return rankNoMatch, false
+	}
+	if len(opt.Platforms) == 0 {
+		return rankOSOnly, true
+	}
+
+	hostOS := normalizeOSName(goos)
+	if hostOS == "" {
+		hostOS = normalizeOSName(detected.OS)
+	}
+	if hostOS == "" && detected.Distribution != "" {
+		hostOS = "linux"
+	}
+	hostArch := catalogArchitecture(strings.ToLower(strings.TrimSpace(detected.Architecture)))
+	hostDistro := strings.ToLower(strings.TrimSpace(detected.Distribution))
+
+	best := rankNoMatch
+	for _, raw := range opt.Platforms {
+		spec, err := ParsePlatformSpec(raw)
+		if err != nil {
+			continue
+		}
+		if spec.Arch != "" && (hostArch == "" || spec.Arch != hostArch) {
+			continue
+		}
+		if spec.Version != "" {
+			version, err := semver.NewVersion(detected.Version)
+			if err != nil {
+				continue
+			}
+			constraint, err := parseVersionConstraint(spec.Version)
+			if err != nil || !constraint.Check(version) {
+				continue
+			}
+		}
+
+		rank := rankNoMatch
+		if hostOS == "linux" {
+			switch {
+			case hostDistro != "" && spec.Target == hostDistro && spec.Target != "linux":
+				rank = rankExactDistro
+			case spec.Target == "linux":
+				rank = rankOSOnly
+			default:
+				for i, like := range detected.DistributionLike {
+					like = strings.ToLower(strings.TrimSpace(like))
+					if like != "" && like != "linux" && spec.Target == like {
+						rank = 1 + i
+						break
+					}
+				}
+			}
+		} else if spec.Target == hostOS {
+			rank = rankOSOnly
+		}
+
+		if rank < best {
+			best = rank
+		}
+	}
+	return best, best < rankNoMatch
+}
+
+// MatchesHost reports whether opt matches (goos, detected).
+func (opt InstallOption) MatchesHost(goos string, detected platform.DetectionResult) bool {
+	_, ok := opt.PlatformRank(goos, detected)
+	return ok
+}
+
+// MatchesCurrentPlatform reports whether opt matches the current catalog OS,
+// architecture, and detected platform.
+func (opt InstallOption) MatchesCurrentPlatform() bool {
+	return opt.MatchesHost(catalogOS, currentCatalogPlatform())
+}
+
+// AppliesToOS reports whether opt targets goos (for example, any Linux distro
+// or "linux" applies to "linux"; empty platforms applies to every OS).
+func (opt InstallOption) AppliesToOS(goos string) bool {
+	if strings.TrimSpace(opt.Provider) == "" {
+		return false
+	}
+	if len(opt.Platforms) == 0 {
+		return true
+	}
+	want := normalizeOSName(goos)
+	for _, raw := range opt.Platforms {
+		spec, err := ParsePlatformSpec(raw)
+		if err != nil {
+			continue
+		}
+		if spec.OSFamily() == want {
+			return true
+		}
+	}
+	return false
+}
+
+// IsArchitectureSupported reports whether opt allows arch. When no platform
+// entry declares an arch constraint (or any entry leaves arch empty), the
+// option is architecture-independent.
+func (opt InstallOption) IsArchitectureSupported(arch string) bool {
+	if len(opt.Platforms) == 0 || arch == "" {
+		return true
+	}
+	target := catalogArchitecture(strings.ToLower(strings.TrimSpace(arch)))
+	for _, raw := range opt.Platforms {
+		spec, err := ParsePlatformSpec(raw)
+		if err != nil {
+			continue
+		}
+		if spec.Arch == "" || spec.Arch == target {
+			return true
+		}
+	}
+	return false
+}
+
+// SupportedArchitectures returns the deduplicated normalized architectures
+// declared in Platforms, or nil when any platform entry is architecture-independent.
+func (opt InstallOption) SupportedArchitectures() []string {
+	if len(opt.Platforms) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(opt.Platforms))
+	var arches []string
+	for _, raw := range opt.Platforms {
+		spec, err := ParsePlatformSpec(raw)
+		if err != nil {
+			continue
+		}
+		if spec.Arch == "" {
+			return nil
+		}
+		if !seen[spec.Arch] {
+			seen[spec.Arch] = true
+			arches = append(arches, spec.Arch)
+		}
+	}
+	return arches
+}
+
+// OptionsDisjointOnPlatforms reports whether two options sharing the same
+// provider can never match the same host because every pair of their platform
+// specs targets either a different OS family or a different explicit
+// architecture.
+func OptionsDisjointOnPlatforms(a, b InstallOption) bool {
+	if !strings.EqualFold(strings.TrimSpace(a.Provider), strings.TrimSpace(b.Provider)) {
+		return false
+	}
+	if len(a.Platforms) == 0 || len(b.Platforms) == 0 {
+		return false
+	}
+	specsA := make([]PlatformSpec, 0, len(a.Platforms))
+	for _, raw := range a.Platforms {
+		spec, err := ParsePlatformSpec(raw)
+		if err != nil {
+			return false
+		}
+		specsA = append(specsA, spec)
+	}
+	specsB := make([]PlatformSpec, 0, len(b.Platforms))
+	for _, raw := range b.Platforms {
+		spec, err := ParsePlatformSpec(raw)
+		if err != nil {
+			return false
+		}
+		specsB = append(specsB, spec)
+	}
+	for _, sa := range specsA {
+		for _, sb := range specsB {
+			if sa.OSFamily() != sb.OSFamily() {
+				continue
+			}
+			if sa.Arch != "" && sb.Arch != "" && sa.Arch != sb.Arch {
+				continue
+			}
+			return false
+		}
+	}
+	return true
+}

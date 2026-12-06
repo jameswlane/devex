@@ -22,8 +22,8 @@ func configuredEditableApplications(settings config.CrossPlatformSettings) ([]ty
 	for _, app := range apps {
 		legacy := app.ToLegacyAppConfig()
 		// Removal affects every platform, so retain dependency constraints from each one.
-		for _, platform := range []types.OSConfig{app.AllPlatforms, app.Linux, app.MacOS, app.Windows} {
-			for _, dependency := range platform.Dependencies {
+		addDeps := func(deps []string) {
+			for _, dependency := range deps {
 				present := false
 				for _, existing := range legacy.Dependencies {
 					if strings.EqualFold(existing, dependency) {
@@ -34,6 +34,10 @@ func configuredEditableApplications(settings config.CrossPlatformSettings) ([]ty
 					legacy.Dependencies = append(legacy.Dependencies, dependency)
 				}
 			}
+		}
+		addDeps(app.DependsOn)
+		for _, opt := range app.Install {
+			addDeps(opt.DependsOn)
 		}
 		result = append(result, legacy)
 	}

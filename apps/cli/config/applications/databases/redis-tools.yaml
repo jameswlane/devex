@@ -1,10 +1,13 @@
 name: Redis Tools
 description: Tools for working with Redis
 category: Databases
-linux:
-  install_method: apt
-  install_command: redis-tools
-  uninstall_command: redis-tools
-  dependencies:
-    - redis
-    - apt
+depends_on:
+  - redis
+  - apt
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [redis-tools]
+      options:
+        uninstall_command: redis-tools

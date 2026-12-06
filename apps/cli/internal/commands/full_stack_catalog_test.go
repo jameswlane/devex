@@ -10,6 +10,7 @@ import (
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -52,30 +53,27 @@ var _ = Describe("Full-stack catalog applications", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resolved.Name).To(Equal(ref))
 			Expect(resolved.InstallMethod).To(Equal("apt"))
-			Expect(resolved.InstallCommand).To(Equal(pkg))
+			Expect(resolved.Packages).To(Equal([]string{pkg}))
 			Expect(resolved.UninstallCommand).To(Equal(pkg))
 
 			app, ok := byName[strings.ToLower(ref)]
 			Expect(ok).To(BeTrue(), "embedded catalog must include %s", ref)
-			Expect(app.MacOS.InstallMethod).To(BeEmpty())
-			Expect(app.Windows.InstallMethod).To(BeEmpty())
-
-			requiredOS := make([]string, 0, len(app.Linux.PlatformRequirements))
-			for _, req := range app.Linux.PlatformRequirements {
-				requiredOS = append(requiredOS, req.OS)
-			}
-			Expect(requiredOS).To(ContainElements("debian", "ubuntu"))
+			_, hasMac := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
+			Expect(hasMac).To(BeFalse())
+			_, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
+			Expect(hasWin).To(BeFalse())
 
 			validator := security.NewCommandValidatorWithConfig(security.SecurityLevelModerate, nil)
 			for _, distro := range []string{"debian", "ubuntu"} {
-				cfg := app.LinuxConfigForDistribution(distro)
-				Expect(cfg.InstallMethod).To(Equal("apt"), distro)
-				Expect(cfg.InstallCommand).To(Equal(pkg), distro)
-				Expect(cfg.InstalledBinary).To(Equal(binary), distro)
-				Expect(cfg.UninstallCommand).To(Equal(pkg), distro)
-				Expect(cfg.OfficialSupport).To(BeTrue(), distro)
-				Expect(cfg.PreInstall).To(HaveLen(1), distro)
-				hook := cfg.PreInstall[0]
+				opt, hasOpt := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: distro, Architecture: "amd64"})
+				Expect(hasOpt).To(BeTrue(), distro)
+				Expect(opt.Provider).To(Equal("apt"), distro)
+				Expect(opt.InstallCommand()).To(Equal(pkg), distro)
+				Expect(opt.InstalledBinary()).To(Equal(binary), distro)
+				Expect(opt.UninstallCommand()).To(Equal(pkg), distro)
+				Expect(opt.Official).To(BeTrue(), distro)
+				Expect(opt.Hooks.PreInstall).To(HaveLen(1), distro)
+				hook := opt.Hooks.PreInstall[0]
 				Expect(hook.Scope).To(Equal("system"), distro)
 				Expect(hook.Shell).To(ContainSubstring(repoSubstring), distro)
 				Expect(hook.Shell).To(ContainSubstring("apt-get update"), distro)
@@ -101,7 +99,9 @@ var _ = Describe("Full-stack catalog applications", func() {
 		}
 		app, ok := byName["google chrome"]
 		Expect(ok).To(BeTrue())
-		script := "dpkg() { echo arm64; }\napt-get() { echo 'apt-get-called'; exit 99; }\n" + app.Linux.PreInstall[0].Shell
+		opt, hasOpt := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+		Expect(hasOpt).To(BeTrue())
+		script := "dpkg() { echo arm64; }\napt-get() { echo 'apt-get-called'; exit 99; }\n" + opt.Hooks.PreInstall[0].Shell
 		cmd := exec.CommandContext(context.Background(), "bash", "-c", script)
 		output, err := cmd.CombinedOutput()
 		Expect(err).To(HaveOccurred())
@@ -133,7 +133,9 @@ var _ = Describe("Full-stack catalog applications", func() {
 				app, ok := byName[strings.ToLower(resolved.Name)]
 				Expect(ok).To(BeTrue())
 				for _, distro := range []string{"debian", "ubuntu"} {
-					Expect(app.LinuxConfigForDistribution(distro).InstallMethod).NotTo(Equal("snap"), "%s on %s", step.App.Ref, distro)
+					opt, hasOpt := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: distro, Architecture: "amd64"})
+					Expect(hasOpt).To(BeTrue(), "%s on %s", step.App.Ref, distro)
+					Expect(opt.Provider).NotTo(Equal("snap"), "%s on %s", step.App.Ref, distro)
 				}
 				resolvedRefs = append(resolvedRefs, step.App.Ref)
 			}

@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -65,146 +64,100 @@ func (v *ConfigValidator) ValidateDirectoryStructure(configPath string) error {
 
 // validateCrossPlatformApp validates a cross-platform application structure
 func (v *ConfigValidator) validateCrossPlatformApp(app types.CrossPlatformApp, filename string) {
-	hasAnyPlatform := false
-	if !reflect.DeepEqual(app.AllPlatforms, types.OSConfig{}) {
-		hasAnyPlatform = true
-		v.validateOSConfig(app.AllPlatforms, "all_platforms", filename)
+	if err := app.Hooks.Validate(); err != nil {
+		v.addError(filename, "hooks", err.Error(), nil)
 	}
-	if !reflect.DeepEqual(app.Linux, types.OSConfig{}) {
-		hasAnyPlatform = true
-		v.validateOSConfig(app.Linux, "linux", filename)
+	if len(app.Install) == 0 {
+		v.addError(filename, "install", "No install options found", nil)
+		return
 	}
-	if !reflect.DeepEqual(app.MacOS, types.OSConfig{}) {
-		hasAnyPlatform = true
-		v.validateOSConfig(app.MacOS, "macos", filename)
+	for i, opt := range app.Install {
+		v.validateInstallOption(app, opt, fmt.Sprintf("install[%d]", i), filename)
 	}
-	if !reflect.DeepEqual(app.Windows, types.OSConfig{}) {
-		hasAnyPlatform = true
-		v.validateOSConfig(app.Windows, "windows", filename)
-	}
-	if !hasAnyPlatform {
-		v.addError(filename, "platforms", "No platform configurations found", nil)
-	}
+	v.validateOptionIDs(app.Install, filename)
 }
 
-// validateOSConfig validates an OS-specific configuration
-func (v *ConfigValidator) validateOSConfig(osConfig types.OSConfig, platform, filename string) {
-	if err := osConfig.ValidateShellActions(); err != nil {
-		v.addError(filename, platform+".post_install", err.Error(), nil)
+// validateInstallOption validates one install option.
+func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt types.InstallOption, field, filename string) {
+	if err := opt.ValidateShellActions(); err != nil {
+		v.addError(filename, field+".hooks", err.Error(), nil)
 	}
-	for i, alternative := range osConfig.Alternatives {
-		v.validateOSConfig(alternative, fmt.Sprintf("%s.alternatives[%d]", platform, i), filename)
+	if strings.EqualFold(strings.TrimSpace(opt.ID), types.ChannelOfficial) {
+		v.addError(filename, field+".id", fmt.Sprintf("Option id %q is reserved", types.ChannelOfficial), nil)
 	}
-	v.validateOSChannels(osConfig, platform, filename)
-	if len(osConfig.Packages) > 0 || len(osConfig.Options) > 0 {
-		if _, err := types.ResolvePackageInstall(osConfig.InstallMethod, osConfig.InstallCommand, osConfig.Packages, osConfig.Options); err != nil {
-			v.addError(filename, platform+".packages", err.Error(), err)
+	if strings.TrimSpace(opt.Provider) == "" {
+		v.addError(filename, field+".provider", "Provider is required", nil)
+		return
+	}
+	for j, rawPlatform := range opt.Platforms {
+		if _, err := types.ParsePlatformSpec(rawPlatform); err != nil {
+			v.addError(filename, fmt.Sprintf("%s.platforms[%d]", field, j), err.Error(), err)
 		}
 	}
-	if osConfig.InstallMethod == "" {
-		v.addError(filename, platform+".install_method", "Install method is required", nil)
+	if opt.Scope != "" && opt.Scope != "user" {
+		v.addError(filename, field+".scope", fmt.Sprintf("Unsupported scope %q (allowed: user)", opt.Scope), nil)
 	}
-
-	if osConfig.InstallScope != "" && osConfig.InstallScope != "user" {
-		v.addError(filename, platform+".install_scope", fmt.Sprintf("Unsupported install_scope %q (allowed: user)", osConfig.InstallScope), nil)
-	}
-
-	if osConfig.InstallMethod == types.InstallMethodPlugin {
-		if _, _, err := types.ParsePluginCommand(osConfig.InstallCommand); err != nil {
-			v.addError(filename, platform+".install_command", err.Error(), err)
+	if len(opt.Packages()) > 0 || len(opt.Flags()) > 0 {
+		if _, err := opt.ResolvePackages(); err != nil {
+			v.addError(filename, field+"."+opt.Provider+".packages", err.Error(), err)
 		}
-		if strings.TrimSpace(osConfig.UninstallCommand) != "" {
-			if _, _, err := types.ParsePluginCommand(osConfig.UninstallCommand); err != nil {
-				v.addError(filename, platform+".uninstall_command", err.Error(), err)
+	}
+	if opt.Provider == types.InstallMethodPlugin {
+		if _, _, err := types.ParsePluginCommand(opt.InstallCommand()); err != nil {
+			v.addError(filename, field+".plugin.packages", err.Error(), err)
+		}
+		if strings.TrimSpace(opt.UninstallCommand()) != "" {
+			if _, _, err := types.ParsePluginCommand(opt.UninstallCommand()); err != nil {
+				v.addError(filename, field+".plugin.options.uninstall_command", err.Error(), err)
 			}
 		}
 		return
 	}
-
-	if osConfig.InstallCommand == "" && len(osConfig.Packages) == 0 && !osConfig.IsHookDrivenCurlpipe() && ((osConfig.InstallMethod != "curlpipe" && osConfig.InstallMethod != "appimage") || osConfig.DownloadURL == "") {
-		v.addError(filename, platform+".install_command", "Install command is required", nil)
+	resolved := app.ResolvedOption(opt)
+	if opt.Provider == "script" {
+		if strings.TrimSpace(opt.InstallCommand()) == "" && len(opt.Packages()) == 0 {
+			v.addError(filename, field+"."+opt.Provider, "Script command or packages is required", nil)
+		}
+		return
+	}
+	if len(opt.Packages()) == 0 && !resolved.IsHookDrivenCurlpipe() && ((opt.Provider != "curlpipe" && opt.Provider != "appimage") || opt.DownloadURL() == "") {
+		v.addError(filename, field+"."+opt.Provider, "Packages or download URL is required", nil)
 	}
 }
 
-// validateOSChannels enforces unique channel names within one platform block
-// and ensures a non-official primary is never paired with an official alternative.
-func (v *ConfigValidator) validateOSChannels(osConfig types.OSConfig, platform, filename string) {
-	if strings.EqualFold(strings.TrimSpace(osConfig.Channel), types.ChannelOfficial) {
-		v.addError(filename, platform+".channel", fmt.Sprintf("Channel name %q is reserved", types.ChannelOfficial), nil)
-	}
-	if len(osConfig.Alternatives) == 0 {
-		return
-	}
-
+// validateOptionIDs enforces unique option ids within an application.
+// Two options may share an id only when they use the same provider and target
+// disjoint OS families or disjoint explicit architectures (per-platform/arch
+// variants of one option).
+func (v *ConfigValidator) validateOptionIDs(options []types.InstallOption, filename string) {
 	seen := map[string]string{}
-	seenConfigs := map[string][]types.OSConfig{}
-	if primaryName := strings.ToLower(osConfig.ChannelName()); primaryName != "" {
-		seen[primaryName] = platform
-		seenConfigs[primaryName] = []types.OSConfig{osConfig}
-	}
+	seenOptions := map[string][]types.InstallOption{}
 
-	for i, alt := range osConfig.Alternatives {
-		altField := fmt.Sprintf("%s.alternatives[%d]", platform, i)
-		if altName := strings.ToLower(alt.ChannelName()); altName != "" {
-			prev, duplicate := seen[altName]
-			// Entries that each declare platform_requirements are platform
-			// variants of one channel (amd64 and arm64 archives, say).
-			variant := duplicate
-			for _, earlier := range seenConfigs[altName] {
-				variant = variant && isPlatformVariant(earlier, alt)
-			}
-			switch {
-			case variant:
-				seenConfigs[altName] = append(seenConfigs[altName], alt)
-			case duplicate:
-				v.addError(filename, altField+".channel", fmt.Sprintf("Duplicate channel name %q (already used by %s); add an explicit channel key to distinguish channels sharing an install_method", alt.ChannelName(), prev), nil)
-			default:
-				seen[altName] = altField
-				seenConfigs[altName] = []types.OSConfig{alt}
+	for i, opt := range options {
+		field := fmt.Sprintf("install[%d]", i)
+		id := strings.ToLower(opt.OptionID())
+		if id == "" {
+			continue
+		}
+		prev, duplicate := seen[id]
+		if !duplicate {
+			seen[id] = field
+			seenOptions[id] = []types.InstallOption{opt}
+			continue
+		}
+		disjoint := true
+		for _, earlier := range seenOptions[id] {
+			if !types.OptionsDisjointOnPlatforms(earlier, opt) {
+				disjoint = false
+				break
 			}
 		}
-		if !osConfig.OfficialSupport && alt.OfficialSupport {
-			v.addError(filename, platform+".official_support", fmt.Sprintf("Primary channel %q has official_support: false while alternative %q (%s) has official_support: true; make the official channel primary", osConfig.ChannelName(), alt.ChannelName(), altField), nil)
+		if disjoint {
+			seenOptions[id] = append(seenOptions[id], opt)
+			continue
 		}
+		v.addError(filename, field+".id", fmt.Sprintf("Duplicate option id %q (already used by %s); add an explicit id to distinguish options sharing a provider", opt.OptionID(), prev), nil)
 	}
-}
-
-// isPlatformVariant reports whether a and b are builds of one channel for
-// different architectures: the same install_method, and architecture
-// requirements on both that never overlap.
-func isPlatformVariant(a, b types.OSConfig) bool {
-	if !strings.EqualFold(strings.TrimSpace(a.InstallMethod), strings.TrimSpace(b.InstallMethod)) {
-		return false
-	}
-	archesA, archesB := requirementArches(a), requirementArches(b)
-	if len(archesA) == 0 || len(archesB) == 0 {
-		return false
-	}
-	for arch := range archesA {
-		if archesB[arch] {
-			return false
-		}
-	}
-	return true
-}
-
-// requirementArches returns the architectures a's platform_requirements name,
-// or nil when any requirement leaves the architecture open.
-func requirementArches(cfg types.OSConfig) map[string]bool {
-	arches := map[string]bool{}
-	for _, req := range cfg.PlatformRequirements {
-		arch := strings.ToLower(strings.TrimSpace(req.Arch))
-		switch arch {
-		case "":
-			return nil
-		case "x86_64":
-			arch = "amd64"
-		case "aarch64":
-			arch = "arm64"
-		}
-		arches[arch] = true
-	}
-	return arches
 }
 
 // addError adds a validation error

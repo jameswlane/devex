@@ -37,7 +37,7 @@ var _ = Describe("Noninteractive installer authorization", func() {
 		originalStdin := os.Stdin
 		os.Stdin = stdin
 		DeferCleanup(func() { os.Stdin = originalStdin; Expect(stdin.Close()).To(Succeed()) })
-		apps := []types.CrossPlatformApp{{AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"}}}
+		apps := []types.CrossPlatformApp{{Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"git"}}}}}}
 		err = StartInstallation(context.Background(), apps, nil, config.CrossPlatformSettings{})
 		Expect(errors.Is(err, ErrSudoAuthorization)).To(BeTrue())
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())

@@ -4,103 +4,122 @@ category: Utilities
 default: true
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: fd
-  uninstall_command: fd
-  official_support: true
-  alternatives:
-    - install_method: macports
-      install_command: fd
-      uninstall_command: fd
-      official_support: true
-windows:
-  install_method: winget
-  install_command: sharkdp.fd
-  uninstall_command: sharkdp.fd
-  official_support: true
-  alternatives:
-    - install_method: chocolatey
-      install_command: fd
-      uninstall_command: fd
-      official_support: true
-    - install_method: scoop
-      install_command: fd
-      uninstall_command: fd
-      official_support: true
-linux:
-  install_method: apt
-  install_command: fd-find
-  uninstall_command: fd-find
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
-  post_install:
-    - shell: |
-        target="$(command -v fdfind 2>/dev/null || printf '%s' /usr/bin/fdfind)"
-        link="$HOME/.local/bin/fd"
-        if [ ! -x "$target" ]; then
-          printf '%s\n' "fdfind executable not found: $target" >&2
-          exit 1
-        fi
-        mkdir -p "$HOME/.local/bin" &&
-          if [ "$(readlink "$link" 2>/dev/null)" != "$target" ]; then
-            ln -sfnT "$target" "$link"
-          fi
-  alternatives:
-    - install_method: dnf
-      install_command: fd-find
-      uninstall_command: fd-find
-      official_support: true
-      platform_requirements:
-        - os: fedora
-        - os: centos
-        - os: rhel
-    - install_method: pacman
-      install_command: fd
-      uninstall_command: fd
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: fd
-      uninstall_command: fd
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: emerge
-      install_command: sys-apps/fd
-      uninstall_command: sys-apps/fd
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: eopkg
-      install_command: fd
-      uninstall_command: fd
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: xbps
-      install_command: fd
-      uninstall_command: fd
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: apk
-      install_command: fd
-      uninstall_command: fd
-      official_support: true
-      platform_requirements:
-        - os: alpine
-    - install_method: nixpkgs
-      install_command: fd
-      uninstall_command: fd
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: cargo
-      install_command: fd-find
-      uninstall_command: fd-find
-      official_support: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    hooks:
+      post_install:
+        - shell: |
+            target="$(command -v fdfind 2>/dev/null || printf '%s' /usr/bin/fdfind)"
+            link="$HOME/.local/bin/fd"
+            if [ ! -x "$target" ]; then
+              printf '%s\n' "fdfind executable not found: $target" >&2
+              exit 1
+            fi
+            mkdir -p "$HOME/.local/bin" &&
+              if [ "$(readlink "$link" 2>/dev/null)" != "$target" ]; then
+                ln -sfnT "$target" "$link"
+              fi
+    apt:
+      packages: [fd-find]
+      options:
+        uninstall_command: fd-find
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [fd-find]
+      options:
+        uninstall_command: fd-find
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [fd]
+      options:
+        uninstall_command: fd
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [fd]
+      options:
+        uninstall_command: fd
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [sys-apps/fd]
+      options:
+        uninstall_command: sys-apps/fd
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [fd]
+      options:
+        uninstall_command: fd
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [fd]
+      options:
+        uninstall_command: fd
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [fd]
+      options:
+        uninstall_command: fd
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [fd]
+      options:
+        uninstall_command: fd
+  - provider: cargo
+    platforms: [linux]
+    official: true
+    cargo:
+      packages: [fd-find]
+      options:
+        uninstall_command: fd-find
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [fd]
+      options:
+        uninstall_command: fd
+  - provider: macports
+    platforms: [macos]
+    official: true
+    macports:
+      packages: [fd]
+      options:
+        uninstall_command: fd
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [sharkdp.fd]
+      options:
+        uninstall_command: sharkdp.fd
+  - provider: chocolatey
+    platforms: [windows]
+    official: true
+    chocolatey:
+      packages: [fd]
+      options:
+        uninstall_command: fd
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    scoop:
+      packages: [fd]
+      options:
+        uninstall_command: fd

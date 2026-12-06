@@ -16,9 +16,9 @@ var _ = Describe("Application lookup by kebab-case name", func() {
 		settings = config.CrossPlatformSettings{
 			HomeDir: GinkgoT().TempDir(),
 			ApplicationOverrides: []types.CrossPlatformApp{
-				{Name: "Claude Code", Linux: types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://claude.ai/install.sh"}},
-				{Name: "Codex CLI", Linux: types.OSConfig{InstallMethod: "mise", InstallCommand: "codex@latest"}},
-				{Name: "Node.js", Linux: types.OSConfig{InstallMethod: "mise", InstallCommand: "node@24"}},
+				{Name: "Claude Code", Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Config: map[string]any{"options": map[string]any{"url": "https://claude.ai/install.sh"}}}}},
+				{Name: "Codex CLI", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"codex@latest"}}}}},
+				{Name: "Node.js", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24"}}}}},
 			},
 		}
 	})
@@ -42,7 +42,7 @@ var _ = Describe("Application lookup by kebab-case name", func() {
 
 	It("matches kebab-case only against catalog names, not install commands", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
-			Name: "Google Chrome", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "google-chrome-stable"},
+			Name: "Google Chrome", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"google-chrome-stable"}}}},
 		})
 		_, err := agentapi.ResolveAppsByName(settings, []string{"google chrome stable"})
 		Expect(err).To(MatchError(ContainSubstring("applications not found: google chrome stable")))

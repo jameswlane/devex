@@ -25,9 +25,10 @@ func planAddition(ctx context.Context, settings config.CrossPlatformSettings, na
 		index[strings.ToLower(app.Name)] = app
 	}
 	for _, app := range catalog {
-		for _, platform := range []types.OSConfig{app.AllPlatforms, app.Linux, app.MacOS, app.Windows} {
-			if len(strings.Fields(platform.InstallCommand)) == 1 {
-				key := strings.ToLower(platform.InstallCommand)
+		for _, opt := range app.Install {
+			cmd := opt.InstallCommand()
+			if len(strings.Fields(cmd)) == 1 {
+				key := strings.ToLower(cmd)
 				if _, exists := index[key]; !exists {
 					index[key] = app
 				}
@@ -56,24 +57,21 @@ func planAddition(ctx context.Context, settings config.CrossPlatformSettings, na
 			return nil
 		}
 		visited[key] = true
-		var dependencies func(types.OSConfig) error
-		dependencies = func(platform types.OSConfig) error {
-			for _, dep := range platform.Dependencies {
+		visitDeps := func(deps []string) error {
+			for _, dep := range deps {
 				if candidate, ok := index[strings.ToLower(dep)]; ok && !strings.EqualFold(candidate.Name, app.Name) {
 					if err := visit(candidate); err != nil {
 						return err
 					}
 				}
 			}
-			for _, alternative := range platform.Alternatives {
-				if err := dependencies(alternative); err != nil {
-					return err
-				}
-			}
 			return nil
 		}
-		for _, platform := range []types.OSConfig{app.AllPlatforms, app.Linux, app.MacOS, app.Windows} {
-			if err := dependencies(platform); err != nil {
+		if err := visitDeps(app.DependsOn); err != nil {
+			return err
+		}
+		for _, opt := range app.Install {
+			if err := visitDeps(opt.DependsOn); err != nil {
 				return err
 			}
 		}

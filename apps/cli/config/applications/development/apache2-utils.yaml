@@ -4,50 +4,52 @@ category: Utilities
 default: true
 desktop_environments:
   - all
-linux:
-  install_method: apt
-  install_command: apache2-utils
-  uninstall_command: apache2-utils
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
-  alternatives:
-    - install_method: dnf
-      install_command: httpd-tools
-      uninstall_command: httpd-tools
-      official_support: true
-      platform_requirements:
-        - os: fedora
-        - os: centos
-        - os: rhel
-    - install_method: pacman
-      install_command: apache-tools
-      uninstall_command: apache-tools
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: apache2-utils
-      uninstall_command: apache2-utils
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: emerge
-      install_command: app-admin/apache-tools
-      uninstall_command: app-admin/apache-tools
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: apk
-      install_command: apache2-utils
-      uninstall_command: apache2-utils
-      official_support: true
-      platform_requirements:
-        - os: alpine
-macos:
-  install_method: brew
-  install_command: httpie
-  uninstall_command: httpie
-  official_support: false
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [apache2-utils]
+      options:
+        uninstall_command: apache2-utils
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [httpd-tools]
+      options:
+        uninstall_command: httpd-tools
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [apache-tools]
+      options:
+        uninstall_command: apache-tools
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [apache2-utils]
+      options:
+        uninstall_command: apache2-utils
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [app-admin/apache-tools]
+      options:
+        uninstall_command: app-admin/apache-tools
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [apache2-utils]
+      options:
+        uninstall_command: apache2-utils
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [httpie]
+      options:
+        uninstall_command: httpie

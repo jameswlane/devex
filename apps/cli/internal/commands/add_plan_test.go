@@ -24,7 +24,10 @@ var _ = Describe("Add dependency planning", func() {
 	var settings config.CrossPlatformSettings
 	var output, diagnostics bytes.Buffer
 	app := func(name string, dependencies ...string) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Description: name, Category: "development", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: strings.ToLower(name), Dependencies: dependencies}}
+		return types.CrossPlatformApp{
+			Name: name, Description: name, Category: "development", DependsOn: dependencies,
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{strings.ToLower(name)}}}},
+		}
 	}
 	BeforeEach(func() {
 		viper.Reset()
@@ -56,7 +59,7 @@ var _ = Describe("Add dependency planning", func() {
 
 	It("resolves transitive catalog dependencies and package aliases in dependency order", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor", "git-package"), app("git", "runtime"), app("runtime")}
-		settings.ApplicationOverrides[1].Linux.InstallCommand = "git-package"
+		settings.ApplicationOverrides[1].Install[0].Config = map[string]any{"packages": []string{"git-package"}}
 		plan, err := planAddition(context.Background(), settings, "editor")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan).To(ConsistOf(HaveField("Name", "runtime"), HaveField("Name", "git"), HaveField("Name", "editor")))
@@ -95,19 +98,19 @@ var _ = Describe("Add dependency planning", func() {
 		Expect(execute("editor", "--yes", "--format=json")).To(Succeed())
 		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(apps).To(ConsistOf(HaveField("Linux.Dependencies", Equal([]string{"native-library"}))))
+		Expect(apps).To(ConsistOf(HaveField("DependsOn", Equal([]string{"native-library"}))))
 		Expect(json.Valid(output.Bytes())).To(BeTrue())
 		Expect(diagnostics.String()).To(ContainSubstring("preview"))
 	})
 	It("validates dry runs and preserves files and history on field errors", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("broken")}
-		settings.ApplicationOverrides[0].Linux.InstallCommand = ""
-		Expect(execute("broken", "--dry-run")).To(MatchError(ContainSubstring("linux.install_command")))
+		settings.ApplicationOverrides[0].Install[0].Config = nil
+		Expect(execute("broken", "--dry-run")).To(MatchError(ContainSubstring("install[0]")))
 		unchanged()
 	})
 	It("rejects invalid methods in resolved dependencies", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor", "git"), app("git")}
-		settings.ApplicationOverrides[1].Linux.InstallMethod = "typo"
+		settings.ApplicationOverrides[1].Install[0].Provider = "typo"
 		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("unknown install method")))
 		unchanged()
 	})
@@ -118,7 +121,7 @@ var _ = Describe("Add dependency planning", func() {
 	})
 	It("rejects incompatible choices with an actionable resolution", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor", "other"), app("other")}
-		settings.ApplicationOverrides[1].Linux.Conflicts = []string{"editor"}
+		settings.ApplicationOverrides[1].Conflicts = []string{"editor"}
 		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("remove one application")))
 		unchanged()
 	})
@@ -151,11 +154,11 @@ var _ = Describe("Add dependency planning", func() {
 	})
 	It("rejects malformed existing configuration before adding a valid selection", func() {
 		path := filepath.Join(settings.GetConfigDir(), "applications", "bad.yaml")
-		content := "name: bad\nlinux:\n  install_method: apt\n"
+		content := "name: bad\ninstall:\n  - provider: apt\n"
 		Expect(os.MkdirAll(filepath.Dir(path), 0750)).To(Succeed())
 		Expect(os.WriteFile(path, []byte(content), 0600)).To(Succeed())
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor")}
-		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("linux.install_command")))
+		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("install[0]")))
 		Expect(os.ReadFile(path)).To(Equal([]byte(content)))
 		files, err := config.ConfigurationFiles(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())
@@ -163,7 +166,7 @@ var _ = Describe("Add dependency planning", func() {
 	})
 	It("rejects a conflict declared by an existing application without modifying it", func() {
 		existing := app("original")
-		existing.Linux.Conflicts = []string{"editor"}
+		existing.Conflicts = []string{"editor"}
 		path, err := applicationConfigPath(settings.GetConfigDir(), "applications", existing.Category, existing.Name)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(writeNewApplicationConfig(existing, path)).To(Succeed())
@@ -184,7 +187,7 @@ var _ = Describe("Add dependency planning", func() {
 
 	It("backs up the original legacy file before migration and saves all dependencies", func() {
 		legacy := filepath.Join(settings.GetConfigDir(), "applications.yaml")
-		original := "applications:\n- name: original\n  linux:\n    install_method: apt\n    install_command: original\n"
+		original := "applications:\n- name: original\n  install:\n    - provider: apt\n      platforms: [linux]\n      apt:\n        packages: [original]\n"
 		Expect(os.MkdirAll(filepath.Dir(legacy), 0750)).To(Succeed())
 		Expect(os.WriteFile(legacy, []byte(original), 0600)).To(Succeed())
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor", "git"), app("git")}

@@ -26,16 +26,23 @@ import (
 )
 
 func aptApp(name, packages string, sources ...types.AptSource) types.CrossPlatformApp {
+	opts := map[string]any{
+		"uninstall_command": packages,
+	}
+	if len(sources) > 0 {
+		opts["apt_sources"] = sources
+	}
 	return types.CrossPlatformApp{
 		Name:        name,
 		Description: name + " test app",
 		Category:    "Development",
-		AllPlatforms: types.OSConfig{
-			InstallMethod:    "apt",
-			InstallCommand:   packages,
-			UninstallCommand: packages,
-			AptSources:       sources,
-		},
+		Install: []types.InstallOption{{
+			Provider: "apt",
+			Config: map[string]any{
+				"packages": strings.Fields(packages),
+				"options":  opts,
+			},
+		}},
 	}
 }
 
@@ -89,7 +96,7 @@ var _ = Describe("APT batching", func() {
 	It("does not add sources or batch packages for failed requirements", func() {
 		GinkgoT().Setenv("DEVEX_MISSING_REQUIREMENT_TEST", "")
 		app := aptApp("example", "example", types.AptSource{SourceName: "/etc/apt/sources.list.d/example.list", SourceRepo: "deb https://example.test stable main"})
-		app.AllPlatforms.SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
+		app.Install[0].SystemRequirements = types.SystemRequirements{RequiredEnvVars: []string{"DEVEX_MISSING_REQUIREMENT_TEST"}}
 		Expect(installer.prepareAptRun(context.Background(), []types.CrossPlatformApp{app})).To(Succeed())
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 		Expect(recorder.Calls("bash")).To(BeEmpty())
@@ -112,7 +119,7 @@ var _ = Describe("APT batching", func() {
 		signal := make(chan struct{})
 		installer.executor = &preparedExecutor{CommandExecutor: NewDefaultCommandExecutor(), prepared: signal}
 		app := aptApp("desktop", "org.example.App")
-		app.AllPlatforms.InstallMethod = "flatpak"
+		app.Install[0].Provider = "flatpak"
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		Expect(installer.InstallApps(ctx, []types.CrossPlatformApp{aptApp("bat", "bat"), app}, config.CrossPlatformSettings{})).To(Succeed())
@@ -176,7 +183,7 @@ var _ = Describe("APT batching", func() {
 		tracked := &uniqueAppRepository{MockRepository: mocks.NewMockRepository()}
 		installer.repo = tracked
 		app := aptApp("GitHub CLI", "gh")
-		app.AllPlatforms.PostInstall = []types.InstallCommand{{Shell: "gh extension install example/ext"}}
+		app.Install[0].Hooks = types.Hooks{PostInstall: []types.InstallCommand{{Shell: "gh extension install example/ext"}}}
 
 		Expect(installer.InstallApps(context.Background(), []types.CrossPlatformApp{app}, config.CrossPlatformSettings{})).To(MatchError(ContainSubstring("post-install step failed")))
 		Expect(tracked.GetApp("GitHub CLI")).NotTo(BeNil())
@@ -247,7 +254,7 @@ var _ = Describe("APT batching", func() {
 
 	It("keeps apps with pre-install steps out of the batch", func() {
 		withPreInstall := aptApp("docker", "docker-ce")
-		withPreInstall.AllPlatforms.PreInstall = []types.InstallCommand{{Shell: "true"}}
+		withPreInstall.Install[0].Hooks = types.Hooks{PreInstall: []types.InstallCommand{{Shell: "true"}}}
 		apps := []types.CrossPlatformApp{aptApp("bat", "bat"), withPreInstall}
 
 		Expect(installer.InstallApps(context.Background(), apps, config.CrossPlatformSettings{})).To(Succeed())
@@ -310,7 +317,7 @@ var _ = Describe("APT batching", func() {
 	})
 	It("runs post-install hooks after the batch transaction", func() {
 		app := aptApp("bat", "bat")
-		app.AllPlatforms.PostInstall = []types.InstallCommand{{Shell: "true"}}
+		app.Install[0].Hooks = types.Hooks{PostInstall: []types.InstallCommand{{Shell: "true"}}}
 		Expect(installer.InstallApps(context.Background(), []types.CrossPlatformApp{app}, config.CrossPlatformSettings{})).To(Succeed())
 		Expect(aptGetCalls("install")).To(HaveLen(1))
 		Expect(recorder.Calls("bash")).To(HaveLen(1))
@@ -318,8 +325,8 @@ var _ = Describe("APT batching", func() {
 	})
 	It("batches several apt apps with post-install hooks and runs every hook", func() {
 		a, b := aptApp("bat", "bat"), aptApp("fzf", "fzf")
-		a.AllPlatforms.PostInstall = []types.InstallCommand{{Shell: "true"}}
-		b.AllPlatforms.PostInstall = []types.InstallCommand{{Shell: "false"}}
+		a.Install[0].Hooks = types.Hooks{PostInstall: []types.InstallCommand{{Shell: "true"}}}
+		b.Install[0].Hooks = types.Hooks{PostInstall: []types.InstallCommand{{Shell: "false"}}}
 		Expect(installer.InstallApps(context.Background(), []types.CrossPlatformApp{a, b}, config.CrossPlatformSettings{})).To(Succeed())
 		Expect(aptGetCalls("install")).To(HaveLen(1))
 		Expect(aptGetCalls("install")[0].Args).To(Equal([]string{"install", "-y", "bat", "fzf"}))
@@ -328,7 +335,7 @@ var _ = Describe("APT batching", func() {
 	It("detects installed apt apps even when another app has a pre-install hook", func() {
 		installedPkgs["bat"] = true
 		a := aptApp("fzf", "fzf")
-		a.AllPlatforms.PreInstall = []types.InstallCommand{{Shell: "true"}}
+		a.Install[0].Hooks = types.Hooks{PreInstall: []types.InstallCommand{{Shell: "true"}}}
 		Expect(installer.InstallApps(context.Background(), []types.CrossPlatformApp{aptApp("bat", "bat"), a}, config.CrossPlatformSettings{})).To(Succeed())
 		Expect(repo.installedApps).To(Equal([]string{"fzf"}))
 	})
@@ -346,8 +353,8 @@ var _ = Describe("APT batching", func() {
 	})
 	It("batches flatpak apps and preserves per-app recording", func() {
 		a, b := aptApp("one", "org.test.One"), aptApp("two", "org.test.Two")
-		a.AllPlatforms.InstallMethod = "flatpak"
-		b.AllPlatforms.InstallMethod = "flatpak"
+		a.Install[0].Provider = "flatpak"
+		b.Install[0].Provider = "flatpak"
 		recorder.Script("flatpak", []string{"info", "org.test.One"}, sdktest.Response{ExitCode: 1})
 		recorder.Script("flatpak", []string{"info", "org.test.Two"}, sdktest.Response{ExitCode: 1})
 		Expect(installer.InstallApps(context.Background(), []types.CrossPlatformApp{a, b}, config.CrossPlatformSettings{})).To(Succeed())
@@ -363,8 +370,8 @@ var _ = Describe("APT batching", func() {
 
 	It("falls back to individual flatpak installs after a failed batch", func() {
 		a, b := aptApp("one", "org.test.One"), aptApp("two", "org.test.Two")
-		a.AllPlatforms.InstallMethod = "flatpak"
-		b.AllPlatforms.InstallMethod = "flatpak"
+		a.Install[0].Provider = "flatpak"
+		b.Install[0].Provider = "flatpak"
 		recorder.Script("flatpak", []string{"info", "org.test.One"}, sdktest.Response{ExitCode: 1})
 		recorder.Script("flatpak", []string{"info", "org.test.Two"}, sdktest.Response{ExitCode: 1})
 		recorder.Script("flatpak", []string{"install", "-y", "org.test.One", "org.test.Two"}, sdktest.Response{ExitCode: 1})
@@ -380,17 +387,17 @@ var _ = Describe("APT batching", func() {
 	})
 	It("skips installed mise and flatpak apps before running hooks", func() {
 		a, b := aptApp("node", "node@22"), aptApp("desktop", "org.test.App")
-		a.AllPlatforms.InstallMethod = "mise"
-		b.AllPlatforms.InstallMethod = "flatpak"
-		a.AllPlatforms.PostInstall = []types.InstallCommand{{Shell: "true"}}
+		a.Install[0].Provider = "mise"
+		b.Install[0].Provider = "flatpak"
+		a.Install[0].Hooks = types.Hooks{PostInstall: []types.InstallCommand{{Shell: "true"}}}
 		Expect(installer.InstallApps(context.Background(), []types.CrossPlatformApp{a, b}, config.CrossPlatformSettings{})).To(Succeed())
 		Expect(repo.installedApps).To(BeEmpty())
 		Expect(recorder.Calls("bash")).To(BeEmpty())
 	})
 	It("batches mise activation while preserving the global-use command", func() {
 		a, b := aptApp("node", "node@22"), aptApp("python", "python@3.13")
-		a.AllPlatforms.InstallMethod = "mise"
-		b.AllPlatforms.InstallMethod = "mise"
+		a.Install[0].Provider = "mise"
+		b.Install[0].Provider = "mise"
 		recorder.Script("mise", []string{"where", "node@22"}, sdktest.Response{ExitCode: 1})
 		recorder.Script("mise", []string{"where", "python@3.13"}, sdktest.Response{ExitCode: 1})
 		Expect(installer.InstallApps(context.Background(), []types.CrossPlatformApp{a, b}, config.CrossPlatformSettings{})).To(Succeed())
@@ -417,8 +424,8 @@ var _ = Describe("APT batching", func() {
 		expired := security.WithApprovedPlan(context.Background(), security.ApprovedPlan{Digest: "sha256:x", Approver: "it", ExpiresAt: time.Now().Add(-time.Second), PolicySHA256: policy.SHA256})
 
 		a, b := aptApp("node", "node@22"), aptApp("python", "python@3.13")
-		a.AllPlatforms.InstallMethod = "mise"
-		b.AllPlatforms.InstallMethod = "mise"
+		a.Install[0].Provider = "mise"
+		b.Install[0].Provider = "mise"
 		recorder.Script("mise", []string{"where", "node@22"}, sdktest.Response{ExitCode: 1})
 		recorder.Script("mise", []string{"where", "python@3.13"}, sdktest.Response{ExitCode: 1})
 		Expect(installer.preparePackageRun(expired, []types.CrossPlatformApp{a, b}, home)).To(MatchError(ContainSubstring("approval expired")))
@@ -430,7 +437,10 @@ var _ = Describe("APT batching", func() {
 		Expect(os.WriteFile(source, []byte("deb https://example.test stable main\n"), 0600)).To(Succeed())
 		installer.apt.listsPath = GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(installer.apt.listsPath, "mirror_Packages"), nil, 0600)).To(Succeed())
-		Expect(installer.addAptSources(context.Background(), "example", types.OSConfig{AptSources: []types.AptSource{{SourceName: source, SourceRepo: "deb https://example.test stable main"}}})).To(Succeed())
+		Expect(installer.addAptSources(context.Background(), "example", types.InstallOption{
+			Provider: "apt",
+			Config:   map[string]any{"options": map[string]any{"apt_sources": []types.AptSource{{SourceName: source, SourceRepo: "deb https://example.test stable main"}}}},
+		})).To(Succeed())
 		Expect(installer.ensureAptLists(context.Background())).To(Succeed())
 		Expect(installer.apt.sourcesAdded).To(BeEmpty())
 		Expect(aptGetCalls("update")).To(BeEmpty())
@@ -449,22 +459,24 @@ var _ = Describe("APT batching", func() {
 		)
 
 		// Writing a new managed source records ownership.
-		Expect(installer.addAptSources(context.Background(), "Cursor", types.OSConfig{
-			AptSources: []types.AptSource{{
+		Expect(installer.addAptSources(context.Background(), "Cursor", types.InstallOption{
+			Provider: "apt",
+			Config: map[string]any{"options": map[string]any{"apt_sources": []types.AptSource{{
 				SourceName: managedSource,
 				SourceRepo: "deb https://downloads.cursor.com/aptrepo stable main",
-			}},
+			}}}},
 		})).To(Succeed())
 		owner, owned := AptManagedFileOwner(tracked, managedSource)
 		Expect(owned).To(BeTrue())
 		Expect(owner).To(Equal("cursor"))
 
 		// A path outside the allowed APT directories is never recorded.
-		Expect(installer.addAptSources(context.Background(), "Typora", types.OSConfig{
-			AptSources: []types.AptSource{{
+		Expect(installer.addAptSources(context.Background(), "Typora", types.InstallOption{
+			Provider: "apt",
+			Config: map[string]any{"options": map[string]any{"apt_sources": []types.AptSource{{
 				SourceName: outsidePath,
 				SourceRepo: "deb https://typora.io/linux ./",
-			}},
+			}}}},
 		})).To(Succeed())
 		_, owned = AptManagedFileOwner(tracked, outsidePath)
 		Expect(owned).To(BeFalse())
@@ -497,11 +509,12 @@ var _ = Describe("APT batching", func() {
 		}
 		DeferCleanup(func() { lstatAptFile = previous })
 
-		Expect(installer.addAptSources(context.Background(), "Cursor", types.OSConfig{
-			AptSources: []types.AptSource{{
+		Expect(installer.addAptSources(context.Background(), "Cursor", types.InstallOption{
+			Provider: "apt",
+			Config: map[string]any{"options": map[string]any{"apt_sources": []types.AptSource{{
 				SourceName: userSource,
 				SourceRepo: "deb https://downloads.cursor.com/aptrepo stable main",
-			}},
+			}}}},
 		})).To(Succeed())
 		_, owned := AptManagedFileOwner(tracked, userSource)
 		Expect(owned).To(BeFalse())
@@ -514,11 +527,12 @@ var _ = Describe("APT batching", func() {
 		installer.repo = tracked
 		existingSource := filepath.Join(GinkgoT().TempDir(), "existing.list")
 		Expect(os.WriteFile(existingSource, []byte("deb https://example.test stable main\n"), 0600)).To(Succeed())
-		Expect(installer.addAptSources(context.Background(), "Cursor", types.OSConfig{
-			AptSources: []types.AptSource{{
+		Expect(installer.addAptSources(context.Background(), "Cursor", types.InstallOption{
+			Provider: "apt",
+			Config: map[string]any{"options": map[string]any{"apt_sources": []types.AptSource{{
 				SourceName: existingSource,
 				SourceRepo: "deb https://example.test stable main",
-			}},
+			}}}},
 		})).To(Succeed())
 		Expect(installer.apt.sourcesAdded).To(BeEmpty())
 		val, err := tracked.Get(AptManagedFileKey(existingSource))
@@ -543,11 +557,10 @@ var _ = Describe("APT batching", func() {
 	})
 
 	It("leaves install commands that are not plain package names to the per-app path", func() {
-		Expect(aptPackages(types.OSConfig{Packages: []string{"bat", "fzf"}})).To(Equal([]string{"bat", "fzf"}))
-		Expect(aptPackages(types.OSConfig{Packages: []string{"bat"}, Options: []string{"--unknown"}})).To(BeNil())
-		Expect(aptPackages(types.OSConfig{InstallCommand: "bat fzf"})).To(Equal([]string{"bat", "fzf"}))
-		Expect(aptPackages(types.OSConfig{InstallCommand: "--no-install-recommends bat"})).To(BeNil())
-		Expect(aptPackages(types.OSConfig{InstallCommand: "bat; rm -rf /"})).To(BeNil())
+		Expect(aptPackages(types.InstallOption{Provider: "apt", Config: map[string]any{"packages": []string{"bat", "fzf"}}})).To(Equal([]string{"bat", "fzf"}))
+		Expect(aptPackages(types.InstallOption{Provider: "apt", Config: map[string]any{"packages": []string{"bat"}, "options": map[string]any{"flags": []string{"--unknown"}}}})).To(BeNil())
+		Expect(aptPackages(types.InstallOption{Provider: "apt", Config: map[string]any{"packages": []string{"--no-install-recommends", "bat"}}})).To(BeNil())
+		Expect(aptPackages(types.InstallOption{Provider: "apt", Config: map[string]any{"packages": []string{"bat; rm -rf /"}}})).To(BeNil())
 	})
 })
 

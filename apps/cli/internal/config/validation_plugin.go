@@ -18,12 +18,14 @@ import (
 type PluginSchemaChecker interface {
 	CheckSettings(ctx context.Context, file string, blocks map[string]map[string]any) []pluginschema.Finding
 	CheckPluginCommand(ctx context.Context, file, app, field, command string) []pluginschema.Finding
+	CheckProviderSection(ctx context.Context, file, app, field, provider string, section map[string]any) []pluginschema.Finding
 }
 
 // ValidatePluginSections checks every section a plugin owns: the `plugins:`
-// blocks in the user's configuration and the provider section each catalog
-// plugin command carries. A section whose plugin cannot be asked is reported
-// as unvalidated, never dropped.
+// blocks in the user's configuration, the provider section each catalog install
+// option carries, and any catalog plugin commands. A section whose plugin
+// cannot be asked is reported as unvalidated (for user settings) or skipped
+// (for catalog options), never dropped.
 func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, blocks map[string]map[string]any, dirs []string, apps []types.CrossPlatformApp, sources map[string]string) []Diagnostic {
 	if checker == nil {
 		return nil
@@ -37,31 +39,29 @@ func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, bl
 			return diagnostics
 		}
 		file := sources[strings.ToLower(app.Name)]
-		for _, platform := range sortedKeys(platformConfigs(app)) {
-			visitPluginCommands(platformConfigs(app)[platform], platform, func(field, command string) {
-				for _, finding := range checker.CheckPluginCommand(ctx, file, app.Name, field, command) {
+		for i, opt := range app.Install {
+			field := fmt.Sprintf("install[%d]", i)
+			if opt.Provider == types.InstallMethodPlugin {
+				if command := strings.TrimSpace(opt.InstallCommand()); command != "" {
+					for _, finding := range checker.CheckPluginCommand(ctx, file, app.Name, field+".plugin.packages", command) {
+						diagnostics = append(diagnostics, pluginDiagnostic(finding))
+					}
+				}
+				if command := strings.TrimSpace(opt.UninstallCommand()); command != "" {
+					for _, finding := range checker.CheckPluginCommand(ctx, file, app.Name, field+".plugin.options.uninstall_command", command) {
+						diagnostics = append(diagnostics, pluginDiagnostic(finding))
+					}
+				}
+				continue
+			}
+			if len(opt.Config) > 0 && opt.Provider != "" {
+				for _, finding := range checker.CheckProviderSection(ctx, file, app.Name, field+"."+opt.Provider, opt.Provider, opt.Config) {
 					diagnostics = append(diagnostics, pluginDiagnostic(finding))
 				}
-			})
+			}
 		}
 	}
 	return diagnostics
-}
-
-// visitPluginCommands reports every command an OS configuration runs through a
-// named plugin, including the ones its alternatives run.
-func visitPluginCommands(osConfig types.OSConfig, field string, visit func(field, command string)) {
-	if osConfig.InstallMethod == "plugin" {
-		if command := strings.TrimSpace(osConfig.InstallCommand); command != "" {
-			visit(field+".install_command", command)
-		}
-		if command := strings.TrimSpace(osConfig.UninstallCommand); command != "" {
-			visit(field+".uninstall_command", command)
-		}
-	}
-	for i, alternative := range osConfig.Alternatives {
-		visitPluginCommands(alternative, fmt.Sprintf("%s.alternatives[%d]", field, i), visit)
-	}
 }
 
 // pluginSettingsFile names the highest-precedence plugins.yaml present, so a

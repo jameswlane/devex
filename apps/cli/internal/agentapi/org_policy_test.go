@@ -40,8 +40,8 @@ var _ = Describe("Organization policy installation plans", func() {
 		security.SystemOrgPolicyPath = filepath.Join(home, "system-policy.yaml")
 		DeferCleanup(func() { security.SystemOrgPolicyPath = original; viper.Reset() })
 		settings = config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{
-			{Name: "base", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "base", UninstallCommand: "base"}},
-			{Name: "app", Default: true, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "app", UninstallCommand: "app", Dependencies: []string{"base"}}},
+			{Name: "base", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"base"}, "options": map[string]any{"uninstall_command": "base"}}}}},
+			{Name: "app", Default: true, DependsOn: []string{"base"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"app"}, "options": map[string]any{"uninstall_command": "app"}}}}},
 		}}
 	})
 
@@ -61,10 +61,10 @@ var _ = Describe("Organization policy installation plans", func() {
 		Entry("dependency", "version: '1'\napplications:\n  deny: [base]\n", nil, "base"),
 		Entry("install method", "version: '1'\ninstall_methods:\n  deny: [apt]\n", nil, "apt"),
 		Entry("download source", "version: '1'\nsources:\n  allow: ['https://allowed.example/']\n", func(s *config.CrossPlatformSettings) {
-			s.ApplicationOverrides[1].Linux.DownloadURL = "https://denied.example/install.sh"
+			s.ApplicationOverrides[1].Install[0].Config["options"].(map[string]any)["url"] = "https://denied.example/install.sh"
 		}, "https://denied.example/install.sh"),
 		Entry("system hook under user scope", "version: '1'\nprivilege:\n  max_scope: user\n", func(s *config.CrossPlatformSettings) {
-			s.ApplicationOverrides[1].Linux.PreInstall = []types.InstallCommand{{Scope: "system", Shell: "echo ok"}}
+			s.ApplicationOverrides[1].Install[0].Hooks.PreInstall = []types.InstallCommand{{Scope: "system", Shell: "echo ok"}}
 		}, "privilege.max_scope"),
 	)
 

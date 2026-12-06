@@ -1,9 +1,12 @@
 name: MySQL Development Libraries
 description: Development libraries for MySQL
 category: Databases
-linux:
-  install_method: apt
-  install_command: default-libmysqlclient-dev
-  uninstall_command: default-libmysqlclient-dev
-  dependencies:
-    - apt
+depends_on:
+  - apt
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [default-libmysqlclient-dev]
+      options:
+        uninstall_command: default-libmysqlclient-dev

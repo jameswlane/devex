@@ -1,9 +1,12 @@
 name: Ruby
 description: Ruby programming language
 category: Programming Languages
-install_method: mise
-install_command: ruby@latest
-uninstall_command: ruby
 default: false
-dependencies:
+depends_on:
   - mise
+install:
+  - provider: mise
+    mise:
+      packages: [ruby@latest]
+      options:
+        uninstall_command: ruby

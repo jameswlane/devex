@@ -96,16 +96,16 @@ var _ = Describe("Organization policy", func() {
 				InstallMethods: PolicyRules{Deny: []string{"curlpipe"}},
 				Plugins:        PolicyRules{Allow: []string{"package-manager-*"}},
 			}
-			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "allowed", AllPlatforms: types.OSConfig{InstallMethod: "apt"}})).To(Succeed())
-			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "blocked-app", AllPlatforms: types.OSConfig{InstallMethod: "apt"}})).To(MatchError(And(ContainSubstring("acme 1"), ContainSubstring("applications.deny"), ContainSubstring("devex policy show"))))
-			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "allowed", AllPlatforms: types.OSConfig{InstallMethod: "curlpipe"}})).To(MatchError(ContainSubstring("install_methods.deny")))
+			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "allowed", Install: []types.InstallOption{{Provider: "apt"}}})).To(Succeed())
+			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "blocked-app", Install: []types.InstallOption{{Provider: "apt"}}})).To(MatchError(And(ContainSubstring("acme 1"), ContainSubstring("applications.deny"), ContainSubstring("devex policy show"))))
+			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "allowed", Install: []types.InstallOption{{Provider: "curlpipe"}}})).To(MatchError(ContainSubstring("install_methods.deny")))
 			Expect(policy.CheckPlugin("package-manager-apt")).To(Succeed())
 			Expect(policy.CheckPlugin("unrelated")).To(MatchError(ContainSubstring("plugins.allow")))
 		})
 
 		It("matches names case-insensitively, like application lookup", func() {
 			policy := &OrgPolicy{Version: "1", Applications: PolicyRules{Deny: []string{"lazygit"}}}
-			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "LazyGit", AllPlatforms: types.OSConfig{InstallMethod: "apt"}})).To(MatchError(ContainSubstring("applications.deny")))
+			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "LazyGit", Install: []types.InstallOption{{Provider: "apt"}}})).To(MatchError(ContainSubstring("applications.deny")))
 		})
 
 		It("checks the repository URL inside an APT source line", func() {
@@ -114,14 +114,19 @@ var _ = Describe("Organization policy", func() {
 				"deb https://repo.untrusted/apt stable main",
 				"deb [arch=amd64 signed-by=/etc/apt/keyrings/x.gpg] https://repo.untrusted/apt stable main",
 			} {
-				app := types.CrossPlatformApp{Name: "tool", AllPlatforms: types.OSConfig{InstallMethod: "apt", AptSources: []types.AptSource{{KeySource: "https://keys.example/x.gpg", SourceRepo: line}}}}
+				app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+					Provider: "apt",
+					Config: map[string]any{"options": map[string]any{
+						"apt_sources": []types.AptSource{{KeySource: "https://keys.example/x.gpg", SourceRepo: line}},
+					}},
+				}}}
 				Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("https://repo.untrusted/apt")), line)
 			}
 		})
 
-		It("checks only the selected configuration, not unused alternatives", func() {
+		It("checks only the selected configuration, not unused options", func() {
 			policy := &OrgPolicy{Version: "1", InstallMethods: PolicyRules{Allow: []string{"apt"}}}
-			app := types.CrossPlatformApp{Name: "gh", AllPlatforms: types.OSConfig{InstallMethod: "apt", Alternatives: []types.OSConfig{{InstallMethod: "dnf"}}}}
+			app := types.CrossPlatformApp{Name: "gh", Install: []types.InstallOption{{Provider: "apt"}, {Provider: "dnf"}}}
 			Expect(policy.CheckApp(app)).To(Succeed())
 		})
 
@@ -132,14 +137,15 @@ var _ = Describe("Organization policy", func() {
 				Privilege: OrgPrivilegePolicy{MaxScope: "user"},
 				Security:  OrgSecurityPolicy{DenyCommands: []string{`forbidden`}},
 			}
-			app := types.CrossPlatformApp{Name: "app", AllPlatforms: types.OSConfig{
-				InstallMethod: "curlpipe", DownloadURL: "https://packages.example/app/install.sh",
-				PreInstall: []types.InstallCommand{{Shell: "echo allowed"}},
-			}}
+			app := types.CrossPlatformApp{Name: "app", Install: []types.InstallOption{{
+				Provider: "curlpipe",
+				Hooks:    types.Hooks{PreInstall: []types.InstallCommand{{Shell: "echo allowed"}}},
+				Config:   map[string]any{"options": map[string]any{"url": "https://packages.example/app/install.sh"}},
+			}}}
 			Expect(policy.CheckApp(app)).To(Succeed())
-			app.AllPlatforms.DownloadURL = "https://packages.example/blocked/install.sh"
+			app.Install[0].Config = map[string]any{"options": map[string]any{"url": "https://packages.example/blocked/install.sh"}}
 			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.deny")))
-			app.AllPlatforms.DownloadURL = "https://evil.example/install.sh"
+			app.Install[0].Config = map[string]any{"options": map[string]any{"url": "https://evil.example/install.sh"}}
 			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.allow")))
 			Expect(policy.CheckHook("echo forbidden", sdk.ScopeUser)).To(MatchError(ContainSubstring("security.deny_commands")))
 			Expect(policy.CheckHook("echo ok", sdk.ScopeSystem)).To(MatchError(ContainSubstring("privilege.max_scope")))

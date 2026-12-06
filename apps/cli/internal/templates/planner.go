@@ -450,8 +450,12 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 		plugin = name
 		result.Request.Plugin, result.Request.Command, result.Request.Args = name, args[0], args[1:]
-	} else if len(result.Request.Args) == 0 && app.InstallCommand != "" {
-		result.Request.Args = splitInstallCommand(app.InstallCommand)
+	} else if len(result.Request.Args) == 0 {
+		if app.InstallCommand != "" {
+			result.Request.Args = splitInstallCommand(app.InstallCommand)
+		} else if len(app.Packages) > 0 {
+			result.Request.Args = append(append([]string(nil), app.Options...), app.Packages...)
+		}
 	}
 	if err := validatePlannedAppRequest(result.Request); err != nil {
 		return result, err

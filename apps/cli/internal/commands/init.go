@@ -570,7 +570,7 @@ func decodeImportedApplications(data []byte) ([]types.CrossPlatformApp, error) {
 		converted := config.CrossPlatformAppFromLegacy(app)
 		if index < len(crossPlatform) {
 			candidate := crossPlatform[index]
-			if candidate.AllPlatforms.InstallMethod != "" || candidate.Linux.InstallMethod != "" || candidate.MacOS.InstallMethod != "" || candidate.Windows.InstallMethod != "" {
+			if len(candidate.Install) > 0 {
 				converted = candidate
 			}
 		}

@@ -25,7 +25,7 @@ var _ = Describe("Configuration import merge", func() {
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "")
 		target = filepath.Join(settings.GetUserConfigDir(), "applications/tools/git.yaml")
-		original = []byte("name: git\ndescription: existing\nlinux:\n  install_method: apt\n  install_command: git\n  dependencies: [curl]\n")
+		original = []byte("name: git\ndescription: existing\ndepends_on:\n  - curl\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [git]\n")
 		Expect(os.MkdirAll(filepath.Dir(target), 0750)).To(Succeed())
 		Expect(os.WriteFile(target, original, 0600)).To(Succeed())
 	})
@@ -56,10 +56,19 @@ var _ = Describe("Configuration import merge", func() {
 		Expect(os.WriteFile(path, content, 0600)).To(Succeed())
 		return path
 	}
+	v2Apt := func(pkg string) []interface{} {
+		return []interface{}{
+			map[string]interface{}{
+				"provider":  "apt",
+				"platforms": []interface{}{"linux"},
+				"apt":       map[string]interface{}{"packages": []interface{}{pkg}},
+			},
+		}
+	}
 	DescribeTable("preserves unrelated fields and entries, reports conflicts, and backs up exact bytes", func(format string) {
 		input := inputFile(format, map[string]interface{}{
-			"applications/tools/git": map[string]interface{}{"name": "git", "description": "imported", "linux": map[string]interface{}{"dependencies": []interface{}{"curl", "wget"}}},
-			"applications/tools/new": map[string]interface{}{"name": "new", "linux": map[string]interface{}{"install_method": "apt", "install_command": "new"}},
+			"applications/tools/git": map[string]interface{}{"name": "git", "description": "imported", "depends_on": []interface{}{"curl", "wget"}},
+			"applications/tools/new": map[string]interface{}{"name": "new", "install": v2Apt("new")},
 		})
 		var out bytes.Buffer
 		err := runConfigurationImport(context.Background(), &out, settings, input, true, false, true, true, false, "json")
@@ -81,14 +90,14 @@ var _ = Describe("Configuration import merge", func() {
 		Expect(saved).To(Equal(original))
 		content, err = os.ReadFile(target)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(content)).To(ContainSubstring("install_command: git"))
+		Expect(string(content)).To(ContainSubstring("- git"))
 		Expect(string(content)).To(ContainSubstring("description: imported"))
 		Expect(string(content)).To(ContainSubstring("- curl"))
 		Expect(string(content)).To(ContainSubstring("- wget"))
 		Expect(filepath.Join(filepath.Dir(target), "new.yaml")).To(BeAnExistingFile())
 	}, Entry("YAML", "yaml"), Entry("JSON", "json"), Entry("bundle", "tar"))
 	It("previews the exact forced replacement without backups or writes", func() {
-		input := inputFile("yaml", map[string]interface{}{"applications/tools/git": map[string]interface{}{"name": "git", "linux": map[string]interface{}{"install_method": "apt", "install_command": "git"}}})
+		input := inputFile("yaml", map[string]interface{}{"applications/tools/git": map[string]interface{}{"name": "git", "install": v2Apt("git")}})
 		var out bytes.Buffer
 		Expect(runConfigurationImport(context.Background(), &out, settings, input, false, true, true, true, true, "json")).To(Succeed())
 		var report importPlan
@@ -104,8 +113,8 @@ var _ = Describe("Configuration import merge", func() {
 	})
 	It("rejects a graph cycle introduced only by the merged candidate before any writes or backups", func() {
 		input := inputFile("yaml", map[string]interface{}{
-			"applications/tools/git": map[string]interface{}{"linux": map[string]interface{}{"dependencies": []interface{}{"new"}}},
-			"applications/tools/new": map[string]interface{}{"name": "new", "linux": map[string]interface{}{"install_method": "apt", "install_command": "new", "dependencies": []interface{}{"git"}}},
+			"applications/tools/git": map[string]interface{}{"depends_on": []interface{}{"new"}},
+			"applications/tools/new": map[string]interface{}{"name": "new", "depends_on": []interface{}{"git"}, "install": v2Apt("new")},
 		})
 		var out bytes.Buffer
 		Expect(runConfigurationImport(context.Background(), &out, settings, input, true, true, true, false, false, "json")).To(MatchError(ContainSubstring("cycle")))
@@ -157,8 +166,8 @@ var _ = Describe("Configuration import merge", func() {
 	})
 	It("requires force to replace supplied files and preserves other files", func() {
 		sibling := filepath.Join(filepath.Dir(target), "other.yaml")
-		Expect(os.WriteFile(sibling, []byte("name: other\nlinux:\n  install_method: apt\n  install_command: other\n"), 0600)).To(Succeed())
-		input := inputFile("yaml", map[string]interface{}{"applications/tools/git": map[string]interface{}{"name": "git", "linux": map[string]interface{}{"install_method": "apt", "install_command": "git"}}})
+		Expect(os.WriteFile(sibling, []byte("name: other\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [other]\n"), 0600)).To(Succeed())
+		input := inputFile("yaml", map[string]interface{}{"applications/tools/git": map[string]interface{}{"name": "git", "install": v2Apt("git")}})
 		var out bytes.Buffer
 		Expect(runConfigurationImport(context.Background(), &out, settings, input, false, false, true, true, false, "json")).To(MatchError(ContainSubstring("--force")))
 		out.Reset()
@@ -188,7 +197,7 @@ var _ = Describe("Configuration import merge", func() {
 	It("does not change an earlier file when preparing a later output fails", func() {
 		input := inputFile("yaml", map[string]interface{}{
 			"applications/tools/git": map[string]interface{}{"description": "new"},
-			"applications/z/new":     map[string]interface{}{"name": "new", "linux": map[string]interface{}{"install_method": "apt", "install_command": "new"}},
+			"applications/z/new":     map[string]interface{}{"name": "new", "install": v2Apt("new")},
 		})
 		data, err := readConfigurationImport(context.Background(), input)
 		Expect(err).NotTo(HaveOccurred())

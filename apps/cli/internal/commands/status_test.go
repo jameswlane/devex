@@ -139,10 +139,10 @@ var _ = Describe("Status Command", func() {
 					ApplicationOverrides: []types.CrossPlatformApp{
 						{
 							Name: "curl",
-							AllPlatforms: types.OSConfig{
-								InstallMethod:  "apt",
-								InstallCommand: "curl",
-							},
+							Install: []types.InstallOption{{
+								Provider: "apt",
+								Config:   map[string]any{"packages": []string{"curl"}},
+							}},
 						},
 					},
 				}
@@ -254,8 +254,11 @@ var _ = Describe("Status Command", func() {
 
 			It("resolves a tracked app from applications defined by --config", func() {
 				viper.Set("applications", []any{map[string]any{
-					"name":          "config-only-tool",
-					"all_platforms": map[string]any{"install_method": "apt", "install_command": "config-only-tool"},
+					"name": "config-only-tool",
+					"install": []any{map[string]any{
+						"provider": "apt",
+						"apt":      map[string]any{"packages": []string{"config-only-tool"}},
+					}},
 				}})
 				DeferCleanup(func() { viper.Set("applications", nil) })
 				Expect(realRepo.AddApp("config-only-tool")).To(Succeed())

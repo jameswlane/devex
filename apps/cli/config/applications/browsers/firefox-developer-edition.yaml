@@ -4,15 +4,7 @@ category: Web Browsers
 default: false
 desktop_environments:
   - all
-linux:
-  install_method: apt
-  install_command: firefox-devedition
-  installed_binary: firefox-devedition
-  uninstall_command: firefox-devedition
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
+hooks:
   pre_install:
     - scope: system
       shell: |
@@ -26,3 +18,13 @@ linux:
         printf 'deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main\n' \
           > /etc/apt/sources.list.d/mozilla.list
         apt-get update
+verify:
+  binary: firefox-devedition
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [firefox-devedition]
+      options:
+        uninstall_command: firefox-devedition

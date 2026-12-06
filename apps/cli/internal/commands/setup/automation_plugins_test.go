@@ -42,7 +42,7 @@ var _ = Describe("Automated setup plugin initialization", func() {
 
 		settings := config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir(), ApplicationOverrides: []types.CrossPlatformApp{{
 			Name: "example-tool", Default: true,
-			AllPlatforms: types.OSConfig{InstallMethod: "mise", InstallCommand: "example@1"},
+			Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"example@1"}}}},
 		}}}
 		var err error
 		sdktest.CaptureStdout(GinkgoT(), func() {

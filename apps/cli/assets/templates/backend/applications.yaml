@@ -6,20 +6,26 @@ applications:
     category: development
     description: Distributed version control system
     default: true
-    install_method: apt
-    install_command: git
+    install:
+      - provider: apt
+        apt:
+          packages: [git]
   - name: curl
     category: development
     description: Command line tool for transferring data
     default: true
-    install_method: apt
-    install_command: curl
+    install:
+      - provider: apt
+        apt:
+          packages: [curl]
   - name: jq
     category: development
     description: Command-line JSON processor
     default: true
-    install_method: apt
-    install_command: jq
+    install:
+      - provider: apt
+        apt:
+          packages: [jq]
   # Containerization & Orchestration
   # Resolve Docker and its platform-specific setup from the application catalog.
   - name: docker
@@ -27,44 +33,58 @@ applications:
     category: container
     description: Kubernetes command-line tool
     default: true
-    install_method: mise
-    install_command: kubectl@1.37
+    install:
+      - provider: mise
+        mise:
+          packages: [kubectl@1.37]
   - name: helm
     category: container
     description: Kubernetes package manager
     default: true
-    install_method: mise
-    install_command: helm@4
+    install:
+      - provider: mise
+        mise:
+          packages: [helm@4]
   # Database Systems
   - name: postgresql
     category: database
     description: PostgreSQL database server
     default: true
-    install_method: apt
-    install_command: postgresql postgresql-contrib
+    install:
+      - provider: apt
+        apt:
+          packages: [postgresql, postgresql-contrib]
   - name: redis
     category: database
     description: In-memory data structure store
     default: true
-    install_method: apt
-    install_command: redis-server
+    install:
+      - provider: apt
+        apt:
+          packages: [redis-server]
   # Message Queues
   - name: rabbitmq
     category: infrastructure
     description: Message broker
     default: true
-    install_method: apt
-    install_command: rabbitmq-server
+    install:
+      - provider: apt
+        apt:
+          packages: [rabbitmq-server]
   # Monitoring & Observability
   - name: htop
     category: system
     description: Interactive process viewer
     default: true
-    install_method: apt
-    install_command: htop
+    install:
+      - provider: apt
+        apt:
+          packages: [htop]
   - name: netstat
     category: system
     description: Network statistics tool
     default: true
-    install_method: apt
-    install_command: net-tools
+    install:
+      - provider: apt
+        apt:
+          packages: [net-tools]

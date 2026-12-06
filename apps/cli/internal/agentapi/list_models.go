@@ -73,26 +73,34 @@ func GetCategoryDescription(category string) string {
 
 // GetSupportedPlatforms extracts supported platforms from a CrossPlatformApp
 func GetSupportedPlatforms(app types.CrossPlatformApp) []string {
-	var platforms []string
-
-	// Check if all platforms are supported
-	if app.AllPlatforms.InstallMethod != "" {
-		platforms = append(platforms, "Linux", "macOS", "Windows")
-		return platforms
+	var linux, macos, windows bool
+	for _, opt := range app.Install {
+		if opt.Provider == "" {
+			continue
+		}
+		if len(opt.Platforms) == 0 {
+			return []string{"Linux", "macOS", "Windows"}
+		}
+		if opt.AppliesToOS("linux") {
+			linux = true
+		}
+		if opt.AppliesToOS("darwin") {
+			macos = true
+		}
+		if opt.AppliesToOS("windows") {
+			windows = true
+		}
 	}
 
-	// Check individual OS support
-	if app.Linux.InstallMethod != "" {
+	var platforms []string
+	if linux {
 		platforms = append(platforms, "Linux")
 	}
-
-	if app.MacOS.InstallMethod != "" {
+	if macos {
 		platforms = append(platforms, "macOS")
 	}
-
-	if app.Windows.InstallMethod != "" {
+	if windows {
 		platforms = append(platforms, "Windows")
 	}
-
 	return platforms
 }

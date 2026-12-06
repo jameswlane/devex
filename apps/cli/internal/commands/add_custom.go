@@ -398,23 +398,35 @@ func buildCustomApp(settings config.CrossPlatformSettings, definition customDefi
 		if !ok {
 			continue
 		}
-		osConfig := types.OSConfig{InstallMethod: input.Method, InstallCommand: input.Package}
 		if err := validateCustomMethod(platform.Key, input.Method); err != nil {
 			problems = append(problems, err)
 		} else if err := validateCustomPackage(input.Method, input.Package); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", platform.Key, err))
 		}
-		osConfig.UninstallCommand = input.Package
+		uninstallCmd := input.Package
 		if input.Method == "brew" {
-			osConfig.UninstallCommand = path.Base(input.Package)
+			uninstallCmd = path.Base(input.Package)
+		}
+		opt := types.InstallOption{
+			Provider: input.Method,
+			Config: map[string]any{
+				"packages": []string{input.Package},
+				"options": map[string]any{
+					"uninstall_command": uninstallCmd,
+				},
+			},
+		}
+		switch platform.Key {
+		case "linux", "macos", "windows":
+			opt.Platforms = []string{platform.Key}
 		}
 		for _, hook := range []struct {
 			name     string
 			scripts  []string
 			destList *[]types.InstallCommand
 		}{
-			{"pre-install", input.PreInstall, &osConfig.PreInstall},
-			{"post-install", input.PostInstall, &osConfig.PostInstall},
+			{"pre-install", input.PreInstall, &opt.Hooks.PreInstall},
+			{"post-install", input.PostInstall, &opt.Hooks.PostInstall},
 		} {
 			for _, script := range hook.scripts {
 				if err := validateCustomHook(settings, app.Name, script); err != nil {
@@ -424,16 +436,7 @@ func buildCustomApp(settings config.CrossPlatformSettings, definition customDefi
 				*hook.destList = append(*hook.destList, types.InstallCommand{Shell: script})
 			}
 		}
-		switch platform.Key {
-		case "linux":
-			app.Linux = osConfig
-		case "macos":
-			app.MacOS = osConfig
-		case "windows":
-			app.Windows = osConfig
-		default:
-			app.AllPlatforms = osConfig
-		}
+		app.Install = append(app.Install, opt)
 	}
 	if err := errors.Join(problems...); err != nil {
 		return types.CrossPlatformApp{}, fmt.Errorf("invalid custom application: %w", err)

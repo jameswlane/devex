@@ -52,19 +52,23 @@ var _ = Describe("Uninstall APT source and keyring cleanup", func() {
 		return types.CrossPlatformApp{
 			Name:     "Cursor",
 			Category: "AI Code Editors",
-			AllPlatforms: types.OSConfig{
-				InstallMethod:    "apt",
-				InstallCommand:   "cursor",
-				UninstallCommand: "cursor",
-				AptSources: []types.AptSource{{
-					KeySource:      "https://downloads.cursor.com/keys/anysphere.asc",
-					KeyName:        keyPath,
-					KeyFingerprint: "380FF4BCDC34A4BD92A3565342A1772E62E492D6",
-					RequireDearmor: true,
-					SourceRepo:     cursorSourceLine,
-					SourceName:     sourcePath,
-				}},
-			},
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"cursor"},
+					"options": map[string]any{
+						"uninstall_command": "cursor",
+						"apt_sources": []types.AptSource{{
+							KeySource:      "https://downloads.cursor.com/keys/anysphere.asc",
+							KeyName:        keyPath,
+							KeyFingerprint: "380FF4BCDC34A4BD92A3565342A1772E62E492D6",
+							RequireDearmor: true,
+							SourceRepo:     cursorSourceLine,
+							SourceName:     sourcePath,
+						}},
+					},
+				},
+			}},
 		}
 	}
 
@@ -301,16 +305,20 @@ var _ = Describe("Uninstall APT source and keyring cleanup", func() {
 		recordCursorOwnership(cursorSourcePath, cursorKeyPath)
 		other := types.CrossPlatformApp{
 			Name: "other-tool",
-			AllPlatforms: types.OSConfig{
-				InstallMethod:    "apt",
-				InstallCommand:   "other-tool",
-				UninstallCommand: "other-tool",
-				AptSources: []types.AptSource{{
-					KeyName:    cursorKeyPath,
-					SourceName: "/etc/apt/sources.list.d/other.list",
-					SourceRepo: "deb [signed-by=/etc/apt/keyrings/cursor.gpg] https://example.com stable main",
-				}},
-			},
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"other-tool"},
+					"options": map[string]any{
+						"uninstall_command": "other-tool",
+						"apt_sources": []types.AptSource{{
+							KeyName:    cursorKeyPath,
+							SourceName: "/etc/apt/sources.list.d/other.list",
+							SourceRepo: "deb [signed-by=/etc/apt/keyrings/cursor.gpg] https://example.com stable main",
+						}},
+					},
+				},
+			}},
 		}
 		saveTrackedDef(other)
 
@@ -331,16 +339,20 @@ var _ = Describe("Uninstall APT source and keyring cleanup", func() {
 		recordCursorOwnership(cursorSourcePath, cursorKeyPath)
 		other := types.CrossPlatformApp{
 			Name: "cursor-cli",
-			AllPlatforms: types.OSConfig{
-				InstallMethod:    "apt",
-				InstallCommand:   "cursor-cli",
-				UninstallCommand: "cursor-cli",
-				AptSources: []types.AptSource{{
-					KeyName:    "/etc/apt/keyrings/other.gpg",
-					SourceName: cursorSourcePath,
-					SourceRepo: cursorSourceLine,
-				}},
-			},
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"cursor-cli"},
+					"options": map[string]any{
+						"uninstall_command": "cursor-cli",
+						"apt_sources": []types.AptSource{{
+							KeyName:    "/etc/apt/keyrings/other.gpg",
+							SourceName: cursorSourcePath,
+							SourceRepo: cursorSourceLine,
+						}},
+					},
+				},
+			}},
 		}
 		saveTrackedDef(other)
 

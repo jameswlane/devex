@@ -27,15 +27,8 @@ var _ = Describe("Config-driven setup (#763)", func() {
 	shipped := func(path string) types.CrossPlatformApp {
 		data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", path))
 		Expect(err).NotTo(HaveOccurred())
-		var node yaml.Node
-		Expect(yaml.Unmarshal(data, &node)).To(Succeed())
 		var app types.CrossPlatformApp
-		Expect(node.Decode(&app)).To(Succeed())
-		if app.AllPlatforms.InstallMethod == "" && app.Linux.InstallMethod == "" {
-			var legacy types.AppConfig
-			Expect(node.Decode(&legacy)).To(Succeed())
-			app = config.CrossPlatformAppFromLegacy(legacy)
-		}
+		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
 		return app
 	}
 	shippedSettings := func() config.CrossPlatformSettings {
@@ -91,8 +84,8 @@ var _ = Describe("Config-driven setup (#763)", func() {
 			Expect(plan[0].reason).To(Equal("languages: Node.js, Python"))
 			Expect(plan[3].group).To(Equal(planDependency))
 			Expect(plan[3].reason).To(Equal("databases: PostgreSQL"))
-			Expect(plan[1].app.GetOSConfig().InstallCommand).To(Equal("node@lts"))
-			Expect(plan[1].app.GetOSConfig().Dependencies).To(ContainElement("mise"))
+			Expect(plan[1].app.SelectedOption().Packages()).To(Equal([]string{"node@lts"}))
+			Expect(plan[1].app.SelectedOption().DependsOn).To(ContainElement("mise"))
 		})
 
 		It("offers the databases the flow lists and installs each one's catalog entry", func() {
@@ -154,7 +147,7 @@ steps:
 			settings.ProgrammingLanguages = []types.CrossPlatformApp{{
 				Name:     "Go",
 				Category: "Programming Languages",
-				Linux:    types.OSConfig{InstallMethod: "apt", InstallCommand: "golang-go"},
+				Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"golang-go"}}}},
 			}}
 			return settings
 		}
@@ -260,7 +253,8 @@ steps:
 		settings := shippedSettings()
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
 			Name: "GoDB", Category: "Databases", Default: true,
-			AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "godb", Dependencies: []string{"Go"}},
+			DependsOn: []string{"Go"},
+			Install:   []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"godb"}}}},
 		})
 		model := NewSetupModel(nil, settings, ubuntu)
 		model.system.databases = []string{"GoDB"}
@@ -274,7 +268,7 @@ steps:
 			}
 		}
 		Expect(godb).To(HaveLen(1))
-		Expect(godb[0].app.GetOSConfig().Dependencies).To(ContainElement("mise"))
+		Expect(godb[0].app.SelectedOption().DependsOn).To(ContainElement("mise"))
 		// Automated setup installs in plan order, so the prerequisite comes first.
 		names := planNames(plan)
 		Expect(names).To(ContainElements("mise", "GoDB"))
@@ -284,10 +278,10 @@ steps:
 	It("installs a retained default tool before a selection that needs it", func() {
 		settings := shippedSettings()
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
-			types.CrossPlatformApp{Name: "DBClient", Category: "Databases",
-				AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "dbclient", Dependencies: []string{"DBProvider"}}},
-			types.CrossPlatformApp{Name: "DBProvider", Category: "Databases", Default: true,
-				AllPlatforms: types.OSConfig{InstallMethod: types.InstallMethodPlugin, InstallCommand: "package-manager-dbprovider ensure-installed", Dependencies: []string{"mise"}}},
+			types.CrossPlatformApp{Name: "DBClient", Category: "Databases", DependsOn: []string{"DBProvider"},
+				Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"dbclient"}}}}},
+			types.CrossPlatformApp{Name: "DBProvider", Category: "Databases", Default: true, DependsOn: []string{"mise"},
+				Install: []types.InstallOption{{Provider: types.InstallMethodPlugin, Config: map[string]any{"options": map[string]any{"command": "package-manager-dbprovider ensure-installed"}}}}},
 		)
 		model := NewSetupModel(nil, settings, ubuntu)
 		model.system.databases = []string{"DBClient", "DBProvider"}

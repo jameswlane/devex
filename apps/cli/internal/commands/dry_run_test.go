@@ -162,11 +162,17 @@ var _ = Describe("Mutation-free command previews", func() {
 		Expect(realRepo).NotTo(BeNil())
 		definition := types.CrossPlatformApp{
 			Name: "preview-app", Category: "Preview",
-			AllPlatforms: types.OSConfig{
-				InstallMethod: "apt", InstallCommand: "preview-package", UninstallCommand: "preview-remove",
-				ConfigFiles:  []types.ConfigFile{{Destination: filepath.Join(home, "app.conf")}},
-				CleanupFiles: []string{filepath.Join(home, "app.data")},
-			},
+			ConfigFiles: []types.ConfigFile{{Destination: filepath.Join(home, "app.conf")}},
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"preview-package"},
+					"options": map[string]any{
+						"uninstall_command": "preview-remove",
+						"cleanup_files":     []string{filepath.Join(home, "app.data")},
+					},
+				},
+			}},
 		}
 		settings = config.CrossPlatformSettings{HomeDir: home}
 		settings.Terminal.Utilities = []types.CrossPlatformApp{definition}
@@ -247,9 +253,13 @@ var _ = Describe("Mutation-free command previews", func() {
 	})
 
 	It("previews manual removal for curlpipe apps without an uninstall command", func() {
-		data, err := json.Marshal(types.CrossPlatformApp{Name: "preview-app", AllPlatforms: types.OSConfig{
-			InstallMethod: "curlpipe", InstallCommand: "https://example.com/install.sh",
-		}})
+		data, err := json.Marshal(types.CrossPlatformApp{
+			Name: "preview-app",
+			Install: []types.InstallOption{{
+				Provider: "curlpipe",
+				Config:   map[string]any{"options": map[string]any{"url": "https://example.com/install.sh"}},
+			}},
+		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(repo.Repository.Set("installed-app-definition:preview-app", string(data))).To(Succeed())
 		before := snapshotPreviewHome(home)
@@ -263,7 +273,11 @@ var _ = Describe("Mutation-free command previews", func() {
 		backup := filepath.Join(devexpaths.ForHome(home).Backups(), "nginx_20261030_120000")
 		Expect(os.MkdirAll(backup, 0o700)).To(Succeed())
 		settings.Terminal.Utilities = append(settings.Terminal.Utilities, types.CrossPlatformApp{
-			Name: "nginx", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "nginx"},
+			Name: "nginx",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config:   map[string]any{"packages": []string{"nginx"}},
+			}},
 		})
 		Expect(repo.Repository.AddApp("nginx")).To(Succeed())
 		before := snapshotPreviewHome(home)
@@ -285,7 +299,10 @@ var _ = Describe("Mutation-free command previews", func() {
 	It("rejects unsupported rollback methods without mutation", func() {
 		Expect(os.MkdirAll(filepath.Join(devexpaths.ForHome(home).Backups(), "unsupported_20261030_120000"), 0o700)).To(Succeed())
 		settings.Terminal.Utilities = append(settings.Terminal.Utilities, types.CrossPlatformApp{
-			Name: "unsupported", AllPlatforms: types.OSConfig{InstallMethod: "unknown"},
+			Name: "unsupported",
+			Install: []types.InstallOption{{
+				Provider: "unknown",
+			}},
 		})
 		before := snapshotPreviewHome(home)
 		Expect(execute("rollback", "--dry-run", "--app", "unsupported")).To(MatchError(ContainSubstring("unsupported install method")))

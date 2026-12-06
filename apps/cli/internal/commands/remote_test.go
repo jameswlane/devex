@@ -131,9 +131,12 @@ var _ = Describe("Remote install command", func() {
 			Expect(os.Unsetenv(key)).To(Succeed())
 		}
 		settings = config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{
-			{Name: "git", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"}, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "git"}},
+			{Name: "git", Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}},
+				{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"git"}}},
+			}},
 			// Defined only for a platform the tests never run on.
-			{Name: "winonly", Windows: types.OSConfig{InstallMethod: "winget", InstallCommand: "Vendor.WinOnly"}},
+			{Name: "winonly", Install: []types.InstallOption{{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"Vendor.WinOnly"}}}}},
 		}}
 		dir = GinkgoT().TempDir()
 		GinkgoT().Setenv("FAKE_DIR", dir)
@@ -278,8 +281,22 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 		output    bytes.Buffer
 		installed []types.CrossPlatformApp
 	)
-	git := types.CrossPlatformApp{Name: "git", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git", Dependencies: []string{"base"}}, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "git", Dependencies: []string{"base"}}}
-	base := types.CrossPlatformApp{Name: "base", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "base", PostInstall: []types.InstallCommand{{Shell: "configure-base"}}}, MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "base", PostInstall: []types.InstallCommand{{Shell: "configure-base"}}}}
+	git := types.CrossPlatformApp{
+		Name:      "git",
+		DependsOn: []string{"base"},
+		Install: []types.InstallOption{
+			{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}},
+			{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"git"}}},
+		},
+	}
+	base := types.CrossPlatformApp{
+		Name:  "base",
+		Hooks: types.Hooks{PostInstall: []types.InstallCommand{{Shell: "configure-base"}}},
+		Install: []types.InstallOption{
+			{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"base"}}},
+			{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"base"}}},
+		},
+	}
 	BeforeEach(func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		viper.Reset()
@@ -348,7 +365,10 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 		confirmed := confirm(settings, "git")
 		changed := settings
 		changedGit := git
-		changedGit.Linux.InstallCommand, changedGit.MacOS.InstallCommand = "git-all", "git-all"
+		changedGit.Install = []types.InstallOption{
+			{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git-all"}}},
+			{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"git-all"}}},
+		}
 		changed.ApplicationOverrides = []types.CrossPlatformApp{base, changedGit}
 		err := install(changed, "git", "--non-interactive", "--expect-plan", confirmed)
 		Expect(err).To(MatchError(ContainSubstring(agentapi.PlanChangedMessage)))
@@ -474,8 +494,7 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 			Expect(os.MkdirAll(filepath.Dir(source), 0o750)).To(Succeed())
 			Expect(os.WriteFile(source, []byte("[user]\n"), 0o600)).To(Succeed())
 			withFiles := git
-			withFiles.Linux.ConfigFiles = []types.ConfigFile{{Source: source, Destination: "~/.gitconfig", RequiresAny: []string{filepath.Join(home, "marker")}}}
-			withFiles.MacOS.ConfigFiles = withFiles.Linux.ConfigFiles
+			withFiles.ConfigFiles = []types.ConfigFile{{Source: source, Destination: "~/.gitconfig", RequiresAny: []string{filepath.Join(home, "marker")}}}
 			s := settings
 			s.ApplicationOverrides = []types.CrossPlatformApp{base, withFiles}
 			confirmed := confirm(s, "git")
@@ -504,7 +523,7 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 
 	It("runs a confirmed rollback policy through the rollback path", func() {
 		// A method whose rollback compensation never queries this host's packages.
-		tool := types.CrossPlatformApp{Name: "tool", AllPlatforms: types.OSConfig{InstallMethod: "docker", InstallCommand: "tool"}}
+		tool := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "docker", Config: map[string]any{"packages": []string{"tool"}}}}}
 		withTool := config.CrossPlatformSettings{HomeDir: settings.HomeDir, ApplicationOverrides: []types.CrossPlatformApp{tool}}
 		viper.Set("rollback-on-failure", true)
 		confirmed := confirm(withTool, "tool")
@@ -542,7 +561,7 @@ var _ = Describe("Confirmed installs with changed configuration files", func() {
 		home := os.Getenv("HOME")
 		source := filepath.Join(home, "tool.conf")
 		Expect(os.WriteFile(source, []byte("confirmed"), 0o600)).To(Succeed())
-		app := types.CrossPlatformApp{Name: "pinned-tool", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "pinned-tool", ConfigFiles: []types.ConfigFile{{Source: source, Destination: "~/.config/tool/tool.conf"}}}}
+		app := types.CrossPlatformApp{Name: "pinned-tool", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"pinned-tool"}}, ConfigFiles: []types.ConfigFile{{Source: source, Destination: "~/.config/tool/tool.conf"}}}}}
 		ctx := execinputs.With(context.Background(), execinputs.Inputs{Files: map[string]string{source: execinputs.Fingerprint(source)}, Markers: map[string]bool{}})
 		Expect(os.WriteFile(source, []byte("swapped"), 0o600)).To(Succeed())
 		var output bytes.Buffer

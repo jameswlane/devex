@@ -32,12 +32,12 @@ type PackageBatch struct {
 func PreparePackageBatch(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings) (PackageBatch, error) {
 	available := make([]types.CrossPlatformApp, 0, len(apps))
 	for _, app := range apps {
-		switch method := app.GetOSConfig().InstallMethod; method {
+		switch method := app.SelectedOption().Provider; method {
 		case "apt", "mise", "flatpak":
 			if !installers.IsInstallerSupported(ctx, method) {
-				cfg := app.GetOSConfig()
+				opt := app.SelectedOption()
 				// Its hooks or dependencies still order the run, so batch nothing.
-				if len(cfg.Dependencies)+len(cfg.Conflicts)+len(cfg.PreInstall)+len(cfg.ConfigFiles)+len(cfg.Themes) > 0 {
+				if len(opt.DependsOn)+len(app.Conflicts)+len(opt.Hooks.PreInstall)+len(opt.ConfigFiles)+len(opt.Themes) > 0 {
 					return PackageBatch{}, nil
 				}
 				continue
@@ -77,8 +77,8 @@ func copySet(set map[string]bool) map[string]bool {
 // on disk are not written again, and fresh lists are not updated again.
 // Apps the organization policy denies are left to their own install to refuse.
 func PrepareAptSources(ctx context.Context, app types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings) error {
-	cfg := app.GetOSConfig()
-	if cfg.InstallMethod != "apt" || len(cfg.AptSources) == 0 {
+	opt := app.SelectedOption()
+	if opt.Provider != "apt" || len(opt.AptSources()) == 0 {
 		return nil
 	}
 	// The app's own install refuses an app the organization policy denies.
@@ -88,7 +88,7 @@ func PrepareAptSources(ctx context.Context, app types.CrossPlatformApp, repo typ
 	si := NewStreamingInstaller(nil, repo, ctx, settings)
 	defer si.cancel()
 	if err := state.AuditStep(ctx, "apt-sources", true, func() error {
-		if err := si.addAptSources(ctx, app.Name, cfg); err != nil {
+		if err := si.addAptSources(ctx, app.Name, opt); err != nil {
 			return err
 		}
 		return si.ensureAptLists(ctx)

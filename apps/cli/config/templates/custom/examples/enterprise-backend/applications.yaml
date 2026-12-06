@@ -7,8 +7,10 @@ applications:
     category: development
     description: Distributed version control system with enterprise configuration
     default: true
-    install_method: apt
-    install_command: git
+    install:
+      - provider: apt
+        apt:
+          packages: [git]
     config:
       # Enterprise Git configuration will be applied
       enterprise_signed_commits: true
@@ -18,17 +20,21 @@ applications:
     category: security
     description: HashiCorp Vault for secrets management
     default: true
-    install_method: curlpipe
-    install_command: |
-      wget -O- https://apt.releases.hashicorp.com/gpg | gpg --dearmor | sudo tee /usr/share/keyrings/hashicorp-archive-keyring.gpg
-      echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list
-      sudo apt update && sudo apt install vault
+    hooks:
+      post_install:
+        - shell: wget -O- https://apt.releases.hashicorp.com/gpg | gpg --dearmor | sudo tee /usr/share/keyrings/hashicorp-archive-keyring.gpg
+        - shell: echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list
+        - shell: sudo apt update && sudo apt install vault
+    install:
+      - provider: curlpipe
   - name: ldap-utils
     category: security
     description: LDAP utilities for enterprise authentication
     default: true
-    install_method: apt
-    install_command: ldap-utils
+    install:
+      - provider: apt
+        apt:
+          packages: [ldap-utils]
   # Containerization & Orchestration (Enterprise)
   # Resolve Docker and its platform-specific setup from the application catalog.
   - name: docker
@@ -39,29 +45,40 @@ applications:
     category: container
     description: Kubernetes command-line tool
     default: true
-    install_method: curlpipe
-    install_command: |
-      curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+    hooks:
+      post_install:
+        - shell: curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+    install:
+      - provider: curlpipe
   - name: helm
     category: container
     description: Kubernetes package manager
     default: true
-    install_method: curlpipe
-    install_command: |
-      curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+    hooks:
+      post_install:
+        - shell: curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+    install:
+      - provider: curlpipe
   # Databases (Enterprise Grade)
   - name: postgresql
     category: database
     description: PostgreSQL database server with enterprise extensions
     default: true
-    install_method: apt
-    install_command: postgresql postgresql-contrib postgresql-plpython3
+    install:
+      - provider: apt
+        apt:
+          packages:
+            - postgresql
+            - postgresql-contrib
+            - postgresql-plpython3
   - name: redis
     category: database
     description: Redis with enterprise security
     default: true
-    install_method: apt
-    install_command: redis-server
+    install:
+      - provider: apt
+        apt:
+          packages: [redis-server]
     config:
       auth_required: true
       tls_enabled: true
@@ -70,90 +87,119 @@ applications:
     category: monitoring
     description: Prometheus monitoring system
     default: true
-    install_method: curlpipe
-    install_command: |
-      wget https://github.com/prometheus/prometheus/releases/download/v2.40.0/prometheus-2.40.0.linux-amd64.tar.gz
+    hooks:
+      post_install:
+        - shell: wget https://github.com/prometheus/prometheus/releases/download/v2.40.0/prometheus-2.40.0.linux-amd64.tar.gz
+    install:
+      - provider: curlpipe
   - name: grafana
     category: monitoring
     description: Grafana dashboard and visualization
     default: true
-    install_method: deb
-    install_command: https://dl.grafana.com/oss/release/grafana_9.3.2_amd64.deb
-    pre_install:
-      - shell: sudo apt-get install -y adduser libfontconfig1
+    hooks:
+      pre_install:
+        - shell: sudo apt-get install -y adduser libfontconfig1
+    install:
+      - provider: deb
+        deb:
+          packages: [grafana]
+          options:
+            url: https://dl.grafana.com/oss/release/grafana_9.3.2_amd64.deb
   - name: jaeger
     category: monitoring
     description: Jaeger distributed tracing
     default: true
-    install_method: curlpipe
-    install_command: |
-      docker run -d --name jaeger \
-        -p 16686:16686 \
-        -p 14268:14268 \
-        jaegertracing/all-in-one:latest
+    hooks:
+      post_install:
+        - shell: docker run -d --name jaeger \
+        - shell: -p 16686:16686 \
+        - shell: -p 14268:14268 \
+        - shell: jaegertracing/all-in-one:latest
+    install:
+      - provider: curlpipe
   # API & Message Queues (Enterprise)
   - name: rabbitmq
     category: infrastructure
     description: RabbitMQ message broker with management
     default: true
-    install_method: apt
-    install_command: rabbitmq-server rabbitmq-management
+    install:
+      - provider: apt
+        apt:
+          packages: [rabbitmq-server, rabbitmq-management]
   - name: apache-kafka
     category: infrastructure
     description: Apache Kafka for enterprise streaming
     default: true
-    install_method: curlpipe
-    install_command: |
-      wget https://downloads.apache.org/kafka/2.13-3.3.1/kafka_2.13-3.3.1.tgz
+    hooks:
+      post_install:
+        - shell: wget https://downloads.apache.org/kafka/2.13-3.3.1/kafka_2.13-3.3.1.tgz
+    install:
+      - provider: curlpipe
   # Security Tools
   - name: clamav
     category: security
     description: Antivirus scanning
     default: true
-    install_method: apt
-    install_command: clamav clamav-daemon
+    install:
+      - provider: apt
+        apt:
+          packages: [clamav, clamav-daemon]
   - name: fail2ban
     category: security
     description: Intrusion prevention system
     default: true
-    install_method: apt
-    install_command: fail2ban
+    install:
+      - provider: apt
+        apt:
+          packages: [fail2ban]
   - name: auditd
     category: security
     description: Linux audit daemon for compliance
     default: true
-    install_method: apt
-    install_command: auditd
+    install:
+      - provider: apt
+        apt:
+          packages: [auditd]
   # Development Tools
   - name: make
     category: development
     description: Build automation tool
     default: true
-    install_method: apt
-    install_command: make build-essential
+    install:
+      - provider: apt
+        apt:
+          packages: [make, build-essential]
   - name: jq
     category: development
     description: Command-line JSON processor
     default: true
-    install_method: apt
-    install_command: jq
+    install:
+      - provider: apt
+        apt:
+          packages: [jq]
   - name: curl
     category: development
     description: Command line tool for transferring data
     default: true
-    install_method: apt
-    install_command: curl
+    install:
+      - provider: apt
+        apt:
+          packages: [curl]
   - name: htop
     category: system
     description: Interactive process viewer
     default: true
-    install_method: apt
-    install_command: htop
+    install:
+      - provider: apt
+        apt:
+          packages: [htop]
   # Enterprise Code Quality
   - name: sonarqube-scanner
     category: development
     description: SonarQube scanner for code quality
     default: true
-    install_method: curlpipe
-    install_command: |
-      wget https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-4.8.0.2856-linux.zip
+    hooks:
+      post_install:
+        - shell: wget https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-4.8.0.2856-linux.zip
+    install:
+      - provider: curlpipe

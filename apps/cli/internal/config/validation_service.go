@@ -137,10 +137,10 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		if strings.Contains(e.Message, "dependency cycle") {
 			category = CategoryDependencyCycle
 		}
-		if strings.Contains(e.Field, ".conflicts[") {
+		if strings.Contains(e.Field, "conflicts[") {
 			category = CategoryApplicationConflict
 		}
-		if strings.Contains(e.Field, ".sandbox_prerequisites[") {
+		if strings.Contains(e.Field, "sandbox_prerequisites[") {
 			category = CategorySchema
 		}
 		if path, ok := sources[strings.ToLower(e.File)]; ok {
@@ -213,9 +213,9 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 	known := map[string]bool{}
 	for _, app := range apps {
 		known[strings.ToLower(app.Name)] = true
-		for _, osConfig := range platformConfigs(app) {
-			if len(strings.Fields(osConfig.InstallCommand)) == 1 {
-				known[strings.ToLower(osConfig.InstallCommand)] = true
+		for _, opt := range app.Install {
+			if cmd := opt.InstallCommand(); len(strings.Fields(cmd)) == 1 {
+				known[strings.ToLower(cmd)] = true
 			}
 		}
 	}
@@ -225,22 +225,39 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 		if file == "" {
 			file = app.Name
 		}
-		var visit func(types.OSConfig, string)
-		visit = func(osConfig types.OSConfig, field string) {
-			if ClassifyInstallMethod(osConfig.InstallMethod) == MethodPlanned {
-				diagnostics = append(diagnostics, Diagnostic{Severity: SeverityInfo, Category: CategoryInstallMethodPlanned, File: file, Field: field + ".install_method", Message: fmt.Sprintf("install method %q is planned; no plugin capability is available yet", osConfig.InstallMethod)})
-			}
-			for i, dependency := range osConfig.Dependencies {
-				if !known[strings.ToLower(dependency)] {
-					diagnostics = append(diagnostics, Diagnostic{Severity: SeverityInfo, Category: CategoryDependencyNative, File: file, Field: fmt.Sprintf("%s.dependencies[%d]", field, i), Message: fmt.Sprintf("%q is not a known app; treated as native package", dependency)})
-				}
-			}
-			for i, alternative := range osConfig.Alternatives {
-				visit(alternative, fmt.Sprintf("%s.alternatives[%d]", field, i))
+		for i, dependency := range app.DependsOn {
+			if !known[strings.ToLower(dependency)] {
+				diagnostics = append(diagnostics, Diagnostic{
+					Severity: SeverityInfo,
+					Category: CategoryDependencyNative,
+					File:     file,
+					Field:    fmt.Sprintf("depends_on[%d]", i),
+					Message:  fmt.Sprintf("%q is not a known app; treated as native package", dependency),
+				})
 			}
 		}
-		for _, platform := range sortedKeys(platformConfigs(app)) {
-			visit(platformConfigs(app)[platform], platform)
+		for i, opt := range app.Install {
+			field := fmt.Sprintf("install[%d]", i)
+			if ClassifyInstallMethod(opt.Provider) == MethodPlanned {
+				diagnostics = append(diagnostics, Diagnostic{
+					Severity: SeverityInfo,
+					Category: CategoryInstallMethodPlanned,
+					File:     file,
+					Field:    field + ".provider",
+					Message:  fmt.Sprintf("install method %q is planned; no plugin capability is available yet", opt.Provider),
+				})
+			}
+			for j, dependency := range opt.DependsOn {
+				if !known[strings.ToLower(dependency)] {
+					diagnostics = append(diagnostics, Diagnostic{
+						Severity: SeverityInfo,
+						Category: CategoryDependencyNative,
+						File:     file,
+						Field:    fmt.Sprintf("%s.depends_on[%d]", field, j),
+						Message:  fmt.Sprintf("%q is not a known app; treated as native package", dependency),
+					})
+				}
+			}
 		}
 	}
 	return diagnostics

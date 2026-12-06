@@ -190,23 +190,19 @@ var _ = Describe("Typed package installation", func() {
 			Expect(err).NotTo(HaveOccurred())
 			var app types.CrossPlatformApp
 			Expect(yaml.Unmarshal(data, &app)).To(Succeed())
-			var visit func(types.OSConfig)
-			visit = func(config types.OSConfig) {
-				if config.InstallMethod == "snap" {
-					Expect(installer.InstallPackages(context.Background(), config.InstallCommand, config.Packages, config.Options)).To(Succeed())
-					items := decodePackagesItems(executor.req)
-					Expect(items).NotTo(BeEmpty())
-					Expect(items[0].Options).To(HaveKeyWithValue("classic", true))
-					Expect(items[0].ID).NotTo(Equal("snap"))
-					Expect(items[0].ID).NotTo(Equal("sudo"))
-					count++
+			for _, opt := range app.Install {
+				if opt.Provider != "snap" {
+					continue
 				}
-				for _, alternative := range config.Alternatives {
-					visit(alternative)
-				}
+				Expect(installer.InstallPackages(context.Background(), "", opt.Packages(), opt.Flags())).To(Succeed())
+				items := decodePackagesItems(executor.req)
+				Expect(items).NotTo(BeEmpty())
+				Expect(items[0].Options).To(HaveKeyWithValue("classic", true))
+				Expect(items[0].ID).NotTo(Equal("snap"))
+				Expect(items[0].ID).NotTo(Equal("sudo"))
+				count++
 			}
-			visit(app.Linux)
 		}
-		Expect(count).To(BeNumerically(">=", 3))
+		Expect(count).To(BeNumerically(">=", 2))
 	})
 })

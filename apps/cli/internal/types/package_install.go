@@ -114,7 +114,7 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 		}
 	}
 	for _, pkg := range request.Packages {
-		if pkg == "" || strings.HasPrefix(pkg, "-") || strings.ContainsAny(pkg, "\x00\n\r") {
+		if pkg == "" || strings.HasPrefix(pkg, "-") || strings.ContainsAny(pkg, "\x00\n\r;&|<>`$") {
 			return request, fmt.Errorf("invalid package identifier %q", pkg)
 		}
 	}
@@ -233,20 +233,6 @@ func splitPackageCommand(command string) ([]string, error) {
 		tokens = append(tokens, token.String())
 	}
 	return tokens, nil
-}
-
-// ShellPackageArguments quotes each structured argument for the legacy streaming
-// installer. The plugin path uses argv directly and does not use this adapter.
-func (config OSConfig) ShellPackageArguments() (string, error) {
-	request, err := ResolvePackageInstall(config.InstallMethod, config.InstallCommand, config.Packages, config.Options)
-	if err != nil {
-		return "", err
-	}
-	args := append(append([]string{}, request.Options...), request.Packages...)
-	for i, arg := range args {
-		args[i] = "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'"
-	}
-	return strings.Join(args, " "), nil
 }
 
 func isPackageManager(name string) bool {

@@ -11,6 +11,29 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// removedAppTopKeys are v1 catalog keys that are always rejected even when
+// non-strict schema validation is used.
+var removedAppTopKeys = map[string]bool{
+	"linux":                 true,
+	"macos":                 true,
+	"windows":               true,
+	"all_platforms":         true,
+	"install_method":        true,
+	"install_command":       true,
+	"alternatives":          true,
+	"platform_requirements": true,
+	"installed_binary":      true,
+	"official_support":      true,
+	"install_scope":         true,
+	"download_url":          true,
+	"apt_sources":           true,
+	"brew_tap":              true,
+	"brew_cask":             true,
+	"dependencies":          true,
+	"pre_install":           true,
+	"post_install":          true,
+}
+
 // validateEffectiveDirectory follows the same directories and depth limits as
 // directory_loader.go. Optional absent tiers do not require a system directory.
 func (v *ConfigValidator) validateEffectiveDirectory(dir string, sources map[string]string) error {
@@ -25,7 +48,7 @@ func (v *ConfigValidator) validateEffectiveDirectory(dir string, sources map[str
 		}
 		node := v.validateSchema(path, schema)
 		if node != nil && name == "applications.yaml" {
-			v.checkLegacyApplications(node, path, sources)
+			v.checkApplicationsFile(node, path, sources)
 		}
 	}
 	groups := []struct {
@@ -34,8 +57,8 @@ func (v *ConfigValidator) validateEffectiveDirectory(dir string, sources map[str
 		schema reflect.Type
 	}{
 		{"applications", 4, reflect.TypeOf(types.CrossPlatformApp{})},
-		{"environments/programming-languages", 1, reflect.TypeOf(types.AppConfig{})},
-		{"environments/shell", 1, reflect.TypeOf(types.AppConfig{})},
+		{"environments/programming-languages", 1, reflect.TypeOf(types.CrossPlatformApp{})},
+		{"environments/shell", 1, reflect.TypeOf(types.CrossPlatformApp{})},
 		{"environments/fonts", 1, reflect.TypeOf(types.Font{})},
 		{"system", 3, nil}, {"desktop", 4, reflect.TypeOf(DesktopEnvConfig{})},
 	}
@@ -74,14 +97,6 @@ func (v *ConfigValidator) validateEffectiveDirectory(dir string, sources map[str
 					continue
 				}
 				sources[strings.ToLower(app.Name)] = path
-				if group.name != "applications" && len(platformConfigs(app)) == 0 {
-					var legacy types.AppConfig
-					if err := node.Decode(&legacy); err != nil {
-						v.addError(path, "", "Invalid application structure", err)
-						continue
-					}
-					app = CrossPlatformAppFromLegacy(legacy)
-				}
 				if strings.TrimSpace(app.Name) == "" {
 					v.addError(path, "name", "Application name cannot be empty", nil)
 				}
@@ -128,6 +143,9 @@ func schemaFields(t reflect.Type) map[string]reflect.Type {
 	fields := map[string]reflect.Type{}
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
 		tag := f.Tag.Get("mapstructure")
 		if tag == "" {
 			tag = f.Tag.Get("yaml")
@@ -153,6 +171,28 @@ func schemaFields(t reflect.Type) map[string]reflect.Type {
 
 func (v *ConfigValidator) checkSchema(node *yaml.Node, t reflect.Type, path, field string) {
 	v.checkSchemaAt(node, t, path, field, 0)
+}
+
+func mappingScalarValue(node *yaml.Node, targetKey string) string {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, val := node.Content[i], node.Content[i+1]
+		if key.Tag == "!!merge" {
+			target := val
+			if target.Kind == yaml.AliasNode && target.Alias != nil {
+				target = target.Alias
+			}
+			if target.Kind == yaml.MappingNode {
+				if found := mappingScalarValue(target, targetKey); found != "" {
+					return found
+				}
+			}
+			continue
+		}
+		if key.Value == targetKey {
+			return strings.TrimSpace(val.Value)
+		}
+	}
+	return ""
 }
 
 func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, field string, depth int) {
@@ -187,11 +227,9 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 			fields["editor"] = reflect.TypeOf("")
 			fields["variables"] = reflect.TypeOf(map[string]interface{}{})
 		}
-		// Environment entries accept either legacy or cross-platform definitions.
-		if t == reflect.TypeOf(types.AppConfig{}) {
-			for k, value := range schemaFields(reflect.TypeOf(types.CrossPlatformApp{})) {
-				fields[k] = value
-			}
+		providerSectionKey := ""
+		if t == reflect.TypeOf(types.InstallOption{}) {
+			providerSectionKey = mappingScalarValue(node, "provider")
 		}
 		for i := 0; i < len(node.Content); i += 2 {
 			key, value := node.Content[i], node.Content[i+1]
@@ -203,10 +241,14 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 			if field != "" {
 				location = field + "." + key.Value
 			}
+			if providerSectionKey != "" && key.Value == providerSectionKey {
+				// Provider-owned section is validated against the plugin's item schema.
+				continue
+			}
 			childType, ok := fields[key.Value]
 			if !ok {
 				message := fmt.Sprintf("Unknown field (line %d, column %d)", key.Line, key.Column)
-				if v.strict {
+				if v.strict || t == reflect.TypeOf(types.InstallOption{}) || (t == reflect.TypeOf(types.CrossPlatformApp{}) && removedAppTopKeys[key.Value]) {
 					v.addError(path, location, message, nil)
 				} else {
 					v.addWarning(path, location, message, nil)
@@ -230,20 +272,20 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 	}
 }
 
-func (v *ConfigValidator) checkLegacyApplications(node *yaml.Node, path string, sources map[string]string) {
+func (v *ConfigValidator) checkApplicationsFile(node *yaml.Node, path string, sources map[string]string) {
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i < len(node.Content); i += 2 {
 			if node.Content[i].Value == "applications" {
-				v.checkLegacyApplications(node.Content[i+1], path, sources)
+				v.checkApplicationsFile(node.Content[i+1], path, sources)
 				return
 			}
 		}
 		for i := 1; i < len(node.Content); i += 2 {
-			v.checkLegacyApplications(node.Content[i], path, sources)
+			v.checkApplicationsFile(node.Content[i], path, sources)
 		}
 	} else if node.Kind == yaml.SequenceNode {
 		for i, child := range node.Content {
-			v.checkSchema(child, reflect.TypeOf(types.AppConfig{}), path, fmt.Sprintf("applications[%d]", i))
+			v.checkSchema(child, reflect.TypeOf(types.CrossPlatformApp{}), path, fmt.Sprintf("applications[%d]", i))
 			app, err := decodeLegacyApplication(child)
 			if err != nil {
 				v.addError(path, "applications", "Invalid application structure", err)

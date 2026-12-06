@@ -10,6 +10,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configcatalog"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -31,7 +32,7 @@ var _ = Describe("Shipped configuration validation", func() {
 	BeforeEach(func() {
 		root = GinkgoT().TempDir()
 		Expect(os.MkdirAll(filepath.Join(root, "assets/templates"), 0750)).To(Succeed())
-		write(filepath.Join(root, "config/applications/tools/editor.yaml"), "name: editor\nlinux:\n  install_method: apt\n  install_command: editor\n")
+		write(filepath.Join(root, "config/applications/tools/editor.yaml"), "name: editor\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [editor]\n")
 	})
 	errors := func() []config.Diagnostic {
 		ds, err := configcatalog.Validate(context.Background(), root)
@@ -53,13 +54,15 @@ var _ = Describe("Shipped configuration validation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
-		for _, platform := range []types.OSConfig{app.Linux, app.MacOS, app.Windows} {
-			Expect(platform.SystemRequirements.RequiredCommands).NotTo(ContainElement(BeElementOf("make", "gcc")))
+		Expect(app.SystemRequirements.RequiredCommands).NotTo(ContainElement(BeElementOf("make", "gcc")))
+		for _, opt := range app.Install {
+			Expect(opt.SystemRequirements.RequiredCommands).NotTo(ContainElement(BeElementOf("make", "gcc")))
 		}
 	})
 	It("installs every shipped Windows entry through a method that has a plugin (#813)", func() {
 		var unsupported []string
 		catalog := filepath.Join("..", "..", "config", "applications")
+		winPlatform := platform.DetectionResult{OS: "windows", Distribution: "windows", Version: "11", Architecture: "amd64"}
 		Expect(filepath.WalkDir(catalog, func(path string, entry os.DirEntry, err error) error {
 			if err != nil || entry.IsDir() || filepath.Ext(path) != ".yaml" {
 				return err
@@ -72,8 +75,8 @@ var _ = Describe("Shipped configuration validation", func() {
 			if err := yaml.Unmarshal(data, &app); err != nil {
 				return err
 			}
-			if method := app.Windows.InstallMethod; method != "" && config.ClassifyInstallMethod(method) != config.MethodSupported {
-				unsupported = append(unsupported, filepath.Base(path)+": "+method)
+			if opt, ok := app.SelectedOptionForPlatform("windows", winPlatform); ok && opt.Provider != "" && config.ClassifyInstallMethod(opt.Provider) != config.MethodSupported {
+				unsupported = append(unsupported, filepath.Base(path)+": "+opt.Provider)
 			}
 			return nil
 		})).To(Succeed())
@@ -83,9 +86,11 @@ var _ = Describe("Shipped configuration validation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var lazydocker types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &lazydocker)).To(Succeed())
-		request, err := types.ResolvePackageInstall(lazydocker.Windows.InstallMethod, lazydocker.Windows.InstallCommand, lazydocker.Windows.Packages, lazydocker.Windows.Options)
+		winOpt, ok := lazydocker.SelectedOptionForPlatform("windows", winPlatform)
+		Expect(ok).To(BeTrue())
+		request, err := winOpt.ResolvePackages()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(lazydocker.Windows.InstallMethod).To(Equal("winget"))
+		Expect(winOpt.Provider).To(Equal("winget"))
 		Expect(request.Packages).To(Equal([]string{"JesseDuffield.Lazydocker"}))
 		Expect(request.Options).To(Equal([]string{"--scope=user"}))
 	})
@@ -98,9 +103,8 @@ var _ = Describe("Shipped configuration validation", func() {
 		segment := regexp.MustCompile(`[;&|\n]+`)
 		var hooks int
 		var problems []string
-		var check func(file string, cfg types.OSConfig)
-		check = func(file string, cfg types.OSConfig) {
-			for _, hook := range append(append([]types.InstallCommand{}, cfg.PreInstall...), cfg.PostInstall...) {
+		checkHooks := func(file string, h types.Hooks) {
+			for _, hook := range append(append([]types.InstallCommand{}, h.PreInstall...), h.PostInstall...) {
 				if !uses.MatchString(hook.Shell) {
 					continue
 				}
@@ -114,9 +118,6 @@ var _ = Describe("Shipped configuration validation", func() {
 					}
 				}
 			}
-			for _, alternative := range cfg.Alternatives {
-				check(file, alternative)
-			}
 		}
 		catalog := filepath.Join("..", "..", "config", "applications")
 		Expect(filepath.WalkDir(catalog, func(path string, entry os.DirEntry, err error) error {
@@ -131,7 +132,10 @@ var _ = Describe("Shipped configuration validation", func() {
 			if err := yaml.Unmarshal(data, &app); err != nil {
 				return err
 			}
-			check(filepath.Base(path), app.Linux)
+			checkHooks(filepath.Base(path), app.Hooks)
+			for _, opt := range app.Install {
+				checkHooks(filepath.Base(path), opt.Hooks)
+			}
 			return nil
 		})).To(Succeed())
 		Expect(hooks).To(BeNumerically(">", 0))
@@ -147,15 +151,15 @@ var _ = Describe("Shipped configuration validation", func() {
 	})
 	It("reports a missing asset with its file and field, then accepts the supplied asset", func() {
 		path := filepath.Join(root, "config/applications/tools/editor.yaml")
-		write(path, "name: editor\nlinux:\n  install_method: apt\n  install_command: editor\n  config_files:\n    - source: ~/.local/share/devex/assets/defaults/editor/init.vim\n      destination: ~/.config/editor/init.vim\n")
-		Expect(errors()).To(ContainElement(And(HaveField("File", path), HaveField("Field", "linux.config_files[0].source"), HaveField("Message", ContainSubstring("missing")))))
+		write(path, "name: editor\nconfig_files:\n  - source: ~/.local/share/devex/assets/defaults/editor/init.vim\n    destination: ~/.config/editor/init.vim\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [editor]\n")
+		Expect(errors()).To(ContainElement(And(HaveField("File", path), HaveField("Field", "config_files[0].source"), HaveField("Message", ContainSubstring("missing")))))
 		write(filepath.Join(root, "assets/defaults/editor/init.vim"), "set number")
 		Expect(errors()).To(BeEmpty())
 	})
-	It("rejects unsupported declared methods in alternatives", func() {
+	It("rejects unsupported declared providers in install options", func() {
 		path := filepath.Join(root, "config/applications/tools/editor.yaml")
-		write(path, "name: editor\nlinux:\n  install_method: apt\n  install_command: editor\n  alternatives:\n    - install_method: appt\n      install_command: editor\n")
-		Expect(errors()).To(ContainElement(And(HaveField("File", path), HaveField("Field", ContainSubstring("alternatives[0].install_method")))))
+		write(path, "name: editor\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [editor]\n  - provider: appt\n    platforms: [linux]\n    appt:\n      packages: [editor]\n")
+		Expect(errors()).To(ContainElement(And(HaveField("File", path), HaveField("Field", ContainSubstring("install[1].provider")))))
 	})
 	It("rejects malformed YAML even in auxiliary template configuration", func() {
 		path := filepath.Join(root, "assets/templates/backend/environment.yaml")
@@ -163,18 +167,18 @@ var _ = Describe("Shipped configuration validation", func() {
 		Expect(errors()).To(ContainElement(HaveField("File", path)))
 	})
 	It("rejects a category spelled differently from an existing one", func() {
-		write(filepath.Join(root, "config/applications/tools/a.yaml"), "name: a\ncategory: Utilities\nlinux:\n  install_method: apt\n  install_command: a\n")
+		write(filepath.Join(root, "config/applications/tools/a.yaml"), "name: a\ncategory: Utilities\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [a]\n")
 		path := filepath.Join(root, "config/applications/tools/b.yaml")
-		write(path, "name: b\ncategory: utility\nlinux:\n  install_method: apt\n  install_command: b\n")
+		write(path, "name: b\ncategory: utility\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [b]\n")
 		Expect(errors()).To(ContainElement(And(HaveField("File", path), HaveField("Field", "category"), HaveField("Message", ContainSubstring(`"utility" duplicates "Utilities"`)))))
-		write(path, "name: b\ncategory: \" Utilities \"\nlinux:\n  install_method: apt\n  install_command: b\n")
+		write(path, "name: b\ncategory: \" Utilities \"\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [b]\n")
 		Expect(errors()).To(ContainElement(HaveField("Message", ContainSubstring(`" Utilities " duplicates "Utilities"`))))
-		write(path, "name: b\ncategory: Utilities\nlinux:\n  install_method: apt\n  install_command: b\n")
+		write(path, "name: b\ncategory: Utilities\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [b]\n")
 		Expect(errors()).To(BeEmpty())
 	})
 	It("rejects unknown application schema fields", func() {
-		write(filepath.Join(root, "config/applications/tools/editor.yaml"), "name: editor\nlinux:\n  install_method: apt\n  install_command: editor\n  typo: true\n")
-		Expect(errors()).To(ContainElement(HaveField("Field", "linux.typo")))
+		write(filepath.Join(root, "config/applications/tools/editor.yaml"), "name: editor\ninstall:\n  - provider: apt\n    platforms: [linux]\n    typo: true\n    apt:\n      packages: [editor]\n")
+		Expect(errors()).To(ContainElement(HaveField("Message", ContainSubstring("typo"))))
 	})
 	It("rejects missing template manifest files", func() {
 		path := filepath.Join(root, "assets/templates/backend/manifest.yaml")
@@ -195,7 +199,7 @@ var _ = Describe("Shipped configuration validation", func() {
 		Expect(errors()).To(ContainElement(HaveField("Message", ContainSubstring("escapes shipped tree"))))
 	})
 	It("does not confuse native package dependencies with dangling app references", func() {
-		write(filepath.Join(root, "config/applications/tools/editor.yaml"), "name: editor\nlinux:\n  install_method: apt\n  install_command: editor\n  dependencies: [native-dev-package]\n")
+		write(filepath.Join(root, "config/applications/tools/editor.yaml"), "name: editor\ndepends_on: [native-dev-package]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [editor]\n")
 		Expect(errors()).To(BeEmpty())
 	})
 	It("rejects unknown template schema fields", func() {

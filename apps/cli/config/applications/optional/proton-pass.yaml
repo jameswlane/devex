@@ -3,9 +3,12 @@ description: Password manager by Proton
 category: Optional Apps
 desktop_environments:
   - all
-linux:
-  install_method: deb
-  install_command: https://proton.me/download/pass/linux/proton-pass_1.23.1_amd64.deb
-  uninstall_command: sudo apt remove proton-pass
-  dependencies:
-    - apt
+depends_on:
+  - apt
+install:
+  - provider: deb
+    platforms: [linux]
+    deb:
+      packages: ['https://proton.me/download/pass/linux/proton-pass_1.23.1_amd64.deb']
+      options:
+        uninstall_command: sudo apt remove proton-pass

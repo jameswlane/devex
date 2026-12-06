@@ -5,28 +5,21 @@ category: AI Agent Connectors
 default: false
 desktop_environments:
   - all
-macos:
-  # mise's github backend installs the project's release binary. Depends on Amp.
-  install_method: mise
-  install_command: github:tao12345666333/amp-acp@latest
-  uninstall_command: github:tao12345666333/amp-acp
-  installed_binary: amp-acp
-  self_updating: false
-  official_support: true
-  dependencies:
-    - mise
-    - Amp
-linux:
+depends_on:
+  - mise
+  - Amp
+verify:
+  binary: amp-acp
+install:
   # mise's github backend installs the project's release binary into the
   # user's mise tools (the same v0.13+ releases the ACP registry lists), so
   # devex upgrade can move it; uninstall removes only amp-acp. It drives the
   # `amp` CLI, so it depends on Amp.
-  install_method: mise
-  install_command: github:tao12345666333/amp-acp@latest
-  uninstall_command: github:tao12345666333/amp-acp
-  installed_binary: amp-acp
-  self_updating: false
-  official_support: true
-  dependencies:
-    - mise
-    - Amp
+  # mise's github backend installs the project's release binary. Depends on Amp.
+  - provider: mise
+    platforms: [linux, macos]
+    official: true
+    mise:
+      packages: ['github:tao12345666333/amp-acp@latest']
+      options:
+        uninstall_command: github:tao12345666333/amp-acp

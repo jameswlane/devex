@@ -4,101 +4,122 @@ category: Utilities
 default: true
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: zoxide
-  uninstall_command: zoxide
-  official_support: true
-  post_install:
-    - shell_init:
-        bash: 'eval "$(zoxide init bash)"'
-        zsh: 'eval "$(zoxide init zsh)"'
-        fish: 'zoxide init fish | source'
-  alternatives:
-    - install_method: macports
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-windows:
-  install_method: winget
-  install_command: ajeetdsouza.zoxide
-  uninstall_command: ajeetdsouza.zoxide
-  official_support: true
-  alternatives:
-    - install_method: chocolatey
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-    - install_method: scoop
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-linux:
-  install_method: apt
-  install_command: zoxide
-  uninstall_command: zoxide
-  official_support: true
-  platform_requirements:
-    - os: debian
-    - os: ubuntu
-  post_install:
-    - shell_init:
-        bash: 'eval "$(zoxide init bash)"'
-        zsh: 'eval "$(zoxide init zsh)"'
-        fish: 'zoxide init fish | source'
-  alternatives:
-    - install_method: dnf
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-      platform_requirements:
-        - os: fedora
-        - os: centos
-        - os: rhel
-    - install_method: pacman
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: emerge
-      install_command: app-shells/zoxide
-      uninstall_command: app-shells/zoxide
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: eopkg
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: xbps
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: apk
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-      platform_requirements:
-        - os: alpine
-    - install_method: nixpkgs
-      install_command: zoxide
-      uninstall_command: zoxide
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: cargo
-      install_command: zoxide --locked
-      uninstall_command: zoxide
-      official_support: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    hooks:
+      post_install:
+        - shell_init:
+            bash: 'eval "$(zoxide init bash)"'
+            zsh: 'eval "$(zoxide init zsh)"'
+            fish: 'zoxide init fish | source'
+    apt:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [app-shells/zoxide]
+      options:
+        uninstall_command: app-shells/zoxide
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: cargo
+    platforms: [linux]
+    official: true
+    cargo:
+      packages: [zoxide]
+      options:
+        flags: [--locked]
+        uninstall_command: zoxide
+  - provider: brew
+    platforms: [macos]
+    official: true
+    hooks:
+      post_install:
+        - shell_init:
+            bash: 'eval "$(zoxide init bash)"'
+            zsh: 'eval "$(zoxide init zsh)"'
+            fish: 'zoxide init fish | source'
+    brew:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: macports
+    platforms: [macos]
+    official: true
+    macports:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [ajeetdsouza.zoxide]
+      options:
+        uninstall_command: ajeetdsouza.zoxide
+  - provider: chocolatey
+    platforms: [windows]
+    official: true
+    chocolatey:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    scoop:
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide

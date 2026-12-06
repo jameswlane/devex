@@ -43,7 +43,7 @@ var _ = Describe("ValidateConfig", func() {
 
 	It("is valid with an empty diagnostics list, not null, for a clean application set", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{
-			{Name: "git", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"}},
+			{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}},
 		}
 		result, err := agentapi.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
@@ -56,17 +56,17 @@ var _ = Describe("ValidateConfig", func() {
 
 	It("reports unknown methods and cycles with stable categories", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{
-			{Name: "A", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "a", Dependencies: []string{"B"}}},
-			{Name: "B", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "b", Dependencies: []string{"A"}}},
-			{Name: "C", Linux: types.OSConfig{InstallMethod: "aptt", InstallCommand: "c"}},
+			{Name: "A", DependsOn: []string{"B"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"a"}}}}},
+			{Name: "B", DependsOn: []string{"A"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"b"}}}}},
+			{Name: "C", Install: []types.InstallOption{{Provider: "aptt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"c"}}}}},
 		}
 		result, err := agentapi.ValidateConfig(context.Background(), settings, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeFalse())
 		Expect(result.Errors).To(Equal(2))
 		Expect(result.Diagnostics).To(ContainElements(
-			And(HaveField("Category", agentapi.CategoryDependencyCycle), HaveField("Field", "linux.dependencies")),
-			And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("File", "C"), HaveField("Field", "linux.install_method")),
+			And(HaveField("Category", agentapi.CategoryDependencyCycle), HaveField("Field", "linux.depends_on")),
+			And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("File", "C"), HaveField("Field", "install[0].provider")),
 		))
 	})
 

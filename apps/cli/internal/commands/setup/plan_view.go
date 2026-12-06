@@ -78,7 +78,7 @@ func (m *SetupModel) renderInstallPlan() string {
 				line += noteStyle.Render(" — already installed, will skip")
 			} else {
 				toInstall++
-				if item.app.GetOSConfig().InstallMethod == "apt" {
+				if item.app.SelectedOption().Provider == "apt" {
 					needsAptUpdate = true
 				}
 			}
@@ -151,20 +151,24 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 		return renderPluginPreview(*item.pluginStep, m.selections.pluginPreviews[item.pluginStep.key()])
 	}
 	var lines []string
-	config := item.app.GetOSConfig()
+	opt := item.app.SelectedOption()
+	pkgs := opt.Packages()
+	flags := opt.Flags()
 	switch {
-	case len(config.Packages) > 0:
+	case opt.Provider == "docker" && opt.InstallCommand() != "":
+		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.InstallCommand()))
+	case len(pkgs) > 0 && len(flags) > 0:
 		data, _ := json.Marshal(struct {
 			Packages []string `json:"packages"`
 			Options  []string `json:"options,omitempty"`
-		}{config.Packages, config.Options})
-		lines = append(lines, fmt.Sprintf("      %s: %s", config.InstallMethod, data))
-	case config.InstallCommand != "":
-		lines = append(lines, fmt.Sprintf("      %s: %s", config.InstallMethod, config.InstallCommand))
-	case config.DownloadURL != "":
-		lines = append(lines, fmt.Sprintf("      %s: %s", config.InstallMethod, config.DownloadURL))
+		}{pkgs, flags})
+		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, data))
+	case opt.InstallCommand() != "":
+		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.InstallCommand()))
+	case opt.DownloadURL() != "":
+		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.DownloadURL()))
 	}
-	for _, hooks := range [][]types.InstallCommand{config.PreInstall, config.PostInstall} {
+	for _, hooks := range [][]types.InstallCommand{opt.Hooks.PreInstall, opt.Hooks.PostInstall} {
 		for _, hook := range hooks {
 			// Show only the selected shell, matching ApplyActions.
 			if hook.ShellInit != nil {
@@ -185,10 +189,10 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 		}
 		return line
 	}
-	for _, file := range config.ConfigFiles {
+	for _, file := range opt.ConfigFiles {
 		lines = append(lines, configFileLine("Config file", file))
 	}
-	for _, theme := range config.Themes {
+	for _, theme := range opt.Themes {
 		if theme.Name != m.getSelectedTheme() {
 			continue
 		}

@@ -36,9 +36,9 @@ var _ = Describe("Devcontainer command", func() {
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		settings = config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{
-			{Name: "curl", Default: true, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "curl"}},
-			{Name: "Ghostty", Default: true, Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "ghostty"}},
-			{Name: "jq", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "jq"}},
+			{Name: "curl", Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"curl"}}}}},
+			{Name: "Ghostty", Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"ghostty"}}}}},
+			{Name: "jq", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"jq"}}}}},
 		}}
 		project = GinkgoT().TempDir()
 		output.Reset()
@@ -101,7 +101,7 @@ var _ = Describe("Devcontainer command", func() {
 	})
 
 	It("explains when nothing is selected", func() {
-		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "jq", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "jq"}}}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "jq", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"jq"}}}}}}
 		Expect(execute()).To(MatchError(ContainSubstring("--apps")))
 	})
 

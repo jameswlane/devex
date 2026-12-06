@@ -19,11 +19,12 @@ var _ = Describe("Build Essential application catalog", func() {
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
 
-		selected := app.LinuxConfigForPlatform(platform.DetectionResult{
-			Distribution: distro, DistributionLike: like, Version: version, Architecture: "amd64",
+		selected, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
+			OS: "linux", Distribution: distro, DistributionLike: like, Version: version, Architecture: "amd64",
 		})
-		Expect(selected.InstallMethod).To(Equal("dnf"))
-		for _, command := range []string{selected.InstallCommand, selected.UninstallCommand} {
+		Expect(ok).To(BeTrue())
+		Expect(selected.Provider).To(Equal("dnf"))
+		for _, command := range []string{selected.InstallCommand(), selected.UninstallCommand()} {
 			Expect(strings.Fields(command)[0]).To(Equal(group))
 		}
 	},

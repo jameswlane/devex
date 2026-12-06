@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -101,29 +102,26 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 		for name, app := range harnesses {
 			Expect(app.Default).To(BeFalse(), "%s must opt in with default: false", name)
 			Expect(app.Category).To(Equal("AI Agent Harnesses"), name)
-			Expect(app.Linux.CleanupFiles).To(BeEmpty(), "%s must not list user data in cleanup_files", name)
-			Expect(app.Linux.ConfigFiles).To(BeEmpty(), "%s must not list user config in config_files", name)
+			Expect(app.ConfigFiles).To(BeEmpty(), "%s must not list user config in config_files", name)
 
-			checkCurlpipe := func(label string, cfg types.OSConfig) {
-				if cfg.InstallMethod != "curlpipe" {
-					return
+			for _, rawOpt := range app.Install {
+				opt := app.ResolvedOption(rawOpt)
+				Expect(opt.CleanupFiles()).To(BeEmpty(), "%s must not list user data in cleanup_files", name)
+				Expect(opt.ConfigFiles).To(BeEmpty(), "%s must not list user config in config_files", name)
+				if opt.Provider != "curlpipe" {
+					continue
 				}
-				if cfg.DownloadURL != "" && installers.IsReleaseArchive(cfg.DownloadURL) {
-					Expect(hexSHA256.MatchString(cfg.Verification.SHA256)).To(BeTrue(), "%s (%s) release archive must pin a 64-hex sha256", name, label)
-					Expect(cfg.Destination).To(HavePrefix("/"), "%s (%s) release archive must declare an absolute destination", name, label)
-				} else if cfg.DownloadURL != "" {
-					Expect(cfg.InstallScope).To(Equal("user"), "%s (%s) script curlpipe must use install_scope: user", name, label)
-					Expect(cfg.DownloadURL).To(HavePrefix("https://"), "%s (%s) curlpipe must use HTTPS download_url", name, label)
+				label := opt.OptionID()
+				if opt.DownloadURL() != "" && installers.IsReleaseArchive(opt.DownloadURL()) {
+					Expect(hexSHA256.MatchString(opt.Verification().SHA256)).To(BeTrue(), "%s (%s) release archive must pin a 64-hex sha256", name, label)
+					Expect(opt.Destination()).To(HavePrefix("/"), "%s (%s) release archive must declare an absolute destination", name, label)
+				} else if opt.DownloadURL() != "" {
+					Expect(opt.Scope).To(Equal("user"), "%s (%s) script curlpipe must use scope: user", name, label)
+					Expect(opt.DownloadURL()).To(HavePrefix("https://"), "%s (%s) curlpipe must use HTTPS url", name, label)
 				}
-				Expect(cfg.InstalledBinary).NotTo(BeEmpty(), "%s (%s) curlpipe must declare installed_binary", name, label)
-				Expect(cfg.UninstallCommand).NotTo(BeEmpty(), "%s (%s) curlpipe must declare uninstall_command", name, label)
+				Expect(opt.InstalledBinary()).NotTo(BeEmpty(), "%s (%s) curlpipe must declare verify.binary", name, label)
+				Expect(opt.UninstallCommand()).NotTo(BeEmpty(), "%s (%s) curlpipe must declare uninstall_command", name, label)
 			}
-			checkCurlpipe("linux", app.Linux)
-			for _, alt := range app.Linux.Alternatives {
-				checkCurlpipe("linux-alt", alt)
-			}
-			checkCurlpipe("macos", app.MacOS)
-			checkCurlpipe("windows", app.Windows)
 		}
 
 		// Selecting AI Coding Agents must not pull in harnesses.
@@ -153,24 +151,25 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 				Version:          "24.04",
 				Architecture:     "amd64",
 			}
-			resolved := app.LinuxConfigForPlatform(ubuntu)
-			Expect(resolved.InstallMethod).To(Equal(wantMethod), name)
-			Expect(resolved.InstallScope).To(Equal(wantScope), name)
+			resolved, hasOpt := app.SelectedOptionForPlatform("linux", ubuntu)
+			Expect(hasOpt).To(BeTrue(), name)
+			Expect(resolved.Provider).To(Equal(wantMethod), name)
+			Expect(resolved.Scope).To(Equal(wantScope), name)
 			Expect(resolved.SelfUpdating).To(Equal(wantSelfUpdating), name)
-			Expect(resolved.OfficialSupport).To(BeTrue(), name)
+			Expect(resolved.Official).To(BeTrue(), name)
 
 			if wantMethod == "deb" {
-				Expect(resolved.DownloadURL).To(HavePrefix("https://"), name)
-				Expect(hexSHA256.MatchString(resolved.Verification.SHA256)).To(BeTrue(), "%s .deb must pin verification.sha256", name)
-				Expect(resolved.UninstallCommand).To(Equal(resolved.InstallCommand), name)
+				Expect(resolved.DownloadURL()).To(HavePrefix("https://"), name)
+				Expect(hexSHA256.MatchString(resolved.Verification().SHA256)).To(BeTrue(), "%s .deb must pin verification.sha256", name)
+				Expect(resolved.UninstallCommand()).To(Equal(resolved.InstallCommand()), name)
 			}
 			if wantMethod == "mise" {
-				packages, err := installers.CatalogPackageArguments("mise", resolved.InstallCommand)
+				packages, err := installers.CatalogPackageArguments("mise", resolved.InstallCommand())
 				Expect(err).NotTo(HaveOccurred())
-				Expect(packages).To(Equal(strings.Fields(resolved.InstallCommand)))
-				uninstallArgs, err := installers.CatalogPackageArguments("mise", resolved.UninstallCommand)
+				Expect(packages).To(Equal(strings.Fields(resolved.InstallCommand())))
+				uninstallArgs, err := installers.CatalogPackageArguments("mise", resolved.UninstallCommand())
 				Expect(err).NotTo(HaveOccurred())
-				Expect(uninstallArgs).To(Equal([]string{resolved.UninstallCommand}))
+				Expect(uninstallArgs).To(Equal([]string{resolved.UninstallCommand()}))
 			}
 
 			// On a host without the dependencies, each is installed first (#721).
@@ -181,7 +180,7 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(ContainElement(name))
 			for _, dep := range wantDeps {
-				if dep == "Node.js" && resolved.InstallMethod == "mise" && strings.Contains(resolved.InstallCommand, "node@") {
+				if dep == "Node.js" && resolved.Provider == "mise" && strings.Contains(resolved.InstallCommand(), "node@") {
 					Expect(plan.DependencyOrder).NotTo(ContainElement(dep), "%s's own mise command installs Node", name)
 					continue
 				}
@@ -241,10 +240,13 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 			app, ok := harnesses[name]
 			Expect(ok).To(BeTrue(), "expected %s in AI Agent Harnesses catalog", name)
 			Expect(app.IsSupported()).To(BeFalse())
-			Expect(app.Linux).To(Equal(types.OSConfig{}))
-			Expect(app.MacOS.InstallMethod).To(Equal("brew"))
-			Expect(app.MacOS.BrewCask).To(BeTrue())
-			Expect(app.MacOS.OfficialSupport).To(BeTrue())
+			_, hasLinux := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+			Expect(hasLinux).To(BeFalse())
+			macOpt, hasMac := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
+			Expect(hasMac).To(BeTrue())
+			Expect(macOpt.Provider).To(Equal("brew"))
+			Expect(slices.Contains(macOpt.Flags(), "--cask")).To(BeTrue())
+			Expect(macOpt.Official).To(BeTrue())
 
 			wantSkip := agentapi.UnsupportedOSSkipMessage(name, "linux", []string{"macOS"})
 
@@ -293,8 +295,10 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 
 	It("leaves the T3 Code background service to upstream's own service and uninstall commands", func() {
 		app := harnesses["T3 Code"]
-		Expect(app.Linux.PostInstall).NotTo(BeEmpty())
-		for _, hook := range app.Linux.PostInstall {
+		opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+		Expect(ok).To(BeTrue())
+		Expect(opt.Hooks.PostInstall).NotTo(BeEmpty())
+		for _, hook := range opt.Hooks.PostInstall {
 			Expect(hook.Scope).To(Or(BeEmpty(), Equal("user")))
 			Expect(hook.Shell).NotTo(ContainSubstring("systemd/user"), "upstream `t3 service install` owns t3code.service")
 			for _, line := range strings.Split(hook.Shell, "\n") {
@@ -307,8 +311,8 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 			}
 			Expect(hook.Shell).To(ContainSubstring("t3 service install"), "must print how to enable the service")
 		}
-		Expect(app.Linux.UninstallCommand).To(ContainSubstring(`"$HOME/.local/bin/t3" uninstall --yes`))
-		Expect(app.Linux.UninstallCommand).NotTo(ContainSubstring("rm -rf"), "t3 uninstall keeps ~/.t3/userdata and service.env")
+		Expect(opt.UninstallCommand()).To(ContainSubstring(`"$HOME/.local/bin/t3" uninstall --yes`))
+		Expect(opt.UninstallCommand()).NotTo(ContainSubstring("rm -rf"), "t3 uninstall keeps ~/.t3/userdata and service.env")
 	})
 
 	It("installs a user systemd service for amux bound to localhost without auto-enabling, and cleans it up on uninstall", func() {
@@ -321,9 +325,11 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 			{name: "amux", unitName: "amux-server.service", localhost: "127.0.0.1", keepDataDir: ".amux"},
 		} {
 			app := harnesses[tc.name]
-			Expect(app.Linux.PostInstall).NotTo(BeEmpty(), tc.name)
-			shell := app.Linux.PostInstall[0].Shell
-			Expect(app.Linux.PostInstall[0].Scope).To(Or(BeEmpty(), Equal("user")), tc.name)
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+			Expect(ok).To(BeTrue(), tc.name)
+			Expect(opt.Hooks.PostInstall).NotTo(BeEmpty(), tc.name)
+			shell := opt.Hooks.PostInstall[0].Shell
+			Expect(opt.Hooks.PostInstall[0].Scope).To(Or(BeEmpty(), Equal("user")), tc.name)
 			Expect(shell).To(ContainSubstring(".local/share/systemd/user"), tc.name)
 			Expect(shell).To(ContainSubstring(tc.unitName), tc.name)
 			Expect(shell).To(ContainSubstring(tc.localhost), tc.name)
@@ -339,7 +345,7 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 			}
 			Expect(shell).To(ContainSubstring("systemctl --user enable --now "+tc.unitName), "%s must print how to enable the service", tc.name)
 
-			uninstall := app.Linux.UninstallCommand
+			uninstall := opt.UninstallCommand()
 			Expect(uninstall).To(ContainSubstring("systemctl --user stop "+tc.unitName), tc.name)
 			Expect(uninstall).To(ContainSubstring("systemctl --user disable "+tc.unitName), tc.name)
 			Expect(uninstall).To(ContainSubstring(".local/share/systemd/user/"+tc.unitName), tc.name)
@@ -351,7 +357,9 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 	It("never auto-enables services for Herdr, OpenChamber, or Paseo and documents localhost binding", func() {
 		for _, name := range []string{"Herdr", "OpenChamber", "Paseo"} {
 			app := harnesses[name]
-			for _, hook := range app.Linux.PostInstall {
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+			Expect(ok).To(BeTrue(), name)
+			for _, hook := range opt.Hooks.PostInstall {
 				Expect(hook.Scope).To(Or(BeEmpty(), Equal("user")), name)
 				Expect(hook.Shell).NotTo(ContainSubstring("/etc/systemd/system"), name)
 				Expect(hook.Shell).NotTo(ContainSubstring("systemctl --user enable --now"), name)
@@ -373,9 +381,10 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 		// macOS and Windows runners check the same selection.
 		orca := harnesses["Orca"]
 		ubuntuArm64 := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "arm64"}
-		resolved := orca.LinuxConfigForPlatform(ubuntuArm64)
-		Expect(resolved.InstallMethod).To(Equal("deb"))
-		Expect(resolved.DownloadURL).To(ContainSubstring("arm64.deb"))
-		Expect(hexSHA256.MatchString(resolved.Verification.SHA256)).To(BeTrue())
+		resolved, ok := orca.SelectedOptionForPlatform("linux", ubuntuArm64)
+		Expect(ok).To(BeTrue())
+		Expect(resolved.Provider).To(Equal("deb"))
+		Expect(resolved.DownloadURL()).To(ContainSubstring("arm64.deb"))
+		Expect(hexSHA256.MatchString(resolved.Verification().SHA256)).To(BeTrue())
 	})
 })

@@ -21,7 +21,7 @@ var _ = Describe("Run resume command", func() {
 		viper.Set(state.DBPathConfigKey, filepath.Join(GinkgoT().TempDir(), "runs.db"))
 	})
 	It("replays a canceled application selection and links the new attempt", func() {
-		apps := []types.CrossPlatformApp{{Name: "app", AllPlatforms: types.OSConfig{InstallMethod: "generic", InstallCommand: "fake"}}}
+		apps := []types.CrossPlatformApp{{Name: "app", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "fake"}}}}}}
 		settings := config.CrossPlatformSettings{ApplicationOverrides: apps}
 		run, err := state.StartApplicationRun(context.Background(), apps, settings)
 		Expect(err).NotTo(HaveOccurred())

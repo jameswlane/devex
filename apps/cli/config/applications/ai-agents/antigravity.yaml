@@ -5,30 +5,9 @@ category: AI Code Editors
 default: false
 desktop_environments:
   - graphical
-linux:
-  # Google ships the standalone Antigravity IDE for Linux only as a tarball:
-  # its signed apt repository is historical (v1.x) and there is no .deb or
-  # AppImage for 2.x. post_install downloads the pinned 2.8.0 tarball for
-  # this machine's architecture, checks the SHA-256 DevEx computed from the
-  # vendor download, and unpacks it into /opt/antigravity-ide (marked
-  # DevEx-owned) with the Electron sandbox helper made setuid root. It links
-  # /usr/local/bin/antigravity-ide and adds a desktop entry, refusing to
-  # replace a directory, link or desktop entry DevEx did not create. On
-  # Linux the IDE only shows an "Update Available" button that asks you to
-  # download the new tarball, so it is not marked self-updating. Uninstall
-  # removes only what DevEx created and keeps ~/.antigravity and
-  # ~/.config/Antigravity.
-  install_method: curlpipe
-  installed_binary: antigravity-ide
-  self_updating: false
-  official_support: true
-  platform_requirements:
-    - os: debian
-      version: 10+
-    - os: ubuntu
-      version: 20.04+
-  dependencies:
-    - curl
+depends_on:
+  - curl
+hooks:
   post_install:
     - scope: system
       shell: |
@@ -96,33 +75,53 @@ linux:
         mv "$stage" "$dir"
         ln -sfn "$dir/bin/antigravity-ide" "$link"
         mv -fT "$entry" "$desktop"
-  # Runs as root in one step under the install lock, so it cannot interleave
-  # with an install.
-  uninstall_command: |
-    set -eu
-    SUDO=""
-    if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
-    $SUDO sh -c '
-    set -eu
-    umask 077
-    mkdir -p /var/lib/devex
-    exec 9>>/var/lib/devex/antigravity-ide.lock
-    flock -w 600 9 || { echo "Another Antigravity install or uninstall is still running; try again when it finishes." >&2; exit 1; }
-    dir=/opt/antigravity-ide
-    link=/usr/local/bin/antigravity-ide
-    desktop=/usr/share/applications/antigravity-ide.desktop
-    # Remove the link only alongside a DevEx-owned install: a hand-made
-    # /opt/antigravity-ide keeps its launcher.
-    if [ ! -L "$dir" ] && [ -f "$dir/.devex-managed" ]; then
-      if [ -L "$link" ] && [ "$(readlink "$link")" = "$dir/bin/antigravity-ide" ]; then
-        rm -f "$link"
-      fi
-      rm -rf "$dir"
-    elif [ ! -e "$dir" ] && [ ! -L "$dir" ] && [ -L "$link" ] && [ "$(readlink "$link")" = "$dir/bin/antigravity-ide" ]; then
-      # The install directory is already gone; drop the dangling link.
-      rm -f "$link"
-    fi
-    if [ ! -L "$desktop" ] && [ -f "$desktop" ] && grep -q "^X-DevEx-Managed=true\$" "$desktop"; then
-      rm -f "$desktop"
-    fi
-    '
+verify:
+  binary: antigravity-ide
+install:
+  # Google ships the standalone Antigravity IDE for Linux only as a tarball:
+  # its signed apt repository is historical (v1.x) and there is no .deb or
+  # AppImage for 2.x. post_install downloads the pinned 2.8.0 tarball for
+  # this machine's architecture, checks the SHA-256 DevEx computed from the
+  # vendor download, and unpacks it into /opt/antigravity-ide (marked
+  # DevEx-owned) with the Electron sandbox helper made setuid root. It links
+  # /usr/local/bin/antigravity-ide and adds a desktop entry, refusing to
+  # replace a directory, link or desktop entry DevEx did not create. On
+  # Linux the IDE only shows an "Update Available" button that asks you to
+  # download the new tarball, so it is not marked self-updating. Uninstall
+  # removes only what DevEx created and keeps ~/.antigravity and
+  # ~/.config/Antigravity.
+  - provider: curlpipe
+    platforms: [debian@>=10, ubuntu@>=20.04]
+    official: true
+    curlpipe:
+      options:
+        # Runs as root in one step under the install lock, so it cannot interleave
+        # with an install.
+        uninstall_command: |
+          set -eu
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO sh -c '
+          set -eu
+          umask 077
+          mkdir -p /var/lib/devex
+          exec 9>>/var/lib/devex/antigravity-ide.lock
+          flock -w 600 9 || { echo "Another Antigravity install or uninstall is still running; try again when it finishes." >&2; exit 1; }
+          dir=/opt/antigravity-ide
+          link=/usr/local/bin/antigravity-ide
+          desktop=/usr/share/applications/antigravity-ide.desktop
+          # Remove the link only alongside a DevEx-owned install: a hand-made
+          # /opt/antigravity-ide keeps its launcher.
+          if [ ! -L "$dir" ] && [ -f "$dir/.devex-managed" ]; then
+            if [ -L "$link" ] && [ "$(readlink "$link")" = "$dir/bin/antigravity-ide" ]; then
+              rm -f "$link"
+            fi
+            rm -rf "$dir"
+          elif [ ! -e "$dir" ] && [ ! -L "$dir" ] && [ -L "$link" ] && [ "$(readlink "$link")" = "$dir/bin/antigravity-ide" ]; then
+            # The install directory is already gone; drop the dangling link.
+            rm -f "$link"
+          fi
+          if [ ! -L "$desktop" ] && [ -f "$desktop" ] && grep -q "^X-DevEx-Managed=true\$" "$desktop"; then
+            rm -f "$desktop"
+          fi
+          '

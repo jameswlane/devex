@@ -11,6 +11,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 var _ = Describe("Directory application loader", func() {
@@ -33,25 +34,31 @@ var _ = Describe("Directory application loader", func() {
 name: git
 description: Default Git
 category: Development Tools
-linux:
-  install_method: apt
-  install_command: git
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [git]
 `)
 		writeConfigFile(filepath.Join(defaultDir, "applications/databases/postgresql.yaml"), `
 name: postgresql
 description: PostgreSQL database
 category: Databases
-linux:
-  install_method: apt
-  install_command: postgresql
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [postgresql]
 `)
 		writeConfigFile(filepath.Join(userDir, "applications/development/git.yaml"), `
 name: git
 description: User Git
 category: Development Tools
-linux:
-  install_method: apt
-  install_command: git-custom
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [git-custom]
 `)
 
 		settings, err := config.LoadCrossPlatformSettings(homeDir)
@@ -61,7 +68,7 @@ linux:
 		Expect(apps).To(ContainElement(SatisfyAll(
 			HaveField("Name", "git"),
 			HaveField("Description", "User Git"),
-			HaveField("Linux.InstallCommand", "git-custom"),
+			WithTransform(func(a types.CrossPlatformApp) string { return a.Install[0].InstallCommand() }, Equal("git-custom")),
 		)))
 		Expect(apps).To(ContainElement(HaveField("Name", "postgresql")))
 	})
@@ -107,9 +114,11 @@ linux:
 				writeConfigFile(filepath.Join(homeDir, dir, "applications/development/git.yaml"), fmt.Sprintf(`
 name: git
 description: %s
-linux:
-  install_method: apt
-  install_command: git
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [git]
 `, name))
 			} else {
 				writeConfigFile(filepath.Join(homeDir, dir, "terminal.yaml"), fmt.Sprintf(`
@@ -117,9 +126,11 @@ terminal_applications:
   development:
     - name: git
       description: %s
-      linux:
-        install_method: apt
-        install_command: git
+      install:
+        - provider: apt
+          platforms: [linux]
+          apt:
+            packages: [git]
 `, name))
 			}
 			settings, err := config.LoadCrossPlatformSettings(homeDir)
@@ -139,13 +150,17 @@ terminal_applications:
 		writeConfigFile(filepath.Join(homeDir, ".local/share/devex/config/environments/shell/zsh.yaml"), `
 name: zsh
 description: Z shell
-all_platforms:
-  install_method: apt
-  install_command: zsh
+install:
+  - provider: apt
+    apt:
+      packages: [zsh]
 `)
 		settings, err := config.LoadCrossPlatformSettings(homeDir)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(settings.GetAllApps()).To(ContainElement(SatisfyAll(HaveField("Name", "zsh"), HaveField("AllPlatforms.InstallCommand", "zsh"))))
+		Expect(settings.GetAllApps()).To(ContainElement(SatisfyAll(
+			HaveField("Name", "zsh"),
+			WithTransform(func(a types.CrossPlatformApp) string { return a.Install[0].InstallCommand() }, Equal("zsh")),
+		)))
 	})
 
 	It("reports malformed nested application YAML with its path", func() {
@@ -161,10 +176,13 @@ all_platforms:
 		writeConfigFile(filepath.Join(configDir, "applications.yaml"), `
 applications:
   - name: git
-    description: Legacy Git
+    description: Monolithic Git
     category: development
-    install_method: apt
-    install_command: git
+    install:
+      - provider: apt
+        platforms: [linux]
+        apt:
+          packages: [git]
 `)
 		writeConfigFile(filepath.Join(configDir, "terminal.yaml"), `
 terminal_applications:
@@ -172,9 +190,11 @@ terminal_applications:
     - name: docker
       description: Legacy Docker
       category: Development Tools
-      linux:
-        install_method: apt
-        install_command: docker.io
+      install:
+        - provider: apt
+          platforms: [linux]
+          apt:
+            packages: [docker.io]
 `)
 		var output bytes.Buffer
 		log.InitDefaultLogger(&output)

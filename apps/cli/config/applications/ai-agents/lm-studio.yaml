@@ -4,36 +4,39 @@ category: Local Models
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: lm-studio
-  uninstall_command: lm-studio
-  brew_cask: true
-  official_support: true
-windows:
-  install_method: winget
-  install_command: ElementLabs.LMStudio
-  uninstall_command: ElementLabs.LMStudio
-  official_support: true
-linux:
-  install_method: deb
-  install_command: lm-studio
-  uninstall_command: lm-studio
-  download_url: https://lmstudio.ai/download/latest/linux/x64?format=deb
-  official_support: true
-  platform_requirements:
-    - os: debian
-      arch: amd64
-    - os: ubuntu
-      arch: amd64
-  alternatives:
-    - install_method: appimage
-      install_command: https://lmstudio.ai/download/latest/linux/x64 LM-Studio.AppImage --gui
-      installed_binary: LM-Studio.AppImage
-      uninstall_command: LM-Studio.AppImage
-      download_url: https://lmstudio.ai/download/latest/linux/x64
-      destination: ~/Applications/
-      official_support: true
-      platform_requirements:
-        - os: linux
-          arch: amd64
+install:
+  - provider: deb
+    platforms: [debian/amd64, ubuntu/amd64]
+    official: true
+    deb:
+      packages: [lm-studio]
+      options:
+        url: https://lmstudio.ai/download/latest/linux/x64?format=deb
+        uninstall_command: lm-studio
+  - provider: appimage
+    platforms: [linux/amd64]
+    official: true
+    verify:
+      binary: LM-Studio.AppImage
+    appimage:
+      packages: ['https://lmstudio.ai/download/latest/linux/x64', LM-Studio.AppImage]
+      options:
+        flags: [--gui]
+        url: https://lmstudio.ai/download/latest/linux/x64
+        destination: ~/Applications/
+        uninstall_command: LM-Studio.AppImage
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [lm-studio]
+      options:
+        flags: [--cask]
+        uninstall_command: lm-studio
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [ElementLabs.LMStudio]
+      options:
+        uninstall_command: ElementLabs.LMStudio

@@ -1,9 +1,12 @@
 name: Go
 description: Go programming language
 category: Programming Languages
-install_method: mise
-install_command: go@latest
-uninstall_command: go
 default: false
-dependencies:
+depends_on:
   - mise
+install:
+  - provider: mise
+    mise:
+      packages: [go@latest]
+      options:
+        uninstall_command: go

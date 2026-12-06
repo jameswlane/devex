@@ -39,11 +39,11 @@ var _ = Describe("Setup database menu", func() {
 			apps := model.getDatabaseApps()
 			Expect(apps).To(HaveLen(1), "the setup menu offers %s but the catalog has no usable entry for it", db)
 			Expect(apps[0].Name).To(Equal(db))
-			cfg := apps[0].GetOSConfig()
-			Expect(cfg.InstallMethod).To(Equal("docker"))
-			Expect(cfg.InstallCommand).To(HavePrefix("docker run -d"))
-			Expect(cfg.InstallCommand).To(ContainSubstring(" -p 127.0.0.1:"))
-			Expect(cfg.Dependencies).To(ConsistOf("docker"))
+			opt := apps[0].SelectedOption()
+			Expect(opt.Provider).To(Equal("docker"))
+			Expect(opt.InstallCommand()).To(HavePrefix("docker run -d"))
+			Expect(opt.InstallCommand()).To(ContainSubstring(" -p 127.0.0.1:"))
+			Expect(opt.DependsOn).To(ConsistOf("docker"))
 		}
 	}
 
@@ -66,7 +66,7 @@ var _ = Describe("Setup database menu", func() {
 		}
 		apps := model.getDatabaseApps()
 		Expect(apps).To(HaveLen(1))
-		Expect(apps[0].GetOSConfig().InstallCommand).To(Equal("docker run -d --name mongodb --restart unless-stopped -p 127.0.0.1:27017:27017 mongo:7"))
+		Expect(apps[0].SelectedOption().InstallCommand()).To(Equal("docker run -d --name mongodb --restart unless-stopped -p 127.0.0.1:27017:27017 mongo:7"))
 	})
 
 	It("has a catalog definition for every database the config-driven setup offers", func() {

@@ -4,96 +4,113 @@ category: Terminal Emulators
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: ghostty
-  uninstall_command: ghostty
-  brew_cask: true
-  official_support: false
-linux:
-  install_method: apt
-  install_command: ghostty
-  uninstall_command: ghostty
-  official_support: true
+install:
   # Ubuntu packages Ghostty from 26.04; other distros use their alternative
   # below, and an unmatched distro falls back to this entry.
-  platform_requirements:
-    - os: ubuntu
-      version: 26.04+
-  alternatives:
-    - install_method: apk
-      install_command: ghostty
-      uninstall_command: ghostty
-      official_support: true
-      platform_requirements:
-        - os: alpine
-    - install_method: pacman
-      install_command: ghostty
-      uninstall_command: ghostty
-      official_support: true
-      platform_requirements:
-        - os: arch
-    - install_method: yay
-      install_command: ghostty-git
-      uninstall_command: ghostty-git
-      official_support: true
-      platform_requirements:
-        - os: arch
-    - install_method: emerge
-      install_command: ghostty
-      uninstall_command: ghostty
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: nixpkgs
-      install_command: ghostty
-      uninstall_command: ghostty
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: nixflake
-      install_command: github:ghostty-org/ghostty
-      uninstall_command: ghostty
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: zypper
-      install_command: ghostty
-      uninstall_command: ghostty
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-    - install_method: eopkg
-      install_command: ghostty
-      uninstall_command: ghostty
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: xbps
-      install_command: ghostty
-      uninstall_command: ghostty
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: dnf
-      install_command: ghostty
-      uninstall_command: ghostty
-      official_support: false
-      platform_requirements:
-        - os: fedora
+  - provider: apt
+    platforms: [ubuntu@>=26.04]
+    official: true
+    apt:
+      packages: [ghostty]
+      options:
+        uninstall_command: ghostty
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [ghostty]
+      options:
+        uninstall_command: ghostty
+  - provider: pacman
+    platforms: [arch]
+    official: true
+    pacman:
+      packages: [ghostty]
+      options:
+        uninstall_command: ghostty
+  - provider: yay
+    platforms: [arch]
+    official: true
+    yay:
+      packages: [ghostty-git]
+      options:
+        uninstall_command: ghostty-git
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [ghostty]
+      options:
+        uninstall_command: ghostty
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [ghostty]
+      options:
+        uninstall_command: ghostty
+  - provider: nixflake
+    platforms: [nixos]
+    official: true
+    nixflake:
+      packages: ['github:ghostty-org/ghostty']
+      options:
+        uninstall_command: ghostty
+  - provider: zypper
+    platforms: [opensuse]
+    official: true
+    zypper:
+      packages: [ghostty]
+      options:
+        uninstall_command: ghostty
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [ghostty]
+      options:
+        uninstall_command: ghostty
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [ghostty]
+      options:
+        uninstall_command: ghostty
+  - provider: dnf
+    platforms: [fedora]
+    hooks:
       pre_install:
         - scope: system
           shell: dnf copr enable -y scottames/ghostty
-    - install_method: snap
-      install_command: ghostty --classic
-      uninstall_command: ghostty
-      official_support: false
-    - install_method: appimage
-      install_command: Ghostty.AppImage
-      installed_binary: Ghostty.AppImage
-      uninstall_command: Ghostty.AppImage
-      download_url: https://github.com/ghostty-appimage/ghostty-appimage/releases/latest
-      destination: ~/Applications/
-      official_support: false
+    dnf:
+      packages: [ghostty]
+      options:
+        uninstall_command: ghostty
+  - provider: snap
+    platforms: [linux]
+    snap:
+      packages: [ghostty]
+      options:
+        flags: [--classic]
+        uninstall_command: ghostty
+  - provider: appimage
+    platforms: [linux]
+    hooks:
       post_install:
         - shell: chmod +x ~/Applications/Ghostty.AppImage
+    verify:
+      binary: Ghostty.AppImage
+    appimage:
+      packages: [Ghostty.AppImage]
+      options:
+        url: https://github.com/ghostty-appimage/ghostty-appimage/releases/latest
+        destination: ~/Applications/
+        uninstall_command: Ghostty.AppImage
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [ghostty]
+      options:
+        flags: [--cask]
+        uninstall_command: ghostty

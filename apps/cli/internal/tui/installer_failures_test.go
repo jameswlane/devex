@@ -26,9 +26,9 @@ var _ = Describe("Installer failure reporting", func() {
 			okCmd, failCmd = "cmd /c exit 0", "cmd /c exit 1"
 		}
 		apps := []types.CrossPlatformApp{
-			{Name: "first-failure", AllPlatforms: types.OSConfig{InstallMethod: "generic", InstallCommand: failCmd}},
-			{Name: "success", AllPlatforms: types.OSConfig{InstallMethod: "generic", InstallCommand: okCmd}},
-			{Name: "second-failure", AllPlatforms: types.OSConfig{InstallMethod: "generic", InstallCommand: failCmd}},
+			{Name: "first-failure", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": failCmd}}}}},
+			{Name: "success", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": okCmd}}}}},
+			{Name: "second-failure", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": failCmd}}}}},
 		}
 		err := installer.InstallApps(ctx, apps, config.CrossPlatformSettings{})
 		Expect(err).To(HaveOccurred())
@@ -44,10 +44,11 @@ var _ = Describe("Installer failure reporting", func() {
 		installer := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
 		DeferCleanup(installer.cancel)
 		installer.performanceAnalyzer = nil
-		app := types.CrossPlatformApp{Name: "lazydocker", AllPlatforms: types.OSConfig{
-			InstallMethod: "asdf", InstallCommand: "lazydocker latest",
-			PreInstall: []types.InstallCommand{{Shell: "echo > " + marker}},
-		}}
+		app := types.CrossPlatformApp{Name: "lazydocker", Install: []types.InstallOption{{
+			Provider: "asdf",
+			Config:   map[string]any{"packages": []string{"lazydocker", "latest"}},
+			Hooks:    types.Hooks{PreInstall: []types.InstallCommand{{Shell: "echo > " + marker}}},
+		}}}
 		Expect(installer.InstallApp(ctx, app, config.CrossPlatformSettings{})).To(MatchError(ContainSubstring("install method 'asdf' is not supported")))
 		Expect(marker).NotTo(BeAnExistingFile())
 	})
@@ -65,9 +66,11 @@ var _ = Describe("Installer failure reporting", func() {
 		if runtime.GOOS == "windows" {
 			okCmd = "cmd /c exit 0"
 		}
-		app := types.CrossPlatformApp{Name: "fd-find", AllPlatforms: types.OSConfig{
-			InstallMethod: "generic", InstallCommand: okCmd, PostInstall: []types.InstallCommand{{Shell: "false"}},
-		}}
+		app := types.CrossPlatformApp{Name: "fd-find", Install: []types.InstallOption{{
+			Provider: "generic",
+			Config:   map[string]any{"options": map[string]any{"command": okCmd}},
+			Hooks:    types.Hooks{PostInstall: []types.InstallCommand{{Shell: "false"}}},
+		}}}
 		Expect(installer.InstallApp(ctx, app, config.CrossPlatformSettings{})).To(Succeed())
 		installed, err := repo.GetApps()
 		Expect(err).NotTo(HaveOccurred())
@@ -95,8 +98,16 @@ var _ = Describe("Installer failure reporting", func() {
 		Expect(os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n"), 0755)).To(Succeed())
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		var postInstall []types.InstallCommand
+		for _, opt := range app.Install {
+			if opt.Provider == "apt" {
+				postInstall = app.ResolvedOption(opt).Hooks.PostInstall
+				break
+			}
+		}
+		Expect(postInstall).NotTo(BeEmpty())
 		runHooks := func() {
-			for _, hook := range app.Linux.PostInstall {
+			for _, hook := range postInstall {
 				output, err := exec.CommandContext(ctx, "sh", "-c", hook.Shell).CombinedOutput()
 				Expect(err).NotTo(HaveOccurred(), string(output))
 			}

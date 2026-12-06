@@ -31,9 +31,19 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		return names
 	}
 	apt := func(name, pkg string, deps ...string) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Category: "Dependency", Linux: types.OSConfig{
-			InstallMethod: "apt", InstallCommand: pkg, UninstallCommand: pkg, Dependencies: deps,
-		}}
+		return types.CrossPlatformApp{
+			Name:      name,
+			Category:  "Dependency",
+			DependsOn: deps,
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config: map[string]any{
+					"packages": []string{pkg},
+					"options":  map[string]any{"uninstall_command": pkg},
+				},
+			}},
+		}
 	}
 	onPath := func(binary string) {
 		if runtime.GOOS == "windows" {
@@ -64,19 +74,22 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 				apt("GitHub CLI", "gh", "curl"),
 				apt("curl", "curl"),
 				apt("Rust", "rustc"),
-				{Name: "MacHelper", Category: "Dependency", MacOS: types.OSConfig{InstallMethod: "brew", InstallCommand: "mac-helper", UninstallCommand: "mac-helper"}},
-				{Name: "Node.js", Category: "Programming Languages", Linux: types.OSConfig{
-					InstallMethod: "mise", InstallCommand: "node@lts", UninstallCommand: "node", Dependencies: []string{"mise"},
-				}},
+				{Name: "MacHelper", Category: "Dependency", Install: []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"mac-helper"}, "options": map[string]any{"uninstall_command": "mac-helper"}}}}},
+				{Name: "Node.js", Category: "Programming Languages", DependsOn: []string{"mise"}, Install: []types.InstallOption{{
+					Provider: "mise", Platforms: []string{"linux"},
+					Config: map[string]any{"packages": []string{"node@lts"}, "options": map[string]any{"uninstall_command": "node"}},
+				}}},
 				apt("mise", "mise"),
 				apt("Claude Squad", "claude-squad", "tmux", "Git", "gh", "MacHelper"),
 				apt("amux", "amux", "tmux", "Rust"),
-				{Name: "Gemini CLI", Category: "AI Coding Agents", Linux: types.OSConfig{
-					InstallMethod: "mise", InstallCommand: "node@24 npm:@google/gemini-cli@latest", UninstallCommand: "npm:@google/gemini-cli", Dependencies: []string{"Node.js"},
-				}},
-				{Name: "Node Tool", Category: "AI Coding Agents", Linux: types.OSConfig{
-					InstallMethod: "apt", InstallCommand: "node-tool", UninstallCommand: "node-tool", Dependencies: []string{"Node.js"},
-				}},
+				{Name: "Gemini CLI", Category: "AI Coding Agents", DependsOn: []string{"Node.js"}, Install: []types.InstallOption{{
+					Provider: "mise", Platforms: []string{"linux"},
+					Config: map[string]any{"packages": []string{"node@24", "npm:@google/gemini-cli@latest"}, "options": map[string]any{"uninstall_command": "npm:@google/gemini-cli"}},
+				}}},
+				{Name: "Node Tool", Category: "AI Coding Agents", DependsOn: []string{"Node.js"}, Install: []types.InstallOption{{
+					Provider: "apt", Platforms: []string{"linux"},
+					Config: map[string]any{"packages": []string{"node-tool"}, "options": map[string]any{"uninstall_command": "node-tool"}},
+				}}},
 			},
 		}
 	})
@@ -126,7 +139,7 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 	It("keeps a sandbox prerequisite after its own dependencies", func() {
 		helper := apt("Helper", "helper", "Runtime")
 		agent := apt("Agent", "agent", "Helper")
-		agent.Linux.SandboxPrerequisites = []string{"Helper"}
+		agent.Install[0].SandboxPrerequisites = []string{"Helper"}
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Runtime", "runtime"), helper, agent)
 		Expect(selectNames(nil, "Agent")).To(Equal([]string{"Runtime", "Helper", "Agent"}))
 		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Agent"}})
@@ -137,9 +150,9 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 	It("orders apps after both their dependencies and their sandbox prerequisites", func() {
 		helper := apt("Helper", "helper", "Runtime")
 		runtimeApp := apt("Runtime", "runtime")
-		runtimeApp.Linux.SandboxPrerequisites = []string{"Booster"}
+		runtimeApp.Install[0].SandboxPrerequisites = []string{"Booster"}
 		agent := apt("Agent", "agent")
-		agent.Linux.SandboxPrerequisites = []string{"Helper"}
+		agent.Install[0].SandboxPrerequisites = []string{"Helper"}
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Booster", "booster"), runtimeApp, helper, agent)
 		Expect(selectNames(nil, "Agent", "Runtime")).To(Equal([]string{"Booster", "Runtime", "Helper", "Agent"}))
 	})
@@ -147,9 +160,9 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 	It("adds the sandbox prerequisites of a dependency a sandbox prerequisite pulls in", func() {
 		helper := apt("Helper", "helper", "Runtime")
 		runtimeApp := apt("Runtime", "runtime")
-		runtimeApp.Linux.SandboxPrerequisites = []string{"Booster"}
+		runtimeApp.Install[0].SandboxPrerequisites = []string{"Booster"}
 		agent := apt("Agent", "agent")
-		agent.Linux.SandboxPrerequisites = []string{"Helper"}
+		agent.Install[0].SandboxPrerequisites = []string{"Helper"}
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Booster", "booster"), runtimeApp, helper, agent)
 		Expect(selectNames(nil, "Agent")).To(Equal([]string{"Booster", "Runtime", "Helper", "Agent"}))
 	})
@@ -159,7 +172,7 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		gui := apt("GUI Helper", "gui-helper", "Runtime")
 		gui.DesktopEnvironments = []string{"graphical"}
 		agent := apt("Terminal Agent", "terminal-agent")
-		agent.Linux.SandboxPrerequisites = []string{"GUI Helper"}
+		agent.Install[0].SandboxPrerequisites = []string{"GUI Helper"}
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Runtime", "runtime"), gui, agent)
 		result, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Terminal Agent"}})
 		Expect(err).NotTo(HaveOccurred())
@@ -169,9 +182,10 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 
 	It("does not take the runtime of a multi-tool mise command for the app itself", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
-			types.CrossPlatformApp{Name: "Wrapped Agent", Category: "AI Coding Agents", Linux: types.OSConfig{
-				InstallMethod: "mise", InstallCommand: "node@24 npm:wrapped-agent@latest", UninstallCommand: "npm:wrapped-agent",
-			}},
+			types.CrossPlatformApp{Name: "Wrapped Agent", Category: "AI Coding Agents", Install: []types.InstallOption{{
+				Provider: "mise", Platforms: []string{"linux"},
+				Config: map[string]any{"packages": []string{"node@24", "npm:wrapped-agent@latest"}, "options": map[string]any{"uninstall_command": "npm:wrapped-agent"}},
+			}}},
 			apt("Wrapper", "wrapper", "Wrapped Agent"),
 		)
 		onPath("node")

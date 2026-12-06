@@ -15,6 +15,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -99,8 +100,8 @@ var _ = Describe("Setup failure regressions", func() {
 		}
 		apps := model.getLanguageApps()
 		Expect(apps).To(HaveLen(2))
-		Expect(apps[0].GetOSConfig().InstallCommand).To(Equal("erlang@latest"))
-		Expect(apps[1].GetOSConfig().InstallCommand).To(Equal("elixir@latest"))
+		Expect(apps[0].SelectedOption().Packages()).To(Equal([]string{"erlang@latest"}))
+		Expect(apps[1].SelectedOption().Packages()).To(Equal([]string{"elixir@latest"}))
 		model.selections.selectedLangs[1] = true
 		Expect(model.getLanguageApps()).To(HaveLen(2))
 		model.selections.selectedLangs = map[int]bool{1: true}
@@ -112,16 +113,22 @@ var _ = Describe("Setup failure regressions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal(content, &app)).To(Succeed())
-		Expect(app.Linux.InstallCommand).To(Equal("tealdeer"))
-		Expect(app.Linux.UninstallCommand).To(Equal("tealdeer"))
-		Expect(app.MacOS.InstallCommand).To(Equal("tldr"))
-		Expect(app.Windows.InstallCommand).To(Equal("tldr-pages.tlrc"))
+		aptOpt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu"})
+		Expect(ok).To(BeTrue())
+		Expect(aptOpt.Packages()).To(Equal([]string{"tealdeer"}))
+		Expect(aptOpt.UninstallCommand()).To(Equal("tealdeer"))
+		macOpt, ok := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin"})
+		Expect(ok).To(BeTrue())
+		Expect(macOpt.Packages()).To(Equal([]string{"tldr"}))
+		winOpt, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows"})
+		Expect(ok).To(BeTrue())
+		Expect(winOpt.Packages()).To(Equal([]string{"tldr-pages.tlrc"}))
 		content, err = os.ReadFile(filepath.Join(setupRepoRoot(), "apps/cli/config/environments/programming-languages/elixir.yaml"))
 		Expect(err).NotTo(HaveOccurred())
-		var language types.AppConfig
+		var language types.CrossPlatformApp
 		Expect(yaml.Unmarshal(content, &language)).To(Succeed())
 		Expect(language.Description).NotTo(BeEmpty())
-		Expect(language.Dependencies).To(ContainElement("erlang"))
+		Expect(language.DependsOn).To(ContainElement("erlang"))
 	})
 
 	It("lists every app and configuration failure in both summaries and the log", func() {
@@ -191,9 +198,11 @@ var _ = Describe("Setup failure regressions", func() {
 		if runtime.GOOS == "windows" {
 			installCmd = "cmd /c exit 0"
 		}
-		app := types.CrossPlatformApp{Name: "fd-find", AllPlatforms: types.OSConfig{
-			InstallMethod: "generic", InstallCommand: installCmd, PostInstall: []types.InstallCommand{{Shell: "false"}},
-		}}
+		app := types.CrossPlatformApp{Name: "fd-find", Install: []types.InstallOption{{
+			Provider: "generic",
+			Config:   map[string]any{"options": map[string]any{"command": installCmd}},
+			Hooks:    types.Hooks{PostInstall: []types.InstallCommand{{Shell: "false"}}},
+		}}}
 		err := installer.InstallApps(ctx, []types.CrossPlatformApp{app}, settings)
 		Expect(err).To(HaveOccurred())
 		installed, lookupErr := repo.GetApp("fd-find")

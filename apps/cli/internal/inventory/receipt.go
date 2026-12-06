@@ -55,16 +55,16 @@ func Record(ctx context.Context, repo Writer, app types.CrossPlatformApp, option
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	config := app.GetOSConfig()
+	opt := app.SelectedOption()
 	item := Item{Name: app.Name, Manager: "unknown", Packages: []string{}, State: StateUnknown}
-	if config.InstallMethod != "" {
-		item.Manager = config.InstallMethod
+	if opt.Provider != "" {
+		item.Manager = opt.Provider
 	}
-	if err := inspect(ctx, &item, config, options.Query); err != nil {
+	if err := inspect(ctx, &item, opt, options.Query); err != nil {
 		return err
 	}
 	receipt := Receipt{
-		Manager: item.Manager, Channel: config.ChannelName(), Packages: item.Packages, InstalledAt: options.Now().UTC(),
+		Manager: item.Manager, Channel: opt.OptionID(), Packages: item.Packages, InstalledAt: options.Now().UTC(),
 		MachineID: machineID(options.MachineIDPath), ManagedBy: "devex",
 	}
 	if item.State == StateInstalled {

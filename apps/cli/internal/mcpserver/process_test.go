@@ -170,9 +170,10 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		Expect(err).NotTo(HaveOccurred())
 		repo := repository.NewRepository(db)
 		Expect(repo.AddApp("canary")).To(Succeed())
-		definition, err := json.Marshal(types.CrossPlatformApp{Name: "canary", AllPlatforms: types.OSConfig{
-			InstallMethod: "curlpipe", InstallCommand: "https://example.invalid/install.sh", UninstallCommand: command,
-		}})
+		definition, err := json.Marshal(types.CrossPlatformApp{Name: "canary", Install: []types.InstallOption{{
+			Provider: "curlpipe",
+			Config:   map[string]any{"options": map[string]any{"url": "https://example.invalid/install.sh", "uninstall_command": command}},
+		}}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(repo.Set("installed-app-definition:canary", string(definition))).To(Succeed())
 		Expect(db.Close()).To(Succeed())

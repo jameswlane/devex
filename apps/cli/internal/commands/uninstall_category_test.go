@@ -32,11 +32,17 @@ var _ = Describe("Uninstall category selection", func() {
 		useRecordingInstaller(installer)
 		target = types.CrossPlatformApp{
 			Name: "development-app", Category: "Development Tools",
-			AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "development-package"},
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config:   map[string]any{"packages": []string{"development-package"}},
+			}},
 		}
 		other = types.CrossPlatformApp{
 			Name: "other-app", Category: "Utilities",
-			AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "other-package"},
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config:   map[string]any{"packages": []string{"other-package"}},
+			}},
 		}
 	})
 
@@ -61,7 +67,10 @@ var _ = Describe("Uninstall category selection", func() {
 			case "runtime":
 				viper.Set("applications", []any{map[string]any{
 					"name": target.Name, "category": target.Category,
-					"all_platforms": map[string]any{"install_method": "apt", "install_command": "development-package"},
+					"install": []any{map[string]any{
+						"provider": "apt",
+						"apt":      map[string]any{"packages": []string{"development-package"}},
+					}},
 				}})
 				settings.Terminal.Utilities = append(settings.Terminal.Utilities, other)
 			case "catalog":
@@ -78,7 +87,7 @@ var _ = Describe("Uninstall category selection", func() {
 			cmd.SetArgs([]string{"--category", category, "--force"})
 
 			Expect(cmd.Execute()).To(Succeed())
-			Expect(installer.uninstallCommands).To(Equal([]string{"development-package"}))
+			Expect(installer.uninstallCommands).To(Equal([]string{"apt install 'development-package'"}))
 			_, err = repo.GetApp(target.Name)
 			Expect(err).To(HaveOccurred())
 			_, err = repo.GetApp(other.Name)
@@ -136,7 +145,7 @@ var _ = Describe("Uninstall category selection", func() {
 			Expect(string(data)).To(ContainSubstring("Skipping legacy-unknown-category: category is unknown"))
 			Expect(string(data)).To(ContainSubstring("select it with --app"))
 			if hasMatch {
-				Expect(installer.uninstallCommands).To(Equal([]string{"development-package"}))
+				Expect(installer.uninstallCommands).To(Equal([]string{"apt install 'development-package'"}))
 			} else {
 				Expect(installer.uninstallCommands).To(BeEmpty())
 				Expect(string(data)).To(ContainSubstring("No installed applications found in category"))

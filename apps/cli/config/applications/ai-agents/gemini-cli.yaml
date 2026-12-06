@@ -4,25 +4,9 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-macos:
-  # Homebrew's gemini-cli formula is deprecated (disable date 2026-12-18).
-  # mise installs npm:@google/gemini-cli in an isolated user-managed runtime.
-  install_method: mise
-  install_command: node@lts npm:@google/gemini-cli@latest
-  uninstall_command: npm:@google/gemini-cli
-  self_updating: true
-  official_support: true
-  dependencies:
-    - Node.js
-windows:
-  install_method: mise
-  install_command: node@lts npm:@google/gemini-cli@latest
-  uninstall_command: npm:@google/gemini-cli
-  self_updating: true
-  official_support: true
-  dependencies:
-    - Node.js
-linux:
+depends_on:
+  - Node.js
+install:
   # mise installs npm:@google/gemini-cli without sudo npm -g. Node
   # is installed in the same mise call because the npm backend needs it.
   # Marked self_updating so DevEx never upgrades it: Gemini CLI auto-updates by
@@ -32,10 +16,21 @@ linux:
   # then warns that the active binary was not updated (#654).
   # Node 24, not node@lts: mise's lts is Node 26, whose Linux binaries need
   # libatomic.so.1, which fresh Debian/Ubuntu images lack (#703).
-  install_method: mise
-  install_command: node@24 npm:@google/gemini-cli@latest
-  uninstall_command: npm:@google/gemini-cli
-  self_updating: true
-  official_support: true
-  dependencies:
-    - Node.js
+  - provider: mise
+    platforms: [linux]
+    official: true
+    self_updating: true
+    mise:
+      packages: [node@24, 'npm:@google/gemini-cli@latest']
+      options:
+        uninstall_command: npm:@google/gemini-cli
+  # Homebrew's gemini-cli formula is deprecated (disable date 2026-12-18).
+  # mise installs npm:@google/gemini-cli in an isolated user-managed runtime.
+  - provider: mise
+    platforms: [macos, windows]
+    official: true
+    self_updating: true
+    mise:
+      packages: [node@lts, 'npm:@google/gemini-cli@latest']
+      options:
+        uninstall_command: npm:@google/gemini-cli

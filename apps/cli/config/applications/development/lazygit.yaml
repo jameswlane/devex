@@ -4,163 +4,172 @@ category: Development Tools
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: lazygit
-  uninstall_command: lazygit
-  official_support: true
-  alternatives:
-    - install_method: macports
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      pre_install:
-        - shell: sudo port install lazygit
-  system_requirements:
-    git_version: '>=2.0'
-    required_commands:
-      - git
-windows:
-  install_method: winget
-  install_command: JesseDuffield.lazygit
-  uninstall_command: JesseDuffield.lazygit
-  official_support: true
-  alternatives:
-    - install_method: chocolatey
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-    - install_method: scoop
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      pre_install:
-        - shell: scoop bucket add extras
-  system_requirements:
-    git_version: '>=2.0'
-    required_commands:
-      - git
-linux:
-  install_method: curlpipe
-  installed_binary: lazygit
-  download_url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_x86_64.tar.gz
-  destination: /usr/local/bin
-  verification:
-    sha256: 0a23f429a95f0d09db298b3c291536d818de066aa5a85c255806f0490ff6656b
-  official_support: true
+install:
   # Upstream documents the release tarball for Debian/Ubuntu releases that do
   # not package lazygit; other distros use their alternative below, and an
   # unmatched distro falls back to this entry. arm64 hosts use the arm64
   # tarball alternative that follows.
-  platform_requirements:
-    - os: debian
-      version: <13
-      arch: amd64
-    - os: ubuntu
-      version: <25.10
-      arch: amd64
-  alternatives:
-    - install_method: curlpipe
-      installed_binary: lazygit
-      download_url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_arm64.tar.gz
-      destination: /usr/local/bin
-      verification:
-        sha256: ac0b48237f3d0283813e7154ec063237e519532feb0470c0881a1793ee78fd42
-      official_support: true
-      platform_requirements:
-        - os: debian
-          version: <13
-          arch: arm64
-        - os: ubuntu
-          version: <25.10
-          arch: arm64
-      system_requirements:
-        git_version: '>=2.0'
-        required_commands:
-          - git
-    - install_method: apt
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      platform_requirements:
-        - os: debian
-          version: 13+
-        - os: ubuntu
-          version: 25.10+
-    - install_method: dnf
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      platform_requirements:
-        - os: fedora
-        - os: amazonlinux
-          version: 2023+
-        - os: centos
-          version: 9+
+  - provider: curlpipe
+    platforms: [debian@<13/amd64, ubuntu@<25.10/amd64, linux/amd64]
+    official: true
+    verify:
+      binary: lazygit
+    system_requirements:
+      git_version: '>=2.0'
+      required_commands:
+        - git
+    curlpipe:
+      options:
+        url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_x86_64.tar.gz
+        destination: /usr/local/bin
+        verification:
+          sha256: 0a23f429a95f0d09db298b3c291536d818de066aa5a85c255806f0490ff6656b
+  - provider: curlpipe
+    platforms: [debian@<13/arm64, ubuntu@<25.10/arm64, linux/arm64]
+    official: true
+    verify:
+      binary: lazygit
+    system_requirements:
+      git_version: '>=2.0'
+      required_commands:
+        - git
+    curlpipe:
+      options:
+        url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_arm64.tar.gz
+        destination: /usr/local/bin
+        verification:
+          sha256: ac0b48237f3d0283813e7154ec063237e519532feb0470c0881a1793ee78fd42
+  - provider: apt
+    platforms: [debian@>=13, ubuntu@>=25.10]
+    official: true
+    apt:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: dnf
+    platforms: [fedora, amazonlinux@>=2023, centos@>=9]
+    official: true
+    hooks:
       pre_install:
         - scope: system
           shell: dnf copr enable -y dejan/lazygit
-    - install_method: pacman
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      platform_requirements:
-        - os: opensuse-tumbleweed
+    dnf:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: zypper
+    platforms: [opensuse-tumbleweed]
+    official: true
+    hooks:
       pre_install:
         - shell: sudo zypper ar https://download.opensuse.org/repositories/devel:/languages:/go/openSUSE_Factory/devel:languages:go.repo
         - shell: sudo zypper --non-interactive --gpg-auto-import-keys ref
-    - channel: zypper-leap
-      install_method: zypper
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      platform_requirements:
-        - os: opensuse-leap
+    zypper:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - id: zypper-leap
+    provider: zypper
+    platforms: [opensuse-leap]
+    official: true
+    hooks:
       pre_install:
         - shell: source /etc/os-release && sudo zypper ar https://download.opensuse.org/repositories/devel:/languages:/go/$VERSION_ID/devel:languages:go.repo
         - shell: sudo zypper --non-interactive --gpg-auto-import-keys ref
-    - install_method: emerge
-      install_command: dev-vcs/lazygit
-      uninstall_command: dev-vcs/lazygit
-      official_support: false
-      platform_requirements:
-        - os: gentoo
-        - os: funtoo
+    zypper:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: emerge
+    platforms: [gentoo, funtoo]
+    hooks:
       pre_install:
         - shell: sudo eselect repository enable guru
         - shell: sudo emaint sync -r guru
-    - install_method: xbps
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: eopkg
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: nixpkgs
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: apk
-      install_command: lazygit
-      uninstall_command: lazygit
-      official_support: false
-      platform_requirements:
-        - os: alpine
-  system_requirements:
-    git_version: '>=2.0'
-    required_commands:
-      - git
+    emerge:
+      packages: [dev-vcs/lazygit]
+      options:
+        uninstall_command: dev-vcs/lazygit
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: apk
+    platforms: [alpine]
+    apk:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: brew
+    platforms: [macos]
+    official: true
+    system_requirements:
+      git_version: '>=2.0'
+      required_commands:
+        - git
+    brew:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: macports
+    platforms: [macos]
+    official: true
+    hooks:
+      pre_install:
+        - shell: sudo port install lazygit
+    macports:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: winget
+    platforms: [windows]
+    official: true
+    system_requirements:
+      git_version: '>=2.0'
+      required_commands:
+        - git
+    winget:
+      packages: [JesseDuffield.lazygit]
+      options:
+        uninstall_command: JesseDuffield.lazygit
+  - provider: chocolatey
+    platforms: [windows]
+    official: true
+    chocolatey:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    hooks:
+      pre_install:
+        - shell: scoop bucket add extras
+    scoop:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit

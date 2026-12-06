@@ -20,18 +20,21 @@ var _ = Describe("Artifact verification dispatch", func() {
 	It("preserves YAML integrity metadata through OS conversion and plugin argv", func() {
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal([]byte(`name: tool
-linux:
-  install_method: deb
-  download_url: https://example.test/tool.deb
-  verification:
-    policy: required
-    sha256: pinned-digest
-    signature_url: https://example.test/tool.sig
-    public_key: /trusted/key.asc
-    fingerprint: trusted-fingerprint
+install:
+  - provider: deb
+    platforms: [linux]
+    deb:
+      options:
+        url: https://example.test/tool.deb
+        verification:
+          policy: required
+          sha256: pinned-digest
+          signature_url: https://example.test/tool.sig
+          public_key: /trusted/key.asc
+          fingerprint: trusted-fingerprint
 `), &app)).To(Succeed())
 		config := app.ToLegacyAppConfig()
-		Expect(config.Verification).To(Equal(app.Linux.Verification))
+		Expect(config.Verification).To(Equal(app.SelectedOption().Verification()))
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "deb", pluginBootstrap: executor}
 		Expect(installer.InstallArtifact(context.Background(), config)).To(Succeed())

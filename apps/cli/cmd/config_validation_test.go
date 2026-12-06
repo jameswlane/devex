@@ -24,7 +24,7 @@ var _ = Describe("Validation startup", func() {
 		configDir := filepath.Join(dataDir, "config", "applications")
 		Expect(os.MkdirAll(configDir, 0750)).To(Succeed())
 		path := filepath.Join(configDir, "bad.yaml")
-		Expect(os.WriteFile(path, []byte("name: broken\nlinux:\n  install_method: aptt\n  install_command: broken\n"), 0600)).To(Succeed())
+		Expect(os.WriteFile(path, []byte("name: broken\ninstall:\n  - provider: aptt\n    platforms: [linux]\n    aptt:\n      packages: [broken]\n"), 0600)).To(Succeed())
 		cmd := exec.CommandContext(GinkgoT().Context(), binary, "config", "validate", "--strict", "--format", "json")
 		cmd.Env = append(append(os.Environ(), testhelper.ProfileEnv(home)...),
 			"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),

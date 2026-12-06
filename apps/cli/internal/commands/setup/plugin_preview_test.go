@@ -181,7 +181,7 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 	It("shows the plugin's description instead of the catalog install method", func() {
 		item := dockerItem()
 		model.refreshPluginPreviews(context.Background(), []planItem{item})
-		item.app.Linux = types.OSConfig{InstallMethod: "apt", InstallCommand: "docker.io"}
+		item.app.Install = []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"docker.io"}}}}
 		details := model.planItemDetails(item)
 		Expect(details).NotTo(ContainElement(ContainSubstring("apt: docker.io")))
 		Expect(details).To(ContainElement("      Package: docker-ce (system, needs sudo)"))

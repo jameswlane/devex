@@ -4,304 +4,244 @@ category: Development Tools
 default: false
 desktop_environments:
   - all
-macos:
-  install_method: brew
-  install_command: neovim
-  uninstall_command: neovim
-  official_support: true
-  dependencies:
-    - git
-    - curl
-    - fzf
-  alternatives:
-    - install_method: macports
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: true
-      pre_install:
-        - shell: sudo port selfupdate
-    - install_method: curlpipe
-      download_url: https://github.com/neovim/neovim/releases/latest/download/nvim-macos-arm64.tar.gz
-      destination: /usr/local
-      official_support: true
-      platform_requirements:
-        - arch: arm64
-      pre_install:
-        - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-macos-arm64.tar.gz
-        - shell: tar xzf nvim-macos-arm64.tar.gz
-      post_install:
-        - shell: sudo mv nvim-macos-arm64 /usr/local/ && rm -f nvim-macos-arm64.tar.gz
-        - path: [/usr/local/nvim-macos-arm64/bin]
-    - install_method: curlpipe
-      download_url: https://github.com/neovim/neovim/releases/latest/download/nvim-macos-x86_64.tar.gz
-      destination: /usr/local
-      official_support: true
-      platform_requirements:
-        - arch: x86_64
-      pre_install:
-        - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-macos-x86_64.tar.gz
-        - shell: tar xzf nvim-macos-x86_64.tar.gz
-      post_install:
-        - shell: sudo mv nvim-macos-x86_64 /usr/local/ && rm -f nvim-macos-x86_64.tar.gz
-        - path: [/usr/local/nvim-macos-x86_64/bin]
-  config_files:
-    - source: ~/.local/share/devex/assets/defaults/neovim/transparency.lua
-      destination: ~/.config/nvim/plugin/after/transparency.lua
-      requires_any:
-        - ~/.config/nvim/init.lua
-        - ~/.config/nvim/init.vim
-        - ~/.config/nvim/lua/config/lazy.lua
-        - ~/.config/nvim/lazy-lock.json
-    - source: ~/.local/share/devex/assets/defaults/neovim/lazyvim.json
-      destination: ~/.config/nvim/lazyvim.json
-      requires_any:
-        - ~/.config/nvim/lua/config/lazy.lua
-        - ~/.config/nvim/lazy-lock.json
-  system_requirements:
-    required_commands:
-      - git
-      - curl
-  themes:
-    - name: Tokyo Night
-      theme_color: '#1A1B26'
-      theme_background: dark
-      files:
-        - source: ~/.local/share/devex/themes/neovim/tokyo-night.lua
-          destination: ~/.config/nvim/lua/plugins/theme.lua
-          requires_any:
-            - ~/.config/nvim/lua/config/lazy.lua
-            - ~/.config/nvim/lazy-lock.json
-windows:
-  install_method: winget
-  install_command: Neovim.Neovim
-  uninstall_command: Neovim.Neovim
-  official_support: true
-  system_requirements:
-    required_env_vars:
-      - PATH
-    required_commands:
-      - git
-      - curl
-  dependencies:
-    - git
-  alternatives:
-    - install_method: chocolatey
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: true
-    - install_method: scoop
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: true
-      pre_install:
-        - shell: scoop bucket add main
-    - install_method: curlpipe
-      download_url: https://github.com/neovim/neovim/releases/latest/download/nvim-win64.zip
-      destination: C:\Program Files\nvim
-      official_support: true
-      pre_install:
-        - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-win64.zip
-        - shell: powershell -Command "Expand-Archive nvim-win64.zip -DestinationPath \"C:\Program Files\""
-      post_install:
-        - shell: setx PATH "%PATH%;C:\Program Files\nvim\bin"
-        - shell: del nvim-win64.zip
-  themes:
-    - name: Tokyo Night
-      theme_color: '#1A1B26'
-      theme_background: dark
-      files:
-        - source: ~/.local/share/devex/themes/neovim/tokyo-night.lua
-          destination: ~/.config/nvim/lua/plugins/theme.lua
-          requires_any:
-            - ~/.config/nvim/lua/config/lazy.lua
-            - ~/.config/nvim/lazy-lock.json
-linux:
-  install_method: curlpipe
-  installed_binary: nvim
-  download_url: https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.tar.gz
-  destination: /opt
-  verification:
-    sha256: 474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87
-  official_support: true
-  dependencies:
-    - git
-    - curl
-    - fzf
-  post_install:
-    - path: [/opt/nvim-linux-x86_64/bin]
+install:
   # arm64 hosts use the arm64 archive alternative that follows; it lists
   # Debian and Ubuntu so their apt alternative does not take precedence.
-  platform_requirements:
-    - os: linux
-      arch: amd64
-  alternatives:
-    - install_method: curlpipe
-      installed_binary: nvim
-      download_url: https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-arm64.tar.gz
-      destination: /opt
-      verification:
-        sha256: 8f1f64a0bdb97247034038c3823c6cbad5bdf9ecd5751b85494b71c3ee04c815
-      official_support: true
-      platform_requirements:
-        - os: debian
-          arch: arm64
-        - os: ubuntu
-          arch: arm64
-        - os: linux
-          arch: arm64
-      dependencies:
+  - provider: curlpipe
+    platforms:
+      - debian/amd64
+      - ubuntu/amd64
+      - fedora/amd64
+      - linux/amd64
+    official: true
+    depends_on:
+      - git
+      - curl
+      - fzf
+    hooks:
+      post_install:
+        - path: [/opt/nvim-linux-x86_64/bin]
+    verify:
+      binary: nvim
+    system_requirements:
+      required_commands:
         - git
         - curl
-        - fzf
+    config_files:
+      - source: ~/.local/share/devex/assets/defaults/neovim/transparency.lua
+        destination: ~/.config/nvim/plugin/after/transparency.lua
+        requires_any:
+          - ~/.config/nvim/init.lua
+          - ~/.config/nvim/init.vim
+          - ~/.config/nvim/lua/config/lazy.lua
+          - ~/.config/nvim/lazy-lock.json
+      - source: ~/.local/share/devex/assets/defaults/neovim/lazyvim.json
+        destination: ~/.config/nvim/lazyvim.json
+        requires_any:
+          - ~/.config/nvim/lua/config/lazy.lua
+          - ~/.config/nvim/lazy-lock.json
+    themes:
+      - name: Tokyo Night
+        theme_color: '#1A1B26'
+        theme_background: dark
+        files:
+          - source: ~/.local/share/devex/themes/neovim/tokyo-night.lua
+            destination: ~/.config/nvim/lua/plugins/theme.lua
+            requires_any:
+              - ~/.config/nvim/lua/config/lazy.lua
+              - ~/.config/nvim/lazy-lock.json
+    curlpipe:
+      options:
+        url: https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.tar.gz
+        destination: /opt
+        verification:
+          sha256: 474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87
+  - provider: curlpipe
+    platforms:
+      - debian/arm64
+      - ubuntu/arm64
+      - fedora/arm64
+      - linux/arm64
+    official: true
+    depends_on:
+      - git
+      - curl
+      - fzf
+    hooks:
       post_install:
         - path: [/opt/nvim-linux-arm64/bin]
-      config_files:
-        - source: ~/.local/share/devex/assets/defaults/neovim/transparency.lua
-          destination: ~/.config/nvim/plugin/after/transparency.lua
-          requires_any:
-            - ~/.config/nvim/init.lua
-            - ~/.config/nvim/init.vim
-            - ~/.config/nvim/lua/config/lazy.lua
-            - ~/.config/nvim/lazy-lock.json
-        - source: ~/.local/share/devex/assets/defaults/neovim/lazyvim.json
-          destination: ~/.config/nvim/lazyvim.json
-          requires_any:
-            - ~/.config/nvim/lua/config/lazy.lua
-            - ~/.config/nvim/lazy-lock.json
-      system_requirements:
-        required_commands:
-          - git
-          - curl
-      themes:
-        - name: Tokyo Night
-          theme_color: '#1A1B26'
-          theme_background: dark
-          files:
-            - source: ~/.local/share/devex/themes/neovim/tokyo-night.lua
-              destination: ~/.config/nvim/lua/plugins/theme.lua
-              requires_any:
-                - ~/.config/nvim/lua/config/lazy.lua
-                - ~/.config/nvim/lazy-lock.json
-    - install_method: apt
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: true
-      platform_requirements:
-        - os: debian
-        - os: ubuntu
-      dependencies:
-        - python3-neovim
-    - channel: apt-ppa
-      install_method: apt
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: false
-      platform_requirements:
-        - os: ubuntu
+    verify:
+      binary: nvim
+    system_requirements:
+      required_commands:
+        - git
+        - curl
+    config_files:
+      - source: ~/.local/share/devex/assets/defaults/neovim/transparency.lua
+        destination: ~/.config/nvim/plugin/after/transparency.lua
+        requires_any:
+          - ~/.config/nvim/init.lua
+          - ~/.config/nvim/init.vim
+          - ~/.config/nvim/lua/config/lazy.lua
+          - ~/.config/nvim/lazy-lock.json
+      - source: ~/.local/share/devex/assets/defaults/neovim/lazyvim.json
+        destination: ~/.config/nvim/lazyvim.json
+        requires_any:
+          - ~/.config/nvim/lua/config/lazy.lua
+          - ~/.config/nvim/lazy-lock.json
+    themes:
+      - name: Tokyo Night
+        theme_color: '#1A1B26'
+        theme_background: dark
+        files:
+          - source: ~/.local/share/devex/themes/neovim/tokyo-night.lua
+            destination: ~/.config/nvim/lua/plugins/theme.lua
+            requires_any:
+              - ~/.config/nvim/lua/config/lazy.lua
+              - ~/.config/nvim/lazy-lock.json
+    curlpipe:
+      options:
+        url: https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-arm64.tar.gz
+        destination: /opt
+        verification:
+          sha256: 8f1f64a0bdb97247034038c3823c6cbad5bdf9ecd5751b85494b71c3ee04c815
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    depends_on:
+      - python3-neovim
+    apt:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - id: apt-ppa
+    provider: apt
+    platforms: [ubuntu]
+    depends_on:
+      - python3-neovim
+      - python3-dev
+      - python3-pip
+    hooks:
       pre_install:
         - shell: sudo apt-get install software-properties-common
         - shell: sudo add-apt-repository ppa:neovim-ppa/stable
         - shell: sudo apt-get update
-      dependencies:
-        - python3-neovim
-        - python3-dev
-        - python3-pip
-    - install_method: dnf
-      install_command: neovim python3-neovim
-      uninstall_command: neovim python3-neovim
-      official_support: true
-      platform_requirements:
-        - os: fedora
-          version: 25+
-        - os: centos
-          version: 8+
-        - os: rhel
-          version: 8+
-    - channel: dnf-nightly
-      install_method: dnf
-      install_command: neovim python3-neovim
-      uninstall_command: neovim python3-neovim
-      official_support: false
-      platform_requirements:
-        - os: fedora
+    apt:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: dnf
+    platforms: [fedora@>=25, centos@>=8, rhel@>=8]
+    official: true
+    dnf:
+      packages: [neovim, python3-neovim]
+      options:
+        uninstall_command: neovim python3-neovim
+  - id: dnf-nightly
+    provider: dnf
+    platforms: [fedora]
+    hooks:
       pre_install:
         - scope: system
           shell: dnf copr enable -y agriffis/neovim-nightly
-    - install_method: yum
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: true
-      platform_requirements:
-        - os: centos
-          version: 8+
-        - os: rhel
-          version: 8+
+    dnf:
+      packages: [neovim, python3-neovim]
+      options:
+        uninstall_command: neovim python3-neovim
+  - provider: yum
+    platforms: [centos@>=8, rhel@>=8]
+    official: true
+    hooks:
       pre_install:
         - scope: system
           shell: yum install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm
-    - install_method: pacman
-      install_command: neovim python-pynvim
-      uninstall_command: neovim python-pynvim
-      official_support: true
-      platform_requirements:
-        - os: arch
-        - os: manjaro
-    - install_method: zypper
-      install_command: neovim python-neovim python3-neovim
-      uninstall_command: neovim python-neovim python3-neovim
-      official_support: true
-      platform_requirements:
-        - os: opensuse
-        - os: suse
-    - install_method: emerge
-      install_command: app-editors/neovim
-      uninstall_command: app-editors/neovim
-      official_support: true
-      platform_requirements:
-        - os: gentoo
-    - install_method: eopkg
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: true
-      platform_requirements:
-        - os: solus
-    - install_method: xbps
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: true
-      platform_requirements:
-        - os: void
-    - install_method: apk
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: true
-      platform_requirements:
-        - os: alpine
-    - install_method: nixpkgs
-      install_command: neovim
-      uninstall_command: neovim
-      official_support: true
-      platform_requirements:
-        - os: nixos
-    - install_method: snap
-      install_command: nvim --classic
-      uninstall_command: nvim
-      official_support: true
-    - channel: snap-edge
-      install_method: snap
-      install_command: --edge nvim --classic
-      uninstall_command: nvim
-      official_support: true
-    - install_method: flatpak
-      install_command: io.neovim.nvim
-      uninstall_command: io.neovim.nvim
-      official_support: true
+    yum:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [neovim, python-pynvim]
+      options:
+        uninstall_command: neovim python-pynvim
+  - provider: zypper
+    platforms: [opensuse, suse]
+    official: true
+    zypper:
+      packages:
+        - neovim
+        - python-neovim
+        - python3-neovim
+      options:
+        uninstall_command: neovim python-neovim python3-neovim
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    emerge:
+      packages: [app-editors/neovim]
+      options:
+        uninstall_command: app-editors/neovim
+  - provider: eopkg
+    platforms: [solus]
+    official: true
+    eopkg:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: xbps
+    platforms: [void]
+    official: true
+    xbps:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: snap
+    platforms: [linux]
+    official: true
+    snap:
+      packages: [nvim]
+      options:
+        flags: [--classic]
+        uninstall_command: nvim
+  - id: snap-edge
+    provider: snap
+    platforms: [linux]
+    official: true
+    snap:
+      packages: [nvim]
+      options:
+        flags: [--edge, --classic]
+        uninstall_command: nvim
+  - provider: flatpak
+    platforms: [linux]
+    official: true
+    hooks:
       pre_install:
         - shell: flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-    - install_method: appimage
-      download_url: https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.appimage
-      destination: /opt/nvim
-      official_support: true
+    flatpak:
+      packages: [io.neovim.nvim]
+      options:
+        uninstall_command: io.neovim.nvim
+  - provider: appimage
+    platforms: [linux]
+    official: true
+    hooks:
       pre_install:
         - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.appimage
         - shell: chmod u+x nvim-linux-x86_64.appimage
@@ -309,30 +249,139 @@ linux:
       post_install:
         - shell: sudo mv nvim-linux-x86_64.appimage /opt/nvim/nvim
         - path: [/opt/nvim/]
-  config_files:
-    - source: ~/.local/share/devex/assets/defaults/neovim/transparency.lua
-      destination: ~/.config/nvim/plugin/after/transparency.lua
-      requires_any:
-        - ~/.config/nvim/init.lua
-        - ~/.config/nvim/init.vim
-        - ~/.config/nvim/lua/config/lazy.lua
-        - ~/.config/nvim/lazy-lock.json
-    - source: ~/.local/share/devex/assets/defaults/neovim/lazyvim.json
-      destination: ~/.config/nvim/lazyvim.json
-      requires_any:
-        - ~/.config/nvim/lua/config/lazy.lua
-        - ~/.config/nvim/lazy-lock.json
-  system_requirements:
-    required_commands:
+    appimage:
+      options:
+        url: https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.appimage
+        destination: /opt/nvim
+  - provider: brew
+    platforms: [macos]
+    official: true
+    depends_on:
       - git
       - curl
-  themes:
-    - name: Tokyo Night
-      theme_color: '#1A1B26'
-      theme_background: dark
-      files:
-        - source: ~/.local/share/devex/themes/neovim/tokyo-night.lua
-          destination: ~/.config/nvim/lua/plugins/theme.lua
-          requires_any:
-            - ~/.config/nvim/lua/config/lazy.lua
-            - ~/.config/nvim/lazy-lock.json
+      - fzf
+    system_requirements:
+      required_commands:
+        - git
+        - curl
+    config_files:
+      - source: ~/.local/share/devex/assets/defaults/neovim/transparency.lua
+        destination: ~/.config/nvim/plugin/after/transparency.lua
+        requires_any:
+          - ~/.config/nvim/init.lua
+          - ~/.config/nvim/init.vim
+          - ~/.config/nvim/lua/config/lazy.lua
+          - ~/.config/nvim/lazy-lock.json
+      - source: ~/.local/share/devex/assets/defaults/neovim/lazyvim.json
+        destination: ~/.config/nvim/lazyvim.json
+        requires_any:
+          - ~/.config/nvim/lua/config/lazy.lua
+          - ~/.config/nvim/lazy-lock.json
+    themes:
+      - name: Tokyo Night
+        theme_color: '#1A1B26'
+        theme_background: dark
+        files:
+          - source: ~/.local/share/devex/themes/neovim/tokyo-night.lua
+            destination: ~/.config/nvim/lua/plugins/theme.lua
+            requires_any:
+              - ~/.config/nvim/lua/config/lazy.lua
+              - ~/.config/nvim/lazy-lock.json
+    brew:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: macports
+    platforms: [macos]
+    official: true
+    hooks:
+      pre_install:
+        - shell: sudo port selfupdate
+    macports:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: curlpipe
+    platforms: [macos/arm64]
+    official: true
+    hooks:
+      pre_install:
+        - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-macos-arm64.tar.gz
+        - shell: tar xzf nvim-macos-arm64.tar.gz
+      post_install:
+        - shell: sudo mv nvim-macos-arm64 /usr/local/ && rm -f nvim-macos-arm64.tar.gz
+        - path: [/usr/local/nvim-macos-arm64/bin]
+    curlpipe:
+      options:
+        url: https://github.com/neovim/neovim/releases/latest/download/nvim-macos-arm64.tar.gz
+        destination: /usr/local
+  - provider: curlpipe
+    platforms: [macos/amd64]
+    official: true
+    hooks:
+      pre_install:
+        - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-macos-x86_64.tar.gz
+        - shell: tar xzf nvim-macos-x86_64.tar.gz
+      post_install:
+        - shell: sudo mv nvim-macos-x86_64 /usr/local/ && rm -f nvim-macos-x86_64.tar.gz
+        - path: [/usr/local/nvim-macos-x86_64/bin]
+    curlpipe:
+      options:
+        url: https://github.com/neovim/neovim/releases/latest/download/nvim-macos-x86_64.tar.gz
+        destination: /usr/local
+  - provider: winget
+    platforms: [windows]
+    official: true
+    depends_on:
+      - git
+    system_requirements:
+      required_env_vars:
+        - PATH
+      required_commands:
+        - git
+        - curl
+    themes:
+      - name: Tokyo Night
+        theme_color: '#1A1B26'
+        theme_background: dark
+        files:
+          - source: ~/.local/share/devex/themes/neovim/tokyo-night.lua
+            destination: ~/.config/nvim/lua/plugins/theme.lua
+            requires_any:
+              - ~/.config/nvim/lua/config/lazy.lua
+              - ~/.config/nvim/lazy-lock.json
+    winget:
+      packages: [Neovim.Neovim]
+      options:
+        uninstall_command: Neovim.Neovim
+  - provider: chocolatey
+    platforms: [windows]
+    official: true
+    chocolatey:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: scoop
+    platforms: [windows]
+    official: true
+    hooks:
+      pre_install:
+        - shell: scoop bucket add main
+    scoop:
+      packages: [neovim]
+      options:
+        uninstall_command: neovim
+  - provider: curlpipe
+    platforms: [windows]
+    official: true
+    hooks:
+      pre_install:
+        - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-win64.zip
+        - shell: powershell -Command "Expand-Archive nvim-win64.zip -DestinationPath \"C:\Program Files\""
+      post_install:
+        - shell: setx PATH "%PATH%;C:\Program Files\nvim\bin"
+        - shell: del nvim-win64.zip
+    curlpipe:
+      options:
+        url: https://github.com/neovim/neovim/releases/latest/download/nvim-win64.zip
+        destination: C:\Program Files\nvim

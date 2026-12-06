@@ -19,23 +19,28 @@ import (
 
 // miseCatalogEntry mirrors config/applications/development/mise.yaml.
 func miseCatalogEntry() types.CrossPlatformApp {
-	cfg := types.OSConfig{
-		Channel:         "curlpipe",
-		InstallMethod:   types.InstallMethodPlugin,
-		InstallCommand:  "package-manager-mise ensure-installed",
-		InstalledBinary: "mise",
-		SelfUpdating:    true,
-		OfficialSupport: true,
+	return types.CrossPlatformApp{
+		Name:     "mise",
+		Category: "Development Tools",
+		Verify:   types.Verify{Binary: "mise"},
+		Install: []types.InstallOption{{
+			ID:           "curlpipe",
+			Provider:     types.InstallMethodPlugin,
+			Platforms:    []string{"linux", "macos"},
+			Official:     true,
+			SelfUpdating: true,
+			Config:       map[string]any{"packages": []string{"package-manager-mise", "ensure-installed"}},
+		}},
 	}
-	return types.CrossPlatformApp{Name: "mise", Category: "Development Tools", Linux: cfg, MacOS: cfg}
 }
 
 // miseLanguage is a programming language entry installed through mise.
 func miseLanguage(name, tool string, dependencies ...string) types.CrossPlatformApp {
 	return types.CrossPlatformApp{
-		Name:         name,
-		Category:     "Programming Languages",
-		AllPlatforms: types.OSConfig{InstallMethod: "mise", InstallCommand: tool, Dependencies: dependencies},
+		Name:      name,
+		Category:  "Programming Languages",
+		DependsOn: dependencies,
+		Install:   []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{tool}}}},
 	}
 }
 
@@ -119,28 +124,33 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 	It("keeps a mise that earlier setup installed with mise.run on the same channel", func() {
 		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest", "mise")}, miseCatalogEntry())
 		model.selections.selectedLangs[0] = true
-		record := func(cfg types.OSConfig) {
-			old := types.CrossPlatformApp{Name: "mise", Linux: cfg}
+		record := func(opt types.InstallOption) {
+			old := types.CrossPlatformApp{Name: "mise", Install: []types.InstallOption{opt}}
 			Expect(inventory.Record(context.Background(), model.repo, old, inventory.RecordOptions{
 				Query: func(context.Context, string, string) (bool, string, error) { return true, "2026.11.1", nil },
 			})).To(Succeed())
 		}
 
 		// The app getMiseApp() used to build.
-		record(types.OSConfig{InstallMethod: "curlpipe", DownloadURL: "https://mise.run", InstallCommand: "curl https://mise.run | sh", InstallScope: "user", InstalledBinary: "mise"})
+		record(types.InstallOption{
+			Provider:  "curlpipe",
+			Platforms: []string{"linux"},
+			Scope:     "user",
+			Verify:    types.Verify{Binary: "mise"},
+			Config:    map[string]any{"options": map[string]any{"url": "https://mise.run"}},
+		})
 		plan := model.installPlan()
 		Expect(plan[0].app.Name).To(Equal("mise"))
 		Expect(plan[0].channelErr).NotTo(HaveOccurred())
 
 		// Any other recorded channel is still a refused switch.
-		record(types.OSConfig{InstallMethod: "apt", InstallCommand: "mise"})
+		record(types.InstallOption{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"mise"}}})
 		Expect(model.installPlan()[0].channelErr).To(MatchError(ContainSubstring(`installed through channel "apt"`)))
 	})
 
 	It("makes the scheduler start mise's dependents only after mise", func() {
-		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, Linux: types.OSConfig{
-			InstallMethod: "mise", InstallCommand: "node@24 npm:agent@latest", Dependencies: []string{"Node.js"},
-		}}
+		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"Node.js"},
+			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24", "npm:agent@latest"}}}}}
 		model = newModel([]types.CrossPlatformApp{
 			miseLanguage("Elixir", "elixir@latest", "Erlang"),
 			miseLanguage("Erlang", "erlang@latest", "mise"),
@@ -161,9 +171,8 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 	})
 
 	It("finds catalog languages that a partial local configuration doesn't define", func() {
-		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, Linux: types.OSConfig{
-			InstallMethod: "mise", InstallCommand: "node@24 npm:agent@latest", Dependencies: []string{"Node.js"},
-		}}
+		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"Node.js"},
+			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24", "npm:agent@latest"}}}}}
 		node := miseLanguage("Node.js", "node@lts", "mise")
 		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest", "mise")}, miseCatalogEntry(), agent, node)
 		model.selections.selectedAIAgents["Agent"] = true
@@ -172,7 +181,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 	})
 
 	It("never plans mise for a language config that installs another way", func() {
-		apt := types.CrossPlatformApp{Name: "Go", Category: "Programming Languages", AllPlatforms: types.OSConfig{InstallMethod: "apt", InstallCommand: "golang"}}
+		apt := types.CrossPlatformApp{Name: "Go", Category: "Programming Languages", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"golang"}}}}}
 		model = newModel([]types.CrossPlatformApp{apt}, miseCatalogEntry())
 		model.selections.selectedLangs[0] = true
 
@@ -187,9 +196,8 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 	})
 
 	It("plans mise once when a language and an AI agent both need it", func() {
-		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, Linux: types.OSConfig{
-			InstallMethod: "mise", InstallCommand: "node@24 npm:agent@latest", Dependencies: []string{"mise"},
-		}}
+		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"mise"},
+			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24", "npm:agent@latest"}}}}}
 		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest", "mise")}, miseCatalogEntry(), agent)
 		model.selections.selectedLangs[0] = true
 		model.selections.selectedAIAgents["Agent"] = true
@@ -200,9 +208,8 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 	})
 
 	It("pulls in mise through an AI agent's language dependency without planning the language", func() {
-		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, Linux: types.OSConfig{
-			InstallMethod: "mise", InstallCommand: "node@24 npm:agent@latest", Dependencies: []string{"Node.js"},
-		}}
+		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"Node.js"},
+			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24", "npm:agent@latest"}}}}}
 		model = newModel([]types.CrossPlatformApp{miseLanguage("Node.js", "node@lts", "mise")}, miseCatalogEntry(), agent)
 		model.selections.selectedAIAgents["Agent"] = true
 
@@ -212,10 +219,9 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 	})
 
 	It("doesn't plan dependencies that aren't plugin-step prerequisites", func() {
-		git := types.CrossPlatformApp{Name: "git", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"}}
-		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, Linux: types.OSConfig{
-			InstallMethod: "curlpipe", DownloadURL: "https://example.invalid/install.sh", InstallScope: "user", Dependencies: []string{"git"},
-		}}
+		git := types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}}
+		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"git"},
+			Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"options": map[string]any{"url": "https://example.invalid/install.sh"}}}}}
 		model = newModel(nil, git, agent)
 		model.selections.selectedAIAgents["Agent"] = true
 

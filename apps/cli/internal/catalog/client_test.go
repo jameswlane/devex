@@ -31,19 +31,19 @@ var _ = Describe("Registry catalog", func() {
 		client = NewClient(server.URL)
 	})
 	AfterEach(func() { server.Close() })
-	It("maps a recorded registry response, keeping platform alternatives and requirements", func() {
+	It("maps a recorded registry response, keeping install options and platform constraints", func() {
 		apps, _, _, err := client.List(context.Background(), Filters{}, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(apps).To(HaveLen(2))
 		Expect(apps[0].Name).To(Equal("Eza"))
 		Expect(apps[0].Category).To(Equal("System Utilities"))
-		Expect(apps[0].Linux.Alternatives).NotTo(BeEmpty())
-		pacman := apps[0].Linux.Alternatives[0]
-		Expect(pacman.InstallMethod).To(Equal("pacman"))
-		Expect(pacman.InstallCommand).To(Equal("eza"))
-		Expect(pacman.PlatformRequirements).To(ContainElement(types.PlatformRequirement{OS: "arch"}))
+		Expect(apps[0].Install).NotTo(BeEmpty())
+		pacman := apps[0].Install[0]
+		Expect(pacman.Provider).To(Equal("pacman"))
+		Expect(pacman.Packages()).To(Equal([]string{"eza"}))
+		Expect(pacman.Platforms).To(ContainElement("arch"))
 		Expect(apps[1].Name).To(Equal("GitHub CLI"))
-		Expect(apps[1].Linux.Alternatives[0].PlatformRequirements).To(ContainElement(types.PlatformRequirement{OS: "fedora"}))
+		Expect(apps[1].Install[0].Platforms).To(ContainElement("fedora@>=41"))
 	})
 	It("reads the recorded detail response by escaped name", func() {
 		detail, err := os.ReadFile("testdata/application.json")
@@ -54,95 +54,88 @@ var _ = Describe("Registry catalog", func() {
 		})
 		app, err := client.Get(context.Background(), "git")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(app.Linux.InstallMethod).To(Equal("apt"))
-		Expect(app.Linux.InstallCommand).To(Equal("git"))
+		Expect(app.Install).To(HaveLen(1))
+		Expect(app.Install[0].Provider).To(Equal("apt"))
+		Expect(app.Install[0].Packages()).To(Equal([]string{"git"}))
 	})
-	It("accepts the camelCase platform keys older registry seeds wrote", func() {
+	It("keeps v2 install options, apt_sources, depends_on, and hooks", func() {
 		a := Application{Name: "tool", DesktopEnvironments: []string{"gnome"}, Platforms: map[string]json.RawMessage{
-			"linux": json.RawMessage(`{"installMethod":"apt","installCommand":"tool","officialSupport":true,"alternatives":[{"method":"dnf","command":"tool","platformRequirements":[{"os":"fedora"}]}]}`),
-			"macos": json.RawMessage(`null`),
+			"depends_on": json.RawMessage(`["curl"]`),
+			"install": json.RawMessage(`[
+				{
+					"provider": "apt",
+					"platforms": ["debian", "ubuntu"],
+					"official": true,
+					"hooks": {
+						"pre_install": [{"command": "prepare-tool", "shell": "bash", "sleep": 2}],
+						"post_install": [{"command": "tool init", "shell_init": {"PowerShell": "tool init pwsh", "bash": "eval \"$(tool init bash)\""}, "path": ["~/.tool/bin"]}]
+					},
+					"apt": {
+						"packages": ["tool"],
+						"options": {
+							"uninstall_command": "tool",
+							"apt_sources": [{"key_source": "https://example.invalid/key.gpg", "key_name": "/etc/apt/keyrings/tool.gpg", "source_repo": "deb https://example.invalid stable main", "source_name": "/etc/apt/sources.list.d/tool.list"}]
+						}
+					}
+				},
+				{
+					"provider": "dnf",
+					"platforms": ["fedora"],
+					"dnf": {"packages": ["tool"]}
+				}
+			]`),
 		}}
 		app, err := Map(a)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(app.Linux.InstallMethod).To(Equal("apt"))
-		Expect(app.Linux.OfficialSupport).To(BeTrue())
-		Expect(app.Linux.Alternatives).To(HaveLen(1))
-		Expect(app.Linux.Alternatives[0].InstallMethod).To(Equal("dnf"))
-		Expect(app.Linux.Alternatives[0].PlatformRequirements).To(ConsistOf(types.PlatformRequirement{OS: "fedora"}))
-		Expect(app.MacOS).To(Equal(types.OSConfig{}))
 		Expect(app.DesktopEnvironments).To(Equal([]string{"gnome"}))
-	})
-	It("keeps the snake_case fields the YAML catalog defines", func() {
-		a := Application{Name: "tool", Platforms: map[string]json.RawMessage{
-			"linux": json.RawMessage(`{"install_method":"apt","install_command":"tool","uninstall_command":"tool","dependencies":["curl"],"apt_sources":[{"key_source":"https://example.invalid/key.gpg","key_name":"/etc/apt/keyrings/tool.gpg","source_repo":"deb https://example.invalid stable main","source_name":"/etc/apt/sources.list.d/tool.list"}]}`),
-		}}
-		app, err := Map(a)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(app.Linux.UninstallCommand).To(Equal("tool"))
-		Expect(app.Linux.Dependencies).To(Equal([]string{"curl"}))
-		Expect(app.Linux.AptSources).To(HaveLen(1))
-	})
-	It("keeps install hook commands and shell_init keys, in both key styles", func() {
-		a := Application{Name: "tool", Platforms: map[string]json.RawMessage{
-			"linux": json.RawMessage(`{"install_method":"apt","install_command":"tool",
-				"pre_install":[{"command":"prepare-tool","shell":"bash","sleep":2}],
-				"post_install":[{"command":"tool init","shell_init":{"PowerShell":"tool init pwsh","bash":"eval \"$(tool init bash)\""},"path":["~/.tool/bin"]}],
-				"alternatives":[{"method":"dnf","command":"tool","postInstall":[{"command":"tool setup","updateShellConfig":"~/.bashrc","shellInit":{"PowerShell":"tool init pwsh"},"copy":{"source":"a","destination":"b"}}]}]}`),
-			"macos": json.RawMessage(`{"installMethod":"brew","installCommand":"tool","preInstall":[{"command":"brew tap example/tool"}]}`),
-		}}
-		app, err := Map(a)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(app.Linux.PreInstall).To(Equal([]types.InstallCommand{{Command: "prepare-tool", Shell: "bash", Sleep: 2}}))
-		Expect(app.Linux.PostInstall).To(Equal([]types.InstallCommand{{
+		Expect(app.DependsOn).To(Equal([]string{"curl"}))
+		Expect(app.Install).To(HaveLen(2))
+		Expect(app.Install[0].Provider).To(Equal("apt"))
+		Expect(app.Install[0].Official).To(BeTrue())
+		Expect(app.Install[0].UninstallCommand()).To(Equal("tool"))
+		Expect(app.Install[0].AptSources()).To(HaveLen(1))
+		Expect(app.Install[0].Hooks.PreInstall).To(Equal([]types.InstallCommand{{Command: "prepare-tool", Shell: "bash", Sleep: 2}}))
+		Expect(app.Install[0].Hooks.PostInstall).To(Equal([]types.InstallCommand{{
 			Command:   "tool init",
 			ShellInit: map[string]string{"PowerShell": "tool init pwsh", "bash": `eval "$(tool init bash)"`},
 			Path:      []string{"~/.tool/bin"},
 		}}))
-		Expect(app.Linux.Alternatives).To(HaveLen(1))
-		alternative := app.Linux.Alternatives[0]
-		Expect(alternative.InstallMethod).To(Equal("dnf"))
-		Expect(alternative.InstallCommand).To(Equal("tool"))
-		Expect(alternative.PostInstall).To(Equal([]types.InstallCommand{{
-			Command:           "tool setup",
-			UpdateShellConfig: "~/.bashrc",
-			ShellInit:         map[string]string{"PowerShell": "tool init pwsh"},
-			Copy:              &types.CopyCommand{Source: "a", Destination: "b"},
-		}}))
-		Expect(app.MacOS.InstallMethod).To(Equal("brew"))
-		Expect(app.MacOS.PreInstall).To(Equal([]types.InstallCommand{{Command: "brew tap example/tool"}}))
+		Expect(app.Install[1].Provider).To(Equal("dnf"))
+		Expect(app.Install[1].Platforms).To(Equal([]string{"fedora"}))
 	})
-	It("decodes the registry's universal platform into AllPlatforms and keeps it installable", func() {
+	It("decodes universal options with omitted platforms and keeps them installable", func() {
 		var a Application
-		Expect(json.Unmarshal([]byte(`{"name":"universal-tool","description":"Cross-platform tool","category":"Development","platforms":{"all":{"install_method":"mise","install_command":"universal-tool@latest","post_install":[{"command":"universal-tool --version"}]}}}`), &a)).To(Succeed())
+		Expect(json.Unmarshal([]byte(`{"name":"universal-tool","description":"Cross-platform tool","category":"Development","platforms":{"install":[{"provider":"mise","hooks":{"post_install":[{"command":"universal-tool --version"}]},"mise":{"packages":["universal-tool@latest"]}}]}}`), &a)).To(Succeed())
 		app, err := Map(a)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(app.AllPlatforms.InstallMethod).To(Equal("mise"))
-		merged := WithBundled([]types.CrossPlatformApp{{Name: "git", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git"}}}, []types.CrossPlatformApp{app})
+		Expect(app.Install).To(HaveLen(1))
+		Expect(app.Install[0].Provider).To(Equal("mise"))
+		merged := WithBundled([]types.CrossPlatformApp{{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}}}, []types.CrossPlatformApp{app})
 		Expect(merged).To(HaveLen(2))
-		config := merged[1].GetOSConfig()
-		Expect(config.InstallMethod).To(Equal("mise"))
-		Expect(config.InstallCommand).To(Equal("universal-tool@latest"))
-		Expect(config.PostInstall).To(Equal([]types.InstallCommand{{Command: "universal-tool --version"}}))
+		opt := merged[1].SelectedOption()
+		Expect(opt.Provider).To(Equal("mise"))
+		Expect(opt.InstallCommand()).To(Equal("universal-tool@latest"))
+		Expect(opt.Hooks.PostInstall).To(Equal([]types.InstallCommand{{Command: "universal-tool --version"}}))
 	})
-	It("rejects a platform that is not an object", func() {
-		_, err := Map(Application{Name: "tool", Platforms: map[string]json.RawMessage{"linux": json.RawMessage(`"apt"`)}})
-		Expect(err).To(MatchError(ContainSubstring("platform linux")))
+	It("rejects a malformed install list", func() {
+		_, err := Map(Application{Name: "tool", Platforms: map[string]json.RawMessage{"install": json.RawMessage(`"apt"`)}})
+		Expect(err).To(HaveOccurred())
 	})
 	Describe("WithBundled", func() {
 		bundled := []types.CrossPlatformApp{
-			{Name: "git", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "git", Dependencies: []string{"ca-certificates"}}},
-			{Name: "Docker", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "docker-ce"}},
+			{Name: "git", DependsOn: []string{"ca-certificates"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}},
+			{Name: "Docker", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"docker-ce"}}}}},
 		}
 		It("keeps every bundled definition when the registry is partial or lossy", func() {
-			registry := []types.CrossPlatformApp{{Name: "GIT", Linux: types.OSConfig{Alternatives: []types.OSConfig{{InstallMethod: "dnf", InstallCommand: "git"}}}}}
+			registry := []types.CrossPlatformApp{{Name: "GIT", Install: []types.InstallOption{{Provider: "dnf", Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"git"}}}}}}
 			merged := WithBundled(bundled, registry)
 			Expect(merged).To(Equal(bundled))
 		})
 		It("adds installable registry applications the binary does not ship", func() {
 			registry := []types.CrossPlatformApp{
-				{Name: "newtool", Linux: types.OSConfig{InstallMethod: "apt", InstallCommand: "newtool"}},
+				{Name: "newtool", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"newtool"}}}}},
 				{Name: "empty"},
-				{Name: "alt-only", Linux: types.OSConfig{Alternatives: []types.OSConfig{{InstallMethod: "dnf", InstallCommand: "alt"}}}},
+				{Name: "alt-only", Install: []types.InstallOption{{Provider: "dnf", Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"alt"}}}}},
 			}
 			merged := WithBundled(bundled, registry)
 			names := make([]string, 0, len(merged))
@@ -273,5 +266,4 @@ var _ = Describe("Registry catalog", func() {
 		Expect(result.Source).To(Equal("registry"))
 		Expect(result.Warning).To(HaveOccurred())
 	})
-
 })

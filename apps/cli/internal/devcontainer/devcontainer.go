@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -139,17 +140,20 @@ func Generate(apps []types.CrossPlatformApp, options Options) (Result, error) {
 			result.Included = append(result.Included, app.Name)
 			continue
 		}
-		linux := app.Linux
-		if linux.InstallMethod == "" {
-			linux = app.AllPlatforms
-		}
+		linux, _ := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+			Architecture:     types.CatalogArch(),
+		})
 		if reason := skipReason(app, linux); reason != "" {
 			result.Skipped = append(result.Skipped, Skipped{App: app.Name, Reason: reason})
 			continue
 		}
-		packages := linux.Packages
+		packages := linux.Packages()
 		if len(packages) == 0 {
-			packages = strings.Fields(linux.InstallCommand)
+			packages = strings.Fields(linux.InstallCommand())
 		}
 		valid := len(packages) > 0
 		for _, name := range packages {
@@ -188,7 +192,7 @@ func Generate(apps []types.CrossPlatformApp, options Options) (Result, error) {
 	return result, nil
 }
 
-func skipReason(app types.CrossPlatformApp, linux types.OSConfig) string {
+func skipReason(app types.CrossPlatformApp, linux types.InstallOption) string {
 	if desktopApps[strings.ToLower(app.Name)] {
 		return "desktop application"
 	}
@@ -197,7 +201,7 @@ func skipReason(app types.CrossPlatformApp, linux types.OSConfig) string {
 			return "desktop application"
 		}
 	}
-	method := strings.ToLower(linux.InstallMethod)
+	method := strings.ToLower(linux.Provider)
 	if reason, ok := hostOnlyMethods[method]; ok {
 		return reason
 	}
@@ -206,9 +210,9 @@ func skipReason(app types.CrossPlatformApp, linux types.OSConfig) string {
 		return "no Linux install definition"
 	case method != "apt":
 		return fmt.Sprintf("installed with %s; add it to the Dockerfile or a Feature yourself", method)
-	case len(linux.AptSources) > 0:
+	case len(linux.AptSources()) > 0:
 		return "needs a third-party apt repository; add the repository to the Dockerfile yourself"
-	case len(linux.PreInstall) > 0 || len(linux.PostInstall) > 0:
+	case len(linux.Hooks.PreInstall) > 0 || len(linux.Hooks.PostInstall) > 0:
 		return "has setup hooks that DevEx runs on the host"
 	}
 	return ""

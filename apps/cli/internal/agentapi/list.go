@@ -364,15 +364,9 @@ func DetectInstallationMethod(app types.CrossPlatformApp) string {
 
 // GetPreferredInstallationMethod determines the preferred installation method for an app
 func GetPreferredInstallationMethod(app types.CrossPlatformApp) string {
-	// Check all platforms first (for cross-platform tools)
-	if app.AllPlatforms.InstallMethod != "" {
-		return app.AllPlatforms.InstallMethod
-	}
-
-	// Check current platform specific method
-	config := app.GetOSConfig()
-	if config.InstallMethod != "" {
-		return config.InstallMethod
+	opt := app.SelectedOption()
+	if opt.Provider != "" {
+		return opt.Provider
 	}
 
 	return "manual"

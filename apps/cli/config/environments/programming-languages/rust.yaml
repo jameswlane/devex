@@ -1,9 +1,12 @@
 name: Rust
 description: Rust programming language
 category: Programming Languages
-install_method: mise
-install_command: rust@latest
-uninstall_command: rust
 default: false
-dependencies:
+depends_on:
   - mise
+install:
+  - provider: mise
+    mise:
+      packages: [rust@latest]
+      options:
+        uninstall_command: rust
