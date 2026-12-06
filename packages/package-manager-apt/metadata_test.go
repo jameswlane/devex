@@ -20,7 +20,11 @@ type PluginMetadata struct {
 	Repository  string                 `yaml:"repository"`
 	Platforms   map[string]interface{} `yaml:"platforms"`
 	SDKVersion  string                 `yaml:"sdk_version"`
-	APIVersion  string                 `yaml:"api_version"`
+	APIVersion  int                    `yaml:"api_version"`
+	Provides    []string               `yaml:"provides"`
+	Roles       []string               `yaml:"roles"`
+	Requires    []string               `yaml:"requires"`
+	Schemas     []string               `yaml:"schemas"`
 	Priority    int                    `yaml:"priority"`
 	Tags        []string               `yaml:"tags"`
 }
@@ -73,7 +77,7 @@ func TestMetadataRequiredFields(t *testing.T) {
 	if metadata.SDKVersion == "" {
 		t.Error("sdk_version field is required")
 	}
-	if metadata.APIVersion == "" {
+	if metadata.APIVersion == 0 {
 		t.Error("api_version field is required")
 	}
 }
@@ -142,8 +146,14 @@ func TestMetadataVersionFormat(t *testing.T) {
 	}
 
 	// Check API version format
-	if metadata.APIVersion != "v1" {
-		t.Errorf("api_version should be 'v1' for current API, got: %s", metadata.APIVersion)
+	if metadata.APIVersion != 2 {
+		t.Errorf("api_version should be 2 for current API, got: %d", metadata.APIVersion)
+	}
+	if len(metadata.Provides) == 0 || metadata.Provides[0] != "apt" {
+		t.Errorf("provides should include 'apt', got: %v", metadata.Provides)
+	}
+	if len(metadata.Roles) == 0 || metadata.Roles[0] != "package-manager" {
+		t.Errorf("roles should include 'package-manager', got: %v", metadata.Roles)
 	}
 }
 

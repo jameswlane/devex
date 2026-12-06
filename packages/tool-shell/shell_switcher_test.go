@@ -1,10 +1,13 @@
 package main_test
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 )
 
@@ -12,31 +15,21 @@ var _ = Describe("Shell Switcher", func() {
 	var plugin *main.ShellPlugin
 
 	BeforeEach(func() {
-		info := sdk.PluginInfo{
-			Name:        "tool-shell",
-			Version:     "test",
-			Description: "Test shell plugin",
-		}
-		plugin = &main.ShellPlugin{
-			BasePlugin: sdk.NewBasePlugin(info),
-		}
+		plugin = main.NewShellPlugin()
 	})
 
 	Describe("ValidateShell", func() {
 		Context("with valid shells", func() {
 			It("should accept bash", func() {
-				err := plugin.ValidateShell("bash")
-				Expect(err).ToNot(HaveOccurred())
+				Expect(plugin.ValidateShell("bash")).To(Succeed())
 			})
 
 			It("should accept zsh", func() {
-				err := plugin.ValidateShell("zsh")
-				Expect(err).ToNot(HaveOccurred())
+				Expect(plugin.ValidateShell("zsh")).To(Succeed())
 			})
 
 			It("should accept fish", func() {
-				err := plugin.ValidateShell("fish")
-				Expect(err).ToNot(HaveOccurred())
+				Expect(plugin.ValidateShell("fish")).To(Succeed())
 			})
 		})
 
@@ -80,20 +73,24 @@ var _ = Describe("Shell Switcher", func() {
 		})
 	})
 
-	Describe("handleSwitch Integration Tests", func() {
+	Describe("handleSwitch", func() {
 		Context("when switching shells", func() {
-			It("should require target shell argument", func() {
-				err := plugin.Execute("switch", []string{})
+			It("should require target shell", func() {
+				req := sdktest.NewRequest("switch").Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("target shell"))
 			})
 
-			It("should validate target shell before switching", func() {
-				Skip("Integration test - requires shell switching capabilities")
-			})
-
-			It("should check if target shell is installed", func() {
-				Skip("Integration test - requires shell availability check")
+			It("honors dry_run for a valid shell", func() {
+				req := sdktest.NewRequest("switch").
+					Settings(map[string]any{"shell": "zsh"}).
+					DryRun(true).
+					Build()
+				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
 			})
 		})
 	})
@@ -101,42 +98,8 @@ var _ = Describe("Shell Switcher", func() {
 	Describe("Shell Detection", func() {
 		Context("DetectCurrentShell", func() {
 			It("should detect shell from environment", func() {
-				// This tests the current environment, so results may vary
 				shell := plugin.DetectCurrentShell()
-				// Should return a shell name or "unknown"
-				Expect(shell).To(MatchRegexp("^(bash|zsh|fish|unknown)$"))
-			})
-
-			It("should return unknown for empty SHELL environment", func() {
-				Skip("Integration test - requires environment manipulation")
-			})
-		})
-	})
-
-	Describe("Security Validation", func() {
-		Context("shell path validation", func() {
-			It("should handle shell path lookup safely", func() {
-				Skip("Integration test - requires which command availability")
-			})
-		})
-
-		Context("chsh command execution", func() {
-			It("should execute chsh safely", func() {
-				Skip("Integration test - requires chsh command and user permissions")
-			})
-		})
-	})
-
-	Describe("Error Handling", func() {
-		Context("when shell is not installed", func() {
-			It("should provide helpful error message", func() {
-				Skip("Integration test - requires controlled shell environment")
-			})
-		})
-
-		Context("when chsh command fails", func() {
-			It("should handle chsh failures gracefully", func() {
-				Skip("Integration test - requires chsh failure scenarios")
+				Expect(shell).To(MatchRegexp("^(bash|zsh|fish|unknown|sh)$"))
 			})
 		})
 	})

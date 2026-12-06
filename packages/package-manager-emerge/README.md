@@ -20,9 +20,9 @@ Gentoo Portage emerge package manager plugin for DevEx. Provides source-based pa
 Run plugin operations through `devex plugin run`; the [Operations](#operations) table lists the native command behind each one. Native manager flags are not passed through.
 
 ```bash
-# Install and remove packages
+# Install and uninstall packages
 devex plugin run package-manager-emerge install app-editors/neovim dev-vcs/git
-devex plugin run package-manager-emerge remove app-editors/neovim
+devex plugin run package-manager-emerge uninstall app-editors/neovim
 
 # Synchronize Portage repositories
 devex plugin run package-manager-emerge update
@@ -38,14 +38,14 @@ Portage commands. Mutating operations run with system privileges; search runs as
 | Command | Native command | Privilege |
 | --- | --- | --- |
 | `install` | `emerge --ask=n <atoms>` | system |
-| `remove` | `emerge --ask=n --depclean <atoms>` (removes only packages nothing depends on) | system |
+| `uninstall` | `emerge --ask=n --depclean <atoms>` (removes only packages nothing depends on) | system |
 | `update` | `emerge --ask=n --sync` | system |
+| `upgrade` | `emerge --ask=n --update --deep --newuse @world` | system |
 | `search` | `emerge --searchdesc <phrase>` (name and description) | user |
-| `list` | Unsupported: emerge has no installed-package query. The alternatives (`qlist -I` from app-portage/portage-utils, `equery list '*'` from app-portage/gentoolkit) need packages Portage does not install by default, so the plugin returns this guidance instead of adding a dependency. | n/a (no native call) |
+| `is-installed` | `portageq match / <atom>` per atom | user |
+| `list` | `portageq match / ''` | user |
 
 Package arguments that are empty or start with `-` are rejected before any native command runs.
-
-The plugin does not advertise an `is-installed` query, so `devex status` and uninstall checks report installation state as unknown for this manager instead of probing it.
 
 ## 🚀 Platform Support
 

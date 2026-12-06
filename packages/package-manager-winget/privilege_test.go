@@ -16,8 +16,6 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-// planRecorder is a privilege adapter that records each plan instead of
-// running it, so specs can check the scope the SDK receives on any host.
 type planRecorder struct{ plans []sdk.ExecutionPlan }
 
 func (r *planRecorder) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.OperationIO) error {
@@ -42,7 +40,7 @@ var _ = Describe("winget execution boundary", func() {
 		recorder = sdktest.NewRecorder(GinkgoT())
 		plugin = main.NewWingetPlugin()
 		for _, contract := range contracts {
-			err := plugin.Execute(contract.command, contract.args)
+			_, err := plugin.ExecuteRequest(context.Background(), buildReq(contract.command, contract.scope, contract.items...), nil)
 			Expect(err).To(MatchError(ContainSubstring("winget is not installed or not on PATH; install or update App Installer")), contract.name)
 		}
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
@@ -51,7 +49,8 @@ var _ = Describe("winget execution boundary", func() {
 	It("still validates input before reporting a missing winget", func() {
 		recorder = sdktest.NewRecorder(GinkgoT())
 		plugin = main.NewWingetPlugin()
-		Expect(plugin.Execute("install", []string{"git"})).To(MatchError(ContainSubstring("invalid winget package identifier")))
+		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, "", pkgItems("git")...))
+		Expect(err).To(MatchError(ContainSubstring("invalid winget package identifier")))
 	})
 
 	Context("with a plan-recording adapter", func() {
@@ -70,7 +69,8 @@ var _ = Describe("winget execution boundary", func() {
 				want = sdk.ScopeSystem
 			}
 			It(fmt.Sprintf("hands %s to the platform adapter at %s scope", contract.name, want), func() {
-				Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(contract.command, contract.scope, contract.items...))
+				Expect(err).To(Succeed())
 				Expect(plans.plans).To(HaveLen(len(contract.nativeArgv)))
 				for i, plan := range plans.plans {
 					Expect(plan.Privilege.Scope).To(Equal(want))
@@ -95,7 +95,7 @@ var _ = Describe("winget execution boundary", func() {
 			It(fmt.Sprintf("reports a denied elevation for %s as an authorization error without running winget", contract.name), func() {
 				sudoArgv := append([]string{"-n", "--", "winget"}, contract.nativeArgv[0]...)
 				recorder.Script("sudo", sudoArgv, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
-				err := plugin.Execute(contract.command, contract.args)
+				_, err := plugin.ExecuteRequest(context.Background(), buildReq(contract.command, contract.scope, contract.items...), nil)
 				expectAuthorization(err, sdk.AuthorizationDenied)
 				Expect(err.Error()).NotTo(ContainSubstring("UAC"))
 				Expect(recorder.Calls("winget")).To(BeEmpty())
@@ -103,7 +103,7 @@ var _ = Describe("winget execution boundary", func() {
 
 			It(fmt.Sprintf("requires authorization for %s when no elevation is available", contract.name), func() {
 				sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}
-				err := plugin.Execute(contract.command, contract.args)
+				_, err := plugin.ExecuteRequest(context.Background(), buildReq(contract.command, contract.scope, contract.items...), nil)
 				expectAuthorization(err, sdk.AuthorizationRequired)
 				Expect(recorder.Calls("winget")).To(BeEmpty())
 			})

@@ -2,54 +2,74 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
-	"os/signal"
 	"regexp"
 	"strings"
-	"syscall"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// Execute handles command execution
-func (p *ShellPlugin) Execute(command string, args []string) error {
-	return p.ExecuteContext(context.Background(), command, args)
+// ShellItem is a typed per-item payload accepted by tool-shell commands.
+type ShellItem struct {
+	ID       string   `json:"id,omitempty"`
+	Packages []string `json:"packages,omitempty"`
+	Shell    string   `json:"shell,omitempty"`
+	Action   string   `json:"action,omitempty"`
+	Path     string   `json:"path,omitempty"`
 }
 
-// ExecuteContext handles command execution; the SDK cancels ctx on SIGINT or
-// SIGTERM, so an interrupted Oh My Zsh clone still removes itself.
-func (p *ShellPlugin) ExecuteContext(ctx context.Context, command string, args []string) error {
-	if command != ohMyZshCommand {
-		// Only oh-my-zsh observes ctx; the other commands keep the default
-		// behavior of exiting on SIGINT and SIGTERM.
-		signal.Reset(os.Interrupt, syscall.SIGTERM)
-	}
-
-	// oh-my-zsh validates its own arguments strictly: plugin names against
-	// an allowlist and the theme as a single-quoted rc value.
-	if command == ohMyZshCommand {
-		return p.handleOhMyZsh(ctx, args)
-	}
-
-	// Validate inputs for security
-	if err := p.validateInputs(command, args); err != nil {
-		return err
-	}
-
-	switch command {
-	case "setup":
-		return p.handleSetup(ctx, args)
-	case "switch":
-		return p.handleSwitch(ctx, args)
-	case "config":
-		return p.handleConfig(ctx, args)
-	case "backup":
-		return p.handleBackup(ctx, args)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
-	}
+// ShellSettings holds provider-wide settings for tool-shell commands.
+type ShellSettings struct {
+	SelectedShell string          `json:"selected_shell,omitempty"`
+	Shell         string          `json:"shell,omitempty"`
+	Action        string          `json:"action,omitempty"`
+	Theme         *string         `json:"theme,omitempty"`
+	Plugins       json.RawMessage `json:"plugins,omitempty"`
+	BackupDir     string          `json:"backup_dir,omitempty"`
+	ConfigPath    string          `json:"config_path,omitempty"`
+	Config        map[string]any  `json:"config,omitempty"`
+	Parameters    map[string]any  `json:"parameters,omitempty"`
 }
 
-// DetectCurrentShell detects the current shell from environment variables
+// ShellPlugin implements the Shell configuration plugin over protocol v2.
+type ShellPlugin struct {
+	*sdk.BasePlugin
+	provider *sdk.Provider[ShellItem, ShellSettings]
+}
+
+func (p *ShellPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[ShellItem, ShellSettings](info)
+	prov.Handle("setup", p.handleSetup)
+	prov.Handle("switch", p.handleSwitch)
+	prov.Handle("config", p.handleConfig)
+	prov.Handle("backup", p.handleBackup)
+	prov.Handle(ohMyZshCommand, p.handleOhMyZsh)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
+}
+
+// Info returns the plugin's protocol v2 manifest.
+func (p *ShellPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
+	}
+	return p.BasePlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *ShellPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
+	if err := p.validateCommand(req.Command); err != nil {
+		return nil, err
+	}
+	if p.provider == nil {
+		p.initProvider(p.BasePlugin.Info())
+	}
+	return p.provider.ExecuteRequest(ctx, req, emitter)
+}
+
+// DetectCurrentShell detects the current shell from environment variables.
 func (p *ShellPlugin) DetectCurrentShell() string {
 	shell := os.Getenv("SHELL")
 	if shell == "" {
@@ -61,61 +81,77 @@ func (p *ShellPlugin) DetectCurrentShell() string {
 	return parts[len(parts)-1]
 }
 
-// validateInputs performs security validation on command inputs
-func (p *ShellPlugin) validateInputs(command string, args []string) error {
-	// Check for dangerous shell metacharacters
-	dangerousChars := []string{";", "&", "|", "`", "$", "(", ")", "<", ">", "\\"}
+var (
+	dangerousChars = []string{";", "&", "|", "`", "$", "(", ")", "<", ">", "\\"}
+	dangerousPaths = []string{
+		"/etc/passwd",
+		"/etc/shadow",
+		"/root/",
+		"~/../../../",
+	}
+	maliciousPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`;\s*rm\s+-rf`),
+		regexp.MustCompile(`&&\s*curl.*\|.*sh`),
+		regexp.MustCompile(`\|\|\s*\w+`),
+		regexp.MustCompile(`\$\([^)]*\)`),
+		regexp.MustCompile("`[^`]*`"),
+		regexp.MustCompile(`\.\./`),
+	}
+)
 
-	// Validate command
+func (p *ShellPlugin) validateCommand(command string) error {
 	for _, char := range dangerousChars {
 		if strings.Contains(command, char) {
 			return fmt.Errorf("command contains potentially dangerous character: %s", char)
 		}
 	}
-
-	// Validate all arguments
-	for _, arg := range args {
-		if err := p.validateArgument(arg); err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 
-// validateArgument validates a single argument for security
-func (p *ShellPlugin) validateArgument(arg string) error {
-	// Check for dangerous shell metacharacters
-	dangerousChars := []string{";", "&", "|", "`", "$", "(", ")", "<", ">", "\\"}
+// validatePayload checks user-supplied fields in items and settings for shell
+// metacharacters, dangerous paths, and injection patterns.
+func (p *ShellPlugin) validatePayload(items []ShellItem, settings ShellSettings) error {
+	values := []string{
+		settings.SelectedShell,
+		settings.Shell,
+		settings.Action,
+		settings.BackupDir,
+		settings.ConfigPath,
+	}
+	for _, m := range []map[string]any{settings.Config, settings.Parameters} {
+		for _, v := range m {
+			if s, ok := v.(string); ok {
+				values = append(values, s)
+			}
+		}
+	}
+	for _, item := range items {
+		values = append(values, item.ID, item.Shell, item.Action, item.Path)
+		values = append(values, item.Packages...)
+	}
+	for _, val := range values {
+		if val == "" {
+			continue
+		}
+		if err := p.validateArgument(val); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
+// validateArgument validates a single string for security without echoing raw input.
+func (p *ShellPlugin) validateArgument(arg string) error {
 	for _, char := range dangerousChars {
 		if strings.Contains(arg, char) {
 			return fmt.Errorf("argument contains potentially dangerous character: %s", char)
 		}
 	}
 
-	// Check for dangerous system paths
-	dangerousPaths := []string{
-		"/etc/passwd",
-		"/etc/shadow",
-		"/root/",
-		"~/../../../",
-	}
-
 	for _, path := range dangerousPaths {
 		if strings.Contains(arg, path) {
 			return fmt.Errorf("argument contains potentially dangerous path")
 		}
-	}
-
-	// Check for malicious patterns using regex
-	maliciousPatterns := []*regexp.Regexp{
-		regexp.MustCompile(`;\s*rm\s+-rf`),
-		regexp.MustCompile(`&&\s*curl.*\|.*sh`),
-		regexp.MustCompile(`\|\|\s*\w+`),
-		regexp.MustCompile(`\$\([^)]*\)`),
-		regexp.MustCompile("`[^`]*`"),
-		regexp.MustCompile(`\.\./`), // Directory traversal
 	}
 
 	for _, pattern := range maliciousPatterns {
@@ -125,4 +161,14 @@ func (p *ShellPlugin) validateArgument(arg string) error {
 	}
 
 	return nil
+}
+
+func stringFromMap(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	if s, ok := m[key].(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
 }

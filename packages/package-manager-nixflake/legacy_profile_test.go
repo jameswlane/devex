@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,46 +25,58 @@ var _ = Describe("Nix 2.8 plain profile compatibility", func() {
 	legacyProbe := func() {
 		recorder.Script("nix", []string{"profile", "list", "--json"}, sdktest.Response{ExitCode: 1, Stderr: unsupportedJSON})
 	}
+
 	It("retries the documented 2.8 listing and removes the complete recorded attribute path", func() {
 		legacyProbe()
 		data, err := os.ReadFile(filepath.Join("testdata", "profile-2.8.txt"))
 		Expect(err).NotTo(HaveOccurred())
 		recorder.Script("nix", []string{"profile", "list"}, sdktest.Response{Stdout: string(data)})
-		Expect(main.NewNixflakePlugin().Execute("remove", []string{"spotify"})).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), main.NewNixflakePlugin(), buildReq(sdk.CommandUninstall, pkgItems("spotify")...))
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("nix")).To(Equal([]sdktest.Call{
 			{Args: []string{"profile", "list", "--json"}},
 			{Args: []string{"profile", "list"}},
 			{Args: []string{"profile", "remove", `legacyPackages\.x86_64-linux\.spotify`}},
 		}))
 	})
+
 	It("answers is-installed from the plain 2.8 listing when --json is unsupported", func() {
 		legacyProbe()
 		data, err := os.ReadFile(filepath.Join("testdata", "profile-2.8.txt"))
 		Expect(err).NotTo(HaveOccurred())
 		recorder.Script("nix", []string{"profile", "list"}, sdktest.Response{Stdout: string(data)})
 		plugin := main.NewNixflakePlugin()
-		Expect(plugin.Execute("is-installed", []string{"spotify", "zoom-us"})).To(Succeed())
-		err = plugin.Execute("is-installed", []string{"spotify", "git"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeTrue())
-		Expect(absent.Packages).To(Equal([]string{"git"}))
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("spotify", "zoom-us")...))
+		Expect(err).To(Succeed())
+		Expect(resp.MissingItems()).To(BeEmpty())
+
+		resp, err = sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("spotify", "git")...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.MissingItems()).To(Equal([]string{"git"}))
 		Expect(recorder.Calls("nix")).To(HaveLen(4))
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
+
 	It("does not report absence when the plain listing is malformed or fails", func() {
 		legacyProbe()
 		recorder.Script("nix", []string{"profile", "list"}, sdktest.Response{Stdout: "garbage\n"})
-		err := main.NewNixflakePlugin().Execute("is-installed", []string{"git"})
+		resp, err := sdktest.RunProvider(context.Background(), main.NewNixflakePlugin(), buildReq(sdk.CommandIsInstalled, pkgItems("git")...))
 		Expect(err).To(HaveOccurred())
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeFalse())
+		Expect(resp.MissingItems()).To(BeEmpty())
+
 		recorder.Script("nix", []string{"profile", "list"}, sdktest.Response{ExitCode: 42})
-		Expect(sdk.ExitStatus(main.NewNixflakePlugin().Execute("is-installed", []string{"git"}))).To(Equal(42))
+		var stdout, stderr bytes.Buffer
+		_, code, err := sdktest.RunProviderWithIO(context.Background(), main.NewNixflakePlugin(), buildReq(sdk.CommandIsInstalled, pkgItems("git")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(42))
 	})
+
 	DescribeTable("does not reinterpret native metadata failures as old Nix", func(diagnostic string) {
 		recorder.Script("nix", []string{"profile", "list", "--json"}, sdktest.Response{ExitCode: 42, Stderr: diagnostic})
-		err := main.NewNixflakePlugin().Execute("remove", []string{"git"})
-		Expect(sdk.ExitStatus(err)).To(Equal(42))
+		var stdout, stderr bytes.Buffer
+		_, code, err := sdktest.RunProviderWithIO(context.Background(), main.NewNixflakePlugin(), buildReq(sdk.CommandUninstall, pkgItems("git")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(42))
 		Expect(recorder.Calls("nix")).To(Equal([]sdktest.Call{{Args: []string{"profile", "list", "--json"}}}))
 	},
 		Entry("a non-usage exit with the exact flag diagnostic", unsupportedJSON),
@@ -72,26 +85,33 @@ var _ = Describe("Nix 2.8 plain profile compatibility", func() {
 		Entry("unsupported flag quoted in another error", "error: evaluation failed: error: unrecognised flag '--json'\n"),
 		Entry("unsupported flag followed by other errors", "error: unrecognised flag '--json'\nerror: profile unreadable\n"),
 	)
+
 	It("preserves failure from the older listing without removing anything", func() {
 		legacyProbe()
 		recorder.Script("nix", []string{"profile", "list"}, sdktest.Response{ExitCode: 42, Stderr: "error: cannot read profile\n"})
-		err := main.NewNixflakePlugin().Execute("remove", []string{"git"})
-		Expect(sdk.ExitStatus(err)).To(Equal(42))
+		var stdout, stderr bytes.Buffer
+		_, code, err := sdktest.RunProviderWithIO(context.Background(), main.NewNixflakePlugin(), buildReq(sdk.CommandUninstall, pkgItems("git")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(42))
 		Expect(recorder.Calls("nix")).To(HaveLen(2))
 	})
+
 	It("does not fall back when the native executable cannot be looked up", func() {
 		sdktest.NewRecorder(GinkgoT())
-		Expect(main.NewNixflakePlugin().Execute("remove", []string{"git"})).To(MatchError(ContainSubstring("nix is not available")))
+		_, err := sdktest.RunProvider(context.Background(), main.NewNixflakePlugin(), buildReq(sdk.CommandUninstall, pkgItems("git")...))
+		Expect(err).To(MatchError(ContainSubstring("nix is not available")))
 		Expect(recorder.Calls("nix")).To(BeEmpty())
 	})
+
 	It("does not fall back when the invoking account lookup fails", func() {
 		GinkgoT().Setenv("SUDO_USER", "missing-user")
 		sdk.NewPrivilegeResolver = elevatedResolver(GinkgoT().TempDir())
-		err := main.NewNixflakePlugin().Execute("remove", []string{"git"})
+		_, err := sdktest.RunProvider(context.Background(), main.NewNixflakePlugin(), buildReq(sdk.CommandUninstall, pkgItems("git")...))
 		Expect(err).To(MatchError(ContainSubstring("unknown account")))
 		Expect(recorder.Calls("nix")).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
+
 	It("preserves native launch errors after an unsupported flag probe", func() {
 		legacyProbe()
 		original := sdk.NewCommandContext
@@ -103,17 +123,17 @@ var _ = Describe("Nix 2.8 plain profile compatibility", func() {
 			return cmd
 		}
 		defer func() { sdk.NewCommandContext = original }()
-		err := main.NewNixflakePlugin().Execute("remove", []string{"git"})
+		_, err := main.NewNixflakePlugin().ExecuteRequest(context.Background(), buildReq(sdk.CommandUninstall, pkgItems("git")...), nil)
 		Expect(errors.Is(err, exec.ErrNotFound)).To(BeTrue())
 		Expect(recorder.Calls("nix")).To(HaveLen(1))
 	})
+
 	DescribeTable("never falls back on typed authorization failures", func(afterProbe bool) {
 		calls := 0
 		expected := sdk.NewAuthorizationDeniedError("test authorization denial", 1, fmt.Errorf("permission denied"))
 		sdk.DefaultPrivilegeAdapter = profileFailureAdapter{run: func(_ context.Context, _ sdk.ExecutionPlan, streams sdk.OperationIO) error {
 			calls++
 			if afterProbe && calls == 1 {
-				// A real ExitError from the fake establishes the supported fallback trigger.
 				cmd := exec.Command("/bin/sh", "-c", "exit 1")
 				_, _ = io.WriteString(streams.Stderr, unsupportedJSON)
 				return cmd.Run()
@@ -121,7 +141,7 @@ var _ = Describe("Nix 2.8 plain profile compatibility", func() {
 			_, _ = io.WriteString(streams.Stderr, unsupportedJSON)
 			return expected
 		}}
-		err := main.NewNixflakePlugin().Execute("remove", []string{"git"})
+		_, err := main.NewNixflakePlugin().ExecuteRequest(context.Background(), buildReq(sdk.CommandUninstall, pkgItems("git")...), nil)
 		Expect(err).To(BeIdenticalTo(expected))
 		if afterProbe {
 			Expect(calls).To(Equal(2))
@@ -133,10 +153,12 @@ var _ = Describe("Nix 2.8 plain profile compatibility", func() {
 		Entry("JSON probe", false),
 		Entry("plain listing", true),
 	)
+
 	DescribeTable("rejects malformed plain rows before removal", func(metadata string) {
 		legacyProbe()
 		recorder.Script("nix", []string{"profile", "list"}, sdktest.Response{Stdout: metadata})
-		Expect(main.NewNixflakePlugin().Execute("remove", []string{"git"})).To(MatchError(ContainSubstring("malformed metadata")))
+		_, err := sdktest.RunProvider(context.Background(), main.NewNixflakePlugin(), buildReq(sdk.CommandUninstall, pkgItems("git")...))
+		Expect(err).To(MatchError(ContainSubstring("malformed metadata")))
 		Expect(recorder.Calls("nix")).To(HaveLen(2))
 	},
 		Entry("incomplete row", "0 flake:nixpkgs#legacyPackages.x86_64-linux.git\n"),
@@ -147,10 +169,12 @@ var _ = Describe("Nix 2.8 plain profile compatibility", func() {
 		Entry("duplicate indexes", "0 - - /nix/store/hash-one\n0 - - /nix/store/hash-two\n"),
 		Entry("one valid and one malformed row", "0 flake:nixpkgs#a.git github:nixos/nixpkgs#a.git /nix/store/hash-git\ninvalid\n"),
 	)
+
 	It("fails a short-name lookup without calling removal", func() {
 		legacyProbe()
 		recorder.Script("nix", []string{"profile", "list"}, sdktest.Response{Stdout: "0 - - /nix/store/hash-git\n"})
-		Expect(main.NewNixflakePlugin().Execute("remove", []string{"git"})).To(MatchError(ContainSubstring("not found")))
+		_, err := sdktest.RunProvider(context.Background(), main.NewNixflakePlugin(), buildReq(sdk.CommandUninstall, pkgItems("git")...))
+		Expect(err).To(MatchError(ContainSubstring("not found")))
 		Expect(recorder.Calls("nix")).To(HaveLen(2))
 	})
 })

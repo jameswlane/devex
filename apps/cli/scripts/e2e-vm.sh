@@ -119,8 +119,13 @@ main() {
 	trap cleanup EXIT
 	trap 'exit 130' INT TERM
 
+	build_source_plugins
 	boot_vm
 	upload "$WORK/devex" "$GUEST_DIR/provision.sh" "$GUEST_DIR/desktop-check.sh"
+	install_source_plugins
+	# Keep the staged source plugins instead of downloading the registry's.
+	local guest_env="DEVEX_REGISTRY_CI=1"
+	[[ ! -f "$WORK/plugins.tar.gz" ]] || guest_env+=" DEVEX_SKIP_PLUGIN_DOWNLOAD=1"
 
 	log "installing the $DESKTOP desktop (this takes several minutes)"
 	guest "sudo bash /var/tmp/devex-vm-bin/provision.sh $DESKTOP $GUEST_USER" 2>&1 | tee "$ARTIFACTS/provision.log" >&2
@@ -133,14 +138,14 @@ main() {
 		registry="DEVEX_PLUGIN_REGISTRY_URL=$(printf '%q' "$DEVEX_PLUGIN_REGISTRY_URL")"
 	fi
 	log "running DevEx desktop setup inside the $DESKTOP session"
-	guest "DEVEX_REGISTRY_CI=1 $registry bash /var/tmp/devex-vm-bin/desktop-check.sh apply $DESKTOP" 2>&1 |
+	guest "$guest_env $registry bash /var/tmp/devex-vm-bin/desktop-check.sh apply $DESKTOP" 2>&1 |
 		tee "$ARTIFACTS/apply.log" >&2
 	screenshot 02-session-after-setup
 
 	log "rebooting to verify the settings survive a fresh login"
 	reboot_guest
 	wait_for_session
-	guest "DEVEX_REGISTRY_CI=1 bash /var/tmp/devex-vm-bin/desktop-check.sh verify $DESKTOP" 2>&1 | tee "$ARTIFACTS/verify.log" >&2
+	guest "$guest_env bash /var/tmp/devex-vm-bin/desktop-check.sh verify $DESKTOP" 2>&1 | tee "$ARTIFACTS/verify.log" >&2
 	screenshot 03-session-after-relogin
 }
 

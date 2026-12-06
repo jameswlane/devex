@@ -9,6 +9,7 @@ import (
 
 	main "github.com/jameswlane/devex/packages/package-manager-nixpkgs"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -29,7 +30,6 @@ var _ = Describe("Nix execution after sudo policy changes", func() {
 		GinkgoT().Setenv("PATH", bin)
 		GinkgoT().Setenv("SUDO_USER", "builder")
 		Expect(os.WriteFile(filepath.Join(bin, "nix-env"), []byte("#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$HOME\" \"$USER\" \"$LOGNAME\" \"$@\" >> \"$LOG\"\n"), 0o700)).To(Succeed())
-		// Simulate sudoers secure_path and runcwd before executing its target.
 		Expect(os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\n[ \"$1\" = -n ] && shift\n[ \"$1\" = -H ] && shift\n[ \"$1\" = -u ] && shift 2\n[ \"$1\" = -- ] && shift\nPATH=/usr/bin:/bin\nexport PATH\ncd /\nexec \"$@\"\n"), 0o700)).To(Succeed())
 		resolver, adapter, command := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter, sdk.NewCommandContext
 		defer func() {
@@ -41,8 +41,10 @@ var _ = Describe("Nix execution after sudo policy changes", func() {
 		sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{}
 		sdk.NewCommandContext = exec.CommandContext
 		plugin := main.NewNixpkgsPlugin()
-		Expect(plugin.ExecuteContext(context.Background(), "list", nil)).To(Succeed())
-		Expect(plugin.ExecuteContext(context.Background(), "install", []string{"git"})).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandList))
+		Expect(err).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, pkgItems("git")...))
+		Expect(err).To(Succeed())
 		data, err := os.ReadFile(log)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.Split(strings.TrimSpace(string(data)), "\n")).To(Equal([]string{caller, root, "builder", "builder", "--query", "--installed", caller, root, "builder", "builder", "--install", "git"}))

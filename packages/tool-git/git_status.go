@@ -8,13 +8,16 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// HandleStatus displays the current Git configuration and version information
-func (p *GitPlugin) HandleStatus(ctx context.Context, args []string) error {
+// handleStatus displays the current Git configuration and version information via protocol v2.
+func (p *GitPlugin) handleStatus(_ context.Context, _ *sdk.CommandContext, _ []GitItem, _ GitSettings) ([]sdk.Result, error) {
+	if err := p.ensureGitAvailable(); err != nil {
+		return nil, err
+	}
 	fmt.Println("Git Configuration Status:")
 
 	// Show Git version
 	if err := p.ShowGitVersion(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Show user configuration
@@ -26,7 +29,7 @@ func (p *GitPlugin) HandleStatus(ctx context.Context, args []string) error {
 	// Show installed aliases count
 	p.ShowAliasesCount()
 
-	return nil
+	return []sdk.Result{{Item: "git", Status: sdk.StatusInstalled}}, nil
 }
 
 // ShowGitVersion displays the installed Git version

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // Selection kinds the plugin passes to zypper's --type option.
@@ -12,7 +14,40 @@ const (
 	kindPattern = "pattern"
 )
 
-// selection is a validated install, remove or is-installed request: one
+// ZypperItem is the per-item payload accepted by the Zypper plugin.
+type ZypperItem struct {
+	sdk.PackagesItem
+	Type  string `json:"type,omitempty"`
+	Query string `json:"query,omitempty"`
+}
+
+func (i ZypperItem) effectivePackages() []string {
+	if len(i.Packages) > 0 {
+		return i.Packages
+	}
+	if i.ID != "" {
+		return []string{i.ID}
+	}
+	return nil
+}
+
+func (i ZypperItem) itemID() string {
+	if i.ID != "" {
+		return i.ID
+	}
+	if len(i.Packages) > 0 {
+		return i.Packages[0]
+	}
+	return i.Query
+}
+
+// ZypperSettings holds provider-wide settings for Zypper commands.
+type ZypperSettings struct {
+	Type  string `json:"type,omitempty"`
+	Query string `json:"query,omitempty"`
+}
+
+// selection is a validated install, uninstall, or is-installed request: one
 // resolvable kind and the identifiers of that kind.
 type selection struct {
 	kind  string
@@ -20,44 +55,77 @@ type selection struct {
 }
 
 // exactName matches a package or pattern name, as is-installed queries them
-// exactly. Install and remove also accept zypper's version relations.
+// exactly. Install and uninstall also accept zypper's version relations.
 var exactName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9+_.:-]*$`)
 
 // packageSpec matches a name with an optional version relation, such as
 // git>=2.40 or vim=9.1.
 var packageSpec = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9+_.:-]*(?:(?:<|<=|=|>=|>)[A-Za-z0-9+_.:~-]+)?$`)
 
-// parseSelection reads the --type/-t option (default package) and the
-// identifiers. One kind applies to the whole request, as in zypper itself.
-func parseSelection(args []string) (selection, error) {
+// parseSelection resolves the type option (from settings, item.Type, or
+// item.Options["type"], defaulting to package) and validates all identifiers.
+// One kind applies to the whole request, as in zypper itself.
+func parseSelection(items []ZypperItem, settings ZypperSettings) (selection, error) {
 	sel := selection{}
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		value, isType, err := typeOption(args, &i)
-		if err != nil {
+	applyKind := func(value string) error {
+		if value != kindPackage && value != kindPattern {
+			return fmt.Errorf("unsupported zypper type %q: use package or pattern", value)
+		}
+		if sel.kind != "" && sel.kind != value {
+			return fmt.Errorf("a request selects one type; got %s and %s", sel.kind, value)
+		}
+		sel.kind = value
+		return nil
+	}
+
+	if settings.Type != "" {
+		if err := applyKind(settings.Type); err != nil {
 			return sel, err
 		}
-		if isType {
-			if value != kindPackage && value != kindPattern {
-				return sel, fmt.Errorf("unsupported zypper type %q: use package or pattern", value)
-			}
-			if sel.kind != "" && sel.kind != value {
-				return sel, fmt.Errorf("a request selects one type; got %s and %s", sel.kind, value)
-			}
-			sel.kind = value
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			return sel, fmt.Errorf("invalid package name: %q", arg)
-		}
-		sel.names = append(sel.names, arg)
 	}
+
+	if len(items) == 0 {
+		return sel, fmt.Errorf("no packages specified")
+	}
+
+	seen := make(map[string]bool)
+	for _, item := range items {
+		if item.Type != "" {
+			if err := applyKind(item.Type); err != nil {
+				return sel, err
+			}
+		}
+		if rawType, ok := item.Options["type"]; ok {
+			typeStr, isStr := rawType.(string)
+			if !isStr || strings.TrimSpace(typeStr) == "" {
+				return sel, fmt.Errorf("option --type requires a value")
+			}
+			if err := applyKind(typeStr); err != nil {
+				return sel, err
+			}
+		}
+		pkgs := item.effectivePackages()
+		if len(pkgs) == 0 {
+			return sel, fmt.Errorf("invalid package name: %q", item.ID)
+		}
+		for _, name := range pkgs {
+			if strings.HasPrefix(name, "-") {
+				return sel, fmt.Errorf("invalid package name: %q", name)
+			}
+			if !seen[name] {
+				seen[name] = true
+				sel.names = append(sel.names, name)
+			}
+		}
+	}
+
 	if sel.kind == "" {
 		sel.kind = kindPackage
 	}
 	if len(sel.names) == 0 {
 		return sel, fmt.Errorf("no packages specified")
 	}
+
 	valid := packageSpec
 	if sel.kind == kindPattern {
 		valid = exactName
@@ -68,21 +136,4 @@ func parseSelection(args []string) (selection, error) {
 		}
 	}
 	return sel, nil
-}
-
-// typeOption recognizes --type=V, --type V and -t V at args[*i], advancing *i
-// past a separate value.
-func typeOption(args []string, i *int) (string, bool, error) {
-	arg := args[*i]
-	if value, ok := strings.CutPrefix(arg, "--type="); ok {
-		return value, true, nil
-	}
-	if arg != "--type" && arg != "-t" {
-		return "", false, nil
-	}
-	if *i+1 >= len(args) {
-		return "", true, fmt.Errorf("option %s requires a value", arg)
-	}
-	*i++
-	return args[*i], true, nil
 }

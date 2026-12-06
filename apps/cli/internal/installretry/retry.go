@@ -3,6 +3,7 @@ package installretry
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
 
@@ -74,15 +76,33 @@ var managers = map[string]struct {
 
 // Eligible deliberately excludes arbitrary scripts, updates, removal, and other
 // managers until their native failure and idempotency contracts are verified.
-func Eligible(plugin string, args []string) (Manager, bool) {
+func Eligible(plugin string, req sdk.Request) (Manager, bool) {
 	entry, ok := managers[plugin]
-	if !ok || len(args) < 2 || args[0] != "install" {
+	if !ok || req.Command != sdk.CommandInstall || len(req.Items) == 0 {
 		return Manager{}, false
 	}
-	for _, arg := range args[1:] {
-		if !entry.identifier.MatchString(arg) || strings.HasSuffix(arg, "-") || (entry.manager.Name == DNF.Name && strings.HasSuffix(arg, ".rpm")) {
+	pkgCount := 0
+	for _, raw := range req.Items {
+		var item sdk.PackagesItem
+		if err := json.Unmarshal(raw, &item); err != nil {
 			return Manager{}, false
 		}
+		if len(item.Options) > 0 {
+			return Manager{}, false
+		}
+		pkgs := item.Packages
+		if len(pkgs) == 0 && item.ID != "" {
+			pkgs = []string{item.ID}
+		}
+		for _, pkg := range pkgs {
+			pkgCount++
+			if !entry.identifier.MatchString(pkg) || strings.HasSuffix(pkg, "-") || (entry.manager.Name == DNF.Name && strings.HasSuffix(pkg, ".rpm")) {
+				return Manager{}, false
+			}
+		}
+	}
+	if pkgCount == 0 {
+		return Manager{}, false
 	}
 	return entry.manager, true
 }

@@ -65,12 +65,12 @@ Both `update` and `upgrade` run `snap refresh`.
 | Command | Native command | Privilege |
 | --- | --- | --- |
 | `install` | `snap install [--classic] [--channel=<ch>] <snaps>`; options come from the app definition and are forwarded unchanged | sudo (system) |
-| `remove` | `snap remove <snaps>` | sudo (system) |
+| `uninstall` | `snap remove <snaps>` | sudo (system) |
 | `update` | `snap refresh [snaps]` | sudo (system) |
 | `upgrade` | `snap refresh` | sudo (system) |
 | `search` | `snap find <phrase>` | none |
 | `list` | `snap list` | none |
-| `is-installed` | `snap list`, matched on the Name column; exits with the SDK not-installed status for missing snaps | none |
+| `is-installed` | `snap list`, matched on the Name column; reports per-item `not_installed` results for missing snaps | none |
 
 snap never prompts, so unattended mode (`CI=true`, `DEVEX_UNATTENDED=1`) adds no
 flags; mutations use `sudo -n` and fail fast when authorization is unavailable.

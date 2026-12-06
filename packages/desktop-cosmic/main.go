@@ -1,8 +1,7 @@
 package main
 
-// Build timestamp: 2025-09-03 17:41:19
-
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,20 +14,42 @@ import (
 
 var version = "dev" // Set by goreleaser
 
-// CosmicPlugin implements COSMIC desktop environment configuration
-type CosmicPlugin struct {
-	*sdk.BasePlugin
+// CosmicItem is a typed per-item payload accepted by desktop-cosmic commands.
+type CosmicItem struct {
+	ID    string `json:"id,omitempty"`
+	Path  string `json:"path,omitempty"`
+	Theme string `json:"theme,omitempty"`
 }
 
-// NewCosmicPlugin creates a new COSMIC plugin
+// CosmicSettings holds provider-wide settings for desktop-cosmic commands.
+type CosmicSettings struct {
+	Wallpaper  string `json:"wallpaper,omitempty"`
+	Theme      string `json:"theme,omitempty"`
+	Path       string `json:"path,omitempty"`
+	BackupDir  string `json:"backup_dir,omitempty"`
+	BackupFile string `json:"backup_file,omitempty"`
+}
+
+// CosmicPlugin implements COSMIC desktop environment configuration over protocol v2.
+type CosmicPlugin struct {
+	*sdk.BasePlugin
+	provider *sdk.Provider[CosmicItem, CosmicSettings]
+}
+
+// NewCosmicPlugin creates a new COSMIC plugin wired for protocol v2.
 func NewCosmicPlugin() *CosmicPlugin {
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "desktop-cosmic",
 		Version:     version,
 		Description: "COSMIC desktop environment configuration for DevEx",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"desktop", "cosmic", "linux", "system76", "rust"},
+		Provides:    []string{"cosmic"},
+		Roles:       []string{"desktop"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        "configure",
@@ -68,46 +89,94 @@ func NewCosmicPlugin() *CosmicPlugin {
 		},
 	}
 
-	return &CosmicPlugin{
+	plugin := &CosmicPlugin{
 		BasePlugin: sdk.NewBasePlugin(info),
+	}
+	plugin.initProvider(info)
+	return plugin
+}
+
+func (p *CosmicPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[CosmicItem, CosmicSettings](info)
+	prov.Handle("configure", p.handleConfigure)
+	prov.Handle("set-background", p.handleSetBackground)
+	prov.Handle("configure-panel", p.handleConfigurePanel)
+	prov.Handle("configure-comp", p.handleConfigureComp)
+	prov.Handle("apply-theme", p.handleApplyTheme)
+	prov.Handle("backup", p.handleBackup)
+	prov.Handle("restore", p.handleRestore)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
+}
+
+// Info returns the plugin's protocol v2 manifest.
+func (p *CosmicPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
+	}
+	return p.BasePlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request.
+func (p *CosmicPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
+	if p.provider == nil {
+		p.initProvider(p.BasePlugin.Info())
+	}
+	return p.provider.ExecuteRequest(ctx, req, emitter)
+}
+
+func (p *CosmicPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, _ []CosmicItem, _ CosmicSettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        p.Info().Name,
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
+	switch targetCommand {
+	case "configure":
+		for _, name := range []string{"com.system76.CosmicPanel.ron", "com.system76.CosmicBackground.ron", "com.system76.CosmicComp.ron"} {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: filepath.Join(configDir, name),
+				Scope:  sdk.ScopeUser,
+				Detail: "Write COSMIC configuration file",
+			})
+		}
+		return desc, nil
+	case "configure-panel":
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionFile,
+			Target: filepath.Join(configDir, "com.system76.CosmicPanel.ron"),
+			Scope:  sdk.ScopeUser,
+			Detail: "Write COSMIC panel configuration file",
+		})
+		return desc, nil
+	case "configure-comp":
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionFile,
+			Target: filepath.Join(configDir, "com.system76.CosmicComp.ron"),
+			Scope:  sdk.ScopeUser,
+			Detail: "Write COSMIC compositor configuration file",
+		})
+		return desc, nil
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
 }
 
-// Execute handles command execution
-func (p *CosmicPlugin) Execute(command string, args []string) error {
-	// Check if COSMIC is available
+func (p *CosmicPlugin) requireCosmic() error {
 	if !isCosmicAvailable() {
 		return fmt.Errorf("COSMIC desktop environment is not available on this system")
 	}
-
-	switch command {
-	case "configure":
-		return p.handleConfigure(args)
-	case "set-background":
-		return p.handleSetBackground(args)
-	case "configure-panel":
-		return p.handleConfigurePanel(args)
-	case "configure-comp":
-		return p.handleConfigureComp(args)
-	case "apply-theme":
-		return p.handleApplyTheme(args)
-	case "backup":
-		return p.handleBackup(args)
-	case "restore":
-		return p.handleRestore(args)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
-	}
+	return nil
 }
 
-// isCosmicAvailable checks if COSMIC is available
+// isCosmicAvailable checks if COSMIC is available.
 func isCosmicAvailable() bool {
-	// Check if cosmic-settings is available
 	if !sdk.CommandExists("cosmic-settings") && !sdk.CommandExists("cosmic-panel") {
 		return false
 	}
-
-	// Check if we're in a COSMIC session
 	desktop := os.Getenv("XDG_CURRENT_DESKTOP")
 	sessionType := os.Getenv("XDG_SESSION_DESKTOP")
 	compositor := os.Getenv("XDG_SESSION_TYPE")
@@ -117,56 +186,56 @@ func isCosmicAvailable() bool {
 		(compositor == "wayland" && sdk.CommandExists("cosmic-comp"))
 }
 
-// handleConfigure applies comprehensive COSMIC configuration
-func (p *CosmicPlugin) handleConfigure(args []string) error {
+func (p *CosmicPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext, _ []CosmicItem, _ CosmicSettings) ([]sdk.Result, error) {
+	if err := p.requireCosmic(); err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "configure", Status: sdk.StatusPlanned}}, nil
+	}
 	fmt.Println("Configuring COSMIC desktop environment...")
 
-	// Create COSMIC config directories if they don't exist
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	if err := os.MkdirAll(configDir, 0755); err != nil {
-		return fmt.Errorf("failed to create COSMIC config directory: %w", err)
+		return nil, fmt.Errorf("failed to create COSMIC config directory: %w", err)
 	}
-
-	// Basic COSMIC configuration
 	fmt.Println("✓ Created COSMIC configuration directory")
 
-	// Configure panel
 	var batch settingsBatch
+	var changes []sdk.Change
 	if err := batch.record(p.configureCosmicPanel()); err != nil {
 		fmt.Printf("Warning: Failed to configure panel: %v\n", err)
 	} else {
 		fmt.Println("✓ Configured COSMIC panel")
+		changes = append(changes, sdk.Change{Kind: "file", Action: "write", Name: filepath.Join(configDir, "com.system76.CosmicPanel.ron")})
 	}
-
-	// Configure desktop settings
 	if err := batch.record(p.configureCosmicDesktop()); err != nil {
 		fmt.Printf("Warning: Failed to configure desktop: %v\n", err)
 	} else {
 		fmt.Println("✓ Configured COSMIC desktop")
+		changes = append(changes, sdk.Change{Kind: "file", Action: "write", Name: filepath.Join(configDir, "com.system76.CosmicBackground.ron")})
 	}
-
-	// Configure compositor settings
 	if err := batch.record(p.configureCosmicCompositor()); err != nil {
 		fmt.Printf("Warning: Failed to configure compositor: %v\n", err)
 	} else {
 		fmt.Println("✓ Configured COSMIC compositor")
+		changes = append(changes, sdk.Change{Kind: "file", Action: "write", Name: filepath.Join(configDir, "com.system76.CosmicComp.ron")})
 	}
 
 	if err := batch.err("cosmic configuration"); err != nil {
-		return err
+		return nil, err
 	}
 
 	fmt.Println("COSMIC configuration complete!")
 	fmt.Println("Note: COSMIC is still in alpha. Some features may be experimental.")
-	return nil
+	return []sdk.Result{{Item: "configure", Status: sdk.StatusInstalled, Changes: changes}}, nil
 }
 
-// configureCosmicPanel creates basic panel configuration
+// configureCosmicPanel creates basic panel configuration.
 func (p *CosmicPlugin) configureCosmicPanel() error {
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	panelConfig := filepath.Join(configDir, "com.system76.CosmicPanel.ron")
 
-	// Basic COSMIC panel configuration in RON format
 	panelSettings := `(
     output: "default",
     layer: Top,
@@ -221,12 +290,11 @@ func (p *CosmicPlugin) configureCosmicPanel() error {
 	return os.WriteFile(panelConfig, []byte(panelSettings), 0644)
 }
 
-// configureCosmicDesktop creates basic desktop configuration
+// configureCosmicDesktop creates basic desktop configuration.
 func (p *CosmicPlugin) configureCosmicDesktop() error {
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	desktopConfig := filepath.Join(configDir, "com.system76.CosmicBackground.ron")
 
-	// Basic COSMIC desktop configuration
 	desktopSettings := `(
     wallpaper: Some("/usr/share/backgrounds/cosmic/default.png"),
     mode: Zoom,
@@ -236,12 +304,11 @@ func (p *CosmicPlugin) configureCosmicDesktop() error {
 	return os.WriteFile(desktopConfig, []byte(desktopSettings), 0644)
 }
 
-// configureCosmicCompositor creates basic compositor configuration
+// configureCosmicCompositor creates basic compositor configuration.
 func (p *CosmicPlugin) configureCosmicCompositor() error {
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	compConfig := filepath.Join(configDir, "com.system76.CosmicComp.ron")
 
-	// Basic COSMIC compositor configuration
 	compSettings := `(
     border_radius: 12,
     gaps: (
@@ -253,7 +320,7 @@ func (p *CosmicPlugin) configureCosmicCompositor() error {
     cursor_follows_focus: false,
     workspaces: [
         "Workspace 1",
-        "Workspace 2", 
+        "Workspace 2",
         "Workspace 3",
         "Workspace 4",
     ],
@@ -262,30 +329,28 @@ func (p *CosmicPlugin) configureCosmicCompositor() error {
 	return os.WriteFile(compConfig, []byte(compSettings), 0644)
 }
 
-// handleSetBackground sets the desktop wallpaper
-func (p *CosmicPlugin) handleSetBackground(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("please provide a path to the wallpaper image")
+func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := p.requireCosmic(); err != nil {
+		return nil, err
 	}
-
-	wallpaperPath := args[0]
-
-	// Check if file exists
+	wallpaperPath := firstNonEmpty(settings.Wallpaper, settings.Path, itemPath(items))
+	if wallpaperPath == "" {
+		return nil, fmt.Errorf("please provide a path to the wallpaper image")
+	}
 	if _, err := os.Stat(wallpaperPath); err != nil {
-		return fmt.Errorf("wallpaper file not found: %s", wallpaperPath)
+		return nil, fmt.Errorf("wallpaper file not found: %s", wallpaperPath)
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: wallpaperPath, Status: sdk.StatusPlanned}}, nil
 	}
 
-	// Get absolute path
 	absPath, err := filepath.Abs(wallpaperPath)
 	if err != nil {
-		return fmt.Errorf("failed to get absolute path: %w", err)
+		return nil, fmt.Errorf("failed to get absolute path: %w", err)
 	}
 
-	// Update COSMIC background configuration
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	desktopConfig := filepath.Join(configDir, "com.system76.CosmicBackground.ron")
-
-	// Create new background config
 	backgroundSettings := fmt.Sprintf(`(
     wallpaper: Some("%s"),
     mode: Zoom,
@@ -293,52 +358,78 @@ func (p *CosmicPlugin) handleSetBackground(args []string) error {
 )`, absPath)
 
 	if err := os.WriteFile(desktopConfig, []byte(backgroundSettings), 0644); err != nil {
-		return fmt.Errorf("failed to set wallpaper: %w", err)
+		return nil, fmt.Errorf("failed to set wallpaper: %w", err)
 	}
 
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
 	fmt.Println("Note: You may need to restart COSMIC for changes to take effect.")
-	return nil
+	return []sdk.Result{{
+		Item:    wallpaperPath,
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: desktopConfig}},
+	}}, nil
 }
 
-// handleConfigurePanel configures the COSMIC panel
-func (p *CosmicPlugin) handleConfigurePanel(args []string) error {
+func (p *CosmicPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandContext, _ []CosmicItem, _ CosmicSettings) ([]sdk.Result, error) {
+	if err := p.requireCosmic(); err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "configure-panel", Status: sdk.StatusPlanned}}, nil
+	}
 	fmt.Println("Configuring COSMIC panel...")
 
 	if err := p.configureCosmicPanel(); err != nil {
-		return fmt.Errorf("failed to configure panel: %w", err)
+		return nil, fmt.Errorf("failed to configure panel: %w", err)
 	}
 
 	fmt.Println("Panel configuration complete!")
 	fmt.Println("Note: You may need to restart cosmic-panel for changes to take effect:")
 	fmt.Println("  systemctl --user restart cosmic-panel")
-	return nil
+	return []sdk.Result{{
+		Item:    "configure-panel",
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: filepath.Join(os.Getenv("HOME"), ".config", "cosmic", "com.system76.CosmicPanel.ron")}},
+	}}, nil
 }
 
-// handleConfigureComp configures the COSMIC compositor
-func (p *CosmicPlugin) handleConfigureComp(args []string) error {
+func (p *CosmicPlugin) handleConfigureComp(_ context.Context, cc *sdk.CommandContext, _ []CosmicItem, _ CosmicSettings) ([]sdk.Result, error) {
+	if err := p.requireCosmic(); err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "configure-comp", Status: sdk.StatusPlanned}}, nil
+	}
 	fmt.Println("Configuring COSMIC compositor...")
 
 	if err := p.configureCosmicCompositor(); err != nil {
-		return fmt.Errorf("failed to configure compositor: %w", err)
+		return nil, fmt.Errorf("failed to configure compositor: %w", err)
 	}
 
 	fmt.Println("Compositor configuration complete!")
 	fmt.Println("Note: You may need to restart the compositor for changes to take effect:")
 	fmt.Println("  systemctl --user restart cosmic-comp")
-	return nil
+	return []sdk.Result{{
+		Item:    "configure-comp",
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: filepath.Join(os.Getenv("HOME"), ".config", "cosmic", "com.system76.CosmicComp.ron")}},
+	}}, nil
 }
 
-// handleApplyTheme applies COSMIC themes
-func (p *CosmicPlugin) handleApplyTheme(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("please provide a theme name (light/dark)")
+func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := p.requireCosmic(); err != nil {
+		return nil, err
 	}
-
-	themeName := strings.ToLower(args[0])
+	rawTheme := firstNonEmpty(settings.Theme, itemTheme(items))
+	if rawTheme == "" {
+		return nil, fmt.Errorf("please provide a theme name (light/dark)")
+	}
+	themeName := strings.ToLower(rawTheme)
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: themeName, Status: sdk.StatusPlanned}}, nil
+	}
 	fmt.Printf("Applying theme: %s\n", themeName)
 
-	// COSMIC theme configuration
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	themeConfig := filepath.Join(configDir, "com.system76.CosmicTheme.ron")
 
@@ -358,24 +449,32 @@ func (p *CosmicPlugin) handleApplyTheme(args []string) error {
 	}
 
 	if err := os.WriteFile(themeConfig, []byte(themeSettings), 0644); err != nil {
-		return fmt.Errorf("failed to apply theme: %w", err)
+		return nil, fmt.Errorf("failed to apply theme: %w", err)
 	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
 	fmt.Println("Note: You may need to restart COSMIC session for theme changes to take effect.")
-	return nil
+	return []sdk.Result{{
+		Item:    themeName,
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: themeConfig}},
+	}}, nil
 }
 
-// handleBackup creates a backup of COSMIC settings
-func (p *CosmicPlugin) handleBackup(args []string) error {
-	backupDir := filepath.Join(sdk.PathsForHome("").Backups(), "cosmic")
-	if len(args) > 0 {
-		backupDir = args[0]
+func (p *CosmicPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := p.requireCosmic(); err != nil {
+		return nil, err
+	}
+	backupDir := firstNonEmpty(settings.BackupDir, settings.Path, itemPath(items))
+	if backupDir == "" {
+		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "cosmic")
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "backup", Status: sdk.StatusPlanned}}, nil
 	}
 
-	// Create backup directory
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
-		return fmt.Errorf("failed to create backup directory: %w", err)
+		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
 	timestamp := strings.ReplaceAll(strings.ReplaceAll(strings.Split(time.Now().Format(time.RFC3339), "T")[0], ":", "-"), " ", "_")
@@ -383,27 +482,32 @@ func (p *CosmicPlugin) handleBackup(args []string) error {
 
 	fmt.Printf("Creating backup at: %s\n", backupFile)
 
-	// Create tar.gz backup of COSMIC config directory
-	cmd := exec.Command("tar", "-czf", backupFile, "-C", filepath.Join(os.Getenv("HOME"), ".config"), "cosmic")
+	cmd := exec.CommandContext(ctx, "tar", "-czf", backupFile, "-C", filepath.Join(os.Getenv("HOME"), ".config"), "cosmic")
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to create backup: %w", err)
+		return nil, fmt.Errorf("failed to create backup: %w", err)
 	}
 
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
-	return nil
+	return []sdk.Result{{
+		Item:    "backup",
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "file", Action: "create", Name: backupFile}},
+	}}, nil
 }
 
-// handleRestore restores COSMIC settings from backup
-func (p *CosmicPlugin) handleRestore(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("please provide path to backup file")
+func (p *CosmicPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := p.requireCosmic(); err != nil {
+		return nil, err
 	}
-
-	backupFile := args[0]
-
-	// Check if file exists
+	backupFile := firstNonEmpty(settings.BackupFile, settings.Path, itemPath(items))
+	if backupFile == "" {
+		return nil, fmt.Errorf("please provide path to backup file")
+	}
 	if _, err := os.Stat(backupFile); err != nil {
-		return fmt.Errorf("backup file not found: %s", backupFile)
+		return nil, fmt.Errorf("backup file not found: %s", backupFile)
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
 	}
 
 	fmt.Printf("Restoring from backup: %s\n", backupFile)
@@ -412,25 +516,50 @@ func (p *CosmicPlugin) handleRestore(args []string) error {
 
 	var response string
 	if _, err := fmt.Scanln(&response); err != nil {
-		return fmt.Errorf("failed to read user input: %w", err)
+		return nil, fmt.Errorf("failed to read user input: %w", err)
 	}
 	if strings.ToLower(response) != "y" {
 		fmt.Println("Restore cancelled.")
-		return nil
+		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}
 
-	// Extract backup to config directory
-	cmd := exec.Command("tar", "-xzf", backupFile, "-C", filepath.Join(os.Getenv("HOME"), ".config"))
+	cmd := exec.CommandContext(ctx, "tar", "-xzf", backupFile, "-C", filepath.Join(os.Getenv("HOME"), ".config"))
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to restore settings: %w", err)
+		return nil, fmt.Errorf("failed to restore settings: %w", err)
 	}
 
 	fmt.Println("✓ Settings restored successfully!")
 	fmt.Println("You may need to restart COSMIC session for all changes to take effect.")
-	return nil
+	return []sdk.Result{{
+		Item:    backupFile,
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: "file", Action: "restore", Name: backupFile}},
+	}}, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func itemPath(items []CosmicItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return firstNonEmpty(items[0].Path, items[0].ID)
+}
+
+func itemTheme(items []CosmicItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return firstNonEmpty(items[0].Theme, items[0].ID)
 }
 
 func main() {
-	plugin := NewCosmicPlugin()
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewCosmicPlugin())
 }

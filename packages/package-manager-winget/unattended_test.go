@@ -20,8 +20,10 @@ var _ = Describe("Unattended winget execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewWingetPlugin()
 
-		for _, command := range []string{"install", "upgrade", "remove"} {
-			err := plugin.Execute(command, []string{"Git.Git"})
+		for _, command := range []string{sdk.CommandInstall, sdk.CommandUpgrade, sdk.CommandUninstall} {
+			req := buildReq(command, "", pkgItems("Git.Git")...)
+			req.Options.Unattended = true
+			_, err := plugin.ExecuteRequest(context.Background(), req, nil)
 			var auth *sdk.AuthorizationError
 			Expect(errors.As(err, &auth)).To(BeTrue(), "%s: expected authorization error, got %v", command, err)
 			Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired), command)
@@ -34,7 +36,7 @@ var _ = Describe("Unattended winget execution", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "winget")
 		plugin := main.NewWingetPlugin()
 
-		err := plugin.ExecuteContext(sdk.WithUnattended(context.Background()), "install", []string{"Git.Git"})
+		_, err := plugin.ExecuteRequest(sdk.WithUnattended(context.Background()), buildReq(sdk.CommandInstall, "", pkgItems("Git.Git")...), nil)
 		var auth *sdk.AuthorizationError
 		Expect(errors.As(err, &auth)).To(BeTrue(), "expected authorization error, got %v", err)
 		Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired))
@@ -47,12 +49,17 @@ var _ = Describe("Unattended winget execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewWingetPlugin()
 
-		Expect(plugin.Execute("install", []string{"--scope=user", "Git.Git"})).To(Succeed())
-		Expect(plugin.Execute("upgrade", []string{"--scope=user", "Git.Git"})).To(Succeed())
-		Expect(plugin.Execute("remove", []string{"--scope=user", "Git.Git"})).To(Succeed())
-		Expect(plugin.Execute("install", []string{"--scope=machine", "Docker.DockerDesktop"})).To(Succeed())
-		Expect(plugin.Execute("is-installed", []string{"Git.Git"})).To(Succeed())
-		Expect(plugin.Execute("update", nil)).To(Succeed())
+		for _, req := range []sdk.Request{
+			sdktest.NewRequest(sdk.CommandInstall).Scope("user").Item(sdk.PackagesItem{ID: "Git.Git", Packages: []string{"Git.Git"}}).Unattended(true).Build(),
+			sdktest.NewRequest(sdk.CommandUpgrade).Scope("user").Item(sdk.PackagesItem{ID: "Git.Git", Packages: []string{"Git.Git"}}).Unattended(true).Build(),
+			sdktest.NewRequest(sdk.CommandUninstall).Scope("user").Item(sdk.PackagesItem{ID: "Git.Git", Packages: []string{"Git.Git"}}).Unattended(true).Build(),
+			sdktest.NewRequest(sdk.CommandInstall).Scope("machine").Item(sdk.PackagesItem{ID: "Docker.DockerDesktop", Packages: []string{"Docker.DockerDesktop"}}).Unattended(true).Build(),
+			sdktest.NewRequest(sdk.CommandIsInstalled).Item(sdk.PackagesItem{ID: "Git.Git", Packages: []string{"Git.Git"}}).Unattended(true).Build(),
+			sdktest.NewRequest("update").Unattended(true).Build(),
+		} {
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(Succeed())
+		}
 		Expect(recorder.Calls("winget")).To(HaveLen(6))
 	})
 })

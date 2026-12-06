@@ -12,8 +12,10 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// configurationPluginExecutor runs a plugin through the bootstrap, which
+// updates a plugin built for an older protocol before running it.
 type configurationPluginExecutor interface {
-	ExecutePluginWithIO(context.Context, string, []string, sdk.OperationIO) error
+	RunPluginWithOptions(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error)
 }
 
 // The SDK wraps stderr separately, so stdout and stderr can write concurrently.
@@ -34,32 +36,56 @@ func (b *configurationOutput) String() string {
 	return b.buffer.String()
 }
 
-func gitConfigurationArgs(name, email string) []string {
-	args := []string{"config"}
+func gitConfigurationRequest(name, email string) sdk.Request {
+	settings := map[string]any{}
 	if name != "" {
-		args = append(args, "--name", name)
+		settings["name"] = name
 	}
 	if email != "" {
-		args = append(args, "--email", email)
+		settings["email"] = email
 	}
-	return args
+	req := sdk.NewRequest("config")
+	if len(settings) > 0 {
+		raw, _ := sdk.MarshalSettings(settings)
+		req.Settings = raw
+	}
+	return req
 }
 
-func desktopConfigurationArgs(acceptedHash string) [][]string {
-	return [][]string{{"configure", "--expected-plan", acceptedHash}}
+func gitSSHRequest(mode, path string, apply bool) sdk.Request {
+	settings := map[string]any{
+		"mode": mode,
+		"path": path,
+	}
+	if apply {
+		settings["apply"] = true
+	}
+	raw, _ := sdk.MarshalSettings(settings)
+	req := sdk.NewRequest("ssh")
+	req.Settings = raw
+	return req
+}
+
+func desktopConfigurationRequest(acceptedHash string) sdk.Request {
+	raw, _ := sdk.MarshalSettings(map[string]any{"expected_plan": acceptedHash})
+	req := sdk.NewRequest("configure")
+	req.Settings = raw
+	return req
 }
 
 // Capture plugin output while setup owns the terminal, including plugin errors.
-func runConfigurationPlugin(ctx context.Context, manager configurationPluginExecutor, pluginName string, args []string) error {
+func runConfigurationPlugin(ctx context.Context, manager configurationPluginExecutor, pluginName string, req sdk.Request) error {
 	var buf configurationOutput
-	runErr := manager.ExecutePluginWithIO(ctx, pluginName, args, sdk.OperationIO{Stdout: &buf, Stderr: &buf})
+	_, runErr := manager.RunPluginWithOptions(ctx, pluginName, req, sdk.PluginRunOptions{
+		IO: sdk.OperationIO{Stdout: &buf, Stderr: &buf},
+	})
 	output := buf.String()
 	if logPath := log.GetLogFile(); logPath != "" && len(output) > 0 {
 		file, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0600)
 		if err != nil {
 			log.Warn("Could not open setup log for plugin output", "error", err)
 		} else {
-			if _, err := fmt.Fprintf(file, "\n%s %s:\n%s\n", pluginName, args[0], output); err != nil {
+			if _, err := fmt.Fprintf(file, "\n%s %s:\n%s\n", pluginName, req.Command, output); err != nil {
 				log.Warn("Could not write setup plugin output", "error", err)
 			}
 			if err := file.Close(); err != nil {
@@ -72,7 +98,7 @@ func runConfigurationPlugin(ctx context.Context, manager configurationPluginExec
 		if len(output) > maxErrorOutput {
 			output = output[len(output)-maxErrorOutput:]
 		}
-		return fmt.Errorf("%s %s: %w; %s", pluginName, args[0], runErr, strings.TrimSpace(output))
+		return fmt.Errorf("%s %s: %w; %s", pluginName, req.Command, runErr, strings.TrimSpace(output))
 	}
 	return nil
 }

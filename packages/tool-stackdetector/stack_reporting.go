@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // StackReport represents a comprehensive stack report
@@ -29,67 +32,98 @@ type ReportSummary struct {
 	RecommendedAction string `json:"recommended_action"`
 }
 
-// handleReport generates comprehensive stack reports in various formats
-func (p *StackDetectorPlugin) handleReport(args []string) error {
-	dir := "."
-	format := "text"
-	outputPath := ""
-
-	// Parse arguments
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--format":
-			if i+1 < len(args) {
-				format = args[i+1]
-				i++
-			}
-		case "--path":
-			if i+1 < len(args) {
-				dir = args[i+1]
-				i++
-			}
-		case "--output":
-			if i+1 < len(args) {
-				outputPath = args[i+1]
-				i++
-			}
-		default:
-			if !strings.HasPrefix(args[i], "--") && dir == "." {
-				dir = args[i]
-			}
-		}
-	}
-
-	// Validate format
+// handleReport generates comprehensive stack reports in various formats and
+// returns each JSON StackReport in Result.Data for structured CLI consumption.
+func (p *StackDetectorPlugin) handleReport(ctx context.Context, cc *sdk.CommandContext, items []StackDetectorItem, settings StackDetectorSettings) ([]sdk.Result, error) {
 	validFormats := []string{"text", "json", "yaml"}
-	if !p.isValidFormat(format, validFormats) {
-		return fmt.Errorf("invalid format '%s'. Valid formats: %s", format, strings.Join(validFormats, ", "))
+	targets := resolveTargets(items, settings)
+	results := make([]sdk.Result, 0, len(targets))
+
+	for _, target := range targets {
+		if err := ctx.Err(); err != nil {
+			return results, err
+		}
+
+		if !p.isValidFormat(target.format, validFormats) {
+			err := fmt.Errorf("invalid format '%s'. Valid formats: %s", target.format, strings.Join(validFormats, ", "))
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  err.Error(),
+			})
+			continue
+		}
+
+		if err := p.ValidateDirectory(target.dir); err != nil {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  err.Error(),
+			})
+			continue
+		}
+
+		if cc.Options.DryRun && target.output != "" {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusPlanned,
+			})
+			continue
+		}
+
+		// Progress goes to stderr so stdout carries only the report, which keeps
+		// JSON and YAML output machine-readable.
+		fmt.Fprintf(os.Stderr, "📄 Generating stack report for: %s\n", target.dir)
+
+		analysis, err := p.performProjectAnalysis(target.dir)
+		if err != nil {
+			wrapped := fmt.Errorf("failed to analyze project: %w", err)
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  wrapped.Error(),
+			})
+			continue
+		}
+
+		report := p.generateStackReport(target.dir, analysis)
+		reportJSON, err := json.Marshal(report)
+		if err != nil {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  err.Error(),
+			})
+			continue
+		}
+
+		if cc.Options.DryRun {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusPlanned,
+				Data:   reportJSON,
+			})
+			continue
+		}
+
+		if err := p.outputReport(report, target.format, target.output); err != nil {
+			wrapped := fmt.Errorf("failed to output report: %w", err)
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  wrapped.Error(),
+			})
+			continue
+		}
+
+		results = append(results, sdk.Result{
+			Item:   target.dir,
+			Status: sdk.StatusInstalled,
+			Data:   reportJSON,
+		})
 	}
 
-	// Validate directory
-	if err := p.ValidateDirectory(dir); err != nil {
-		return err
-	}
-
-	// Progress goes to stderr so stdout carries only the report, which keeps
-	// JSON and YAML output machine-readable.
-	fmt.Fprintf(os.Stderr, "📄 Generating stack report for: %s\n", dir)
-
-	// Perform analysis
-	analysis, err := p.performProjectAnalysis(dir)
-	if err != nil {
-		return fmt.Errorf("failed to analyze project: %w", err)
-	}
-
-	// Generate report
-	report := p.generateStackReport(dir, analysis)
-
-	// Output report
-	if err := p.outputReport(report, format, outputPath); err != nil {
-		return fmt.Errorf("failed to output report: %w", err)
-	}
-
-	return nil
+	return results, nil
 }
 
 // isValidFormat checks if the provided format is valid
@@ -104,14 +138,31 @@ func (p *StackDetectorPlugin) isValidFormat(format string, validFormats []string
 
 // generateStackReport creates a comprehensive stack report
 func (p *StackDetectorPlugin) generateStackReport(dir string, analysis *ProjectAnalysis) *StackReport {
+	technologies := analysis.Technologies
+	if technologies == nil {
+		technologies = []Technology{}
+	}
+	dependencies := analysis.Dependencies
+	if dependencies == nil {
+		dependencies = []Dependency{}
+	}
+	recommendations := analysis.Recommendations
+	if recommendations == nil {
+		recommendations = []string{}
+	}
+	issues := analysis.Issues
+	if issues == nil {
+		issues = []string{}
+	}
+
 	report := &StackReport{
 		GeneratedAt:     time.Now(),
 		ProjectPath:     dir,
-		Technologies:    analysis.Technologies,
-		Dependencies:    analysis.Dependencies,
+		Technologies:    technologies,
+		Dependencies:    dependencies,
 		ProjectSize:     analysis.ProjectSize,
-		Recommendations: analysis.Recommendations,
-		Issues:          analysis.Issues,
+		Recommendations: recommendations,
+		Issues:          issues,
 		Summary:         p.generateReportSummary(analysis),
 	}
 

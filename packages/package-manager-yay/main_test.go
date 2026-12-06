@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -18,25 +19,42 @@ func TestYay(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Yay suite")
 
 type nativeContract struct {
 	name, command string
-	args, argv    []string
+	items         []sdk.PackagesItem
+	argv          []string
 	builds        bool
+	stdout        string
+}
+
+func pkgItems(pkgs ...string) []sdk.PackagesItem {
+	items := make([]sdk.PackagesItem, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		items = append(items, sdk.PackagesItem{ID: pkg, Packages: []string{pkg}})
+	}
+	return items
+}
+
+func buildReq(command string, items ...sdk.PackagesItem) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, item := range items {
+		b.Item(item)
+	}
+	return b.Build()
 }
 
 var nativeContracts = []nativeContract{
-	{"install", "install", []string{"aur/example-bin", "other+pkg"}, []string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None", "aur/example-bin", "other+pkg"}, true},
-	{"remove", "remove", []string{"example", "other"}, []string{"-R", "--noconfirm", "example", "other"}, false},
-	{"full upgrade", "update", nil, []string{"-Syu", "--noconfirm"}, true},
-	{"search", "search", []string{"development tools", "editor"}, []string{"-Ss", "development tools", "editor"}, false},
-	{"list", "list", nil, []string{"-Q"}, false},
-	{"is-installed", "is-installed", []string{"example", "other"}, []string{"-Q", "example", "other"}, false},
+	{"install", sdk.CommandInstall, pkgItems("aur/example-bin", "other+pkg"), []string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None", "aur/example-bin", "other+pkg"}, true, ""},
+	{"uninstall", sdk.CommandUninstall, pkgItems("example", "other"), []string{"-R", "--noconfirm", "example", "other"}, false, ""},
+	{"full upgrade", sdk.CommandUpgrade, nil, []string{"-Syu", "--noconfirm"}, true, ""},
+	{"update", "update", nil, []string{"-Syu", "--noconfirm"}, true, ""},
+	{"search", "search", pkgItems("development tools", "editor"), []string{"-Ss", "development tools", "editor"}, false, ""},
+	{"list", sdk.CommandList, nil, []string{"-Q"}, false, ""},
+	{"is-installed", sdk.CommandIsInstalled, pkgItems("example", "other"), []string{"-Qq"}, false, "example\nother\n"},
 }
 
-// nativeEntries builds the native-argv table entries from nativeContracts, so the
-// table and the advertised-command coverage check share one source.
 func nativeEntries() []TableEntry {
 	entries := make([]TableEntry, 0, len(nativeContracts))
 	for _, contract := range nativeContracts {
-		entries = append(entries, Entry(contract.name, contract.command, contract.args, contract.argv, contract.builds))
+		entries = append(entries, Entry(contract.name, contract.command, contract.items, contract.argv, contract.builds, contract.stdout))
 	}
 	return entries
 }
@@ -49,19 +67,31 @@ var _ = Describe("Native yay operations", func() {
 		plugin = NewYayPlugin()
 	})
 
-	It("declares every supported operation as user scope", func() {
-		commands := plugin.Info().Commands
-		Expect(commands).To(HaveLen(6))
+	It("exposes protocol v2 manifest fields and declares every supported operation as user scope", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Name).To(Equal("package-manager-yay"))
+		Expect(info.Provides).To(Equal([]string{"yay"}))
+		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Requires).To(Equal([]string{"git", "base-devel"}))
+		Expect(info.SupportsDescribe).To(BeTrue())
+
+		commands := info.Commands
+		Expect(commands).To(HaveLen(8))
 		for _, command := range commands {
 			Expect(command.Privilege).NotTo(BeNil())
 			Expect(command.Privilege.Scope).To(Equal(sdk.ScopeUser))
 		}
-		Expect(commands).To(ContainElement(HaveField("Name", "is-installed")))
+		Expect(commands).To(ContainElement(HaveField("Name", sdk.CommandIsInstalled)))
 	})
 
 	DescribeTable("uses native argv without elevating yay",
-		func(command string, args, expected []string, builds bool) {
-			Expect(plugin.Execute(command, args)).To(Succeed())
+		func(command string, items []sdk.PackagesItem, expected []string, builds bool, stdout string) {
+			if stdout != "" {
+				recorder.Script("yay", expected, sdktest.Response{Stdout: stdout})
+			}
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command, items...))
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("yay")).To(Equal([]sdktest.Call{{Args: expected}}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 			if builds {
@@ -69,85 +99,160 @@ var _ = Describe("Native yay operations", func() {
 			} else {
 				Expect(recorder.Calls("pacman")).To(BeEmpty())
 			}
+			if len(items) > 0 && command != "search" {
+				Expect(resp.Results).To(HaveLen(len(items)))
+			}
 		},
 		nativeEntries(),
 	)
 
 	It("covers every advertised command in the native argv contracts", func() {
-		covered := make([]string, 0, len(nativeContracts))
+		covered := []string{sdk.CommandEnsureInstalled}
 		for _, contract := range nativeContracts {
 			covered = append(covered, contract.command)
 		}
 		Expect(covered).To(ConsistOf(sdktest.CommandNames(plugin.Info())))
 	})
 
+	It("batches multiple items into one yay install call with one result per item", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Items(
+				sdk.PackagesItem{ID: "a", Packages: []string{"aur/a"}},
+				sdk.PackagesItem{ID: "bundle", Packages: []string{"aur/b", "aur/c"}},
+			).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(resp.Results[1].Changes).To(HaveLen(2))
+		Expect(recorder.Calls("yay")).To(Equal([]sdktest.Call{{
+			Args: []string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None", "aur/a", "aur/b", "aur/c"},
+		}}))
+	})
+
+	It("reports installed and not_installed per item with exit 0 for is-installed", func() {
+		recorder.Script("yay", []string{"-Qq"}, sdktest.Response{Stdout: "example\n"})
+		var stdout, stderr bytes.Buffer
+		resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("example", "missing")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(0))
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "example", Status: sdk.StatusInstalled},
+			{Item: "missing", Status: sdk.StatusNotInstalled},
+		}))
+		Expect(resp.MissingItems()).To(Equal([]string{"missing"}))
+	})
+
+	It("installs only missing items in ensure-installed", func() {
+		recorder.Script("yay", []string{"-Qq"}, sdktest.Response{Stdout: "example\n"})
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandEnsureInstalled, pkgItems("example", "aur/new")...))
+		Expect(err).NotTo(HaveOccurred())
+		resEx, ok := resp.ResultFor("example")
+		Expect(ok).To(BeTrue())
+		Expect(resEx.Status).To(Equal(sdk.StatusAlreadyInstalled))
+		resNew, ok := resp.ResultFor("aur/new")
+		Expect(ok).To(BeTrue())
+		Expect(resNew.Status).To(Equal(sdk.StatusInstalled))
+		Expect(recorder.Calls("yay")).To(ContainElement(sdktest.Call{
+			Args: []string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None", "aur/new"},
+		}))
+	})
+
+	It("honors dry_run without running yay or pacman", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+			Items(sdk.PackagesItem{ID: "a", Packages: []string{"a"}}, sdk.PackagesItem{ID: "b", Packages: []string{"b"}}).
+			DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+		Expect(recorder.Calls("yay")).To(BeEmpty())
+		Expect(recorder.Calls("pacman")).To(BeEmpty())
+	})
+
+	It("describes install and uninstall without calling yay", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, pkgItems("aur/example")...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(1))
+		Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
+		Expect(recorder.Calls("yay")).To(BeEmpty())
+	})
+
 	DescribeTable("rejects missing operands and raw flags before running commands",
-		func(command string, args []string) {
-			Expect(plugin.Execute(command, args)).NotTo(Succeed())
+		func(command string, items []sdk.PackagesItem) {
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command, items...))
+			Expect(err).NotTo(Succeed())
 			Expect(recorder.Calls("yay")).To(BeEmpty())
 			Expect(recorder.Calls("pacman")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		},
-		Entry("empty install", "install", nil),
-		Entry("empty remove", "remove", nil),
+		Entry("empty install", sdk.CommandInstall, nil),
+		Entry("empty uninstall", sdk.CommandUninstall, nil),
 		Entry("empty search", "search", nil),
-		Entry("empty query", "is-installed", nil),
-		Entry("blank name", "install", []string{" "}),
-		Entry("elevation option", "install", []string{"--sudo=custom"}),
-		Entry("query option", "is-installed", []string{"--help"}),
-		Entry("search option", "search", []string{"--help"}),
-		Entry("partial update", "update", []string{"-Sy"}),
-		Entry("list option", "list", []string{"-S"}),
-		Entry("unknown operation", "upgrade", nil),
+		Entry("empty query", sdk.CommandIsInstalled, nil),
+		Entry("blank name", sdk.CommandInstall, pkgItems(" ")),
+		Entry("elevation option", sdk.CommandInstall, pkgItems("--sudo=custom")),
+		Entry("query option", sdk.CommandIsInstalled, pkgItems("--help")),
+		Entry("search option", "search", pkgItems("--help")),
+		Entry("partial update", "update", pkgItems("-Sy")),
+		Entry("partial upgrade", sdk.CommandUpgrade, pkgItems("example")),
+		Entry("list option", sdk.CommandList, pkgItems("-S")),
+		Entry("unknown operation", "unknown", nil),
 	)
 
 	DescribeTable("preserves native failure status",
-		func(command string, args, native []string) {
+		func(command string, items []sdk.PackagesItem, native []string) {
 			recorder.Script("yay", native, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
-			err := plugin.Execute(command, args)
+			_, err := plugin.ExecuteRequest(context.Background(), buildReq(command, items...), nil)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("sudo access"))
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		},
-		Entry("install", "install", []string{"example"}, []string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None", "example"}),
-		Entry("remove", "remove", []string{"example"}, []string{"-R", "--noconfirm", "example"}),
+		Entry("install", sdk.CommandInstall, pkgItems("example"), []string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None", "example"}),
+		Entry("uninstall", sdk.CommandUninstall, pkgItems("example"), []string{"-R", "--noconfirm", "example"}),
+		Entry("upgrade", sdk.CommandUpgrade, nil, []string{"-Syu", "--noconfirm"}),
 		Entry("update", "update", nil, []string{"-Syu", "--noconfirm"}),
-		Entry("search", "search", []string{"example"}, []string{"-Ss", "example"}),
-		Entry("list", "list", nil, []string{"-Q"}),
-		Entry("absent package", "is-installed", []string{"example"}, []string{"-Q", "example"}),
+		Entry("search", "search", pkgItems("example"), []string{"-Ss", "example"}),
+		Entry("list", sdk.CommandList, nil, []string{"-Q"}),
+		Entry("is-installed query failure", sdk.CommandIsInstalled, pkgItems("example"), []string{"-Qq"}),
 	)
 
 	It("returns guidance when yay is absent rather than exiting the process", func() {
 		path, err := exec.LookPath("yay")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.Remove(path)).To(Succeed())
-		Expect(plugin.Execute("list", nil)).To(MatchError(ContainSubstring("install yay from a trusted Arch source as a regular user")))
+		_, err = sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandList))
+		Expect(err).To(MatchError(ContainSubstring("install yay from a trusted Arch source as a regular user")))
 		Expect(recorder.Calls("yay")).To(BeEmpty())
 	})
 
 	DescribeTable("requires git for AUR installs and upgrades",
-		func(command string, args []string) {
+		func(command string, items []sdk.PackagesItem) {
 			path, err := exec.LookPath("git")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.Remove(path)).To(Succeed())
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring("sudo pacman -S --needed git base-devel")))
+			_, err = sdktest.RunProvider(context.Background(), plugin, buildReq(command, items...))
+			Expect(err).To(MatchError(ContainSubstring("sudo pacman -S --needed git base-devel")))
 			Expect(recorder.Calls("yay")).To(BeEmpty())
 			Expect(recorder.Calls("pacman")).To(BeEmpty())
 		},
-		Entry("install", "install", []string{"example"}),
+		Entry("install", sdk.CommandInstall, pkgItems("example")),
+		Entry("upgrade", sdk.CommandUpgrade, nil),
 		Entry("update", "update", nil),
 	)
 
 	DescribeTable("reports missing base-devel without starting a build",
-		func(command string, args []string) {
+		func(command string, items []sdk.PackagesItem) {
 			recorder.Script("pacman", []string{"-Q", "base-devel"}, sdktest.Response{ExitCode: 1})
-			err := plugin.Execute(command, args)
+			_, err := plugin.ExecuteRequest(context.Background(), buildReq(command, items...), nil)
 			Expect(err).To(MatchError(ContainSubstring("sudo pacman -S --needed git base-devel")))
 			Expect(sdk.ExitStatus(err)).To(Equal(1))
 			Expect(recorder.Calls("yay")).To(BeEmpty())
 		},
-		Entry("install", "install", []string{"example"}),
+		Entry("install", sdk.CommandInstall, pkgItems("example")),
+		Entry("upgrade", sdk.CommandUpgrade, nil),
 		Entry("update", "update", nil),
 	)
 
@@ -157,14 +262,17 @@ var _ = Describe("Native yay operations", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.Remove(path)).To(Succeed())
 		}
-		Expect(plugin.Execute("list", nil)).To(Succeed())
-		Expect(plugin.Execute("remove", []string{"example"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandList))
+		Expect(err).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandUninstall, pkgItems("example")...))
+		Expect(err).To(Succeed())
 	})
 
 	It("preserves cancellation", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		Expect(errors.Is(plugin.handleSearch(ctx, []string{"example"}), context.Canceled)).To(BeTrue())
+		_, err := plugin.ExecuteRequest(ctx, buildReq("search", pkgItems("example")...), nil)
+		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 		Expect(recorder.Calls("yay")).To(BeEmpty())
 	})
 
@@ -194,10 +302,10 @@ var _ = Describe("Native yay operations", func() {
 			prefix := []string{"-n", "-H", "-u", "builder", "--", "env", "HOME=" + home, "USER=builder", "LOGNAME=builder"}
 			prerequisite := append(append([]string{}, prefix...), "pacman", "-Q", "base-devel")
 			install := append(append([]string{}, prefix...), "yay", "-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None", "example")
-			// The recorder validates the exact sudo boundary without changing the test UID.
 			recorder.Script("sudo", prerequisite, sdktest.Response{})
 			recorder.Script("sudo", install, sdktest.Response{})
-			Expect(plugin.Execute("install", []string{"example"})).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, pkgItems("example")...))
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: prerequisite}, {Args: install}}))
 			Expect(recorder.Calls("yay")).To(BeEmpty())
 		})
@@ -205,7 +313,7 @@ var _ = Describe("Native yay operations", func() {
 		It("preserves a rejected identity switch without falling back to root", func() {
 			args := []string{"-n", "-H", "-u", "builder", "--", "env", "HOME=" + home, "USER=builder", "LOGNAME=builder", "yay", "-Q"}
 			recorder.Script("sudo", args, sdktest.Response{ExitCode: 77, Stderr: "sudo: denied\n"})
-			err := plugin.Execute("list", nil)
+			_, err := plugin.ExecuteRequest(context.Background(), buildReq(sdk.CommandList), nil)
 			Expect(err).To(HaveOccurred())
 			Expect(sdk.ExitStatus(err)).To(Equal(77))
 			Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: args}}))
@@ -214,7 +322,7 @@ var _ = Describe("Native yay operations", func() {
 
 		It("requires an adapter when sudo cannot switch identity", func() {
 			sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}
-			err := plugin.Execute("list", nil)
+			_, err := plugin.ExecuteRequest(context.Background(), buildReq(sdk.CommandList), nil)
 			var auth *sdk.AuthorizationError
 			Expect(errors.As(err, &auth)).To(BeTrue())
 			Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired))
@@ -222,9 +330,9 @@ var _ = Describe("Native yay operations", func() {
 		})
 
 		DescribeTable("rejects every operation when no invoking non-root account is available",
-			func(command string, args []string) {
+			func(command string, items []sdk.PackagesItem) {
 				GinkgoT().Setenv("SUDO_USER", "")
-				err := plugin.Execute(command, args)
+				_, err := plugin.ExecuteRequest(context.Background(), buildReq(command, items...), nil)
 				var auth *sdk.AuthorizationError
 				Expect(errors.As(err, &auth)).To(BeTrue())
 				Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired))
@@ -233,17 +341,19 @@ var _ = Describe("Native yay operations", func() {
 				Expect(recorder.Calls("pacman")).To(BeEmpty())
 				Expect(recorder.Calls("sudo")).To(BeEmpty())
 			},
-			Entry("install", "install", []string{"example"}),
-			Entry("remove", "remove", []string{"example"}),
+			Entry("install", sdk.CommandInstall, pkgItems("example")),
+			Entry("uninstall", sdk.CommandUninstall, pkgItems("example")),
+			Entry("upgrade", sdk.CommandUpgrade, nil),
 			Entry("update", "update", nil),
-			Entry("search", "search", []string{"example"}),
-			Entry("list", "list", nil),
-			Entry("is-installed", "is-installed", []string{"example"}),
+			Entry("search", "search", pkgItems("example")),
+			Entry("list", sdk.CommandList, nil),
+			Entry("is-installed", sdk.CommandIsInstalled, pkgItems("example")),
 		)
 
 		It("preserves identity resolution failures", func() {
 			GinkgoT().Setenv("SUDO_USER", "unknown")
-			Expect(plugin.Execute("list", nil)).To(MatchError(ContainSubstring("resolve intended user")))
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandList))
+			Expect(err).To(MatchError(ContainSubstring("resolve intended user")))
 			Expect(recorder.Calls("yay")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})

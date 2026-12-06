@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -28,18 +29,34 @@ var _ = Describe("Catalog package arguments", func() {
 			Expect(installer.Install(command, nil)).To(Succeed())
 			request, resolveErr := types.ResolvePackageInstall(method, command, nil, nil)
 			Expect(resolveErr).NotTo(HaveOccurred())
-			Expect(executor.args).To(Equal(append(append([]string{"install"}, request.Options...), request.Packages...)))
+			expectedInstallReq, buildErr := buildPackageRequest(sdk.CommandInstall, request.Packages, request.Options)
+			Expect(buildErr).NotTo(HaveOccurred())
+			Expect(executor.req).To(Equal(expectedInstallReq))
+
 			Expect(installer.Uninstall(command, nil)).To(Succeed())
-			Expect(executor.args).To(Equal(append([]string{"remove"}, want...)))
+			var wantPackages, wantOptions []string
+			for _, token := range want {
+				if strings.HasPrefix(token, "-") {
+					wantOptions = append(wantOptions, token)
+				} else {
+					wantPackages = append(wantPackages, token)
+				}
+			}
+			expectedUninstallReq, buildErr := buildPackageRequest(sdk.CommandUninstall, wantPackages, wantOptions)
+			Expect(buildErr).NotTo(HaveOccurred())
+			Expect(executor.req).To(Equal(expectedUninstallReq))
+
 			installed, err := installer.IsInstalled(command)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(installed).To(BeTrue())
 			switch method {
 			case "apt", "brew", "deb", "dnf", "flatpak", "mas", "mise", "pip", "appimage", "winget", "zypper":
-				Expect(executor.args).To(Equal(append([]string{"is-installed"}, want...)))
+				expectedProbeReq, probeErr := buildPackageRequest(sdk.CommandIsInstalled, wantPackages, wantOptions)
+				Expect(probeErr).NotTo(HaveOccurred())
+				Expect(executor.req).To(Equal(expectedProbeReq))
 			default:
 				// List-only methods skip the installed probe; the last call is the removal.
-				Expect(executor.args).To(Equal(append([]string{"remove"}, want...)))
+				Expect(executor.req).To(Equal(expectedUninstallReq))
 			}
 			Expect(executor.name).To(Equal("package-manager-" + method))
 			Expect(executor.ctx.Done()).To(Equal(ctx.Done()))
@@ -95,7 +112,7 @@ var _ = Describe("Catalog package arguments", func() {
 			installed, err := installer.IsInstalled(command)
 			Expect(err).To(HaveOccurred())
 			Expect(installed).To(BeFalse())
-			Expect(executor.args).To(BeNil())
+			Expect(executor.calls).To(Equal(0))
 		},
 		Entry("download chain", "wget https://example.com/app.deb && sudo apt install ./app.deb"),
 		Entry("multiline program", "sudo apt install git\nsudo apt install curl"),

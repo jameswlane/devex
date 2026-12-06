@@ -1,10 +1,14 @@
 package main_test
 
 import (
+	"context"
+	"encoding/json"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-git"
 )
 
@@ -12,72 +16,109 @@ var _ = Describe("Git Tool", func() {
 	var plugin *main.GitPlugin
 
 	BeforeEach(func() {
-		info := sdk.PluginInfo{
-			Name:        "tool-git",
-			Version:     "test",
-			Description: "Test git plugin",
-		}
-		plugin = &main.GitPlugin{
-			BasePlugin: sdk.NewBasePlugin(info),
-		}
+		plugin = main.NewGitPlugin()
+	})
+
+	Describe("Manifest and Protocol v2", func() {
+		It("exposes protocol v2 manifest fields", func() {
+			info := plugin.Info()
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+			Expect(info.Name).To(Equal("tool-git"))
+			Expect(info.Provides).To(Equal([]string{"git"}))
+			Expect(info.Roles).To(Equal([]string{"vcs"}))
+			Expect(info.SupportsDescribe).To(BeTrue())
+		})
+
+		It("refuses requests with a mismatched api_version", func() {
+			req := sdktest.NewRequest("status").
+				APIVersion(sdk.APIVersion + 1).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("API version"))
+		})
+
+		It("returns a schema response for the built-in schema command", func() {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).NotTo(BeEmpty())
+		})
+
+		It("describes setup and config without executing git", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "git")
+
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("setup").
+				Settings(main.GitSettings{
+					Name:     "Ada Lovelace",
+					Email:    "ada@example.com",
+					Defaults: true,
+				}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Validate()).To(Succeed())
+			Expect(desc.Actions).To(HaveLen(3))
+			Expect(recorder.Calls("git")).To(BeEmpty())
+		})
+
+		It("emits structured progress and result data for setup", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "git")
+			req := sdktest.NewRequest("setup").
+				Settings(map[string]any{
+					"parameters": map[string]any{
+						"git_full_name": "Ada Lovelace",
+						"git_email":     "ada@example.com",
+					},
+				}).Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Progress).NotTo(BeEmpty())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal("git"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[0].Changes).To(HaveLen(2))
+
+			var data map[string]any
+			Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
+			Expect(data["user_name"]).To(Equal("Ada Lovelace"))
+			Expect(data["user_email"]).To(Equal("ada@example.com"))
+			Expect(data["configured"]).To(BeTrue())
+			Expect(recorder.Calls("git")).To(Equal([]sdktest.Call{
+				{Args: []string{"config", "--global", "user.name", "Ada Lovelace"}},
+				{Args: []string{"config", "--global", "user.email", "ada@example.com"}},
+			}))
+		})
+
+		It("supports dry_run for setup without running git", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "git")
+			req := sdktest.NewRequest("setup").
+				Settings(main.GitSettings{Name: "Ada", Email: "ada@example.com"}).
+				DryRun(true).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(recorder.Calls("git")).To(BeEmpty())
+		})
+
+		It("reports git installation status via is-installed", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "git")
+			recorder.Script("git", []string{"--version"}, sdktest.Response{Stdout: "git version 2.43.0\n"})
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[0].Version).To(Equal("git version 2.43.0"))
+		})
 	})
 
 	Describe("Execute", func() {
-		Context("with valid commands", func() {
-			It("should route config command correctly", func() {
-				Skip("Integration test - requires git to be installed")
-			})
-
-			It("should route aliases command correctly", func() {
-				Skip("Integration test - requires git to be installed")
-			})
-
-			It("should route status command correctly", func() {
-				Skip("Integration test - requires git to be installed")
-			})
-		})
-
 		Context("with invalid commands", func() {
 			It("should return error for unknown command", func() {
-				err := plugin.Execute("invalid-command", []string{})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("invalid-command").Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("unknown command"))
-			})
-		})
-
-		Context("when git is not available", func() {
-			It("should return appropriate error message", func() {
-				Skip("Integration test - depends on actual git availability")
-			})
-		})
-	})
-
-	Describe("Command Routing", func() {
-		It("should support all documented commands", func() {
-			supportedCommands := []string{"config", "aliases", "status"}
-
-			for _, command := range supportedCommands {
-				Skip("Integration test for command: " + command)
-			}
-		})
-	})
-
-	Describe("Git Availability Check", func() {
-		It("should check for git before executing commands", func() {
-			Skip("Integration test - git availability check happens in Execute")
-		})
-	})
-
-	Describe("Error Handling", func() {
-		Context("missing git binary", func() {
-			It("should provide actionable error message", func() {
-				Skip("Integration test - requires environment without git")
-			})
-		})
-
-		Context("git command failures", func() {
-			It("should handle git configuration errors gracefully", func() {
-				Skip("Integration test - requires specific error scenarios")
 			})
 		})
 	})
@@ -92,27 +133,10 @@ var _ = Describe("Git Tool", func() {
 				}
 
 				for _, cmd := range dangerousCommands {
-					err := plugin.Execute(cmd, []string{})
+					_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(cmd).Build())
 					Expect(err).To(HaveOccurred())
 					Expect(err.Error()).To(ContainSubstring("potentially dangerous character"))
 				}
-			})
-		})
-
-		Context("argument validation", func() {
-			It("should handle arguments safely", func() {
-				// Arguments are passed through to handlers
-				// Security should be handled at the handler level
-				Expect(true).To(BeTrue()) // Placeholder
-			})
-		})
-	})
-
-	Describe("Integration Points", func() {
-		Context("SDK integration", func() {
-			It("should use SDK command execution functions", func() {
-				// Verify that the plugin uses SDK functions for safety
-				Skip("Implementation detail - verified through integration tests")
 			})
 		})
 	})

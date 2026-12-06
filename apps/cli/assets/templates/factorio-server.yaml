@@ -86,7 +86,7 @@ lifecycle:
       if: has_resource("factorio")
       plugin:
         name: package-manager-docker
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.factorio.external_id }}"
-          - --volumes
+          - --with-volumes

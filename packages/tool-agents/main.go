@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,8 +17,9 @@ var version = "dev" // Set by goreleaser
 // files for Claude Code, OpenAI Codex CLI, Gemini CLI, and OpenCode.
 type AgentsPlugin struct {
 	*sdk.BasePlugin
-	env Env
-	out io.Writer
+	provider *sdk.Provider[AgentSpec, Spec]
+	env      Env
+	out      io.Writer
 }
 
 // NewAgentsPlugin creates a new tool-agents plugin with default host lookups.
@@ -34,101 +34,174 @@ func NewAgentsPluginWithDeps(env Env, out io.Writer) *AgentsPlugin {
 		out = os.Stdout
 	}
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "tool-agents",
 		Version:     version,
 		Description: "Declarative configuration renderer for coding agents (Claude Code, Codex, Gemini CLI, OpenCode)",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"agents", "ai", "claude", "codex", "gemini", "opencode", "configuration"},
+		Provides:    []string{"agents"},
+		Roles:       []string{"agents"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        "diff",
 				Description: "Preview changes to native coding-agent configuration files",
-				Usage:       "diff --config FILE",
-				Flags: map[string]string{
-					"config": "Path to resolved agents JSON specification",
-				},
+				Usage:       "Preview changes from resolved agent settings/items without writing files",
 			},
 			{
 				Name:        "apply",
 				Description: "Render and apply declarative configuration to installed coding agents",
-				Usage:       "apply --config FILE [--dry-run]",
-				Flags: map[string]string{
-					"config":  "Path to resolved agents JSON specification",
-					"dry-run": "Preview changes without writing files, backups, or state",
-				},
+				Usage:       "Apply resolved agent settings/items (honors options.dry_run)",
 			},
 		},
 	}
 
-	return &AgentsPlugin{
+	plugin := &AgentsPlugin{
 		BasePlugin: sdk.NewBasePlugin(info),
 		env:        env.normalize(),
 		out:        out,
 	}
+	plugin.initProvider(info)
+	return plugin
 }
 
-// Execute runs a plugin command without a caller context.
-func (p *AgentsPlugin) Execute(command string, args []string) error {
-	return p.ExecuteContext(context.Background(), command, args)
+func (p *AgentsPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[AgentSpec, Spec](info)
+	prov.Handle("diff", p.handleDiff)
+	prov.Handle("apply", p.handleApply)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
 }
 
-// ExecuteContext runs diff or apply with context cancellation support.
-func (p *AgentsPlugin) ExecuteContext(ctx context.Context, command string, args []string) error {
+// Info returns the plugin's protocol v2 manifest.
+func (p *AgentsPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
+	}
+	return p.BasePlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *AgentsPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	switch command {
-	case "diff":
-		return p.runDiff(ctx, args)
-	case "apply":
-		return p.runApply(ctx, args)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
+	if p.provider == nil {
+		p.initProvider(p.BasePlugin.Info())
 	}
+	return p.provider.ExecuteRequest(ctx, req, emitter)
 }
 
-func (p *AgentsPlugin) runDiff(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var configPath string
-	fs.StringVar(&configPath, "config", "", "Path to resolved agents JSON specification")
-	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("parse diff flags: %w", err)
+func (p *AgentsPlugin) resolveRequestSpec(req sdk.Request) (Spec, error) {
+	hasSettings := len(req.Settings) > 0 && string(req.Settings) != "null"
+	if hasSettings {
+		spec, err := ParseSpec(req.Settings)
+		if err != nil {
+			return Spec{}, err
+		}
+		if len(spec.Agents) > 0 || len(req.Items) == 0 {
+			return spec, nil
+		}
 	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("diff takes no positional arguments (unexpected: %v)", fs.Args())
+	if len(req.Items) > 0 {
+		agents := make([]AgentSpec, 0, len(req.Items))
+		for i, raw := range req.Items {
+			agent, err := ParseAgentSpec(raw)
+			if err != nil {
+				return Spec{}, fmt.Errorf("items[%d]: %w", i, err)
+			}
+			agents = append(agents, agent)
+		}
+		spec := Spec{Agents: agents}
+		if err := spec.Validate(); err != nil {
+			return Spec{}, err
+		}
+		return spec, nil
 	}
-	return p.executePlan(ctx, configPath, true)
+	return Spec{}, nil
 }
 
-func (p *AgentsPlugin) runApply(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("apply", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var configPath string
-	var dryRun bool
-	fs.StringVar(&configPath, "config", "", "Path to resolved agents JSON specification")
-	fs.BoolVar(&dryRun, "dry-run", false, "Preview changes without writing files")
-	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("parse apply flags: %w", err)
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("apply takes no positional arguments (unexpected: %v)", fs.Args())
-	}
-	return p.executePlan(ctx, configPath, dryRun)
+func (p *AgentsPlugin) handleDiff(ctx context.Context, cc *sdk.CommandContext, _ []AgentSpec, _ Spec) ([]sdk.Result, error) {
+	return p.executePlan(ctx, cc.Request, true)
 }
 
-func (p *AgentsPlugin) executePlan(ctx context.Context, configPath string, dryRun bool) error {
+func (p *AgentsPlugin) handleApply(ctx context.Context, cc *sdk.CommandContext, _ []AgentSpec, _ Spec) ([]sdk.Result, error) {
+	return p.executePlan(ctx, cc.Request, cc.Options.DryRun)
+}
+
+func (p *AgentsPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, _ []AgentSpec, _ Spec) (sdk.Description, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return sdk.Description{}, err
 	}
-	spec, err := LoadSpec(configPath)
+	if targetCommand != "apply" && targetCommand != "diff" {
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+	spec, err := p.resolveRequestSpec(cc.Request)
 	if err != nil {
-		return err
+		return sdk.Description{}, err
 	}
 	plan, err := BuildPlan(spec, p.env)
 	if err != nil {
-		return err
+		return sdk.Description{}, err
+	}
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        p.Info().Name,
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	for _, ap := range plan.Agents {
+		if ap.Skipped {
+			desc.Notes = append(desc.Notes, fmt.Sprintf("skipped (%s): %s", ap.Reason, ap.Agent))
+			continue
+		}
+		desc.Notes = append(desc.Notes, ap.Warnings...)
+		for _, fp := range ap.Files {
+			if fp.Action == actionUnchanged {
+				continue
+			}
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: fp.Path,
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("%s %s configuration", diffStatusLabel(fp.Action), ap.Agent),
+			})
+		}
+		for _, md := range ap.MCPDiffs {
+			if md.Action == actionUnchanged {
+				continue
+			}
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: md.Path + " (mcpServers)",
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("%s %s MCP servers", diffStatusLabel(md.Action), ap.Agent),
+			})
+		}
+		if ap.MCPNotice != "" {
+			desc.Notes = append(desc.Notes, ap.MCPNotice)
+		}
+	}
+	if len(desc.Actions) == 0 {
+		desc.AlreadySatisfied = true
+	}
+	return desc, nil
+}
+
+func (p *AgentsPlugin) executePlan(ctx context.Context, req sdk.Request, dryRun bool) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	spec, err := p.resolveRequestSpec(req)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := BuildPlan(spec, p.env)
+	if err != nil {
+		return nil, err
 	}
 	if dryRun {
 		return p.printDiff(plan)
@@ -136,53 +209,69 @@ func (p *AgentsPlugin) executePlan(ctx context.Context, configPath string, dryRu
 	return p.applyPlan(ctx, plan)
 }
 
-func (p *AgentsPlugin) printDiff(plan PlanResult) error {
+func (p *AgentsPlugin) printDiff(plan PlanResult) ([]sdk.Result, error) {
+	results := make([]sdk.Result, 0, len(plan.Agents))
 	for _, ap := range plan.Agents {
 		if ap.Skipped {
 			if _, err := fmt.Fprintf(p.out, "skipped (%s): %s\n", ap.Reason, ap.Agent); err != nil {
-				return err
+				return results, err
 			}
+			results = append(results, sdk.Result{
+				Item:   ap.Agent,
+				Status: sdk.StatusSkipped,
+			})
 			continue
 		}
 		for _, w := range ap.Warnings {
 			if _, err := fmt.Fprintf(p.out, "%s\n", w); err != nil {
-				return err
+				return results, err
 			}
 		}
+		hasChanges := false
 		for _, fp := range ap.Files {
 			label := diffStatusLabel(fp.Action)
 			if _, err := fmt.Fprintf(p.out, "%s: %s\n", label, fp.Path); err != nil {
-				return err
+				return results, err
 			}
 			if fp.Action != actionUnchanged {
+				hasChanges = true
 				if diff := UnifiedDiff(fp.Path, redactDiffContentFor(fp.Before, isJSONCPath(fp.Path)), redactDiffContentFor(fp.After, isJSONCPath(fp.Path))); diff != "" {
 					if _, err := io.WriteString(p.out, diff); err != nil {
-						return err
+						return results, err
 					}
 				}
 			}
 		}
 		if ap.MCPNotice != "" {
 			if _, err := fmt.Fprintf(p.out, "%s\n", ap.MCPNotice); err != nil {
-				return err
+				return results, err
 			}
 		}
 		for _, md := range ap.MCPDiffs {
 			label := diffStatusLabel(md.Action)
 			target := md.Path + " (mcpServers)"
 			if _, err := fmt.Fprintf(p.out, "%s: %s\n", label, target); err != nil {
-				return err
+				return results, err
 			}
 			if md.Action != actionUnchanged {
+				hasChanges = true
 				if diff := UnifiedDiff(target, redactDiffContentFor(md.Before, isJSONCPath(md.Path)), redactDiffContentFor(md.After, isJSONCPath(md.Path))); diff != "" {
 					if _, err := io.WriteString(p.out, diff); err != nil {
-						return err
+						return results, err
 					}
 				}
 			}
 		}
+		status := sdk.StatusAlreadyInstalled
+		if hasChanges {
+			status = sdk.StatusPlanned
+		}
+		results = append(results, sdk.Result{
+			Item:   ap.Agent,
+			Status: status,
+		})
 	}
-	return nil
+	return results, nil
 }
 
 // applyPlan writes one agent at a time and checkpoints managed ownership after
@@ -191,7 +280,7 @@ func (p *AgentsPlugin) printDiff(plan PlanResult) error {
 // of old and new entries so neither an addition nor a removal loses its owner
 // if the process stops mid-write. If a later step for the same agent fails,
 // ownership for every earlier step that succeeded remains persisted.
-func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) error {
+func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Result, error) {
 	committed := plan.InitialState.clone()
 	saveCommitted := func(agent string, state AgentManagedState) error {
 		if state.isEmpty() {
@@ -202,30 +291,36 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) error {
 		return SaveManagedState(plan.StatePath, committed)
 	}
 
+	results := make([]sdk.Result, 0, len(plan.Agents))
 	for _, ap := range plan.Agents {
 		if err := ctx.Err(); err != nil {
-			return err
+			return results, err
 		}
 		if ap.Skipped {
 			if _, err := fmt.Fprintf(p.out, "skipped (%s): %s\n", ap.Reason, ap.Agent); err != nil {
-				return err
+				return results, err
 			}
+			results = append(results, sdk.Result{
+				Item:   ap.Agent,
+				Status: sdk.StatusSkipped,
+			})
 			continue
 		}
 		for _, w := range ap.Warnings {
 			if _, err := fmt.Fprintf(p.out, "%s\n", w); err != nil {
-				return err
+				return results, err
 			}
 		}
 
 		cur := committed.Agents[ap.Agent].clone()
 		next, hasNext := plan.NextState.Agents[ap.Agent]
 		var status strings.Builder
+		var changes []sdk.Change
 
 		for _, fp := range ap.Files {
 			if err := ctx.Err(); err != nil {
 				_, _ = io.WriteString(p.out, status.String())
-				return err
+				return results, err
 			}
 			afterFP := cur.clone()
 			if fp.OwnsPermissions {
@@ -244,7 +339,7 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) error {
 				pending = pending.union(ManagedState{Agents: map[string]AgentManagedState{ap.Agent: afterFP}})
 				if err := SaveManagedState(plan.StatePath, pending); err != nil {
 					_, _ = io.WriteString(p.out, status.String())
-					return err
+					return results, err
 				}
 				wrotePending = true
 			}
@@ -253,10 +348,10 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) error {
 				_, _ = io.WriteString(p.out, status.String())
 				if wrotePending {
 					if saveErr := SaveManagedState(plan.StatePath, committed); saveErr != nil {
-						return fmt.Errorf("%w; also failed to restore managed state: %v", err, saveErr)
+						return results, fmt.Errorf("%w; also failed to restore managed state: %v", err, saveErr)
 					}
 				}
-				return err
+				return results, err
 			}
 			label := applyStatusLabel(fp.Action)
 			if backupPath != "" {
@@ -264,35 +359,58 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) error {
 			} else {
 				fmt.Fprintf(&status, "%s: %s\n", label, fp.Path)
 			}
+			if fp.Action != actionUnchanged {
+				detail := map[string]any{"agent": ap.Agent}
+				if backupPath != "" {
+					detail["backup"] = backupPath
+				}
+				changes = append(changes, sdk.Change{
+					Kind:   "file",
+					Action: label,
+					Name:   fp.Path,
+					Detail: detail,
+				})
+			}
 			if fpStateChanges {
 				cur = afterFP
 				if err := saveCommitted(ap.Agent, cur); err != nil {
 					_, _ = io.WriteString(p.out, status.String())
-					return err
+					return results, err
 				}
 			}
 		}
 
-		mcpStatus, mcpErr := p.applyAgentMCP(ctx, ap, &cur, saveCommitted)
+		mcpStatus, mcpChanges, mcpErr := p.applyAgentMCP(ctx, ap, &cur, saveCommitted)
 		status.WriteString(mcpStatus)
+		changes = append(changes, mcpChanges...)
 		if mcpErr != nil {
 			_, _ = io.WriteString(p.out, status.String())
-			return mcpErr
+			return results, mcpErr
 		}
 
 		_, hadCur := committed.Agents[ap.Agent]
 		if hadCur != hasNext || !cur.equal(next) {
 			if err := saveCommitted(ap.Agent, next); err != nil {
-				return err
+				return results, err
 			}
 		}
 		// Report only after ownership matches the files, so a failing output
 		// stream can never undo the record of a write that happened.
 		if _, err := io.WriteString(p.out, status.String()); err != nil {
-			return err
+			return results, err
 		}
+
+		resStatus := sdk.StatusAlreadyInstalled
+		if len(changes) > 0 {
+			resStatus = sdk.StatusInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:    ap.Agent,
+			Status:  resStatus,
+			Changes: changes,
+		})
 	}
-	return nil
+	return results, nil
 }
 
 func (p *AgentsPlugin) applyAgentMCP(
@@ -300,13 +418,14 @@ func (p *AgentsPlugin) applyAgentMCP(
 	ap AgentPlan,
 	cur *AgentManagedState,
 	saveCommitted func(agent string, state AgentManagedState) error,
-) (string, error) {
+) (string, []sdk.Change, error) {
 	var status strings.Builder
+	var changes []sdk.Change
 	if ap.MCPNotice != "" {
 		fmt.Fprintf(&status, "%s\n", ap.MCPNotice)
 	}
 	if len(ap.MCPDiffs) == 0 && len(ap.MCPActions) == 0 {
-		return status.String(), nil
+		return status.String(), nil, nil
 	}
 
 	var backupPath string
@@ -314,30 +433,30 @@ func (p *AgentsPlugin) applyAgentMCP(
 		targetPath := ap.MCPDiffs[0].Path
 		resolved, err := resolveWriteTarget(targetPath)
 		if err != nil {
-			return status.String(), err
+			return status.String(), nil, err
 		}
 		original, readErr := os.ReadFile(resolved)
 		if readErr != nil {
-			return status.String(), fmt.Errorf("read %q for backup: %w", targetPath, readErr)
+			return status.String(), nil, fmt.Errorf("read %q for backup: %w", targetPath, readErr)
 		}
 		backupPath, err = ensureOneTimeBackup(resolved, original, os.FileMode(ap.MCPDiffs[0].Mode))
 		if err != nil {
-			return status.String(), err
+			return status.String(), nil, err
 		}
 	}
 
 	curMCP := slices.Clone(prevMCPServersForPath(*cur, ap.MCPConfigPath))
 	for _, act := range ap.MCPActions {
 		if err := ctx.Err(); err != nil {
-			return status.String(), err
+			return status.String(), changes, err
 		}
 		out, err := p.env.RunCommand(ctx, act.Binary, act.Args...)
 		if err != nil {
 			detail := strings.TrimSpace(string(out))
 			if detail != "" {
-				return status.String(), fmt.Errorf("%s mcp %s %q failed: %s: %w", ap.Agent, act.Kind, act.ServerName, detail, err)
+				return status.String(), changes, fmt.Errorf("%s mcp %s %q failed: %s: %w", ap.Agent, act.Kind, act.ServerName, detail, err)
 			}
-			return status.String(), fmt.Errorf("%s mcp %s %q failed: %w", ap.Agent, act.Kind, act.ServerName, err)
+			return status.String(), changes, fmt.Errorf("%s mcp %s %q failed: %w", ap.Agent, act.Kind, act.ServerName, err)
 		}
 		switch act.Kind {
 		case "add":
@@ -345,9 +464,15 @@ func (p *AgentsPlugin) applyAgentMCP(
 		case "remove":
 			curMCP = slices.DeleteFunc(curMCP, func(name string) bool { return name == act.ServerName })
 		}
+		changes = append(changes, sdk.Change{
+			Kind:   "mcp",
+			Action: act.Kind,
+			Name:   act.ServerName,
+			Detail: map[string]any{"agent": ap.Agent},
+		})
 		cur.MCPOwned = withMCPOwnedForPath(cur.MCPOwned, ap.MCPConfigPath, curMCP)
 		if saveErr := saveCommitted(ap.Agent, *cur); saveErr != nil {
-			return status.String(), saveErr
+			return status.String(), changes, saveErr
 		}
 	}
 
@@ -360,7 +485,7 @@ func (p *AgentsPlugin) applyAgentMCP(
 			fmt.Fprintf(&status, "%s: %s\n", label, target)
 		}
 	}
-	return status.String(), nil
+	return status.String(), changes, nil
 }
 
 func diffStatusLabel(action fileAction) string {
@@ -390,6 +515,5 @@ func applyStatusLabel(action fileAction) string {
 }
 
 func main() {
-	plugin := NewAgentsPlugin()
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewAgentsPlugin())
 }

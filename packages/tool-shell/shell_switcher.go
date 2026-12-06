@@ -2,44 +2,66 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleSwitch changes the default shell to the specified target shell
-func (p *ShellPlugin) handleSwitch(ctx context.Context, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("shell switch requires a target shell (bash, zsh, fish)")
+// handleSwitch changes the default shell to the specified target shell.
+func (p *ShellPlugin) handleSwitch(ctx context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
+	if err := p.validatePayload(items, settings); err != nil {
+		return nil, err
 	}
 
-	targetShell := args[0]
+	targetShell := p.resolveSetupShell(items, settings)
+	if targetShell == "" {
+		return nil, fmt.Errorf("shell switch requires a target shell (bash, zsh, fish)")
+	}
+
 	fmt.Printf("Switching to %s shell...\n", targetShell)
 
-	// Validate target shell
 	if err := p.ValidateShell(targetShell); err != nil {
-		return err
+		return nil, err
 	}
 
-	// Check if the target shell is installed
-	shellPath, err := p.getShellPath(targetShell)
+	if cc.Options.DryRun {
+		data, _ := json.Marshal(map[string]any{"shell": targetShell, "dry_run": true})
+		return []sdk.Result{{
+			Item:   targetShell,
+			Status: sdk.StatusPlanned,
+			Data:   data,
+		}}, nil
+	}
+
+	shellPath, err := p.getShellPath(ctx, targetShell)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	// Change default shell
 	if err := p.changeDefaultShell(ctx, shellPath); err != nil {
-		return err
+		return nil, err
 	}
 
 	fmt.Printf("Successfully switched to %s shell\n", targetShell)
 	fmt.Println("Please log out and log back in for the change to take effect")
 
-	return nil
+	data, _ := json.Marshal(map[string]any{"shell": targetShell, "path": shellPath})
+	return []sdk.Result{{
+		Item:   targetShell,
+		Status: sdk.StatusInstalled,
+		Changes: []sdk.Change{{
+			Kind:   "shell",
+			Action: "switch",
+			Name:   targetShell,
+			Detail: map[string]any{"path": shellPath},
+		}},
+		Data: data,
+	}}, nil
 }
 
-// ValidateShell validates that the target shell is supported
+// ValidateShell validates that the target shell is supported.
 func (p *ShellPlugin) ValidateShell(shell string) error {
 	validShells := []string{"bash", "zsh", "fish"}
 	for _, validShell := range validShells {
@@ -50,9 +72,8 @@ func (p *ShellPlugin) ValidateShell(shell string) error {
 	return fmt.Errorf("invalid shell: %s. Valid options are: %s", shell, strings.Join(validShells, ", "))
 }
 
-// getShellPath finds the installation path of the specified shell
-func (p *ShellPlugin) getShellPath(shell string) (string, error) {
-	ctx := context.Background()
+// getShellPath finds the installation path of the specified shell.
+func (p *ShellPlugin) getShellPath(ctx context.Context, shell string) (string, error) {
 	shellPath, err := sdk.ExecCommandOutputWithContext(ctx, "which", shell)
 	if err != nil {
 		return "", fmt.Errorf("shell %s is not installed", shell)
@@ -60,7 +81,7 @@ func (p *ShellPlugin) getShellPath(shell string) (string, error) {
 	return strings.TrimSpace(shellPath), nil
 }
 
-// changeDefaultShell changes the user's default shell using chsh
+// changeDefaultShell changes the user's default shell using chsh.
 func (p *ShellPlugin) changeDefaultShell(ctx context.Context, shellPath string) error {
 	fmt.Printf("Changing default shell to %s...\n", shellPath)
 	if err := sdk.ExecCommandWithContext(ctx, true, "chsh", "-s", shellPath); err != nil {

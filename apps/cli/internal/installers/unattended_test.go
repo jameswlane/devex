@@ -2,6 +2,7 @@ package installers
 
 import (
 	"context"
+	"encoding/json"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -12,8 +13,12 @@ import (
 
 type intentExecutor struct{}
 
-func (intentExecutor) ExecutePluginWithContext(ctx context.Context, _ string, args []string) error {
-	return sdk.ExecCommandWithContext(ctx, false, "intent", args...)
+func (intentExecutor) RunPlugin(ctx context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return sdk.Response{}, err
+	}
+	return sdk.Response{}, sdk.ExecCommandWithContext(ctx, false, "intent", req.Command, string(payload))
 }
 
 var _ = Describe("Installer unattended intent", func() {
@@ -30,6 +35,9 @@ var _ = Describe("Installer unattended intent", func() {
 		Expect(installer.Install("git", nil)).To(Succeed())
 		Expect(installer.Uninstall("git", nil)).To(Succeed())
 		Expect(recorder.Environment("intent", "DEVEX_UNATTENDED")).To(Equal([]string{"1", "1"}))
-		Expect(recorder.Calls("intent")).To(Equal([]sdktest.Call{{Args: []string{"install", "git"}}, {Args: []string{"remove", "git"}}}))
+		calls := recorder.Calls("intent")
+		Expect(calls).To(HaveLen(2))
+		Expect(calls[0].Args[0]).To(Equal(sdk.CommandInstall))
+		Expect(calls[1].Args[0]).To(Equal(sdk.CommandUninstall))
 	}, Entry("non-interactive configuration", false), Entry("CI environment", true))
 })

@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"context"
 	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -8,6 +9,7 @@ import (
 
 	main "github.com/jameswlane/devex/packages/package-manager-curlpipe"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 var _ = Describe("Curlpipe Package Manager", func() {
@@ -17,27 +19,88 @@ var _ = Describe("Curlpipe Package Manager", func() {
 		plugin = main.NewCurlpipePlugin()
 	})
 
+	Describe("Manifest and Protocol v2", func() {
+		It("exposes protocol v2 manifest fields and ScopePrivileges", func() {
+			info := plugin.Info()
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+			Expect(info.Provides).To(Equal([]string{"curlpipe"}))
+			Expect(info.Roles).To(Equal([]string{"package-manager"}))
+			Expect(info.SupportsDescribe).To(BeTrue())
+
+			Expect(sdk.PluginOperationPrivilege(info, sdk.Request{Command: sdk.CommandInstall})).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeSystem}))
+			Expect(sdk.PluginOperationPrivilege(info, sdk.Request{
+				Command: sdk.CommandInstall,
+				Options: sdk.RequestOptions{Scope: "user"},
+			})).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeUser}))
+		})
+
+		It("refuses requests with a mismatched api_version", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				APIVersion(sdk.APIVersion + 1).
+				Item(sdk.PackagesItem{ID: "https://get.docker.com", Packages: []string{"https://get.docker.com"}}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("API version"))
+		})
+
+		It("returns a schema response for the built-in schema command", func() {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).NotTo(BeEmpty())
+		})
+
+		It("supports dry_run and describe for batched items without invoking curl or bash", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "curl", "bash")
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Items(
+					sdk.PackagesItem{ID: "https://get.docker.com", Packages: []string{"https://get.docker.com"}},
+					sdk.PackagesItem{ID: "https://claude.ai/install.sh", Packages: []string{"https://claude.ai/install.sh"}, Options: map[string]any{"user": true}},
+				).
+				DryRun(true).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Validate()).To(Succeed())
+			Expect(desc.Actions).To(HaveLen(2))
+			Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
+			Expect(desc.Actions[1].Scope).To(Equal(sdk.ScopeUser))
+			Expect(recorder.Calls("curl")).To(BeEmpty())
+			Expect(recorder.Calls("bash")).To(BeEmpty())
+		})
+
+		It("returns per-item not_installed for is-installed with exit 0", func() {
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).
+				Items(
+					sdk.PackagesItem{ID: "tool-a", Packages: []string{"tool-a"}},
+					sdk.PackagesItem{ID: "tool-b", Packages: []string{"tool-b"}},
+				).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.MissingItems()).To(Equal([]string{"tool-a", "tool-b"}))
+		})
+	})
+
 	Describe("Execute", func() {
 		Context("with valid commands", func() {
-			It("should route validate-url command correctly", func() {
-				Skip("Integration test - requires URL validation")
-			})
-
 			It("should route list-trusted command correctly", func() {
-				err := plugin.Execute("list-trusted", []string{})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("list-trusted").Build())
 				Expect(err).ToNot(HaveOccurred())
 			})
 
-			It("should route preview command correctly", func() {
-				Skip("Integration test - requires script preview functionality")
-			})
-
-			It("should route install command correctly", func() {
-				Skip("Integration test - requires actual script execution")
-			})
-
-			It("should route remove command correctly", func() {
-				err := plugin.Execute("remove", []string{"neovim", "lazydocker"})
+			It("should route uninstall command with ManualRemovalRequiredError", func() {
+				req := sdktest.NewRequest(sdk.CommandUninstall).
+					Items(
+						sdk.PackagesItem{ID: "neovim", Packages: []string{"neovim"}},
+						sdk.PackagesItem{ID: "lazydocker", Packages: []string{"lazydocker"}},
+					).Build()
+				_, err := plugin.ExecuteRequest(context.Background(), req, nil)
 				var manual *sdk.ManualRemovalRequiredError
 				Expect(errors.As(err, &manual)).To(BeTrue())
 				Expect(manual.Applications).To(Equal([]string{"neovim", "lazydocker"}))
@@ -48,7 +111,7 @@ var _ = Describe("Curlpipe Package Manager", func() {
 
 		Context("with invalid commands", func() {
 			It("should return error for unknown command", func() {
-				err := plugin.Execute("invalid-command", []string{})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("invalid-command").Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("unknown command"))
 			})
@@ -58,35 +121,19 @@ var _ = Describe("Curlpipe Package Manager", func() {
 	Describe("handleInstall Security", func() {
 		Context("with no URLs", func() {
 			It("should reject empty URL list", func() {
-				err := plugin.Execute("install", []string{})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("no URLs specified"))
 			})
 
-			It("should reject flags without URLs", func() {
-				err := plugin.Execute("install", []string{"--dry-run"})
+			It("should reject settings without URLs", func() {
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).DryRun(true).Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("no URLs specified"))
 
-				err = plugin.Execute("install", []string{"--user"})
+				_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Scope("user").Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("no URLs specified"))
-			})
-
-			It("declares user privilege when --user is passed to install", func() {
-				info := plugin.Info()
-				Expect(sdk.PluginOperationPrivilege(info, []string{"install", "https://get.docker.com"})).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeSystem}))
-				Expect(sdk.PluginOperationPrivilege(info, []string{"install", "--user", "https://claude.ai/install.sh"})).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeUser}))
-			})
-		})
-
-		Context("with dangerous URLs", func() {
-			It("should reject malicious URLs", func() {
-				Skip("Integration test - requires URL validation implementation")
-			})
-
-			It("should reject untrusted domains", func() {
-				Skip("Integration test - requires domain validation")
 			})
 		})
 
@@ -101,9 +148,10 @@ var _ = Describe("Curlpipe Package Manager", func() {
 				}
 
 				for _, url := range dangerousURLs {
-					err := plugin.Execute("install", []string{url})
+					req := sdktest.NewRequest(sdk.CommandInstall).
+						Item(sdk.PackagesItem{ID: url, Packages: []string{url}}).Build()
+					_, err := sdktest.RunProvider(context.Background(), plugin, req)
 					Expect(err).To(HaveOccurred())
-					// Should fail due to validation, not execute dangerous commands
 				}
 			})
 		})
@@ -112,23 +160,17 @@ var _ = Describe("Curlpipe Package Manager", func() {
 	Describe("handleValidateURL", func() {
 		Context("with no URLs", func() {
 			It("should reject empty URL list", func() {
-				err := plugin.Execute("validate-url", []string{})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("validate-url").Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("no URL specified"))
 			})
 		})
-
-		Context("URL validation", func() {
-			It("should validate URL format", func() {
-				Skip("Integration test - requires URL format validation")
-			})
-		})
 	})
 
-	Describe("handleRemove", func() {
+	Describe("handleUninstall", func() {
 		Context("with no applications", func() {
 			It("should reject empty application list", func() {
-				err := plugin.Execute("remove", []string{})
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).Build())
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("no applications specified"))
 			})
@@ -136,36 +178,10 @@ var _ = Describe("Curlpipe Package Manager", func() {
 
 		Context("application name validation", func() {
 			It("should validate application names", func() {
-				err := plugin.Execute("remove", []string{"neovim; echo unsafe"})
+				req := sdktest.NewRequest(sdk.CommandUninstall).
+					Item(sdk.PackagesItem{ID: "neovim; echo unsafe", Packages: []string{"neovim; echo unsafe"}}).Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
 				Expect(err).To(MatchError(ContainSubstring("invalid application name")))
-			})
-		})
-	})
-
-	Describe("Security Boundary Tests", func() {
-		Context("command injection prevention", func() {
-			It("should prevent shell injection in all inputs", func() {
-				Skip("Integration test - requires comprehensive injection testing")
-			})
-		})
-
-		Context("argument validation", func() {
-			It("should sanitize all user inputs", func() {
-				Skip("Integration test - requires input sanitization testing")
-			})
-		})
-	})
-
-	Describe("Error Handling", func() {
-		Context("network failures", func() {
-			It("should handle network errors gracefully", func() {
-				Skip("Integration test - requires network error simulation")
-			})
-		})
-
-		Context("curl command failures", func() {
-			It("should handle curl execution errors", func() {
-				Skip("Integration test - requires curl error scenarios")
 			})
 		})
 	})

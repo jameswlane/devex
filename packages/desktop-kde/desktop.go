@@ -22,47 +22,55 @@ func NewDesktopManager() *DesktopManager {
 	return &DesktopManager{}
 }
 
-// Configure applies comprehensive KDE configuration
-func (dm *DesktopManager) Configure(ctx context.Context, args []string) error {
-	if err := dm.checkAcceptedPlan(args); err != nil {
-		return err
-	}
+// Configure applies comprehensive KDE configuration.
+func (dm *DesktopManager) Configure(ctx context.Context) ([]sdk.Change, error) {
 	fmt.Println("Configuring KDE Plasma desktop environment...")
 
 	if !sdk.CommandExists("kwriteconfig5") {
-		return fmt.Errorf("kwriteconfig5 not found. Please ensure KDE Plasma is properly installed")
+		return nil, fmt.Errorf("kwriteconfig5 not found. Please ensure KDE Plasma is properly installed")
 	}
 
 	configs := dm.getDefaultConfigurations()
 
 	var batch settingsBatch
+	var changes []sdk.Change
 	for _, config := range configs {
 		if err := batch.record(dm.setKDEConfig(ctx, config)); err != nil {
 			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.Group, config.Key, err)
 		} else {
 			fmt.Printf("✓ Set %s.%s to %s\n", config.Group, config.Key, config.Value)
+			changes = append(changes, sdk.Change{
+				Kind:   "kconfig",
+				Action: "set",
+				Name:   fmt.Sprintf("%s:%s.%s", config.File, config.Group, config.Key),
+				Detail: map[string]any{"value": config.Value},
+			})
 		}
 	}
 	if err := batch.err("kde configuration"); err != nil {
-		return err
+		return nil, err
 	}
 
 	fmt.Println("KDE Plasma configuration complete!")
 	fmt.Println("You may need to restart Plasma or log out for all changes to take effect.")
+	return changes, nil
+}
+
+// ValidateBackground checks wallpaper input without making native calls.
+func (dm *DesktopManager) ValidateBackground(wallpaperPath string) error {
+	if wallpaperPath == "" {
+		return fmt.Errorf("please provide a path to the wallpaper image")
+	}
+	if _, err := os.Stat(wallpaperPath); err != nil {
+		return fmt.Errorf("wallpaper file not found: %s", wallpaperPath)
+	}
 	return nil
 }
 
-// SetBackground sets the desktop wallpaper
-func (dm *DesktopManager) SetBackground(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("please provide a path to the wallpaper image")
-	}
-
-	wallpaperPath := args[0]
-
-	// Check if file exists
-	if _, err := os.Stat(wallpaperPath); err != nil {
-		return fmt.Errorf("wallpaper file not found: %s", wallpaperPath)
+// SetBackground sets the desktop wallpaper.
+func (dm *DesktopManager) SetBackground(ctx context.Context, wallpaperPath string) error {
+	if err := dm.ValidateBackground(wallpaperPath); err != nil {
+		return err
 	}
 
 	// Get absolute path
@@ -87,35 +95,42 @@ func (dm *DesktopManager) SetBackground(ctx context.Context, args []string) erro
 	return nil
 }
 
-// ConfigurePanel configures the KDE Plasma panel
-func (dm *DesktopManager) ConfigurePanel(ctx context.Context, args []string) error {
+// ConfigurePanel configures the KDE Plasma panel.
+func (dm *DesktopManager) ConfigurePanel(ctx context.Context) ([]sdk.Change, error) {
 	fmt.Println("Configuring KDE Plasma panel...")
 
 	if !sdk.CommandExists("kwriteconfig5") {
-		return fmt.Errorf("kwriteconfig5 not found")
+		return nil, fmt.Errorf("kwriteconfig5 not found")
 	}
 
 	panelConfigs := dm.getPanelConfigurations()
 
 	var batch settingsBatch
+	var changes []sdk.Change
 	for _, config := range panelConfigs {
 		if err := batch.record(dm.setKDEConfig(ctx, config)); err != nil {
 			fmt.Printf("Warning: Failed to set %s: %v\n", config.Desc, err)
 		} else {
 			fmt.Printf("✓ Set %s\n", config.Desc)
+			changes = append(changes, sdk.Change{
+				Kind:   "kconfig",
+				Action: "set",
+				Name:   fmt.Sprintf("%s:%s.%s", config.File, config.Group, config.Key),
+				Detail: map[string]any{"value": config.Value},
+			})
 		}
 	}
 	if err := batch.err("kde panel configuration"); err != nil {
-		return err
+		return nil, err
 	}
 
 	fmt.Println("Panel configuration complete!")
 	fmt.Println("You may need to restart Plasma for all changes to take effect.")
-	return nil
+	return changes, nil
 }
 
-// RestartPlasma restarts the Plasma Shell with proper error recovery
-func (dm *DesktopManager) RestartPlasma(ctx context.Context, args []string) error {
+// RestartPlasma restarts the Plasma Shell with proper error recovery.
+func (dm *DesktopManager) RestartPlasma(ctx context.Context) error {
 	fmt.Println("Restarting KDE Plasma Shell...")
 
 	// Check if plasmashell is running first
@@ -350,18 +365,17 @@ func (dm *DesktopManager) configurePlan() [][]string {
 }
 
 // Describe needs neither a desktop session nor any installed native tools.
-func (dm *DesktopManager) Describe() error {
+func (dm *DesktopManager) Describe() (json.RawMessage, error) {
 	data, err := json.Marshal(dm.configurePlan())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	fmt.Println(string(data))
-	return nil
+	return data, nil
 }
 
 // A caller that previewed settings can refuse a stale or incompatible plan.
-func (dm *DesktopManager) checkAcceptedPlan(args []string) error {
-	if len(args) == 0 {
+func (dm *DesktopManager) checkAcceptedPlan(expectedPlan string, hasExpected bool) error {
+	if !hasExpected && expectedPlan == "" {
 		return nil
 	}
 	data, err := json.Marshal(dm.configurePlan())
@@ -369,7 +383,7 @@ func (dm *DesktopManager) checkAcceptedPlan(args []string) error {
 		return err
 	}
 	expected := fmt.Sprintf("%x", sha256.Sum256(data))
-	if len(args) != 2 || args[0] != "--expected-plan" || args[1] != expected {
+	if expectedPlan != expected {
 		return fmt.Errorf("desktop settings plan changed; preview and confirm again")
 	}
 	return nil

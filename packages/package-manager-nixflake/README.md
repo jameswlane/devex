@@ -23,8 +23,8 @@ Run plugin operations through `devex plugin run`; the [Operations](#operations) 
 # Install into your profile (git becomes nixpkgs#git)
 devex plugin run package-manager-nixflake install git nixpkgs#ripgrep
 
-# Remove a profile element and list the profile
-devex plugin run package-manager-nixflake remove git
+# Uninstall a profile element and list the profile
+devex plugin run package-manager-nixflake uninstall git
 devex plugin run package-manager-nixflake list
 
 # Update the inputs of the flake in the current directory
@@ -41,7 +41,7 @@ Nix command-line interface with flakes; requires the `nix-command` and `flakes` 
 | Command | Native command | Privilege |
 | --- | --- | --- |
 | `install` | `nix profile install <installables>`; bare names such as `git` become `nixpkgs#git`, explicit references (`nixpkgs#git`, `github:owner/repo#pkg`, `./path`) pass through | user |
-| `remove` | `nix profile remove <element names>` | user |
+| `uninstall` | `nix profile remove <element names>` | user |
 | `upgrade` | `nix profile upgrade --all` (named profiles) or `nix profile upgrade '.*'` (indexed profiles, chosen from the profile format) | user |
 | `update` | `nix flake update` for the flake in the current directory | user |
 | `is-installed` | `nix profile list --json`; falls back to plain `nix profile list` on Nix releases without `--json` (2.8) | user |

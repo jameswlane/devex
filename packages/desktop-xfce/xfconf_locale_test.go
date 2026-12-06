@@ -37,7 +37,8 @@ var _ = Describe("xfconf-query numeric locale", func() {
 		script := "#!/bin/sh\nprintf '%s|%s|%s' \"${LC_NUMERIC-}\" \"${LC_ALL-unset}\" \"${LANG-}\" > \"$DEVEX_TEST_LOCALE_LOG\"\nexit 42\n"
 		Expect(os.WriteFile(fake, []byte(script), 0o700)).To(Succeed())
 
-		Expect(NewXFCEPlugin().Execute("backup", []string{GinkgoT().TempDir()})).To(MatchError(ContainSubstring("failed to list xfconf channels")))
+		_, err = runXFCE(NewXFCEPlugin(), "backup", &XFCESettings{BackupDir: GinkgoT().TempDir()})
+		Expect(err).To(MatchError(ContainSubstring("failed to list xfconf channels")))
 		Expect(os.ReadFile(seen)).To(BeEquivalentTo("C|unset|de_DE.UTF-8"))
 	})
 })

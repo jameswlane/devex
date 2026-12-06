@@ -1,7 +1,8 @@
 package main_test
 
 import (
-	"errors"
+	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,7 +27,9 @@ var _ = Describe("YUM completion contracts", func() {
 	})
 
 	It("queries every requested package with rpm without elevation", func() {
-		Expect(plugin.Execute("is-installed", []string{"git", "vim.x86_64"})).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, yumReq(sdk.CommandIsInstalled, "git", "vim.x86_64"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.MissingItems()).To(BeEmpty())
 		Expect(recorder.Calls("rpm")).To(Equal([]sdktest.Call{
 			{Args: []string{"-q", "--", "git"}},
 			{Args: []string{"-q", "--", "vim.x86_64"}},
@@ -35,24 +38,25 @@ var _ = Describe("YUM completion contracts", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
 
-	It("aggregates missing packages in the SDK result used by the CLI", func() {
+	It("aggregates missing packages with not_installed results and exit 0", func() {
 		for _, pkg := range []string{"missing", "absent"} {
 			recorder.Script("rpm", []string{"-q", "--", pkg}, sdktest.Response{ExitCode: 1, Stdout: "package is not installed\n"})
 		}
-		err := plugin.Execute("is-installed", []string{"missing", "git", "absent"})
-		var missing *sdk.NotInstalledError
-		Expect(errors.As(err, &missing)).To(BeTrue())
-		Expect(missing.Packages).To(Equal([]string{"missing", "absent"}))
-		Expect(sdk.ExitStatus(err)).To(Equal(sdk.ExitCodeNotInstalled))
+		resp, err := sdktest.RunProvider(context.Background(), plugin, yumReq(sdk.CommandIsInstalled, "missing", "git", "absent"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.MissingItems()).To(Equal([]string{"missing", "absent"}))
+		resGit, ok := resp.ResultFor("git")
+		Expect(ok).To(BeTrue())
+		Expect(resGit.Status).To(Equal(sdk.StatusInstalled))
 	})
 
 	DescribeTable("preserves RPM query failures rather than reporting absence",
 		func(code int, stderr string) {
 			recorder.Script("rpm", []string{"-q", "--", "git"}, sdktest.Response{ExitCode: code, Stderr: stderr})
-			err := plugin.Execute("is-installed", []string{"git"})
-			Expect(err).To(HaveOccurred())
-			var missing *sdk.NotInstalledError
-			Expect(errors.As(err, &missing)).To(BeFalse())
+			var out, errBuf bytes.Buffer
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, yumReq(sdk.CommandIsInstalled, "git"), &out, &errBuf)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(code))
 		},
 		Entry("database failure", 1, "cannot open RPM database"),
 		Entry("other failure", 2, "query failed"),
@@ -60,7 +64,8 @@ var _ = Describe("YUM completion contracts", func() {
 
 	DescribeTable("rejects malformed RPM queries before execution",
 		func(args []string) {
-			Expect(plugin.Execute("is-installed", args)).To(HaveOccurred())
+			_, err := sdktest.RunProvider(context.Background(), plugin, yumReq(sdk.CommandIsInstalled, args...))
+			Expect(err).To(HaveOccurred())
 			Expect(recorder.Calls("rpm")).To(BeEmpty())
 		},
 		Entry("empty query", nil),
@@ -70,7 +75,8 @@ var _ = Describe("YUM completion contracts", func() {
 
 	It("adds an HTTPS repository through yum-config-manager with elevation", func() {
 		repository := "https://example.org/repo.repo"
-		Expect(plugin.Execute("add-repository", []string{repository})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, yumReq("add-repository", repository))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("yum-config-manager")).To(Equal([]sdktest.Call{{
 			Args:               []string{"--add-repo", repository},
 			ElevationRequested: true,
@@ -81,14 +87,16 @@ var _ = Describe("YUM completion contracts", func() {
 	It("propagates yum-config-manager failures", func() {
 		repository := "https://example.org/repo.repo"
 		recorder.Script("yum-config-manager", []string{"--add-repo", repository}, sdktest.Response{ExitCode: 42, Stderr: "repository failed\n"})
-		err := plugin.Execute("add-repository", []string{repository})
-		Expect(err).To(MatchError("exit status 42"))
-		Expect(sdk.ExitStatus(err)).To(Equal(42))
+		var stdout, stderr bytes.Buffer
+		_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, yumReq("add-repository", repository), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exitCode).To(Equal(42))
 	})
 
 	DescribeTable("rejects unsafe repository arguments before execution",
 		func(args []string) {
-			Expect(plugin.Execute("add-repository", args)).To(HaveOccurred())
+			_, err := sdktest.RunProvider(context.Background(), plugin, yumReq("add-repository", args...))
+			Expect(err).To(HaveOccurred())
 			Expect(recorder.Calls("yum-config-manager")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		},
@@ -99,25 +107,29 @@ var _ = Describe("YUM completion contracts", func() {
 		Entry("repository credentials", []string{"https://user:pass@example.org/repo.repo"}),
 	)
 
-	for _, mode := range []string{"flag", "DEVEX_UNATTENDED", "CI"} {
+	for _, mode := range []string{"setting", "DEVEX_UNATTENDED", "CI"} {
 		mode := mode
 		for _, contract := range contracts {
 			contract := contract
-			if contract.command == "search" || contract.command == "list" {
+			if contract.command == "search" || contract.command == sdk.CommandList {
 				continue
 			}
 			It(fmt.Sprintf("preserves noninteractive %s execution with %s", contract.command, mode), func() {
-				args := append([]string(nil), contract.args...)
+				b := sdktest.NewRequest(contract.command)
+				for _, pkg := range contract.args {
+					b.Item(sdk.PackagesItem{ID: pkg, Packages: []string{pkg}})
+				}
 				switch mode {
-				case "flag":
-					args = append(args, "--non-interactive")
+				case "setting":
+					b.Settings(main.YumSettings{NonInteractive: true})
 				case "DEVEX_UNATTENDED":
 					GinkgoT().Setenv(mode, "1")
 				default:
 					GinkgoT().Setenv(mode, "true")
 				}
 				sdktest.CloseStdin(GinkgoT())
-				Expect(plugin.Execute(contract.command, args)).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, b.Build())
+				Expect(err).NotTo(HaveOccurred())
 				calls := recorder.Calls("yum")
 				Expect(calls).To(Equal([]sdktest.Call{{Args: contract.nativeArgv, ElevationRequested: contract.elevated}}))
 				Expect(calls[0].Args).NotTo(ContainElement("--non-interactive"))
@@ -129,7 +141,8 @@ var _ = Describe("YUM completion contracts", func() {
 		Expect(os.Remove(filepath.Join(os.Getenv("PATH"), "yum"))).To(Succeed())
 		GinkgoT().Setenv("CI", "true")
 		sdktest.CloseStdin(GinkgoT())
-		Expect(plugin.Execute("install", []string{"git"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, yumReq(sdk.CommandInstall, "git"))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{Args: []string{"install", "--assumeyes", "git"}, ElevationRequested: true}}))
 	})
 })

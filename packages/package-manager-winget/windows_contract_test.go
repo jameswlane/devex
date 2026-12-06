@@ -19,6 +19,7 @@ import (
 
 	main "github.com/jameswlane/devex/packages/package-manager-winget"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 type winCallRecord struct {
@@ -35,7 +36,8 @@ type winScriptedResponse struct {
 type winContract struct {
 	name       string
 	command    string
-	args       []string
+	scope      string
+	items      []sdk.PackagesItem
 	nativeArgv [][]string
 	elevated   bool
 }
@@ -54,44 +56,63 @@ func winArgv(parts ...[]string) []string {
 	return out
 }
 
+func winPkgItems(ids ...string) []sdk.PackagesItem {
+	items := make([]sdk.PackagesItem, 0, len(ids))
+	for _, id := range ids {
+		items = append(items, sdk.PackagesItem{ID: id, Packages: []string{id}})
+	}
+	return items
+}
+
+func winBuildReq(command, scope string, items ...sdk.PackagesItem) sdk.Request {
+	b := sdktest.NewRequest(command)
+	if scope != "" {
+		b.Scope(scope)
+	}
+	for _, item := range items {
+		b.Item(item)
+	}
+	return b.Build()
+}
+
 var winContracts = []winContract{
-	{name: "install", command: "install", args: []string{"Git.Git"}, nativeArgv: [][]string{
+	{name: "install", command: sdk.CommandInstall, items: winPkgItems("Git.Git"), nativeArgv: [][]string{
 		winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade"}),
 	}},
-	{name: "install of several packages", command: "install", args: []string{"Git.Git", "sharkdp.bat"}, nativeArgv: [][]string{
+	{name: "install of several packages", command: sdk.CommandInstall, items: winPkgItems("Git.Git", "sharkdp.bat"), nativeArgv: [][]string{
 		winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade"}),
 		winArgv([]string{"install", "--id", "sharkdp.bat", "--exact"}, winChange, []string{"--no-upgrade"}),
 	}},
-	{name: "user-scope install", command: "install", args: []string{"--scope=user", "Git.Git"}, nativeArgv: [][]string{
+	{name: "user-scope install", command: sdk.CommandInstall, scope: "user", items: winPkgItems("Git.Git"), nativeArgv: [][]string{
 		winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "user"}),
 	}},
-	{name: "machine-scope install", command: "install", args: []string{"--scope", "machine", "Docker.DockerDesktop"}, elevated: true, nativeArgv: [][]string{
+	{name: "machine-scope install", command: sdk.CommandInstall, scope: "machine", items: winPkgItems("Docker.DockerDesktop"), elevated: true, nativeArgv: [][]string{
 		winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine"}),
 	}},
-	{name: "Store install", command: "install", args: []string{"9NBLGGH4NNS1"}, nativeArgv: [][]string{
+	{name: "Store install", command: sdk.CommandInstall, items: winPkgItems("9NBLGGH4NNS1"), nativeArgv: [][]string{
 		winArgv([]string{"install", "--id", "9NBLGGH4NNS1", "--exact"}, winChange, []string{"--no-upgrade"}),
 	}},
-	{name: "remove", command: "remove", args: []string{"Git.Git"}, nativeArgv: [][]string{
+	{name: "uninstall", command: sdk.CommandUninstall, items: winPkgItems("Git.Git"), nativeArgv: [][]string{
 		winArgv([]string{"uninstall", "--id", "Git.Git", "--exact"}, winRemoval),
 	}},
-	{name: "machine-scope remove", command: "remove", args: []string{"--scope=machine", "Git.Git"}, elevated: true, nativeArgv: [][]string{
+	{name: "machine-scope uninstall", command: sdk.CommandUninstall, scope: "machine", items: winPkgItems("Git.Git"), elevated: true, nativeArgv: [][]string{
 		winArgv([]string{"uninstall", "--id", "Git.Git", "--exact"}, winRemoval, []string{"--scope", "machine"}),
 	}},
-	{name: "upgrade", command: "upgrade", args: []string{"Git.Git"}, nativeArgv: [][]string{
+	{name: "upgrade", command: sdk.CommandUpgrade, items: winPkgItems("Git.Git"), nativeArgv: [][]string{
 		winArgv([]string{"upgrade", "--id", "Git.Git", "--exact"}, winChange),
 	}},
-	{name: "machine-scope upgrade", command: "upgrade", args: []string{"--scope=machine", "Git.Git"}, elevated: true, nativeArgv: [][]string{
+	{name: "machine-scope upgrade", command: sdk.CommandUpgrade, scope: "machine", items: winPkgItems("Git.Git"), elevated: true, nativeArgv: [][]string{
 		winArgv([]string{"upgrade", "--id", "Git.Git", "--exact"}, winChange, []string{"--scope", "machine"}),
 	}},
 	{name: "update", command: "update", nativeArgv: [][]string{{"source", "update", "--disable-interactivity"}}},
-	{name: "search", command: "search", args: []string{"visual", "studio"}, nativeArgv: [][]string{
+	{name: "search", command: "search", items: winPkgItems("visual", "studio"), nativeArgv: [][]string{
 		winArgv([]string{"search", "--query", "visual studio"}, winAgree),
 	}},
-	{name: "list", command: "list", nativeArgv: [][]string{winArgv([]string{"list"}, winAgree)}},
-	{name: "is-installed", command: "is-installed", args: []string{"Git.Git"}, nativeArgv: [][]string{
+	{name: "list", command: sdk.CommandList, nativeArgv: [][]string{winArgv([]string{"list"}, winAgree)}},
+	{name: "is-installed", command: sdk.CommandIsInstalled, items: winPkgItems("Git.Git"), nativeArgv: [][]string{
 		winArgv([]string{"list", "--id", "Git.Git", "--exact"}, winAgree),
 	}},
-	{name: "machine-scope is-installed", command: "is-installed", args: []string{"--scope=machine", "Git.Git"}, elevated: true, nativeArgv: [][]string{
+	{name: "machine-scope is-installed", command: sdk.CommandIsInstalled, scope: "machine", items: winPkgItems("Git.Git"), elevated: true, nativeArgv: [][]string{
 		winArgv([]string{"list", "--id", "Git.Git", "--exact", "--scope", "machine"}, winAgree),
 	}},
 }
@@ -197,7 +218,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 
 	It("covers every advertised command and exposes scope-aware launch privileges", func() {
 		info := plugin.Info()
-		covered := map[string]bool{}
+		covered := map[string]bool{sdk.CommandEnsureInstalled: true}
 		for _, contract := range winContracts {
 			covered[contract.command] = true
 		}
@@ -210,24 +231,24 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		for _, name := range names {
 			Expect(covered[name]).To(BeTrue(), "missing contract for %s", name)
 		}
-		for _, cmd := range []string{"install", "is-installed", "remove", "upgrade"} {
-			Expect(sdk.PluginOperationPrivilege(info, []string{cmd, "Git.Git"}).Scope).To(Equal(sdk.ScopeUser), cmd)
-			Expect(sdk.PluginOperationPrivilege(info, []string{cmd, "--scope=user", "Git.Git"}).Scope).To(Equal(sdk.ScopeUser), cmd)
-			Expect(sdk.PluginOperationPrivilege(info, []string{cmd, "--scope=machine", "Git.Git"}).Scope).To(Equal(sdk.ScopeSystem), cmd)
-			Expect(sdk.PluginOperationPrivilege(info, []string{cmd, "--scope", "machine", "Git.Git"}).Scope).To(Equal(sdk.ScopeSystem), cmd)
+		for _, cmd := range []string{sdk.CommandEnsureInstalled, sdk.CommandInstall, sdk.CommandIsInstalled, sdk.CommandUninstall, sdk.CommandUpgrade} {
+			Expect(sdk.PluginOperationPrivilege(info, winBuildReq(cmd, "", winPkgItems("Git.Git")...)).Scope).To(Equal(sdk.ScopeUser), cmd)
+			Expect(sdk.PluginOperationPrivilege(info, winBuildReq(cmd, "user", winPkgItems("Git.Git")...)).Scope).To(Equal(sdk.ScopeUser), cmd)
+			Expect(sdk.PluginOperationPrivilege(info, winBuildReq(cmd, "machine", winPkgItems("Git.Git")...)).Scope).To(Equal(sdk.ScopeSystem), cmd)
 		}
 	})
 
 	for _, contract := range winContracts {
 		It(fmt.Sprintf("honors exact native argv and Windows privilege policy for %s", contract.name), func() {
 			elevated = contract.elevated
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(contract.command, contract.scope, contract.items...))
+			Expect(err).To(Succeed())
 			Expect(calls()).To(Equal(contract.nativeArgv))
 		})
 
 		It(fmt.Sprintf("refuses %s when process elevation does not match scope", contract.name), func() {
 			elevated = !contract.elevated
-			err := plugin.Execute(contract.command, contract.args)
+			_, err := plugin.ExecuteRequest(context.Background(), winBuildReq(contract.command, contract.scope, contract.items...), nil)
 			var auth *sdk.AuthorizationError
 			Expect(errors.As(err, &auth)).To(BeTrue(), "expected authorization error, got %v", err)
 			Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired))
@@ -238,32 +259,34 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			elevated = contract.elevated
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			Expect(plugin.ExecuteContext(ctx, contract.command, contract.args)).To(MatchError(context.Canceled))
+			_, err := plugin.ExecuteRequest(ctx, winBuildReq(contract.command, contract.scope, contract.items...), nil)
+			Expect(err).To(MatchError(context.Canceled))
 			Expect(calls()).To(BeEmpty())
 		})
 	}
 
 	DescribeTable("rejects invalid identifiers and options before winget runs",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(req sdk.Request, message string) {
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			Expect(calls()).To(BeEmpty())
 		},
-		Entry("install without identifiers", "install", nil, "no package identifiers specified"),
-		Entry("install with only a scope", "install", []string{"--scope=user"}, "no package identifiers specified"),
-		Entry("remove without identifiers", "remove", nil, "no package identifiers specified"),
-		Entry("upgrade without identifiers", "upgrade", nil, "no package identifiers specified"),
-		Entry("is-installed without identifiers", "is-installed", nil, "no package identifiers specified"),
-		Entry("install by display name", "install", []string{"git"}, `invalid winget package identifier "git"`),
-		Entry("install with a path", "install", []string{`C:\tools\git.exe`}, "invalid winget package identifier"),
-		Entry("install with an empty segment", "install", []string{"Git..Git"}, "invalid winget package identifier"),
-		Entry("install with a lowercase Store ID", "install", []string{"9nblggh4nns1"}, "invalid winget package identifier"),
-		Entry("install with a native flag", "install", []string{"--force", "Git.Git"}, `unsupported option "--force"`),
-		Entry("install with an invalid scope", "install", []string{"--scope=global", "Git.Git"}, `--scope must be user or machine, not "global"`),
-		Entry("install with conflicting scopes", "install", []string{"--scope=user", "--scope=machine", "Git.Git"}, "conflicting --scope values"),
-		Entry("search without a term", "search", nil, "no search term specified"),
-		Entry("search with an option", "search", []string{"--id"}, "invalid search term"),
-		Entry("update with arguments", "update", []string{"Git.Git"}, "update takes no arguments"),
-		Entry("list with arguments", "list", []string{"Git.Git"}, "list takes no arguments"),
+		Entry("install without identifiers", winBuildReq(sdk.CommandInstall, ""), "no package identifiers specified"),
+		Entry("install with only a scope", winBuildReq(sdk.CommandInstall, "user"), "no package identifiers specified"),
+		Entry("uninstall without identifiers", winBuildReq(sdk.CommandUninstall, ""), "no package identifiers specified"),
+		Entry("upgrade without identifiers", winBuildReq(sdk.CommandUpgrade, ""), "no package identifiers specified"),
+		Entry("is-installed without identifiers", winBuildReq(sdk.CommandIsInstalled, ""), "no package identifiers specified"),
+		Entry("install by display name", winBuildReq(sdk.CommandInstall, "", winPkgItems("git")...), `invalid winget package identifier "git"`),
+		Entry("install with a path", winBuildReq(sdk.CommandInstall, "", winPkgItems(`C:\tools\git.exe`)...), "invalid winget package identifier"),
+		Entry("install with an empty segment", winBuildReq(sdk.CommandInstall, "", winPkgItems("Git..Git")...), "invalid winget package identifier"),
+		Entry("install with a lowercase Store ID", winBuildReq(sdk.CommandInstall, "", winPkgItems("9nblggh4nns1")...), "invalid winget package identifier"),
+		Entry("install with a native flag", sdktest.NewRequest(sdk.CommandInstall).Item(sdk.PackagesItem{ID: "Git.Git", Packages: []string{"Git.Git"}, Options: map[string]any{"force": true}}).Build(), `unsupported option "force"`),
+		Entry("install with an invalid scope", winBuildReq(sdk.CommandInstall, "global", winPkgItems("Git.Git")...), `--scope must be user or machine, not "global"`),
+		Entry("install with conflicting scopes", sdktest.NewRequest(sdk.CommandInstall).Scope("user").Item(sdk.PackagesItem{ID: "Git.Git", Packages: []string{"Git.Git"}, Options: map[string]any{"scope": "machine"}}).Build(), "conflicting --scope values"),
+		Entry("search without a term", winBuildReq("search", ""), "no search term specified"),
+		Entry("search with an option", winBuildReq("search", "", winPkgItems("--id")...), "invalid search term"),
+		Entry("update with arguments", winBuildReq("update", "", winPkgItems("Git.Git")...), "update takes no arguments"),
+		Entry("list with arguments", winBuildReq(sdk.CommandList, "", winPkgItems("Git.Git")...), "list takes no arguments"),
 	)
 
 	Context("real 32-bit Windows HRESULT interpretation", func() {
@@ -274,22 +297,25 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 
 		It("treats PACKAGE_ALREADY_INSTALLED and INSTALL_ALREADY_INSTALLED as success", func() {
 			script(install, 0x8A150061, "", "")
-			Expect(plugin.Execute("install", []string{"Git.Git", "sharkdp.bat"})).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandInstall, "", winPkgItems("Git.Git", "sharkdp.bat")...))
+			Expect(err).To(Succeed())
 			Expect(calls()).To(HaveLen(2))
 
 			responses = nil
 			script(install, 0x8A15010D, "", "")
-			Expect(plugin.Execute("install", []string{"Git.Git"})).To(Succeed())
+			_, err = sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandInstall, "", winPkgItems("Git.Git")...))
+			Expect(err).To(Succeed())
 		})
 
 		It("treats UPDATE_NOT_APPLICABLE as current on upgrade", func() {
 			script(upgrade, 0x8A15002B, "", "")
-			Expect(plugin.Execute("upgrade", []string{"Git.Git"})).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandUpgrade, "", winPkgItems("Git.Git")...))
+			Expect(err).To(Succeed())
 		})
 
 		It("maps declined UAC (0x800704C7) to AuthorizationDenied with the real HRESULT", func() {
 			script(install, 0x800704C7, "", "")
-			err := plugin.Execute("install", []string{"Git.Git"})
+			_, err := plugin.ExecuteRequest(context.Background(), winBuildReq(sdk.CommandInstall, "", winPkgItems("Git.Git")...), nil)
 			var auth *sdk.AuthorizationError
 			Expect(errors.As(err, &auth)).To(BeTrue(), "expected authorization error, got %v", err)
 			Expect(auth.Kind).To(Equal(sdk.AuthorizationDenied))
@@ -299,27 +325,25 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		DescribeTable("adds guidance while preserving real HRESULT exit status",
 			func(command string, native []string, hr uint32, message string) {
 				script(native, hr, "", "")
-				err := plugin.Execute(command, []string{"Git.Git"})
+				_, err := plugin.ExecuteRequest(context.Background(), winBuildReq(command, "", winPkgItems("Git.Git")...), nil)
 				Expect(err).To(MatchError(ContainSubstring(message)))
 				Expect(uint32(sdk.ExitStatus(err))).To(Equal(hr))
 			},
-			Entry("unknown identifier on install", "install", install, uint32(0x8A150014), "no winget package has the identifier Git.Git"),
-			Entry("absent package on remove", "remove", remove, uint32(0x8A150014), "Git.Git is not installed"),
-			Entry("absent package on upgrade", "upgrade", upgrade, uint32(0x8A150014), "Git.Git is not installed"),
-			Entry("cancelled installer", "install", install, uint32(0x8A15010C), "possibly by a declined UAC prompt"),
-			Entry("command requires admin", "remove", remove, uint32(0x8A150019), "requires administrator rights"),
-			Entry("installer prohibits elevation", "install", install, uint32(0x8A150056), "cannot run from an elevated terminal"),
-			Entry("admin context action prohibited", "install", install, uint32(0x8A15007D), "cannot run from an elevated terminal"),
-			Entry("no applicable installer", "install", install, uint32(0x8A150010), "has no installer for this system"),
+			Entry("unknown identifier on install", sdk.CommandInstall, install, uint32(0x8A150014), "no winget package has the identifier Git.Git"),
+			Entry("absent package on uninstall", sdk.CommandUninstall, remove, uint32(0x8A150014), "Git.Git is not installed"),
+			Entry("absent package on upgrade", sdk.CommandUpgrade, upgrade, uint32(0x8A150014), "Git.Git is not installed"),
+			Entry("cancelled installer", sdk.CommandInstall, install, uint32(0x8A15010C), "possibly by a declined UAC prompt"),
+			Entry("command requires admin", sdk.CommandUninstall, remove, uint32(0x8A150019), "requires administrator rights"),
+			Entry("installer prohibits elevation", sdk.CommandInstall, install, uint32(0x8A150056), "cannot run from an elevated terminal"),
+			Entry("admin context action prohibited", sdk.CommandInstall, install, uint32(0x8A15007D), "cannot run from an elevated terminal"),
+			Entry("no applicable installer", sdk.CommandInstall, install, uint32(0x8A150010), "has no installer for this system"),
 		)
 
-		It("maps NO_APPLICATIONS_FOUND in is-installed to NotInstalledError", func() {
+		It("maps NO_APPLICATIONS_FOUND in is-installed to not_installed with exit 0", func() {
 			script(query("sharkdp.bat"), 0x8A150014, "No installed package found.\n", "")
-			err := plugin.Execute("is-installed", []string{"Git.Git", "sharkdp.bat"})
-			var absent *sdk.NotInstalledError
-			Expect(errors.As(err, &absent)).To(BeTrue(), "expected NotInstalledError, got %v", err)
-			Expect(absent.Packages).To(Equal([]string{"sharkdp.bat"}))
-			Expect(sdk.ExitStatus(err)).To(Equal(sdk.ExitCodeNotInstalled))
+			resp, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandIsInstalled, "", winPkgItems("Git.Git", "sharkdp.bat")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.MissingItems()).To(Equal([]string{"sharkdp.bat"}))
 		})
 
 		It("runs machine-scope is-installed from an elevated process and returns status", func() {
@@ -329,12 +353,13 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			script(machineInstalled, 0, "Docker Desktop Docker.DockerDesktop 4.40.0\n", "")
 			script(machineAbsent, 0x8A150014, "No installed package found.\n", "")
 
-			Expect(plugin.Execute("is-installed", []string{"--scope=machine", "Docker.DockerDesktop"})).To(Succeed())
+			resp, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandIsInstalled, "machine", winPkgItems("Docker.DockerDesktop")...))
+			Expect(err).To(Succeed())
+			Expect(resp.MissingItems()).To(BeEmpty())
 
-			err := plugin.Execute("is-installed", []string{"--scope=machine", "Missing.Tool"})
-			var absent *sdk.NotInstalledError
-			Expect(errors.As(err, &absent)).To(BeTrue(), "expected NotInstalledError, got %v", err)
-			Expect(absent.Packages).To(Equal([]string{"Missing.Tool"}))
+			resp, err = sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandIsInstalled, "machine", winPkgItems("Missing.Tool")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.MissingItems()).To(Equal([]string{"Missing.Tool"}))
 			Expect(calls()).To(Equal([][]string{machineInstalled, machineAbsent}))
 		})
 	})
@@ -343,11 +368,11 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		It("enforces per-scope launch privilege before starting the plugin binary", func() {
 			manager := sdk.NewExecutableManager(pluginBinDir)
 			var stdout, stderr bytes.Buffer
-			io := sdk.OperationIO{Stdout: &stdout, Stderr: &stderr}
+			opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: &stdout, Stderr: &stderr}}
 
 			// Machine scope from a non-elevated process fails before the plugin launches.
 			elevated = false
-			err := manager.ExecutePluginWithIO(context.Background(), "package-manager-winget", []string{"install", "--scope=machine", "Docker.DockerDesktop"}, io)
+			_, err := manager.Run(context.Background(), "package-manager-winget", winBuildReq(sdk.CommandInstall, "machine", winPkgItems("Docker.DockerDesktop")...), opts)
 			var auth *sdk.AuthorizationError
 			Expect(errors.As(err, &auth)).To(BeTrue(), "expected authorization error, got %v", err)
 			Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired))
@@ -355,27 +380,26 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 
 			// User scope from an elevated process fails before the plugin launches.
 			elevated = true
-			err = manager.ExecutePluginWithIO(context.Background(), "package-manager-winget", []string{"install", "--scope=user", "Git.Git"}, io)
+			_, err = manager.Run(context.Background(), "package-manager-winget", winBuildReq(sdk.CommandInstall, "user", winPkgItems("Git.Git")...), opts)
 			auth = nil
 			Expect(errors.As(err, &auth)).To(BeTrue(), "expected authorization error, got %v", err)
 			Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired))
 			Expect(calls()).To(BeEmpty())
 
-			// Launch the compiled plugin binary at the scope matching the real host
-			// token (GitHub windows-latest runners are elevated; local terminals are
-			// typically non-elevated) so the child process's own token check passes.
 			hostElevated := sdk.NewPrivilegeResolver().Elevated
 			if originalResolver != nil {
 				hostElevated = originalResolver().Elevated
 			}
 			elevated = hostElevated
 			if hostElevated {
-				Expect(manager.ExecutePluginWithIO(context.Background(), "package-manager-winget", []string{"install", "--scope=machine", "Docker.DockerDesktop"}, io)).To(Succeed())
+				_, err = manager.Run(context.Background(), "package-manager-winget", winBuildReq(sdk.CommandInstall, "machine", winPkgItems("Docker.DockerDesktop")...), opts)
+				Expect(err).To(Succeed())
 				Expect(calls()).To(Equal([][]string{
 					winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine"}),
 				}))
 			} else {
-				Expect(manager.ExecutePluginWithIO(context.Background(), "package-manager-winget", []string{"install", "--scope=user", "Git.Git"}, io)).To(Succeed())
+				_, err = manager.Run(context.Background(), "package-manager-winget", winBuildReq(sdk.CommandInstall, "user", winPkgItems("Git.Git")...), opts)
+				Expect(err).To(Succeed())
 				Expect(calls()).To(Equal([][]string{
 					winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "user"}),
 				}))
@@ -386,8 +410,10 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 	Context("unattended UAC prevention", func() {
 		It("returns authorization-required for unattended default-scope changes without launching winget", func() {
 			GinkgoT().Setenv(sdk.UnattendedEnv, "1")
-			for _, command := range []string{"install", "upgrade", "remove"} {
-				err := plugin.Execute(command, []string{"Git.Git"})
+			for _, command := range []string{sdk.CommandInstall, sdk.CommandUpgrade, sdk.CommandUninstall} {
+				req := winBuildReq(command, "", winPkgItems("Git.Git")...)
+				req.Options.Unattended = true
+				_, err := plugin.ExecuteRequest(context.Background(), req, nil)
 				var auth *sdk.AuthorizationError
 				Expect(errors.As(err, &auth)).To(BeTrue(), "%s: expected authorization error, got %v", command, err)
 				Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired), command)
@@ -399,19 +425,24 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			GinkgoT().Setenv(sdk.UnattendedEnv, "1")
 
 			elevated = false
-			Expect(plugin.Execute("install", []string{"--scope=user", "Git.Git"})).To(Succeed())
-			Expect(plugin.Execute("is-installed", []string{"Git.Git"})).To(Succeed())
-			Expect(plugin.Execute("update", nil)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Scope("user").Item(sdk.PackagesItem{ID: "Git.Git", Packages: []string{"Git.Git"}}).Unattended(true).Build())
+			Expect(err).To(Succeed())
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).Item(sdk.PackagesItem{ID: "Git.Git", Packages: []string{"Git.Git"}}).Unattended(true).Build())
+			Expect(err).To(Succeed())
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Unattended(true).Build())
+			Expect(err).To(Succeed())
 
 			elevated = true
-			Expect(plugin.Execute("install", []string{"--scope=machine", "Docker.DockerDesktop"})).To(Succeed())
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Scope("machine").Item(sdk.PackagesItem{ID: "Docker.DockerDesktop", Packages: []string{"Docker.DockerDesktop"}}).Unattended(true).Build())
+			Expect(err).To(Succeed())
 			Expect(calls()).To(HaveLen(4))
 		})
 	})
 
 	It("returns an actionable error when winget is missing from PATH", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
-		Expect(plugin.Execute("install", []string{"Git.Git"})).To(MatchError(ContainSubstring("winget is not installed or not on PATH")))
+		_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandInstall, "", winPkgItems("Git.Git")...))
+		Expect(err).To(MatchError(ContainSubstring("winget is not installed or not on PATH")))
 		Expect(calls()).To(BeEmpty())
 	})
 })

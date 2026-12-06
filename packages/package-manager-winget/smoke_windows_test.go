@@ -3,7 +3,7 @@
 package main_test
 
 import (
-	"errors"
+	"context"
 	"os"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -11,6 +11,7 @@ import (
 
 	main "github.com/jameswlane/devex/packages/package-manager-winget"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 // The smoke test installs and removes a real package with the real winget.
@@ -29,10 +30,9 @@ var _ = Describe("winget smoke test", Ordered, func() {
 
 	expectAbsent := func() {
 		GinkgoHelper()
-		err := plugin.Execute("is-installed", []string{id})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeTrue(), "expected %s to be absent, got %v", id, err)
-		Expect(sdk.ExitStatus(err)).To(Equal(sdk.ExitCodeNotInstalled))
+		resp, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandIsInstalled, "", winPkgItems(id)...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.MissingItems()).To(Equal([]string{id}))
 	}
 
 	BeforeAll(func() {
@@ -45,56 +45,65 @@ var _ = Describe("winget smoke test", Ordered, func() {
 		}
 		plugin = main.NewWingetPlugin()
 		Expect(plugin.IsAvailable()).To(BeTrue(), "winget must be on PATH")
-		err := plugin.Execute("is-installed", []string{id})
-		if err == nil {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandIsInstalled, "", winPkgItems(id)...))
+		Expect(err).NotTo(HaveOccurred(), "is-installed failed")
+		if len(resp.MissingItems()) == 0 {
 			Skip(id + " is already installed; pick an absent package with DEVEX_WINGET_SMOKE_ID")
 		}
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeTrue(), "is-installed failed: %v", err)
 		DeferCleanup(func() {
-			// Remove the package even when a later step fails.
-			if plugin.Execute("is-installed", []string{id}) == nil {
-				_ = plugin.Execute("remove", []string{id})
+			if checkResp, checkErr := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandIsInstalled, "", winPkgItems(id)...)); checkErr == nil && len(checkResp.MissingItems()) == 0 {
+				_, _ = sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandUninstall, "", winPkgItems(id)...))
 			}
 		})
 	})
 
 	It("refreshes sources", func() {
-		Expect(plugin.Execute("update", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq("update", ""))
+		Expect(err).To(Succeed())
 	})
 
 	It("finds the package", func() {
-		Expect(plugin.Execute("search", []string{id})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq("search", "", winPkgItems(id)...))
+		Expect(err).To(Succeed())
 	})
 
-	It("rejects an invalid identifier before winget runs", func() {
-		Expect(plugin.Execute("install", []string{"--force", id})).To(MatchError(ContainSubstring("unsupported option")))
+	It("rejects an invalid option before winget runs", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).Item(sdk.PackagesItem{ID: id, Packages: []string{id}, Options: map[string]any{"force": true}}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("unsupported option")))
 	})
 
 	It("installs at user scope", func() {
-		Expect(plugin.Execute("install", []string{"--scope=user", id})).To(Succeed())
-		Expect(plugin.Execute("is-installed", []string{id})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandInstall, "user", winPkgItems(id)...))
+		Expect(err).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandIsInstalled, "", winPkgItems(id)...))
+		Expect(err).To(Succeed())
+		Expect(resp.MissingItems()).To(BeEmpty())
 	})
 
 	It("leaves an installed package alone on a second install", func() {
-		Expect(plugin.Execute("install", []string{id})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandInstall, "", winPkgItems(id)...))
+		Expect(err).To(Succeed())
 	})
 
 	It("upgrades without error when already current", func() {
-		Expect(plugin.Execute("upgrade", []string{id})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandUpgrade, "", winPkgItems(id)...))
+		Expect(err).To(Succeed())
 	})
 
 	It("lists installed packages", func() {
-		Expect(plugin.Execute("list", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandList, ""))
+		Expect(err).To(Succeed())
 	})
 
 	It("removes the package", func() {
-		Expect(plugin.Execute("remove", []string{id})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandUninstall, "", winPkgItems(id)...))
+		Expect(err).To(Succeed())
 		expectAbsent()
 	})
 
 	It("reports removing an absent package with winget's status", func() {
-		err := plugin.Execute("remove", []string{id})
+		_, err := plugin.ExecuteRequest(context.Background(), winBuildReq(sdk.CommandUninstall, "", winPkgItems(id)...), nil)
 		Expect(err).To(MatchError(ContainSubstring(id + " is not installed")))
 		Expect(uint32(sdk.ExitStatus(err))).To(Equal(uint32(0x8A150014)))
 	})

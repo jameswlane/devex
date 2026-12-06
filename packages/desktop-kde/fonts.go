@@ -24,38 +24,38 @@ func NewFontManager() *FontManager {
 	return &FontManager{}
 }
 
-// InstallFonts installs development fonts for KDE
-func (fm *FontManager) InstallFonts(ctx context.Context, args []string) error {
-	if err := fm.executeInstall(ctx, args); err != nil {
+// InstallFonts installs development fonts for KDE.
+func (fm *FontManager) InstallFonts(ctx context.Context, fonts []string, expectedPlan string, hasExpected bool) error {
+	if err := fm.executeInstall(ctx, fonts, expectedPlan, hasExpected); err != nil {
 		return fmt.Errorf("failed to install fonts: %w", err)
 	}
 	fmt.Println("✓ Fonts installed successfully!")
 	return nil
 }
 
-// ConfigureFonts sets KDE font preferences
-func (fm *FontManager) ConfigureFonts(ctx context.Context, args []string) error {
+// ConfigureFonts sets KDE font preferences.
+func (fm *FontManager) ConfigureFonts(ctx context.Context, fonts []string) ([]sdk.Change, error) {
 	// Validate font name arguments
-	for _, arg := range args {
+	for _, arg := range fonts {
 		if err := validateFontName(arg); err != nil {
-			return fmt.Errorf("invalid font name %q: %w", arg, err)
+			return nil, fmt.Errorf("invalid font name %q: %w", arg, err)
 		}
 	}
 	fmt.Println("Configuring KDE Plasma font settings...")
 
 	// Check if kwriteconfig5 is available
 	if !sdk.CommandExists("kwriteconfig5") {
-		return fmt.Errorf("kwriteconfig5 not found. Please ensure KDE Plasma is properly installed")
+		return nil, fmt.Errorf("kwriteconfig5 not found. Please ensure KDE Plasma is properly installed")
 	}
 
 	fontConfigs := fm.getDefaultKDEFontSettings()
 
 	// Allow custom monospace font as first argument
-	if len(args) > 0 {
-		monospaceFont := args[0]
+	if len(fonts) > 0 {
+		monospaceFont := fonts[0]
 		// Additional validation for font value format
 		if err := validateFontName(monospaceFont); err != nil {
-			return fmt.Errorf("invalid monospace font name %q: %w", monospaceFont, err)
+			return nil, fmt.Errorf("invalid monospace font name %q: %w", monospaceFont, err)
 		}
 		for i, config := range fontConfigs {
 			if config.Key == "fixed" {
@@ -68,24 +68,31 @@ func (fm *FontManager) ConfigureFonts(ctx context.Context, args []string) error 
 
 	// Apply font settings using kwriteconfig5
 	var batch settingsBatch
+	var changes []sdk.Change
 	for _, config := range fontConfigs {
 		if err := batch.record(fm.setKDEConfig(ctx, config)); err != nil {
 			fmt.Printf("Warning: Failed to set %s: %v\n", config.Desc, err)
 		} else {
 			fmt.Printf("✓ Set %s\n", config.Desc)
+			changes = append(changes, sdk.Change{
+				Kind:   "kconfig",
+				Action: "set",
+				Name:   fmt.Sprintf("%s:%s.%s", config.File, config.Group, config.Key),
+				Detail: map[string]any{"value": config.Value},
+			})
 		}
 	}
 
 	// Configure font rendering
-	fm.configureFontRendering(ctx, &batch)
+	changes = append(changes, fm.configureFontRendering(ctx, &batch)...)
 	if err := batch.err("kde font configuration"); err != nil {
-		return err
+		return nil, err
 	}
 
 	fmt.Println("\nFont configuration complete!")
 	fmt.Println("You may need to restart KDE Plasma or log out for all changes to take effect.")
 	fmt.Println("Run 'devex desktop-kde restart-plasma' to restart Plasma Shell.")
-	return nil
+	return changes, nil
 }
 
 // getDefaultKDEFontSettings returns the default KDE font configuration
@@ -147,7 +154,7 @@ func (fm *FontManager) setKDEConfig(ctx context.Context, config KDEConfig) error
 
 // configureFontRendering configures KDE font rendering settings, recording
 // each write in the font configuration's batch.
-func (fm *FontManager) configureFontRendering(ctx context.Context, batch *settingsBatch) {
+func (fm *FontManager) configureFontRendering(ctx context.Context, batch *settingsBatch) []sdk.Change {
 	fmt.Println("\nConfiguring font rendering...")
 	renderingConfigs := []KDEConfig{
 		{
@@ -173,11 +180,20 @@ func (fm *FontManager) configureFontRendering(ctx context.Context, batch *settin
 		},
 	}
 
+	var changes []sdk.Change
 	for _, config := range renderingConfigs {
 		if err := batch.record(fm.setKDEConfig(ctx, config)); err != nil {
 			fmt.Printf("Warning: Failed to set %s: %v\n", config.Desc, err)
+		} else {
+			changes = append(changes, sdk.Change{
+				Kind:   "kconfig",
+				Action: "set",
+				Name:   fmt.Sprintf("%s:%s.%s", config.File, config.Group, config.Key),
+				Detail: map[string]any{"value": config.Value},
+			})
 		}
 	}
+	return changes
 }
 
 // validateFontName validates font name arguments to prevent injection

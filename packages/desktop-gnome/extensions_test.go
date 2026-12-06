@@ -48,13 +48,21 @@ var _ = Describe("Declared extensions", func() {
 		Expect(os.WriteFile(archive, bundle, 0o600)).To(Succeed())
 	}
 	preview := func() string {
-		output := sdktest.CaptureStdout(GinkgoT(), func() {
-			Expect(plugin.Execute("describe", []string{"install-extensions", "--extensions", declaration})).To(Succeed())
-		})
-		return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(output))))
+		req := sdktest.NewRequest("describe").
+			Item(GNOMEItem{ID: "install-extensions"}).
+			Settings(map[string]any{"extensions": declaration}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		return fmt.Sprintf("%x", sha256.Sum256(resp.Results[0].Data))
 	}
 	run := func(hash string) error {
-		return plugin.Execute("install-extensions", []string{"--extensions", declaration, "--expected-plan", hash})
+		req := sdktest.NewRequest("install-extensions").
+			Settings(map[string]any{"extensions": declaration, "expected_plan": hash}).
+			Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		return err
 	}
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "gdbus", "gnome-extensions", "gsettings")
@@ -68,17 +76,42 @@ var _ = Describe("Declared extensions", func() {
 		recorder.Script("gdbus", []string{"call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method", "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "ShellVersion"}, sdktest.Response{Stdout: "(<'48.2'>,)\n"})
 		write(true)
 	})
+	It("serves the hashable plan when devex plugin run names install-extensions as the describe target", func() {
+		req := sdktest.NewRequest("describe").
+			TargetCommand("install-extensions").
+			Settings(map[string]any{"extensions": declaration}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		var commands [][]string
+		Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
+		Expect(run(fmt.Sprintf("%x", sha256.Sum256(resp.Results[0].Data)))).To(Succeed())
+	})
+	It("keeps the structured preview for a dry-run describe of install-extensions", func() {
+		req := sdktest.NewRequest("describe").
+			TargetCommand("install-extensions").
+			Settings(map[string]any{"extensions": declaration}).
+			Build()
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Command).To(Equal("install-extensions"))
+		Expect(desc.Actions).NotTo(BeEmpty())
+	})
 	It("previews without tools, session, cache writes, or network and executes exactly the native argv", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
-		output := sdktest.CaptureStdout(GinkgoT(), func() {
-			Expect(plugin.Execute("describe", []string{"install-extensions", "--extensions", declaration})).To(Succeed())
-		})
+		req := sdktest.NewRequest("describe").
+			Item(GNOMEItem{ID: "install-extensions"}).
+			Settings(map[string]any{"extensions": declaration}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("gdbus")).To(BeEmpty())
 		Expect(recorder.Calls("gnome-extensions")).To(BeEmpty())
 		Expect(recorder.Calls("gsettings")).To(BeEmpty())
 		Expect(os.ReadDir(os.Getenv("XDG_CACHE_HOME"))).To(BeEmpty())
 		var commands [][]string
-		Expect(json.Unmarshal([]byte(output), &commands)).To(Succeed())
+		Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "GNOME")
 		Expect(run(preview())).To(Succeed())
 		Expect(recorder.Calls("gnome-extensions")).To(Equal([]sdktest.Call{{Args: commands[1][1:]}, {Args: commands[2][1:]}}))
@@ -88,7 +121,11 @@ var _ = Describe("Declared extensions", func() {
 		Expect(installed).To(Equal(bundle))
 	})
 	It("requires consent and rejects stale settings, archives, and plans before native calls", func() {
-		Expect(plugin.Execute("install-extensions", []string{"--extensions", declaration})).To(MatchError(ContainSubstring("requires accepted")))
+		req := sdktest.NewRequest("install-extensions").
+			Settings(map[string]any{"extensions": declaration}).
+			Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("requires accepted")))
 		Expect(run("stale")).To(MatchError(ContainSubstring("plan changed")))
 		hash := preview()
 		bundle = makeZip(`{"uuid":"test@example.org","shell-version":["48"],"version":2}`, "")

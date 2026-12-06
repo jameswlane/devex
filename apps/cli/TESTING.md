@@ -103,7 +103,7 @@ Containers cannot run a real desktop session, so `scripts/e2e-vm.sh` checks desk
 
 1. Downloads the distribution's cloud image once into `~/.cache/devex-vm` and verifies its published checksum on every run.
 2. Boots it on a throwaway qcow2 overlay, installs the desktop (`ubuntu-desktop-minimal` or `gnome-core` for GNOME, `kde-plasma-desktop` with SDDM for KDE), and reboots into an automatic login for the `tester` user.
-3. Joins that graphical session by taking its D-Bus, display and desktop variables from the running `gnome-shell` or `plasmashell` process, then runs the desktop plugin through `devex plugin run`: `describe`, `configure --expected-plan <hash>` (the same confirmed-plan path setup uses), `install-fonts jetbrainsmono`, `configure-fonts`, `apply-theme`, and on GNOME `install-extensions` with the Caffeine extension from extensions.gnome.org.
+3. Joins that graphical session by taking its D-Bus, display and desktop variables from the running `gnome-shell` or `plasmashell` process, then runs the desktop plugin through `devex plugin run`: `describe`, `configure --expected-plan=<hash>` (the same confirmed-plan path setup uses), `install-fonts jetbrainsmono`, `configure-fonts`, `apply-theme`, and on GNOME `install-extensions` with the Caffeine extension from extensions.gnome.org.
 4. Reads every value back through the session (`gsettings get`, `kreadconfig5`, `fc-list`, `gnome-extensions`), reboots, and checks the values again in a fresh login, including that the extension is running.
 5. Saves screenshots of the VM display before setup, after setup and after the new login, plus the serial console, journal, provisioning and check logs, loginctl state, and the user's DevEx, dconf and KDE configuration, then destroys the VM and its disk.
 

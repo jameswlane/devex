@@ -63,7 +63,7 @@ lifecycle:
       if: has_resource("node")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.node.external_id }}"
@@ -82,6 +82,6 @@ lifecycle:
       if: has_resource("node")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.node.external_id }}"

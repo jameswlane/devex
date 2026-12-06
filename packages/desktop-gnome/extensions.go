@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 const extensionLimit = 32 << 20
@@ -270,94 +272,64 @@ func validateExtensionArchive(data []byte, uuid, shell string) error {
 	return nil
 }
 
-func extensionArgs(args []string) (string, string, error) {
-	var filename, expected string
-	for len(args) > 0 {
-		if len(args) < 2 {
-			return "", "", fmt.Errorf("use --extensions FILE [--expected-plan HASH]")
-		}
-		switch args[0] {
-		case "--extensions":
-			if filename != "" {
-				return "", "", fmt.Errorf("duplicate --extensions")
-			}
-			filename = args[1]
-		case "--expected-plan":
-			if expected != "" {
-				return "", "", fmt.Errorf("duplicate --expected-plan")
-			}
-			expected = args[1]
-		default:
-			return "", "", fmt.Errorf("unknown extension argument %s", args[0])
-		}
-		args = args[2:]
-	}
-	if filename == "" {
-		return "", "", fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
-	}
-	return filename, expected, nil
-}
-
-func (em *ExtensionManager) Describe(ctx context.Context, args []string) error {
-	filename, _, err := extensionArgs(args)
-	if err != nil {
-		return err
+func (em *ExtensionManager) Describe(ctx context.Context, filename string) ([]byte, error) {
+	if strings.TrimSpace(filename) == "" {
+		return nil, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
 	}
 	plan, err := em.resolve(ctx, filename)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := json.Marshal(plan.commands)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	fmt.Println(string(data))
-	return nil
+	return data, nil
 }
 
 // InstallExtensions requires the hash of an explicit, side-effect-free preview.
-func (em *ExtensionManager) InstallExtensions(ctx context.Context, args []string) error {
-	filename, expected, err := extensionArgs(args)
-	if err != nil {
-		return err
+func (em *ExtensionManager) InstallExtensions(ctx context.Context, filename, expected string) ([]sdk.Change, error) {
+	if strings.TrimSpace(filename) == "" {
+		return nil, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
 	}
-	if expected == "" {
-		return fmt.Errorf("extension installation requires accepted --expected-plan HASH; preview with describe install-extensions")
+	if strings.TrimSpace(expected) == "" {
+		return nil, fmt.Errorf("extension installation requires accepted --expected-plan HASH; preview with describe install-extensions")
 	}
 	plan, err := em.resolve(ctx, filename)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := json.Marshal(plan.commands)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if expected != fmt.Sprintf("%x", sha256.Sum256(data)) {
-		return fmt.Errorf("extension plan changed; preview and confirm again")
+		return nil, fmt.Errorf("extension plan changed; preview and confirm again")
 	}
 	output, err := exec.CommandContext(ctx, "gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method", "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "ShellVersion").Output()
 	if err != nil {
-		return fmt.Errorf("detect running GNOME Shell version through session D-Bus: %w", err)
+		return nil, fmt.Errorf("detect running GNOME Shell version through session D-Bus: %w", err)
 	}
 	version := regexp.MustCompile(`^\(<'([^']+)'>,\)\s*$`).FindStringSubmatch(string(output))
 	if version == nil {
-		return fmt.Errorf("unrecognized running GNOME Shell version response %q", string(output))
+		return nil, fmt.Errorf("unrecognized running GNOME Shell version response %q", string(output))
 	}
 	running, err := shellCompatibility(version[1])
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if running != plan.shell {
-		return fmt.Errorf("running GNOME Shell %s differs from accepted %s", running, plan.shell)
+		return nil, fmt.Errorf("running GNOME Shell %s differs from accepted %s", running, plan.shell)
 	}
+	var changes []sdk.Change
 	for _, bundle := range plan.bundles {
 		if err = os.MkdirAll(filepath.Dir(bundle.path), 0o700); err != nil {
-			return err
+			return nil, err
 		}
 		file, createErr := os.CreateTemp(filepath.Dir(bundle.path), "bundle-*.zip")
 		if createErr != nil {
-			return createErr
+			return nil, createErr
 		}
 		name := file.Name()
 		_, err = file.Write(bundle.data)
@@ -370,8 +342,9 @@ func (em *ExtensionManager) InstallExtensions(ctx context.Context, args []string
 		}
 		if err != nil {
 			_ = os.Remove(name)
-			return err
+			return nil, err
 		}
+		changes = append(changes, sdk.Change{Kind: "extension", Action: "install", Name: bundle.spec.UUID})
 	}
 	for _, command := range plan.commands {
 		if command[0] == "extension-bundle" {
@@ -380,9 +353,9 @@ func (em *ExtensionManager) InstallExtensions(ctx context.Context, args []string
 		cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 		output, err = cmd.CombinedOutput()
 		if err != nil {
-			return fmt.Errorf("extension operation %v failed: %w: %s; earlier changes remain; log out and back in, then retry the accepted plan if Shell has not discovered a newly installed extension", command, err, strings.TrimSpace(string(output)))
+			return nil, fmt.Errorf("extension operation %v failed: %w: %s; earlier changes remain; log out and back in, then retry the accepted plan if Shell has not discovered a newly installed extension", command, err, strings.TrimSpace(string(output)))
 		}
 	}
 	fmt.Fprintln(os.Stderr, "Extensions installed and enable requested. Log out and back in to load new or replaced code (required on Wayland); no session restart was performed.")
-	return nil
+	return changes, nil
 }

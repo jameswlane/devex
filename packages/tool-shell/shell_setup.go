@@ -2,126 +2,115 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-
-	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 )
 
-// handleSetup initializes shell configuration with sensible defaults
-// This method supports both the legacy flag-based approach and the new SDK setup protocol
-func (p *ShellPlugin) handleSetup(ctx context.Context, args []string) error {
-	// Check if we're being called via the setup protocol (stdin has data)
-	// This is determined by attempting to read setup input
-	input, err := sdk.ReadSetupInput()
-
-	// If we successfully read setup input, use the protocol-based approach
-	if err == nil {
-		return p.handleSetupProtocol(ctx, input)
+// handleSetup initializes shell configuration with sensible defaults over protocol v2.
+func (p *ShellPlugin) handleSetup(_ context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
+	if err := p.validatePayload(items, settings); err != nil {
+		return nil, err
 	}
 
-	// Otherwise, fall back to the legacy approach for backwards compatibility
-	return p.handleSetupLegacy(ctx, args)
-}
+	cc.Progress("", "Configuring shell...", 10)
 
-// handleSetupProtocol handles setup using the SDK protocol
-func (p *ShellPlugin) handleSetupProtocol(ctx context.Context, input *sdk.PluginSetupInput) error {
-	// Send initial progress
-	if err := sdk.SendProgress(10, "Configuring shell..."); err != nil {
-		return err
-	}
-
-	// Get shell selection from parameters or config
-	targetShell, _ := input.GetParameterString("selected_shell")
-	if targetShell == "" {
-		targetShell, _ = input.GetConfigString("shell")
-	}
-
-	// If no shell specified, detect current shell
+	targetShell := p.resolveSetupShell(items, settings)
 	if targetShell == "" {
 		targetShell = p.DetectCurrentShell()
 		if targetShell == "unknown" {
-			return sdk.SendError("could not detect current shell and no shell specified", nil)
+			return nil, fmt.Errorf("could not detect current shell and no shell specified")
 		}
 	}
 
-	// Send progress update
-	if err := sdk.SendProgress(30, fmt.Sprintf("Setting up %s configuration...", targetShell)); err != nil {
-		return err
-	}
+	cc.Progress(targetShell, fmt.Sprintf("Setting up %s configuration...", targetShell), 30)
 
-	// Get home directory
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return sdk.SendError("failed to get home directory", err)
+		return nil, fmt.Errorf("failed to get home directory: %w", err)
 	}
 
-	// Get shell configuration file path
 	rcFile := p.GetShellConfigFile(targetShell, homeDir)
 	if rcFile == "" {
-		return sdk.SendError(fmt.Sprintf("unsupported shell: %s", targetShell), nil)
+		return nil, fmt.Errorf("unsupported shell: %s", targetShell)
 	}
 
-	// Send progress update
-	if err := sdk.SendProgress(50, "Creating configuration file..."); err != nil {
-		return err
+	if cc.Options.DryRun {
+		data, _ := json.Marshal(map[string]any{
+			"shell":       targetShell,
+			"config_file": rcFile,
+			"dry_run":     true,
+		})
+		return []sdk.Result{{
+			Item:   targetShell,
+			Status: sdk.StatusPlanned,
+			Data:   data,
+		}}, nil
 	}
 
-	// Send progress update
-	if err := sdk.SendProgress(70, "Adding shell configurations..."); err != nil {
-		return err
+	cc.Progress(targetShell, "Adding shell configurations...", 70)
+
+	changed, err := p.addShellConfigurations(targetShell, rcFile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to add configurations: %w", err)
 	}
 
-	// Add DevEx configurations
-	if err := p.addShellConfigurations(targetShell, rcFile); err != nil {
-		return sdk.SendError("failed to add configurations", err)
-	}
+	cc.Progress(targetShell, fmt.Sprintf("Shell %s configured successfully", targetShell), 100)
 
-	// Send success response
-	data := map[string]interface{}{
+	data, _ := json.Marshal(map[string]any{
 		"shell":       targetShell,
 		"config_file": rcFile,
 		"configured":  true,
+		"changed":     changed,
+	})
+
+	status := sdk.StatusInstalled
+	var changes []sdk.Change
+	if changed {
+		changes = []sdk.Change{{
+			Kind:   "file",
+			Action: "update",
+			Name:   rcFile,
+			Detail: map[string]any{"shell": targetShell},
+		}}
+	} else {
+		status = sdk.StatusAlreadyInstalled
 	}
 
-	return sdk.SendSuccess(fmt.Sprintf("Shell %s configured successfully", targetShell), data)
+	return []sdk.Result{{
+		Item:    targetShell,
+		Status:  status,
+		Changes: changes,
+		Data:    data,
+	}}, nil
 }
 
-// handleSetupLegacy handles setup using the legacy flag-based approach
-func (p *ShellPlugin) handleSetupLegacy(ctx context.Context, args []string) error {
-	fmt.Println("Setting up shell configuration...")
-
-	// Detect current shell
-	currentShell := p.DetectCurrentShell()
-	fmt.Printf("Current shell: %s\n", currentShell)
-
-	if currentShell == "unknown" {
-		return fmt.Errorf("could not detect current shell")
+func (p *ShellPlugin) resolveSetupShell(items []ShellItem, settings ShellSettings) string {
+	candidates := []string{
+		strings.TrimSpace(settings.SelectedShell),
+		strings.TrimSpace(settings.Shell),
+		stringFromMap(settings.Parameters, "selected_shell"),
+		stringFromMap(settings.Parameters, "shell"),
+		stringFromMap(settings.Config, "selected_shell"),
+		stringFromMap(settings.Config, "shell"),
 	}
-
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("failed to get home directory: %w", err)
+	if len(items) > 0 {
+		candidates = append(candidates, strings.TrimSpace(items[0].Shell), strings.TrimSpace(items[0].ID))
 	}
-
-	// Get shell configuration file path
-	rcFile := p.GetShellConfigFile(currentShell, homeDir)
-	if rcFile == "" {
-		return fmt.Errorf("unsupported shell: %s", currentShell)
+	for _, candidate := range candidates {
+		if candidate != "" {
+			return candidate
+		}
 	}
-
-	// Add DevEx configurations
-	if err := p.addShellConfigurations(currentShell, rcFile); err != nil {
-		return err
-	}
-
-	return nil
+	return ""
 }
 
-// GetShellConfigFile returns the configuration file path for the given shell
+// GetShellConfigFile returns the configuration file path for the given shell.
 func (p *ShellPlugin) GetShellConfigFile(shell, homeDir string) string {
 	switch shell {
 	case "bash":
@@ -135,24 +124,24 @@ func (p *ShellPlugin) GetShellConfigFile(shell, homeDir string) string {
 	}
 }
 
-// addShellConfigurations adds DevEx configurations to the shell RC file
-func (p *ShellPlugin) addShellConfigurations(shell, rcFile string) error {
+// addShellConfigurations adds DevEx configurations to the shell RC file.
+func (p *ShellPlugin) addShellConfigurations(shell, rcFile string) (bool, error) {
 	configs := p.GetShellConfigs(shell)
 	// Retain the descriptive title for existing configuration status consumers.
 	entries := append([]string{"# DevEx Shell Configuration"}, configs...)
 	changed, err := managed.MergeLegacy(rcFile, entries, configs)
 	if err != nil {
-		return fmt.Errorf("failed to update RC file: %w", err)
+		return false, fmt.Errorf("failed to update RC file: %w", err)
 	}
 	if changed {
 		fmt.Printf("Updated %s with DevEx configurations\n", rcFile)
 	} else {
 		fmt.Println("Shell configuration already up to date")
 	}
-	return nil
+	return changed, nil
 }
 
-// GetShellConfigs returns shell-specific configurations
+// GetShellConfigs returns shell-specific configurations.
 func (p *ShellPlugin) GetShellConfigs(shell string) []string {
 	switch shell {
 	case "bash":

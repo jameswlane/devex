@@ -1,7 +1,6 @@
 package sdk_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,57 +13,58 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// describingPlugin installs a package and writes an rc file through
-// sdk.Changes, so Execute and Describe share one code path.
-type describingPlugin struct {
-	installed bool
+type describeFixtureSettings struct {
+	Global bool `json:"global,omitempty"`
 }
 
-func (p *describingPlugin) Info() sdk.PluginInfo { return sdk.PluginInfo{Name: "fixture"} }
-
-func (p *describingPlugin) Execute(command string, args []string) error {
-	return p.run(context.Background(), command, sdk.NewChanges(false))
-}
-
-func (p *describingPlugin) Describe(ctx context.Context, command string, args []string) (sdk.Description, error) {
-	if command != "ensure-installed" {
-		return sdk.Description{}, sdk.ErrDescribeUnsupported
-	}
-	changes := sdk.NewChanges(true)
-	if err := p.run(ctx, command, changes); err != nil {
-		return sdk.Description{}, err
-	}
-	return changes.Description(p.Info().Name, command, args), nil
-}
-
-func (p *describingPlugin) run(ctx context.Context, command string, changes *sdk.Changes) error {
-	if command != "ensure-installed" {
-		return fmt.Errorf("unknown command: %s", command)
-	}
-	fmt.Println("checking the fixture tool...") // plugin chatter must not reach describe's stdout
-	if p.installed {
+func newDescribingProvider(installed bool) *sdk.Provider[sdk.PackagesItem, describeFixtureSettings] {
+	run := func(ctx context.Context, target string, changes *sdk.Changes) error {
+		if target != "ensure-installed" {
+			return fmt.Errorf("unknown command: %s", target)
+		}
+		if installed {
+			return nil
+		}
+		changes.Download(sdk.PlannedDownload{URL: "https://example.com/install.sh", Verification: sdk.ArtifactVerification{Policy: "required", SHA256: "abc"}})
+		if err := changes.Do(sdk.PlannedAction{Kind: sdk.ActionPackage, Target: "fixture-tool", Scope: sdk.ScopeSystem}, func() error {
+			return sdk.ExecCommandWithContext(ctx, false, "apt-get", "install", "-y", "fixture-tool")
+		}); err != nil {
+			return err
+		}
+		rc := filepath.Join(os.Getenv("HOME"), ".bashrc")
+		if err := changes.Do(sdk.PlannedAction{Kind: sdk.ActionFile, Target: rc, Scope: sdk.ScopeUser, Detail: "append activation"}, func() error {
+			return os.WriteFile(rc, []byte("activate\n"), 0o600)
+		}); err != nil {
+			return err
+		}
+		changes.Note("open a new shell to use fixture-tool")
 		return nil
 	}
-	changes.Download(sdk.PlannedDownload{URL: "https://example.com/install.sh", Verification: sdk.ArtifactVerification{Policy: "required", SHA256: "abc"}})
-	if err := changes.Do(sdk.PlannedAction{Kind: sdk.ActionPackage, Target: "fixture-tool", Scope: sdk.ScopeSystem}, func() error {
-		return sdk.ExecCommandWithContext(ctx, false, "apt-get", "install", "-y", "fixture-tool")
-	}); err != nil {
-		return err
-	}
-	rc := filepath.Join(os.Getenv("HOME"), ".bashrc")
-	if err := changes.Do(sdk.PlannedAction{Kind: sdk.ActionFile, Target: rc, Scope: sdk.ScopeUser, Detail: "append activation"}, func() error {
-		return os.WriteFile(rc, []byte("activate\n"), 0o600)
-	}); err != nil {
-		return err
-	}
-	changes.Note("open a new shell to use fixture-tool")
-	return nil
+
+	p := sdk.NewProvider[sdk.PackagesItem, describeFixtureSettings](sdk.PluginInfo{Name: "fixture"})
+	p.Handle("ensure-installed", func(ctx context.Context, _ *sdk.CommandContext, _ []sdk.PackagesItem, _ describeFixtureSettings) ([]sdk.Result, error) {
+		changes := sdk.NewChanges(false)
+		if err := run(ctx, "ensure-installed", changes); err != nil {
+			return nil, err
+		}
+		return []sdk.Result{{Item: "fixture-tool", Status: sdk.StatusInstalled}}, nil
+	})
+	p.HandleDescribe(func(ctx context.Context, _ *sdk.CommandContext, target string, _ []sdk.PackagesItem, settings describeFixtureSettings) (sdk.Description, error) {
+		if target != "ensure-installed" {
+			return sdk.Description{}, sdk.ErrDescribeUnsupported
+		}
+		changes := sdk.NewChanges(true)
+		if err := run(ctx, target, changes); err != nil {
+			return sdk.Description{}, err
+		}
+		var args []string
+		if settings.Global {
+			args = []string{"--global"}
+		}
+		return changes.Description("fixture", target, args), nil
+	})
+	return p
 }
-
-type plainPlugin struct{}
-
-func (plainPlugin) Info() sdk.PluginInfo           { return sdk.PluginInfo{Name: "plain"} }
-func (plainPlugin) Execute(string, []string) error { return nil }
 
 var _ = Describe("Describe contract", func() {
 	var recorder *sdktest.Recorder
@@ -73,22 +73,11 @@ var _ = Describe("Describe contract", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "apt-get")
 	})
 
-	describe := func(plugin sdk.Plugin, args ...string) (int, string, string) {
-		var stdout, stderr bytes.Buffer
-		var status int
-		captured := sdktest.CaptureStdout(GinkgoT(), func() {
-			status = sdk.RunDescribe(context.Background(), plugin, args, &stdout, &stderr)
-		})
-		// Anything printed while describing goes to stderr, never stdout.
-		Expect(captured).To(BeEmpty())
-		return status, stdout.String(), stderr.String()
-	}
+	It("describes the changes without making them", func() {
+		provider := newDescribingProvider(false)
+		req := sdktest.NewRequest("ensure-installed").Settings(describeFixtureSettings{Global: true}).Build()
 
-	It("prints the changes without making them", func() {
-		status, stdout, stderr := describe(&describingPlugin{}, "ensure-installed", "--global")
-		Expect(status).To(Equal(0), stderr)
-
-		description, err := sdk.ParseDescription([]byte(stdout))
+		description, err := sdktest.DescribeProvider(context.Background(), provider, req)
 		Expect(err).NotTo(HaveOccurred())
 		rc := filepath.Join(os.Getenv("HOME"), ".bashrc")
 		Expect(description).To(Equal(sdk.Description{
@@ -109,46 +98,42 @@ var _ = Describe("Describe contract", func() {
 	})
 
 	It("runs the same changes when executing", func() {
-		plugin := &describingPlugin{}
-		Expect(plugin.Execute("ensure-installed", nil)).To(Succeed())
+		provider := newDescribingProvider(false)
+		resp, err := sdktest.RunProvider(context.Background(), provider, sdktest.NewRequest("ensure-installed").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: []string{"install", "-y", "fixture-tool"}}}))
 		Expect(filepath.Join(os.Getenv("HOME"), ".bashrc")).To(BeAnExistingFile())
 	})
 
 	It("reports already_satisfied when nothing would change", func() {
-		status, stdout, _ := describe(&describingPlugin{installed: true}, "ensure-installed")
-		Expect(status).To(Equal(0))
-		description, err := sdk.ParseDescription([]byte(stdout))
+		provider := newDescribingProvider(true)
+		description, err := sdktest.DescribeProvider(context.Background(), provider, sdktest.NewRequest("ensure-installed").Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.AlreadySatisfied).To(BeTrue())
 		Expect(description.Actions).To(BeEmpty())
-		Expect(stdout).To(ContainSubstring(`"actions":[]`))
 	})
 
-	It("exits with the unsupported status for commands it cannot describe", func() {
-		status, stdout, stderr := describe(&describingPlugin{}, "remove")
-		Expect(status).To(Equal(sdk.DescribeUnsupportedExitCode))
-		Expect(stdout).To(BeEmpty())
-		Expect(stderr).To(ContainSubstring(`cannot describe "remove"`))
+	It("returns ErrDescribeUnsupported for commands it cannot describe", func() {
+		provider := newDescribingProvider(false)
+		_, err := sdktest.DescribeProvider(context.Background(), provider, sdktest.NewRequest("uninstall").Build())
+		Expect(err).To(MatchError(sdk.ErrDescribeUnsupported))
 	})
 
-	It("exits with the unsupported status for plugins without Describer", func() {
-		status, stdout, _ := describe(plainPlugin{}, "install", "git")
-		Expect(status).To(Equal(sdk.DescribeUnsupportedExitCode))
-		Expect(stdout).To(BeEmpty())
+	It("returns ErrDescribeUnsupported for providers without HandleDescribe", func() {
+		plain := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "plain"})
+		_, err := sdktest.DescribeProvider(context.Background(), plain, sdktest.NewRequest("install").Build())
+		Expect(err).To(MatchError(sdk.ErrDescribeUnsupported))
 	})
 
-	It("requires a command to describe", func() {
-		status, _, stderr := describe(&describingPlugin{}, []string{}...)
-		Expect(status).To(Equal(1))
-		Expect(stderr).To(ContainSubstring("Usage"))
-	})
+	It("advertises describe support in Provider.Info()", func() {
+		describing := newDescribingProvider(false)
+		plain := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "plain"})
+		Expect(describing.Info().SupportsDescribe).To(BeTrue())
+		Expect(plain.Info().SupportsDescribe).To(BeFalse())
 
-	It("advertises describe support in --plugin-info", func() {
-		Expect(sdk.PluginInfoOutput(&describingPlugin{}).SupportsDescribe).To(BeTrue())
-		Expect(sdk.PluginInfoOutput(plainPlugin{}).SupportsDescribe).To(BeFalse())
-
-		data, err := json.Marshal(sdk.PluginInfoOutput(plainPlugin{}))
+		data, err := json.Marshal(plain.Info())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).NotTo(ContainSubstring("supports_describe"))
 	})

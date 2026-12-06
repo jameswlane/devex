@@ -37,9 +37,9 @@ var _ = Describe("Registered plugin commands", func() {
 	var execute, executeRoot func(context.Context, ...string) error
 
 	script := func(name, version string) []byte {
-		info, err := json.Marshal(sdk.PluginInfo{Name: name, Version: version, Description: "recorder", Commands: []sdk.PluginCommand{{Name: "record"}, {Name: "fail"}, {Name: "wait"}, {Name: "env"}}})
+		info, err := json.Marshal(sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: name, Version: version, Description: "recorder", Commands: []sdk.PluginCommand{{Name: "record"}, {Name: "fail"}, {Name: "wait"}, {Name: "env"}, {Name: sdk.CommandIsInstalled}}})
 		Expect(err).NotTo(HaveOccurred())
-		return []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\ncase \"$1\" in\n fail) echo failure >&2; exit 23;;\n wait) exec sleep 30;;\n env) echo \"DEVEX_DRY_RUN=$DEVEX_DRY_RUN\"; exit 0;;\nesac\nprintf '%s\\n' \"$@\"\ncat\necho diagnostic >&2\n")
+		return []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\nREQ=\"$2\"\nCMD=$(sed -n 's/.*\"command\":\"\\([^\"]*\\)\".*/\\1/p' \"$REQ\")\ncase \"$CMD\" in\n fail) echo failure >&2; exit 23;;\n wait) exec sleep 30;;\n env) echo \"DEVEX_DRY_RUN=$DEVEX_DRY_RUN\"; exit 0;;\n schema) printf '{\"type\":\"result\",\"item\":\"schema\",\"status\":\"installed\",\"data\":{\"ok\":true}}\\n' >> \"$4\"; exit 0;;\n is-installed) for id in $(grep -o '\"id\":\"[^\"]*\"' \"$REQ\" | cut -d'\"' -f4); do printf '{\"type\":\"result\",\"item\":\"%s\",\"status\":\"not_installed\"}\\n' \"$id\" >> \"$4\"; done; exit 0;;\nesac\ncat \"$REQ\"\nprintf '\\n'\ncat\necho diagnostic >&2\nfor id in $(grep -o '\"id\":\"[^\"]*\"' \"$REQ\" | cut -d'\"' -f4); do printf '{\"type\":\"result\",\"item\":\"%s\",\"status\":\"installed\"}\\n' \"$id\" >> \"$4\"; done\n")
 	}
 	install := func(name, version string) string {
 		path := filepath.Join(dir, "devex-plugin-"+name)
@@ -129,14 +129,71 @@ var _ = Describe("Registered plugin commands", func() {
 		Expect(strings.TrimSpace(stdout.String())).To(Equal("[]"))
 		Expect(execute(context.Background(), "list", "--format", "yaml")).To(MatchError(ContainSubstring("use table or json")))
 	})
-	It("shows local metadata and forwards arguments, stdin, stdout, and stderr without registry access", func() {
+	It("shows local metadata and forwards structured request, stdin, stdout, and stderr without registry access", func() {
 		install("recorder", "1.0.0")
 		Expect(execute(context.Background(), "info", "recorder")).To(Succeed())
 		Expect(stdout.String()).To(ContainSubstring("Version: 1.0.0"))
-		Expect(execute(context.Background(), "run", "recorder", "record", "--literal", "two words", "--", "-x")).To(Succeed())
-		Expect(stdout.String()).To(Equal("record\n--literal\ntwo words\n--\n-x\ninput\n"))
+		Expect(execute(context.Background(), "run", "recorder", "record", "--literal=two words", "--", "-x")).To(Succeed())
+		lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+		Expect(lines).To(HaveLen(2))
+		var req sdk.Request
+		Expect(json.Unmarshal([]byte(lines[0]), &req)).To(Succeed())
+		Expect(req.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(req.Command).To(Equal("record"))
+		Expect(string(req.Settings)).To(ContainSubstring(`"literal":"two words"`))
+		Expect(req.Items).To(HaveLen(1))
+		Expect(string(req.Items[0])).To(ContainSubstring(`"id":"-x"`))
+		Expect(lines[1]).To(Equal("input"))
 		Expect(stderr.String()).To(ContainSubstring("diagnostic"))
 		Expect(requests).To(BeEmpty())
+	})
+	It("reports a plugin built for an older protocol before checking the command", func() {
+		info, err := json.Marshal(sdk.PluginInfo{APIVersion: 1, Name: "recorder", Version: "1.0.0", Commands: []sdk.PluginCommand{{Name: "legacy"}}})
+		Expect(err).NotTo(HaveOccurred())
+		old := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\nexit 99\n"
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-recorder"), []byte(old), 0o755)).To(Succeed())
+		// plugin run never contacts the registry, so it names the update command
+		// instead of calling the current command unknown.
+		Expect(execute(context.Background(), "run", "recorder", "record", "git")).To(MatchError(ContainSubstring("devex plugin update recorder")))
+		Expect(requests).To(BeEmpty())
+	})
+	It("runs only installed current plugins for previews, without downloading or updating", func(ctx SpecContext) {
+		b, err := bootstrap.NewPluginBootstrap(false)
+		Expect(err).NotTo(HaveOccurred())
+		requests = nil
+		_, err = b.RunInstalledPlugin(ctx, "recorder", sdk.NewRequest("record"), sdk.PluginRunOptions{})
+		Expect(err).To(MatchError(ContainSubstring("not installed")))
+		info, err := json.Marshal(sdk.PluginInfo{APIVersion: 1, Name: "recorder", Version: "1.0.0", Commands: []sdk.PluginCommand{{Name: "record"}}})
+		Expect(err).NotTo(HaveOccurred())
+		old := []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\nexit 99\n")
+		path := filepath.Join(dir, "devex-plugin-recorder")
+		Expect(os.WriteFile(path, old, 0o755)).To(Succeed())
+		Expect(b.GetManager().DiscoverPluginsWithContext(ctx)).To(Succeed())
+		_, err = b.RunInstalledPlugin(ctx, "recorder", sdk.NewRequest("record"), sdk.PluginRunOptions{})
+		Expect(err).To(MatchError(ContainSubstring("devex plugin update recorder")))
+		Expect(requests).To(BeEmpty())
+		Expect(os.ReadFile(path)).To(Equal(old))
+	})
+	It("exits nonzero when is-installed reports a missing item", func() {
+		install("recorder", "1.0.0")
+		Expect(execute(context.Background(), "run", "recorder", sdk.CommandIsInstalled, "curl")).To(MatchError(ContainSubstring("not installed: curl")))
+	})
+
+	It("shows command help for --help and never runs the command", func() {
+		install("recorder", "1.0.0")
+		Expect(execute(context.Background(), "run", "recorder", "record", "git", "--help")).To(Succeed())
+		Expect(stdout.String()).To(ContainSubstring("devex plugin run recorder record"))
+		Expect(stdout.String()).NotTo(ContainSubstring(`"command":"record"`))
+		Expect(stderr.String()).NotTo(ContainSubstring("diagnostic"))
+	})
+
+	It("runs schema and describe, which every provider answers without declaring them", func() {
+		install("recorder", "1.0.0")
+		Expect(execute(context.Background(), "run", "recorder", "schema")).To(Succeed())
+		Expect(stdout.String()).To(ContainSubstring(`{"ok":true}`))
+		Expect(execute(context.Background(), "run", "recorder", "describe", "record", "git")).To(Succeed())
+		Expect(stdout.String()).To(ContainSubstring(`"target_command":"record"`))
+		Expect(stdout.String()).To(ContainSubstring(`"id":"git"`))
 	})
 	It("preserves child exit status and cancellation", func() {
 		install("recorder", "1.0.0")
@@ -185,7 +242,7 @@ var _ = Describe("Registered plugin commands", func() {
 		Expect(stdout.String()).To(ContainSubstring("Would remove recorder"))
 		Expect(stdout.String()).To(ContainSubstring("Binary: " + path))
 		Expect(stdout.String()).To(ContainSubstring("Install record: " + recordPath))
-		Expect(stdout.String()).To(ContainSubstring("Commands that would stop working: devex plugin run recorder {record, fail, wait, env}"))
+		Expect(stdout.String()).To(ContainSubstring("Commands that would stop working: devex plugin run recorder {record, fail, wait, env, is-installed}"))
 		Expect(path).To(BeAnExistingFile())
 		Expect(recordPath).To(BeAnExistingFile())
 		data, err := os.ReadFile(recordPath)
@@ -209,11 +266,17 @@ var _ = Describe("Registered plugin commands", func() {
 		Expect(requests).NotTo(ContainElement(ContainSubstring("/binary")))
 		Expect(requests).NotTo(ContainElement(ContainSubstring("/download/")))
 	})
-	It("applies global flags before plugin run and forwards the remaining arguments unchanged", func() {
+	It("applies global flags before plugin run and forwards the remaining arguments as a v2 request", func() {
 		install("recorder", "1.0.0")
-		Expect(executeRoot(context.Background(), "--verbose", "plugin", "run", "recorder", "record", "--literal", "two words", "--", "-x")).To(Succeed())
+		Expect(executeRoot(context.Background(), "--verbose", "plugin", "run", "recorder", "record", "--literal=two words", "--", "-x")).To(Succeed())
 		Expect(viper.GetBool("verbose")).To(BeTrue())
-		Expect(stdout.String()).To(Equal("record\n--literal\ntwo words\n--\n-x\ninput\n"))
+		lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+		Expect(lines).To(HaveLen(2))
+		var req sdk.Request
+		Expect(json.Unmarshal([]byte(lines[0]), &req)).To(Succeed())
+		Expect(req.Command).To(Equal("record"))
+		Expect(string(req.Settings)).To(ContainSubstring(`"literal":"two words"`))
+		Expect(lines[1]).To(Equal("input"))
 		Expect(requests).To(BeEmpty())
 	})
 	It("passes the global dry-run setting to the plugin", func() {

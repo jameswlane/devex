@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type StepExecutor interface {
@@ -35,7 +36,7 @@ type PluginExecOptions struct {
 }
 
 type PluginExecutor interface {
-	ExecutePlugin(ctx context.Context, pluginName string, args []string, opts PluginExecOptions) error
+	RunPlugin(ctx context.Context, pluginName string, req sdk.Request, opts PluginExecOptions) (sdk.Response, error)
 }
 
 type ExecutionRuntime struct {
@@ -422,7 +423,15 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 	if step.Request.Command == "" {
 		return nil, fmt.Errorf("step %q is missing a command", step.ID)
 	}
-	args := append([]string{step.Request.Command}, step.Request.Args...)
+	req, err := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
+	if err != nil {
+		return nil, err
+	}
+	// A dry run is the whole template's choice; a step that plans instead of
+	// changing anything would be recorded as done and run its hooks.
+	if req.Options.DryRun {
+		return nil, fmt.Errorf("step %q: --dry-run is not allowed in step args; dry-run the whole command instead", step.ID)
+	}
 	if step.App != nil && step.Request.Command == "install" {
 		if err := executeAppHooks(ctx, step.App.PreInstall); err != nil {
 			return nil, fmt.Errorf("%s pre-install hook: %w", step.App.Name, err)
@@ -433,8 +442,16 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		WorkingDir: step.Request.WorkingDir,
 		MinVersion: step.Request.MinPluginVersion,
 	}
-	if err := e.PluginExecutor.ExecutePlugin(ctx, step.Request.Plugin, args, opts); err != nil {
+	resp, err := e.PluginExecutor.RunPlugin(ctx, step.Request.Plugin, req, opts)
+	if err != nil {
 		return nil, err
+	}
+	// An is-installed step fails when something is missing, so dependent
+	// steps don't run.
+	if step.Request.Command == sdk.CommandIsInstalled {
+		if missing := resp.MissingItems(); len(missing) > 0 {
+			return nil, fmt.Errorf("%s is-installed: not installed: %s", step.Request.Plugin, strings.Join(missing, ", "))
+		}
 	}
 	if step.App != nil && step.Request.Command == "install" {
 		if err := executeAppHooks(ctx, step.App.PostInstall); err != nil {
@@ -732,15 +749,8 @@ func resourceMetadataWithRemovalHints(step templates.PlannedStep, declaration te
 	return metadata
 }
 
-func defaultRemovalCommand(step templates.PlannedStep) string {
-	switch step.Request.Command {
-	case "install":
-		return "remove"
-	case "ensure-installed":
-		return "remove"
-	default:
-		return "remove"
-	}
+func defaultRemovalCommand(templates.PlannedStep) string {
+	return sdk.CommandUninstall
 }
 
 func cloneValue(value any) any {

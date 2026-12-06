@@ -159,7 +159,7 @@ var _ = Describe("Package manager install lifecycle", func() {
 
 var _ = Describe("RPM local package lifecycle", Ordered, Label("destructive", "pm:rpm"), func() {
 	const packageName = "devex-rpm-roundtrip"
-	var home, plugin, packageFile string
+	var home, packageFile string
 
 	BeforeAll(func() {
 		if os.Getenv("DEVEX_E2E_DESTRUCTIVE") != "1" {
@@ -169,7 +169,6 @@ var _ = Describe("RPM local package lifecycle", Ordered, Label("destructive", "p
 			Skip(fmt.Sprintf("RPM local package lifecycle runs on fedora-44 and centos-9, not %s", distro))
 		}
 		home = sandbox.isolatedHome()
-		plugin = pluginPath(home, "package-manager-rpm")
 
 		topdir := filepath.Join(home, "rpmbuild")
 		for _, directory := range []string{"BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"} {
@@ -198,26 +197,31 @@ Tiny noarch package for the isolated RPM plugin lifecycle.
 		Expect(err).NotTo(HaveOccurred(), "installing the source RPM plugin failed:\n%s", output)
 	})
 
+	// The plugin runs through devex, which writes the protocol v2 request.
+	runPlugin := func(timeout time.Duration, args ...string) (string, error) {
+		return sandbox.run(home, sandbox.binary, timeout, nil, append([]string{"plugin", "run", "package-manager-rpm"}, args...)...)
+	}
+
 	It("installs the local noarch package", func() {
-		output, err := sandbox.run(home, plugin, time.Minute, nil, "install", packageFile)
+		output, err := runPlugin(time.Minute, "install", packageFile)
 		Expect(err).NotTo(HaveOccurred(), "RPM plugin install failed:\n%s", output)
 	})
 
 	It("reports the package as installed", func() {
-		output, err := sandbox.run(home, plugin, 30*time.Second, nil, "is-installed", packageName)
+		output, err := runPlugin(30*time.Second, "is-installed", packageName)
 		Expect(err).NotTo(HaveOccurred(), "RPM plugin installed query failed:\n%s", output)
 	})
 
 	It("removes the package", func() {
-		output, err := sandbox.run(home, plugin, time.Minute, nil, "remove", packageName)
+		output, err := runPlugin(time.Minute, "uninstall", packageName)
 		Expect(err).NotTo(HaveOccurred(), "RPM plugin remove failed:\n%s", output)
 	})
 
 	It("reports the removed package as not installed", func() {
-		output, err := sandbox.run(home, plugin, 30*time.Second, nil, "is-installed", packageName)
+		output, err := runPlugin(30*time.Second, "is-installed", packageName)
 		var exitErr *exec.ExitError
-		Expect(errors.As(err, &exitErr)).To(BeTrue(), "missing package must exit with the plugin status: %v\n%s", err, output)
-		Expect(exitErr.ExitCode()).To(Equal(3), "missing package must use the SDK not-installed status:\n%s", output)
+		Expect(errors.As(err, &exitErr)).To(BeTrue(), "missing package must fail the query: %v\n%s", err, output)
+		Expect(exitErr.ExitCode()).To(Equal(1), "missing package must exit 1:\n%s", output)
 		Expect(output).To(ContainSubstring("not installed: " + packageName))
 	})
 })

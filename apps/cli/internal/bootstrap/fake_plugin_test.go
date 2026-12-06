@@ -63,6 +63,20 @@ func appendLine(path, line string) error {
 	return err
 }
 
+// reportInstalled writes a protocol v2 result for item to the --response file.
+func reportInstalled(item string) {
+	for i := 1; i+1 < len(os.Args); i++ {
+		if os.Args[i] != "--response" {
+			continue
+		}
+		if err := appendLine(os.Args[i+1], fmt.Sprintf("{\"type\":\"result\",\"item\":%q,\"status\":\"installed\"}\n", item)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+}
+
 func main() {
 	exe, err := os.Executable()
 	if err != nil {
@@ -82,7 +96,7 @@ func main() {
 		os.Exit(1)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--plugin-info" {
-		fmt.Printf("{\"name\":%q,\"version\":\"1.0.0\"}\n", cfg.Name)
+		fmt.Printf("{\"api_version\":2,\"name\":%q,\"version\":\"1.0.0\"}\n", cfg.Name)
 		os.Exit(0)
 	}
 	switch cfg.Mode {
@@ -96,6 +110,7 @@ func main() {
 			os.Exit(100)
 		}
 		fmt.Print("{\"installed\":true}\n")
+		reportInstalled("git")
 	case "apt-fail":
 		if err := appendLine(cfg.MarkerPath, "attempt\n"); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -119,6 +134,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Error: exit status 1")
 			os.Exit(1)
 		}
+		reportInstalled("git")
 	case "touch":
 		if err := os.WriteFile(cfg.MarkerPath, nil, 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, err)

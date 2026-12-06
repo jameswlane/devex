@@ -1,7 +1,5 @@
 package main
 
-// Build timestamp: 2025-09-03 17:41:19
-
 import (
 	"context"
 	"errors"
@@ -16,201 +14,496 @@ import (
 
 var version = "dev" // Set by goreleaser
 
-// PacmanPlugin implements the Pacman package manager
-type PacmanPlugin struct {
-	*sdk.PackageManagerPlugin
+// PacmanItem is the per-item payload accepted by the Pacman plugin.
+type PacmanItem struct {
+	sdk.PackagesItem
+	Query string `json:"query,omitempty"`
 }
 
-// NewPacmanPlugin creates a new Pacman plugin
+func (i PacmanItem) effectivePackages() []string {
+	if len(i.Packages) > 0 {
+		return i.Packages
+	}
+	if i.ID != "" {
+		return []string{i.ID}
+	}
+	return nil
+}
+
+func (i PacmanItem) itemID() string {
+	if i.ID != "" {
+		return i.ID
+	}
+	if len(i.Packages) > 0 {
+		return i.Packages[0]
+	}
+	return i.Query
+}
+
+// PacmanSettings holds provider-wide settings for Pacman commands.
+type PacmanSettings struct {
+	Query string `json:"query,omitempty"`
+}
+
+// PacmanPlugin implements the Pacman package manager over protocol v2.
+type PacmanPlugin struct {
+	*sdk.PackageManagerPlugin
+	provider *sdk.Provider[PacmanItem, PacmanSettings]
+}
+
+// NewPacmanPlugin creates a new Pacman plugin wired for protocol v2.
 func NewPacmanPlugin() *PacmanPlugin {
+	sysPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
+	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-pacman",
 		Version:     version,
 		Description: "Pacman package manager for Arch Linux",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"pacman", "arch", "linux"},
+		Provides:    []string{"pacman"},
+		Roles:       []string{"package-manager"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
-				Name:        "install",
-				Description: "Install packages using Pacman",
-				Usage:       "Install one or more packages with dependency resolution",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeSystem},
+				Name:        sdk.CommandEnsureInstalled,
+				Description: "Ensure packages are installed using Pacman",
+				Usage:       "Install any requested packages not already present (pacman -S --needed --noconfirm)",
+				Privilege:   sysPriv,
 			},
 			{
-				Name:        "remove",
-				Description: "Remove packages using Pacman",
+				Name:        sdk.CommandInstall,
+				Description: "Install packages using Pacman",
+				Usage:       "Install one or more packages with dependency resolution",
+				Privilege:   sysPriv,
+			},
+			{
+				Name:        sdk.CommandUninstall,
+				Description: "Uninstall packages using Pacman",
 				Usage:       "Remove one or more packages from the system",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeSystem},
+				Privilege:   sysPriv,
+			},
+			{
+				Name:        sdk.CommandUpgrade,
+				Description: "Refresh repositories and upgrade the entire system",
+				Usage:       "Perform a full rolling-release upgrade using pacman -Syu --noconfirm",
+				Privilege:   sysPriv,
 			},
 			{
 				Name:        "update",
 				Description: "Refresh repositories and upgrade the entire system",
 				Usage:       "Perform a full rolling-release upgrade using pacman -Syu --noconfirm",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeSystem},
+				Privilege:   sysPriv,
 			},
 			{
 				Name:        "search",
 				Description: "Search for packages",
 				Usage:       "Search for packages by name or description",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+				Privilege:   userPriv,
 			},
 			{
-				Name:        "list",
+				Name:        sdk.CommandList,
 				Description: "List packages",
 				Usage:       "List installed packages",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+				Privilege:   userPriv,
 			},
 			{
-				Name:        "is-installed",
+				Name:        sdk.CommandIsInstalled,
 				Description: "Check whether all requested packages are installed",
-				Usage:       "Returns exit code 0 if all packages are installed and 3 if any is absent; other failures mean the query failed",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+				Usage:       "Report per-item installed or not_installed status; local database failures return an error",
+				Privilege:   userPriv,
 			},
 		},
 	}
 
-	return &PacmanPlugin{
+	plugin := &PacmanPlugin{
 		PackageManagerPlugin: sdk.NewPackageManagerPlugin(info, "pacman"),
 	}
+	plugin.initProvider(info)
+	return plugin
 }
 
-// Execute handles command execution
-func (p *PacmanPlugin) Execute(command string, args []string) error {
-	return p.ExecuteContext(context.Background(), command, args)
+func (p *PacmanPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[PacmanItem, PacmanSettings](info)
+	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
+	prov.Handle(sdk.CommandInstall, p.handleInstall)
+	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
+	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
+	prov.Handle("update", p.handleUpdate)
+	prov.Handle("search", p.handleSearch)
+	prov.Handle(sdk.CommandList, p.handleList)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
 }
 
-// ExecuteContext runs a native operation with cancellation and per-command scope.
-func (p *PacmanPlugin) ExecuteContext(ctx context.Context, command string, args []string) error {
+// Info returns the plugin's protocol v2 manifest.
+func (p *PacmanPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
+	}
+	return p.PackageManagerPlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *PacmanPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
+	if p.provider == nil {
+		p.initProvider(p.PackageManagerPlugin.Info())
+	}
+	return p.provider.ExecuteRequest(ctx, req, emit)
+}
+
+func collectPacmanPackages(items []PacmanItem) ([]string, error) {
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no packages specified")
+	}
+	seen := make(map[string]bool)
+	var packages []string
+	for _, item := range items {
+		pkgs := item.effectivePackages()
+		if len(pkgs) == 0 {
+			return nil, fmt.Errorf("invalid package name: %q", item.ID)
+		}
+		for _, pkg := range pkgs {
+			if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
+				return nil, fmt.Errorf("invalid package name: %q", pkg)
+			}
+			if !seen[pkg] {
+				seen[pkg] = true
+				packages = append(packages, pkg)
+			}
+		}
+	}
+	if len(packages) == 0 {
+		return nil, fmt.Errorf("no packages specified")
+	}
+	return packages, nil
+}
+
+func pacmanChanges(packages []string, action string) []sdk.Change {
+	changes := make([]sdk.Change, 0, len(packages))
+	for _, pkg := range packages {
+		changes = append(changes, sdk.Change{
+			Kind:   "package",
+			Action: action,
+			Name:   pkg,
+		})
+	}
+	return changes
+}
+
+func (p *PacmanPlugin) listInstalledSet(ctx context.Context) (map[string]bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	switch command {
-	case "install":
-		return p.handleInstall(ctx, args)
-	case "remove":
-		return p.handleRemove(ctx, args)
-	case "update":
-		return p.handleUpdate(ctx, args)
-	case "search":
-		return p.handleSearch(ctx, args)
-	case "list":
-		return p.handleList(ctx, args)
-	case "is-installed":
-		return p.handleIsInstalled(ctx, args)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
-	}
-}
-
-func (p *PacmanPlugin) handleInstall(ctx context.Context, args []string) error {
-	if err := validatePackages(args); err != nil {
-		return err
-	}
-
-	fmt.Printf("Installing packages: %s\n", strings.Join(args, ", "))
-
-	// Install packages using the package manager
-	cmdArgs := append([]string{"-S", "--needed", "--noconfirm"}, args...)
-	return p.run(ctx, "install", cmdArgs...)
-}
-
-func (p *PacmanPlugin) handleRemove(ctx context.Context, args []string) error {
-	if err := validatePackages(args); err != nil {
-		return err
-	}
-
-	fmt.Printf("Removing packages: %s\n", strings.Join(args, ", "))
-
-	cmdArgs := append([]string{"-R", "--noconfirm"}, args...)
-	return p.run(ctx, "remove", cmdArgs...)
-}
-
-func (p *PacmanPlugin) handleUpdate(ctx context.Context, args []string) error {
-	if len(args) != 0 {
-		return fmt.Errorf("update takes no arguments; it upgrades the entire system")
-	}
-	fmt.Println("Refreshing repositories and upgrading the entire system...")
-	return p.run(ctx, "update", "-Syu", "--noconfirm")
-}
-
-func (p *PacmanPlugin) handleSearch(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no search term specified")
-	}
-
-	searchTerm := strings.Join(args, " ")
-	fmt.Printf("Searching for: %s\n", searchTerm)
-
-	if strings.HasPrefix(searchTerm, "-") {
-		return fmt.Errorf("search term must not start with '-'")
-	}
-	return p.run(ctx, "search", "-Ss", searchTerm)
-}
-
-func (p *PacmanPlugin) handleList(ctx context.Context, args []string) error {
-	if len(args) != 0 {
-		return fmt.Errorf("list takes no arguments; use is-installed to query packages")
-	}
-	return p.run(ctx, "list", "-Q")
-}
-
-// handleIsInstalled reports absent packages with sdk.NotInstalledError (exit
-// code 3). `pacman -Q <name>` exits 1 both for a missing package and for a
-// local database failure, and its message is translated, so list the local
-// package names instead: any failure of that listing is a failed query.
-func (p *PacmanPlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	if err := validatePackages(args); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	output, err := sdk.ExecCommandOutputWithContext(ctx, "pacman", "-Qq")
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && len(exitErr.Stderr) != 0 {
-			return fmt.Errorf("pacman is-installed: %w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
+			return nil, fmt.Errorf("pacman is-installed: %w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
 		}
-		return fmt.Errorf("pacman is-installed: %w", err)
+		return nil, fmt.Errorf("pacman is-installed: %w", err)
 	}
 	installed := make(map[string]bool)
 	for _, name := range strings.Fields(output) {
 		installed[name] = true
 	}
-	var missing []string
-	for _, pkg := range args {
-		if !installed[pkg] {
-			missing = append(missing, pkg)
-		}
-	}
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
-	}
-	return nil
+	return installed, nil
 }
 
-func validatePackages(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
+func (p *PacmanPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, settings PacmanSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	for _, pkg := range args {
-		if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
-			return fmt.Errorf("invalid package name: %q", pkg)
+	if _, err := collectPacmanPackages(items); err != nil {
+		return nil, err
+	}
+	installed, err := p.listInstalledSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var alreadyInstalled []sdk.Result
+	var toInstall []PacmanItem
+	for _, item := range items {
+		allPresent := true
+		for _, pkg := range item.effectivePackages() {
+			if !installed[pkg] {
+				allPresent = false
+				break
+			}
+		}
+		if allPresent {
+			alreadyInstalled = append(alreadyInstalled, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusAlreadyInstalled,
+			})
+		} else {
+			toInstall = append(toInstall, item)
 		}
 	}
-	return nil
+	if len(toInstall) == 0 {
+		return alreadyInstalled, nil
+	}
+	installedResults, err := p.handleInstall(ctx, cc, toInstall, settings)
+	return append(alreadyInstalled, installedResults...), err
 }
 
-func (p *PacmanPlugin) run(ctx context.Context, operation string, args ...string) error {
+func (p *PacmanPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, _ PacmanSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	packages, err := collectPacmanPackages(items)
+	if err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: pacmanChanges(item.effectivePackages(), "install"),
+			})
+		}
+		return results, nil
+	}
+
+	cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(packages, ", ")), 10)
+	fmt.Printf("Installing packages: %s\n", strings.Join(packages, ", "))
+
+	cmdArgs := append([]string{"-S", "--needed", "--noconfirm"}, packages...)
+	if err := p.run(ctx, cc.Request, cmdArgs...); err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusInstalled,
+			Changes: pacmanChanges(item.effectivePackages(), "installed"),
+		})
+	}
+	return results, nil
+}
+
+func (p *PacmanPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, _ PacmanSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	packages, err := collectPacmanPackages(items)
+	if err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: pacmanChanges(item.effectivePackages(), "remove"),
+			})
+		}
+		return results, nil
+	}
+
+	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packages, ", ")), 10)
+	fmt.Printf("Removing packages: %s\n", strings.Join(packages, ", "))
+
+	cmdArgs := append([]string{"-R", "--noconfirm"}, packages...)
+	if err := p.run(ctx, cc.Request, cmdArgs...); err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusRemoved,
+			Changes: pacmanChanges(item.effectivePackages(), "removed"),
+		})
+	}
+	return results, nil
+}
+
+func (p *PacmanPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, _ PacmanSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != 0 {
+		return nil, fmt.Errorf("upgrade takes no arguments; Arch Linux does not support partial upgrades")
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "pacman", Status: sdk.StatusPlanned}}, nil
+	}
+	fmt.Println("Refreshing repositories and upgrading the entire system...")
+	if err := p.run(ctx, cc.Request, "-Syu", "--noconfirm"); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "pacman", Status: sdk.StatusUpgraded}}, nil
+}
+
+func (p *PacmanPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, _ PacmanSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != 0 {
+		return nil, fmt.Errorf("update takes no arguments; it upgrades the entire system")
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "pacman", Status: sdk.StatusPlanned}}, nil
+	}
+	fmt.Println("Refreshing repositories and upgrading the entire system...")
+	if err := p.run(ctx, cc.Request, "-Syu", "--noconfirm"); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "pacman", Status: sdk.StatusUpgraded}}, nil
+}
+
+func (p *PacmanPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, settings PacmanSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var parts []string
+	if strings.TrimSpace(settings.Query) != "" {
+		parts = append(parts, strings.TrimSpace(settings.Query))
+	}
+	for _, item := range items {
+		if strings.TrimSpace(item.Query) != "" {
+			parts = append(parts, strings.TrimSpace(item.Query))
+			continue
+		}
+		for _, pkg := range item.effectivePackages() {
+			if strings.TrimSpace(pkg) != "" {
+				parts = append(parts, strings.TrimSpace(pkg))
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return nil, fmt.Errorf("no search term specified")
+	}
+
+	searchTerm := strings.Join(parts, " ")
+	fmt.Printf("Searching for: %s\n", searchTerm)
+
+	if strings.HasPrefix(searchTerm, "-") {
+		return nil, fmt.Errorf("search term must not start with '-'")
+	}
+	if err := p.run(ctx, cc.Request, "-Ss", searchTerm); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+}
+
+func (p *PacmanPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, _ PacmanSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != 0 {
+		return nil, fmt.Errorf("list takes no arguments; use is-installed to query packages")
+	}
+	if err := p.run(ctx, cc.Request, "-Q"); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "pacman", Status: sdk.StatusInstalled}}, nil
+}
+
+// handleIsInstalled lists the local package names via `pacman -Qq` and reports
+// per-item installed/not_installed results with exit 0. Any failure of that
+// listing is a failed query, not absence.
+func (p *PacmanPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []PacmanItem, _ PacmanSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := collectPacmanPackages(items); err != nil {
+		return nil, err
+	}
+	installed, err := p.listInstalledSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allPresent := true
+		for _, pkg := range item.effectivePackages() {
+			if !installed[pkg] {
+				allPresent = false
+				break
+			}
+		}
+		status := sdk.StatusInstalled
+		if !allPresent {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
+	}
+	return results, nil
+}
+
+func (p *PacmanPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []PacmanItem, _ PacmanSettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        "package-manager-pacman",
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	switch targetCommand {
+	case sdk.CommandInstall, sdk.CommandEnsureInstalled:
+		pkgs, err := collectPacmanPackages(items)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, pkg := range pkgs {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: pkg,
+				Scope:  sdk.ScopeSystem,
+				Detail: fmt.Sprintf("Install Pacman package %s", pkg),
+			})
+		}
+		return desc, nil
+	case sdk.CommandUninstall:
+		pkgs, err := collectPacmanPackages(items)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, pkg := range pkgs {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: pkg,
+				Scope:  sdk.ScopeSystem,
+				Detail: fmt.Sprintf("Remove Pacman package %s", pkg),
+			})
+		}
+		return desc, nil
+	case sdk.CommandUpgrade, "update":
+		if len(items) != 0 {
+			return sdk.Description{}, fmt.Errorf("%s takes no arguments", targetCommand)
+		}
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionPackage,
+			Target: "pacman",
+			Scope:  sdk.ScopeSystem,
+			Detail: "Refresh repositories and upgrade all Pacman packages (-Syu)",
+		})
+		return desc, nil
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+}
+
+func (p *PacmanPlugin) run(ctx context.Context, req sdk.Request, args ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	privilege := sdk.PluginOperationPrivilege(p.Info(), []string{operation})
+	privilege := sdk.PluginOperationPrivilege(p.Info(), req)
 	var stderr stderrTail
 	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
 		Privilege: *privilege,
@@ -221,8 +514,7 @@ func (p *PacmanPlugin) run(ctx context.Context, operation string, args ...string
 		return ctx.Err()
 	}
 	if err != nil && len(stderr) != 0 {
-		// Preserve the native status for sdk.HandleArgs while retaining diagnostics.
-		return fmt.Errorf("pacman %s: %w: %s", operation, err, strings.TrimSpace(string(stderr)))
+		return fmt.Errorf("pacman %s: %w: %s", req.Command, err, strings.TrimSpace(string(stderr)))
 	}
 	return err
 }
@@ -245,6 +537,5 @@ func (t *stderrTail) Write(data []byte) (int, error) {
 }
 
 func main() {
-	plugin := NewPacmanPlugin()
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewPacmanPlugin())
 }

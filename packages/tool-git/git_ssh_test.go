@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-git"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -114,8 +115,13 @@ var _ = Describe("Explicit SSH setup", func() {
 			Expect(main.SetupSSH(context.Background(), opts, &output, runner)).NotTo(Succeed())
 		}
 		plugin := main.NewGitPlugin()
-		Expect(plugin.HandleSSH(context.Background(), []string{"--path"})).NotTo(Succeed())
-		Expect(plugin.HandleSSH(context.Background(), []string{"--unknown"})).NotTo(Succeed())
+		sdktest.NewRecorder(GinkgoT(), "git")
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("ssh").
+			Settings(main.GitSettings{Mode: "invalid", Path: path}).Build())
+		Expect(err).To(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("ssh").
+			Settings(main.GitSettings{Mode: "generate", Path: ""}).Build())
+		Expect(err).To(HaveOccurred())
 		Expect(calls).To(BeZero())
 	})
 

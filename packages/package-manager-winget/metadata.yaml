@@ -18,7 +18,14 @@ platforms:
     min_version: "10.0.17763" # Windows 10 1809, the first release winget supports
 # SDK Compatibility
 sdk_version: "1.0.0"
-api_version: "v1"
+api_version: 2
+# Protocol v2 Manifest
+provides:
+  - winget
+roles:
+  - package-manager
+requires: []
+schemas: []
 # Dependencies & Conflicts
 dependencies: []
 conflicts: []

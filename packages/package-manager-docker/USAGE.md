@@ -61,9 +61,7 @@ devex plugin exec package-manager-docker status
 devex plugin run package-manager-docker ensure-installed --add-user
 
 # Preview what ensure-installed would change, as JSON, without changing anything.
-# Run the plugin binary directly; `devex plugin info package-manager-docker`
-# shows where it is installed.
-devex-plugin-package-manager-docker --describe ensure-installed --add-user
+devex plugin run package-manager-docker describe ensure-installed --add-user
 
 # Remove the Docker Engine packages, keeping images, containers and volumes.
 # It removes only the packages ensure-installed installs. If its engine package
@@ -116,14 +114,14 @@ devex plugin exec package-manager-docker exec postgres-dev psql -U postgres
 ### Container Lifecycle Management
 
 ```bash
-# Install (create and start) a new container
-devex plugin exec package-manager-docker install postgres:13 \
-  --name postgres-dev \
-  --env POSTGRES_PASSWORD=devpass \
-  --port 5432:5432
+# Install (create and start) a new container (flag values must be inline)
+devex plugin run package-manager-docker install postgres:13 \
+  --name=postgres-dev \
+  --env=POSTGRES_PASSWORD=devpass \
+  --port=5432:5432
 
-# Remove (stop and delete) a container
-devex plugin exec package-manager-docker remove postgres-dev
+# Uninstall (stop and delete) a container (add --with-volumes to remove volumes)
+devex plugin run package-manager-docker uninstall postgres-dev
 ```
 
 ## Image Management

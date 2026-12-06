@@ -220,20 +220,28 @@ Plugin and app steps pass structured arguments instead of a shell string:
 ```yaml
 plugin:
   name: package-manager-docker
-  command: remove
+  command: uninstall
   args:
     - "{{ resource.postgres.external_id }}"
-    - --volumes
+    - --with-volumes
   env:
     EXAMPLE: value
   working_dir: /tmp
 ```
 
-At runtime, the plugin receives the command first, followed by each item in `args`. Prefer one argument per YAML list item. Do not encode shell pipelines or multiple commands inside a single argument.
+At runtime, DevEx turns `command` and `args` into a protocol v2 JSON request (item IDs plus options/settings). Standard plugin commands are `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, and `schema` (replacing the older `remove` and `update` command names).
+
+Flag values in `args` must be inline:
+
+- Use `--key=value` or `-k=value` for flags that take a value.
+- A bare `--flag` means `true` (so `--cask docker` sets `cask=true` and passes `docker` as an item, not `cask="docker"`).
+- Repeating a value flag builds a list (for example, multiple `--env=KEY=VAL` or `--volume=...` entries).
+- Dashes in flag keys become underscores (`--with-volumes` becomes `with_volumes`).
+- Prefer one argument per YAML list item. Do not encode shell pipelines or multiple commands inside a single argument.
 
 Set `min_version` when a step depends on behavior that older plugin releases lack, for example `min_version: 0.2.9`. Before the step runs, DevEx checks the installed plugin. If it is older, DevEx downloads the latest verified release from the registry. The step fails with the command to run instead when `--offline` or `--skip-plugin-download` is set, or when the registry has nothing new enough. Locally built plugins whose version is not a semantic version, such as `dev`, are not checked.
 
-For Docker-style templates, use explicit flags such as `--name`, `--port`, `--env`, `--volume`, `--restart`, and `--detach`. Put the container command after a `--` argument, for example `- --` followed by `- mlflow` and `- server`. Arguments after `--` are passed to the container and are not checked as Docker flags.
+For Docker-style templates, use explicit inline flags such as `--name=...`, `--port=...`, `--env=...`, `--volume=...`, `--restart=...`, `--detach`, and `--with-volumes` on `uninstall`. Put the container command after a `--` argument, for example `- --` followed by `- mlflow` and `- server`. Arguments after `--` are passed to the container and are not checked as Docker flags.
 
 ## Shell Steps
 
@@ -338,10 +346,10 @@ lifecycle:
       if: has_resource("postgres")
       plugin:
         name: package-manager-docker
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.postgres.external_id }}"
-          - --volumes
+          - --with-volumes
 ```
 
 Run it non-interactively:
@@ -411,7 +419,7 @@ lifecycle:
       if: has_resource("factorio")
       plugin:
         name: package-manager-docker
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.factorio.external_id }}"
 ```

@@ -24,10 +24,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type configurationExecutorFunc func(context.Context, string, []string, sdk.OperationIO) error
+type configurationExecutorFunc func(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error)
 
-func (f configurationExecutorFunc) ExecutePluginWithIO(ctx context.Context, name string, args []string, streams sdk.OperationIO) error {
-	return f(ctx, name, args, streams)
+func (f configurationExecutorFunc) RunPluginWithOptions(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	return f(ctx, name, req, opts)
 }
 
 func setupRepoRoot() string {
@@ -49,41 +49,43 @@ var _ = Describe("Setup failure regressions", func() {
 			output, err := cmd.CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), "%s: %s", dir, output)
 			output, err = exec.CommandContext(ctx, path, "--plugin-info").Output()
-			Expect(err).NotTo(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred(), "%s", dir)
 			var info sdk.PluginInfo
-			Expect(json.Unmarshal(output, &info)).To(Succeed())
+			Expect(json.Unmarshal(output, &info)).To(Succeed(), "%s", dir)
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion), "%s", info.Name)
 			commands := make([]string, 0, len(info.Commands))
 			for _, command := range info.Commands {
 				commands = append(commands, command.Name)
 			}
-			calls := desktopConfigurationArgs("accepted-hash")
-			if info.Name == "desktop-gnome" || info.Name == "desktop-kde" {
-				executor := configurationExecutorFunc(func(_ context.Context, name string, args []string, streams sdk.OperationIO) error {
-					Expect(name).To(Equal(info.Name))
-					calls = append(calls, args)
-					_, err := io.WriteString(streams.Stdout, `[["preview"]]`)
-					return err
-				})
-				_, err := describeDesktop(ctx, executor, info.Name)
-				Expect(err).NotTo(HaveOccurred())
-			}
 			if info.Name == "tool-git" {
-				calls = [][]string{gitConfigurationArgs("Setup User", "setup@example.com")}
+				gitReq := gitConfigurationRequest("Setup User", "setup@example.com")
+				Expect(commands).To(ContainElement(gitReq.Command))
 				GinkgoT().Setenv("GIT_CONFIG_GLOBAL", filepath.Join(GinkgoT().TempDir(), "gitconfig"))
 				manager := sdk.NewExecutableManager(GinkgoT().TempDir())
 				Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
-				Expect(runConfigurationPlugin(ctx, manager, info.Name, calls[0])).To(Succeed())
+				Expect(runConfigurationPlugin(ctx, managerExecutor{manager}, info.Name, gitReq)).To(Succeed())
 				for key, value := range map[string]string{"user.name": "Setup User", "user.email": "setup@example.com"} {
 					output, err := exec.CommandContext(ctx, "git", "config", "--global", "--get", key).Output()
 					Expect(err).NotTo(HaveOccurred())
 					Expect(string(output)).To(Equal(value + "\n"))
 				}
+				continue
 			}
-			for _, args := range calls {
-				Expect(commands).To(ContainElement(args[0]), "%s does not declare %s", info.Name, args[0])
+
+			desktopReq := desktopConfigurationRequest("accepted-hash")
+			Expect(commands).To(ContainElement(desktopReq.Command), "%s", info.Name)
+			Expect(string(desktopReq.Settings)).To(ContainSubstring(`"expected_plan":"accepted-hash"`))
+			if info.Name == "desktop-gnome" || info.Name == "desktop-kde" {
+				Expect(commands).To(ContainElement(sdk.CommandDescribe), "%s", info.Name)
+				manager := sdk.NewExecutableManager(GinkgoT().TempDir())
+				Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
+				preview, err := describeDesktop(ctx, managerExecutor{manager}, info.Name)
+				Expect(err).NotTo(HaveOccurred(), "%s", info.Name)
+				var plan [][]string
+				Expect(json.Unmarshal([]byte(preview), &plan)).To(Succeed(), "%s", info.Name)
+				Expect(plan).NotTo(BeEmpty(), "%s", info.Name)
 			}
 		}
-		Expect(desktopConfigurationArgs("accepted-hash")).To(Equal([][]string{{"configure", "--expected-plan", "accepted-hash"}}))
 	}, SpecTimeout(2*time.Minute))
 
 	It("installs Erlang before Elixir even when Erlang was not selected", func() {
@@ -151,21 +153,21 @@ var _ = Describe("Setup failure regressions", func() {
 		Expect(log.InitFileLogger(false)).To(Succeed())
 		DeferCleanup(func() { Expect(log.Close()).To(Succeed()); log.InitTestLogger() })
 		nativeErr := errors.New("SDK execution rejected")
-		manager := configurationExecutorFunc(func(callCtx context.Context, name string, args []string, streams sdk.OperationIO) error {
+		manager := configurationExecutorFunc(func(callCtx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
 			Expect(name).To(Equal("desktop-gnome"))
-			Expect(args).To(Equal([]string{"configure"}))
-			Expect(streams.Stdin).To(BeNil())
-			Expect(streams.Stdout).To(BeIdenticalTo(streams.Stderr))
+			Expect(req.Command).To(Equal("configure"))
+			Expect(opts.IO.Stdin).To(BeNil())
+			Expect(opts.IO.Stdout).To(BeIdenticalTo(opts.IO.Stderr))
 			if err := callCtx.Err(); err != nil {
-				return err
+				return sdk.Response{}, err
 			}
-			_, err := io.WriteString(streams.Stdout, "plugin stdout\n"+strings.Repeat("verbose output\n", 400))
+			_, err := io.WriteString(opts.IO.Stdout, "plugin stdout\n"+strings.Repeat("verbose output\n", 400))
 			Expect(err).NotTo(HaveOccurred())
-			_, err = io.WriteString(streams.Stderr, "  plugin stderr\n")
+			_, err = io.WriteString(opts.IO.Stderr, "  plugin stderr\n")
 			Expect(err).NotTo(HaveOccurred())
-			return nativeErr
+			return sdk.Response{}, nativeErr
 		})
-		err := runConfigurationPlugin(ctx, manager, "desktop-gnome", []string{"configure"})
+		err := runConfigurationPlugin(ctx, manager, "desktop-gnome", sdk.NewRequest("configure"))
 		Expect(err).To(MatchError(ContainSubstring("plugin stderr")))
 		Expect(errors.Is(err, nativeErr)).To(BeTrue())
 		Expect(err.Error()).NotTo(ContainSubstring("plugin stdout"), "only the output tail belongs in the error")
@@ -175,7 +177,7 @@ var _ = Describe("Setup failure regressions", func() {
 		Expect(string(content)).To(ContainSubstring("plugin stderr"))
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
-		Expect(runConfigurationPlugin(cancelled, manager, "desktop-gnome", []string{"configure"})).To(MatchError(ContainSubstring("context canceled")))
+		Expect(runConfigurationPlugin(cancelled, manager, "desktop-gnome", sdk.NewRequest("configure"))).To(MatchError(ContainSubstring("context canceled")))
 	})
 
 	It("counts post-install warnings in the final summary while keeping the app installed", func(ctx SpecContext) {

@@ -105,12 +105,12 @@ passing UUID and Shell version, then download the compatible release.
 
 ```bash
 # Preview only: no writes, native commands, or desktop session required.
-devex plugin run desktop-gnome describe install-extensions --extensions extensions.json > plan.json
+devex plugin run desktop-gnome describe install-extensions --extensions=extensions.json > plan.json
 # Review all actions and bundle sources before accepting.
 cat plan.json
 # Hash compact canonical JSON (without a trailing newline).
 HASH=$(python3 -c 'import hashlib; print(hashlib.sha256(open("plan.json","rb").read().strip()).hexdigest())')
-devex plugin run desktop-gnome install-extensions --extensions extensions.json --expected-plan "$HASH"
+devex plugin run desktop-gnome install-extensions --extensions=extensions.json --expected-plan="$HASH"
 ```
 
 The preview contains `extension-bundle` records (UUID, source, SHA-256, Shell
@@ -147,9 +147,9 @@ restore settings from a prior `dconf dump /` backup if needed.
 Not run in the headless worker environment. In a disposable Linux VM with a GNOME
 Wayland session:
 
-1. Build with `task build` in `packages/desktop-gnome` and run the resulting
-   `dist/devex-plugin-desktop-gnome-linux-amd64` binary in place of
-   `devex plugin run desktop-gnome` in the examples above.
+1. Build with `task build` in `packages/desktop-gnome`, install the built
+   `devex-plugin-desktop-gnome` binary into `~/.devex/plugins/`, and run the
+   `devex plugin run desktop-gnome` examples above.
 2. Record `gnome-shell --version`; export settings with `dconf dump / > before.ini`.
    Declare a compatible UUID (or a local bundle) and one observable setting.
 3. Generate and inspect the preview; confirm no extension is installed or setting
@@ -538,7 +538,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 Run `devex plugin run desktop-gnome describe` to print the exact
 `configure` commands as JSON without changing settings or requiring a desktop
 session. Setup displays this plan disabled by default and requires opt-in.
-Setup passes `configure --expected-plan HASH` to reject settings that differ
+Setup passes `configure --expected-plan=HASH` to reject settings that differ
 from the accepted preview.
 
 See [font package mappings and exact install previews](FONT_PACKAGES.md) for

@@ -1,8 +1,8 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
-	"errors"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -13,26 +13,47 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-// operationContract pins the exact native argv and elevation of one advertised
-// command that runs zypper.
 type operationContract struct {
 	command    string
-	args       []string
+	items      []sdk.PackagesItem
 	nativeArgv []string
 	elevated   bool
 }
 
-var contracts = []operationContract{
-	{command: "upgrade", nativeArgv: []string{"--non-interactive", "update"}, elevated: true},
-	{command: "install", args: []string{"git", "vim"}, nativeArgv: []string{"--non-interactive", "install", "--type", "package", "git", "vim"}, elevated: true},
-	{command: "remove", args: []string{"git", "vim"}, nativeArgv: []string{"--non-interactive", "remove", "--type", "package", "git", "vim"}, elevated: true},
-	{command: "is-installed", args: []string{"git"}, nativeArgv: isInstalledArgv("package", "git")},
-	{command: "update", nativeArgv: []string{"--non-interactive", "refresh"}, elevated: true},
-	{command: "search", args: []string{"web", "server"}, nativeArgv: []string{"search", "--search-descriptions", "web server"}},
-	{command: "list", nativeArgv: []string{"search", "--installed-only"}},
+func pkgItems(pkgs ...string) []sdk.PackagesItem {
+	items := make([]sdk.PackagesItem, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		items = append(items, sdk.PackagesItem{ID: pkg, Packages: []string{pkg}})
+	}
+	return items
 }
 
-// isInstalledArgv is the exact, local-only query is-installed runs per name.
+func patternItems(pkgs ...string) []sdk.PackagesItem {
+	items := make([]sdk.PackagesItem, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		items = append(items, sdk.PackagesItem{ID: pkg, Packages: []string{pkg}, Options: map[string]any{"type": "pattern"}})
+	}
+	return items
+}
+
+func buildReq(command string, items ...sdk.PackagesItem) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, item := range items {
+		b.Item(item)
+	}
+	return b.Build()
+}
+
+var contracts = []operationContract{
+	{command: sdk.CommandUpgrade, nativeArgv: []string{"--non-interactive", "update"}, elevated: true},
+	{command: sdk.CommandInstall, items: pkgItems("git", "vim"), nativeArgv: []string{"--non-interactive", "install", "--type", "package", "git", "vim"}, elevated: true},
+	{command: sdk.CommandUninstall, items: pkgItems("git", "vim"), nativeArgv: []string{"--non-interactive", "remove", "--type", "package", "git", "vim"}, elevated: true},
+	{command: sdk.CommandIsInstalled, items: pkgItems("git"), nativeArgv: isInstalledArgv("package", "git")},
+	{command: "update", nativeArgv: []string{"--non-interactive", "refresh"}, elevated: true},
+	{command: "search", items: pkgItems("web", "server"), nativeArgv: []string{"search", "--search-descriptions", "web server"}},
+	{command: sdk.CommandList, nativeArgv: []string{"search", "--installed-only"}},
+}
+
 func isInstalledArgv(kind, name string) []string {
 	return []string{"--non-interactive", "--quiet", "--no-refresh", "--disable-repositories",
 		"search", "--installed-only", "--match-exact", "--type", kind, "--", name}
@@ -55,8 +76,17 @@ var _ = Describe("ZYPPER command contracts", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	}
 
+	It("exposes protocol v2 manifest fields", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Name).To(Equal("package-manager-zypper"))
+		Expect(info.Provides).To(Equal([]string{"zypper"}))
+		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.SupportsDescribe).To(BeTrue())
+	})
+
 	It("has a contract for every advertised command", func() {
-		covered := make([]string, 0, len(contracts))
+		covered := []string{sdk.CommandEnsureInstalled}
 		for _, contract := range contracts {
 			covered = append(covered, contract.command)
 		}
@@ -65,15 +95,19 @@ var _ = Describe("ZYPPER command contracts", func() {
 
 	for _, contract := range contracts {
 		It(fmt.Sprintf("honors the exact native argv and elevation for %s", contract.command), func() {
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(contract.command, contract.items...))
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("zypper")).To(Equal([]sdktest.Call{{
 				Args:               contract.nativeArgv,
 				ElevationRequested: contract.elevated,
 			}}))
+			if len(contract.items) > 0 && contract.command != "search" {
+				Expect(resp.Results).To(HaveLen(len(contract.items)))
+			}
 		})
 
 		It(fmt.Sprintf("advertises the execution privilege used by %s", contract.command), func() {
-			privilege := sdk.PluginOperationPrivilege(plugin.Info(), []string{contract.command})
+			privilege := sdk.PluginOperationPrivilege(plugin.Info(), buildReq(contract.command, contract.items...))
 			Expect(privilege).NotTo(BeNil())
 			scope := sdk.ScopeUser
 			if contract.elevated {
@@ -84,47 +118,108 @@ var _ = Describe("ZYPPER command contracts", func() {
 
 		It(fmt.Sprintf("propagates the native exit status from %s", contract.command), func() {
 			recorder.Script("zypper", contract.nativeArgv, sdktest.Response{ExitCode: 42, Stderr: "zypper failed\n"})
-			err := plugin.Execute(contract.command, contract.args)
-			Expect(err).To(MatchError(ContainSubstring("exit status 42")))
-			Expect(sdk.ExitStatus(err)).To(Equal(42))
+			var stdout, stderr bytes.Buffer
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(contract.command, contract.items...), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(42))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("exit status 42")))
 			Expect(recorder.Calls("zypper")).To(HaveLen(1))
 		})
 
 		It(fmt.Sprintf("does not launch %s after cancellation", contract.command), func() {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			Expect(plugin.ExecuteContext(ctx, contract.command, contract.args)).To(MatchError(context.Canceled))
+			_, err := plugin.ExecuteRequest(ctx, buildReq(contract.command, contract.items...), nil)
+			Expect(err).To(MatchError(context.Canceled))
 			expectNoNativeCalls()
 		})
 	}
 
 	DescribeTable("rejects invalid input without invoking zypper",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(req sdk.Request, message string) {
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			expectNoNativeCalls()
 		},
-		Entry("install without packages", "install", nil, "no packages specified"),
-		Entry("remove without packages", "remove", nil, "no packages specified"),
-		Entry("install with an option-like package", "install", []string{"--force"}, "invalid package name"),
-		Entry("install with an unsupported type", "install", []string{"--type", "product", "openSUSE"}, "unsupported zypper type"),
-		Entry("install with conflicting types", "install", []string{"-t", "pattern", "--type=package", "git"}, "selects one type"),
-		Entry("install with a type and no value", "install", []string{"git", "-t"}, "requires a value"),
-		Entry("install with only a type", "install", []string{"--type=pattern"}, "no packages specified"),
-		Entry("install a pattern with a version relation", "install", []string{"-t", "pattern", "devel_basis>=1"}, "invalid pattern name"),
-		Entry("install a name with whitespace", "install", []string{"git vim"}, "invalid package name"),
-		Entry("is-installed without packages", "is-installed", nil, "no packages specified"),
-		Entry("is-installed with a version relation", "is-installed", []string{"git>=2"}, "invalid package name"),
-		Entry("is-installed with an option-like package", "is-installed", []string{"--details"}, "invalid package name"),
-		Entry("remove with a blank package", "remove", []string{""}, "invalid package name"),
-		Entry("upgrade with an option-like package", "upgrade", []string{"--no-recommends"}, "invalid package name"),
-		Entry("search without a term", "search", nil, "no search term specified"),
-		Entry("search with an option-like term", "search", []string{"--details"}, "must not start with '-'"),
-		Entry("update with arguments", "update", []string{"repo-oss"}, "use upgrade to update packages"),
-		Entry("list with arguments", "list", []string{"git"}, "list takes no arguments"),
+		Entry("install without packages", buildReq(sdk.CommandInstall), "no packages specified"),
+		Entry("uninstall without packages", buildReq(sdk.CommandUninstall), "no packages specified"),
+		Entry("install with an option-like package", buildReq(sdk.CommandInstall, pkgItems("--force")...), "invalid package name"),
+		Entry("install with an unsupported type", sdktest.NewRequest(sdk.CommandInstall).Item(sdk.PackagesItem{ID: "openSUSE", Packages: []string{"openSUSE"}, Options: map[string]any{"type": "product"}}).Build(), "unsupported zypper type"),
+		Entry("install with conflicting types", sdktest.NewRequest(sdk.CommandInstall).Settings(main.ZypperSettings{Type: "pattern"}).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}, Options: map[string]any{"type": "package"}}).Build(), "selects one type"),
+		Entry("install with an empty option type", sdktest.NewRequest(sdk.CommandInstall).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}, Options: map[string]any{"type": ""}}).Build(), "requires a value"),
+		Entry("install with only a type", sdktest.NewRequest(sdk.CommandInstall).Settings(main.ZypperSettings{Type: "pattern"}).Build(), "no packages specified"),
+		Entry("install a pattern with a version relation", buildReq(sdk.CommandInstall, patternItems("devel_basis>=1")...), "invalid pattern name"),
+		Entry("install a name with whitespace", buildReq(sdk.CommandInstall, pkgItems("git vim")...), "invalid package name"),
+		Entry("is-installed without packages", buildReq(sdk.CommandIsInstalled), "no packages specified"),
+		Entry("is-installed with a version relation", buildReq(sdk.CommandIsInstalled, pkgItems("git>=2")...), "invalid package name"),
+		Entry("is-installed with an option-like package", buildReq(sdk.CommandIsInstalled, pkgItems("--details")...), "invalid package name"),
+		Entry("uninstall with a blank package", buildReq(sdk.CommandUninstall, pkgItems("")...), "invalid package name"),
+		Entry("upgrade with an option-like package", buildReq(sdk.CommandUpgrade, pkgItems("--no-recommends")...), "invalid package name"),
+		Entry("search without a term", buildReq("search"), "no search term specified"),
+		Entry("search with an option-like term", buildReq("search", pkgItems("--details")...), "must not start with '-'"),
+		Entry("update with arguments", buildReq("update", pkgItems("repo-oss")...), "use upgrade to update packages"),
+		Entry("list with arguments", buildReq(sdk.CommandList, pkgItems("git")...), "list takes no arguments"),
 	)
 
-	It("upgrades only the named packages when upgrade receives arguments", func() {
-		Expect(plugin.Execute("upgrade", []string{"git", "vim"})).To(Succeed())
+	It("batches multiple items into one zypper install call with one result per item", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Items(
+				sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+				sdk.PackagesItem{ID: "tools", Packages: []string{"curl", "jq"}},
+			).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(resp.Results[1].Changes).To(HaveLen(2))
+		Expect(recorder.Calls("zypper")).To(Equal([]sdktest.Call{{
+			Args:               []string{"--non-interactive", "install", "--type", "package", "git", "curl", "jq"},
+			ElevationRequested: true,
+		}}))
+	})
+
+	It("installs only missing items in ensure-installed", func() {
+		recorder.Script("zypper", isInstalledArgv("package", "git"), sdktest.Response{ExitCode: 0})
+		recorder.Script("zypper", isInstalledArgv("package", "vim"), sdktest.Response{ExitCode: 104})
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandEnsureInstalled, pkgItems("git", "vim")...))
+		Expect(err).NotTo(HaveOccurred())
+		resGit, ok := resp.ResultFor("git")
+		Expect(ok).To(BeTrue())
+		Expect(resGit.Status).To(Equal(sdk.StatusAlreadyInstalled))
+		resVim, ok := resp.ResultFor("vim")
+		Expect(ok).To(BeTrue())
+		Expect(resVim.Status).To(Equal(sdk.StatusInstalled))
+		Expect(recorder.Calls("zypper")).To(ContainElement(sdktest.Call{
+			Args:               []string{"--non-interactive", "install", "--type", "package", "vim"},
+			ElevationRequested: true,
+		}))
+	})
+
+	It("honors dry_run without calling zypper", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+			Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}, sdk.PackagesItem{ID: "vim", Packages: []string{"vim"}}).
+			DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+		expectNoNativeCalls()
+	})
+
+	It("describes install and pattern selection without calling zypper", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, patternItems("devel_basis")...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(1))
+		Expect(desc.Actions[0].Detail).To(ContainSubstring("pattern devel_basis"))
+		expectNoNativeCalls()
+	})
+
+	It("upgrades only the named packages when upgrade receives items", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandUpgrade, pkgItems("git", "vim")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
 		Expect(recorder.Calls("zypper")).To(Equal([]sdktest.Call{{
 			Args:               []string{"--non-interactive", "update", "git", "vim"},
 			ElevationRequested: true,
@@ -132,71 +227,82 @@ var _ = Describe("ZYPPER command contracts", func() {
 	})
 
 	DescribeTable("passes the pattern selection to zypper",
-		func(command string, args []string, nativeArgv []string, elevated bool) {
-			Expect(plugin.Execute(command, args)).To(Succeed())
+		func(req sdk.Request, nativeArgv []string, elevated bool) {
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("zypper")).To(Equal([]sdktest.Call{{Args: nativeArgv, ElevationRequested: elevated}}))
 		},
-		Entry("install -t pattern", "install", []string{"-t", "pattern", "devel_basis", "devel_C_C++"},
+		Entry("install pattern via item options", buildReq(sdk.CommandInstall, patternItems("devel_basis", "devel_C_C++")...),
 			[]string{"--non-interactive", "install", "--type", "pattern", "devel_basis", "devel_C_C++"}, true),
-		Entry("install --type=pattern after the name", "install", []string{"devel_basis", "--type=pattern"},
+		Entry("install pattern via settings", sdktest.NewRequest(sdk.CommandInstall).Settings(main.ZypperSettings{Type: "pattern"}).Item(sdk.PackagesItem{ID: "devel_basis", Packages: []string{"devel_basis"}}).Build(),
 			[]string{"--non-interactive", "install", "--type", "pattern", "devel_basis"}, true),
-		Entry("install a versioned package", "install", []string{"--type", "package", "git>=2.40"},
+		Entry("install a versioned package", sdktest.NewRequest(sdk.CommandInstall).Settings(main.ZypperSettings{Type: "package"}).Item(sdk.PackagesItem{ID: "git>=2.40", Packages: []string{"git>=2.40"}}).Build(),
 			[]string{"--non-interactive", "install", "--type", "package", "git>=2.40"}, true),
-		Entry("remove --type pattern", "remove", []string{"--type", "pattern", "devel_basis"},
+		Entry("uninstall pattern", buildReq(sdk.CommandUninstall, patternItems("devel_basis")...),
 			[]string{"--non-interactive", "remove", "--type", "pattern", "devel_basis"}, true),
-		Entry("is-installed --type=pattern", "is-installed", []string{"--type=pattern", "devel_basis"},
+		Entry("is-installed pattern", buildReq(sdk.CommandIsInstalled, patternItems("devel_basis")...),
 			isInstalledArgv("pattern", "devel_basis"), false),
 	)
 
 	Context("is-installed", func() {
-		It("queries every name and reports the absent ones", func() {
+		It("queries every name and reports installed/not_installed with exit 0", func() {
 			recorder.Script("zypper", isInstalledArgv("package", "vim"), sdktest.Response{ExitCode: 104, Stdout: "No matching items found.\n"})
 			recorder.Script("zypper", isInstalledArgv("package", "nano"), sdktest.Response{ExitCode: 104})
-			err := plugin.Execute("is-installed", []string{"git", "vim", "nano"})
-			var missing *sdk.NotInstalledError
-			Expect(errors.As(err, &missing)).To(BeTrue(), "expected NotInstalledError, got %v", err)
-			Expect(missing.Packages).To(Equal([]string{"vim", "nano"}))
-			Expect(sdk.ExitStatus(err)).To(Equal(sdk.ExitCodeNotInstalled))
+			var stdout, stderr bytes.Buffer
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("git", "vim", "nano")...), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(0))
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "git", Status: sdk.StatusInstalled},
+				{Item: "vim", Status: sdk.StatusNotInstalled},
+				{Item: "nano", Status: sdk.StatusNotInstalled},
+			}))
+			Expect(resp.MissingItems()).To(Equal([]string{"vim", "nano"}))
 			Expect(recorder.Calls("zypper")).To(HaveLen(3))
 		})
 
-		It("reports an absent pattern", func() {
+		It("reports an absent pattern with exit 0", func() {
 			recorder.Script("zypper", isInstalledArgv("pattern", "devel_basis"), sdktest.Response{ExitCode: 104})
-			err := plugin.Execute("is-installed", []string{"-t", "pattern", "devel_basis"})
-			var missing *sdk.NotInstalledError
-			Expect(errors.As(err, &missing)).To(BeTrue())
-			Expect(missing.Packages).To(Equal([]string{"devel_basis"}))
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, patternItems("devel_basis")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "devel_basis", Status: sdk.StatusNotInstalled}}))
+			Expect(resp.MissingItems()).To(Equal([]string{"devel_basis"}))
 		})
 
 		It("treats any other failure as a failed query with zypper's diagnostic", func() {
 			recorder.Script("zypper", isInstalledArgv("package", "git"), sdktest.Response{ExitCode: 7, Stderr: "System management is locked\n"})
-			err := plugin.Execute("is-installed", []string{"git", "vim"})
-			var missing *sdk.NotInstalledError
-			Expect(errors.As(err, &missing)).To(BeFalse())
-			Expect(err).To(MatchError(ContainSubstring("System management is locked")))
-			Expect(sdk.ExitStatus(err)).To(Equal(7))
+			var stdout, stderr bytes.Buffer
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("git", "vim")...), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(7))
+			Expect(resp.MissingItems()).To(BeEmpty())
+			Expect(resp.Err()).To(MatchError(ContainSubstring("System management is locked")))
 			Expect(recorder.Calls("zypper")).To(HaveLen(1))
 		})
 	})
 
 	DescribeTable("treats zypper's reboot-needed status as success",
-		func(command string, args []string, nativeArgv []string) {
+		func(command string, items []sdk.PackagesItem, nativeArgv []string) {
 			recorder.Script("zypper", nativeArgv, sdktest.Response{ExitCode: 102})
-			Expect(plugin.Execute(command, args)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command, items...))
+			Expect(err).To(Succeed())
 		},
-		Entry("install", "install", []string{"kernel-default"}, []string{"--non-interactive", "install", "--type", "package", "kernel-default"}),
-		Entry("remove", "remove", []string{"kernel-default"}, []string{"--non-interactive", "remove", "--type", "package", "kernel-default"}),
-		Entry("upgrade", "upgrade", nil, []string{"--non-interactive", "update"}),
+		Entry("install", sdk.CommandInstall, pkgItems("kernel-default"), []string{"--non-interactive", "install", "--type", "package", "kernel-default"}),
+		Entry("uninstall", sdk.CommandUninstall, pkgItems("kernel-default"), []string{"--non-interactive", "remove", "--type", "package", "kernel-default"}),
+		Entry("upgrade", sdk.CommandUpgrade, nil, []string{"--non-interactive", "update"}),
 	)
 
 	It("keeps a missing package or pattern as zypper's not-found error", func() {
 		recorder.Script("zypper", []string{"--non-interactive", "install", "--type", "pattern", "nope"}, sdktest.Response{ExitCode: 104, Stderr: "No provider of 'nope' found.\n"})
-		err := plugin.Execute("install", []string{"-t", "pattern", "nope"})
-		Expect(sdk.ExitStatus(err)).To(Equal(104))
+		var stdout, stderr bytes.Buffer
+		_, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandInstall, patternItems("nope")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(104))
 	})
 
 	It("rejects an unknown command", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("unknown"))
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		expectNoNativeCalls()
 	})
 })

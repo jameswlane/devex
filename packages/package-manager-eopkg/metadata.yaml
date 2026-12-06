@@ -17,7 +17,14 @@ platforms:
       - amd64
 # SDK Compatibility
 sdk_version: "1.0.0"
-api_version: "v1"
+api_version: 2
+# Protocol v2 Manifest
+provides:
+  - eopkg
+roles:
+  - package-manager
+requires: []
+schemas: []
 # Dependencies & Conflicts
 dependencies: []
 conflicts: []

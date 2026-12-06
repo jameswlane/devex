@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -103,6 +104,17 @@ func readBackup(dir string) string {
 	return string(content)
 }
 
+func runXFCE(plugin *XFCEPlugin, command string, settings *XFCESettings, items ...XFCEItem) (sdk.Response, error) {
+	b := sdktest.NewRequest(command)
+	if settings != nil {
+		b = b.Settings(settings)
+	}
+	for _, item := range items {
+		b = b.Item(item)
+	}
+	return sdktest.RunProvider(context.Background(), plugin, b.Build())
+}
+
 var _ = Describe("XFCE command contracts", func() {
 	var (
 		recorder *sdktest.Recorder
@@ -182,14 +194,17 @@ var _ = Describe("XFCE command contracts", func() {
 		{
 			command: "configure",
 			routes: func() {
-				Expect(plugin.Execute("configure", nil)).To(Succeed())
+				resp, err := runXFCE(plugin, "configure", nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Changes).To(HaveLen(len(configureCalls)))
 				Expect(recorder.Calls("xfconf-query")).To(Equal(configureCalls))
 			},
 			fails: func() {
 				// Configuration is best-effort: a failed property is reported and the rest still apply.
 				fail(xset("xfwm4", "/general/theme", "Default", "string"))
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure", nil)).To(Succeed())
+					_, err := runXFCE(plugin, "configure", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set xfwm4./general/theme: exit status 42"))
 				Expect(recorder.Calls("xfconf-query")).To(Equal(configureCalls))
@@ -199,7 +214,8 @@ var _ = Describe("XFCE command contracts", func() {
 			command: "set-background",
 			routes: func() {
 				wallpaper := fixture("wall.png", "image")
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(Succeed())
+				_, err := runXFCE(plugin, "set-background", &XFCESettings{Wallpaper: wallpaper})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("xfconf-query")).To(Equal(append(wallpaperCalls(wallpaper),
 					xset("xfce4-desktop", "/backdrop/screen0/monitor0/workspace0/image-style", "5", "int"))))
 			},
@@ -208,20 +224,23 @@ var _ = Describe("XFCE command contracts", func() {
 				for _, call := range wallpaperCalls(wallpaper) {
 					fail(call)
 				}
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(MatchError("failed to set wallpaper on any monitor"))
+				_, err := runXFCE(plugin, "set-background", &XFCESettings{Wallpaper: wallpaper})
+				Expect(err).To(MatchError("failed to set wallpaper on any monitor"))
 				Expect(recorder.Calls("xfconf-query")).To(Equal(wallpaperCalls(wallpaper)))
 			},
 		},
 		{
 			command: "configure-panel",
 			routes: func() {
-				Expect(plugin.Execute("configure-panel", nil)).To(Succeed())
+				_, err := runXFCE(plugin, "configure-panel", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("xfconf-query")).To(Equal(panelCalls))
 			},
 			fails: func() {
 				fail(xset("xfce4-panel", "/panels/panel-1/size", "32", "int"))
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-panel", nil)).To(Succeed())
+					_, err := runXFCE(plugin, "configure-panel", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set xfce4-panel./panels/panel-1/size: exit status 42"))
 				Expect(recorder.Calls("xfconf-query")).To(Equal(panelCalls))
@@ -230,13 +249,15 @@ var _ = Describe("XFCE command contracts", func() {
 		{
 			command: "configure-wm",
 			routes: func() {
-				Expect(plugin.Execute("configure-wm", nil)).To(Succeed())
+				_, err := runXFCE(plugin, "configure-wm", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("xfconf-query")).To(Equal(wmCalls))
 			},
 			fails: func() {
 				fail(xset("xfwm4", "/general/zoom_desktop", "true", "bool"))
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-wm", nil)).To(Succeed())
+					_, err := runXFCE(plugin, "configure-wm", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set xfwm4./general/zoom_desktop: exit status 42"))
 				Expect(recorder.Calls("xfconf-query")).To(Equal(wmCalls))
@@ -245,13 +266,15 @@ var _ = Describe("XFCE command contracts", func() {
 		{
 			command: "apply-theme",
 			routes: func() {
-				Expect(plugin.Execute("apply-theme", []string{"Greybird"})).To(Succeed())
+				_, err := runXFCE(plugin, "apply-theme", &XFCESettings{Theme: "Greybird"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("xfconf-query")).To(Equal([]sdktest.Call{
 					xset("xsettings", "/Net/ThemeName", "Greybird", "string"),
 					xset("xfwm4", "/general/theme", "Greybird", "string"),
 				}))
 				recorder.Reset()
-				Expect(plugin.Execute("apply-theme", []string{"Papirus-Icons"})).To(Succeed())
+				_, err = runXFCE(plugin, "apply-theme", nil, XFCEItem{Theme: "Papirus-Icons"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("xfconf-query")).To(Equal([]sdktest.Call{
 					xset("xsettings", "/Net/ThemeName", "Papirus-Icons", "string"),
 					xset("xsettings", "/Net/IconThemeName", "Papirus-Icons", "string"),
@@ -260,17 +283,17 @@ var _ = Describe("XFCE command contracts", func() {
 			},
 			fails: func() {
 				fail(xset("xsettings", "/Net/ThemeName", "Greybird", "string"))
-				Expect(plugin.Execute("apply-theme", []string{"Greybird"})).To(MatchError("failed to set GTK theme: exit status 42"))
+				_, err := runXFCE(plugin, "apply-theme", &XFCESettings{Theme: "Greybird"})
+				Expect(err).To(MatchError("failed to set GTK theme: exit status 42"))
 				Expect(recorder.Calls("xfconf-query")).To(HaveLen(1))
 			},
 		},
 		{
 			command: "backup",
 			routes: func() {
-				// xfconf-query's upstream formats: a translated header and indented
-				// channels; unindented property paths; plain and -v ("[type] value") reads.
 				scriptBackupFixture(recorder)
-				Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+				_, err := runXFCE(plugin, "backup", &XFCESettings{BackupDir: fixtures})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("xfconf-query")).To(Equal(backupFixtureCalls))
 				backups, err := filepath.Glob(filepath.Join(fixtures, "xfce-settings-*.xml"))
 				Expect(err).NotTo(HaveOccurred())
@@ -282,7 +305,8 @@ var _ = Describe("XFCE command contracts", func() {
 
 				recorder.Reset()
 				scriptBackupFixture(recorder)
-				Expect(plugin.Execute("backup", nil)).To(Succeed())
+				_, err = runXFCE(plugin, "backup", nil)
+				Expect(err).NotTo(HaveOccurred())
 				defaults, err := filepath.Glob(filepath.Join(sdk.PathsForHome("").Backups(), "xfce", "xfce-settings-*.xml"))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(defaults).To(HaveLen(1))
@@ -290,7 +314,8 @@ var _ = Describe("XFCE command contracts", func() {
 			},
 			fails: func() {
 				recorder.Script("xfconf-query", []string{"-l"}, sdktest.Response{ExitCode: 42})
-				Expect(plugin.Execute("backup", []string{fixtures})).To(MatchError("failed to list xfconf channels: exit status 42"))
+				_, err := runXFCE(plugin, "backup", &XFCESettings{BackupDir: fixtures})
+				Expect(err).To(MatchError("failed to list xfconf channels: exit status 42"))
 				Expect(filepath.Glob(filepath.Join(fixtures, "xfce-settings-*"))).To(BeEmpty())
 			},
 		},
@@ -300,7 +325,8 @@ var _ = Describe("XFCE command contracts", func() {
 				backup := fixture("backup.xml", backupFixtureXML)
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+					_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Restoring from backup: " + backup + "\n"))
 				Expect(output).To(ContainSubstring("Continue? [y/N]: "))
@@ -312,7 +338,8 @@ var _ = Describe("XFCE command contracts", func() {
 				backup := fixture("backup.xml", backupFixtureXML)
 				sdktest.CloseStdin(GinkgoT())
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+					_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Restore cancelled."))
 				noNativeCalls()
@@ -322,7 +349,9 @@ var _ = Describe("XFCE command contracts", func() {
 				fail(restoreFixtureCalls[0])
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
 				var err error
-				output = sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute("restore", []string{backup}) })
+				output = sdktest.CaptureStdout(GinkgoT(), func() {
+					_, err = plugin.ExecuteRequest(context.Background(), sdktest.NewRequest("restore").Settings(&XFCESettings{BackupFile: backup}).Build(), nil)
+				})
 				Expect(err).To(MatchError("restored 3 of 4 properties; failed: xfwm4/general/click_to_focus: exit status 42: native failure"))
 				Expect(sdk.ExitStatus(err)).To(Equal(42))
 				Expect(output).To(ContainSubstring("✗ Failed to restore xfwm4/general/click_to_focus: exit status 42"))
@@ -330,6 +359,15 @@ var _ = Describe("XFCE command contracts", func() {
 			},
 		},
 	}
+
+	It("declares protocol v2 metadata", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(Equal([]string{"xfce"}))
+		Expect(info.Roles).To(Equal([]string{"desktop"}))
+		Expect(info.Requires).To(BeEmpty())
+		Expect(info.Schemas).To(BeEmpty())
+	})
 
 	It("has a contract for every advertised command", func() {
 		covered := make([]string, 0, len(contracts))
@@ -344,6 +382,22 @@ var _ = Describe("XFCE command contracts", func() {
 		It("reports native failures from "+contract.command, contract.fails)
 	}
 
+	It("honors dry_run without running native commands", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("configure").DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		noNativeCalls()
+	})
+
+	It("describes configure without running native commands", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("configure").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Plugin).To(Equal("desktop-xfce"))
+		Expect(desc.Actions).To(HaveLen(len(configureCalls)))
+		noNativeCalls()
+	})
+
 	// #301: the channel listing header is skipped by position, whatever its
 	// translation, and channel names are trimmed.
 	DescribeTable("backs up channels from xfconf-query's indented listing",
@@ -352,7 +406,8 @@ var _ = Describe("XFCE command contracts", func() {
 			recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-l"}, sdktest.Response{Stdout: "/theme\n"})
 			recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-p", "/theme"}, sdktest.Response{Stdout: "Default\n"})
 			recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-p", "/theme", "-v"}, sdktest.Response{Stdout: "[string] Default\n"})
-			Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+			_, err := runXFCE(plugin, "backup", &XFCESettings{BackupDir: fixtures})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("xfconf-query")).To(Equal([]sdktest.Call{
 				{Args: []string{"-l"}},
 				{Args: []string{"-c", "xfwm4", "-l"}},
@@ -370,7 +425,8 @@ var _ = Describe("XFCE command contracts", func() {
 		recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-l"}, sdktest.Response{Stdout: "/general/theme\n"})
 		recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-p", "/general/theme"}, sdktest.Response{Stdout: "Default\n"})
 		recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-p", "/general/theme", "-v"}, sdktest.Response{Stdout: "[string] Default\n"})
-		Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+		_, err := runXFCE(plugin, "backup", &XFCESettings{BackupDir: fixtures})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("xfconf-query")).To(HaveLen(5))
 		Expect(readBackup(fixtures)).To(ContainSubstring("<channel name=\"thunar\"></channel>"))
 	})
@@ -380,7 +436,9 @@ var _ = Describe("XFCE command contracts", func() {
 		recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-l"}, sdktest.Response{ExitCode: 42})
 		recorder.Script("xfconf-query", []string{"-c", "xsettings", "-l"}, sdktest.Response{ExitCode: 43})
 		var err error
-		output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute("backup", []string{fixtures}) })
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, err = plugin.ExecuteRequest(context.Background(), sdktest.NewRequest("backup").Settings(&XFCESettings{BackupDir: fixtures}).Build(), nil)
+		})
 		Expect(err).To(MatchError("failed to back up XFCE settings: no channel could be read: exit status 42"))
 		Expect(sdk.ExitStatus(err)).To(Equal(42))
 		Expect(output).To(ContainSubstring("Warning: Failed to list channel xsettings: exit status 43"))
@@ -389,7 +447,8 @@ var _ = Describe("XFCE command contracts", func() {
 
 	It("fails backup when the listing has no channels", func() {
 		recorder.Script("xfconf-query", []string{"-l"}, sdktest.Response{Stdout: "Channels:\n"})
-		Expect(plugin.Execute("backup", []string{fixtures})).To(MatchError("failed to back up XFCE settings: xfconf-query -l listed no channels"))
+		_, err := runXFCE(plugin, "backup", &XFCESettings{BackupDir: fixtures})
+		Expect(err).To(MatchError("failed to back up XFCE settings: xfconf-query -l listed no channels"))
 		Expect(filepath.Glob(filepath.Join(fixtures, "xfce-settings-*"))).To(BeEmpty())
 	})
 
@@ -401,7 +460,8 @@ var _ = Describe("XFCE command contracts", func() {
 		recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-p", "/general/theme"}, sdktest.Response{Stdout: "Default\n"})
 		recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-p", "/general/theme", "-v"}, sdktest.Response{Stdout: "[string] Default\n"})
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
-			Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+			_, err := runXFCE(plugin, "backup", &XFCESettings{BackupDir: fixtures})
+			Expect(err).NotTo(HaveOccurred())
 		})
 		Expect(output).To(ContainSubstring("Warning: Failed to list channel broken: exit status 42"))
 		Expect(output).To(ContainSubstring("Warning: Skipping xfwm4/general/gone: exit status 1"))
@@ -428,7 +488,8 @@ var _ = Describe("XFCE command contracts", func() {
 			recorder.Script("xfconf-query", read("/general/names"), sdktest.Response{Stdout: "Value is an array with 2 items:\n\nMain\nWork\n"})
 		}
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
-			Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+			_, err := runXFCE(plugin, "backup", &XFCESettings{BackupDir: fixtures})
+			Expect(err).NotTo(HaveOccurred())
 		})
 		Expect(output).To(ContainSubstring("Warning: Skipping xfwm4/general/names: value has no type information and spans several lines"))
 		content := readBackup(fixtures)
@@ -441,26 +502,30 @@ var _ = Describe("XFCE command contracts", func() {
 	It("restores the backed-up properties with xfconf-query", func() {
 		backup := fixture("backup.xml", "<xfce-config>\n  <channel name=\"xfwm4\">\n    <property name=\"/general/theme\" value=\"Default\"/>\n  </channel>\n</xfce-config>\n")
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
-		Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+		_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+		Expect(err).NotTo(HaveOccurred())
 		// Untyped values keep the existing property's type.
 		Expect(recorder.Calls("xfconf-query")).To(Equal([]sdktest.Call{xset("xfwm4", "/general/theme", "Default", "string")}))
 	})
 
 	It("round-trips backup to restore with the recorded types and values", func() {
 		scriptBackupFixture(recorder)
-		Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+		_, err := runXFCE(plugin, "backup", &XFCESettings{BackupDir: fixtures})
+		Expect(err).NotTo(HaveOccurred())
 		backups, err := filepath.Glob(filepath.Join(fixtures, "xfce-settings-*.xml"))
 		Expect(err).NotTo(HaveOccurred())
 		recorder.Reset()
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
-		Expect(plugin.Execute("restore", backups)).To(Succeed())
+		_, err = runXFCE(plugin, "restore", &XFCESettings{BackupFile: backups[0]})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("xfconf-query")).To(Equal(restoreFixtureCalls))
 	})
 
 	It("accepts an XML declaration, comments and whitespace around the root", func() {
 		backup := fixture("backup.xml", "<?xml version=\"1.0\"?>\n<!-- XFCE Settings Backup -->\n"+validBackupXML+"\n<!-- end -->\n\n")
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
-		Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+		_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("xfconf-query")).To(Equal([]sdktest.Call{{Args: []string{"-c", "xfwm4", "-p", "/a", "-n", "-t", "int", "-s", "1"}}}))
 	})
 
@@ -468,7 +533,8 @@ var _ = Describe("XFCE command contracts", func() {
 		func(content string) {
 			backup := fixture("backup.xml", content)
 			sdktest.ProvideStdin(GinkgoT(), "y\n")
-			Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+			_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("xfconf-query")).To(Equal([]sdktest.Call{{Args: []string{"-c", "xfwm4", "-p", "/a", "-n", "-t", "int", "-s", "1"}}}))
 		},
 		Entry("before an XML declaration", "\ufeff<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"+validBackupXML+"\n"),
@@ -478,7 +544,8 @@ var _ = Describe("XFCE command contracts", func() {
 	It("preserves a literal byte order mark inside a restored setting", func() {
 		backup := fixture("backup.xml", "\ufeff"+`<xfce-config><channel name="xfwm4"><property name="/a" type="string" value="before`+"\ufeff"+`after"/></channel></xfce-config>`)
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
-		Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+		_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("xfconf-query")).To(Equal([]sdktest.Call{{Args: []string{"-c", "xfwm4", "-p", "/a", "-n", "-t", "string", "-s", "before\ufeffafter"}}}))
 	})
 
@@ -486,7 +553,8 @@ var _ = Describe("XFCE command contracts", func() {
 		func(content, message string) {
 			backup := fixture("backup.xml", content)
 			sdktest.ProvideStdin(GinkgoT(), "y\n")
-			Expect(plugin.Execute("restore", []string{backup})).To(MatchError(HavePrefix("invalid backup " + backup + ": " + message)))
+			_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+			Expect(err).To(MatchError(HavePrefix("invalid backup " + backup + ": " + message)))
 			noNativeCalls()
 		},
 		Entry("trailing text", backupFixtureXML+"garbage", "unexpected content after XFCE backup"),
@@ -523,7 +591,9 @@ var _ = Describe("XFCE command contracts", func() {
 		func(command, operation string, calls func() []sdktest.Call) {
 			recorder.Fallback("xfconf-query", sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(context.Background(), sdk.NewRequest(command), nil)
+			})
 			Expect(err).To(MatchError(HavePrefix(fmt.Sprintf("%s applied no settings: all %d writes failed: exit status 42", operation, len(calls())))))
 			// The native failure is wrapped, so the plugin exits with its status.
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
@@ -542,7 +612,9 @@ var _ = Describe("XFCE command contracts", func() {
 				recorder.Script("xfconf-query", call.Args, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 			}
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = runXFCE(plugin, command, nil)
+			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(output).To(ContainSubstring("onfiguration complete!"))
 			Expect(recorder.Calls("xfconf-query")).To(Equal(all))
@@ -553,25 +625,28 @@ var _ = Describe("XFCE command contracts", func() {
 	)
 
 	It("rejects an unknown command without native calls", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := runXFCE(plugin, "unknown", nil)
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		noNativeCalls()
 	})
 
 	It("requires an XFCE session without contacting a live desktop", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
-		Expect(plugin.Execute("configure", nil)).To(MatchError("XFCE desktop environment is not available on this system"))
+		_, err := runXFCE(plugin, "configure", nil)
+		Expect(err).To(MatchError("XFCE desktop environment is not available on this system"))
 		noNativeCalls()
 	})
 
 	DescribeTable("validates input before native calls",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(command string, settings *XFCESettings, message string) {
+			_, err := runXFCE(plugin, command, settings)
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			noNativeCalls()
 		},
 		Entry("missing wallpaper", "set-background", nil, "please provide a path"),
-		Entry("absent wallpaper", "set-background", []string{"/nonexistent/wall.png"}, "wallpaper file not found"),
+		Entry("absent wallpaper", "set-background", &XFCESettings{Wallpaper: "/nonexistent/wall.png"}, "wallpaper file not found"),
 		Entry("missing theme", "apply-theme", nil, "please provide a theme name"),
 		Entry("missing backup", "restore", nil, "please provide path to backup file"),
-		Entry("absent backup", "restore", []string{"/nonexistent/backup.xml"}, "backup file not found"),
+		Entry("absent backup", "restore", &XFCESettings{BackupFile: "/nonexistent/backup.xml"}, "backup file not found"),
 	)
 })

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -16,6 +18,14 @@ import (
 func TestSnapPlugin(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Snap Plugin Suite")
+}
+
+func snapReq(command string, opts map[string]any, pkgs ...string) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, pkg := range pkgs {
+		b.Item(sdk.PackagesItem{ID: pkg, Packages: []string{pkg}, Options: opts})
+	}
+	return b.Build()
 }
 
 var _ = Describe("Snap Plugin", func() {
@@ -29,7 +39,6 @@ var _ = Describe("Snap Plugin", func() {
 		tempDir = GinkgoT().TempDir()
 		logFile = filepath.Join(tempDir, "recorded_commands.log")
 
-		// Create mock snap script that records arguments to logFile
 		mockSnap := filepath.Join(tempDir, "snap")
 		mockScript := `#!/bin/sh
 if [ "$MOCK_SNAP_FAIL" = "1" ]; then
@@ -41,10 +50,7 @@ exit 0
 `
 		Expect(os.WriteFile(mockSnap, []byte(mockScript), 0755)).To(Succeed())
 
-		// Create mock sudo script that passes arguments through
 		mockSudo := filepath.Join(tempDir, "sudo")
-		// Skip sudo options (-n, -H, -u USER, -v) up to "--"; with no command left
-		// (an authorization check such as "sudo -n -v") succeed.
 		mockSudoScript := `#!/bin/sh
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -60,9 +66,6 @@ exec "$@"
 		Expect(os.WriteFile(mockSudo, []byte(mockSudoScript), 0755)).To(Succeed())
 
 		GinkgoT().Setenv("PATH", tempDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-		// CI runners set CI=true, which enables unattended mode; these specs
-		// cover attended behaviour, so don't inherit it (unattended_test.go
-		// covers unattended mode explicitly).
 		GinkgoT().Setenv("CI", "")
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
 		plugin = NewSnapPlugin()
@@ -70,7 +73,7 @@ exec "$@"
 
 	Describe("Update Command", func() {
 		It("records snap refresh when updating all snaps with no arguments", func() {
-			err := plugin.Execute("update", []string{})
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Build())
 			Expect(err).NotTo(HaveOccurred())
 
 			content, err := os.ReadFile(logFile)
@@ -79,16 +82,17 @@ exec "$@"
 		})
 
 		It("records snap refresh with selected snap names", func() {
-			err := plugin.Execute("update", []string{"core", "firefox"})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, snapReq("update", nil, "core", "firefox"))
 			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
 
 			content, err := os.ReadFile(logFile)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(content)).To(Equal("refresh\ncore\nfirefox\n"))
 		})
 
-		It("records snap refresh with options and flags", func() {
-			err := plugin.Execute("update", []string{"--channel=candidate", "vlc"})
+		It("records snap refresh with channel option", func() {
+			_, err := sdktest.RunProvider(context.Background(), plugin, snapReq("update", map[string]any{"channel": "candidate"}, "vlc"))
 			Expect(err).NotTo(HaveOccurred())
 
 			content, err := os.ReadFile(logFile)
@@ -96,14 +100,18 @@ exec "$@"
 			Expect(string(content)).To(Equal("refresh\n--channel=candidate\nvlc\n"))
 		})
 
-		It("forwards separate flag and value argv elements unchanged", func() {
-			err := plugin.Execute("update", []string{"--channel", "candidate", "vlc"})
+		It("records snap refresh with provider settings", func() {
+			req := sdktest.NewRequest("update").
+				Settings(SnapSettings{Channel: "candidate"}).
+				Item(sdk.PackagesItem{ID: "vlc", Packages: []string{"vlc"}}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 
 			content, err := os.ReadFile(logFile)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")).
-				To(Equal([]string{"refresh", "--channel", "candidate", "vlc"}))
+				To(Equal([]string{"refresh", "--channel=candidate", "vlc"}))
 		})
 
 		It("prints the runtime refresh message to stdout", func() {
@@ -111,7 +119,7 @@ exec "$@"
 			Expect(err).NotTo(HaveOccurred())
 			orig := os.Stdout
 			os.Stdout = w
-			err = plugin.Execute("update", []string{"core", "firefox"})
+			_, err = sdktest.RunProvider(context.Background(), plugin, snapReq("update", nil, "core", "firefox"))
 			os.Stdout = orig
 			Expect(w.Close()).To(Succeed())
 			out, readErr := io.ReadAll(r)
@@ -122,26 +130,21 @@ exec "$@"
 
 		It("preserves native failure exit status when snap refresh fails", func() {
 			GinkgoT().Setenv("MOCK_SNAP_FAIL", "1")
-			err := plugin.Execute("update", []string{})
-			Expect(err).To(HaveOccurred())
-			Expect(sdk.ExitStatus(err)).To(Equal(42))
-		})
-
-		It("directly calls handleUpdate with context", func() {
-			ctx := context.Background()
-			err := plugin.handleUpdate(ctx, []string{"notepad-plus-plus"})
+			var stdout, stderr bytes.Buffer
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, sdktest.NewRequest("update").Build(), &stdout, &stderr)
 			Expect(err).NotTo(HaveOccurred())
-
-			content, err := os.ReadFile(logFile)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(content)).To(Equal("refresh\nnotepad-plus-plus\n"))
+			Expect(exitCode).To(Equal(42))
 		})
 	})
 
-	Describe("Plugin Metadata & Commands", func() {
-		It("has update command with accurate description and usage", func() {
+	Describe("Plugin Metadata & Protocol v2", func() {
+		It("exposes protocol v2 manifest fields and update command", func() {
 			info := plugin.Info()
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 			Expect(info.Name).To(Equal("package-manager-snap"))
+			Expect(info.Provides).To(Equal([]string{"snap"}))
+			Expect(info.Roles).To(Equal([]string{"package-manager"}))
+			Expect(info.SupportsDescribe).To(BeTrue())
 
 			var updateCmd *sdk.PluginCommand
 			for _, cmd := range info.Commands {
@@ -156,8 +159,24 @@ exec "$@"
 			Expect(updateCmd.Usage).To(ContainSubstring("Refresh"))
 		})
 
+		It("refuses requests with a mismatched api_version", func() {
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).
+				APIVersion(sdk.APIVersion + 1).
+				Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("API version"))
+		})
+
+		It("returns a schema response for the built-in schema command", func() {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).NotTo(BeEmpty())
+		})
+
 		It("returns error for unknown command", func() {
-			err := plugin.Execute("invalid-cmd", []string{})
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("invalid-cmd").Build())
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("unknown command"))
 		})

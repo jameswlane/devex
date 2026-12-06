@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	main "github.com/jameswlane/devex/packages/package-manager-mise"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,9 +19,14 @@ var _ = Describe("Unattended mise execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewMisePlugin()
 		GinkgoT().Setenv("MISE_LOCAL", "0")
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@22"})).To(Succeed())
-		Expect(plugin.HandleRemove(context.Background(), []string{"node@22"})).To(Succeed())
-		Expect(plugin.HandleUpdate(context.Background(), nil)).To(Succeed())
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "node@22"))
+		Expect(err).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUninstall, "node@22"))
+		Expect(err).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).Build())
+		Expect(err).To(Succeed())
+
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
 			{Args: []string{"use", "--global", "node@22"}},
 			{Args: []string{"unuse", "--global", "node@22"}},
@@ -35,7 +41,9 @@ var _ = Describe("Unattended mise execution", func() {
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewMisePlugin()
-		Expect(plugin.HandleUpdate(context.Background(), []string{"node@24", "java@21"})).To(Succeed())
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUpgrade, "node@24", "java@21"))
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
 			{Args: []string{"upgrade", "node@24", "java@21"}},
 		}))
@@ -47,7 +55,9 @@ var _ = Describe("Unattended mise execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		GinkgoT().Setenv("MISE_LOCAL", "0")
 		plugin := main.NewMisePlugin()
-		Expect(plugin.HandleInstall(context.Background(), []string{"kubectl@1.31", "helm@3"})).To(Succeed())
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "kubectl@1.31", "helm@3"))
+		Expect(err).To(Succeed())
 		calls := recorder.Calls("mise")
 		Expect(calls).To(HaveLen(3))
 		Expect(calls[:2]).To(ConsistOf(
@@ -63,7 +73,9 @@ var _ = Describe("Unattended mise execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		GinkgoT().Setenv("MISE_LOCAL", "0")
 		plugin := main.NewMisePlugin()
-		Expect(plugin.HandleInstall(context.Background(), []string{"uv@latest", "pipx:aider-chat[python=3.12]@latest"})).To(Succeed())
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "uv@latest", "pipx:aider-chat[python=3.12]@latest"))
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
 			{Args: []string{"use", "--global", "uv@latest", "pipx:aider-chat[python=3.12]@latest"}},
 		}))
@@ -75,8 +87,11 @@ var _ = Describe("Unattended mise execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		GinkgoT().Setenv("MISE_LOCAL", "1")
 		plugin := main.NewMisePlugin()
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@22"})).To(Succeed())
-		Expect(plugin.HandleRemove(context.Background(), []string{"node@22"})).To(Succeed())
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "node@22"))
+		Expect(err).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUninstall, "node@22"))
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
 			{Args: []string{"use", "node@22"}},
 			{Args: []string{"unuse", "node@22"}},
@@ -90,7 +105,9 @@ var _ = Describe("Unattended mise execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		GinkgoT().Setenv("MISE_LOCAL", "0")
 		plugin := main.NewMisePlugin()
-		Expect(plugin.HandleRemove(context.Background(), []string{"npm:@google/gemini-cli", "pipx:aider-chat"})).To(Succeed())
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUninstall, "npm:@google/gemini-cli", "pipx:aider-chat"))
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
 			{Args: []string{"unuse", "--global", "npm:@google/gemini-cli", "pipx:aider-chat"}},
 			{Args: []string{"prune", "--yes", "npm:@google/gemini-cli", "pipx:aider-chat"}},
@@ -104,30 +121,29 @@ var _ = Describe("Unattended mise execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		GinkgoT().Setenv("MISE_LOCAL", "0")
 		plugin := main.NewMisePlugin()
-		Expect(plugin.HandleRemove(context.Background(), []string{"pipx:aider-chat"})).To(MatchError(ContainSubstring("failed to prune removed tools pipx:aider-chat")))
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUninstall, "pipx:aider-chat"))
+		Expect(err).To(MatchError(ContainSubstring("failed to prune removed tools pipx:aider-chat")))
 	})
 
 	It("runs ensure-installed when mise is not on PATH yet", func() {
-		// mise is not a fake here, so it is absent from PATH. The scripted
-		// `which` stands in for the install check; without the dispatch
-		// order fix, EnsureAvailable exits the process first.
 		recorder := sdktest.NewRecorder(GinkgoT(), "which")
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewMisePlugin()
-		Expect(plugin.Execute("ensure-installed", nil)).To(Succeed())
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("which")).To(Equal([]sdktest.Call{{Args: []string{"mise"}}}))
 	})
 
 	It("sets mise up before install when mise is not on PATH yet", func() {
-		// mise is absent from PATH. The scripted `which` reports it present,
-		// so ensure-installed skips the download; install then reports that
-		// mise is still unreachable instead of exiting the process.
 		recorder := sdktest.NewRecorder(GinkgoT(), "which")
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewMisePlugin()
-		err := plugin.Execute("install", []string{"codex@latest"})
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "codex@latest"))
 		Expect(err).To(MatchError(ContainSubstring("mise was installed but is not on PATH")))
 		Expect(recorder.Calls("which")).To(Equal([]sdktest.Call{{Args: []string{"mise"}}}))
 	})
@@ -143,11 +159,8 @@ var _ = Describe("Unattended mise execution", func() {
 		Expect(os.MkdirAll(userBin, 0o755)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(userBin, "mise"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
 
-		// Without the PATH fix, EnsureAvailable exits the process here. With
-		// it, the plugin reaches mise; sdktest's execution boundary then
-		// refuses the unregistered stub, which proves the dispatch happened.
 		plugin := main.NewMisePlugin()
-		err = plugin.Execute("install", []string{"node@22"})
+		_, err = sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "node@22"))
 		Expect(err).To(MatchError(ContainSubstring(`executable "mise"`)))
 		Expect(os.Getenv("PATH")).To(HavePrefix(userBin + string(os.PathListSeparator)))
 	})

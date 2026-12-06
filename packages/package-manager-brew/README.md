@@ -27,7 +27,7 @@ devex package-manager brew search editor
 | Command | Native call |
 | --- | --- |
 | `install [--cask\|--formula] PACKAGE...` | `brew install [--cask\|--formula] PACKAGE...` |
-| `remove [--cask\|--formula] PACKAGE...` | `brew uninstall [--cask\|--formula] PACKAGE...` |
+| `uninstall [--cask\|--formula] PACKAGE...` | `brew uninstall [--cask\|--formula] PACKAGE...` |
 | `is-installed [--cask\|--formula] PACKAGE...` | `brew list --versions --formula\|--cask PACKAGE`, one package at a time |
 | `update` | `brew update` (refresh Homebrew and its definitions) |
 | `upgrade [--cask\|--formula] [PACKAGE...]` | `brew upgrade ...`; no packages upgrades everything outdated |
@@ -35,7 +35,7 @@ devex package-manager brew search editor
 
 `--cask` and `--formula` are the only options accepted; any other flag is rejected before Homebrew runs. Package names may be tap-qualified (`user/tap/name`) or versioned (`python@3.12`).
 
-`is-installed` without a selector counts a package as installed when it is either a formula or a Cask, the same way `brew install NAME` resolves names. A silent exit 1 from Homebrew means "not installed" (exit code 3 from the plugin); any other failure is reported as a failed query.
+`is-installed` without a selector counts a package as installed when it is either a formula or a Cask, the same way `brew install NAME` resolves names. A silent exit 1 from Homebrew produces a per-item `not_installed` result (nonzero via `devex plugin run`); any other failure is reported as a failed query.
 
 ## Formula versus Cask configuration
 
@@ -75,11 +75,11 @@ The plugin uses `brew` from `PATH`, then the standard prefixes `/opt/homebrew/bi
 ## macOS smoke test
 
 ```bash
-cd packages/package-manager-brew && go build -o /tmp/devex-brew .
-/tmp/devex-brew is-installed git; echo "exit=$?"          # 0 when installed
-/tmp/devex-brew is-installed --cask devex-nope; echo $?   # 3: not installed
-/tmp/devex-brew install --cask --appdir=/tmp x            # rejected, Homebrew not run
-PATH=/usr/bin:/bin /tmp/devex-brew is-installed git       # finds brew in its prefix
+cd packages/package-manager-brew && go build -o ~/.devex/plugins/devex-plugin-package-manager-brew .
+devex plugin run package-manager-brew is-installed git; echo "exit=$?"          # 0 when installed
+devex plugin run package-manager-brew is-installed --cask devex-nope; echo $?   # nonzero: not installed
+devex plugin run package-manager-brew install --cask --appdir=/tmp x            # rejected, Homebrew not run
+PATH=/usr/bin:/bin devex plugin run package-manager-brew is-installed git       # finds brew in its prefix
 ```
 
 ## 🚀 Platform Support

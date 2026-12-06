@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,17 @@ func gset(schema, key, value string) sdktest.Call {
 var defaultGNOMEFonts = []string{
 	"fonts-firacode", "fonts-jetbrains-mono", "fonts-hack",
 	"fonts-inconsolata", "fonts-cascadia-code", "fonts-ubuntu", "fonts-liberation",
+}
+
+func runGNOME(plugin *GNOMEPlugin, command string, settings map[string]any, items ...string) (sdk.Response, error) {
+	b := sdktest.NewRequest(command)
+	if len(settings) > 0 {
+		b = b.Settings(settings)
+	}
+	for _, item := range items {
+		b = b.Item(GNOMEItem{ID: item})
+	}
+	return sdktest.RunProvider(context.Background(), plugin, b.Build())
 }
 
 var _ = Describe("GNOME command contracts", func() {
@@ -116,27 +128,38 @@ var _ = Describe("GNOME command contracts", func() {
 
 	contracts := []desktopContract{
 		{command: "describe", routes: func() {
-			output := sdktest.CaptureStdout(GinkgoT(), func() { Expect(plugin.Execute("describe", nil)).To(Succeed()) })
+			var resp sdk.Response
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				var err error
+				resp, err = runGNOME(plugin, "describe", nil)
+				Expect(err).NotTo(HaveOccurred())
+			})
+			// The plan travels only as result data; devex prints it once.
+			Expect(output).To(BeEmpty())
+			Expect(resp.Results).To(HaveLen(1))
 			var commands [][]string
-			Expect(json.Unmarshal([]byte(output), &commands)).To(Succeed())
+			Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
 			Expect(commands).NotTo(BeEmpty())
 			noNativeCalls()
 		}, fails: func() {
 			recorder.Fallback("gsettings", sdktest.Response{ExitCode: 42})
-			Expect(plugin.Execute("describe", nil)).To(Succeed())
+			_, err := runGNOME(plugin, "describe", nil)
+			Expect(err).NotTo(HaveOccurred())
 			noNativeCalls()
 		}},
 		{
 			command: "configure",
 			routes: func() {
-				Expect(plugin.Execute("configure", nil)).To(Succeed())
+				resp, err := runGNOME(plugin, "configure", nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Changes).To(HaveLen(len(configureCalls)))
 				Expect(recorder.Calls("gsettings")).To(Equal(configureCalls))
 			},
 			fails: func() {
-				// Configuration is best-effort: a failed key is reported and the rest still apply.
 				fail("gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure", nil)).To(Succeed())
+					_, err := runGNOME(plugin, "configure", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set org.gnome.desktop.interface.color-scheme: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(Equal(configureCalls))
@@ -146,7 +169,8 @@ var _ = Describe("GNOME command contracts", func() {
 			command: "set-background",
 			routes: func() {
 				wallpaper := fixture("wall.png", "image")
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(Succeed())
+				_, err := runGNOME(plugin, "set-background", nil, wallpaper)
+				Expect(err).NotTo(HaveOccurred())
 				uri := "file://" + wallpaper
 				Expect(recorder.Calls("gsettings")).To(Equal([]sdktest.Call{
 					gset("org.gnome.desktop.background", "picture-uri", uri),
@@ -156,20 +180,23 @@ var _ = Describe("GNOME command contracts", func() {
 			fails: func() {
 				wallpaper := fixture("wall.png", "image")
 				fail("gsettings", "set", "org.gnome.desktop.background", "picture-uri", "file://"+wallpaper)
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(MatchError("failed to set wallpaper: exit status 42"))
+				_, err := runGNOME(plugin, "set-background", nil, wallpaper)
+				Expect(err).To(MatchError(ContainSubstring("failed to set wallpaper: exit status 42")))
 				Expect(recorder.Calls("gsettings")).To(HaveLen(1))
 			},
 		},
 		{
 			command: "configure-dock",
 			routes: func() {
-				Expect(plugin.Execute("configure-dock", nil)).To(Succeed())
+				_, err := runGNOME(plugin, "configure-dock", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal(dockCalls))
 			},
 			fails: func() {
 				fail("gsettings", "set", "org.gnome.shell.extensions.dash-to-dock", "dock-position", "BOTTOM")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-dock", nil)).To(Succeed())
+					_, err := runGNOME(plugin, "configure-dock", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Dash-to-dock extension may not be installed"))
 				Expect(recorder.Calls("gsettings")).To(Equal(dockCalls))
@@ -178,24 +205,28 @@ var _ = Describe("GNOME command contracts", func() {
 		{
 			command: "install-extensions",
 			routes: func() {
-				Expect(plugin.Execute("install-extensions", nil)).To(MatchError(ContainSubstring("--extensions FILE")))
+				_, err := runGNOME(plugin, "install-extensions", nil)
+				Expect(err).To(MatchError(ContainSubstring("--extensions FILE")))
 				noNativeCalls()
 			},
 			fails: func() {
-				Expect(plugin.Execute("install-extensions", []string{"--extensions", "missing"})).To(MatchError(ContainSubstring("accepted --expected-plan")))
+				_, err := runGNOME(plugin, "install-extensions", map[string]any{"extensions": "missing"})
+				Expect(err).To(MatchError(ContainSubstring("accepted --expected-plan")))
 				noNativeCalls()
 			},
 		},
 		{
 			command: "apply-theme",
 			routes: func() {
-				Expect(plugin.Execute("apply-theme", []string{"Yaru-dark"})).To(Succeed())
+				_, err := runGNOME(plugin, "apply-theme", nil, "Yaru-dark")
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal([]sdktest.Call{
 					gset("org.gnome.desktop.interface", "gtk-theme", "Yaru-dark"),
 					gset("org.gnome.shell.extensions.user-theme", "name", "Yaru-dark"),
 				}))
 				recorder.Reset()
-				Expect(plugin.Execute("apply-theme", []string{"Papirus-Icons"})).To(Succeed())
+				_, err = runGNOME(plugin, "apply-theme", nil, "Papirus-Icons")
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal([]sdktest.Call{
 					gset("org.gnome.desktop.interface", "gtk-theme", "Papirus-Icons"),
 					gset("org.gnome.desktop.interface", "icon-theme", "Papirus-Icons"),
@@ -204,19 +235,19 @@ var _ = Describe("GNOME command contracts", func() {
 			},
 			fails: func() {
 				fail("gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", "Yaru-dark")
-				Expect(plugin.Execute("apply-theme", []string{"Yaru-dark"})).To(MatchError("failed to set GTK theme: exit status 42"))
+				_, err := runGNOME(plugin, "apply-theme", nil, "Yaru-dark")
+				Expect(err).To(MatchError(ContainSubstring("failed to set GTK theme: exit status 42")))
 				Expect(recorder.Calls("gsettings")).To(HaveLen(1))
 			},
 		},
 		{
 			command: "install-fonts",
 			routes: func() {
-				Expect(plugin.Execute("install-fonts", nil)).To(Succeed())
-				// argv only here: elevation is pinned by the install-fonts privilege specs.
+				_, err := runGNOME(plugin, "install-fonts", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(argvOf(recorder.Calls("apt-get"))).To(Equal([][]string{append([]string{"install", "-y"}, defaultGNOMEFonts...)}))
 				Expect(recorder.Calls("fc-cache")).To(Equal([]sdktest.Call{{Args: []string{"-f", "-v"}}}))
 
-				// Manager selection follows apt-get, dnf, pacman, zypper.
 				for _, manager := range []struct {
 					name string
 					args []string
@@ -228,42 +259,54 @@ var _ = Describe("GNOME command contracts", func() {
 					previous := map[string]string{"dnf": "apt-get", "pacman": "dnf", "zypper": "pacman"}[manager.name]
 					removeFake(previous)
 					recorder.Reset()
-					Expect(plugin.Execute("install-fonts", []string{"Hack", "custom-font"})).To(Succeed())
+					resp, err := runGNOME(plugin, "install-fonts", nil, "Hack", "custom-font")
+					Expect(err).NotTo(HaveOccurred())
 					Expect(argvOf(recorder.Calls(manager.name))).To(Equal([][]string{manager.args}), manager.name)
+					// Each font operand gets its own result.
+					for _, id := range []string{"Hack", "custom-font"} {
+						result, ok := resp.ResultFor(id)
+						Expect(ok).To(BeTrue(), id)
+						Expect(result.Status).To(Equal(sdk.StatusInstalled))
+					}
 				}
 			},
 			fails: func() {
 				fail("apt-get", "install", "-y", "fonts-hack")
-				Expect(plugin.Execute("install-fonts", []string{"hack"})).To(MatchError("failed to install fonts: exit status 42"))
+				_, err := runGNOME(plugin, "install-fonts", nil, "hack")
+				Expect(err).To(MatchError(ContainSubstring("failed to install fonts: exit status 42")))
 				Expect(recorder.Calls("fc-cache")).To(BeEmpty())
 
-				// A failed cache refresh is reported without failing the installation.
 				recorder.Reset()
 				fail("fc-cache", "-f", "-v")
 				output := captureFontStderr(func() {
-					Expect(plugin.Execute("install-fonts", []string{"firacode"})).To(Succeed())
+					_, err := runGNOME(plugin, "install-fonts", nil, "firacode")
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to refresh font cache: exit status 42"))
 
 				for _, manager := range []string{"apt-get", "dnf", "pacman", "zypper"} {
 					removeFake(manager)
 				}
-				Expect(plugin.Execute("install-fonts", []string{"hack"})).To(MatchError("failed to install fonts: no supported package manager found"))
+				_, err = runGNOME(plugin, "install-fonts", nil, "hack")
+				Expect(err).To(MatchError(ContainSubstring("failed to install fonts: no supported package manager found")))
 			},
 		},
 		{
 			command: "configure-fonts",
 			routes: func() {
-				Expect(plugin.Execute("configure-fonts", nil)).To(Succeed())
+				_, err := runGNOME(plugin, "configure-fonts", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal(fontCalls("JetBrains Mono 10")))
 				recorder.Reset()
-				Expect(plugin.Execute("configure-fonts", []string{"Fira Code 12"})).To(Succeed())
+				_, err = runGNOME(plugin, "configure-fonts", nil, "Fira Code 12")
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal(fontCalls("Fira Code 12")))
 			},
 			fails: func() {
 				fail("gsettings", "set", "org.gnome.desktop.interface", "font-name", "Ubuntu 11")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-fonts", nil)).To(Succeed())
+					_, err := runGNOME(plugin, "configure-fonts", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set System font: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(Equal(fontCalls("JetBrains Mono 10")))
@@ -279,7 +322,8 @@ var _ = Describe("GNOME command contracts", func() {
 				Expect(os.WriteFile(filepath.Join(home, ".local", "share", "icons", "Fixture-Icons", "index.theme"), nil, 0o600)).To(Succeed())
 				recorder.Script("gsettings", themeQueries[0].Args, sdktest.Response{Stdout: "'Fixture-GTK'\n"})
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-themes", nil)).To(Succeed())
+					_, err := runGNOME(plugin, "list-themes", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("  - Fixture-GTK\n"))
 				Expect(output).To(ContainSubstring("  - Fixture-Shell\n"))
@@ -288,10 +332,10 @@ var _ = Describe("GNOME command contracts", func() {
 				Expect(recorder.Calls("gsettings")).To(Equal(themeQueries))
 			},
 			fails: func() {
-				// Listing is best-effort: an unreadable current setting is omitted.
 				fail("gsettings", themeQueries[0].Args...)
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-themes", nil)).To(Succeed())
+					_, err := runGNOME(plugin, "list-themes", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).NotTo(ContainSubstring("GTK Theme:"))
 				Expect(output).To(ContainSubstring("Icon Theme:"))
@@ -302,14 +346,16 @@ var _ = Describe("GNOME command contracts", func() {
 			command: "backup",
 			routes: func() {
 				recorder.Script("dconf", []string{"dump", "/"}, sdktest.Response{Stdout: "[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n"})
-				Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+				_, err := runGNOME(plugin, "backup", nil, fixtures)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("dconf")).To(Equal([]sdktest.Call{{Args: []string{"dump", "/"}}}))
 				backups, err := filepath.Glob(filepath.Join(fixtures, "gnome-settings-*.conf"))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(backups).To(HaveLen(1))
 				Expect(os.ReadFile(backups[0])).To(BeEquivalentTo("[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n"))
 
-				Expect(plugin.Execute("backup", nil)).To(Succeed())
+				_, err = runGNOME(plugin, "backup", nil)
+				Expect(err).NotTo(HaveOccurred())
 				defaults, err := filepath.Glob(filepath.Join(sdk.PathsForHome("").Backups(), "gnome", "gnome-settings-*.conf"))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(defaults).To(HaveLen(1))
@@ -317,19 +363,20 @@ var _ = Describe("GNOME command contracts", func() {
 			},
 			fails: func() {
 				fail("dconf", "dump", "/")
-				Expect(plugin.Execute("backup", []string{fixtures})).To(MatchError("failed to dump dconf settings: exit status 42"))
+				_, err := runGNOME(plugin, "backup", nil, fixtures)
+				Expect(err).To(MatchError(ContainSubstring("failed to dump dconf settings: exit status 42")))
 				Expect(filepath.Glob(filepath.Join(fixtures, "gnome-settings-*"))).To(BeEmpty())
 			},
 		},
 		{
 			command: "restore",
 			routes: func() {
-				// The backup bytes, including blank lines and the final newline, reach dconf load.
 				content := "[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n\n[org/gnome/shell]\nfavorite-apps=['org.gnome.Terminal.desktop']\n"
 				backup := fixture("backup.conf", content)
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
 				recorder.CaptureStdin("dconf", []string{"load", "/"})
-				Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+				_, err := runGNOME(plugin, "restore", nil, backup)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("dconf")).To(Equal([]sdktest.Call{{Args: []string{"load", "/"}}}))
 				Expect(recorder.Stdin("dconf", []string{"load", "/"})).To(Equal([]string{content}))
 			},
@@ -337,7 +384,8 @@ var _ = Describe("GNOME command contracts", func() {
 				backup := fixture("backup.conf", "[org/gnome/desktop/interface]\n")
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
 				fail("dconf", "load", "/")
-				Expect(plugin.Execute("restore", []string{backup})).To(MatchError("failed to restore dconf settings: exit status 42"))
+				_, err := runGNOME(plugin, "restore", nil, backup)
+				Expect(err).To(MatchError(ContainSubstring("failed to restore dconf settings: exit status 42")))
 			},
 		},
 		{
@@ -346,7 +394,8 @@ var _ = Describe("GNOME command contracts", func() {
 				fixture("gnome-settings-2026-01-02.conf", "[/]\n")
 				fixture("unrelated.conf", "[/]\n")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-backups", []string{fixtures})).To(Succeed())
+					_, err := runGNOME(plugin, "list-backups", nil, fixtures)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("  - gnome-settings-2026-01-02.conf ("))
 				Expect(output).NotTo(ContainSubstring("unrelated.conf"))
@@ -355,14 +404,15 @@ var _ = Describe("GNOME command contracts", func() {
 				defaults := filepath.Join(sdk.PathsForHome("").Backups(), "gnome")
 				Expect(defaults).To(HavePrefix(os.Getenv("HOME")))
 				output = sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-backups", nil)).To(Succeed())
+					_, err := runGNOME(plugin, "list-backups", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Backup files in " + defaults + ":"))
 			},
 			fails: func() {
-				// A missing backup directory is reported, not treated as a failure.
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-backups", []string{filepath.Join(fixtures, "missing")})).To(Succeed())
+					_, err := runGNOME(plugin, "list-backups", nil, filepath.Join(fixtures, "missing"))
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("No backup directory found or unable to read"))
 				noNativeCalls()
@@ -378,6 +428,25 @@ var _ = Describe("GNOME command contracts", func() {
 		Expect(covered).To(ConsistOf(sdktest.CommandNames(plugin.Info())))
 	})
 
+	It("advertises protocol v2 metadata, honors dry_run, and supports structured describe", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(ContainElement("gnome"))
+		Expect(info.Roles).To(ContainElement("desktop"))
+		Expect(info.SupportsDescribe).To(BeTrue())
+
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("configure").DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		noNativeCalls()
+
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("configure").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(len(configureCalls)))
+		noNativeCalls()
+	})
+
 	for _, contract := range contracts {
 		It("routes "+contract.command+" with its current native dispatch", contract.routes)
 		It("reports native failures from "+contract.command, contract.fails)
@@ -390,14 +459,14 @@ var _ = Describe("GNOME command contracts", func() {
 		elevated := sdktest.Call{Args: install, ElevationRequested: true}
 
 		It("declares system scope for install-fonts only", func() {
-			Expect(sdk.PluginOperationPrivilege(plugin.Info(), []string{"install-fonts"})).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeSystem}))
-			Expect(sdk.PluginOperationPrivilege(plugin.Info(), []string{"configure-fonts"})).To(BeNil())
+			Expect(sdk.PluginOperationPrivilege(plugin.Info(), sdk.NewRequest("install-fonts"))).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeSystem}))
+			Expect(sdk.PluginOperationPrivilege(plugin.Info(), sdk.NewRequest("configure-fonts"))).To(BeNil())
 		})
 
 		It("requests elevation for system font package installs", func() {
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(Succeed())
+			_, err := runGNOME(plugin, "install-fonts", nil, "hack")
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{elevated}))
-			// Interactive: a non-prompting authorization probe, then sudo -n for the manager.
 			Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
 				{Args: []string{"-n", "true"}},
 				{Args: append([]string{"-n", "--", "apt-get"}, install...)},
@@ -407,7 +476,8 @@ var _ = Describe("GNOME command contracts", func() {
 
 		It("uses sudo -n without an authorization probe when unattended", func() {
 			GinkgoT().Setenv(sdk.UnattendedEnv, "1")
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(Succeed())
+			_, err := runGNOME(plugin, "install-fonts", nil, "hack")
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: append([]string{"-n", "--", "apt-get"}, install...)}}))
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{elevated}))
 			Expect(recorder.Calls("fc-cache")).To(Equal([]sdktest.Call{{Args: []string{"-f", "-v"}}}), "fc-cache stays a user-scope process")
@@ -422,11 +492,11 @@ var _ = Describe("GNOME command contracts", func() {
 				return resolver
 			}
 			GinkgoT().Setenv("SUDO_USER", "devex-test-user")
-			// sudo's env_reset drops desktop session variables from an elevated launch.
 			GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
 			home := os.Getenv("HOME")
 
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(Succeed())
+			_, err := runGNOME(plugin, "install-fonts", nil, "hack")
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: install}}))
 			Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
 				{Args: append([]string{"-n", "-H", "-u", "devex-test-user", "--", "env", "HOME=" + home, "USER=devex-test-user", "LOGNAME=devex-test-user", "fc-cache"}, []string{"-f", "-v"}...)},
@@ -435,7 +505,8 @@ var _ = Describe("GNOME command contracts", func() {
 
 		It("reports sudo authorization failures distinctly", func() {
 			recorder.Script("sudo", append([]string{"-n", "--", "apt-get"}, install...), sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
-			err := plugin.Execute("install-fonts", []string{"hack"})
+			req := sdktest.NewRequest("install-fonts").Item(GNOMEItem{ID: "hack"}).Build()
+			_, err := plugin.ExecuteRequest(context.Background(), req, nil)
 			Expect(err).To(MatchError(HavePrefix("failed to install fonts: authorization-denied: ")))
 			var auth *sdk.AuthorizationError
 			Expect(errors.As(err, &auth)).To(BeTrue())
@@ -447,7 +518,8 @@ var _ = Describe("GNOME command contracts", func() {
 
 		It("preserves the package manager's exit status", func() {
 			fail("apt-get", install...)
-			err := plugin.Execute("install-fonts", []string{"hack"})
+			req := sdktest.NewRequest("install-fonts").Item(GNOMEItem{ID: "hack"}).Build()
+			_, err := plugin.ExecuteRequest(context.Background(), req, nil)
 			Expect(err).To(MatchError("failed to install fonts: exit status 42"))
 			var auth *sdk.AuthorizationError
 			Expect(errors.As(err, &auth)).To(BeFalse())
@@ -458,26 +530,26 @@ var _ = Describe("GNOME command contracts", func() {
 		It("does not need session variables but still needs the desktop installed", func() {
 			GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
 			GinkgoT().Setenv("DESKTOP_SESSION", "")
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(Succeed())
+			_, err := runGNOME(plugin, "install-fonts", nil, "hack")
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{elevated}))
 
 			recorder.Reset()
 			removeFake("gsettings")
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(MatchError("GNOME desktop environment is not available on this system"))
+			_, err = runGNOME(plugin, "install-fonts", nil, "hack")
+			Expect(err).To(MatchError(ContainSubstring("GNOME desktop environment is not available on this system")))
 			noNativeCalls()
 		})
 	})
 
-	// Complete-failure policy (#157, #303): a configure operation's settings are
-	// independent and best-effort, so failed keys are warned about and the rest
-	// still apply; the operation fails only when no setting applied at all.
 	DescribeTable("fails when every settings write fails",
 		func(command, operation string, calls func() []sdktest.Call) {
 			recorder.Fallback("gsettings", sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(context.Background(), sdktest.NewRequest(command).Build(), nil)
+			})
 			Expect(err).To(MatchError(HavePrefix(fmt.Sprintf("%s applied no settings: all %d writes failed: exit status 42", operation, len(calls())))))
-			// The native failure is wrapped, so the plugin exits with its status.
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
 			Expect(output).NotTo(ContainSubstring("configuration complete!"))
 			Expect(recorder.Calls("gsettings")).To(Equal(calls()))
@@ -494,7 +566,7 @@ var _ = Describe("GNOME command contracts", func() {
 				recorder.Script("gsettings", call.Args, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 			}
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() { _, err = runGNOME(plugin, command, nil) })
 			Expect(err).NotTo(HaveOccurred())
 			Expect(output).To(ContainSubstring("onfiguration complete!"))
 			Expect(recorder.Calls("gsettings")).To(Equal(all))
@@ -505,16 +577,16 @@ var _ = Describe("GNOME command contracts", func() {
 	)
 
 	It("previews exactly the native commands configure runs, with no preview side effects", func() {
-		var err error
-		preview := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute("describe", nil) })
+		resp, err := runGNOME(plugin, "describe", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("gsettings")).To(BeEmpty())
 		var commands [][]string
-		Expect(json.Unmarshal([]byte(preview), &commands)).To(Succeed())
+		Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
 		canonical, err := json.Marshal(commands)
 		Expect(err).NotTo(HaveOccurred())
 		hash := fmt.Sprintf("%x", sha256.Sum256(canonical))
-		Expect(plugin.Execute("configure", []string{"--expected-plan", hash})).To(Succeed())
+		_, err = runGNOME(plugin, "configure", map[string]any{"expected_plan": hash})
+		Expect(err).NotTo(HaveOccurred())
 		actual := recorder.Calls("gsettings")
 		Expect(actual).To(HaveLen(len(commands)))
 		for i, call := range actual {
@@ -524,30 +596,35 @@ var _ = Describe("GNOME command contracts", func() {
 	})
 
 	It("rejects a stale accepted plan before changing settings", func() {
-		Expect(plugin.Execute("configure", []string{"--expected-plan", "stale"})).To(MatchError(ContainSubstring("plan changed")))
+		_, err := runGNOME(plugin, "configure", map[string]any{"expected_plan": "stale"})
+		Expect(err).To(MatchError(ContainSubstring("plan changed")))
 		Expect(recorder.Calls("gsettings")).To(BeEmpty())
 	})
 
 	It("describes settings without a desktop session", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
-		Expect(plugin.Execute("describe", nil)).To(Succeed())
+		_, err := runGNOME(plugin, "describe", nil)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("gsettings")).To(BeEmpty())
 	})
 
 	It("rejects an unknown command without native calls", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := runGNOME(plugin, "unknown", nil)
+		Expect(err).To(MatchError(ContainSubstring("unknown command")))
 		noNativeCalls()
 	})
 
 	It("requires a GNOME session without contacting a live desktop", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
-		Expect(plugin.Execute("configure", nil)).To(MatchError("GNOME desktop environment is not available on this system"))
+		_, err := runGNOME(plugin, "configure", nil)
+		Expect(err).To(MatchError(ContainSubstring("GNOME desktop environment is not available on this system")))
 		noNativeCalls()
 	})
 
 	DescribeTable("validates input before native calls",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(command string, items []string, message string) {
+			_, err := runGNOME(plugin, command, nil, items...)
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			noNativeCalls()
 		},
 		Entry("missing wallpaper", "set-background", nil, "please provide a path"),
@@ -562,9 +639,11 @@ var _ = Describe("GNOME command contracts", func() {
 	It("does not restore when the confirmation is declined or unreadable", func() {
 		backup := fixture("backup.conf", "[/]\n")
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
-		Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+		_, err := runGNOME(plugin, "restore", nil, backup)
+		Expect(err).NotTo(HaveOccurred())
 		sdktest.CloseStdin(GinkgoT())
-		Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+		_, err = runGNOME(plugin, "restore", nil, backup)
+		Expect(err).NotTo(HaveOccurred())
 		noNativeCalls()
 	})
 })

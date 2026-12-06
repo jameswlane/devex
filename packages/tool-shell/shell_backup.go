@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,47 +11,82 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleBackup creates timestamped backups of shell configuration files
-func (p *ShellPlugin) handleBackup(ctx context.Context, args []string) error {
+// handleBackup creates timestamped backups of shell configuration files.
+func (p *ShellPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
+	if err := p.validatePayload(items, settings); err != nil {
+		return nil, err
+	}
+
 	fmt.Println("Backing up shell configuration...")
 
-	currentShell := p.DetectCurrentShell()
+	currentShell := p.resolveSetupShell(items, settings)
+	if currentShell == "" {
+		currentShell = p.DetectCurrentShell()
+	}
 	if currentShell == "unknown" {
-		return fmt.Errorf("could not detect current shell")
+		return nil, fmt.Errorf("could not detect current shell")
 	}
 
 	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
 	if err != nil {
-		return fmt.Errorf("failed to get home directory: %w", err)
+		return nil, fmt.Errorf("failed to get home directory: %w", err)
 	}
 
 	homeDir := identity.HomeDir
 
-	// Determine files to backup
 	filesToBackup := p.getFilesToBackup(currentShell, homeDir)
 	if len(filesToBackup) == 0 {
-		return fmt.Errorf("unsupported shell: %s", currentShell)
+		return nil, fmt.Errorf("unsupported shell: %s", currentShell)
 	}
 
-	// Create a backup directory
+	if cc.Options.DryRun {
+		data, _ := json.Marshal(map[string]any{
+			"shell":   currentShell,
+			"files":   filesToBackup,
+			"dry_run": true,
+		})
+		return []sdk.Result{{
+			Item:   currentShell,
+			Status: sdk.StatusPlanned,
+			Data:   data,
+		}}, nil
+	}
+
 	backupPath, err := p.createBackupDirectory(homeDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	// Back up each file
-	backedUpCount, err := p.backupFiles(filesToBackup, backupPath)
+	backedUpFiles, err := p.backupFiles(filesToBackup, backupPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	// Report results
-	p.reportBackupResults(backedUpCount, backupPath)
+	p.reportBackupResults(len(backedUpFiles), backupPath)
 
-	return nil
+	changes := make([]sdk.Change, 0, len(backedUpFiles))
+	for _, dst := range backedUpFiles {
+		changes = append(changes, sdk.Change{
+			Kind:   "file",
+			Action: "create",
+			Name:   dst,
+		})
+	}
+	data, _ := json.Marshal(map[string]any{
+		"shell":       currentShell,
+		"backup_path": backupPath,
+		"files":       backedUpFiles,
+		"count":       len(backedUpFiles),
+	})
+	return []sdk.Result{{
+		Item:    currentShell,
+		Status:  sdk.StatusInstalled,
+		Changes: changes,
+		Data:    data,
+	}}, nil
 }
 
-// getFilesToBackup returns the list of files to back up for the given shell
+// getFilesToBackup returns the list of files to back up for the given shell.
 func (p *ShellPlugin) getFilesToBackup(shell, homeDir string) []string {
 	switch shell {
 	case "bash":
@@ -75,7 +111,7 @@ func (p *ShellPlugin) getFilesToBackup(shell, homeDir string) []string {
 	}
 }
 
-// createBackupDirectory creates a timestamped backup directory
+// createBackupDirectory creates a timestamped backup directory.
 func (p *ShellPlugin) createBackupDirectory(homeDir string) (string, error) {
 	backupDir := filepath.Join(sdk.PathsForHome(homeDir).Backups(), "shell")
 	timestamp := time.Now().Format("20060102-150405")
@@ -88,45 +124,45 @@ func (p *ShellPlugin) createBackupDirectory(homeDir string) (string, error) {
 	return backupPath, nil
 }
 
-// backupFiles backs up each file to the backup directory
-func (p *ShellPlugin) backupFiles(filesToBackup []string, backupPath string) (int, error) {
-	backedUpCount := 0
+// backupFiles backs up each file to the backup directory and returns backup file paths.
+func (p *ShellPlugin) backupFiles(filesToBackup []string, backupPath string) ([]string, error) {
+	var backedUp []string
 
 	for _, file := range filesToBackup {
-		if err := p.backupSingleFile(file, backupPath); err != nil {
+		dst, ok, err := p.backupSingleFile(file, backupPath)
+		if err != nil {
 			fmt.Printf("Warning: %v\n", err)
 			continue
 		}
-		backedUpCount++
+		if ok {
+			backedUp = append(backedUp, dst)
+		}
 	}
 
-	return backedUpCount, nil
+	return backedUp, nil
 }
 
-// backupSingleFile backs up a single file if it exists
-func (p *ShellPlugin) backupSingleFile(file, backupPath string) error {
-	// Check if file exists
+// backupSingleFile backs up a single file if it exists.
+func (p *ShellPlugin) backupSingleFile(file, backupPath string) (string, bool, error) {
 	if _, err := os.Stat(file); os.IsNotExist(err) {
-		return nil // Skip non-existent files silently
+		return "", false, nil
 	}
 
-	// Read file content
 	content, err := os.ReadFile(file)
 	if err != nil {
-		return fmt.Errorf("failed to read %s: %w", file, err)
+		return "", false, fmt.Errorf("failed to read %s: %w", file, err)
 	}
 
-	// Write to backup location
 	backupFile := filepath.Join(backupPath, filepath.Base(file))
 	if err := os.WriteFile(backupFile, content, 0644); err != nil {
-		return fmt.Errorf("failed to backup %s: %w", file, err)
+		return "", false, fmt.Errorf("failed to backup %s: %w", file, err)
 	}
 
 	fmt.Printf("✅ Backed up %s\n", file)
-	return nil
+	return backupFile, true, nil
 }
 
-// reportBackupResults reports the backup operation results
+// reportBackupResults reports the backup operation results.
 func (p *ShellPlugin) reportBackupResults(backedUpCount int, backupPath string) {
 	if backedUpCount > 0 {
 		fmt.Printf("\n🎉 Backup completed successfully!\n")

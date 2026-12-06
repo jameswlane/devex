@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,24 +18,44 @@ import (
 
 type operationContract struct {
 	command    string
-	args       []string
+	items      []sdk.PackagesItem
 	nativeArgv []string
 	elevated   bool
-	// stdout scripts a successful native response when the command parses it.
-	stdout string
+	stdout     string
+}
+
+func pkgItems(pkgs ...string) []sdk.PackagesItem {
+	items := make([]sdk.PackagesItem, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		items = append(items, sdk.PackagesItem{ID: pkg, Packages: []string{pkg}})
+	}
+	return items
+}
+
+func buildReq(command string, items ...sdk.PackagesItem) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, item := range items {
+		b.Item(item)
+	}
+	return b.Build()
 }
 
 var pacmanContracts = []operationContract{
 	{
-		command:    "install",
-		args:       []string{"git", "vim"},
+		command:    sdk.CommandInstall,
+		items:      pkgItems("git", "vim"),
 		nativeArgv: []string{"-S", "--needed", "--noconfirm", "git", "vim"},
 		elevated:   true,
 	},
 	{
-		command:    "remove",
-		args:       []string{"git", "vim"},
+		command:    sdk.CommandUninstall,
+		items:      pkgItems("git", "vim"),
 		nativeArgv: []string{"-R", "--noconfirm", "git", "vim"},
+		elevated:   true,
+	},
+	{
+		command:    sdk.CommandUpgrade,
+		nativeArgv: []string{"-Syu", "--noconfirm"},
 		elevated:   true,
 	},
 	{
@@ -44,16 +65,16 @@ var pacmanContracts = []operationContract{
 	},
 	{
 		command:    "search",
-		args:       []string{"web", "server"},
+		items:      pkgItems("web", "server"),
 		nativeArgv: []string{"-Ss", "web server"},
 	},
 	{
-		command:    "list",
+		command:    sdk.CommandList,
 		nativeArgv: []string{"-Q"},
 	},
 	{
-		command:    "is-installed",
-		args:       []string{"git", "vim"},
+		command:    sdk.CommandIsInstalled,
+		items:      pkgItems("git", "vim"),
 		nativeArgv: []string{"-Qq"},
 		stdout:     "git\nvim\n",
 	},
@@ -70,16 +91,21 @@ var _ = Describe("Pacman command contracts", func() {
 		plugin = main.NewPacmanPlugin()
 	})
 
+	It("exposes protocol v2 manifest fields", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Name).To(Equal("package-manager-pacman"))
+		Expect(info.Provides).To(Equal([]string{"pacman"}))
+		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.SupportsDescribe).To(BeTrue())
+	})
+
 	It("has a contract for every advertised command", func() {
-		advertised := make([]string, 0, len(plugin.Info().Commands))
-		for _, command := range plugin.Info().Commands {
-			advertised = append(advertised, command.Name)
-		}
-		covered := make([]string, 0, len(pacmanContracts))
+		covered := []string{sdk.CommandEnsureInstalled}
 		for _, contract := range pacmanContracts {
 			covered = append(covered, contract.command)
 		}
-		Expect(covered).To(ConsistOf(advertised))
+		Expect(covered).To(ConsistOf(sdktest.CommandNames(plugin.Info())))
 	})
 
 	for _, contract := range pacmanContracts {
@@ -87,7 +113,8 @@ var _ = Describe("Pacman command contracts", func() {
 			if contract.stdout != "" {
 				recorder.Script("pacman", contract.nativeArgv, sdktest.Response{Stdout: contract.stdout})
 			}
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(contract.command, contract.items...))
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("pacman")).To(Equal([]sdktest.Call{{
 				Args:               contract.nativeArgv,
 				ElevationRequested: contract.elevated,
@@ -95,10 +122,13 @@ var _ = Describe("Pacman command contracts", func() {
 			if !contract.elevated {
 				Expect(recorder.Calls("sudo")).To(BeEmpty())
 			}
+			if len(contract.items) > 0 && contract.command != "search" {
+				Expect(resp.Results).To(HaveLen(len(contract.items)))
+			}
 		})
 
 		It(fmt.Sprintf("advertises the execution privilege used by %s", contract.command), func() {
-			privilege := sdk.PluginOperationPrivilege(plugin.Info(), []string{contract.command})
+			privilege := sdk.PluginOperationPrivilege(plugin.Info(), buildReq(contract.command, contract.items...))
 			Expect(privilege).NotTo(BeNil())
 			scope := sdk.ScopeUser
 			if contract.elevated {
@@ -112,7 +142,7 @@ var _ = Describe("Pacman command contracts", func() {
 				ExitCode: 42,
 				Stderr:   "pacman database failure\n",
 			})
-			err := plugin.Execute(contract.command, contract.args)
+			_, err := plugin.ExecuteRequest(context.Background(), buildReq(contract.command, contract.items...), nil)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("pacman database failure"))
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
@@ -125,21 +155,78 @@ var _ = Describe("Pacman command contracts", func() {
 		It(fmt.Sprintf("does not launch %s or authorize it after cancellation", contract.command), func() {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			Expect(plugin.ExecuteContext(ctx, contract.command, contract.args)).To(MatchError(context.Canceled))
+			_, err := plugin.ExecuteRequest(ctx, buildReq(contract.command, contract.items...), nil)
+			Expect(err).To(MatchError(context.Canceled))
 			Expect(recorder.Calls("pacman")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})
 	}
 
-	It("reports only the missing packages from a mixed installed/missing query", func() {
+	It("batches multiple items into a single pacman install call with one result per item", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Items(
+				sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+				sdk.PackagesItem{ID: "tools", Packages: []string{"curl", "jq"}},
+			).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(resp.Results[1].Changes).To(HaveLen(2))
+		Expect(recorder.Calls("pacman")).To(Equal([]sdktest.Call{{
+			Args:               []string{"-S", "--needed", "--noconfirm", "git", "curl", "jq"},
+			ElevationRequested: true,
+		}}))
+	})
+
+	It("reports installed and not_installed per item with exit 0 from a mixed query", func() {
 		recorder.Script("pacman", []string{"-Qq"}, sdktest.Response{Stdout: "git\nvim-runtime\n"})
-		err := plugin.Execute("is-installed", []string{"git", "vim"})
-		var missing *sdk.NotInstalledError
-		Expect(errors.As(err, &missing)).To(BeTrue(), "absence must be NotInstalledError, got %v", err)
-		Expect(missing.Packages).To(Equal([]string{"vim"}))
-		Expect(sdk.ExitStatus(err)).To(Equal(sdk.ExitCodeNotInstalled))
+		var stdout, stderr bytes.Buffer
+		resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("git", "vim")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(0))
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "git", Status: sdk.StatusInstalled},
+			{Item: "vim", Status: sdk.StatusNotInstalled},
+		}))
+		Expect(resp.MissingItems()).To(Equal([]string{"vim"}))
 		Expect(recorder.Calls("pacman")).To(Equal([]sdktest.Call{{Args: []string{"-Qq"}}}))
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
+	})
+
+	It("installs only missing items in ensure-installed", func() {
+		recorder.Script("pacman", []string{"-Qq"}, sdktest.Response{Stdout: "git\n"})
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandEnsureInstalled, pkgItems("git", "vim")...))
+		Expect(err).NotTo(HaveOccurred())
+		resGit, ok := resp.ResultFor("git")
+		Expect(ok).To(BeTrue())
+		Expect(resGit.Status).To(Equal(sdk.StatusAlreadyInstalled))
+		resVim, ok := resp.ResultFor("vim")
+		Expect(ok).To(BeTrue())
+		Expect(resVim.Status).To(Equal(sdk.StatusInstalled))
+		Expect(recorder.Calls("pacman")).To(ContainElement(sdktest.Call{
+			Args:               []string{"-S", "--needed", "--noconfirm", "vim"},
+			ElevationRequested: true,
+		}))
+	})
+
+	It("honors dry_run without running pacman", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+			Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}, sdk.PackagesItem{ID: "vim", Packages: []string{"vim"}}).
+			DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+		Expect(recorder.Calls("pacman")).To(BeEmpty())
+	})
+
+	It("describes install and uninstall without running pacman", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, pkgItems("git")...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(1))
+		Expect(recorder.Calls("pacman")).To(BeEmpty())
 	})
 
 	It("treats a local database failure with exit status one as a failed query, not absence", func() {
@@ -147,12 +234,12 @@ var _ = Describe("Pacman command contracts", func() {
 			Stderr:   "error: could not open local database\n",
 			ExitCode: 1,
 		})
-		err := plugin.Execute("is-installed", []string{"git"})
-		Expect(err).To(HaveOccurred())
-		var missing *sdk.NotInstalledError
-		Expect(errors.As(err, &missing)).To(BeFalse())
-		Expect(sdk.ExitStatus(err)).To(Equal(1))
-		Expect(err.Error()).To(ContainSubstring("could not open local database"))
+		var stdout, stderr bytes.Buffer
+		resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("git")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(1))
+		Expect(resp.MissingItems()).To(BeEmpty())
+		Expect(resp.Err()).To(MatchError(ContainSubstring("could not open local database")))
 	})
 
 	It("keeps the stderr tail without retaining unbounded native output", func() {
@@ -160,7 +247,7 @@ var _ = Describe("Pacman command contracts", func() {
 			Stderr:   "discarded prefix" + strings.Repeat("x", 8192) + "\nlast diagnostic\n",
 			ExitCode: 7,
 		})
-		err := plugin.Execute("list", nil)
+		_, err := plugin.ExecuteRequest(context.Background(), buildReq(sdk.CommandList), nil)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(HaveSuffix("last diagnostic"))
 		Expect(err.Error()).NotTo(ContainSubstring("discarded prefix"))
@@ -171,9 +258,11 @@ var _ = Describe("Pacman command contracts", func() {
 	It("stops subsequent operations once the context is cancelled", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		Expect(plugin.ExecuteContext(ctx, "list", nil)).To(Succeed())
+		_, err := plugin.ExecuteRequest(ctx, buildReq(sdk.CommandList), nil)
+		Expect(err).To(Succeed())
 		cancel()
-		Expect(plugin.ExecuteContext(ctx, "install", []string{"git"})).To(MatchError(context.Canceled))
+		_, err = plugin.ExecuteRequest(ctx, buildReq(sdk.CommandInstall, pkgItems("git")...), nil)
+		Expect(err).To(MatchError(context.Canceled))
 		Expect(recorder.Calls("pacman")).To(Equal([]sdktest.Call{{Args: []string{"-Q"}}}))
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
@@ -186,7 +275,8 @@ var _ = Describe("Pacman command contracts", func() {
 			cancel()
 			return newCommand(ctx, name, args...)
 		}
-		Expect(plugin.ExecuteContext(ctx, "list", nil)).To(MatchError(context.Canceled))
+		_, err := plugin.ExecuteRequest(ctx, buildReq(sdk.CommandList), nil)
+		Expect(err).To(MatchError(context.Canceled))
 		Expect(recorder.Calls("pacman")).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
@@ -201,26 +291,30 @@ var _ = Describe("Pacman command contracts", func() {
 	})
 
 	It("rejects an unknown command", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("unknown"))
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		Expect(recorder.Calls("pacman")).To(BeEmpty())
 	})
 
-	for _, command := range []string{"install", "remove", "search", "is-installed"} {
+	for _, command := range []string{sdk.CommandInstall, sdk.CommandUninstall, "search", sdk.CommandIsInstalled} {
 		It(fmt.Sprintf("rejects missing arguments for %s without invoking pacman", command), func() {
-			Expect(plugin.Execute(command, nil)).To(HaveOccurred())
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command))
+			Expect(err).To(HaveOccurred())
 			Expect(recorder.Calls("pacman")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})
 		It(fmt.Sprintf("rejects option injection for %s without invoking pacman", command), func() {
-			Expect(plugin.Execute(command, []string{"-Sy"})).To(HaveOccurred())
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command, pkgItems("-Sy")...))
+			Expect(err).To(HaveOccurred())
 			Expect(recorder.Calls("pacman")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})
 	}
 
-	for _, command := range []string{"list", "update"} {
+	for _, command := range []string{sdk.CommandList, "update", sdk.CommandUpgrade} {
 		It(fmt.Sprintf("rejects arguments for %s without invoking pacman", command), func() {
-			Expect(plugin.Execute(command, []string{"-Sy"})).To(HaveOccurred())
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command, pkgItems("-Sy")...))
+			Expect(err).To(HaveOccurred())
 			Expect(recorder.Calls("pacman")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})

@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
@@ -18,53 +20,43 @@ import (
 )
 
 // signalFixtureEnv re-executes the test binary as a plugin process that calls
-// sdk.HandleArgs, so signal delivery is observed across a real process boundary.
-const signalFixtureEnv = "DEVEX_SDK_HANDLE_ARGS_SIGNAL_FIXTURE"
-
-type blockingLegacyPlugin struct{}
-
-func (blockingLegacyPlugin) Info() sdk.PluginInfo { return sdk.PluginInfo{Name: "legacy"} }
-func (blockingLegacyPlugin) Execute(string, []string) error {
-	fmt.Println("ready")
-	time.Sleep(time.Minute)
-	fmt.Println("legacy plugin was not terminated")
-	return nil
-}
-
-type blockingContextPlugin struct{ blockingLegacyPlugin }
-
-func (blockingContextPlugin) ExecuteContext(ctx context.Context, _ string, _ []string) error {
-	fmt.Println("ready")
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(time.Minute):
-		return fmt.Errorf("context was not cancelled")
-	}
-}
+// sdk.Run, so signal delivery is observed across a real process boundary.
+const signalFixtureEnv = "DEVEX_SDK_RUN_SIGNAL_FIXTURE"
 
 // runSignalFixture runs inside the child process and never returns.
-func runSignalFixture(kind string) {
-	var plugin sdk.Plugin = blockingLegacyPlugin{}
-	if kind == "contextual" {
-		plugin = blockingContextPlugin{}
-	}
-	sdk.HandleArgs(plugin, []string{"run"})
-	os.Exit(0)
+func runSignalFixture(dir string) {
+	provider := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "signal-fixture"})
+	provider.Handle("run", func(ctx context.Context, _ *sdk.CommandContext, _ []sdk.PackagesItem, _ struct{}) ([]sdk.Result, error) {
+		fmt.Println("ready")
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Minute):
+			return nil, fmt.Errorf("context was not cancelled")
+		}
+	})
+	reqPath := filepath.Join(dir, "request.json")
+	respPath := filepath.Join(dir, "events.ndjson")
+	code := sdk.Run(provider, []string{"--request", reqPath, "--response", respPath}, os.Stdout, os.Stderr)
+	os.Exit(code)
 }
 
-var _ = Describe("HandleArgs signal handling", func() {
-	// start launches the fixture, waits until the plugin is blocked inside its
-	// command, and returns a channel that closes once the process has been reaped.
-	start := func(kind string) (*exec.Cmd, *bytes.Buffer, <-chan struct{}) {
+var _ = Describe("Run signal handling", func() {
+	It("cancels a v2 provider's context on SIGTERM and exits with an error", func() {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX signals")
 		}
+		runDir := GinkgoT().TempDir()
+		reqBytes, err := json.Marshal(sdk.NewRequest("run"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(runDir, "request.json"), reqBytes, 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(runDir, "events.ndjson"), nil, 0o600)).To(Succeed())
+
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		DeferCleanup(cancel)
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSDK$")
 		cmd.WaitDelay = time.Second
-		cmd.Env = append(os.Environ(), signalFixtureEnv+"="+kind)
+		cmd.Env = append(os.Environ(), signalFixtureEnv+"="+runDir)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		stdout, err := cmd.StdoutPipe()
@@ -81,29 +73,10 @@ var _ = Describe("HandleArgs signal handling", func() {
 		DeferCleanup(func() { _ = cmd.Process.Kill(); <-done })
 		Expect(readErr).NotTo(HaveOccurred())
 		Expect(line).To(Equal("ready\n"))
-		return cmd, &stderr, done
-	}
 
-	wait := func(cmd *exec.Cmd, done <-chan struct{}) *os.ProcessState {
+		Expect(cmd.Process.Signal(syscall.SIGTERM)).To(Succeed())
 		Eventually(done).WithTimeout(10 * time.Second).Should(BeClosed())
-		return cmd.ProcessState
-	}
-
-	It("keeps the default SIGTERM termination for a legacy Execute plugin", func() {
-		cmd, _, done := start("legacy")
-		Expect(cmd.Process.Signal(syscall.SIGTERM)).To(Succeed())
-		state := wait(cmd, done)
-		status, ok := state.Sys().(syscall.WaitStatus)
-		Expect(ok).To(BeTrue())
-		Expect(status.Signaled()).To(BeTrue(), "legacy plugin must be terminated by SIGTERM, got %v", state)
-		Expect(status.Signal()).To(Equal(syscall.SIGTERM))
-	})
-
-	It("cancels a contextual plugin's context on SIGTERM and exits with an error", func() {
-		cmd, stderr, done := start("contextual")
-		Expect(cmd.Process.Signal(syscall.SIGTERM)).To(Succeed())
-		state := wait(cmd, done)
-		Expect(state.ExitCode()).To(Equal(1))
+		Expect(cmd.ProcessState.ExitCode()).To(Equal(1))
 		Expect(stderr.String()).To(ContainSubstring("Error: context canceled"))
 	})
 })

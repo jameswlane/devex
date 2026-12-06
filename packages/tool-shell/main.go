@@ -1,34 +1,34 @@
 package main
 
-// Build timestamp: 2025-09-06
-
 import (
-	"os"
-
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var version = "dev" // Set by goreleaser
 
-// ShellPlugin implements the Shell configuration plugin
-type ShellPlugin struct {
-	*sdk.BasePlugin
-}
-
-// NewShellPlugin creates a new Shell plugin
+// NewShellPlugin creates a new Shell plugin wired for protocol v2.
 func NewShellPlugin() *ShellPlugin {
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "tool-shell",
 		Version:     version,
 		Description: "Shell configuration and management for bash, zsh, and fish shells",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"shell", "bash", "zsh", "fish", "configuration", "dotfiles"},
+		Provides:    []string{"shell"},
+		Roles:       []string{"shell"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        "setup",
 				Description: "Set up shell configuration",
 				Usage:       "Initialize shell environment with sensible defaults and configurations",
+				Flags: map[string]string{
+					"selected-shell": "Limit setup to the specified shell (bash, zsh, fish)",
+					"shell":          "Target shell (bash, zsh, fish)",
+				},
 			},
 			{
 				Name:        "switch",
@@ -51,7 +51,7 @@ func NewShellPlugin() *ShellPlugin {
 			{
 				Name:        "oh-my-zsh",
 				Description: "Install Oh My Zsh with the bundled DevEx Zsh defaults",
-				Usage:       "oh-my-zsh install [--theme NAME] [--plugins name,name]: clone pinned Oh My Zsh into ~/.oh-my-zsh if absent, deploy the bundled defaults, and load both from the DevEx block in ~/.zshrc. Supports --describe.",
+				Usage:       "oh-my-zsh install [--theme NAME] [--plugins name,name]: clone pinned Oh My Zsh into ~/.oh-my-zsh if absent, deploy the bundled defaults, and load both from the DevEx block in ~/.zshrc.",
 				Flags: map[string]string{
 					"theme":   "Oh My Zsh theme (default robbyrussell)",
 					"plugins": "Comma-separated Oh My Zsh plugins (default git)",
@@ -60,12 +60,13 @@ func NewShellPlugin() *ShellPlugin {
 		},
 	}
 
-	return &ShellPlugin{
+	plugin := &ShellPlugin{
 		BasePlugin: sdk.NewBasePlugin(info),
 	}
+	plugin.initProvider(info)
+	return plugin
 }
 
 func main() {
-	plugin := NewShellPlugin()
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewShellPlugin())
 }

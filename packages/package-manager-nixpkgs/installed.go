@@ -9,69 +9,88 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var derivationVersion = regexp.MustCompile(`-[^a-zA-Z].*$`)
 
-// handleIsInstalled distinguishes a successful empty query from native failures.
-func (p *NixpkgsPlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
-	}
-	for _, pkg := range args {
-		if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
-			return fmt.Errorf("invalid package name: %q", pkg)
-		}
-	}
+func (p *NixpkgsPlugin) installedSet(ctx context.Context) (map[string]bool, error) {
 	native, err := exec.LookPath("nix-env")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	native, err = filepath.Abs(native)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dir, err := os.Getwd()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	query := []string{"--query", "--installed", "--json"}
 	var output bytes.Buffer
-	err = sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: native, Args: query, Dir: dir}, sdk.OperationIO{Stdout: &output, Stderr: os.Stderr})
+	err = sdk.RunOperation(ctx, sdk.ExecutionRequest{
+		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+		Name:      native,
+		Args:      query,
+		Dir:       dir,
+	}, sdk.OperationIO{Stdout: &output, Stderr: os.Stderr})
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	installed := make(map[string]bool)
 	var entries map[string]struct {
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal(output.Bytes(), &entries); err != nil {
-		return fmt.Errorf("read installed packages: %w", err)
+		return nil, fmt.Errorf("read installed packages: %w", err)
 	}
 	if entries == nil {
-		return fmt.Errorf("invalid installed packages JSON")
+		return nil, fmt.Errorf("invalid installed packages JSON")
 	}
 	for _, entry := range entries {
 		if entry.Name == "" {
-			return fmt.Errorf("installed package has no name")
+			return nil, fmt.Errorf("installed package has no name")
 		}
 		installed[entry.Name] = true
 		installed[derivationVersion.ReplaceAllString(entry.Name, "")] = true
 	}
-	var missing []string
-	for _, pkg := range args {
-		if !installed[pkg] {
-			missing = append(missing, pkg)
+	return installed, nil
+}
+
+// handleIsInstalled distinguishes a successful empty query from native failures.
+func (p *NixpkgsPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []NixpkgsItem, _ NixpkgsSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := collectNixpkgsPackages(items); err != nil {
+		return nil, err
+	}
+	installed, err := p.installedSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allPresent := true
+		for _, pkg := range item.effectivePackages() {
+			if !installed[pkg] {
+				allPresent = false
+				break
+			}
 		}
+		status := sdk.StatusInstalled
+		if !allPresent {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
 	}
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
-	}
-	return nil
+	return results, nil
 }

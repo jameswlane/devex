@@ -12,24 +12,15 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleIsInstalled distinguishes a successful empty query from native failures.
-func (p *NixflakePlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
-	}
-	for _, pkg := range args {
-		if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
-			return fmt.Errorf("invalid package name: %q", pkg)
-		}
-	}
+func (p *NixflakePlugin) installedSet(ctx context.Context, req sdk.Request) (map[string]bool, error) {
 	var output, diagnostic bytes.Buffer
-	err := p.runWithIO(ctx, "is-installed", sdk.OperationIO{Stdout: &output, Stderr: &diagnostic}, "profile", "list", "--json")
+	err := p.runWithIO(ctx, req, sdk.OperationIO{Stdout: &output, Stderr: &diagnostic}, "profile", "list", "--json")
 	if unsupportedProfileJSON(err, diagnostic.String()) {
-		return p.handlePlainIsInstalled(ctx, args)
+		return p.plainInstalledSet(ctx, req)
 	}
 	_, _ = io.Copy(os.Stderr, &diagnostic)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	installed := make(map[string]bool)
 	var profile struct {
@@ -37,50 +28,83 @@ func (p *NixflakePlugin) handleIsInstalled(ctx context.Context, args []string) e
 		Elements json.RawMessage `json:"elements"`
 	}
 	if err := json.Unmarshal(output.Bytes(), &profile); err != nil {
-		return fmt.Errorf("read profile: %w", err)
+		return nil, fmt.Errorf("read profile: %w", err)
 	}
 	var elements []profileElement
 	switch profile.Version {
 	case 1, 2:
 		if err := json.Unmarshal(profile.Elements, &elements); err != nil {
-			return err
+			return nil, err
 		}
 		if elements == nil {
-			return fmt.Errorf("invalid indexed profile")
+			return nil, fmt.Errorf("invalid indexed profile")
 		}
 	case 3:
 		var named map[string]profileElement
 		if err := json.Unmarshal(profile.Elements, &named); err != nil {
-			return err
+			return nil, err
 		}
 		if named == nil {
-			return fmt.Errorf("invalid named profile")
+			return nil, fmt.Errorf("invalid named profile")
 		}
 		for name, e := range named {
 			installed[name] = true
 			elements = append(elements, e)
 		}
 	default:
-		return fmt.Errorf("unsupported Nix profile version %d", profile.Version)
+		return nil, fmt.Errorf("unsupported Nix profile version %d", profile.Version)
 	}
 	markInstalledAttrPaths(installed, elements)
-	return reportMissing(installed, args)
+	return installed, nil
 }
 
-// handlePlainIsInstalled answers from the plain-text `nix profile list` of
+// plainInstalledSet answers from the plain-text `nix profile list` of
 // Nix releases (2.8) that predate `--json`; the same listing drives removal.
-func (p *NixflakePlugin) handlePlainIsInstalled(ctx context.Context, args []string) error {
+func (p *NixflakePlugin) plainInstalledSet(ctx context.Context, req sdk.Request) (map[string]bool, error) {
 	var output bytes.Buffer
-	if err := p.runWithIO(ctx, "is-installed", sdk.OperationIO{Stdout: &output, Stderr: os.Stderr}, "profile", "list"); err != nil {
-		return err
+	if err := p.runWithIO(ctx, req, sdk.OperationIO{Stdout: &output, Stderr: os.Stderr}, "profile", "list"); err != nil {
+		return nil, err
 	}
 	elements, err := plainProfileElements(output.String())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	installed := make(map[string]bool)
 	markInstalledAttrPaths(installed, elements)
-	return reportMissing(installed, args)
+	return installed, nil
+}
+
+// handleIsInstalled distinguishes a successful empty query from native failures.
+func (p *NixflakePlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []NixflakeItem, _ NixflakeSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := collectNixflakePackages(items); err != nil {
+		return nil, err
+	}
+	installed, err := p.installedSet(ctx, cc.Request)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allPresent := true
+		for _, pkg := range item.effectivePackages() {
+			if !installed[pkg] {
+				allPresent = false
+				break
+			}
+		}
+		status := sdk.StatusInstalled
+		if !allPresent {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
+	}
+	return results, nil
 }
 
 func markInstalledAttrPaths(installed map[string]bool, elements []profileElement) {
@@ -91,17 +115,4 @@ func markInstalledAttrPaths(installed map[string]bool, elements []profileElement
 			installed[parts[len(parts)-1]] = true
 		}
 	}
-}
-
-func reportMissing(installed map[string]bool, args []string) error {
-	var missing []string
-	for _, pkg := range args {
-		if !installed[pkg] {
-			missing = append(missing, pkg)
-		}
-	}
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
-	}
-	return nil
 }

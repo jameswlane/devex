@@ -3,10 +3,14 @@
 package main_test
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	main "github.com/jameswlane/devex/packages/package-manager-pip"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 var _ = Describe("Pip Security", func() {
@@ -31,7 +35,7 @@ var _ = Describe("Pip Security", func() {
 				}
 
 				for _, arg := range maliciousArgs {
-					err := pipPlugin.Execute("install", []string{arg})
+					_, err := sdktest.RunProvider(context.Background(), pipPlugin, pipPkgReq(sdk.CommandInstall, arg))
 					Expect(err).To(HaveOccurred(),
 						"Malicious argument '%s' should be rejected", arg)
 				}
@@ -44,7 +48,7 @@ var _ = Describe("Pip Security", func() {
 
 				for _, char := range dangerousChars {
 					testArg := "safe" + char + "dangerous"
-					err := pipPlugin.Execute("install", []string{testArg})
+					_, err := sdktest.RunProvider(context.Background(), pipPlugin, pipPkgReq(sdk.CommandInstall, testArg))
 					Expect(err).To(HaveOccurred(),
 						"Argument with dangerous character '%s' should be rejected", char)
 				}
@@ -64,15 +68,12 @@ var _ = Describe("Pip Security", func() {
 				}
 
 				for _, input := range maliciousInputs {
-					err := pipPlugin.Execute("install", []string{input})
+					_, err := sdktest.RunProvider(context.Background(), pipPlugin, pipPkgReq(sdk.CommandInstall, input))
 					if err != nil {
 						errorMsg := err.Error()
 
-						// Error should not contain the raw malicious input
 						Expect(errorMsg).NotTo(ContainSubstring(input),
 							"Error message should not leak malicious input")
-
-						// Error should not contain sensitive paths
 						Expect(errorMsg).NotTo(ContainSubstring("/etc/passwd"))
 						Expect(errorMsg).NotTo(ContainSubstring("/root/"))
 						Expect(errorMsg).NotTo(ContainSubstring("/.pip/"))
@@ -81,11 +82,7 @@ var _ = Describe("Pip Security", func() {
 			})
 
 			It("should sanitize command outputs in logs", func() {
-				// Test that any command output doesn't contain dangerous content
-				err := pipPlugin.Execute("list", []string{})
-
-				// This might succeed or fail depending on pip state
-				// but should not expose dangerous information
+				_, err := sdktest.RunProvider(context.Background(), pipPlugin, sdktest.NewRequest(sdk.CommandList).Build())
 				if err != nil {
 					errorMsg := err.Error()
 					Expect(errorMsg).NotTo(ContainSubstring("password"))

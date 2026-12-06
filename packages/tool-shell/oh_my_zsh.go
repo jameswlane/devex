@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -70,30 +71,68 @@ type ohMyZshOptions struct {
 	plugins []string
 }
 
-// parseOhMyZshInstall reads `install [--theme NAME] [--plugins a,b]`.
-func parseOhMyZshInstall(args []string) (ohMyZshOptions, error) {
+// resolveOhMyZshOptions decodes `oh-my-zsh` options from v2 request settings and items.
+func resolveOhMyZshOptions(rawSettings json.RawMessage, items []ShellItem) (ohMyZshOptions, error) {
 	usage := errors.New("usage: oh-my-zsh install [--theme NAME] [--plugins name,name]")
-	if len(args) == 0 || args[0] != "install" {
+	options := ohMyZshOptions{theme: defaultOhMyZshTheme, plugins: []string{"git"}}
+
+	var fields map[string]json.RawMessage
+	if len(rawSettings) > 0 && string(rawSettings) != "null" {
+		if err := json.Unmarshal(rawSettings, &fields); err != nil {
+			return ohMyZshOptions{}, fmt.Errorf("decode oh-my-zsh settings: %w", err)
+		}
+	}
+
+	action := ""
+	if rawAction, ok := fields["action"]; ok {
+		if err := json.Unmarshal(rawAction, &action); err != nil {
+			return ohMyZshOptions{}, fmt.Errorf("invalid action; %w", usage)
+		}
+		action = strings.TrimSpace(action)
+	}
+	if action == "" && len(items) > 0 {
+		switch {
+		case strings.TrimSpace(items[0].Action) != "":
+			action = strings.TrimSpace(items[0].Action)
+		case strings.TrimSpace(items[0].ID) != "":
+			action = strings.TrimSpace(items[0].ID)
+		case len(items[0].Packages) > 0:
+			action = strings.TrimSpace(items[0].Packages[0])
+		}
+	}
+	if action != "install" || len(items) > 1 {
 		return ohMyZshOptions{}, usage
 	}
-	options := ohMyZshOptions{theme: defaultOhMyZshTheme, plugins: []string{"git"}}
-	rest := args[1:]
-	for i := 0; i < len(rest); i++ {
-		name, value, inline := strings.Cut(rest[i], "=")
-		if !inline {
-			if i+1 >= len(rest) || strings.HasPrefix(rest[i+1], "--") {
-				return ohMyZshOptions{}, fmt.Errorf("%s needs a value; %w", name, usage)
+
+	for key, rawVal := range fields {
+		switch key {
+		case "action":
+			continue
+		case "theme":
+			var theme string
+			if err := json.Unmarshal(rawVal, &theme); err != nil {
+				return ohMyZshOptions{}, fmt.Errorf("--theme needs a value; %w", usage)
 			}
-			i++
-			value = rest[i]
-		}
-		switch name {
-		case "--theme":
-			options.theme = strings.TrimSpace(value)
-		case "--plugins":
-			options.plugins = strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+			options.theme = strings.TrimSpace(theme)
+		case "plugins":
+			var asString string
+			if err := json.Unmarshal(rawVal, &asString); err == nil {
+				options.plugins = strings.FieldsFunc(asString, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+				continue
+			}
+			var asSlice []string
+			if err := json.Unmarshal(rawVal, &asSlice); err == nil {
+				options.plugins = make([]string, 0, len(asSlice))
+				for _, entry := range asSlice {
+					if trimmed := strings.TrimSpace(entry); trimmed != "" {
+						options.plugins = append(options.plugins, trimmed)
+					}
+				}
+				continue
+			}
+			return ohMyZshOptions{}, fmt.Errorf("--plugins needs a value; %w", usage)
 		default:
-			return ohMyZshOptions{}, fmt.Errorf("unknown option %q; %w", rest[i], usage)
+			return ohMyZshOptions{}, fmt.Errorf("unknown option %q; %w", key, usage)
 		}
 	}
 	return options, nil
@@ -581,39 +620,94 @@ func deployZshDefault(asset ohMyZshAssetPlan, root string) (record *undoRecord, 
 	}, nil
 }
 
-// handleOhMyZsh runs `oh-my-zsh install`. It reports what changed, and the
-// undo records for what it created, as an SDK setup result on stdout; a
-// failure still reports what it created before failing.
-func (p *ShellPlugin) handleOhMyZsh(ctx context.Context, args []string) error {
-	options, err := parseOhMyZshInstall(args)
+// handleOhMyZsh runs `oh-my-zsh install` over protocol v2. It reports what
+// changed, and the undo records for what it created, in Result.Data and
+// Result.Changes; a failure still emits a result carrying what it created
+// before failing so setup undo can remove it.
+func (p *ShellPlugin) handleOhMyZsh(ctx context.Context, cc *sdk.CommandContext, items []ShellItem, _ ShellSettings) ([]sdk.Result, error) {
+	options, err := resolveOhMyZshOptions(cc.Request.Settings, items)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	home, err := ohMyZshHome()
 	if err != nil {
-		return err
+		return nil, err
 	}
+
+	itemID := ohMyZshCommand
+	if len(items) > 0 && strings.TrimSpace(items[0].ID) != "" {
+		itemID = strings.TrimSpace(items[0].ID)
+	}
+
+	if cc.Options.DryRun {
+		changes := sdk.NewChanges(true)
+		if _, err := installOhMyZsh(ctx, home, options, changes); err != nil {
+			return nil, err
+		}
+		desc := changes.Description(p.Info().Name, ohMyZshCommand, nil)
+		data, _ := json.Marshal(desc)
+		status := sdk.StatusPlanned
+		if desc.AlreadySatisfied {
+			status = sdk.StatusAlreadyInstalled
+		}
+		return []sdk.Result{{
+			Item:   itemID,
+			Status: status,
+			Data:   data,
+		}}, nil
+	}
+
 	result, err := installOhMyZsh(ctx, home, options, sdk.NewChanges(false))
-	output := &sdk.PluginSetupOutput{Status: string(sdk.SetupStatusSuccess), Progress: 100, Message: "Oh My Zsh configured"}
+	var sdkChanges []sdk.Change
+	var dataRaw json.RawMessage
+	if result != nil {
+		for _, record := range result.undo {
+			sdkChanges = append(sdkChanges, sdk.Change{
+				Kind:   record.Kind,
+				Action: "create",
+				Name:   record.Path,
+				Detail: map[string]any{
+					"description": record.Description,
+					"checksum":    record.Checksum,
+					"root":        record.Root,
+					"target":      record.Target,
+					"value":       record.Value,
+				},
+			})
+		}
+		changesList := result.changes
+		if changesList == nil {
+			changesList = []string{}
+		}
+		undoList := result.undo
+		if undoList == nil {
+			undoList = []undoRecord{}
+		}
+		dataRaw, _ = json.Marshal(map[string]any{
+			"changes": changesList,
+			"undo":    undoList,
+		})
+	}
+
 	if err != nil {
 		if result == nil || (len(result.changes) == 0 && len(result.undo) == 0) {
-			return err
+			return nil, err
 		}
-		output = &sdk.PluginSetupOutput{Status: string(sdk.SetupStatusError), Message: "Oh My Zsh setup failed", Error: err.Error()}
+		return []sdk.Result{{
+			Item:    itemID,
+			Status:  sdk.StatusFailed,
+			Changes: sdkChanges,
+			Data:    dataRaw,
+			Error:   err.Error(),
+		}}, err
 	}
-	undo := make([]interface{}, 0, len(result.undo))
-	for _, record := range result.undo {
-		undo = append(undo, record)
-	}
-	changes := make([]interface{}, 0, len(result.changes))
-	for _, change := range result.changes {
-		changes = append(changes, change)
-	}
-	output.Data = map[string]interface{}{"changes": changes, "undo": undo}
-	if writeErr := sdk.WriteSetupOutput(output); writeErr != nil && err == nil {
-		err = writeErr
-	}
-	return err
+
+	return []sdk.Result{{
+		Item:    itemID,
+		Status:  sdk.StatusInstalled,
+		Changes: sdkChanges,
+		Data:    dataRaw,
+	}}, nil
 }
 
 // ohMyZshHome is the invoking user's home, resolved the way DevEx resolves
@@ -626,12 +720,12 @@ func ohMyZshHome() (string, error) {
 	return dirs.Home, nil
 }
 
-// Describe previews `oh-my-zsh install` without changing anything.
-func (p *ShellPlugin) Describe(ctx context.Context, command string, args []string) (sdk.Description, error) {
-	if command != ohMyZshCommand {
+// handleDescribe previews `oh-my-zsh install` without changing anything.
+func (p *ShellPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []ShellItem, _ ShellSettings) (sdk.Description, error) {
+	if targetCommand != ohMyZshCommand {
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
-	options, err := parseOhMyZshInstall(args)
+	options, err := resolveOhMyZshOptions(cc.Request.Settings, items)
 	if err != nil {
 		return sdk.Description{}, err
 	}
@@ -643,5 +737,5 @@ func (p *ShellPlugin) Describe(ctx context.Context, command string, args []strin
 	if _, err := installOhMyZsh(ctx, home, options, changes); err != nil {
 		return sdk.Description{}, err
 	}
-	return changes.Description(p.Info().Name, command, args), nil
+	return changes.Description(p.Info().Name, targetCommand, nil), nil
 }

@@ -23,30 +23,28 @@ func NewFontManager() *FontManager {
 	return &FontManager{}
 }
 
-// InstallFonts installs development fonts for GNOME
-func (fm *FontManager) InstallFonts(ctx context.Context, args []string) error {
-	if err := fm.executeInstall(ctx, args); err != nil {
+// InstallFonts installs development fonts for GNOME.
+func (fm *FontManager) InstallFonts(ctx context.Context, fonts []string, expectedPlan string, hasExpected bool) error {
+	if err := fm.executeInstall(ctx, fonts, expectedPlan, hasExpected); err != nil {
 		return fmt.Errorf("failed to install fonts: %w", err)
 	}
 	fmt.Println("✓ Fonts installed successfully!")
 	return nil
 }
 
-// ConfigureFonts sets GNOME font preferences
-func (fm *FontManager) ConfigureFonts(ctx context.Context, args []string) error {
-	// Validate font name arguments
-	for _, arg := range args {
+// ConfigureFonts sets GNOME font preferences.
+func (fm *FontManager) ConfigureFonts(ctx context.Context, fonts []string) ([]sdk.Change, error) {
+	for _, arg := range fonts {
 		if err := validateFontName(arg); err != nil {
-			return fmt.Errorf("invalid font name %q: %w", arg, err)
+			return nil, fmt.Errorf("invalid font name %q: %w", arg, err)
 		}
 	}
 	fmt.Println("Configuring GNOME font settings...")
 
 	fontSettings := fm.getDefaultFontSettings()
 
-	// Allow custom monospace font as first argument
-	if len(args) > 0 {
-		monospaceFont := args[0]
+	if len(fonts) > 0 {
+		monospaceFont := fonts[0]
 		for i, setting := range fontSettings {
 			if setting.key == "monospace-font-name" {
 				fontSettings[i].value = monospaceFont
@@ -55,22 +53,28 @@ func (fm *FontManager) ConfigureFonts(ctx context.Context, args []string) error 
 		}
 	}
 
-	// Apply font settings
 	var batch settingsBatch
+	var changes []sdk.Change
 	for _, setting := range fontSettings {
 		if err := batch.record(setGSettingWithContext(ctx, setting.schema, setting.key, setting.value)); err != nil {
 			fmt.Printf("Warning: Failed to set %s: %v\n", setting.desc, err)
 		} else {
 			fmt.Printf("✓ Set %s to %s\n", setting.desc, setting.value)
+			changes = append(changes, sdk.Change{
+				Kind:   "gsetting",
+				Action: "set",
+				Name:   setting.schema + "." + setting.key,
+				Detail: map[string]any{"value": setting.value},
+			})
 		}
 	}
 	if err := batch.err("gnome font configuration"); err != nil {
-		return err
+		return nil, err
 	}
 
 	fmt.Println("\nFont configuration complete!")
 	fmt.Println("You may need to restart applications for changes to take effect.")
-	return nil
+	return changes, nil
 }
 
 // fontSetting represents a GNOME font configuration setting

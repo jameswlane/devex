@@ -19,19 +19,20 @@ import (
 
 type fakeExecutor struct {
 	stdout string
+	resp   sdk.Response
 	err    error
-	args   []string
+	req    sdk.Request
 	plugin string
 	run    func(ctx context.Context, streams sdk.OperationIO) error
 }
 
-func (f *fakeExecutor) ExecutePluginWithIO(ctx context.Context, pluginName string, args []string, streams sdk.OperationIO) error {
-	f.plugin, f.args = pluginName, args
+func (f *fakeExecutor) RunPluginWithIO(ctx context.Context, pluginName string, req sdk.Request, streams sdk.OperationIO) (sdk.Response, error) {
+	f.plugin, f.req = pluginName, req
 	if f.run != nil {
-		return f.run(ctx, streams)
+		return f.resp, f.run(ctx, streams)
 	}
 	_, _ = io.WriteString(streams.Stdout, f.stdout)
-	return f.err
+	return f.resp, f.err
 }
 
 const report = `{"project_path":"/work/demo","technologies":[
@@ -118,7 +119,9 @@ var _ = Describe("Stack detection", func() {
 			parsed, err := stackdetect.Run(context.Background(), executor, "/work/demo", io.Discard)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(executor.plugin).To(Equal(stackdetect.PluginName))
-			Expect(executor.args).To(Equal([]string{"report", "--format", "json", "/work/demo"}))
+			Expect(executor.req.Command).To(Equal("report"))
+			Expect(string(executor.req.Settings)).To(ContainSubstring(`"format":"json"`))
+			Expect(string(executor.req.Settings)).To(ContainSubstring(`"path":"/work/demo"`))
 			Expect(parsed.ProjectPath).To(Equal("/work/demo"))
 		})
 

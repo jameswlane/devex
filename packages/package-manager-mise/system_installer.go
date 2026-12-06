@@ -13,15 +13,93 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// HandleEnsureInstalled ensures Mise is installed on the system
-func (m *MisePlugin) HandleEnsureInstalled(ctx context.Context, args []string) error {
-	return m.ensureInstalled(ctx, sdk.NewChanges(false))
+// handleEnsureInstalled ensures Mise (when no items are given) or requested tools are installed.
+func (m *MisePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		dryRun := cc != nil && cc.Options.DryRun
+		changes := sdk.NewChanges(dryRun)
+		if err := m.ensureInstalled(ctx, changes); err != nil {
+			return nil, err
+		}
+		if dryRun {
+			return []sdk.Result{{Item: "mise", Status: sdk.StatusPlanned}}, nil
+		}
+		desc := changes.Description(m.Info().Name, sdk.CommandEnsureInstalled, nil)
+		status := sdk.StatusInstalled
+		if desc.AlreadySatisfied {
+			status = sdk.StatusAlreadyInstalled
+		}
+		return []sdk.Result{{Item: "mise", Status: status}}, nil
+	}
+
+	if cc != nil && cc.Options.DryRun {
+		return m.handleInstall(ctx, cc, items, settings)
+	}
+
+	if !m.IsAvailable() {
+		if err := m.ensureInstalled(ctx, sdk.NewChanges(false)); err != nil {
+			return nil, err
+		}
+		addUserBinToPath()
+		if !m.IsAvailable() {
+			return nil, fmt.Errorf("mise was installed but is not on PATH; open a new shell and retry")
+		}
+	}
+
+	var missingItems []MiseItem
+	already := make([]bool, len(items))
+	for idx, item := range items {
+		tools := item.effectiveTools()
+		if len(tools) == 0 {
+			return nil, fmt.Errorf("no tools specified")
+		}
+		allInstalled := true
+		for _, tool := range tools {
+			if err := m.ValidateToolSpec(tool); err != nil {
+				return nil, fmt.Errorf("invalid tool specification '%s': %w", tool, err)
+			}
+			installed, err := m.isToolInstalled(ctx, tool)
+			if err != nil {
+				return nil, err
+			}
+			if !installed {
+				allInstalled = false
+			}
+		}
+		if allInstalled {
+			already[idx] = true
+		} else {
+			missingItems = append(missingItems, item)
+		}
+	}
+
+	if len(missingItems) > 0 {
+		if _, err := m.handleInstall(ctx, cc, missingItems, settings); err != nil {
+			return nil, err
+		}
+	}
+
+	results := make([]sdk.Result, 0, len(items))
+	for idx, item := range items {
+		if already[idx] {
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusAlreadyInstalled})
+			continue
+		}
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusInstalled,
+			Changes: miseChanges(item.effectiveTools(), "installed"),
+		})
+	}
+	return results, nil
 }
 
-// Describe reports what ensure-installed would change, from the same code path
-// it runs.
-func (m *MisePlugin) Describe(ctx context.Context, command string, args []string) (sdk.Description, error) {
-	if command != "ensure-installed" {
+// handleDescribe reports what ensure-installed would change, from the same code path it runs.
+func (m *MisePlugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, items []MiseItem, _ MiseSettings) (sdk.Description, error) {
+	if targetCommand != sdk.CommandEnsureInstalled || len(items) > 0 {
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
 	addUserBinToPath()
@@ -29,7 +107,7 @@ func (m *MisePlugin) Describe(ctx context.Context, command string, args []string
 	if err := m.ensureInstalled(ctx, changes); err != nil {
 		return sdk.Description{}, err
 	}
-	return changes.Description(m.Info().Name, command, args), nil
+	return changes.Description(m.Info().Name, targetCommand, nil), nil
 }
 
 // ensureInstalled installs Mise when it is missing and configures shell
@@ -143,14 +221,13 @@ func (m *MisePlugin) installMiseFrom(ctx context.Context, scriptURL string, veri
 	return nil
 }
 
-// configureShellIntegration configures shell integration for Mise
+// configureShellIntegration configures shell integration for Mise.
 func (m *MisePlugin) configureShellIntegration(changes *sdk.Changes) error {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("failed to get home directory: %w", err)
 	}
 
-	// Detect shell and configure accordingly
 	shell, err := sdk.SafeGetEnvWithDefault("SHELL", "/bin/bash")
 	if err != nil {
 		m.logger.Warning("SHELL environment variable validation failed: %v, using default", err)
@@ -171,18 +248,15 @@ func (m *MisePlugin) configureShellIntegration(changes *sdk.Changes) error {
 	}
 }
 
-// configureBashIntegration configures Mise integration for Bash
+// configureBashIntegration configures Mise integration for Bash.
 func (m *MisePlugin) configureBashIntegration(changes *sdk.Changes, homeDir string) error {
 	bashrcPath := filepath.Join(homeDir, ".bashrc")
 	bashProfilePath := filepath.Join(homeDir, ".bash_profile")
 
-	// Check if already configured
 	if m.isAlreadyConfigured(bashrcPath) || m.isAlreadyConfigured(bashProfilePath) {
 		return nil
 	}
 
-	// The installer puts mise in ~/.local/bin, which is often not on PATH yet
-	// when .bashrc runs, so fall back to that path.
 	config := `
 # Mise configuration
 if command -v mise >/dev/null 2>&1; then
@@ -195,17 +269,14 @@ fi
 	return m.appendActivation(changes, bashrcPath, config)
 }
 
-// configureZshIntegration configures Mise integration for Zsh
+// configureZshIntegration configures Mise integration for Zsh.
 func (m *MisePlugin) configureZshIntegration(changes *sdk.Changes, homeDir string) error {
 	zshrcPath := filepath.Join(homeDir, ".zshrc")
 
-	// Check if already configured
 	if m.isAlreadyConfigured(zshrcPath) {
 		return nil
 	}
 
-	// The installer puts mise in ~/.local/bin, which is often not on PATH yet
-	// when .zshrc runs, so fall back to that path.
 	config := `
 # Mise configuration
 if command -v mise >/dev/null 2>&1; then
@@ -218,18 +289,15 @@ fi
 	return m.appendActivation(changes, zshrcPath, config)
 }
 
-// configureFishIntegration configures Mise integration for Fish
+// configureFishIntegration configures Mise integration for Fish.
 func (m *MisePlugin) configureFishIntegration(changes *sdk.Changes, homeDir string) error {
 	fishConfigDir := filepath.Join(homeDir, ".config", "fish")
 	configPath := filepath.Join(fishConfigDir, "config.fish")
 
-	// Check if already configured
 	if m.isAlreadyConfigured(configPath) {
 		return nil
 	}
 
-	// The installer puts mise in ~/.local/bin, which is often not on PATH yet
-	// when config.fish runs, so fall back to that path.
 	config := `
 # Mise configuration
 if command -v mise >/dev/null 2>&1
@@ -240,8 +308,7 @@ end
 `
 
 	return m.appendActivation(changes, configPath, config, func() error {
-		// Create fish config directory if it doesn't exist
-		if err := os.MkdirAll(fishConfigDir, 0755); err != nil {
+		if err := os.MkdirAll(fishConfigDir, 0o755); err != nil {
 			return fmt.Errorf("failed to create fish config directory: %w", err)
 		}
 		return nil
@@ -266,7 +333,7 @@ func (m *MisePlugin) appendActivation(changes *sdk.Changes, filePath, content st
 	})
 }
 
-// isAlreadyConfigured checks if Mise is already configured in a shell file
+// isAlreadyConfigured checks if Mise is already configured in a shell file.
 func (m *MisePlugin) isAlreadyConfigured(filePath string) bool {
 	content, err := os.ReadFile(filePath)
 	if err != nil {
@@ -276,15 +343,14 @@ func (m *MisePlugin) isAlreadyConfigured(filePath string) bool {
 	return strings.Contains(string(content), "mise activate") || strings.Contains(string(content), "eval \"$(mise")
 }
 
-// appendToFile appends content to a file
+// appendToFile appends content to a file.
 func (m *MisePlugin) appendToFile(filePath, content string) error {
-	file, err := os.OpenFile(filePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	file, err := os.OpenFile(filePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to open file %s: %w", filePath, err)
 	}
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
-			// Log error but don't fail the operation
 			fmt.Printf("Warning: failed to close file: %v\n", closeErr)
 		}
 	}()
