@@ -257,6 +257,30 @@ terminal_applications:
 		Expect(settings.Terminal.Development[0].Install[0].Packages()).To(Equal([]string{"docker.io"}))
 	})
 
+	It("loads consolidated application groups supplied through a root YAML merge key", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		writeConfigFile(filepath.Join(homeDir, ".devex/config", "terminal.yaml"), `
+base: &base
+  terminal_applications:
+    development:
+      - name: htop
+        description: Process viewer
+        category: System Monitoring
+        install:
+          - provider: apt
+            platforms: [linux]
+            apt:
+              packages: [htop]
+<<: *base
+`)
+		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settings.Terminal.Development).To(HaveLen(1))
+		Expect(settings.Terminal.Development[0].Name).To(Equal("htop"))
+	})
+
 	It("keeps an earlier consolidated group when a later file in the same tier declares it empty", func() {
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")

@@ -662,9 +662,10 @@ func loadTierConsolidatedApps(configDir string, target *CrossPlatformSettings) (
 		if root.Kind != yaml.MappingNode {
 			continue
 		}
-		for i := 0; i+1 < len(root.Content); i += 2 {
-			key := strings.ToLower(strings.TrimSpace(root.Content[i].Value))
-			val := root.Content[i+1]
+		entries := rootMappingEntries(root)
+		for i := 0; i+1 < len(entries); i += 2 {
+			key := strings.ToLower(strings.TrimSpace(entries[i].Value))
+			val := entries[i+1]
 			if val.Kind == yaml.AliasNode && val.Alias != nil {
 				val = val.Alias
 			}
@@ -811,4 +812,31 @@ func mergeDesktopEnvConfig(current *DesktopEnvConfig, override DesktopEnvConfig)
 	if override.Dock != nil {
 		current.Dock = override.Dock
 	}
+}
+
+// rootMappingEntries returns a mapping's key/value nodes with YAML merge keys
+// (`<<`) expanded in place, merged entries first, so the file's own keys, which
+// follow them, take precedence as they did when Viper decoded the file.
+func rootMappingEntries(node *yaml.Node) []*yaml.Node {
+	var merged, own []*yaml.Node
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, val := node.Content[i], node.Content[i+1]
+		if key.Tag != "!!merge" {
+			own = append(own, key, val)
+			continue
+		}
+		targets := []*yaml.Node{val}
+		if val.Kind == yaml.SequenceNode {
+			targets = val.Content
+		}
+		for _, target := range targets {
+			if target.Kind == yaml.AliasNode && target.Alias != nil {
+				target = target.Alias
+			}
+			if target.Kind == yaml.MappingNode {
+				merged = append(merged, rootMappingEntries(target)...)
+			}
+		}
+	}
+	return append(merged, own...)
 }
