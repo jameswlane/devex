@@ -586,10 +586,14 @@ func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConf
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse applications file: %w", err)
 	}
-	apps := make([]types.AppConfig, 0, len(raw.Applications))
-	for i := range raw.Applications {
+	return decodeTemplateApplicationNodes(raw.Applications)
+}
+
+func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error) {
+	apps := make([]types.AppConfig, 0, len(nodes))
+	for i := range nodes {
 		var cross types.CrossPlatformApp
-		if err := raw.Applications[i].Decode(&cross); err != nil {
+		if err := nodes[i].Decode(&cross); err != nil {
 			return nil, fmt.Errorf("failed to parse applications file entry %d: %w", i, err)
 		}
 		if len(cross.Install) == 0 {
@@ -604,10 +608,16 @@ func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConf
 			})
 			continue
 		}
-		// Convert the selected (or first) install option to AppConfig for template steps.
+		// Convert the host-matching install option to AppConfig for template steps;
+		// skip entries whose install list has no option matching the current host.
 		opt := cross.SelectedOption()
 		if opt.Provider == "" {
-			opt = cross.ResolvedOption(cross.Install[0])
+			if supported := supportedTemplateAppPlatforms(cross); len(supported) > 0 {
+				log.Info(fmt.Sprintf("Skipped %s: not supported on %s (supported platforms: %s)", cross.Name, types.CatalogOS(), strings.Join(supported, ", ")))
+			} else {
+				log.Info(fmt.Sprintf("Skipped %s: not supported on %s", cross.Name, types.CatalogOS()))
+			}
+			continue
 		}
 		installCmd := opt.InstallCommand()
 		var packages, options []string
@@ -649,6 +659,38 @@ func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConf
 	return apps, nil
 }
 
+func supportedTemplateAppPlatforms(app types.CrossPlatformApp) []string {
+	var linux, macos, windows bool
+	for _, opt := range app.Install {
+		if opt.Provider == "" {
+			continue
+		}
+		if len(opt.Platforms) == 0 {
+			return []string{"Linux", "macOS", "Windows"}
+		}
+		if opt.AppliesToOS("linux") {
+			linux = true
+		}
+		if opt.AppliesToOS("darwin") {
+			macos = true
+		}
+		if opt.AppliesToOS("windows") {
+			windows = true
+		}
+	}
+	var platforms []string
+	if linux {
+		platforms = append(platforms, "Linux")
+	}
+	if macos {
+		platforms = append(platforms, "macOS")
+	}
+	if windows {
+		platforms = append(platforms, "Windows")
+	}
+	return platforms
+}
+
 // ensureMiseStepID names the step that installs mise for legacy templates.
 const ensureMiseStepID = "ensure-mise"
 
@@ -673,7 +715,7 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 	var miseStepID string
 	for i, app := range apps {
 		appCopy := app
-		if app.InstallMethod == "" && app.InstallCommand == "" {
+		if app.InstallMethod == "" && app.InstallCommand == "" && len(app.Packages) == 0 {
 			steps = append(steps, TemplateStepSpec{
 				ID: slugifyTemplateID(app.Name), Order: (i + 1) * 10,
 				App: &TemplateAppAction{Ref: app.Name},

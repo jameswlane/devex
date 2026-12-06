@@ -207,6 +207,55 @@ terminal_applications:
 		))
 		Expect(output.String()).To(ContainSubstring("Deprecated configuration file"))
 	})
+
+	It("preserves provider sections for user overrides in consolidated files like terminal.yaml", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		defaultDir := filepath.Join(homeDir, ".local/share/devex/config")
+		userDir := filepath.Join(homeDir, ".devex/config")
+		writeConfigFile(filepath.Join(defaultDir, "applications/development/docker.yaml"), `
+name: docker
+description: Default Docker
+category: Development Tools
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [docker-ce]
+`)
+		writeConfigFile(filepath.Join(userDir, "terminal.yaml"), `
+terminal_applications:
+  development:
+    - name: docker
+      description: User Docker Override
+      category: Development Tools
+      install:
+        - provider: apt
+          platforms: [linux]
+          apt:
+            packages: [docker.io]
+            options:
+              uninstall_command: docker.io
+`)
+		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+
+		var docker *types.CrossPlatformApp
+		for i := range settings.GetAllApps() {
+			apps := settings.GetAllApps()
+			if apps[i].Name == "docker" {
+				docker = &apps[i]
+				break
+			}
+		}
+		Expect(docker).NotTo(BeNil())
+		Expect(docker.Install).To(HaveLen(1))
+		Expect(docker.Install[0].Packages()).To(Equal([]string{"docker.io"}))
+		Expect(docker.Install[0].UninstallCommand()).To(Equal("docker.io"))
+		Expect(settings.Terminal.Development).To(HaveLen(1))
+		Expect(settings.Terminal.Development[0].Install[0].Packages()).To(Equal([]string{"docker.io"}))
+	})
 })
 
 func writeConfigFile(path, content string) {

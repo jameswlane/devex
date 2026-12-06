@@ -75,14 +75,14 @@ type ApplicationsConfig struct {
 
 // DesktopApplicationsConfig represents desktop application configuration
 type DesktopApplicationsConfig struct {
-	Productivity []types.CrossPlatformApp `mapstructure:"productivity"`
+	Productivity []types.CrossPlatformApp `mapstructure:"productivity" yaml:"productivity,omitempty"`
 }
 
 // EnvironmentConfig represents development environment configuration
 type EnvironmentConfig struct {
-	ProgrammingLanguages []types.CrossPlatformApp `mapstructure:"programming_languages"`
-	Fonts                []types.Font             `mapstructure:"fonts"`
-	Shell                []types.CrossPlatformApp `mapstructure:"shell"`
+	ProgrammingLanguages []types.CrossPlatformApp `mapstructure:"programming_languages" yaml:"programming_languages,omitempty"`
+	Fonts                []types.Font             `mapstructure:"fonts" yaml:"fonts,omitempty"`
+	Shell                []types.CrossPlatformApp `mapstructure:"shell" yaml:"shell,omitempty"`
 }
 
 // DesktopConfig represents desktop environment configuration
@@ -108,33 +108,33 @@ type SystemConfig struct {
 
 // TerminalApplicationsConfig represents terminal application configuration
 type TerminalApplicationsConfig struct {
-	Development  []types.CrossPlatformApp `mapstructure:"development"`
-	Utilities    []types.CrossPlatformApp `mapstructure:"utilities"`
-	Dependencies []types.CrossPlatformApp `mapstructure:"dependencies"`
+	Development  []types.CrossPlatformApp `mapstructure:"development" yaml:"development,omitempty"`
+	Utilities    []types.CrossPlatformApp `mapstructure:"utilities" yaml:"utilities,omitempty"`
+	Dependencies []types.CrossPlatformApp `mapstructure:"dependencies" yaml:"dependencies,omitempty"`
 }
 
 // TerminalOptionalConfig represents optional terminal application configuration
 type TerminalOptionalConfig struct {
-	Development       []types.CrossPlatformApp `mapstructure:"development"`
-	Utilities         []types.CrossPlatformApp `mapstructure:"utilities"`
-	SystemMonitoring  []types.CrossPlatformApp `mapstructure:"system_monitoring"`
-	TerminalEmulators []types.CrossPlatformApp `mapstructure:"terminal_emulators"`
+	Development       []types.CrossPlatformApp `mapstructure:"development" yaml:"development,omitempty"`
+	Utilities         []types.CrossPlatformApp `mapstructure:"utilities" yaml:"utilities,omitempty"`
+	SystemMonitoring  []types.CrossPlatformApp `mapstructure:"system_monitoring" yaml:"system_monitoring,omitempty"`
+	TerminalEmulators []types.CrossPlatformApp `mapstructure:"terminal_emulators" yaml:"terminal_emulators,omitempty"`
 }
 
 // DesktopOptionalConfig represents optional desktop application configuration
 type DesktopOptionalConfig struct {
-	Communication []types.CrossPlatformApp `mapstructure:"communication"`
-	Productivity  []types.CrossPlatformApp `mapstructure:"productivity"`
-	System        []types.CrossPlatformApp `mapstructure:"system"`
-	Browsers      []types.CrossPlatformApp `mapstructure:"browsers"`
-	Utilities     []types.CrossPlatformApp `mapstructure:"utilities"`
+	Communication []types.CrossPlatformApp `mapstructure:"communication" yaml:"communication,omitempty"`
+	Productivity  []types.CrossPlatformApp `mapstructure:"productivity" yaml:"productivity,omitempty"`
+	System        []types.CrossPlatformApp `mapstructure:"system" yaml:"system,omitempty"`
+	Browsers      []types.CrossPlatformApp `mapstructure:"browsers" yaml:"browsers,omitempty"`
+	Utilities     []types.CrossPlatformApp `mapstructure:"utilities" yaml:"utilities,omitempty"`
 }
 
 // DatabasesConfig represents database configuration
 type DatabasesConfig struct {
-	Servers   []types.CrossPlatformApp `mapstructure:"servers"`
-	Tools     []types.CrossPlatformApp `mapstructure:"tools"`
-	Libraries []types.CrossPlatformApp `mapstructure:"libraries"`
+	Servers   []types.CrossPlatformApp `mapstructure:"servers" yaml:"servers,omitempty"`
+	Tools     []types.CrossPlatformApp `mapstructure:"tools" yaml:"tools,omitempty"`
+	Libraries []types.CrossPlatformApp `mapstructure:"libraries" yaml:"libraries,omitempty"`
 }
 
 // ProgrammingLanguagesConfig represents programming language configuration
@@ -640,6 +640,7 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 	var desktops DesktopEnvironmentsConfig
 	var agentsFromYAML AgentsConfig
 	var hasAgentsYAML bool
+	var consolidatedApps consolidatedAppSections
 	for _, configDir := range configDirs {
 		configDir = devexpaths.ForHome(homeDir).ReadPath(configDir)
 		tier, err := loadLegacyConfigDirectory(configDir)
@@ -666,6 +667,19 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 			agentsFromYAML = tierAgents
 			hasAgentsYAML = true
 		}
+		// Decode application sections in consolidated YAML files through yaml.v3
+		// so InstallOption.Config (mapstructure:"-") is preserved.
+		tierSettings.Terminal = TerminalApplicationsConfig{}
+		tierSettings.TerminalOptional = TerminalOptionalConfig{}
+		tierSettings.Desktop = DesktopApplicationsConfig{}
+		tierSettings.DesktopOptional = DesktopOptionalConfig{}
+		tierSettings.Databases = DatabasesConfig{}
+		tierSettings.ProgrammingLanguages = nil
+		tierSettings.Shell = nil
+		tierConsolidated, err := loadTierConsolidatedApps(configDir, &tierSettings)
+		if err != nil {
+			return CrossPlatformSettings{}, err
+		}
 		legacyApps, err := loadLegacyInitApplications([]string{configDir})
 		if err != nil {
 			return CrossPlatformSettings{}, err
@@ -681,14 +695,9 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 
 		// Persist canonical settings into the same precedence stream as legacy
 		// settings, so a higher tier wins regardless of its file layout.
-		if tierSettings.ProgrammingLanguages != nil {
-			v.Set("programming_languages", tierSettings.ProgrammingLanguages)
-		}
+		consolidatedApps.applyTier(tierSettings, tierConsolidated)
 		if tierSettings.Fonts != nil {
 			v.Set("fonts", tierSettings.Fonts)
-		}
-		if tierSettings.Shell != nil {
-			v.Set("shell", tierSettings.Shell)
 		}
 		if tierSettings.Dotfiles.Git != nil {
 			v.Set("git", tierSettings.Dotfiles.Git)
@@ -713,6 +722,7 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 	if hasAgentsYAML {
 		settings.Agents = agentsFromYAML
 	}
+	consolidatedApps.assignTo(&settings)
 	settings.ApplicationOverrides = catalog
 	settings.DesktopEnvironments = desktops
 

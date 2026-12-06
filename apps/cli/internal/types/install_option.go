@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -630,6 +631,8 @@ type PlatformSpec struct {
 	Arch    string // optional normalized architecture ("amd64", "arm64", ...)
 }
 
+var platformTargetPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
 // ParsePlatformSpec parses `<os-or-distro>[@<version-constraint>][/<arch>]`.
 func ParsePlatformSpec(raw string) (PlatformSpec, error) {
 	s := strings.TrimSpace(raw)
@@ -639,14 +642,34 @@ func ParsePlatformSpec(raw string) (PlatformSpec, error) {
 	var spec PlatformSpec
 	osPart, archPart, hasArch := strings.Cut(s, "/")
 	if hasArch {
-		archPart = strings.TrimSpace(archPart)
+		archPart = strings.ToLower(strings.TrimSpace(archPart))
 		if archPart == "" || strings.Contains(archPart, "/") {
 			return PlatformSpec{}, fmt.Errorf("invalid platform architecture in %q", raw)
 		}
-		spec.Arch = catalogArchitecture(strings.ToLower(archPart))
+		normalizedArch := catalogArchitecture(archPart)
+		switch normalizedArch {
+		case "amd64", "arm64", "386", "arm":
+			spec.Arch = normalizedArch
+		default:
+			return PlatformSpec{}, fmt.Errorf("unsupported platform architecture %q in %q", archPart, raw)
+		}
 	}
 	targetPart, verPart, hasVer := strings.Cut(osPart, "@")
+	targetPart = strings.ToLower(strings.TrimSpace(targetPart))
+	if targetPart == "" {
+		return PlatformSpec{}, fmt.Errorf("missing OS or distribution in platform %q", raw)
+	}
+	if !platformTargetPattern.MatchString(targetPart) {
+		return PlatformSpec{}, fmt.Errorf("invalid platform target %q in %q", targetPart, raw)
+	}
+	if targetPart == "darwin" {
+		targetPart = "macos"
+	}
+	spec.Target = targetPart
 	if hasVer {
+		if spec.Target == "macos" || spec.Target == "windows" {
+			return PlatformSpec{}, fmt.Errorf("platform version constraints are not supported on %s in %q", spec.Target, raw)
+		}
 		verPart = strings.TrimSpace(verPart)
 		if verPart == "" {
 			return PlatformSpec{}, fmt.Errorf("invalid platform version constraint in %q", raw)
@@ -656,14 +679,6 @@ func ParsePlatformSpec(raw string) (PlatformSpec, error) {
 		}
 		spec.Version = verPart
 	}
-	targetPart = strings.ToLower(strings.TrimSpace(targetPart))
-	if targetPart == "" {
-		return PlatformSpec{}, fmt.Errorf("missing OS or distribution in platform %q", raw)
-	}
-	if targetPart == "darwin" {
-		targetPart = "macos"
-	}
-	spec.Target = targetPart
 	return spec, nil
 }
 

@@ -6,7 +6,7 @@ desktop_environments:
   - graphical
 depends_on:
   - curl
-  - gnupg
+  - gpg
 verify:
   binary: devin-desktop
 install:

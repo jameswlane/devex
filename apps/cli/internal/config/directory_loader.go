@@ -559,6 +559,178 @@ func loadAgentsConfigFile(path string) (AgentsConfig, bool, error) {
 	return cfg, true, nil
 }
 
+type consolidatedAppPresence struct {
+	terminal         bool
+	terminalOptional bool
+	desktop          bool
+	desktopOptional  bool
+	databases        bool
+	languages        bool
+	shell            bool
+}
+
+type consolidatedAppSections struct {
+	present          consolidatedAppPresence
+	terminal         TerminalApplicationsConfig
+	terminalOptional TerminalOptionalConfig
+	desktop          DesktopApplicationsConfig
+	desktopOptional  DesktopOptionalConfig
+	databases        DatabasesConfig
+	languages        ProgrammingLanguagesConfig
+	shell            ShellConfig
+}
+
+func (c *consolidatedAppSections) applyTier(tier CrossPlatformSettings, present consolidatedAppPresence) {
+	if present.terminal {
+		c.terminal = tier.Terminal
+		c.present.terminal = true
+	}
+	if present.terminalOptional {
+		c.terminalOptional = tier.TerminalOptional
+		c.present.terminalOptional = true
+	}
+	if present.desktop {
+		c.desktop = tier.Desktop
+		c.present.desktop = true
+	}
+	if present.desktopOptional {
+		c.desktopOptional = tier.DesktopOptional
+		c.present.desktopOptional = true
+	}
+	if present.databases {
+		c.databases = tier.Databases
+		c.present.databases = true
+	}
+	if present.languages || tier.ProgrammingLanguages != nil {
+		c.languages = tier.ProgrammingLanguages
+		c.present.languages = true
+	}
+	if present.shell || tier.Shell != nil {
+		c.shell = tier.Shell
+		c.present.shell = true
+	}
+}
+
+func (c *consolidatedAppSections) assignTo(settings *CrossPlatformSettings) {
+	settings.Terminal = c.terminal
+	settings.TerminalOptional = c.terminalOptional
+	settings.Desktop = c.desktop
+	settings.DesktopOptional = c.desktopOptional
+	settings.Databases = c.databases
+	if c.present.languages {
+		settings.ProgrammingLanguages = c.languages
+	} else {
+		settings.ProgrammingLanguages = nil
+	}
+	if c.present.shell {
+		settings.Shell = c.shell
+	} else {
+		settings.Shell = nil
+	}
+}
+
+// loadTierConsolidatedApps decodes application sections from consolidated YAML
+// files (terminal.yaml, desktop.yaml, databases.yaml, programming-languages.yaml,
+// shell.yaml, etc.) with yaml.v3 so InstallOption.Config (mapstructure:"-") is
+// preserved.
+func loadTierConsolidatedApps(configDir string, target *CrossPlatformSettings) (consolidatedAppPresence, error) {
+	var present consolidatedAppPresence
+	for _, filename := range CrossPlatformFiles {
+		path := filepath.Join(configDir, filename)
+		exists, err := fs.Exists(path)
+		if err != nil {
+			return consolidatedAppPresence{}, fmt.Errorf("check configuration %s: %w", path, err)
+		}
+		if !exists {
+			continue
+		}
+		data, err := readConfigYAML(path)
+		if err != nil {
+			return consolidatedAppPresence{}, fmt.Errorf("load configuration %s: %w", path, err)
+		}
+		if len(bytes.TrimSpace(data)) == 0 {
+			continue
+		}
+		var doc yaml.Node
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			return consolidatedAppPresence{}, fmt.Errorf("decode configuration %s: %w", path, err)
+		}
+		if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+			continue
+		}
+		root := doc.Content[0]
+		if root.Kind != yaml.MappingNode {
+			continue
+		}
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			key := strings.ToLower(strings.TrimSpace(root.Content[i].Value))
+			val := root.Content[i+1]
+			switch key {
+			case "terminal_applications":
+				var section TerminalApplicationsConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.Terminal = section
+				present.terminal = true
+			case "terminal_optional_applications":
+				var section TerminalOptionalConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.TerminalOptional = section
+				present.terminalOptional = true
+			case "desktop_applications":
+				var section DesktopApplicationsConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.Desktop = section
+				present.desktop = true
+			case "desktop_optional_applications":
+				var section DesktopOptionalConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.DesktopOptional = section
+				present.desktopOptional = true
+			case "database_applications":
+				var section DatabasesConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.Databases = section
+				present.databases = true
+			case "programming_languages":
+				var section ProgrammingLanguagesConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.ProgrammingLanguages = section
+				present.languages = true
+			case "shell":
+				// environment.yaml may contain a scalar shell preference string
+				// (e.g. "shell: bash"); skip non-sequence values.
+				if val.Kind != yaml.SequenceNode {
+					continue
+				}
+				var section ShellConfig
+				if err := val.Decode(&section); err != nil {
+					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
+				}
+				target.Shell = section
+				present.shell = true
+			}
+		}
+	}
+	for _, app := range target.GetAllApps() {
+		if err := validateAppShellActions(app); err != nil {
+			return consolidatedAppPresence{}, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
+		}
+	}
+	return present, nil
+}
+
 func loadGitConfig(path string) ([]types.GitConfig, error) {
 	info, err := os.Stat(path)
 	if err != nil {

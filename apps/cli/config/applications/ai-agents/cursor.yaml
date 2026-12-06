@@ -6,7 +6,7 @@ desktop_environments:
   - graphical
 depends_on:
   - curl
-  - gnupg
+  - gpg
 hooks:
   pre_install:
     - scope: system

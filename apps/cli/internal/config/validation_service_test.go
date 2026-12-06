@@ -120,4 +120,31 @@ var _ = Describe("Shared semantic validation", func() {
 			HaveField("Message", ContainSubstring("Unsupported scope")),
 		)))
 	})
+
+	It("rejects removed v1 catalog keys as errors even in local non-strict validation", func() {
+		for _, sample := range []struct {
+			name  string
+			field string
+			body  string
+		}{
+			{"channel", "channel", "name: legacy-channel\ndescription: Legacy\ncategory: Tools\nchannel: stable\ninstall:\n  - provider: apt\n    apt:\n      packages: [jq]\n"},
+			{"uninstall_command", "uninstall_command", "name: legacy-uninstall\ndescription: Legacy\ncategory: Tools\nuninstall_command: jq\ninstall:\n  - provider: apt\n    apt:\n      packages: [jq]\n"},
+			{"alternatives", "alternatives", "name: legacy-alt\ndescription: Legacy\ncategory: Tools\nalternatives: []\ninstall:\n  - provider: apt\n    apt:\n      packages: [jq]\n"},
+			{"linux", "linux", "name: legacy-linux\ndescription: Legacy\ncategory: Tools\nlinux:\n  install_method: apt\ninstall:\n  - provider: apt\n    apt:\n      packages: [jq]\n"},
+		} {
+			home := GinkgoT().TempDir()
+			s := config.CrossPlatformSettings{HomeDir: home}
+			appPath := filepath.Join(s.GetUserConfigDir(), "applications", "tools", sample.name+".yaml")
+			write(appPath, sample.body)
+
+			result, err := config.ValidateConfig(context.Background(), s, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Valid).To(BeFalse(), "expected %s to fail non-strict validation", sample.name)
+			Expect(result.Diagnostics).To(ContainElement(And(
+				HaveField("File", appPath),
+				HaveField("Field", sample.field),
+				HaveField("Severity", config.SeverityError),
+			)), "expected %s to be reported as an error", sample.name)
+		}
+	})
 })

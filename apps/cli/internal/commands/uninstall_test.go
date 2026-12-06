@@ -400,6 +400,25 @@ var _ = Describe("Uninstall Command", func() {
 			_, err := commands.ResolveUninstallApp(&mocks.FailingMockRepository{}, settings, "test-app")
 			Expect(err).To(MatchError(ContainSubstring("failed to read installed definition")))
 		})
+
+		It("treats a pre-v2 saved definition with zero install options as absent and falls through to catalog", func() {
+			catalogApp := types.CrossPlatformApp{
+				Name: "legacy-app",
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{"legacy-pkg"}},
+				}},
+			}
+			settings.Terminal.Utilities = []types.CrossPlatformApp{catalogApp}
+			Expect(mockRepo.AddApp("legacy-app")).To(Succeed())
+			// Pre-v2 saved JSON has no "install" array so it decodes with zero install options.
+			Expect(mockRepo.Set("installed-app-definition:legacy-app", `{"name":"legacy-app","linux":{"install_method":"apt","install_command":"legacy-pkg"}}`)).To(Succeed())
+
+			resolved, err := commands.ResolveUninstallApp(mockRepo, settings, "legacy-app")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolved.InstallMethod).To(Equal("apt"))
+			Expect(resolved.Packages).To(Equal([]string{"legacy-pkg"}))
+		})
 	})
 
 	Describe("Uninstall execution", func() {

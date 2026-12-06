@@ -320,4 +320,38 @@ install:
 			Expect(opt.Destination()).To(Equal("/tmp/sample.tar.gz"))
 		})
 	})
+
+	Describe("ParsePlatformSpec validation", func() {
+		It("rejects invalid target tokens, unknown architectures, and versions on macOS or Windows", func() {
+			for _, bad := range []string{
+				"linux with spaces",
+				"-ubuntu",
+				"ubuntu!/amd64",
+				"linux/mips64",
+				"linux/riscv64",
+				"macos@>=14",
+				"darwin@14.0/arm64",
+				"windows@>=11",
+			} {
+				_, err := types.ParsePlatformSpec(bad)
+				Expect(err).To(HaveOccurred(), "expected %q to be rejected", bad)
+			}
+
+			for _, good := range []string{
+				"linux",
+				"ubuntu@>=22.04/amd64",
+				"debian@>=12/x86_64",
+				"fedora/aarch64",
+				"linux/386",
+				"linux/arm",
+				"macos/arm64",
+				"darwin/amd64",
+				"windows/amd64",
+				"pop_os",
+			} {
+				_, err := types.ParsePlatformSpec(good)
+				Expect(err).NotTo(HaveOccurred(), "expected %q to be accepted", good)
+			}
+		})
+	})
 })

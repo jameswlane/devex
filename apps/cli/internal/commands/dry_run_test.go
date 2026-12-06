@@ -246,7 +246,7 @@ var _ = Describe("Mutation-free command previews", func() {
 	})
 
 	It("returns an error for an incomplete uninstall plan", func() {
-		Expect(repo.Repository.Set("installed-app-definition:preview-app", `{"name":"preview-app"}`)).To(Succeed())
+		Expect(repo.Repository.Set("installed-app-definition:preview-app", `{"name":"preview-app","install":[{"provider":"apt"}]}`)).To(Succeed())
 		before := snapshotPreviewHome(home)
 		Expect(execute("uninstall", "--dry-run", "--app", "preview-app")).To(MatchError(ContainSubstring("cannot preview uninstall")))
 		assertUnchanged(before)

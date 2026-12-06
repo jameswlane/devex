@@ -191,7 +191,7 @@ var _ = Describe("Shipped configuration validation", func() {
 		Expect(errors()).To(ContainElement(HaveField("Message", ContainSubstring("unknown catalog application: nonexistent"))))
 	})
 	It("rejects unsupported template installers", func() {
-		write(filepath.Join(root, "assets/templates/broken.yaml"), "metadata:\n  name: broken\n  description: Broken\n  category: development\napplications:\n  - name: editor\n    description: Editor\n    category: development\n    install_method: appt\n    install_command: editor\n")
+		write(filepath.Join(root, "assets/templates/broken.yaml"), "metadata:\n  name: broken\n  description: Broken\n  category: development\napplications:\n  - name: editor\n    description: Editor\n    category: development\n    install:\n      - provider: appt\n        appt:\n          packages: [editor]\n")
 		Expect(errors()).To(ContainElement(HaveField("Message", ContainSubstring("unsupported install method: appt"))))
 	})
 	It("rejects escaping manifest references", func() {

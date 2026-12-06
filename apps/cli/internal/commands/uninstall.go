@@ -238,14 +238,19 @@ func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSet
 		if definition.Name == "" {
 			return types.AppConfig{}, fmt.Errorf("invalid installed definition for %s: application name is empty", name)
 		}
-		if !hasReceipt {
-			receipt, hasReceipt = inventory.ReadReceipt(repo, definition.Name)
-		}
-		if !hasReceipt {
-			return definition.ToLegacyAppConfig(), nil
-		}
-		if matched, ok := matchCrossPlatformAppToReceipt(definition, receipt); ok {
-			return matched.ToLegacyAppConfig(), nil
+		// Treat a pre-v2 saved definition (which decodes with zero install
+		// options) as absent so uninstall falls through to receipt/catalog/manual
+		// removal instead of returning an empty installer.
+		if len(definition.Install) > 0 {
+			if !hasReceipt {
+				receipt, hasReceipt = inventory.ReadReceipt(repo, definition.Name)
+			}
+			if !hasReceipt {
+				return definition.ToLegacyAppConfig(), nil
+			}
+			if matched, ok := matchCrossPlatformAppToReceipt(definition, receipt); ok {
+				return matched.ToLegacyAppConfig(), nil
+			}
 		}
 	}
 

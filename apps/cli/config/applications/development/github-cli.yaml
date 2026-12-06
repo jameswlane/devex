@@ -10,7 +10,7 @@ install:
     official: true
     depends_on:
       - curl
-      - gnupg
+      - gpg
     apt:
       packages: [gh]
       options:
