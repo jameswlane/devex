@@ -105,4 +105,61 @@ install:
 			Packages: []string{"https://get.docker.com"},
 		}}))
 	})
+
+	It("uses options.url as the deb artifact argument while keeping packages for queries and removal", func() {
+		var app types.CrossPlatformApp
+		Expect(yaml.Unmarshal([]byte(`name: Fastfetch
+install:
+  - provider: deb
+    platforms: [linux]
+    deb:
+      packages: [fastfetch]
+      options:
+        url: https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb
+        uninstall_command: fastfetch
+`), &app)).To(Succeed())
+
+		cfg := app.ToLegacyAppConfig()
+		Expect(cfg.Packages).To(Equal([]string{"fastfetch"}))
+		Expect(cfg.PackageQueryCommand()).To(Equal("deb install 'fastfetch'"))
+		Expect(cfg.UninstallCommand).To(Equal("fastfetch"))
+
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "deb", pluginBootstrap: executor}
+		Expect(installer.InstallArtifact(context.Background(), cfg)).To(Succeed())
+		Expect(executor.name).To(Equal("package-manager-deb"))
+		Expect(executor.req.Command).To(Equal(sdk.CommandInstall))
+		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
+			ID:       "https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb",
+			Packages: []string{"https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb"},
+		}}))
+	})
+
+	It("pairs options.url with a single AppImage binary package and prefers options.url for curlpipe", func() {
+		executor := &recordingPluginExecutor{}
+		appImageInstaller := &PluginBasedInstaller{method: "appimage", pluginBootstrap: executor}
+		Expect(appImageInstaller.InstallArtifact(context.Background(), types.AppConfig{
+			InstallMethod: "appimage",
+			DownloadURL:   "https://example.test/Ghostty.AppImage",
+			Packages:      []string{"Ghostty.AppImage"},
+			Options:       []string{"--gui"},
+		})).To(Succeed())
+		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
+			ID:       "Ghostty.AppImage",
+			Packages: []string{"https://example.test/Ghostty.AppImage", "Ghostty.AppImage"},
+			Options:  map[string]any{"gui": true},
+		}}))
+
+		executor.req = sdk.Request{}
+		curlpipeInstaller := &PluginBasedInstaller{method: "curlpipe", pluginBootstrap: executor}
+		Expect(curlpipeInstaller.InstallArtifact(context.Background(), types.AppConfig{
+			InstallMethod: "curlpipe",
+			DownloadURL:   "https://example.test/install.sh",
+			Packages:      []string{"example-tool"},
+		})).To(Succeed())
+		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
+			ID:       "https://example.test/install.sh",
+			Packages: []string{"https://example.test/install.sh"},
+		}}))
+	})
 })

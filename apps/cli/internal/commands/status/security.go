@@ -67,10 +67,7 @@ func checkForSecurityUpdates(ctx context.Context, app *types.AppConfig) []string
 	switch app.InstallMethod {
 	case "apt":
 		// Check for security updates via apt
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		// Check apt security updates
 		cmd := exec.CommandContext(ctx, "apt", "list", "--upgradable", packageName)
@@ -95,10 +92,7 @@ func checkForSecurityUpdates(ctx context.Context, app *types.AppConfig) []string
 
 	case "dnf":
 		// Check DNF security updates
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		cmd := exec.CommandContext(ctx, "dnf", "updateinfo", "list", "security", packageName)
 		output, err := cmd.Output()
@@ -108,10 +102,7 @@ func checkForSecurityUpdates(ctx context.Context, app *types.AppConfig) []string
 
 	case "pacman":
 		// Check Pacman updates (Arch doesn't separate security updates)
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		cmd := exec.CommandContext(ctx, "pacman", "-Qu", packageName)
 		output, err := cmd.Output()
@@ -121,10 +112,7 @@ func checkForSecurityUpdates(ctx context.Context, app *types.AppConfig) []string
 
 	case "zypper":
 		// Check Zypper security patches
-		packageName := app.InstallCommand
-		if packageName == "" {
-			packageName = app.Name
-		}
+		packageName := statusPackageName(app)
 
 		cmd := exec.CommandContext(ctx, "zypper", "list-patches", "--category", "security")
 		output, err := cmd.Output()

@@ -38,6 +38,9 @@ func (e batchStepExecutor) ExecuteStep(ctx context.Context, step templates.Plann
 func (e batchStepExecutor) PrepareCompensation(ctx context.Context, step templates.PlannedStep) (templateexec.Compensation, error) {
 	return (templateexec.PluginStepExecutor{}).PrepareCompensation(ctx, step)
 }
+
+var getBatchRollbackInstaller = installers.GetInstaller
+
 func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compensation) error {
 	if c.Kind == "noop" {
 		return nil
@@ -45,7 +48,7 @@ func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compen
 	if c.Kind != "apt-remove" {
 		return fmt.Errorf("unsupported batch compensation %q", c.Kind)
 	}
-	installer := installers.GetInstaller(ctx, "apt")
+	installer := getBatchRollbackInstaller(ctx, "apt")
 	if installer == nil {
 		return fmt.Errorf("apt installer unavailable")
 	}
@@ -77,7 +80,14 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 		cfg := &legacy
 		id := fmt.Sprintf("app-%d", i)
 		executor.apps[id] = app
-		plan.Steps = append(plan.Steps, templates.PlannedStep{ID: id, Type: templates.StepTypeApp, App: cfg, DisplayName: app.Name, Request: templates.ExecutionRequest{Plugin: "package-manager-" + cfg.InstallMethod, Command: "install", Args: strings.Fields(cfg.InstallCommand)}})
+		opt := app.SelectedOption()
+		var args []string
+		if req, err := opt.ResolvePackages(); err == nil && (len(req.Options) > 0 || len(req.Packages) > 0) {
+			args = append(append([]string(nil), req.Options...), req.Packages...)
+		} else {
+			args = strings.Fields(cfg.InstallCommand)
+		}
+		plan.Steps = append(plan.Steps, templates.PlannedStep{ID: id, Type: templates.StepTypeApp, App: cfg, DisplayName: app.Name, Request: templates.ExecutionRequest{Plugin: "package-manager-" + cfg.InstallMethod, Command: "install", Args: args}})
 	}
 	runtime := templateexec.NewExecutionRuntime(store, nil)
 	runtime.Executors[templates.StepTypeApp] = executor

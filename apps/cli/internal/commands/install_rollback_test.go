@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
@@ -21,6 +23,17 @@ type failingRegistrationRepository struct{ types.Repository }
 func (f failingRegistrationRepository) Set(string, string) error {
 	return errors.New("tracking failure")
 }
+
+type recordingRollbackInstaller struct {
+	uninstalled []string
+}
+
+func (r *recordingRollbackInstaller) Install(string, types.Repository) error { return nil }
+func (r *recordingRollbackInstaller) Uninstall(command string, _ types.Repository) error {
+	r.uninstalled = append(r.uninstalled, command)
+	return nil
+}
+func (r *recordingRollbackInstaller) IsInstalled(string) (bool, error) { return false, nil }
 
 var _ = Describe("Rollback application batches", func() {
 	DescribeTable("retains normal registration and stops on failure", func(fail bool) {
@@ -146,6 +159,68 @@ var _ = Describe("Rollback application batches", func() {
 		err := runRollbackBatch(context.Background(), &output, apps, repo, config.CrossPlatformSettings{ApplicationOverrides: apps}, nil)
 		Expect(errors.Is(err, sourceErr)).To(BeTrue())
 		Expect(events).To(Equal([]string{"apt-sources:fail"}))
+	})
+
+	It("rolls back a succeeded structured APT install when a later app in the batch fails", func() {
+		if runtime.GOOS == "windows" {
+			Skip("uses POSIX dpkg-query stub")
+		}
+		oldPrepare, oldAptSources, oldInstall, oldRollbackInstaller := prepareApplicationInstallers, prepareAptSources, installApplication, getBatchRollbackInstaller
+		oldPath := viper.Get(state.DBPathConfigKey)
+		DeferCleanup(func() {
+			prepareApplicationInstallers, prepareAptSources, installApplication, getBatchRollbackInstaller = oldPrepare, oldAptSources, oldInstall, oldRollbackInstaller
+			viper.Set(state.DBPathConfigKey, oldPath)
+		})
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		viper.Set(state.DBPathConfigKey, filepath.Join(GinkgoT().TempDir(), "state.db"))
+
+		binDir := GinkgoT().TempDir()
+		dpkgStub := filepath.Join(binDir, "dpkg-query")
+		Expect(os.WriteFile(dpkgStub, []byte("#!/bin/sh\nexit 1\n"), 0o755)).To(Succeed()) //nolint:gosec // test executable
+		GinkgoT().Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+		prepareAptSources = func(context.Context, types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) error {
+			return nil
+		}
+		recorder := &recordingRollbackInstaller{}
+		getBatchRollbackInstaller = func(_ context.Context, method string) types.BaseInstaller {
+			if method == "apt" {
+				return recorder
+			}
+			return nil
+		}
+		secondErr := errors.New("second install failed")
+		installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			if app.Name == "second" {
+				return secondErr
+			}
+			return nil
+		}
+
+		apps := []types.CrossPlatformApp{
+			{
+				Name: "jq",
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config:   map[string]any{"packages": []string{"jq"}},
+				}},
+			},
+			{
+				Name: "second",
+				Install: []types.InstallOption{{
+					Provider: "docker",
+					Config:   map[string]any{"packages": []string{"second-img"}},
+				}},
+			},
+		}
+		var output bytes.Buffer
+		repo := mocks.NewMockRepository()
+		err := runRollbackBatch(context.Background(), &output, apps, repo, config.CrossPlatformSettings{ApplicationOverrides: apps}, nil)
+		Expect(errors.Is(err, secondErr)).To(BeTrue())
+		Expect(recorder.uninstalled).To(Equal([]string{"jq"}))
+		Expect(output.String()).To(ContainSubstring("rollback app-0: completed"))
+		Expect(output.String()).NotTo(ContainSubstring("rollback app-0: manual"))
 	})
 
 })

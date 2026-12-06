@@ -767,6 +767,9 @@ func InstallArtifact(ctx context.Context, app types.AppConfig) error {
 	if installer == nil {
 		return fmt.Errorf("artifact installer unavailable: %s", app.InstallMethod)
 	}
+	if app.DownloadURL != "" && app.InstallMethod != "appimage" {
+		return installer.Install(app.DownloadURL, nil)
+	}
 	return installer.Install(app.InstallCommand, nil)
 }
 
@@ -776,11 +779,25 @@ func (p *PluginBasedInstaller) InstallArtifact(ctx context.Context, app types.Ap
 		return fmt.Errorf("plugin bootstrap not initialized")
 	}
 	command := app.InstallCommand
-	if app.DownloadURL != "" && app.InstallMethod != "appimage" {
-		command = app.DownloadURL
-	}
 	packages := app.Packages
 	options := app.Options
+	if app.DownloadURL != "" {
+		if app.InstallMethod == "appimage" {
+			// An AppImage option may declare [url, binary] in packages, only
+			// [binary] alongside options.url, or only options.url.
+			if len(packages) == 1 && packages[0] != app.DownloadURL && !strings.Contains(packages[0], "://") {
+				packages = []string{app.DownloadURL, packages[0]}
+			} else if len(packages) == 0 && command == "" {
+				command = app.DownloadURL
+			}
+		} else {
+			// When a URL is declared (e.g. deb, curlpipe, tarball), it is the
+			// artifact argument; app.Packages retains the package identity for
+			// queries and removal.
+			command = app.DownloadURL
+			packages = nil
+		}
+	}
 	var err error
 	if app.InstallMethod != "curlpipe" {
 		request, resolveErr := types.ResolvePackageInstall(app.InstallMethod, command, packages, options)
