@@ -1,19 +1,22 @@
 # Download verification
 
 Debian/Ubuntu direct downloads (`curlpipe`, `deb`, and `appimage`) accept
-integrity metadata on each application's OS configuration, including overrides
-and alternatives. Flat legacy application definitions use the same field:
+integrity metadata under each install option's provider `options.verification`
+block:
 
 ```yaml
-linux:
-  install_method: curlpipe
-  download_url: https://vendor.example/install.sh
-  verification:
-    policy: required
-    sha256: <64 hexadecimal characters>
-    signature_url: https://vendor.example/install.sh.asc
-    public_key: /home/user/.config/devex/trusted/vendor.asc
-    fingerprint: <expected signing key fingerprint>
+install:
+  - provider: curlpipe
+    platforms: [linux]
+    curlpipe:
+      options:
+        url: https://vendor.example/install.sh
+        verification:
+          policy: required
+          sha256: <64 hexadecimal characters>
+          signature_url: https://vendor.example/install.sh.asc
+          public_key: /home/user/.config/devex/trusted/vendor.asc
+          fingerprint: <expected signing key fingerprint>
 ```
 
 `policy` accepts `optional` (the default) or `required`. Required needs at least
@@ -51,9 +54,9 @@ flags; `sdk.ParseFlagArgs` converts them into underscore-keyed options, and
 plugins decode them from a request item's `Options` map with
 `sdk.VerificationFromOptions` (which replaces the removed `ParseVerificationArgs`).
 Supply one artifact per metadata set (AppImage also needs its binary
-name). For AppImage, keep `install_command: "<URL> <binary_name>"` or supply the
-two identifiers through `packages`; its existing install location flags remain
-supported. No shell interpolation is performed for metadata values.
+name). For AppImage, supply `[<URL>, <binary_name>]` in `appimage.packages`
+(or `<binary_name>` in `packages` alongside `options.url`); its existing install
+location flags remain supported. No shell interpolation is performed for metadata values.
 
 Verification happens on downloaded bytes before bash, DEB inspection/dependency
 installation, or publication of an AppImage executable. Failed AppImage updates

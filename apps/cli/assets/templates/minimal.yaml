@@ -19,9 +19,11 @@ applications:
   - name: vim
     description: Text editor
     category: development
-    install_method: apt
-    install_command: vim
     default: true
+    install:
+      - provider: apt
+        apt:
+          packages: [vim]
 environment:
   shell: bash
   editor: vim

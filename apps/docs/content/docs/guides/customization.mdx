@@ -757,11 +757,17 @@ applications:
       
   development:
     - name: approved-ide
-      alternatives:
-        - name: vscode
-          condition: "role != 'security-sensitive'"
-        - name: secure-ide
-          condition: "role == 'security-sensitive'"
+      install:
+        - id: vscode
+          provider: apt
+          platforms: [debian, ubuntu]
+          apt:
+            packages: [code]
+        - id: secure-ide
+          provider: flatpak
+          platforms: [linux]
+          flatpak:
+            packages: [com.company.SecureIDE]
           
 compliance:
   soc2: true

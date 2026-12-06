@@ -2,6 +2,8 @@ applications:
   - name: jq
     description: Command-line JSON processor
     category: Utilities
-    linux:
-      install_method: zypper
-      install_command: jq
+    install:
+      - provider: zypper
+        platforms: [linux]
+        zypper:
+          packages: [jq]

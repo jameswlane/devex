@@ -37,17 +37,27 @@ async function fixture() {
 const application = `name: Example
 description: An example application
 category: Development
-linux:
-  install_method: apt
-  install_command: example
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [example]
 `;
 
-test("catalog generation is recursive, deterministic, and preserves platform metadata", async () => {
+test("catalog generation is recursive, deterministic, and preserves install metadata", async () => {
 	const options = await fixture();
 	await mkdir(path.join(options.inputDirectory, "nested"));
 	await writeFile(
 		path.join(options.inputDirectory, "nested/app.yaml"),
-		`${application}  official_support: true\n  alternatives:\n    - install_method: dnf\n      install_command: example\ndefault: true\ndesktop_environments: [gnome]\ntags: [development]\n`,
+		`${application}    official: true
+  - provider: dnf
+    platforms: [fedora]
+    dnf:
+      packages: [example]
+default: true
+desktop_environments: [gnome]
+tags: [development]
+`,
 	);
 	await writeFile(path.join(options.inputDirectory, "README.md"), "Ignored");
 	const catalog = await generateTools(options);
@@ -62,14 +72,19 @@ test("catalog generation is recursive, deterministic, and preserves platform met
 		tags: ["development"],
 		desktopEnvironments: ["gnome"],
 		platforms: {
-			linux: {
-				installMethod: "apt",
-				installCommand: "example",
-				officialSupport: true,
-				alternatives: [{ install_method: "dnf", install_command: "example" }],
-			},
-			macos: null,
-			windows: null,
+			install: [
+				{
+					provider: "apt",
+					platforms: ["linux"],
+					official: true,
+					apt: { packages: ["example"] },
+				},
+				{
+					provider: "dnf",
+					platforms: ["fedora"],
+					dnf: { packages: ["example"] },
+				},
+			],
 		},
 	});
 	assert.deepEqual(catalog.categories, ["Development"]);
@@ -85,29 +100,26 @@ test("catalog generation is recursive, deterministic, and preserves platform met
 	assert.equal(await readFile(output, "utf8"), first);
 });
 
-test("all_platforms applies to each OS and download methods can omit install_command", async () => {
+test("omitted platforms applies to each OS and download providers preserve options.url", async () => {
 	const options = await fixture();
 	await writeFile(
 		path.join(options.inputDirectory, "app.yaml"),
 		`name: Download
 description: Downloaded tool
 category: Tools
-all_platforms:
-  install_method: curlpipe
-  download_url: https://example.com/tool
+install:
+  - provider: curlpipe
+    curlpipe:
+      options:
+        url: https://example.com/tool
 `,
 	);
 	const catalog = await generateTools(options);
-	for (const platform of ["linux", "macos", "windows"]) {
-		assert.equal(
-			catalog.tools[0].platforms[platform].installMethod,
-			"curlpipe",
-		);
-		assert.equal(
-			catalog.tools[0].platforms[platform].installCommand,
-			"https://example.com/tool",
-		);
-	}
+	assert.equal(catalog.tools[0].platforms.install[0].provider, "curlpipe");
+	assert.equal(
+		catalog.tools[0].platforms.install[0].curlpipe.options.url,
+		"https://example.com/tool",
+	);
 	assert.equal(catalog.stats.platforms.total, 3);
 });
 
@@ -121,7 +133,7 @@ for (const [name, invalid, expected] of [
 		"official: 1",
 		"default: 'false'",
 		"default: null",
-		"  official_support: 'true'",
+		"    official: 'true'",
 	].map((metadata) => [
 		`invalid ${metadata}`,
 		`${application}${metadata}\n`,
@@ -131,14 +143,14 @@ for (const [name, invalid, expected] of [
 	["empty YAML", "", /empty|nonempty name/],
 	["missing required metadata", "name: Example\n", /description/],
 	[
-		"missing platforms",
+		"missing install array",
 		"name: Example\ndescription: Example\ncategory: Tools\n",
-		/installation platform/,
+		/nonempty install array/,
 	],
 	[
-		"invalid platform",
-		application.replace("install_method: apt", "install_method: 42"),
-		/install_method/,
+		"invalid provider",
+		application.replace("provider: apt", "provider: 42"),
+		/provider/,
 	],
 ]) {
 	test(`${name} fails without replacing the existing catalog`, async () => {
