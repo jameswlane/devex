@@ -117,7 +117,7 @@ User-scoped installer scripts (`install_scope: user`) run without `sudo` so bina
 | OpenCode | `curlpipe --user` (`https://opencode.ai/install`) | `brew anomalyco/tap/opencode` | not packaged | Self-updating on Linux (`devex` skips); `brew upgrade` on macOS | `~/.opencode/bin/opencode` (or package) |
 | Kimi Code | `curlpipe --user` (`https://code.kimi.com/kimi-code/install.sh`; `mise node@lts npm:@moonshot-ai/kimi-code@latest` alt) | `curlpipe --user` (`mise` alt) | `mise node@lts npm:@moonshot-ai/kimi-code@latest` (needs Git for Windows) | `devex upgrade` reruns the install script; `mise upgrade` on npm | `~/.kimi-code/bin/kimi` and `kimi.bak` (or `mise` tool) |
 | Aider | `mise uv@latest pipx:aider-chat[python=3.12]@latest` | `mise uv@latest pipx:aider-chat[python=3.12]@latest` | `mise uv@latest pipx:aider-chat[python=3.12]@latest` | `devex upgrade` (`mise upgrade`) | `mise` tool (`pipx:aider-chat`) |
-| Goose | `mise aqua:aaif-goose/goose@latest` | `brew block-goose-cli` | not packaged | `devex upgrade` (`mise upgrade`) / `brew upgrade` | `mise` tool or Homebrew formula |
+| Goose | `mise aqua:aaif-goose/goose@1.61.1` | `brew block-goose-cli` | not packaged | `devex upgrade` (`mise upgrade`) / `brew upgrade` | `mise` tool or Homebrew formula |
 
 ## AI Code Editors
 

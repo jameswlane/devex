@@ -478,7 +478,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Entry("fast-agent", "fast-agent", "mise", "uv@latest pipx:fast-agent-mcp[python=3.12]@latest", "", false, []string{"mise"}, nil, "pipx:fast-agent-mcp"),
 		Entry("Minion Code", "Minion Code", "mise", "uv@latest pipx:minion-code[python=3.12]@latest", "", false, []string{"mise"}, nil, "pipx:minion-code"),
 		Entry("Mistral Vibe", "Mistral Vibe", "mise", "uv@latest pipx:mistral-vibe[python=3.14]@latest", "", false, []string{"mise"}, nil, "pipx:mistral-vibe"),
-		Entry("Goose", "Goose", "mise", "aqua:aaif-goose/goose@latest", "", false, []string{"mise"}, nil, "aqua:aaif-goose/goose"),
+		Entry("Goose", "Goose", "mise", "aqua:aaif-goose/goose@1.61.1", "", false, []string{"mise"}, nil, "aqua:aaif-goose/goose"),
 		Entry("Auggie CLI", "Auggie CLI", "mise", "node@24 npm:@augmentcode/auggie@latest", "", false, []string{"Node.js"}, nil, "npm:@augmentcode/auggie"),
 		Entry("Bob", "Bob", "mise", "node@24 npm:@ibm/bob@latest", "", false, []string{"Node.js"}, nil, "npm:@ibm/bob"),
 		Entry("Cline", "Cline", "mise", "node@24 npm:cline@latest", "", false, []string{"Node.js"}, nil, "npm:cline"),
