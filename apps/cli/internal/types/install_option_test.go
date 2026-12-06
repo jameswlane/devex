@@ -187,6 +187,9 @@ install:
 		})
 
 		It("allows shared implicit ids when options are disjoint by OS or architecture", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(types.PinCatalogArchForTesting("amd64"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04"}))
 			app := types.CrossPlatformApp{
 				Name: "tool",
 				Install: []types.InstallOption{
