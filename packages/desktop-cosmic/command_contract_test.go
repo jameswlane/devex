@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -26,6 +27,17 @@ type desktopContract struct {
 }
 
 var cosmicFakes = []string{"cosmic-settings", "cosmic-comp", "tar"}
+
+func runCosmic(plugin *CosmicPlugin, command string, settings *CosmicSettings, items ...CosmicItem) (sdk.Response, error) {
+	b := sdktest.NewRequest(command)
+	if settings != nil {
+		b = b.Settings(settings)
+	}
+	for _, item := range items {
+		b = b.Item(item)
+	}
+	return sdktest.RunProvider(context.Background(), plugin, b.Build())
+}
 
 var _ = Describe("COSMIC command contracts", func() {
 	var (
@@ -71,7 +83,9 @@ var _ = Describe("COSMIC command contracts", func() {
 		{
 			command: "configure",
 			routes: func() {
-				Expect(plugin.Execute("configure", nil)).To(Succeed())
+				resp, err := runCosmic(plugin, "configure", nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Changes).To(HaveLen(3))
 				Expect(config("com.system76.CosmicPanel.ron")).To(ContainSubstring(`id: "cosmic-applet-launcher"`))
 				Expect(config("com.system76.CosmicBackground.ron")).To(ContainSubstring(`mode: Zoom`))
 				Expect(config("com.system76.CosmicComp.ron")).To(ContainSubstring(`border_radius: 12`))
@@ -79,7 +93,8 @@ var _ = Describe("COSMIC command contracts", func() {
 			},
 			fails: func() {
 				blockConfigDir()
-				Expect(plugin.Execute("configure", nil)).To(MatchError(ContainSubstring("failed to create COSMIC config directory")))
+				_, err := runCosmic(plugin, "configure", nil)
+				Expect(err).To(MatchError(ContainSubstring("failed to create COSMIC config directory")))
 				noNativeCalls()
 			},
 		},
@@ -88,14 +103,16 @@ var _ = Describe("COSMIC command contracts", func() {
 			routes: func() {
 				existingConfigDir()
 				wallpaper := fixture("wall.png", "image")
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(Succeed())
+				_, err := runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: wallpaper})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(config("com.system76.CosmicBackground.ron")).To(ContainSubstring(`wallpaper: Some("` + wallpaper + `")`))
 				noNativeCalls()
 			},
 			fails: func() {
 				blockConfigDir()
 				wallpaper := fixture("wall.png", "image")
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(MatchError(ContainSubstring("failed to set wallpaper")))
+				_, err := runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: wallpaper})
+				Expect(err).To(MatchError(ContainSubstring("failed to set wallpaper")))
 				noNativeCalls()
 			},
 		},
@@ -103,13 +120,15 @@ var _ = Describe("COSMIC command contracts", func() {
 			command: "configure-panel",
 			routes: func() {
 				existingConfigDir()
-				Expect(plugin.Execute("configure-panel", nil)).To(Succeed())
+				_, err := runCosmic(plugin, "configure-panel", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(config("com.system76.CosmicPanel.ron")).To(ContainSubstring(`height: 32`))
 				noNativeCalls()
 			},
 			fails: func() {
 				blockConfigDir()
-				Expect(plugin.Execute("configure-panel", nil)).To(MatchError(ContainSubstring("failed to configure panel")))
+				_, err := runCosmic(plugin, "configure-panel", nil)
+				Expect(err).To(MatchError(ContainSubstring("failed to configure panel")))
 				noNativeCalls()
 			},
 		},
@@ -117,13 +136,15 @@ var _ = Describe("COSMIC command contracts", func() {
 			command: "configure-comp",
 			routes: func() {
 				existingConfigDir()
-				Expect(plugin.Execute("configure-comp", nil)).To(Succeed())
+				_, err := runCosmic(plugin, "configure-comp", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(config("com.system76.CosmicComp.ron")).To(ContainSubstring(`active_hint: true`))
 				noNativeCalls()
 			},
 			fails: func() {
 				blockConfigDir()
-				Expect(plugin.Execute("configure-comp", nil)).To(MatchError(ContainSubstring("failed to configure compositor")))
+				_, err := runCosmic(plugin, "configure-comp", nil)
+				Expect(err).To(MatchError(ContainSubstring("failed to configure compositor")))
 				noNativeCalls()
 			},
 		},
@@ -131,22 +152,26 @@ var _ = Describe("COSMIC command contracts", func() {
 			command: "apply-theme",
 			routes: func() {
 				existingConfigDir()
-				Expect(plugin.Execute("apply-theme", []string{"Dark"})).To(Succeed())
+				_, err := runCosmic(plugin, "apply-theme", &CosmicSettings{Theme: "Dark"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(config("com.system76.CosmicTheme.ron")).To(ContainSubstring("theme_mode: Dark"))
-				Expect(plugin.Execute("apply-theme", []string{"light"})).To(Succeed())
+				_, err = runCosmic(plugin, "apply-theme", nil, CosmicItem{Theme: "light"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(config("com.system76.CosmicTheme.ron")).To(ContainSubstring("theme_mode: Light"))
 				noNativeCalls()
 			},
 			fails: func() {
 				blockConfigDir()
-				Expect(plugin.Execute("apply-theme", []string{"dark"})).To(MatchError(ContainSubstring("failed to apply theme")))
+				_, err := runCosmic(plugin, "apply-theme", &CosmicSettings{Theme: "dark"})
+				Expect(err).To(MatchError(ContainSubstring("failed to apply theme")))
 				noNativeCalls()
 			},
 		},
 		{
 			command: "backup",
 			routes: func() {
-				Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+				_, err := runCosmic(plugin, "backup", &CosmicSettings{BackupDir: fixtures})
+				Expect(err).NotTo(HaveOccurred())
 				calls := recorder.Calls("tar")
 				Expect(calls).To(HaveLen(1))
 				Expect(calls[0].ElevationRequested).To(BeFalse())
@@ -157,7 +182,8 @@ var _ = Describe("COSMIC command contracts", func() {
 				Expect(calls[0].Args[2:]).To(Equal([]string{"-C", filepath.Join(os.Getenv("HOME"), ".config"), "cosmic"}))
 
 				recorder.Reset()
-				Expect(plugin.Execute("backup", nil)).To(Succeed())
+				_, err = runCosmic(plugin, "backup", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(filepath.Dir(recorder.Calls("tar")[0].Args[1])).To(Equal(filepath.Join(sdk.PathsForHome("").Backups(), "cosmic")))
 				Expect(recorder.Calls("tar")[0].Args[1]).To(HavePrefix(os.Getenv("HOME")))
 			},
@@ -165,7 +191,8 @@ var _ = Describe("COSMIC command contracts", func() {
 				// The archive argv embeds today's date; the routes spec pins it, so any tar
 				// invocation fails here.
 				recorder.Fallback("tar", sdktest.Response{ExitCode: 42, Stderr: "tar failed\n"})
-				Expect(plugin.Execute("backup", []string{fixtures})).To(MatchError("failed to create backup: exit status 42"))
+				_, err := runCosmic(plugin, "backup", &CosmicSettings{BackupDir: fixtures})
+				Expect(err).To(MatchError("failed to create backup: exit status 42"))
 				Expect(recorder.Calls("tar")).To(HaveLen(1))
 			},
 		},
@@ -174,17 +201,28 @@ var _ = Describe("COSMIC command contracts", func() {
 			routes: func() {
 				backup := fixture("backup.tar.gz", "archive")
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
-				Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+				_, err := runCosmic(plugin, "restore", &CosmicSettings{BackupFile: backup})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("tar")).To(Equal([]sdktest.Call{{Args: []string{"-xzf", backup, "-C", filepath.Join(os.Getenv("HOME"), ".config")}}}))
 			},
 			fails: func() {
 				backup := fixture("backup.tar.gz", "archive")
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
 				recorder.Script("tar", []string{"-xzf", backup, "-C", filepath.Join(os.Getenv("HOME"), ".config")}, sdktest.Response{ExitCode: 42})
-				Expect(plugin.Execute("restore", []string{backup})).To(MatchError("failed to restore settings: exit status 42"))
+				_, err := runCosmic(plugin, "restore", &CosmicSettings{BackupFile: backup})
+				Expect(err).To(MatchError("failed to restore settings: exit status 42"))
 			},
 		},
 	}
+
+	It("declares protocol v2 metadata", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(Equal([]string{"cosmic"}))
+		Expect(info.Roles).To(Equal([]string{"desktop"}))
+		Expect(info.Requires).To(BeEmpty())
+		Expect(info.Schemas).To(BeEmpty())
+	})
 
 	It("has a contract for every advertised command", func() {
 		covered := make([]string, 0, len(contracts))
@@ -198,6 +236,24 @@ var _ = Describe("COSMIC command contracts", func() {
 		It("routes "+contract.command+" with its current dispatch", contract.routes)
 		It("reports failures from "+contract.command, contract.fails)
 	}
+
+	It("honors dry_run without creating config files", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("configure").DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(configDir).NotTo(BeADirectory())
+		noNativeCalls()
+	})
+
+	It("describes configure without creating config files", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("configure").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Plugin).To(Equal("desktop-cosmic"))
+		Expect(desc.Actions).To(HaveLen(3))
+		Expect(configDir).NotTo(BeADirectory())
+		noNativeCalls()
+	})
 
 	// Complete-failure policy (#157): configure writes its sections independently
 	// and best-effort, failing only when no section could be written.
@@ -213,7 +269,9 @@ var _ = Describe("COSMIC command contracts", func() {
 				blockSection(section)
 			}
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute("configure", nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(context.Background(), sdk.NewRequest("configure"), nil)
+			})
 			Expect(err).To(MatchError(HavePrefix("cosmic configuration applied no settings: all 3 writes failed: open " + filepath.Join(configDir, sections[0]))))
 			Expect(errors.Is(err, syscall.EISDIR)).To(BeTrue())
 			Expect(output).To(ContainSubstring("Warning: Failed to configure panel"))
@@ -225,7 +283,9 @@ var _ = Describe("COSMIC command contracts", func() {
 			blockSection(sections[0])
 			blockSection(sections[1])
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute("configure", nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = runCosmic(plugin, "configure", nil)
+			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(output).To(ContainSubstring("Warning: Failed to configure panel"))
 			Expect(output).To(ContainSubstring("Warning: Failed to configure desktop"))
@@ -236,13 +296,15 @@ var _ = Describe("COSMIC command contracts", func() {
 	})
 
 	It("rejects an unknown command without native calls", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := runCosmic(plugin, "unknown", nil)
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		noNativeCalls()
 	})
 
 	It("requires a COSMIC session without contacting a live desktop", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
-		Expect(plugin.Execute("configure", nil)).To(MatchError("COSMIC desktop environment is not available on this system"))
+		_, err := runCosmic(plugin, "configure", nil)
+		Expect(err).To(MatchError("COSMIC desktop environment is not available on this system"))
 		Expect(configDir).NotTo(BeAnExistingFile())
 		noNativeCalls()
 	})
@@ -251,28 +313,32 @@ var _ = Describe("COSMIC command contracts", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
 		GinkgoT().Setenv("XDG_SESSION_TYPE", "wayland")
 		existingConfigDir()
-		Expect(plugin.Execute("configure-comp", nil)).To(Succeed())
+		_, err := runCosmic(plugin, "configure-comp", nil)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(config("com.system76.CosmicComp.ron")).To(ContainSubstring("active_hint: true"))
 	})
 
 	DescribeTable("validates input before native calls",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(command string, settings *CosmicSettings, message string) {
+			_, err := runCosmic(plugin, command, settings)
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			noNativeCalls()
 		},
 		Entry("missing wallpaper", "set-background", nil, "please provide a path"),
-		Entry("absent wallpaper", "set-background", []string{"/nonexistent/wall.png"}, "wallpaper file not found"),
+		Entry("absent wallpaper", "set-background", &CosmicSettings{Wallpaper: "/nonexistent/wall.png"}, "wallpaper file not found"),
 		Entry("missing theme", "apply-theme", nil, "please provide a theme name"),
 		Entry("missing backup", "restore", nil, "please provide path to backup file"),
-		Entry("absent backup", "restore", []string{"/nonexistent/backup.tar.gz"}, "backup file not found"),
+		Entry("absent backup", "restore", &CosmicSettings{BackupFile: "/nonexistent/backup.tar.gz"}, "backup file not found"),
 	)
 
 	It("does not restore when the confirmation is declined or unreadable", func() {
 		backup := fixture("backup.tar.gz", "archive")
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
-		Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+		_, err := runCosmic(plugin, "restore", &CosmicSettings{BackupFile: backup})
+		Expect(err).NotTo(HaveOccurred())
 		sdktest.CloseStdin(GinkgoT())
-		Expect(plugin.Execute("restore", []string{backup})).To(MatchError(ContainSubstring("failed to read user input")))
+		_, err = runCosmic(plugin, "restore", &CosmicSettings{BackupFile: backup})
+		Expect(err).To(MatchError(ContainSubstring("failed to read user input")))
 		noNativeCalls()
 	})
 })

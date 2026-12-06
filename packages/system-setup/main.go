@@ -14,9 +14,26 @@ import (
 
 var version = "dev" // Set by goreleaser
 
-// SystemSetupPlugin implements the System setup plugin
+// SystemItem is a typed per-item payload accepted by system-setup commands.
+type SystemItem struct {
+	ID        string   `json:"id,omitempty"`
+	Packages  []string `json:"packages,omitempty"`
+	Operation string   `json:"operation,omitempty"`
+}
+
+// SystemSettings holds provider-wide settings for system-setup commands.
+type SystemSettings struct {
+	Apply      bool     `json:"apply,omitempty"`
+	DryRun     bool     `json:"dry_run,omitempty"`
+	Config     string   `json:"config,omitempty"`
+	Restore    string   `json:"restore,omitempty"`
+	Operations []string `json:"operations,omitempty"`
+}
+
+// SystemSetupPlugin implements the System setup plugin over protocol v2.
 type SystemSetupPlugin struct {
 	*sdk.BasePlugin
+	provider          *sdk.Provider[SystemItem, SystemSettings]
 	macOSCheckCommand func(string, ...string) (string, error)
 
 	// Test seams for Dock management.
@@ -39,20 +56,28 @@ type SystemConfig struct {
 	Apply       func() error
 }
 
-// NewSystemSetupPlugin creates a new SystemSetup plugin
+// NewSystemSetupPlugin creates a new SystemSetup plugin wired for protocol v2.
 func NewSystemSetupPlugin() *SystemSetupPlugin {
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "system-setup",
 		Version:     version,
 		Description: "System-specific configuration and setup",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"system", "setup", "configuration"},
+		Provides:    []string{"system-setup"},
+		Roles:       []string{"system"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        "configure",
 				Description: "Configure system settings",
 				Usage:       "Apply system-wide configuration changes",
+				Flags: map[string]string{
+					"apply": "Apply missing system settings",
+				},
 			},
 			{
 				Name:        "apply",
@@ -94,38 +119,94 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 		},
 	}
 
-	return &SystemSetupPlugin{
+	plugin := &SystemSetupPlugin{
 		BasePlugin: sdk.NewBasePlugin(info),
 	}
+	plugin.initProvider(info)
+	return plugin
 }
 
-// Execute handles command execution
-func (p *SystemSetupPlugin) Execute(command string, args []string) error {
-	ctx := context.Background()
+func (p *SystemSetupPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[SystemItem, SystemSettings](info)
+	prov.Handle("configure", p.handleConfigure)
+	prov.Handle("apply", p.handleApply)
+	prov.Handle("validate", p.handleValidate)
+	prov.Handle("backup", p.handleBackup)
+	prov.Handle("dock", p.handleDock)
+	prov.Handle("spotlight", p.handleSpotlight)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
+}
 
-	switch command {
-	case "configure":
-		return p.handleConfigure(ctx, args)
-	case "apply":
-		return p.handleApply(ctx, args)
-	case "validate":
-		return p.handleValidate(ctx, args)
-	case "backup":
-		return p.handleBackup(ctx, args)
+// Info returns the plugin's protocol v2 manifest.
+func (p *SystemSetupPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
+	}
+	return p.BasePlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *SystemSetupPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
+	if p.provider == nil {
+		p.initProvider(p.BasePlugin.Info())
+	}
+	return p.provider.ExecuteRequest(ctx, req, emitter)
+}
+
+func (p *SystemSetupPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []SystemItem, settings SystemSettings) (sdk.Description, error) {
+	switch targetCommand {
 	case "dock":
-		return p.handleDock(ctx, args)
+		return p.describeDock(ctx, cc, items, settings)
 	case "spotlight":
-		return p.handleSpotlight(ctx, args)
+		return p.describeSpotlight(ctx, cc, items, settings)
+	case "configure", "apply":
+		desc := sdk.Description{
+			SchemaVersion: sdk.DescriptionSchemaVersion,
+			Plugin:        p.Info().Name,
+			Command:       targetCommand,
+			Actions: []sdk.PlannedAction{{
+				Kind:   sdk.ActionShell,
+				Target: p.platform(),
+				Scope:  sdk.ScopeSystem,
+				Detail: fmt.Sprintf("Inspect or apply %s system configuration", p.platform()),
+			}},
+		}
+		return desc, nil
+	case "backup":
+		return sdk.Description{
+			SchemaVersion: sdk.DescriptionSchemaVersion,
+			Plugin:        p.Info().Name,
+			Command:       targetCommand,
+			Actions: []sdk.PlannedAction{{
+				Kind:   sdk.ActionFile,
+				Target: "system backup",
+				Scope:  sdk.ScopeUser,
+				Detail: "Create timestamped backup of system configuration",
+			}},
+		}, nil
+	case "validate":
+		return sdk.Description{
+			SchemaVersion:    sdk.DescriptionSchemaVersion,
+			Plugin:           p.Info().Name,
+			Command:          targetCommand,
+			AlreadySatisfied: true,
+			Actions:          []sdk.PlannedAction{},
+		}, nil
 	default:
-		return fmt.Errorf("unknown command: %s", command)
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
 }
 
-func (p *SystemSetupPlugin) handleConfigure(ctx context.Context, args []string) error {
-	fmt.Printf("Configuring system (%s)...\n", runtime.GOOS)
+func (p *SystemSetupPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
+	return p.runConfigure(ctx, cc, items, settings, false)
+}
 
-	// Display system information
-	fmt.Printf("Operating System: %s\n", runtime.GOOS)
+func (p *SystemSetupPlugin) runConfigure(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings, forceApply bool) ([]sdk.Result, error) {
+	targetOS := p.platform()
+	fmt.Printf("Configuring system (%s)...\n", targetOS)
+
+	fmt.Printf("Operating System: %s\n", targetOS)
 	fmt.Printf("Architecture: %s\n", runtime.GOARCH)
 
 	hostname, err := os.Hostname()
@@ -133,36 +214,41 @@ func (p *SystemSetupPlugin) handleConfigure(ctx context.Context, args []string) 
 		fmt.Printf("Hostname: %s\n", hostname)
 	}
 
-	// Configure based on OS
-	switch runtime.GOOS {
+	dryRun := settings.DryRun || (cc != nil && cc.Options.DryRun)
+	apply := (forceApply || settings.Apply) && !dryRun
+
+	switch targetOS {
 	case "linux":
-		return p.configureLinux(ctx, args)
+		return p.configureLinux(ctx, apply)
 	case "darwin":
-		return p.configureMacOS(ctx, args)
+		return p.configureMacOS(ctx, items, settings, forceApply, cc != nil && cc.Options.DryRun)
 	case "windows":
-		return p.configureWindows(ctx, args)
+		return p.configureWindows(ctx, apply)
 	default:
-		return fmt.Errorf("unsupported operating system: %s", runtime.GOOS)
+		return nil, fmt.Errorf("unsupported operating system: %s", targetOS)
 	}
 }
 
-func (p *SystemSetupPlugin) configureLinux(ctx context.Context, args []string) error {
+func (p *SystemSetupPlugin) configureLinux(_ context.Context, apply bool) ([]sdk.Result, error) {
 	fmt.Println("\nConfiguring Linux system settings...")
 
 	configs := []SystemConfig{
 		{
+			ID:          "file-watcher-limit",
 			Name:        "Increase file watcher limit",
 			Description: "Increase inotify watches for development tools",
 			Check:       p.checkFileWatcherLimit,
 			Apply:       p.applyFileWatcherLimit,
 		},
 		{
+			ID:          "swappiness",
 			Name:        "Configure swappiness",
 			Description: "Optimize swap usage for development workloads",
 			Check:       p.checkSwappiness,
 			Apply:       p.applySwappiness,
 		},
 		{
+			ID:          "dev-directories",
 			Name:        "Set up development directories",
 			Description: "Create standard development directories",
 			Check:       p.checkDevDirectories,
@@ -170,36 +256,48 @@ func (p *SystemSetupPlugin) configureLinux(ctx context.Context, args []string) e
 		},
 	}
 
-	// Check and optionally apply each configuration
+	results := make([]sdk.Result, 0, len(configs))
 	for _, config := range configs {
 		fmt.Printf("\n%s:\n", config.Name)
 		fmt.Printf("  %s\n", config.Description)
 
 		if config.Check() {
 			fmt.Println("  ✓ Already configured")
+			results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusAlreadyInstalled})
 		} else {
 			fmt.Println("  ✗ Not configured")
-			if len(args) > 0 && args[0] == "--apply" {
+			if apply {
 				if err := config.Apply(); err != nil {
 					fmt.Printf("  ❌ Failed to apply: %v\n", err)
+					results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusFailed, Error: err.Error()})
 				} else {
 					fmt.Println("  ✓ Applied successfully")
+					results = append(results, sdk.Result{
+						Item:    config.ID,
+						Status:  sdk.StatusInstalled,
+						Changes: []sdk.Change{{Kind: "system", Action: "apply", Name: config.ID}},
+					})
 				}
+			} else {
+				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusPlanned})
 			}
 		}
 	}
 
-	if len(args) == 0 || args[0] != "--apply" {
+	if !apply {
 		fmt.Println("\nTo apply these configurations, run: system-setup configure --apply")
 	}
 
-	return nil
+	return results, nil
 }
 
-func (p *SystemSetupPlugin) configureMacOS(ctx context.Context, args []string) error {
-	selected, apply, err := selectMacOSOperations(args)
+func (p *SystemSetupPlugin) configureMacOS(ctx context.Context, items []SystemItem, settings SystemSettings, forceApply, dryRun bool) ([]sdk.Result, error) {
+	selected, apply, err := selectMacOSOperations(items, settings, forceApply)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if dryRun || settings.DryRun {
+		apply = false
 	}
 	fmt.Println("\nConfiguring macOS system settings...")
 
@@ -227,19 +325,30 @@ func (p *SystemSetupPlugin) configureMacOS(ctx context.Context, args []string) e
 		},
 	}
 
+	results := make([]sdk.Result, 0, len(configs))
 	for _, config := range configs {
 		fmt.Printf("\n%s (%s):\n", config.Name, config.ID)
 		fmt.Printf("  %s\n", config.Description)
 
 		if config.Check() {
 			fmt.Println("  ✓ Already configured")
+			results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusAlreadyInstalled})
 		} else {
 			fmt.Println("  ✗ Not configured")
 			if apply && selected[config.ID] {
 				if err := config.Apply(); err != nil {
-					return fmt.Errorf("apply %s: %w", config.Name, err)
+					return results, fmt.Errorf("apply %s: %w", config.Name, err)
 				}
 				fmt.Println("  ✓ Applied successfully")
+				results = append(results, sdk.Result{
+					Item:    config.ID,
+					Status:  sdk.StatusInstalled,
+					Changes: []sdk.Change{{Kind: "system", Action: "apply", Name: config.ID}},
+				})
+			} else if selected[config.ID] {
+				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusPlanned})
+			} else {
+				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusSkipped})
 			}
 		}
 	}
@@ -248,26 +357,35 @@ func (p *SystemSetupPlugin) configureMacOS(ctx context.Context, args []string) e
 		fmt.Println("\nTo apply one configuration, run: system-setup apply <finder-hidden-files|developer-mode|disable-gatekeeper>")
 	}
 
-	return nil
+	return results, nil
 }
 
-func selectMacOSOperations(args []string) (map[string]bool, bool, error) {
+func selectMacOSOperations(items []SystemItem, settings SystemSettings, forceApply bool) (map[string]bool, bool, error) {
 	valid := map[string]bool{
 		"finder-hidden-files": true,
 		"developer-mode":      true,
 		"disable-gatekeeper":  true,
 	}
 	selected := make(map[string]bool)
-	apply := false
-	for _, arg := range args {
-		if arg == "--apply" {
-			apply = true
-			continue
+	apply := forceApply || settings.Apply
+
+	var opNames []string
+	opNames = append(opNames, settings.Operations...)
+	for _, item := range items {
+		name := strings.TrimSpace(item.Operation)
+		if name == "" {
+			name = strings.TrimSpace(item.ID)
 		}
-		if !valid[arg] {
-			return nil, false, fmt.Errorf("unknown macOS operation %q; choose finder-hidden-files, developer-mode, or disable-gatekeeper", arg)
+		if name != "" {
+			opNames = append(opNames, name)
 		}
-		selected[arg] = true
+	}
+
+	for _, name := range opNames {
+		if !valid[name] {
+			return nil, false, fmt.Errorf("unknown macOS operation %q; choose finder-hidden-files, developer-mode, or disable-gatekeeper", name)
+		}
+		selected[name] = true
 	}
 	if apply && len(selected) == 0 {
 		return nil, false, fmt.Errorf("select at least one macOS operation: finder-hidden-files, developer-mode, or disable-gatekeeper")
@@ -278,23 +396,26 @@ func selectMacOSOperations(args []string) (map[string]bool, bool, error) {
 	return selected, apply, nil
 }
 
-func (p *SystemSetupPlugin) configureWindows(ctx context.Context, args []string) error {
+func (p *SystemSetupPlugin) configureWindows(_ context.Context, apply bool) ([]sdk.Result, error) {
 	fmt.Println("\nConfiguring Windows system settings...")
 
 	configs := []SystemConfig{
 		{
+			ID:          "windows-developer-mode",
 			Name:        "Enable developer mode",
 			Description: "Enable Windows developer mode",
 			Check:       p.checkWindowsDeveloperMode,
 			Apply:       p.applyWindowsDeveloperMode,
 		},
 		{
+			ID:          "windows-terminal",
 			Name:        "Configure Windows Terminal",
 			Description: "Set up Windows Terminal for development",
 			Check:       p.checkWindowsTerminal,
 			Apply:       p.applyWindowsTerminal,
 		},
 		{
+			ID:          "wsl",
 			Name:        "Enable WSL",
 			Description: "Enable Windows Subsystem for Linux",
 			Check:       p.checkWSL,
@@ -302,47 +423,53 @@ func (p *SystemSetupPlugin) configureWindows(ctx context.Context, args []string)
 		},
 	}
 
-	// Check and optionally apply each configuration
+	results := make([]sdk.Result, 0, len(configs))
 	for _, config := range configs {
 		fmt.Printf("\n%s:\n", config.Name)
 		fmt.Printf("  %s\n", config.Description)
 
 		if config.Check() {
 			fmt.Println("  ✓ Already configured")
+			results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusAlreadyInstalled})
 		} else {
 			fmt.Println("  ✗ Not configured")
-			if len(args) > 0 && args[0] == "--apply" {
+			if apply {
 				if err := config.Apply(); err != nil {
 					fmt.Printf("  ❌ Failed to apply: %v\n", err)
+					results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusFailed, Error: err.Error()})
 				} else {
 					fmt.Println("  ✓ Applied successfully")
+					results = append(results, sdk.Result{
+						Item:    config.ID,
+						Status:  sdk.StatusInstalled,
+						Changes: []sdk.Change{{Kind: "system", Action: "apply", Name: config.ID}},
+					})
 				}
+			} else {
+				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusPlanned})
 			}
 		}
 	}
 
-	if len(args) == 0 || args[0] != "--apply" {
+	if !apply {
 		fmt.Println("\nTo apply these configurations, run: system-setup configure --apply")
 	}
 
-	return nil
+	return results, nil
 }
 
-func (p *SystemSetupPlugin) handleApply(ctx context.Context, args []string) error {
+func (p *SystemSetupPlugin) handleApply(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
 	fmt.Println("Applying system configuration changes...")
-
-	return p.handleConfigure(ctx, append([]string{"--apply"}, args...))
+	return p.runConfigure(ctx, cc, items, settings, true)
 }
 
-func (p *SystemSetupPlugin) handleValidate(ctx context.Context, args []string) error {
+func (p *SystemSetupPlugin) handleValidate(_ context.Context, _ *sdk.CommandContext, _ []SystemItem, _ SystemSettings) ([]sdk.Result, error) {
 	fmt.Println("Validating system configuration...")
 
-	// Basic system validation
 	fmt.Println("System Validation Report:")
 	fmt.Printf("✓ Operating System: %s\n", runtime.GOOS)
 	fmt.Printf("✓ Architecture: %s\n", runtime.GOARCH)
 
-	// Check if running as root (on Unix systems)
 	if runtime.GOOS != "windows" {
 		uid := os.Getuid()
 		if uid == 0 {
@@ -352,37 +479,37 @@ func (p *SystemSetupPlugin) handleValidate(ctx context.Context, args []string) e
 		}
 	}
 
-	// TODO: Implement comprehensive system validation
-	return nil
+	return []sdk.Result{{Item: "validate", Status: sdk.StatusInstalled}}, nil
 }
 
-func (p *SystemSetupPlugin) handleBackup(ctx context.Context, args []string) error {
+func (p *SystemSetupPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, _ []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
 	fmt.Println("Backing up system configuration...")
+
+	if (cc != nil && cc.Options.DryRun) || settings.DryRun {
+		return []sdk.Result{{Item: "backup", Status: sdk.StatusPlanned}}, nil
+	}
 
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("failed to get home directory: %w", err)
+		return nil, fmt.Errorf("failed to get home directory: %w", err)
 	}
 
-	// Create a backup directory
 	backupDir := filepath.Join(sdk.PathsForHome(homeDir).Backups(), "system")
 	timestamp := time.Now().Format("20060102-150405")
 	backupPath := filepath.Join(backupDir, timestamp)
 
 	if err := os.MkdirAll(backupPath, 0755); err != nil {
-		return fmt.Errorf("failed to create backup directory: %w", err)
+		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	// Backup system information
 	sysInfo := fmt.Sprintf("OS: %s\nArch: %s\nHostname: %s\nBackup Time: %s\n",
 		runtime.GOOS, runtime.GOARCH, getHostname(), timestamp)
 
 	infoFile := filepath.Join(backupPath, "system-info.txt")
 	if err := os.WriteFile(infoFile, []byte(sysInfo), 0644); err != nil {
-		return fmt.Errorf("failed to write system info: %w", err)
+		return nil, fmt.Errorf("failed to write system info: %w", err)
 	}
 
-	// Backup configuration files based on OS
 	switch runtime.GOOS {
 	case "linux":
 		p.backupLinuxConfigs(backupPath)
@@ -393,7 +520,16 @@ func (p *SystemSetupPlugin) handleBackup(ctx context.Context, args []string) err
 	}
 
 	fmt.Printf("\nBackup completed: %s\n", backupPath)
-	return nil
+	return []sdk.Result{{
+		Item:   "backup",
+		Status: sdk.StatusInstalled,
+		Changes: []sdk.Change{{
+			Kind:   "file",
+			Action: "create",
+			Name:   infoFile,
+			Detail: map[string]any{"backup_dir": backupPath},
+		}},
+	}}, nil
 }
 
 // Helper functions for Linux
@@ -639,6 +775,5 @@ func getHostname() string {
 }
 
 func main() {
-	plugin := NewSystemSetupPlugin()
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewSystemSetupPlugin())
 }

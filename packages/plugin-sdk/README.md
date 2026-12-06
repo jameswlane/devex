@@ -16,306 +16,186 @@ The official Software Development Kit for creating DevEx plugins. Provides commo
 - **🛡️ Error Handling**: Consistent error types and handling patterns
 - **📦 Package Management**: Common utilities for different package managers
 
-## 🏗️ SDK Architecture
+## Protocol v2
 
-### Core Components
-```
-packages/shared/plugin-sdk/
-├── pkg/
-│   ├── interfaces/         # Plugin contracts and interfaces
-│   ├── config/            # Configuration management
-│   ├── logging/           # Logging and telemetry
-│   ├── errors/            # Error types and handling
-│   ├── testing/           # Testing utilities and mocks
-│   ├── utils/             # Common utilities
-│   └── types/             # Shared data structures
-├── examples/              # Example plugin implementations
-├── docs/                  # SDK documentation
-└── go.mod                # Module definition
-```
+DevEx communicates with standalone plugin executables (`devex-plugin-<name>`) using plugin protocol v2 (`sdk.APIVersion == 2`).
 
-### Plugin Interface
-```go
-// Plugin defines the core plugin contract
-type Plugin interface {
-    // GetInfo returns plugin metadata
-    GetInfo() PluginInfo
+### Transport
 
-    // IsCompatible checks if plugin can run on current system
-    IsCompatible() bool
+- **Manifest handshake**: `<plugin> --plugin-info` is the only argv-only invocation. It prints the plugin's `sdk.PluginInfo` JSON manifest (`api_version: 2`, `commands`, `supports_describe`, privilege declarations, and metadata) to stdout.
+- **Request/response files**: For every command run, the CLI creates a private temporary run directory (`0700`) with two `0600` files — `request.json` and an empty `events.ndjson` — and invokes:
+  ```sh
+  <plugin> --request <dir>/request.json --response <dir>/events.ndjson
+  ```
+- **Terminal I/O**: The request is not sent on stdin, and structured events are not sent on stdout. `stdin`, `stdout`, and `stderr` stay attached to the terminal so sudo prompts, interactive tools, and live command output work normally, including across sudo elevation and on Windows. On Unix, when running elevated for a `ScopeUser` command, the SDK chowns the run directory and files to the target user; the plugin opens the response file with `O_WRONLY|O_APPEND` (without `O_CREATE`) to preserve ownership. The run directory is always removed before `RunBinary` returns.
 
-    // Execute runs the plugin with given command and arguments
-    Execute(ctx context.Context, command string, args []string) error
+### Request format
 
-    // GetCommands returns list of supported commands
-    GetCommands() []Command
-}
+One request carries a single command and any number of items, so installing or checking several packages is a single plugin call:
 
-// PluginInfo contains plugin metadata
-type PluginInfo struct {
-    Name        string            `json:"name"`
-    Version     string            `json:"version"`
-    Description string            `json:"description"`
-    Author      string            `json:"author"`
-    Website     string            `json:"website"`
-    License     string            `json:"license"`
-    Tags        []string          `json:"tags"`
-    Platforms   []Platform        `json:"platforms"`
-    Commands    []Command         `json:"commands"`
-    Config      ConfigSchema      `json:"config"`
+```json
+{
+  "api_version": 2,
+  "command": "install",
+  "target_command": "",
+  "items": [
+    { "id": "git", "packages": ["git"] },
+    { "id": "curl", "packages": ["curl"] }
+  ],
+  "settings": {},
+  "environment": {
+    "os": "linux",
+    "distribution": "ubuntu",
+    "version": "24.04",
+    "arch": "amd64",
+    "desktop": "gnome"
+  },
+  "options": {
+    "dry_run": false,
+    "unattended": false,
+    "scope": ""
+  }
 }
 ```
 
-## 🔧 Plugin Development
+- `api_version`: required integer (`2`).
+- `command`: command name to run.
+- `target_command`: used when `command` is `"describe"`.
+- `items`: array of provider-specific JSON objects. Package managers typically use `sdk.PackagesItem` (`{id, packages, options}`).
+- `settings`: optional provider-wide JSON object.
+- `environment`: host `{os, distribution, version, arch, desktop}` metadata.
+- `options`: `{dry_run, unattended, scope}` per-call execution options (`scope` is `"user"`, `"system"`, `"machine"`, or empty).
 
-### Creating a New Plugin
+### Response format (NDJSON)
+
+The plugin appends one JSON `sdk.Event` per line to `events.ndjson`:
+
+- `progress` events (`{"type":"progress","item":"...","message":"...","percent":10}`): progress updates; non-empty messages are also mirrored to stderr.
+- `result` events (`{"type":"result","item":"git","status":"installed","version":"...","changes":[...],"data":{...},"error":""}`): one per requested item.
+
+Result statuses (`sdk.ResultStatus`):
+
+`installed`, `already_installed`, `removed`, `not_installed`, `upgraded`, `planned`, `skipped`, `failed`.
+
+Structured mutation records in `changes` (`sdk.Change`) have the shape `{kind, action, name, version, detail}`.
+
+If a plugin exits `0` but leaves any requested item without a `result` event, the CLI synthesizes a `failed` result for that item and returns an error (`describe` and `schema` are exempt).
+
+### Standard commands and removed v1 APIs
+
+Standard protocol v2 commands (`sdk.Command*`):
+
+- `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, `schema`.
+- Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `package-manager-docker` adds `pull`, `restart`, `remove-engine`, `compose`, and others; package managers with a separate index refresh step add `update`).
+- The old v1 standard commands `remove` and `update` (for package upgrades) are replaced by `uninstall` and `upgrade`.
+
+Removed with no compatibility layer (pre-1.0):
+
+- `PluginSetupInput` / `PluginSetupOutput`
+- `sdk.HandleArgs` and argv command dispatch
+- `ParseVerificationArgs` (replaced by `sdk.VerificationFromOptions`)
+
+### Protocol version checks
+
+- The CLI refuses any plugin that reports a newer `api_version` than `sdk.APIVersion` (prompting the user to upgrade `devex`).
+- When a plugin reports an older or missing `api_version`, the CLI automatically downloads an updated release from the registry when online; offline or failed updates return an actionable `*sdk.PluginAPIVersionError`.
+- A plugin refuses any request whose `api_version` differs from its own and exits non-zero.
+
+### Inline flag parsing (`ParseFlagArgs` and `RequestFromArgs`)
+
+When CLI callers (`devex plugin run`, templates, and catalog plugin steps) convert argv tokens into a v2 `Request`:
+
+- Flag values must be inline: `--key=value` or `-k=value`.
+- A bare `--flag` means `true` (so `--cask docker` sets `cask: true` and keeps `docker` as an item, not `cask: "docker"`).
+- Repeating a value flag builds a list.
+- Dashes in flag keys become underscores (`--with-volumes` becomes `with_volumes`).
+- Positional tokens become `PackagesItem` entries.
+
+## Writing a plugin with `sdk.Provider`
+
+Use `sdk.NewProvider[Item, Settings](info)` to decode typed items and settings, register handlers, and serve requests from `main()` with `sdk.Serve`:
+
 ```go
 package main
 
 import (
-    "context"
-    "github.com/jameswlane/devex/packages/shared/plugin-sdk/pkg/interfaces"
-    "github.com/jameswlane/devex/packages/shared/plugin-sdk/pkg/config"
-    "github.com/jameswlane/devex/packages/shared/plugin-sdk/pkg/logging"
+	"context"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-type MyPlugin struct {
-    config *config.Config
-    logger logging.Logger
+type MyItem struct {
+	sdk.PackagesItem
 }
 
-func (p *MyPlugin) GetInfo() interfaces.PluginInfo {
-    return interfaces.PluginInfo{
-        Name:        "my-plugin",
-        Version:     "1.0.0",
-        Description: "Example plugin implementation",
-        Author:      "Your Name",
-        License:     "Apache-2.0",
-        Platforms:   []interfaces.Platform{interfaces.Linux, interfaces.MacOS},
-        Commands: []interfaces.Command{
-            {
-                Name:        "install",
-                Description: "Install packages",
-                Usage:       "install [packages...]",
-            },
-        },
-    }
+type MySettings struct {
+	Purge bool `json:"purge,omitempty"`
 }
 
-func (p *MyPlugin) IsCompatible() bool {
-    // Check if plugin can run on current system
-    return p.checkSystemRequirements()
-}
+func NewMyPlugin() *sdk.Provider[MyItem, MySettings] {
+	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
+		Name:        "package-manager-example",
+		Version:     "0.1.0",
+		Description: "Example protocol v2 plugin",
+		Commands: []sdk.PluginCommand{
+			{
+				Name:        sdk.CommandInstall,
+				Description: "Install packages",
+				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeSystem},
+			},
+			{
+				Name:        sdk.CommandUninstall,
+				Description: "Uninstall packages",
+				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeSystem},
+			},
+		},
+	}
 
-func (p *MyPlugin) Execute(ctx context.Context, command string, args []string) error {
-    switch command {
-    case "install":
-        return p.handleInstall(ctx, args)
-    case "remove":
-        return p.handleRemove(ctx, args)
-    default:
-        return interfaces.ErrCommandNotFound
-    }
+	p := sdk.NewProvider[MyItem, MySettings](info)
+	p.Handle(sdk.CommandInstall, func(ctx context.Context, cc *sdk.CommandContext, items []MyItem, settings MySettings) ([]sdk.Result, error) {
+		cc.Progress("", "Installing packages", 10)
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:   item.ID,
+				Status: sdk.StatusInstalled,
+				Changes: []sdk.Change{{Kind: "package", Action: "installed", Name: item.ID}},
+			})
+		}
+		return results, nil
+	})
+	return p
 }
 
 func main() {
-    plugin := &MyPlugin{
-        config: config.Load("my-plugin"),
-        logger: logging.New("my-plugin"),
-    }
-
-    interfaces.RunPlugin(plugin)
+	sdk.Serve(NewMyPlugin())
 }
 ```
 
-### Configuration Management
-```go
-// Load plugin configuration
-cfg := config.Load("plugin-name")
+See `packages/package-manager-apk/main.go` for a complete package-manager implementation.
 
-// Get configuration values with defaults
-port := cfg.GetIntWithDefault("server.port", 8080)
-debug := cfg.GetBoolWithDefault("debug", false)
-hosts := cfg.GetStringSlice("allowed.hosts")
+## Testing plugins
 
-// Validate configuration
-if err := cfg.Validate(schema); err != nil {
-    return fmt.Errorf("invalid configuration: %w", err)
-}
-```
+Use the [`sdktest`](sdktest/README.md) package:
 
-### Logging
-```go
-// Create structured logger
-logger := logging.New("plugin-name")
-
-// Log with context
-logger.Info("Starting plugin",
-    logging.String("version", "1.0.0"),
-    logging.Int("port", 8080),
-)
-
-logger.Error("Operation failed",
-    logging.Error(err),
-    logging.String("operation", "install"),
-)
-
-// Debug logging (respects debug configuration)
-logger.Debug("Processing package",
-    logging.String("package", "example"),
-    logging.Duration("elapsed", elapsed),
-)
-```
-
-### Error Handling
-```go
-import "github.com/jameswlane/devex/packages/shared/plugin-sdk/pkg/errors"
-
-// Standard error types
-var (
-    ErrPackageNotFound = errors.New("package not found")
-    ErrInvalidConfig   = errors.New("invalid configuration")
-    ErrSystemIncompatible = errors.New("system not compatible")
-)
-
-// Create contextual errors
-func (p *Plugin) installPackage(name string) error {
-    if !p.packageExists(name) {
-        return errors.Wrapf(ErrPackageNotFound, "package %s", name)
-    }
-
-    if err := p.download(name); err != nil {
-        return errors.Wrapf(err, "failed to download %s", name)
-    }
-
-    return nil
-}
-```
-
-## 🧪 Testing
-
-### Testing Utilities
-```go
-import (
-    "testing"
-    "github.com/jameswlane/devex/packages/shared/plugin-sdk/pkg/testing"
-)
-
-func TestPluginInstall(t *testing.T) {
-    // Create test plugin instance
-    plugin := testing.NewMockPlugin()
-
-    // Set up test expectations
-    plugin.ExpectCommand("install").
-        WithArgs("example-package").
-        Returns(nil)
-
-    // Execute test
-    err := plugin.Execute(context.Background(), "install", []string{"example-package"})
-    assert.NoError(t, err)
-
-    // Verify expectations
-    plugin.AssertExpectations(t)
-}
-
-func TestConfigurationLoading(t *testing.T) {
-    // Create temporary config for testing
-    configPath := testing.CreateTempConfig(t, map[string]interface{}{
-        "debug": true,
-        "timeout": 30,
-    })
-    defer os.Remove(configPath)
-
-    // Load and test configuration
-    cfg := config.LoadFromPath(configPath)
-    assert.True(t, cfg.GetBool("debug"))
-    assert.Equal(t, 30, cfg.GetInt("timeout"))
-}
-```
-
-### Mock Implementations
-```go
-// Mock plugin for testing
-type MockPlugin struct {
-    testing.MockPlugin
-    commands map[string]func([]string) error
-}
-
-// Mock configuration for testing
-cfg := testing.NewMockConfig(map[string]interface{}{
-    "api_key": "test-key",
-    "endpoint": "https://api.example.com",
-})
-```
-
-## 📚 Plugin Types
-
-### Package Manager Plugins
-```go
-type PackageManager interface {
-    Plugin
-
-    // Package operations
-    Install(ctx context.Context, packages []string) error
-    Remove(ctx context.Context, packages []string) error
-    Update(ctx context.Context) error
-    Search(ctx context.Context, query string) ([]Package, error)
-
-    // Repository management
-    AddRepository(ctx context.Context, repo Repository) error
-    RemoveRepository(ctx context.Context, name string) error
-}
-```
+- `sdktest.NewRequest` / `sdktest.RunProvider` / `sdktest.DescribeProvider` run a `sdk.RequestHandler` in-process over a real per-run `--request`/`--response` file pair.
+- `sdktest.RunBinary` and `sdktest.PluginInfo` test compiled plugin binaries out-of-process.
+- `sdktest.NewRecorder` fakes native executables (`apt-get`, `dnf`, `sudo`, etc.) and isolates `HOME`/XDG paths for deterministic command-contract tests.
 
 #### `is-installed` result contract
 
-`devex status`, uninstall and dependency checks ask a package-manager plugin
-whether specific packages are installed by running
-`devex-plugin-<name> is-installed <pkg>...`. The exit status must distinguish
-three outcomes:
+`devex status`, uninstall, and dependency checks send an `is-installed` request with one item per package. The plugin must distinguish three outcomes:
 
-| Outcome | Plugin returns | Exit status | DevEx reports |
-|---|---|---|---|
-| All packages installed | `nil` | `0` | `healthy` (installed) |
-| The query ran and some packages are absent | `&sdk.NotInstalledError{Packages: missing}` | `3` (`sdk.ExitCodeNotInstalled`) | `not_installed` |
-| The query itself failed (manager missing, database locked, bad input) | any other error | non-zero, not `3` | `error`; uninstall keeps its tracking record |
+| Outcome | Handler returns | Result status | DevEx reports |
+| --- | --- | --- | --- |
+| Package is installed | `sdk.Result{Item: id, Status: sdk.StatusInstalled}`, `nil` error | `installed` (exit `0`) | `healthy` (installed) |
+| Query ran and package is absent | `sdk.Result{Item: id, Status: sdk.StatusNotInstalled}`, `nil` error | `not_installed` (exit `0`) | `not_installed` |
+| Query itself failed (manager missing, database locked, bad input) | non-nil error (or `sdk.StatusFailed` result) | `failed` (non-zero exit) | `error`; uninstall keeps its tracking record |
 
-`sdk.HandleArgs` maps a returned `NotInstalledError` to exit status `3` and
-writes a `DEVEX_NOT_INSTALLED={"packages":[...]}` line to stderr. The host
-decodes that line back into `*sdk.NotInstalledError`, so callers check it with
-`errors.As`. Never report a failed query as absence, and don't call `os.Exit`
-from the handler: return the error and let `HandleArgs` choose the status.
+Callers inspect `resp.MissingItems()` for absent item IDs. Never report a failed query as `not_installed`, and do not call `os.Exit` from a handler — return results and errors and let `sdk.Serve` write the response stream and choose the exit status.
 
-### Desktop Environment Plugins
-```go
-type DesktopEnvironment interface {
-    Plugin
-
-    // Theme and appearance
-    ApplyTheme(ctx context.Context, theme Theme) error
-    SetWallpaper(ctx context.Context, path string) error
-
-    // Configuration
-    SetSetting(ctx context.Context, key, value string) error
-    GetSetting(ctx context.Context, key string) (string, error)
-}
-```
-
-### System Tool Plugins
-```go
-type SystemTool interface {
-    Plugin
-
-    // Tool-specific operations
-    Configure(ctx context.Context, config ToolConfig) error
-    GetStatus(ctx context.Context) (ToolStatus, error)
-
-    // Service management
-    Start(ctx context.Context) error
-    Stop(ctx context.Context) error
-    Restart(ctx context.Context) error
-}
-```
+When invoked via `devex plugin run <plugin> is-installed <pkg>...`, the CLI exits non-zero if `resp.MissingItems()` is non-empty so shell conditionals continue to work.
 
 ## 🚀 Quick Start
 
@@ -447,8 +327,9 @@ aliases, and CI detection. Plugins call `sdk.Unattended()` to read this contract
 keeps existing interactive behavior. No positional arguments or metadata fields
 are required, so existing plugin entry points remain compatible.
 
-Go hosts can use `sdk.WithUnattended(ctx)` with every `ExecutePlugin*` entry point,
-or set `ExecutionRequest.Unattended` for a scoped operation. An unattended plugin
+Go hosts can use `sdk.WithUnattended(ctx)` or `Request.Options.Unattended` with
+`ExecutableManager.Run` and `sdk.RunBinary`, or set `ExecutionRequest.Unattended`
+for a scoped operation. An unattended plugin
 always gets EOF on stdin. A scoped operation gets EOF instead of an inherited
 terminal or file, but keeps in-memory input such as a file body piped to `tee`.
 The SDK also passes the environment
@@ -496,10 +377,7 @@ trust configuration, verification policy, and installed plugin validation.
 
 ## Describing changes before they run
 
-`<plugin> --describe <command> [args...]` asks a plugin what a command would
-change without changing anything. The plugin prints one JSON `Description` on
-stdout and exits 0. DevEx's setup Confirmation screen shows it with the same
-detail as a catalog entry.
+A `describe` request (`command: "describe"`, `target_command: "<command>"`, `options: {dry_run: true, unattended: true}`) asks a plugin what a command would change without changing anything. The plugin emits one `result` event whose `data` field holds a JSON `sdk.Description` (with status `planned`, or `already_installed` when `already_satisfied` is true) and exits `0`. DevEx's setup Confirmation screen, `devex install --dry-run`, and `--describe` output stay unchanged.
 
 ```json
 {
@@ -524,40 +402,30 @@ detail as a catalog entry.
 - `downloads` carry the same `ArtifactVerification` the command checks before it uses the file.
 - `notes` are things the user should know, such as logging out for a new group.
 
-To support it, implement `sdk.Describer`. Write the command once against
-`*sdk.Changes`, so the description comes from the same code path that runs:
+To support it, register a `sdk.DescribeHandler[Item, Settings]` with `Provider.HandleDescribe`. Write the command once against `*sdk.Changes`, so the description comes from the same code path that runs:
 
 ```go
 func (p *Plugin) ensureInstalled(ctx context.Context, changes *sdk.Changes) error {
-    if installed() {
-        return nil // nothing recorded: already_satisfied
-    }
-    changes.Download(sdk.PlannedDownload{URL: url, Verification: verification})
-    return changes.Do(sdk.PlannedAction{Kind: sdk.ActionShell, Target: "sh install.sh", Scope: sdk.ScopeUser},
-        func() error { return runInstaller(ctx) }) // skipped when describing
+	if installed() {
+		return nil // nothing recorded: already_satisfied
+	}
+	changes.Download(sdk.PlannedDownload{URL: url, Verification: verification})
+	return changes.Do(sdk.PlannedAction{Kind: sdk.ActionShell, Target: "sh install.sh", Scope: sdk.ScopeUser},
+		func() error { return runInstaller(ctx) }) // skipped when describing
 }
 
-func (p *Plugin) Describe(ctx context.Context, command string, args []string) (sdk.Description, error) {
-    if command != "ensure-installed" {
-        return sdk.Description{}, sdk.ErrDescribeUnsupported
-    }
-    changes := sdk.NewChanges(true)
-    if err := p.ensureInstalled(ctx, changes); err != nil {
-        return sdk.Description{}, err
-    }
-    return changes.Description(p.Info().Name, command, args), nil
+func (p *Plugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, _ []MyItem, _ MySettings) (sdk.Description, error) {
+	if targetCommand != sdk.CommandEnsureInstalled {
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+	changes := sdk.NewChanges(true)
+	if err := p.ensureInstalled(ctx, changes); err != nil {
+		return sdk.Description{}, err
+	}
+	return changes.Description(p.Info().Name, targetCommand, nil), nil
 }
 ```
 
-`sdk.HandleArgs` routes `--describe`, sends anything the plugin prints while
-describing to stderr, runs it unattended, and sets `supports_describe` in
-`--plugin-info`. Hosts only call `--describe` on plugins that advertise it, so
-plugins built with an older SDK are never asked. A command the plugin can't
-describe exits with status 3 (`sdk.DescribeUnsupportedExitCode`). The host then
-shows the step as "not previewed". Read-only probes such as `which mise` are
-fine while describing; downloads, package changes and file writes belong inside
-`Changes.Do`. Test it with `sdktest`: a describe call must record no mutating
-native calls.
+`Provider` routes `command: "describe"` to the registered describe handler, runs it unattended, and sets `supports_describe: true` in `Provider.Info()` (returned by `--plugin-info`). Hosts only send `describe` to plugins that advertise `supports_describe`. A command the plugin cannot describe returns `sdk.ErrDescribeUnsupported`, which exits with status `3` (`sdk.DescribeUnsupportedExitCode`). The host then shows the step as "not previewed". Read-only probes such as `which mise` are fine while describing; downloads, package changes and file writes belong inside `Changes.Do`. Test it with `sdktest.DescribeProvider`: a describe call must record no mutating native calls.
 
-Hosts call `ExecutableManager.DescribePlugin`, which never elevates or reads
-stdin, and returns `sdk.ErrDescribeUnsupported` for plugins without support.
+Hosts call `ExecutableManager.DescribePlugin(ctx, pluginName, req)`, which never elevates or reads stdin, and returns `sdk.ErrDescribeUnsupported` for plugins without support. Users can also inspect a plugin's plan from the CLI with `devex plugin run <plugin> describe <command> [args...]`.

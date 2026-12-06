@@ -21,7 +21,7 @@ var _ = Describe("ExecutableManager plugin filter", func() {
 		root := GinkgoT().TempDir()
 		marker := filepath.Join(root, "ran")
 		source := filepath.Join(root, "source")
-		Expect(os.WriteFile(source, []byte(fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"name\":\"demo\",\"version\":\"1\"}'\nfi\n", marker)), 0o700)).To(Succeed())
+		Expect(os.WriteFile(source, []byte(fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"api_version\":2,\"name\":\"demo\",\"version\":\"1\"}'\nfi\n", marker)), 0o700)).To(Succeed())
 		manager := sdk.NewExecutableManager(filepath.Join(root, "plugins"))
 		Expect(manager.InstallPlugin(source, "demo")).To(Succeed())
 		denied := errors.New("denied by policy")
@@ -34,7 +34,8 @@ var _ = Describe("ExecutableManager plugin filter", func() {
 
 		Expect(manager.DiscoverPluginsWithContext(context.Background())).To(Succeed())
 		Expect(manager.ListPluginsWithContext(context.Background())).NotTo(HaveKey("demo"))
-		Expect(manager.ExecutePluginWithIO(context.Background(), "demo", []string{"run"}, sdk.OperationIO{})).To(MatchError(denied))
+		_, err := manager.Run(context.Background(), "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{})
+		Expect(err).To(MatchError(denied))
 		Expect(marker).NotTo(BeAnExistingFile())
 
 		manager.SetPluginFilter(nil)

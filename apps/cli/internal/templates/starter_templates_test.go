@@ -124,7 +124,7 @@ var _ = Describe("Shipped lifecycle templates", func() {
 				Expect(err).NotTo(HaveOccurred(), string(action))
 				for _, step := range plan.Steps {
 					if action == templates.LifecycleMaintain && step.Request.Plugin == "package-manager-mise" {
-						Expect(step.Request.Command).To(Equal("update"), "maintain step %s must upgrade mise tools instead of re-running install", step.ID)
+						Expect(step.Request.Command).To(Equal("upgrade"), "maintain step %s must upgrade mise tools instead of re-running install", step.ID)
 						// Older mise plugins ignore update's arguments and upgrade every tool (#596).
 						Expect(step.Request.MinPluginVersion).To(Equal("0.2.9"), "maintain step %s must require a mise plugin that honors update arguments", step.ID)
 					}

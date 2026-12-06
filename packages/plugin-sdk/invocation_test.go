@@ -25,7 +25,7 @@ var _ = Describe("user plugin invocation", func() {
 		Expect(os.WriteFile(native, []byte("#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$USER\"\n"), 0o700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nshift 4\n[ \"$1\" = -- ] && shift\nPATH=/usr/bin:/bin\nexport PATH\ncd /\nexec \"$@\"\n"), 0o700)).To(Succeed())
 		source := filepath.Join(root, "source")
-		Expect(os.WriteFile(source, []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"name\":\"demo\",\"version\":\"1\",\"commands\":[{\"name\":\"run\",\"privilege\":{\"scope\":\"user\"}}]}'\n exit 0\nfi\nexec native\n"), 0o700)).To(Succeed())
+		Expect(os.WriteFile(source, []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"api_version\":2,\"name\":\"demo\",\"version\":\"1\",\"commands\":[{\"name\":\"run\",\"privilege\":{\"scope\":\"user\"}}]}'\n exit 0\nfi\nexec native\n"), 0o700)).To(Succeed())
 		GinkgoT().Setenv("PATH", bin)
 		GinkgoT().Setenv("SUDO_USER", "builder")
 		manager := sdk.NewExecutableManager(filepath.Join(root, "plugins"))
@@ -41,7 +41,8 @@ var _ = Describe("user plugin invocation", func() {
 		dir, err := os.Getwd()
 		Expect(err).NotTo(HaveOccurred())
 		var output bytes.Buffer
-		Expect(manager.ExecutePluginWithIO(context.Background(), "demo", []string{"run"}, sdk.OperationIO{Stdout: &output})).To(Succeed())
+		_, err = manager.Run(context.Background(), "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: &output}})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(output.String()).To(Equal(dir + "\nbuilder\n"))
 	})
 
@@ -56,7 +57,7 @@ var _ = Describe("user plugin invocation", func() {
 		Expect(os.MkdirAll(subDir, 0o700)).To(Succeed())
 
 		source := filepath.Join(root, "source")
-		script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"name\":\"demo\",\"version\":\"1\"}'\n exit 0\nfi\nprintf '%s\\n%s\\n%s\\n' \"$(pwd -P)\" \"${VIRTUAL_ENV:-}\" \"${DEVEX_INHERITED_TEST:-}\"\n"
+		script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"api_version\":2,\"name\":\"demo\",\"version\":\"1\"}'\n exit 0\nfi\nprintf '%s\\n%s\\n%s\\n' \"$(pwd -P)\" \"${VIRTUAL_ENV:-}\" \"${DEVEX_INHERITED_TEST:-}\"\n"
 		Expect(os.WriteFile(source, []byte(script), 0o700)).To(Succeed())
 
 		GinkgoT().Setenv("DEVEX_INHERITED_TEST", "kept")
@@ -66,11 +67,12 @@ var _ = Describe("user plugin invocation", func() {
 		Expect(manager.InstallPlugin(source, "demo")).To(Succeed())
 
 		var output bytes.Buffer
-		Expect(manager.ExecutePluginWithOptions(context.Background(), "demo", []string{"run"}, sdk.PluginRunOptions{
+		_, err = manager.Run(context.Background(), "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{
 			IO:  sdk.OperationIO{Stdout: &output},
 			Env: []string{"VIRTUAL_ENV=/tmp/venv"},
 			Dir: "nested",
-		})).To(Succeed())
+		})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(output.String()).To(Equal(subDir + "\n/tmp/venv\nkept\n"))
 	})
 
@@ -88,7 +90,7 @@ var _ = Describe("user plugin invocation", func() {
 		Expect(os.WriteFile(native, []byte("#!/bin/sh\nprintf '%s\\n%s\\n' \"$(pwd -P)\" \"${VIRTUAL_ENV:-}\"\n"), 0o700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nshift 4\n[ \"$1\" = -- ] && shift\nPATH=/usr/bin:/bin\nexport PATH\ncd /\nexec \"$@\"\n"), 0o700)).To(Succeed())
 		source := filepath.Join(root, "source")
-		Expect(os.WriteFile(source, []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"name\":\"demo\",\"version\":\"1\",\"commands\":[{\"name\":\"run\",\"privilege\":{\"scope\":\"user\"}}]}'\n exit 0\nfi\nexec native\n"), 0o700)).To(Succeed())
+		Expect(os.WriteFile(source, []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"api_version\":2,\"name\":\"demo\",\"version\":\"1\",\"commands\":[{\"name\":\"run\",\"privilege\":{\"scope\":\"user\"}}]}'\n exit 0\nfi\nexec native\n"), 0o700)).To(Succeed())
 
 		GinkgoT().Setenv("PATH", bin)
 		GinkgoT().Setenv("SUDO_USER", "builder")
@@ -105,11 +107,12 @@ var _ = Describe("user plugin invocation", func() {
 		sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{}
 
 		var output bytes.Buffer
-		Expect(manager.ExecutePluginWithOptions(context.Background(), "demo", []string{"run"}, sdk.PluginRunOptions{
+		_, err = manager.Run(context.Background(), "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{
 			IO:  sdk.OperationIO{Stdout: &output},
 			Env: []string{"VIRTUAL_ENV=/tmp/venv"},
 			Dir: workDir,
-		})).To(Succeed())
+		})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(output.String()).To(Equal(workDir + "\n/tmp/venv\n"))
 	})
 
@@ -120,13 +123,13 @@ var _ = Describe("user plugin invocation", func() {
 		root := GinkgoT().TempDir()
 		marker := filepath.Join(root, "ran")
 		source := filepath.Join(root, "source")
-		script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"name\":\"demo\",\"version\":\"1\"}'\n exit 0\nfi\ntouch " + marker + "\n"
+		script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"api_version\":2,\"name\":\"demo\",\"version\":\"1\"}'\n exit 0\nfi\ntouch " + marker + "\n"
 		Expect(os.WriteFile(source, []byte(script), 0o700)).To(Succeed())
 
 		manager := sdk.NewExecutableManager(filepath.Join(root, "plugins"))
 		Expect(manager.InstallPlugin(source, "demo")).To(Succeed())
 
-		err := manager.ExecutePluginWithOptions(context.Background(), "demo", []string{"run"}, sdk.PluginRunOptions{
+		_, err := manager.Run(context.Background(), "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{
 			Env: []string{"NOT_AN_ASSIGNMENT"},
 		})
 		Expect(err).To(MatchError(ContainSubstring("NAME=value")))

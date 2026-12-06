@@ -506,7 +506,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 Run `devex plugin run desktop-kde describe` to print the exact
 `configure` commands as JSON without changing settings or requiring a desktop
 session. Setup displays this plan disabled by default and requires opt-in.
-Setup passes `configure --expected-plan HASH` to reject settings that differ
+Setup passes `configure --expected-plan=HASH` to reject settings that differ
 from the accepted preview.
 
 See [font package mappings and exact install previews](FONT_PACKAGES.md) for

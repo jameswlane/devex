@@ -124,7 +124,7 @@ var _ = Describe("GNOME Font Manager", func() {
 				defer cancel()
 
 				// This should fail quickly due to context timeout
-				err := fm.ConfigureFonts(ctx, []string{"JetBrains Mono"})
+				_, err := fm.ConfigureFonts(ctx, []string{"JetBrains Mono"})
 				// We expect this to either succeed quickly or fail due to timeout
 				// The important thing is it respects the context
 				_ = err // We don't assert on the error since it depends on system state
@@ -136,14 +136,14 @@ var _ = Describe("GNOME Font Manager", func() {
 		Context("when invalid arguments are provided", func() {
 			It("should validate font arguments in InstallFonts", func() {
 				invalidArgs := []string{"valid-font", "invalid;font"}
-				err := fm.InstallFonts(ctx, invalidArgs)
+				err := fm.InstallFonts(ctx, invalidArgs, "", false)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid font argument"))
 			})
 
 			It("should validate font arguments in ConfigureFonts", func() {
 				invalidArgs := []string{"font`rm -rf /`"}
-				err := fm.ConfigureFonts(ctx, invalidArgs)
+				_, err := fm.ConfigureFonts(ctx, invalidArgs)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid font name"))
 			})

@@ -1,28 +1,33 @@
 package main
 
-// Build timestamp: 2025-09-06
-
 import (
-	"fmt"
-	"os"
-
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var version = "dev" // Set by goreleaser
 
-// NewDebPlugin creates a new DEB plugin
+// NewDebPlugin creates a new DEB plugin wired for protocol v2.
 func NewDebPlugin() *DebInstaller {
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-deb",
 		Version:     version,
 		Description: "Debian package (.deb) installer for local and remote packages",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "deb", "debian", "ubuntu", "dpkg"},
+		Provides:    []string{"deb"},
+		Roles:       []string{"package-manager"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
-				Name:        "install",
+				Name:        sdk.CommandEnsureInstalled,
+				Description: "Ensure .deb packages are installed",
+				Usage:       "Install any requested .deb packages with automatic dependency resolution",
+			},
+			{
+				Name:        sdk.CommandInstall,
 				Description: "Install .deb packages from file or URL",
 				Usage:       "Install one or more .deb packages with automatic dependency resolution",
 				Flags: map[string]string{
@@ -33,12 +38,27 @@ func NewDebPlugin() *DebInstaller {
 				},
 			},
 			{
-				Name:        "remove",
-				Description: "Remove installed packages",
+				Name:        sdk.CommandUninstall,
+				Description: "Uninstall installed packages",
 				Usage:       "Remove packages installed via dpkg",
 				Flags: map[string]string{
 					"purge": "Remove packages and their configuration files",
 				},
+			},
+			{
+				Name:        sdk.CommandIsInstalled,
+				Description: "Check if packages are installed",
+				Usage:       "Report per-item installed or not_installed status",
+			},
+			{
+				Name:        sdk.CommandUpgrade,
+				Description: "Upgrade .deb packages from file or URL",
+				Usage:       "Upgrade one or more .deb packages",
+			},
+			{
+				Name:        sdk.CommandList,
+				Description: "List installed dpkg packages",
+				Usage:       "List installed packages known to dpkg",
 			},
 			{
 				Name:        "info",
@@ -56,11 +76,6 @@ func NewDebPlugin() *DebInstaller {
 				Usage:       "Check if a .deb package can be installed and list missing dependencies",
 			},
 			{
-				Name:        "is-installed",
-				Description: "Check if a package is installed",
-				Usage:       "Returns exit code 0 if package is installed, 1 if not",
-			},
-			{
 				Name:        "extract",
 				Description: "Extract .deb package contents without installing",
 				Usage:       "Extract package contents to a specified directory",
@@ -71,22 +86,14 @@ func NewDebPlugin() *DebInstaller {
 		},
 	}
 
-	return &DebInstaller{
+	installer := &DebInstaller{
 		PackageManagerPlugin: sdk.NewPackageManagerPlugin(info, "dpkg"),
 		logger:               sdk.NewDefaultLogger(false),
 	}
+	installer.initProvider(info)
+	return installer
 }
 
 func main() {
-	plugin := NewDebPlugin()
-
-	// Handle args with panic recovery
-	defer func() {
-		if r := recover(); r != nil {
-			fmt.Fprintf(os.Stderr, "Plugin panic recovered: %v\n", r)
-			os.Exit(1)
-		}
-	}()
-
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewDebPlugin())
 }

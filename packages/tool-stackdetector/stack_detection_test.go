@@ -7,7 +7,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	main "github.com/jameswlane/devex/packages/tool-stackdetector"
 )
 
@@ -16,14 +15,7 @@ var _ = Describe("Stack Detection", func() {
 	var tempDir string
 
 	BeforeEach(func() {
-		info := sdk.PluginInfo{
-			Name:        "tool-stackdetector",
-			Version:     "test",
-			Description: "Test stackdetector plugin",
-		}
-		plugin = &main.StackDetectorPlugin{
-			BasePlugin: sdk.NewBasePlugin(info),
-		}
+		plugin = main.NewStackDetectorPlugin()
 
 		// Create temporary directory for testing
 		var err error

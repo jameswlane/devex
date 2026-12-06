@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,6 +31,17 @@ var pantheonFakes = []string{"gsettings", "dconf"}
 // gset is the recorded call for `gsettings set schema key value`.
 func gset(schema, key, value string) sdktest.Call {
 	return sdktest.Call{Args: []string{"set", schema, key, value}}
+}
+
+func runPantheon(plugin *PantheonPlugin, command string, settings *PantheonSettings, items ...PantheonItem) (sdk.Response, error) {
+	b := sdktest.NewRequest(command)
+	if settings != nil {
+		b = b.Settings(settings)
+	}
+	for _, item := range items {
+		b = b.Item(item)
+	}
+	return sdktest.RunProvider(context.Background(), plugin, b.Build())
 }
 
 var _ = Describe("Pantheon command contracts", func() {
@@ -111,14 +123,17 @@ var _ = Describe("Pantheon command contracts", func() {
 		{
 			command: "configure",
 			routes: func() {
-				Expect(plugin.Execute("configure", nil)).To(Succeed())
+				resp, err := runPantheon(plugin, "configure", nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Changes).To(HaveLen(len(configureCalls)))
 				Expect(recorder.Calls("gsettings")).To(Equal(configureCalls))
 			},
 			fails: func() {
 				// Configuration is best-effort: a failed key is reported and the rest still apply.
 				fail("gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", "elementary")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure", nil)).To(Succeed())
+					_, err := runPantheon(plugin, "configure", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set org.gnome.desktop.interface.gtk-theme: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(Equal(configureCalls))
@@ -128,7 +143,8 @@ var _ = Describe("Pantheon command contracts", func() {
 			command: "set-background",
 			routes: func() {
 				wallpaper := fixture("wall.png", "image")
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(Succeed())
+				_, err := runPantheon(plugin, "set-background", &PantheonSettings{Wallpaper: wallpaper})
+				Expect(err).NotTo(HaveOccurred())
 				uri := "file://" + wallpaper
 				Expect(recorder.Calls("gsettings")).To(Equal([]sdktest.Call{
 					gset("org.gnome.desktop.background", "picture-uri", uri),
@@ -139,20 +155,23 @@ var _ = Describe("Pantheon command contracts", func() {
 			fails: func() {
 				wallpaper := fixture("wall.png", "image")
 				fail("gsettings", "set", "org.gnome.desktop.background", "picture-uri", "file://"+wallpaper)
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(MatchError("failed to set wallpaper: exit status 42"))
+				_, err := runPantheon(plugin, "set-background", &PantheonSettings{Wallpaper: wallpaper})
+				Expect(err).To(MatchError("failed to set wallpaper: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(HaveLen(1))
 			},
 		},
 		{
 			command: "configure-dock",
 			routes: func() {
-				Expect(plugin.Execute("configure-dock", nil)).To(Succeed())
+				_, err := runPantheon(plugin, "configure-dock", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal(dockCalls))
 			},
 			fails: func() {
 				fail("gsettings", "set", "net.launchpad.plank.dock.settings", "theme", "Gtk+")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-dock", nil)).To(Succeed())
+					_, err := runPantheon(plugin, "configure-dock", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set net.launchpad.plank.dock.settings.theme: exit status 42"))
 				Expect(output).To(ContainSubstring("Plank may not be installed or running"))
@@ -162,13 +181,15 @@ var _ = Describe("Pantheon command contracts", func() {
 		{
 			command: "configure-wingpanel",
 			routes: func() {
-				Expect(plugin.Execute("configure-wingpanel", nil)).To(Succeed())
+				_, err := runPantheon(plugin, "configure-wingpanel", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal(wingpanelCalls))
 			},
 			fails: func() {
 				fail("gsettings", "set", "io.elementary.desktop.wingpanel", "use-transparency", "true")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-wingpanel", nil)).To(Succeed())
+					_, err := runPantheon(plugin, "configure-wingpanel", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set io.elementary.desktop.wingpanel.use-transparency: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(Equal(wingpanelCalls))
@@ -177,13 +198,15 @@ var _ = Describe("Pantheon command contracts", func() {
 		{
 			command: "apply-theme",
 			routes: func() {
-				Expect(plugin.Execute("apply-theme", []string{"io.elementary.stylesheet.blueberry"})).To(Succeed())
+				_, err := runPantheon(plugin, "apply-theme", &PantheonSettings{Theme: "io.elementary.stylesheet.blueberry"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal([]sdktest.Call{
 					gset("org.gnome.desktop.interface", "gtk-theme", "io.elementary.stylesheet.blueberry"),
 					gset("org.gnome.desktop.interface", "cursor-theme", "elementary"),
 				}))
 				recorder.Reset()
-				Expect(plugin.Execute("apply-theme", []string{"Papirus-Icons"})).To(Succeed())
+				_, err = runPantheon(plugin, "apply-theme", nil, PantheonItem{Theme: "Papirus-Icons"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal([]sdktest.Call{
 					gset("org.gnome.desktop.interface", "gtk-theme", "Papirus-Icons"),
 					gset("org.gnome.desktop.interface", "icon-theme", "Papirus-Icons"),
@@ -191,7 +214,8 @@ var _ = Describe("Pantheon command contracts", func() {
 			},
 			fails: func() {
 				fail("gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", "Adwaita")
-				Expect(plugin.Execute("apply-theme", []string{"Adwaita"})).To(MatchError("failed to set GTK theme: exit status 42"))
+				_, err := runPantheon(plugin, "apply-theme", &PantheonSettings{Theme: "Adwaita"})
+				Expect(err).To(MatchError("failed to set GTK theme: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(HaveLen(1))
 			},
 		},
@@ -199,7 +223,8 @@ var _ = Describe("Pantheon command contracts", func() {
 			command: "backup",
 			routes: func() {
 				recorder.Script("dconf", []string{"dump", "/io/elementary/"}, sdktest.Response{Stdout: "[files/preferences]\ndefault-viewmode='list'\n"})
-				Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+				_, err := runPantheon(plugin, "backup", &PantheonSettings{BackupDir: fixtures})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("dconf")).To(Equal(dumps))
 				backups, err := filepath.Glob(filepath.Join(fixtures, "pantheon-settings-*.conf"))
 				Expect(err).NotTo(HaveOccurred())
@@ -208,7 +233,8 @@ var _ = Describe("Pantheon command contracts", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(string(content)).To(ContainSubstring("\n# Schema: /io/elementary/\n[files/preferences]\ndefault-viewmode='list'\n"))
 
-				Expect(plugin.Execute("backup", nil)).To(Succeed())
+				_, err = runPantheon(plugin, "backup", nil)
+				Expect(err).NotTo(HaveOccurred())
 				defaults, err := filepath.Glob(filepath.Join(sdk.PathsForHome("").Backups(), "pantheon", "pantheon-settings-*.conf"))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(defaults).To(HaveLen(1))
@@ -219,7 +245,8 @@ var _ = Describe("Pantheon command contracts", func() {
 				recorder.Script("dconf", []string{"dump", "/org/gnome/desktop/"}, sdktest.Response{Stdout: "[interface]\nclock-show-seconds=true\n"})
 				fail("dconf", "dump", "/io/elementary/")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+					_, err := runPantheon(plugin, "backup", &PantheonSettings{BackupDir: fixtures})
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to dump /io/elementary/: exit status 42"))
 				Expect(recorder.Calls("dconf")).To(Equal(dumps))
@@ -239,7 +266,8 @@ var _ = Describe("Pantheon command contracts", func() {
 				backup := fixture("backup.conf", "# Schema: /io/elementary/\n[files/preferences]\n")
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+					_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Restoring from backup: " + backup + "\n"))
 				Expect(output).To(ContainSubstring("Continue? [y/N]: "))
@@ -248,11 +276,21 @@ var _ = Describe("Pantheon command contracts", func() {
 			fails: func() {
 				backup := fixture("backup.conf", "[/]\n")
 				sdktest.CloseStdin(GinkgoT())
-				Expect(plugin.Execute("restore", []string{backup})).To(MatchError(ContainSubstring("failed to read user input")))
+				_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
+				Expect(err).To(MatchError(ContainSubstring("failed to read user input")))
 				noNativeCalls()
 			},
 		},
 	}
+
+	It("declares protocol v2 metadata", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(Equal([]string{"pantheon"}))
+		Expect(info.Roles).To(Equal([]string{"desktop"}))
+		Expect(info.Requires).To(BeEmpty())
+		Expect(info.Schemas).To(BeEmpty())
+	})
 
 	It("has a contract for every advertised command", func() {
 		covered := make([]string, 0, len(contracts))
@@ -266,6 +304,22 @@ var _ = Describe("Pantheon command contracts", func() {
 		It("routes "+contract.command+" with its current native dispatch", contract.routes)
 		It("reports native failures from "+contract.command, contract.fails)
 	}
+
+	It("honors dry_run without running native commands", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("configure").DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		noNativeCalls()
+	})
+
+	It("describes configure without running native commands", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("configure").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Plugin).To(Equal("desktop-pantheon"))
+		Expect(desc.Actions).To(HaveLen(len(configureCalls)))
+		noNativeCalls()
+	})
 
 	// #300: restore loads each backed-up schema with `dconf load <schema>`, its
 	// section on stdin.
@@ -282,7 +336,8 @@ var _ = Describe("Pantheon command contracts", func() {
 			backup := fixture("backup.conf", "\n# Schema: /io/elementary/\n"+section)
 			sdktest.ProvideStdin(GinkgoT(), "y\n")
 			capture()
-			Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+			_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("dconf")).To(Equal([]sdktest.Call{load("/io/elementary/")}))
 			// The schema's own section reaches dconf load, without the schema header.
 			Expect(recorder.Stdin("dconf", load("/io/elementary/").Args)).To(Equal([]string{section}))
@@ -294,7 +349,8 @@ var _ = Describe("Pantheon command contracts", func() {
 			recorder.Script("dconf", []string{"dump", "/org/gnome/desktop/"}, sdktest.Response{Stdout: desktop})
 			recorder.Script("dconf", []string{"dump", "/net/launchpad/plank/"}, sdktest.Response{Stdout: plank})
 			// /io/elementary/ dumps nothing, so restore has nothing to load for it.
-			Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+			_, err := runPantheon(plugin, "backup", &PantheonSettings{BackupDir: fixtures})
+			Expect(err).NotTo(HaveOccurred())
 			backups, err := filepath.Glob(filepath.Join(fixtures, "pantheon-settings-*.conf"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(backups).To(HaveLen(1))
@@ -302,7 +358,8 @@ var _ = Describe("Pantheon command contracts", func() {
 			recorder.Reset()
 			capture()
 			sdktest.ProvideStdin(GinkgoT(), "y\n")
-			Expect(plugin.Execute("restore", backups)).To(Succeed())
+			_, err = runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backups[0]})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("dconf")).To(Equal([]sdktest.Call{load("/org/gnome/desktop/"), load("/net/launchpad/plank/")}))
 			Expect(recorder.Stdin("dconf", load("/org/gnome/desktop/").Args)).To(Equal([]string{desktop}))
 			Expect(recorder.Stdin("dconf", load("/net/launchpad/plank/").Args)).To(Equal([]string{plank}))
@@ -313,7 +370,9 @@ var _ = Describe("Pantheon command contracts", func() {
 			fail("dconf", "load", "/io/elementary/")
 			sdktest.ProvideStdin(GinkgoT(), "y\n")
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute("restore", []string{backup}) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(context.Background(), sdktest.NewRequest("restore").Settings(&PantheonSettings{BackupFile: backup}).Build(), nil)
+			})
 			Expect(err).To(MatchError("restored 2 of 3 schemas; failed: /io/elementary/: exit status 42"))
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
 			Expect(output).To(ContainSubstring("✗ Failed to restore /io/elementary/: exit status 42"))
@@ -325,7 +384,8 @@ var _ = Describe("Pantheon command contracts", func() {
 			func(content, message string) {
 				backup := fixture("backup.conf", content)
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
-				Expect(plugin.Execute("restore", []string{backup})).To(MatchError("invalid backup " + backup + ": " + message))
+				_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
+				Expect(err).To(MatchError("invalid backup " + backup + ": " + message))
 				noNativeCalls()
 			},
 			Entry("empty file", "", `no settings to restore; the backup has no non-empty "# Schema:" sections`),
@@ -341,14 +401,15 @@ var _ = Describe("Pantheon command contracts", func() {
 	It("rejects successful but empty dumps without replacing an existing backup", func() {
 		existing := filepath.Join(fixtures, "pantheon-settings-"+time.Now().Format("2006-01-02")+".conf")
 		Expect(os.WriteFile(existing, []byte("previous backup"), 0600)).To(Succeed())
-		err := plugin.Execute("backup", []string{fixtures})
+		_, err := runPantheon(plugin, "backup", &PantheonSettings{BackupDir: fixtures})
 		Expect(err).To(MatchError(ContainSubstring("no settings to restore")))
 		Expect(recorder.Calls("dconf")).To(Equal(dumps))
 		Expect(os.ReadFile(existing)).To(BeEquivalentTo("previous backup"))
 	})
+
 	It("fails backup without writing a file when no schema can be dumped", func() {
 		recorder.Fallback("dconf", sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
-		err := plugin.Execute("backup", []string{fixtures})
+		_, err := plugin.ExecuteRequest(context.Background(), sdktest.NewRequest("backup").Settings(&PantheonSettings{BackupDir: fixtures}).Build(), nil)
 		Expect(err).To(MatchError("failed to back up Pantheon settings: no schema could be dumped: exit status 42"))
 		Expect(sdk.ExitStatus(err)).To(Equal(42))
 		Expect(recorder.Calls("dconf")).To(Equal(dumps))
@@ -362,7 +423,9 @@ var _ = Describe("Pantheon command contracts", func() {
 		func(command, operation string, calls func() []sdktest.Call) {
 			recorder.Fallback("gsettings", sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(context.Background(), sdk.NewRequest(command), nil)
+			})
 			Expect(err).To(MatchError(HavePrefix(fmt.Sprintf("%s applied no settings: all %d writes failed: exit status 42", operation, len(calls())))))
 			// The native failure is wrapped, so the plugin exits with its status.
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
@@ -381,7 +444,9 @@ var _ = Describe("Pantheon command contracts", func() {
 				recorder.Script("gsettings", call.Args, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 			}
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = runPantheon(plugin, command, nil)
+			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(output).To(ContainSubstring("onfiguration complete!"))
 			Expect(recorder.Calls("gsettings")).To(Equal(all))
@@ -392,33 +457,37 @@ var _ = Describe("Pantheon command contracts", func() {
 	)
 
 	It("rejects an unknown command without native calls", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := runPantheon(plugin, "unknown", nil)
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		noNativeCalls()
 	})
 
 	It("requires a Pantheon session without contacting a live desktop", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
-		Expect(plugin.Execute("configure", nil)).To(MatchError("pantheon desktop environment is not available on this system"))
+		_, err := runPantheon(plugin, "configure", nil)
+		Expect(err).To(MatchError("pantheon desktop environment is not available on this system"))
 		noNativeCalls()
 	})
 
 	DescribeTable("validates input before native calls",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(command string, settings *PantheonSettings, message string) {
+			_, err := runPantheon(plugin, command, settings)
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			noNativeCalls()
 		},
 		Entry("missing wallpaper", "set-background", nil, "please provide a path"),
-		Entry("absent wallpaper", "set-background", []string{"/nonexistent/wall.png"}, "wallpaper file not found"),
+		Entry("absent wallpaper", "set-background", &PantheonSettings{Wallpaper: "/nonexistent/wall.png"}, "wallpaper file not found"),
 		Entry("missing theme", "apply-theme", nil, "please provide a theme name"),
 		Entry("missing backup", "restore", nil, "please provide path to backup file"),
-		Entry("absent backup", "restore", []string{"/nonexistent/backup.conf"}, "backup file not found"),
+		Entry("absent backup", "restore", &PantheonSettings{BackupFile: "/nonexistent/backup.conf"}, "backup file not found"),
 	)
 
 	It("does not restore when the confirmation is declined", func() {
 		backup := fixture("backup.conf", "[/]\n")
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
-			Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+			_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
+			Expect(err).NotTo(HaveOccurred())
 		})
 		Expect(output).To(ContainSubstring("Restore cancelled."))
 		noNativeCalls()

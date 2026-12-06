@@ -52,13 +52,14 @@ var _ = Describe("Artifact integrity", func() {
 		_, err := VerifyArtifact(context.Background(), path, ArtifactVerification{SignatureURL: server.URL, PublicKeyPath: "missing-key"})
 		Expect(err).To(HaveOccurred())
 	})
-	It("round trips plugin metadata flags and rejects missing values", func() {
+	It("round trips plugin metadata flags and rejects an unknown policy", func() {
 		expected := ArtifactVerification{Policy: "required", SHA256: "digest", SignatureURL: "url", PublicKeyPath: "key", Fingerprint: "fingerprint"}
-		rest, actual, err := ParseVerificationArgs(append(expected.Arguments(), "artifact"))
+		options, rest, _ := ParseFlagArgs(append(expected.Arguments(), "artifact"))
+		actual, err := VerificationFromOptions(ArtifactVerification{}, options)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(actual).To(Equal(expected))
 		Expect(rest).To(Equal([]string{"artifact"}))
-		_, _, err = ParseVerificationArgs([]string{"--sha256"})
-		Expect(err).To(HaveOccurred())
+		_, err = VerificationFromOptions(ArtifactVerification{}, map[string]any{"verification_policy": "sometimes"})
+		Expect(err).To(MatchError(ContainSubstring("unknown verification policy")))
 	})
 })

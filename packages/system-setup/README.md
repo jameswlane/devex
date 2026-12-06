@@ -81,7 +81,7 @@ system:
 `devex plugin run system-setup dock` orders and removes Dock items from the `dock:`
 section of `system/macos/config.yaml`. DevEx reads
 `~/.config/devex/config/system/macos/config.yaml` first, then the shipped
-defaults; `--config FILE` reads another file.
+defaults; `--config=FILE` reads another file.
 
 ```yaml
 dock:
@@ -112,7 +112,7 @@ dock:
   `~/.local/share/devex/backups/system/com.apple.dock-<time>.plist`, writes
   the new preferences with `defaults import com.apple.dock`, and runs
   `killall Dock`. Restore a backup with
-  `devex plugin run system-setup dock --restore <backup.plist>`.
+  `devex plugin run system-setup dock --restore=<backup.plist>`.
 - It uses only the `defaults` and `killall` commands that ship with macOS
   (no dockutil), in the user's session, without administrator rights.
   Verified on macOS 26 (Apple silicon).
@@ -122,7 +122,7 @@ dock:
 `devex plugin run system-setup spotlight` turns Spotlight indexing on or off
 per volume and keeps directories out of the index, from the `spotlight:`
 section of `system/macos/config.yaml`. It reads the same files as `dock`, and
-`--config FILE` reads another file. The shipped default is `spotlight: null`,
+`--config=FILE` reads another file. The shipped default is `spotlight: null`,
 so nothing changes until you set it.
 
 ```yaml
@@ -162,7 +162,7 @@ spotlight:
 - Each apply that changes something writes
   `~/.local/share/devex/backups/system/spotlight-<time>.json`, listing the
   previous indexing state of each switched volume and the directories DevEx
-  added. `devex plugin run system-setup spotlight --restore <file>` switches
+  added. `devex plugin run system-setup spotlight --restore=<file>` switches
   those volumes back and removes only those directories. If an apply fails
   part way, the changes it made are still recorded.
 - Tested on macOS 15 and 26 (GitHub-hosted Apple silicon runners, with the

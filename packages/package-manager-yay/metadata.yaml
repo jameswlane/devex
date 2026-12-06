@@ -21,7 +21,16 @@ platforms:
       - arm64
 # SDK Compatibility
 sdk_version: "1.0.0"
-api_version: "v1"
+api_version: 2
+# Protocol v2 Manifest
+provides:
+  - yay
+roles:
+  - package-manager
+requires:
+  - git
+  - base-devel
+schemas: []
 # Dependencies & Conflicts
 dependencies:
   - package-manager-pacman

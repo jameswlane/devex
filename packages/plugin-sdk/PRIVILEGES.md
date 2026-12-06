@@ -175,10 +175,17 @@ Use `NewAuthorizationRequiredError(reason, cause)` or
 results without manually setting the no-process sentinel.
 
 SDK plugin dispatch transports typed diagnostics as JSON stderr lines and keeps
-the native exit error available through errors.As/Unwrap. Only the last 64 KiB of
+the native exit error available through `errors.As`/`Unwrap`. Only the last 64 KiB of
 stderr is retained for decoding; full stderr still streams to the caller.
-ExitStatus preserves native status, and HandleArgs maps negative signal exit
-codes to process exit 1. Plugin diagnostics are advisory and originate in trusted
+`ExitStatus` preserves native status, and `sdk.Serve` (`sdk.RunWithContext`) maps
+non-positive exit codes (such as negative signal statuses) to process exit `1`.
+Because requests and responses travel via `--request` and `--response` files in
+a private per-run directory (`0700`, files `0600`) rather than stdin/stdout,
+stdin, stdout, and stderr remain attached to the terminal across sudo elevation
+and on Windows. When running elevated on Unix for a `ScopeUser` command, the SDK
+chowns the run directory and transport files to the resolved user, and the
+plugin opens the pre-created response file with `O_WRONLY|O_APPEND` (without
+`O_CREATE`) so it preserves ownership. Plugin diagnostics are advisory and originate in trusted
 plugin processes. sudo's environment reset/secure_path still applies; this
 contract guarantees account HOME/USER/LOGNAME, not arbitrary DEVEX_* variables or
 a caller-supplied PATH. Hosts needing an allowlist can implement it in their

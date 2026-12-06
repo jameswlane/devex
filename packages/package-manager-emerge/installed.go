@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,52 +11,72 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleIsInstalled distinguishes a successful empty query from native failures.
-func (p *EmergePlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
-	}
-	for _, pkg := range args {
-		if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
-			return fmt.Errorf("invalid package name: %q", pkg)
-		}
-	}
+func (p *EmergePlugin) queryInstalled(ctx context.Context, packages []string) (map[string]bool, error) {
 	native, err := exec.LookPath("portageq")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	native, err = filepath.Abs(native)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dir, err := os.Getwd()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var query []string
 	var output bytes.Buffer
-	installed := make(map[string]bool)
-	for _, pkg := range args {
+	installed := make(map[string]bool, len(packages))
+	for _, pkg := range packages {
 		output.Reset()
-		query = append([]string{"match", "/"}, pkg)
-		err = sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: native, Args: query, Dir: dir}, sdk.OperationIO{Stdout: &output, Stderr: os.Stderr})
+		query := []string{"match", "/", pkg}
+		err = sdk.RunOperation(ctx, sdk.ExecutionRequest{
+			Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+			Name:      native,
+			Args:      query,
+			Dir:       dir,
+		}, sdk.OperationIO{Stdout: &output, Stderr: os.Stderr})
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		installed[pkg] = strings.TrimSpace(output.String()) != ""
 	}
+	return installed, nil
+}
 
-	var missing []string
-	for _, pkg := range args {
-		if !installed[pkg] {
-			missing = append(missing, pkg)
+// handleIsInstalled distinguishes a successful empty query from native failures.
+func (p *EmergePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []EmergeItem, _ EmergeSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	packages, err := collectEmergePackages(items)
+	if err != nil {
+		return nil, err
+	}
+	installed, err := p.queryInstalled(ctx, packages)
+	if err != nil {
+		return nil, err
+	}
+
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allPresent := true
+		for _, pkg := range item.effectivePackages() {
+			if !installed[pkg] {
+				allPresent = false
+				break
+			}
 		}
+		status := sdk.StatusInstalled
+		if !allPresent {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
 	}
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
-	}
-	return nil
+	return results, nil
 }

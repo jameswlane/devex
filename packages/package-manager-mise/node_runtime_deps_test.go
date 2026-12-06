@@ -24,16 +24,14 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		restores []func()
 	)
 
-	newPlugin := func() *main.MisePlugin {
-		p := &main.MisePlugin{
-			PackageManagerPlugin: sdk.NewPackageManagerPlugin(sdk.PluginInfo{Name: "package-manager-mise", Version: "test"}, "mise"),
-		}
-		p.InitLogger(sdk.NewDefaultLogger(false))
-		return p
+	installTools := func(tools ...string) error {
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, tools...))
+		return err
 	}
 
 	BeforeEach(func() {
-		plugin = newPlugin()
+		plugin = main.NewMisePlugin()
+		plugin.InitLogger(sdk.NewDefaultLogger(false))
 		GinkgoT().Setenv("MISE_LOCAL", "0")
 		libDir = GinkgoT().TempDir()
 		restores = []func(){
@@ -50,7 +48,6 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		}
 	})
 
-	// writeELF writes a minimal ELF64 shared-object header for machine.
 	writeELF := func(path string, machine elf.Machine) {
 		header := make([]byte, 64)
 		copy(header, elf.ELFMAG)
@@ -69,7 +66,6 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		writeELF(filepath.Join(libDir, "x86_64-linux-gnu", "libatomic.so.1"), elf.EM_X86_64)
 	}
 
-	// fakeLdconfig makes `ldconfig -p` list libatomic.so.1 at path.
 	fakeLdconfig := func(path string) {
 		if runtime.GOOS == "windows" {
 			Skip("the fake ldconfig is a shell script")
@@ -83,7 +79,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 	It("installs libatomic1 with apt-get before mise installs node", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@lts", "npm:@google/gemini-cli@latest"})).To(Succeed())
+		Expect(installTools("node@lts", "npm:@google/gemini-cli@latest")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 			{Args: []string{"install", "-y", "libatomic1"}, ElevationRequested: true},
@@ -97,7 +93,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 		recorder.Script("apt-get", []string{"install", "-y", "libatomic1"}, sdktest.Response{ExitCode: 100})
 
-		err := plugin.HandleInstall(context.Background(), []string{"node@lts"})
+		err := installTools("node@lts")
 
 		Expect(err).To(MatchError(ContainSubstring("run `sudo apt-get install -y libatomic1` and retry")))
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
@@ -111,7 +107,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 	It("uses dnf's libatomic package on Fedora", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "dnf")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@25"})).To(Succeed())
+		Expect(installTools("node@25")).To(Succeed())
 
 		Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{
 			{Args: []string{"install", "-y", "libatomic"}, ElevationRequested: true},
@@ -122,7 +118,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		provideLibatomic()
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@lts"})).To(Succeed())
+		Expect(installTools("node@lts")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 		Expect(recorder.Calls("mise")).To(HaveLen(1))
@@ -131,7 +127,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 	It("treats mise's nodejs alias like node (#738)", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"nodejs@lts"})).To(Succeed())
+		Expect(installTools("nodejs@lts")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 			{Args: []string{"install", "-y", "libatomic1"}, ElevationRequested: true},
@@ -141,8 +137,8 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 	It("leaves node@system, which uses the Node already installed, alone (#738)", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@system"})).To(Succeed())
-		Expect(plugin.HandleInstall(context.Background(), []string{"nodejs@system"})).To(Succeed())
+		Expect(installTools("node@system")).To(Succeed())
+		Expect(installTools("nodejs@system")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})
@@ -151,7 +147,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		writeELF(filepath.Join(libDir, "i386-linux-gnu", "libatomic.so.1"), elf.EM_386)
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@lts"})).To(Succeed())
+		Expect(installTools("node@lts")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(HaveLen(1))
 	})
@@ -172,7 +168,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		Expect(x32.Close()).To(Succeed())
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@lts"})).To(Succeed())
+		Expect(installTools("node@lts")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(HaveLen(1))
 	})
@@ -186,7 +182,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		Expect(os.Symlink(filepath.Join(dir, "libatomic.so.1.2.0"), filepath.Join(dir, "libatomic.so.1"))).To(Succeed())
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@lts"})).To(Succeed())
+		Expect(installTools("node@lts")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(HaveLen(1))
 	})
@@ -197,7 +193,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		fakeLdconfig(optLib)
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@lts"})).To(Succeed())
+		Expect(installTools("node@lts")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 		Expect(recorder.Calls("mise")).To(HaveLen(1))
@@ -207,7 +203,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		fakeLdconfig(filepath.Join(libDir, "missing", "libatomic.so.1"))
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@lts"})).To(Succeed())
+		Expect(installTools("node@lts")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(HaveLen(1))
 	})
@@ -215,9 +211,9 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 	It("leaves node pins below 25, which do not need libatomic, alone", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@24", "npm:cline@latest"})).To(Succeed())
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@22.19.0"})).To(Succeed())
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@v24.13.0"})).To(Succeed())
+		Expect(installTools("node@24", "npm:cline@latest")).To(Succeed())
+		Expect(installTools("node@22.19.0")).To(Succeed())
+		Expect(installTools("node@v24.13.0")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})
@@ -225,7 +221,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 	It("leaves tools other than node alone", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"go@latest"})).To(Succeed())
+		Expect(installTools("go@latest")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})
@@ -234,7 +230,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		restores = append(restores, main.SetTargetOS("darwin"))
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(plugin.HandleInstall(context.Background(), []string{"node@lts"})).To(Succeed())
+		Expect(installTools("node@lts")).To(Succeed())
 
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})

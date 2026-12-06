@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -13,25 +14,38 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-// operationContract pins the exact native argv and elevation of one advertised
-// command that runs nix-env.
 type operationContract struct {
 	command    string
-	args       []string
+	items      []sdk.PackagesItem
 	nativeArgv []string
 	elevated   bool
-	// executable is the native binary; empty means nix-env.
 	executable string
 }
 
+func pkgItems(pkgs ...string) []sdk.PackagesItem {
+	items := make([]sdk.PackagesItem, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		items = append(items, sdk.PackagesItem{ID: pkg, Packages: []string{pkg}})
+	}
+	return items
+}
+
+func buildReq(command string, items ...sdk.PackagesItem) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, item := range items {
+		b.Item(item)
+	}
+	return b.Build()
+}
+
 var contracts = []operationContract{
-	{command: "upgrade", nativeArgv: []string{"--upgrade"}, elevated: false},
-	{command: "install", args: []string{"git", "vim"}, nativeArgv: []string{"--install", "git", "vim"}},
-	{command: "remove", args: []string{"git", "vim"}, nativeArgv: []string{"--uninstall", "git", "vim"}},
+	{command: sdk.CommandUpgrade, nativeArgv: []string{"--upgrade"}, elevated: false},
+	{command: sdk.CommandInstall, items: pkgItems("git", "vim"), nativeArgv: []string{"--install", "git", "vim"}},
+	{command: sdk.CommandUninstall, items: pkgItems("git", "vim"), nativeArgv: []string{"--uninstall", "git", "vim"}},
 	{command: "update", nativeArgv: []string{"--update"}, executable: "nix-channel"},
-	{command: "update", args: []string{"nixpkgs", "unstable"}, nativeArgv: []string{"--update", "nixpkgs", "unstable"}, executable: "nix-channel"},
-	{command: "search", args: []string{"firefox", "vim"}, nativeArgv: []string{"--query", "--available", "firefox", "vim"}},
-	{command: "list", nativeArgv: []string{"--query", "--installed"}},
+	{command: "update", items: pkgItems("nixpkgs", "unstable"), nativeArgv: []string{"--update", "nixpkgs", "unstable"}, executable: "nix-channel"},
+	{command: "search", items: pkgItems("firefox", "vim"), nativeArgv: []string{"--query", "--available", "firefox", "vim"}},
+	{command: sdk.CommandList, nativeArgv: []string{"--query", "--installed"}},
 }
 
 var _ = Describe("NIXPKGS command contracts", func() {
@@ -52,8 +66,17 @@ var _ = Describe("NIXPKGS command contracts", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	}
 
+	It("exposes protocol v2 manifest fields", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Name).To(Equal("package-manager-nixpkgs"))
+		Expect(info.Provides).To(Equal([]string{"nixpkgs"}))
+		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.SupportsDescribe).To(BeTrue())
+	})
+
 	It("has a contract for every advertised command", func() {
-		covered := []string{"is-installed"}
+		covered := []string{sdk.CommandEnsureInstalled, sdk.CommandIsInstalled}
 		for _, contract := range contracts {
 			if !slices.Contains(covered, contract.command) {
 				covered = append(covered, contract.command)
@@ -66,15 +89,19 @@ var _ = Describe("NIXPKGS command contracts", func() {
 		contract := contract
 		executable := executableFor(contract)
 		It(fmt.Sprintf("honors the exact native argv and elevation for %s", contract.command), func() {
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(contract.command, contract.items...))
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls(executable)).To(Equal([]sdktest.Call{{
 				Args:               contract.nativeArgv,
 				ElevationRequested: contract.elevated,
 			}}))
+			if len(contract.items) > 0 && contract.command != "search" {
+				Expect(resp.Results).To(HaveLen(len(contract.items)))
+			}
 		})
 
 		It(fmt.Sprintf("advertises the execution privilege used by %s", contract.command), func() {
-			privilege := sdk.PluginOperationPrivilege(plugin.Info(), []string{contract.command})
+			privilege := sdk.PluginOperationPrivilege(plugin.Info(), buildReq(contract.command, contract.items...))
 			Expect(privilege).NotTo(BeNil())
 			scope := sdk.ScopeUser
 			if contract.elevated {
@@ -85,40 +112,89 @@ var _ = Describe("NIXPKGS command contracts", func() {
 
 		It(fmt.Sprintf("propagates the native exit status from %s", contract.command), func() {
 			recorder.Script(executable, contract.nativeArgv, sdktest.Response{ExitCode: 42, Stderr: executable + " failed\n"})
-			err := plugin.Execute(contract.command, contract.args)
-			Expect(err).To(MatchError(ContainSubstring("exit status 42")))
-			Expect(sdk.ExitStatus(err)).To(Equal(42))
+			var stdout, stderr bytes.Buffer
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(contract.command, contract.items...), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(42))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("exit status 42")))
 			Expect(recorder.Calls(executable)).To(HaveLen(1))
 		})
 
 		It(fmt.Sprintf("does not launch %s after cancellation", contract.command), func() {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			Expect(plugin.ExecuteContext(ctx, contract.command, contract.args)).To(MatchError(context.Canceled))
+			_, err := plugin.ExecuteRequest(ctx, buildReq(contract.command, contract.items...), nil)
+			Expect(err).To(MatchError(context.Canceled))
 			expectNoNativeCalls()
 		})
 	}
 
+	It("batches multiple items into one nix-env install call and supports targeted upgrade", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Items(
+				sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+				sdk.PackagesItem{ID: "tools", Packages: []string{"curl", "jq"}},
+			).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(resp.Results[1].Changes).To(HaveLen(2))
+
+		upgradeResp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandUpgrade, pkgItems("git", "vim")...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(upgradeResp.Results).To(HaveLen(2))
+		Expect(upgradeResp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+		Expect(recorder.Calls("nix-env")).To(Equal([]sdktest.Call{
+			{Args: []string{"--install", "git", "curl", "jq"}},
+			{Args: []string{"--upgrade", "git", "vim"}},
+		}))
+	})
+
+	It("honors dry_run without calling nix-env or nix-channel", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+			Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}, sdk.PackagesItem{ID: "vim", Packages: []string{"vim"}}).
+			DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+		expectNoNativeCalls()
+	})
+
+	It("describes install and upgrade without calling nix-env", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, pkgItems("git")...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(1))
+		Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
+		expectNoNativeCalls()
+	})
+
 	DescribeTable("rejects invalid input without invoking nix-env",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(command string, items []sdk.PackagesItem, message string) {
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command, items...))
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			expectNoNativeCalls()
 		},
-		Entry("install without packages", "install", nil, "no packages specified"),
-		Entry("remove without packages", "remove", nil, "no packages specified"),
-		Entry("install with an option-like package", "install", []string{"--attr"}, "invalid package name"),
-		Entry("remove with a blank package", "remove", []string{""}, "invalid package name"),
+		Entry("install without packages", sdk.CommandInstall, nil, "no packages specified"),
+		Entry("uninstall without packages", sdk.CommandUninstall, nil, "no packages specified"),
+		Entry("install with an option-like package", sdk.CommandInstall, pkgItems("--attr"), "invalid package name"),
+		Entry("uninstall with a blank package", sdk.CommandUninstall, pkgItems(""), "invalid package name"),
 		Entry("search without a term", "search", nil, "no search term specified"),
-		Entry("search with an option-like term", "search", []string{"git", "--json"}, "invalid search term"),
-		Entry("list with arguments", "list", []string{"git"}, "list takes no arguments"),
-		Entry("update with an option-like channel", "update", []string{"--list"}, "invalid channel name"),
-		Entry("update with a blank channel", "update", []string{" "}, "invalid channel name"),
+		Entry("search with an option-like term", "search", pkgItems("git", "--json"), "invalid search term"),
+		Entry("list with arguments", sdk.CommandList, pkgItems("git"), "list takes no arguments"),
+		Entry("update with an option-like channel", "update", pkgItems("--list"), "invalid channel name"),
+		Entry("update with a blank channel", "update", pkgItems(" "), "invalid channel name"),
 	)
 
 	It("never requests elevation for user-profile operations, even when unattended", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		for _, contract := range contracts {
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+			req := buildReq(contract.command, contract.items...)
+			req.Options.Unattended = true
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(Succeed())
 		}
 		calls := append(recorder.Calls("nix-env"), recorder.Calls("nix-channel")...)
 		for _, call := range calls {
@@ -129,14 +205,16 @@ var _ = Describe("NIXPKGS command contracts", func() {
 	})
 
 	It("rejects an unknown command", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("unknown"))
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		expectNoNativeCalls()
 	})
+
 	It("upgrades unattended with exact argv and closed stdin", func() {
 		GinkgoT().Setenv("CI", "true")
 		sdktest.CloseStdin(GinkgoT())
-		Expect(plugin.Execute("upgrade", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).Unattended(true).Build())
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("nix-env")).To(Equal([]sdktest.Call{{Args: []string{"--upgrade"}, ElevationRequested: false}}))
 	})
-
 })

@@ -51,7 +51,11 @@ var describePluginStep = func(ctx context.Context, plugins *bootstrap.PluginBoot
 	if plugins == nil {
 		return sdk.Description{}, errPluginsNotReady
 	}
-	return plugins.DescribePlugin(ctx, step.plugin, step.command, step.args)
+	req, err := sdk.RequestFromArgs(step.command, step.args)
+	if err != nil {
+		return sdk.Description{}, err
+	}
+	return plugins.DescribePlugin(ctx, step.plugin, req)
 }
 
 var errPluginsNotReady = errors.New("plugins are not installed yet")

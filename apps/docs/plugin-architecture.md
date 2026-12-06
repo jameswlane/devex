@@ -48,7 +48,7 @@ Handle installation and management of software packages.
 
 **Examples**: `package-manager-apt`, `package-manager-brew`, `package-manager-choco`
 
-**Commands**: `install`, `remove`, `update`, `search`, `list`
+**Commands**: `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, `schema` (plus manager-specific commands such as `search` or `update`)
 
 ### 2. Desktop Environment Plugins
 
@@ -101,15 +101,29 @@ requiredPlugins := []string{
 5. Make executable and cache locally
 ```
 
-### 4. Command Registration
+### 4. Protocol v2 Execution and Version Checks
 
-Plugins register their commands with the main CLI:
+DevEx discovers each plugin's manifest by invoking `<plugin> --plugin-info`, which prints JSON including `api_version: 2`, `commands`, `supports_describe`, and per-command privilege metadata.
+
+To execute a command, the CLI writes a JSON `sdk.Request` (`api_version`, `command`, `target_command`, `items`, `settings`, `environment`, `options`) into a private temporary run directory (`0700`, files `0600`) and invokes:
 
 ```bash
-# Plugin commands are available as subcommands
-devex package-manager-apt install firefox
-devex desktop-gnome set-background ~/wallpaper.jpg
-devex system-linux configure-shell zsh
+devex-plugin-<name> --request <dir>/request.json --response <dir>/events.ndjson
+```
+
+The request does not use stdin, and structured NDJSON events (`progress` and per-item `result` lines) go to `events.ndjson`. `stdin`, `stdout`, and `stderr` stay attached to the terminal so interactive prompts and sudo work normally across Unix and Windows. If a plugin exits `0` without reporting a `result` for a requested item, the CLI marks that item `failed` (`describe` and `schema` are exempt).
+
+Version compatibility is strict:
+- The CLI refuses plugins reporting a newer `api_version` than it supports.
+- When an installed plugin reports an older `api_version`, the CLI downloads an updated release from the registry (when online) or fails with an actionable error.
+- Plugins refuse requests whose `api_version` differs from their own.
+
+Users can invoke installed plugins directly through `devex plugin run`:
+
+```bash
+devex plugin run package-manager-apt install firefox
+devex plugin run desktop-gnome apply-theme Adwaita-dark
+devex plugin run tool-stackdetector detect --path=.
 ```
 
 ## Plugin Development
@@ -119,34 +133,39 @@ devex system-linux configure-shell zsh
 1. **Initialize Plugin Structure**:
 
 ```bash
-mkdir packages/plugins/my-plugin
-cd packages/plugins/my-plugin
+mkdir packages/my-plugin
+cd packages/my-plugin
 
 # Create go.mod
-go mod init github.com/jameswlane/devex/packages/plugins/my-plugin
+go mod init github.com/jameswlane/devex/packages/my-plugin
 
 # Add SDK dependency
-go mod edit -require github.com/jameswlane/devex/packages/shared/plugin-sdk@latest
-go mod edit -replace github.com/jameswlane/devex/packages/shared/plugin-sdk=../../shared/plugin-sdk
+go mod edit -require github.com/jameswlane/devex/packages/plugin-sdk@latest
+go mod edit -replace github.com/jameswlane/devex/packages/plugin-sdk=../plugin-sdk
 ```
 
-2. **Implement Plugin Interface**:
+2. **Implement a Protocol v2 Provider**:
 
 ```go
 package main
 
 import (
+    "context"
     "fmt"
-    "os"
-    sdk "github.com/jameswlane/devex/packages/shared/plugin-sdk"
+    sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-type MyPlugin struct {
-    *sdk.BasePlugin
+var version = "dev"
+
+type MyItem struct {
+    sdk.PackagesItem
 }
 
-func NewMyPlugin() *MyPlugin {
+type MySettings struct{}
+
+func NewMyPlugin() *sdk.Provider[MyItem, MySettings] {
     info := sdk.PluginInfo{
+        APIVersion:  sdk.APIVersion,
         Name:        "my-plugin",
         Version:     version,
         Description: "My custom plugin",
@@ -159,24 +178,23 @@ func NewMyPlugin() *MyPlugin {
         },
     }
 
-    return &MyPlugin{
-        BasePlugin: sdk.NewBasePlugin(info),
-    }
-}
-
-func (p *MyPlugin) Execute(command string, args []string) error {
-    switch command {
-    case "hello":
+    prov := sdk.NewProvider[MyItem, MySettings](info)
+    prov.Handle("hello", func(ctx context.Context, cc *sdk.CommandContext, items []MyItem, _ MySettings) ([]sdk.Result, error) {
         fmt.Println("Hello from my plugin!")
-        return nil
-    default:
-        return fmt.Errorf("unknown command: %s", command)
-    }
+        if len(items) == 0 {
+            return []sdk.Result{{Item: "hello", Status: sdk.StatusInstalled}}, nil
+        }
+        results := make([]sdk.Result, 0, len(items))
+        for _, item := range items {
+            results = append(results, sdk.Result{Item: item.ID, Status: sdk.StatusInstalled})
+        }
+        return results, nil
+    })
+    return prov
 }
 
 func main() {
-    plugin := NewMyPlugin()
-    sdk.HandleArgs(plugin, os.Args[1:])
+    sdk.Serve(NewMyPlugin())
 }
 ```
 
@@ -364,18 +382,19 @@ task lint
 ### Core Interfaces
 
 ```go
-// Plugin - Basic plugin interface
-type Plugin interface {
+// RequestHandler is implemented by sdk.Provider[Item, Settings].
+type RequestHandler interface {
     Info() PluginInfo
-    Execute(command string, args []string) error
+    ExecuteRequest(ctx context.Context, req Request, emitter *EventEmitter) ([]Result, error)
 }
 
-// DesktopPlugin - Desktop environment plugins
-type DesktopPlugin interface {
-    Plugin
-    IsAvailable() bool
-    GetDesktopEnvironment() string
-}
+// CommandHandler handles one command with decoded typed items and provider settings.
+type CommandHandler[Item any, Settings any] func(
+    ctx context.Context,
+    cc *CommandContext,
+    items []Item,
+    settings Settings,
+) ([]Result, error)
 ```
 
 ### Helper Functions

@@ -9,86 +9,213 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// GitPlugin implements the Git configuration plugin
-type GitPlugin struct {
-	*sdk.BasePlugin
+// GitItem is a typed per-item payload accepted by tool-git commands.
+type GitItem struct {
+	ID       string   `json:"id,omitempty"`
+	Packages []string `json:"packages,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Email    string   `json:"email,omitempty"`
+	Alias    string   `json:"alias,omitempty"`
+	Command  string   `json:"command,omitempty"`
+	Key      string   `json:"key,omitempty"`
+	Value    string   `json:"value,omitempty"`
 }
 
-// Execute handles command execution
-func (p *GitPlugin) Execute(command string, args []string) error {
-	// Ensure git is available
+// GitSettings holds provider-wide settings for tool-git commands.
+type GitSettings struct {
+	Name        string            `json:"name,omitempty"`
+	Email       string            `json:"email,omitempty"`
+	GitFullName string            `json:"git_full_name,omitempty"`
+	GitEmail    string            `json:"git_email,omitempty"`
+	Defaults    bool              `json:"defaults,omitempty"`
+	Mode        string            `json:"mode,omitempty"`
+	Path        string            `json:"path,omitempty"`
+	Apply       bool              `json:"apply,omitempty"`
+	Alias       string            `json:"alias,omitempty"`
+	Command     string            `json:"command,omitempty"`
+	Aliases     map[string]string `json:"aliases,omitempty"`
+	Config      map[string]any    `json:"config,omitempty"`
+	Parameters  map[string]any    `json:"parameters,omitempty"`
+}
+
+// GitPlugin implements the Git configuration plugin over protocol v2.
+type GitPlugin struct {
+	*sdk.BasePlugin
+	provider *sdk.Provider[GitItem, GitSettings]
+}
+
+func (p *GitPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[GitItem, GitSettings](info)
+	prov.Handle("ssh", p.handleSSH)
+	prov.Handle("config", p.handleConfig)
+	prov.Handle("aliases", p.handleAliases)
+	prov.Handle("status", p.handleStatus)
+	prov.Handle("setup", p.handleSetup)
+	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
+}
+
+// Info returns the plugin's protocol v2 manifest.
+func (p *GitPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
+	}
+	return p.BasePlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *GitPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
+	if err := p.validateCommand(req.Command); err != nil {
+		return nil, err
+	}
+	if p.provider == nil {
+		p.initProvider(p.BasePlugin.Info())
+	}
+	return p.provider.ExecuteRequest(ctx, req, emitter)
+}
+
+func (p *GitPlugin) ensureGitAvailable() error {
 	if !sdk.CommandExists("git") {
 		return fmt.Errorf("git is not installed on this system")
 	}
+	return nil
+}
 
-	// Validate command and arguments for security
-	if err := p.validateInputs(command, args); err != nil {
-		return err
+func (p *GitPlugin) handleIsInstalled(_ context.Context, _ *sdk.CommandContext, _ []GitItem, _ GitSettings) ([]sdk.Result, error) {
+	if !sdk.CommandExists("git") {
+		return []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}, nil
 	}
+	output, err := sdk.RunCommand("git", "--version")
+	if err != nil {
+		return []sdk.Result{{Item: "git", Status: sdk.StatusInstalled}}, nil
+	}
+	return []sdk.Result{{
+		Item:    "git",
+		Status:  sdk.StatusInstalled,
+		Version: strings.TrimSpace(output),
+	}}, nil
+}
 
-	ctx := context.Background()
-
-	switch command {
-	case "ssh":
-		return p.HandleSSH(ctx, args)
-	case "config":
-		return p.HandleConfig(ctx, args)
+func (p *GitPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []GitItem, settings GitSettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        "tool-git",
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	switch targetCommand {
+	case "config", "setup":
+		fullName, email := p.resolveSetupIdentity(items, settings)
+		if fullName != "" {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: "git config --global user.name",
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("Set global Git user.name to %s", fullName),
+			})
+		}
+		if email != "" {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: "git config --global user.email",
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("Set global Git user.email to %s", email),
+			})
+		}
+		if settings.Defaults || boolFromMap(settings.Config, "defaults") || boolFromMap(settings.Parameters, "defaults") {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: "git config --global (defaults)",
+				Scope:  sdk.ScopeUser,
+				Detail: "Apply missing recommended global Git settings",
+			})
+		}
+		if len(desc.Actions) == 0 {
+			desc.AlreadySatisfied = true
+		}
+		return desc, nil
 	case "aliases":
-		return p.HandleAliases(ctx, args)
-	case "status":
-		return p.HandleStatus(ctx, args)
-	case "setup":
-		return p.HandleSetup(ctx, args)
+		if settings.Defaults {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: "git config --global alias.*",
+				Scope:  sdk.ScopeUser,
+				Detail: "Install missing recommended Git aliases",
+			})
+			return desc, nil
+		}
+		for _, pair := range p.extractCustomAliases(items, settings) {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: "alias." + pair.name,
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("Set Git alias %s", pair.name),
+			})
+		}
+		if len(desc.Actions) == 0 {
+			desc.AlreadySatisfied = true
+		}
+		return desc, nil
+	case "ssh":
+		if settings.Mode == "generate" {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: settings.Path,
+				Scope:  sdk.ScopeUser,
+				Detail: "Generate unencrypted Ed25519 SSH key pair",
+			})
+		} else {
+			desc.AlreadySatisfied = true
+		}
+		return desc, nil
 	default:
-		return fmt.Errorf("unknown command: %s", command)
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
 }
 
-// validateInputs performs security validation on command inputs
-func (p *GitPlugin) validateInputs(command string, args []string) error {
-	// Check for dangerous shell metacharacters
-	dangerousChars := []string{";", "&", "|", "`", "$", "(", ")", "<", ">", "\\"}
+var dangerousChars = []string{";", "&", "|", "`", "$", "(", ")", "<", ">", "\\"}
 
-	// Validate command
+var maliciousPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`;\s*rm\s+-rf`),
+	regexp.MustCompile(`&&\s*curl.*\|.*sh`),
+	regexp.MustCompile(`\|\|\s*\w+`),
+	regexp.MustCompile(`\$\([^)]*\)`),
+	regexp.MustCompile("`[^`]*`"),
+}
+
+func (p *GitPlugin) validateCommand(command string) error {
 	for _, char := range dangerousChars {
 		if strings.Contains(command, char) {
 			return fmt.Errorf("command contains potentially dangerous character: %s", char)
 		}
 	}
-
-	// Validate all arguments
-	for _, arg := range args {
-		for _, char := range dangerousChars {
-			if strings.Contains(arg, char) {
-				return fmt.Errorf("argument contains potentially dangerous character: %s", char)
-			}
-		}
-
-		// Additional validation for specific patterns
-		if err := p.validateArgument(arg); err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 
-// validateArgument validates individual arguments for malicious patterns
-func (p *GitPlugin) validateArgument(arg string) error {
-	// Patterns that indicate potential command injection
-	maliciousPatterns := []*regexp.Regexp{
-		regexp.MustCompile(`;\s*rm\s+-rf`),
-		regexp.MustCompile(`&&\s*curl.*\|.*sh`),
-		regexp.MustCompile(`\|\|\s*\w+`),
-		regexp.MustCompile(`\$\([^)]*\)`),
-		regexp.MustCompile("`[^`]*`"),
-	}
-
-	for _, pattern := range maliciousPatterns {
-		if pattern.MatchString(arg) {
-			return fmt.Errorf("argument contains potentially malicious pattern: %s", arg)
+// validateValues checks user-supplied string values for shell metacharacters
+// and injection patterns without echoing raw values in errors.
+func (p *GitPlugin) validateValues(values ...string) error {
+	for _, value := range values {
+		for _, char := range dangerousChars {
+			if strings.Contains(value, char) {
+				return fmt.Errorf("argument contains potentially dangerous character: %s", char)
+			}
+		}
+		if err := p.validateArgument(value); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
+// validateArgument validates an individual string for malicious patterns
+// without leaking the raw input in the returned error.
+func (p *GitPlugin) validateArgument(arg string) error {
+	for _, pattern := range maliciousPatterns {
+		if pattern.MatchString(arg) {
+			return fmt.Errorf("argument contains potentially malicious pattern")
+		}
+	}
 	return nil
 }

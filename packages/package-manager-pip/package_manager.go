@@ -11,261 +11,681 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// Execute handles command execution
-func (p *PipPlugin) Execute(command string, args []string) error {
-	ctx := context.Background()
-
-	switch command {
-	case "is-installed":
-		return p.handleIsInstalled(ctx, args)
-	case "create-venv":
-		return p.handleCreateVenv(ctx, args)
-	case "freeze":
-		return p.handleFreeze(ctx, args)
-	case "install":
-		p.EnsureAvailable()
-		return p.handleInstall(ctx, args)
-	case "remove":
-		p.EnsureAvailable()
-		return p.handleRemove(ctx, args)
-	case "update":
-		p.EnsureAvailable()
-		return p.handleUpdate(ctx, args)
-	case "search":
-		p.EnsureAvailable()
-		return p.handleSearch(ctx, args)
-	case "list":
-		p.EnsureAvailable()
-		return p.handleList(ctx, args)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
-	}
+// PipItem is the per-item payload accepted by the Pip plugin.
+type PipItem struct {
+	sdk.PackagesItem
+	Requirements string `json:"requirements,omitempty"`
+	File         string `json:"file,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Query        string `json:"query,omitempty"`
+	User         bool   `json:"user,omitempty"`
+	Upgrade      bool   `json:"upgrade,omitempty"`
 }
 
-// handleInstall installs Python packages
-func (p *PipPlugin) handleInstall(ctx context.Context, args []string) error {
-	// Check for requirements.txt installation
-	if len(args) > 0 && (args[0] == "-r" || args[0] == "--requirement") {
-		return p.installFromRequirements(ctx, args[1:])
+func (i PipItem) effectivePackages() []string {
+	if len(i.Packages) > 0 {
+		return i.Packages
+	}
+	if i.ID != "" {
+		return []string{i.ID}
+	}
+	return nil
+}
+
+func (i PipItem) itemID() string {
+	if i.ID != "" {
+		return i.ID
+	}
+	if len(i.Packages) > 0 {
+		return i.Packages[0]
+	}
+	if i.Requirements != "" {
+		return i.Requirements
+	}
+	if i.File != "" {
+		return i.File
+	}
+	if i.Name != "" {
+		return i.Name
+	}
+	return i.Query
+}
+
+// PipSettings holds provider-wide settings for Pip commands.
+type PipSettings struct {
+	User         bool   `json:"user,omitempty"`
+	System       bool   `json:"system,omitempty"`
+	Requirements string `json:"requirements,omitempty"`
+	Requirement  string `json:"requirement,omitempty"`
+	Upgrade      bool   `json:"upgrade,omitempty"`
+	Yes          bool   `json:"yes,omitempty"`
+	All          bool   `json:"all,omitempty"`
+	Outdated     bool   `json:"outdated,omitempty"`
+	Format       string `json:"format,omitempty"`
+	Name         string `json:"name,omitempty"`
+	File         string `json:"file,omitempty"`
+	Query        string `json:"query,omitempty"`
+}
+
+func (p *PipPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[PipItem, PipSettings](info)
+	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
+	prov.Handle(sdk.CommandInstall, p.handleInstall)
+	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
+	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
+	prov.Handle(sdk.CommandList, p.handleList)
+	prov.Handle("update", p.handleUpdate)
+	prov.Handle("search", p.handleSearch)
+	prov.Handle("create-venv", p.handleCreateVenv)
+	prov.Handle("freeze", p.handleFreeze)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
+}
+
+// Info returns the plugin's protocol v2 manifest.
+func (p *PipPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
+	}
+	return p.PackageManagerPlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *PipPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
+	if p.provider == nil {
+		p.initProvider(p.PackageManagerPlugin.Info())
+	}
+	return p.provider.ExecuteRequest(ctx, req, emit)
+}
+
+func (p *PipPlugin) checkAvailable() error {
+	if !p.IsAvailable() {
+		return fmt.Errorf("pip is not available on this system")
+	}
+	return nil
+}
+
+func (p *PipPlugin) resolveRequirementsFile(items []PipItem, settings PipSettings) string {
+	if settings.Requirements != "" {
+		return settings.Requirements
+	}
+	if settings.Requirement != "" {
+		return settings.Requirement
+	}
+	for _, item := range items {
+		if item.Requirements != "" {
+			return item.Requirements
+		}
+		if r, ok := item.Options["requirements"].(string); ok && r != "" {
+			return r
+		}
+		if r, ok := item.Options["requirement"].(string); ok && r != "" {
+			return r
+		}
+		if r, ok := item.Options["r"].(string); ok && r != "" {
+			return r
+		}
+	}
+	return ""
+}
+
+func resolvePipInstallFlags(cc *sdk.CommandContext, items []PipItem, settings PipSettings) (userMode, upgradeMode bool) {
+	userMode = settings.User || (cc != nil && cc.Options.Scope == "user")
+	upgradeMode = settings.Upgrade
+	for _, item := range items {
+		if item.User {
+			userMode = true
+		}
+		if b, ok := item.Options["user"].(bool); ok && b {
+			userMode = true
+		}
+		if item.Upgrade {
+			upgradeMode = true
+		}
+		if b, ok := item.Options["upgrade"].(bool); ok && b {
+			upgradeMode = true
+		}
+	}
+	if settings.System || (cc != nil && cc.Options.Scope == "system") {
+		userMode = false
+	}
+	return userMode, upgradeMode
+}
+
+// handleEnsureInstalled installs any requested Python packages that are not already installed.
+func (p *PipPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if reqFile := p.resolveRequirementsFile(items, settings); reqFile != "" {
+		return p.installFromRequirements(ctx, cc, reqFile, settings)
+	}
+	if len(items) == 0 {
+		return p.handleInstall(ctx, cc, items, settings)
 	}
 
-	// Check if requirements.txt exists in current directory
-	if len(args) == 0 {
+	var allPkgs []string
+	for _, item := range items {
+		pkgs := item.effectivePackages()
+		if len(pkgs) == 0 {
+			return nil, fmt.Errorf("no packages specified")
+		}
+		for _, pkg := range pkgs {
+			if err := p.validatePackageName(pkg); err != nil {
+				return nil, fmt.Errorf("invalid package name: %w", err)
+			}
+		}
+		allPkgs = append(allPkgs, pkgs...)
+	}
+
+	if cc != nil && cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: pipChanges(item.effectivePackages(), "install"),
+			})
+		}
+		return results, nil
+	}
+	if err := p.checkAvailable(); err != nil {
+		return nil, err
+	}
+
+	userMode, upgradeMode := resolvePipInstallFlags(cc, items, settings)
+	var toInstall []string
+	itemMissing := make([]bool, len(items))
+	for idx, item := range items {
+		for _, pkg := range item.effectivePackages() {
+			installed, err := p.isPackageInstalled(ctx, pkg)
+			if err != nil {
+				return nil, err
+			}
+			if !installed || upgradeMode {
+				toInstall = append(toInstall, pkg)
+				itemMissing[idx] = true
+			}
+		}
+	}
+
+	if len(toInstall) > 0 {
+		cmdArgs := []string{"install"}
+		if userMode {
+			cmdArgs = append(cmdArgs, "--user")
+		}
+		if upgradeMode {
+			cmdArgs = append(cmdArgs, "--upgrade")
+		}
+		cmdArgs = append(cmdArgs, toInstall...)
+		if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {
+			return nil, err
+		}
+	}
+
+	_ = allPkgs
+	results := make([]sdk.Result, 0, len(items))
+	for idx, item := range items {
+		if !itemMissing[idx] {
+			results = append(results, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusAlreadyInstalled,
+			})
+			continue
+		}
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusInstalled,
+			Changes: pipChanges(item.effectivePackages(), "installed"),
+		})
+	}
+	return results, nil
+}
+
+// handleInstall installs Python packages.
+func (p *PipPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if reqFile := p.resolveRequirementsFile(items, settings); reqFile != "" {
+		return p.installFromRequirements(ctx, cc, reqFile, settings)
+	}
+
+	if len(items) == 0 {
 		if _, err := os.Stat("requirements.txt"); err == nil {
 			p.logger.Printf("Found requirements.txt, installing from file...\n")
-			return p.installFromRequirements(ctx, []string{"requirements.txt"})
+			return p.installFromRequirements(ctx, cc, "requirements.txt", settings)
 		}
-		return fmt.Errorf("no packages specified and no requirements.txt found")
+		return nil, fmt.Errorf("no packages specified and no requirements.txt found")
 	}
 
-	// Validate package names
-	for _, pkg := range args {
-		if err := p.validatePackageName(pkg); err != nil {
-			return fmt.Errorf("invalid package name '%s': %w", pkg, err)
+	var pkgs []string
+	for _, item := range items {
+		itemPkgs := item.effectivePackages()
+		if len(itemPkgs) == 0 {
+			return nil, fmt.Errorf("no packages specified and no requirements.txt found")
 		}
+		for _, pkg := range itemPkgs {
+			if err := p.validatePackageName(pkg); err != nil {
+				return nil, fmt.Errorf("invalid package name: %w", err)
+			}
+		}
+		pkgs = append(pkgs, itemPkgs...)
 	}
 
-	// Detect virtual environment
-	venvActive := p.isVirtualEnvActive(ctx)
-	if venvActive {
-		p.logger.Printf("📦 Installing in virtual environment\n")
+	if cc != nil && cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: pipChanges(item.effectivePackages(), "install"),
+			})
+		}
+		return results, nil
+	}
+	if err := p.checkAvailable(); err != nil {
+		return nil, err
+	}
+
+	if p.isVirtualEnvActive(ctx) {
+		p.logger.Printf("Installing in virtual environment\n")
 	} else {
-		p.logger.Printf("⚠️  Installing in system Python (consider using virtual environment)\n")
+		p.logger.Printf("Installing in system Python (consider using virtual environment)\n")
 	}
 
-	p.logger.Printf("Installing packages: %s\n", strings.Join(args, ", "))
+	p.logger.Printf("Installing packages: %s\n", strings.Join(pkgs, ", "))
 
-	// Build install command with appropriate flags
+	userMode, upgradeMode := resolvePipInstallFlags(cc, items, settings)
 	cmdArgs := []string{"install"}
+	if userMode {
+		cmdArgs = append(cmdArgs, "--user")
+	}
+	if upgradeMode {
+		cmdArgs = append(cmdArgs, "--upgrade")
+	}
+	cmdArgs = append(cmdArgs, pkgs...)
 
-	// Process flags
-	var processedArgs []string
-	for _, arg := range args {
-		switch arg {
-		case "--user":
-			cmdArgs = append(cmdArgs, "--user")
-		case "--upgrade":
-			cmdArgs = append(cmdArgs, "--upgrade")
-		default:
-			processedArgs = append(processedArgs, arg)
-		}
+	if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {
+		return nil, err
 	}
 
-	cmdArgs = append(cmdArgs, processedArgs...)
-	return execPip(ctx, cmdArgs...)
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusInstalled,
+			Changes: pipChanges(item.effectivePackages(), "installed"),
+		})
+	}
+	return results, nil
 }
 
-// handleRemove removes Python packages
-func (p *PipPlugin) handleRemove(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
+// handleUninstall removes Python packages.
+func (p *PipPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no packages specified")
 	}
 
-	// Validate package names
-	for _, pkg := range args {
-		if err := p.validatePackageName(pkg); err != nil {
-			return fmt.Errorf("invalid package name '%s': %w", pkg, err)
+	var pkgs []string
+	for _, item := range items {
+		itemPkgs := item.effectivePackages()
+		if len(itemPkgs) == 0 {
+			return nil, fmt.Errorf("no packages specified")
 		}
+		for _, pkg := range itemPkgs {
+			if err := p.validatePackageName(pkg); err != nil {
+				return nil, fmt.Errorf("invalid package name: %w", err)
+			}
+		}
+		pkgs = append(pkgs, itemPkgs...)
 	}
 
-	// Detect virtual environment
-	venvActive := p.isVirtualEnvActive(ctx)
-	if venvActive {
-		p.logger.Printf("📦 Removing from virtual environment\n")
+	if cc != nil && cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: pipChanges(item.effectivePackages(), "remove"),
+			})
+		}
+		return results, nil
+	}
+	if err := p.checkAvailable(); err != nil {
+		return nil, err
+	}
+
+	if p.isVirtualEnvActive(ctx) {
+		p.logger.Printf("Removing from virtual environment\n")
 	} else {
-		p.logger.Printf("⚠️  Removing from system Python\n")
+		p.logger.Printf("Removing from system Python\n")
 	}
 
-	p.logger.Printf("Removing packages: %s\n", strings.Join(args, ", "))
+	p.logger.Printf("Removing packages: %s\n", strings.Join(pkgs, ", "))
 
-	// Build uninstall command
-	cmdArgs := []string{"uninstall", "-y"}
+	userMode, _ := resolvePipInstallFlags(cc, items, settings)
+	cmdArgs := append([]string{"uninstall", "-y"}, pkgs...)
+	if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {
+		return nil, err
+	}
 
-	// Process flags
-	var processedArgs []string
-	for _, arg := range args {
-		switch arg {
-		case "--yes", "-y":
-			// Removal is always confirmed by DevEx.
-		default:
-			processedArgs = append(processedArgs, arg)
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusRemoved,
+			Changes: pipChanges(item.effectivePackages(), "removed"),
+		})
+	}
+	return results, nil
+}
+
+// handleUpdate updates pip and Python packages.
+func (p *PipPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
+	return p.handleUpgrade(ctx, cc, items, settings)
+}
+
+// handleUpgrade upgrades pip and optionally specified or all Python packages.
+func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var pkgs []string
+	for _, item := range items {
+		for _, pkg := range item.effectivePackages() {
+			if err := p.validatePackageName(pkg); err != nil {
+				return nil, fmt.Errorf("invalid package name: %w", err)
+			}
+			pkgs = append(pkgs, pkg)
 		}
 	}
 
-	cmdArgs = append(cmdArgs, processedArgs...)
-	return execPip(ctx, cmdArgs...)
-}
+	if cc != nil && cc.Options.DryRun {
+		if len(items) == 0 {
+			return []sdk.Result{{Item: "pip", Status: sdk.StatusPlanned}}, nil
+		}
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: pipChanges(item.effectivePackages(), "upgrade"),
+			})
+		}
+		return results, nil
+	}
+	if err := p.checkAvailable(); err != nil {
+		return nil, err
+	}
 
-// handleUpdate updates Python packages
-func (p *PipPlugin) handleUpdate(ctx context.Context, args []string) error {
-	// First update pip itself
+	userMode, _ := resolvePipInstallFlags(cc, items, settings)
 	p.logger.Printf("Updating pip...\n")
-	if err := execPip(ctx, "install", "--upgrade", "pip"); err != nil {
+	if err := execPip(ctx, cc, !userMode, "install", "--upgrade", "pip"); err != nil {
 		p.logger.Warning("Failed to update pip: %v", err)
 	}
 
-	// Check for --all flag to update all packages
-	for _, arg := range args {
-		if arg == "--all" {
-			p.logger.Printf("Updating all installed packages...\n")
-			return p.updateAllPackages(ctx)
+	if settings.All {
+		p.logger.Printf("Updating all installed packages...\n")
+		if err := p.updateAllPackages(ctx, cc, !userMode); err != nil {
+			return nil, err
 		}
+		return []sdk.Result{{Item: "pip", Status: sdk.StatusUpgraded}}, nil
 	}
 
-	// If specific packages provided, update them
-	if len(args) > 0 {
-		// Validate package names
-		var processedArgs []string
-		for _, arg := range args {
-			if arg != "--all" {
-				if err := p.validatePackageName(arg); err != nil {
-					return fmt.Errorf("invalid package name '%s': %w", arg, err)
-				}
-				processedArgs = append(processedArgs, arg)
-			}
+	if len(pkgs) > 0 {
+		p.logger.Printf("Updating packages: %s\n", strings.Join(pkgs, ", "))
+		cmdArgs := append([]string{"install", "--upgrade"}, pkgs...)
+		if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {
+			return nil, err
 		}
-
-		if len(processedArgs) > 0 {
-			p.logger.Printf("Updating packages: %s\n", strings.Join(processedArgs, ", "))
-			cmdArgs := append([]string{"install", "--upgrade"}, processedArgs...)
-			return execPip(ctx, cmdArgs...)
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusUpgraded,
+				Changes: pipChanges(item.effectivePackages(), "upgraded"),
+			})
 		}
+		return results, nil
 	}
 
 	p.logger.Printf("Pip updated. Use --all flag to update all installed packages.\n")
-	return nil
+	return []sdk.Result{{Item: "pip", Status: sdk.StatusUpgraded}}, nil
 }
 
-// handleSearch searches for Python packages
-func (p *PipPlugin) handleSearch(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no search term specified")
+// handleSearch searches for Python packages.
+func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var terms []string
+	if strings.TrimSpace(settings.Query) != "" {
+		terms = append(terms, strings.TrimSpace(settings.Query))
+	}
+	for _, item := range items {
+		if strings.TrimSpace(item.Query) != "" {
+			terms = append(terms, strings.TrimSpace(item.Query))
+			continue
+		}
+		for _, pkg := range item.effectivePackages() {
+			if strings.TrimSpace(pkg) != "" {
+				terms = append(terms, strings.TrimSpace(pkg))
+			}
+		}
+	}
+	if len(terms) == 0 {
+		return nil, fmt.Errorf("no search term specified")
 	}
 
-	searchTerm := strings.Join(args, " ")
+	searchTerm := strings.Join(terms, " ")
 	if err := p.validateSearchTerm(searchTerm); err != nil {
-		return fmt.Errorf("invalid search term: %w", err)
+		return nil, fmt.Errorf("invalid search term: %w", err)
+	}
+	if err := p.checkAvailable(); err != nil {
+		return nil, err
 	}
 
 	p.logger.Printf("Searching for: %s\n", searchTerm)
-
-	// Note: pip search was disabled by PyPI, so we provide alternative
 	p.logger.Printf("Note: pip search is no longer available. Try searching at https://pypi.org/search/?q=%s\n", strings.ReplaceAll(searchTerm, " ", "+"))
 
-	// Try to use pip index if available (pip >= 21.2)
 	if err := sdk.ExecCommandWithContext(ctx, false, "pip", "index", "versions", searchTerm); err != nil {
-		// Fallback: just show the PyPI URL
 		p.logger.Printf("Search online at: https://pypi.org/search/?q=%s\n", strings.ReplaceAll(searchTerm, " ", "+"))
-		return nil
 	}
-
-	return nil
+	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
 }
 
-// handleList lists installed Python packages
-func (p *PipPlugin) handleList(ctx context.Context, args []string) error {
+// handleList lists installed Python packages.
+func (p *PipPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []PipItem, settings PipSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := p.checkAvailable(); err != nil {
+		return nil, err
+	}
+
 	cmdArgs := []string{"list"}
-
-	// Process flags
-	for _, arg := range args {
-		switch arg {
-		case "--outdated":
-			cmdArgs = append(cmdArgs, "--outdated")
-		case "--format":
-			// Next argument should be the format
-			continue
-		case "columns", "freeze", "json":
-			cmdArgs = append(cmdArgs, "--format", arg)
-		}
+	if settings.Outdated {
+		cmdArgs = append(cmdArgs, "--outdated")
+	}
+	switch settings.Format {
+	case "columns", "freeze", "json":
+		cmdArgs = append(cmdArgs, "--format", settings.Format)
 	}
 
-	// Show virtual environment status
 	if p.isVirtualEnvActive(ctx) {
-		p.logger.Printf("📦 Virtual environment active\n")
+		p.logger.Printf("Virtual environment active\n")
 	} else {
-		p.logger.Printf("🐍 System Python packages\n")
+		p.logger.Printf("System Python packages\n")
 	}
 
-	return sdk.ExecCommandWithContext(ctx, false, "pip", cmdArgs...)
+	if err := sdk.ExecCommandWithContext(ctx, false, "pip", cmdArgs...); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "pip", Status: sdk.StatusInstalled}}, nil
 }
 
-// handleIsInstalled checks if a package is installed
-func (p *PipPlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no package specified")
+// handleIsInstalled checks if packages are installed, returning per-item results with exit 0.
+func (p *PipPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []PipItem, _ PipSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no package specified")
 	}
 
-	for _, packageName := range args {
-		if err := p.validatePackageName(packageName); err != nil {
-			return fmt.Errorf("invalid package name '%s': %w", packageName, err)
+	for _, item := range items {
+		pkgs := item.effectivePackages()
+		if len(pkgs) == 0 {
+			return nil, fmt.Errorf("no package specified")
 		}
-	}
-
-	var missing []string
-	for _, packageName := range args {
-		// `pip show` exits 1 and warns "Package(s) not found: NAME" for an absent
-		// package; any other failure means the query itself failed.
-		output, err := exec.CommandContext(ctx, "pip", "show", packageName).CombinedOutput()
-		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.Contains(string(output), "Package(s) not found:") {
-				missing = append(missing, packageName)
-				continue
+		for _, pkg := range pkgs {
+			if err := p.validatePackageName(pkg); err != nil {
+				return nil, fmt.Errorf("invalid package name: %w", err)
 			}
-			return fmt.Errorf("failed to check whether %s is installed: %w: %s", packageName, err, strings.TrimSpace(string(output)))
 		}
-		p.logger.Printf("Package %s is installed\n", packageName)
 	}
 
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allInstalled := true
+		for _, pkg := range item.effectivePackages() {
+			installed, err := p.isPackageInstalled(ctx, pkg)
+			if err != nil {
+				return results, err
+			}
+			if installed {
+				p.logger.Printf("Package %s is installed\n", pkg)
+			} else {
+				allInstalled = false
+			}
+		}
+		status := sdk.StatusInstalled
+		if !allInstalled {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
 	}
-	return nil
+	return results, nil
 }
 
-// updateAllPackages updates all installed packages
-func (p *PipPlugin) updateAllPackages(ctx context.Context) error {
-	// Get list of installed packages
+func (p *PipPlugin) isPackageInstalled(ctx context.Context, packageName string) (bool, error) {
+	output, err := exec.CommandContext(ctx, "pip", "show", packageName).CombinedOutput()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.Contains(string(output), "Package(s) not found:") {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to check whether %s is installed: %w: %s", packageName, err, strings.TrimSpace(string(output)))
+	}
+	return true, nil
+}
+
+func (p *PipPlugin) handleDescribe(_ context.Context, cc *sdk.CommandContext, targetCommand string, items []PipItem, settings PipSettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        "package-manager-pip",
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	userMode, _ := resolvePipInstallFlags(cc, items, settings)
+	scope := sdk.ScopeSystem
+	if userMode {
+		scope = sdk.ScopeUser
+	}
+
+	switch targetCommand {
+	case sdk.CommandEnsureInstalled, sdk.CommandInstall:
+		if reqFile := p.resolveRequirementsFile(items, settings); reqFile != "" {
+			if err := p.validateFilePath(reqFile); err != nil {
+				return sdk.Description{}, fmt.Errorf("invalid requirements file path: %w", err)
+			}
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: reqFile,
+				Scope:  scope,
+				Detail: fmt.Sprintf("Install Python packages from %s", reqFile),
+			})
+			return desc, nil
+		}
+		for _, item := range items {
+			for _, pkg := range item.effectivePackages() {
+				if err := p.validatePackageName(pkg); err != nil {
+					return sdk.Description{}, fmt.Errorf("invalid package name: %w", err)
+				}
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionPackage,
+					Target: pkg,
+					Scope:  scope,
+					Detail: fmt.Sprintf("Install Python package %s via pip", pkg),
+				})
+			}
+		}
+		return desc, nil
+	case sdk.CommandUninstall:
+		for _, item := range items {
+			for _, pkg := range item.effectivePackages() {
+				if err := p.validatePackageName(pkg); err != nil {
+					return sdk.Description{}, fmt.Errorf("invalid package name: %w", err)
+				}
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionPackage,
+					Target: pkg,
+					Scope:  scope,
+					Detail: fmt.Sprintf("Uninstall Python package %s via pip", pkg),
+				})
+			}
+		}
+		return desc, nil
+	case sdk.CommandUpgrade, "update":
+		if len(items) == 0 {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: "pip",
+				Scope:  scope,
+				Detail: "Upgrade pip and Python packages",
+			})
+			return desc, nil
+		}
+		for _, item := range items {
+			for _, pkg := range item.effectivePackages() {
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionPackage,
+					Target: pkg,
+					Scope:  scope,
+					Detail: fmt.Sprintf("Upgrade Python package %s via pip", pkg),
+				})
+			}
+		}
+		return desc, nil
+	case "create-venv":
+		venvName := resolveVenvName(items, settings)
+		if err := p.validateVenvName(venvName); err != nil {
+			return sdk.Description{}, fmt.Errorf("invalid virtual environment name: %w", err)
+		}
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionFile,
+			Target: venvName,
+			Scope:  scope,
+			Detail: fmt.Sprintf("Create Python virtual environment %s", venvName),
+		})
+		return desc, nil
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+}
+
+// updateAllPackages updates all installed packages.
+func (p *PipPlugin) updateAllPackages(ctx context.Context, cc *sdk.CommandContext, useSudo bool) error {
 	output, err := sdk.ExecCommandOutputWithContext(ctx, "pip", "list", "--outdated", "--format=freeze")
 	if err != nil {
 		return fmt.Errorf("failed to get outdated packages: %w", err)
@@ -283,11 +703,10 @@ func (p *PipPlugin) updateAllPackages(ctx context.Context) error {
 			continue
 		}
 
-		// Extract package name (format: package==version)
 		if parts := strings.Split(line, "=="); len(parts) >= 1 {
 			packageName := parts[0]
 			p.logger.Printf("Updating %s...\n", packageName)
-			if err := execPip(ctx, "install", "--upgrade", packageName); err != nil {
+			if err := execPip(ctx, cc, useSudo, "install", "--upgrade", packageName); err != nil {
 				p.logger.Warning("Failed to update %s: %v", packageName, err)
 			}
 		}
@@ -297,9 +716,21 @@ func (p *PipPlugin) updateAllPackages(ctx context.Context) error {
 	return nil
 }
 
-func execPip(ctx context.Context, args ...string) error {
-	if sdk.Unattended() {
+func execPip(ctx context.Context, cc *sdk.CommandContext, useSudo bool, args ...string) error {
+	if (cc != nil && cc.Options.Unattended) || sdk.Unattended() {
 		args = append([]string{"--no-input"}, args...)
 	}
-	return sdk.ExecCommandWithContext(ctx, true, "pip", args...)
+	return sdk.ExecCommandWithContext(ctx, useSudo, "pip", args...)
+}
+
+func pipChanges(pkgs []string, action string) []sdk.Change {
+	changes := make([]sdk.Change, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		changes = append(changes, sdk.Change{
+			Kind:   "package",
+			Action: action,
+			Name:   pkg,
+		})
+	}
+	return changes
 }

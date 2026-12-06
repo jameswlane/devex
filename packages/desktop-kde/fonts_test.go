@@ -124,7 +124,7 @@ var _ = Describe("KDE Font Manager", func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Millisecond)
 				defer cancel()
 
-				err := fm.InstallFonts(ctx, []string{"fonts-firacode"})
+				err := fm.InstallFonts(ctx, []string{"fonts-firacode"}, "", false)
 				// Error handling depends on system state, we just verify context is used
 				_ = err
 			})
@@ -133,7 +133,7 @@ var _ = Describe("KDE Font Manager", func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Millisecond)
 				defer cancel()
 
-				err := fm.ConfigureFonts(ctx, []string{"JetBrains Mono"})
+				_, err := fm.ConfigureFonts(ctx, []string{"JetBrains Mono"})
 				_ = err
 			})
 		})
@@ -143,14 +143,14 @@ var _ = Describe("KDE Font Manager", func() {
 		Context("when invalid arguments are provided", func() {
 			It("should validate font arguments in InstallFonts", func() {
 				invalidArgs := []string{"valid-font", "invalid;font"}
-				err := fm.InstallFonts(ctx, invalidArgs)
+				err := fm.InstallFonts(ctx, invalidArgs, "", false)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid font argument"))
 			})
 
 			It("should validate font arguments in ConfigureFonts", func() {
 				invalidArgs := []string{"font`kwriteconfig5 --file /etc/passwd`"}
-				err := fm.ConfigureFonts(ctx, invalidArgs)
+				_, err := fm.ConfigureFonts(ctx, invalidArgs)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid font name"))
 			})
@@ -158,7 +158,7 @@ var _ = Describe("KDE Font Manager", func() {
 
 		Context("when package manager detection fails", func() {
 			It("should handle package installation gracefully", func() {
-				err := fm.InstallFonts(ctx, []string{"nonexistent-font-package"})
+				err := fm.InstallFonts(ctx, []string{"nonexistent-font-package"}, "", false)
 				Expect(err).To(MatchError("failed to install fonts: no supported package manager found"))
 			})
 		})

@@ -1,7 +1,8 @@
 package main_test
 
 import (
-	"errors"
+	"bytes"
+	"context"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -24,25 +25,25 @@ var _ = Describe("RPM installed-package queries", func() {
 
 	It("reports an installed package", func() {
 		recorder.Script("rpm", []string{"--query", "git"}, sdktest.Response{Stdout: "git-2.51.0-1.fc44.x86_64\n"})
-		Expect(plugin.Execute("is-installed", []string{"git"})).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandIsInstalled, "git"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "git", Status: sdk.StatusInstalled}}))
 	})
 
-	It("reports rpm's not-installed notice on stdout with the SDK status", func() {
+	It("reports rpm's not-installed notice on stdout as not_installed with exit 0", func() {
 		recorder.Script("rpm", []string{"--query", "git"}, sdktest.Response{ExitCode: 1, Stdout: "package git is not installed\n"})
-		err := plugin.Execute("is-installed", []string{"git"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeTrue(), "expected NotInstalledError, got %v", err)
-		Expect(absent.Packages).To(Equal([]string{"git"}))
-		Expect(sdk.ExitStatus(err)).To(Equal(sdk.ExitCodeNotInstalled))
+		resp, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandIsInstalled, "git"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.MissingItems()).To(Equal([]string{"git"}))
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}))
 	})
 
 	It("reports only the missing packages from separate native queries", func() {
 		recorder.Script("rpm", []string{"--query", "git"}, sdktest.Response{Stdout: "git-2.51.0-1.fc44.x86_64\n"})
 		recorder.Script("rpm", []string{"--query", "missing"}, sdktest.Response{ExitCode: 1, Stdout: "package missing is not installed\n"})
-		err := plugin.Execute("is-installed", []string{"git", "missing"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeTrue())
-		Expect(absent.Packages).To(Equal([]string{"missing"}))
+		resp, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandIsInstalled, "git", "missing"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.MissingItems()).To(Equal([]string{"missing"}))
 		Expect(recorder.Calls("rpm")).To(Equal([]sdktest.Call{
 			{Args: []string{"--query", "git"}},
 			{Args: []string{"--query", "missing"}},
@@ -51,21 +52,19 @@ var _ = Describe("RPM installed-package queries", func() {
 
 	It("does not mistake a database failure that also prints the notice for absence", func() {
 		recorder.Script("rpm", []string{"--query", "git"}, sdktest.Response{ExitCode: 1, Stdout: "package git is not installed\n", Stderr: "error: cannot open Packages database in /var/lib/rpm\n"})
-		err := plugin.Execute("is-installed", []string{"git"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeFalse(), "got %v", err)
+		_, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandIsInstalled, "git"))
 		Expect(err).To(MatchError(ContainSubstring("failed to check installation status of git")))
 	})
 
 	It("does not mistake an RPM database failure for absence", func() {
 		recorder.Script("rpm", []string{"--query", "git"}, sdktest.Response{ExitCode: 1, Stderr: "error: rpmdb open failed\n"})
-		err := plugin.Execute("is-installed", []string{"git"})
-		var absent *sdk.NotInstalledError
-		Expect(errors.As(err, &absent)).To(BeFalse())
-		Expect(err).To(MatchError(And(
+		var stdout, stderr bytes.Buffer
+		resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, rpmReq(sdk.CommandIsInstalled, "git"), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exitCode).To(Equal(1))
+		Expect(resp.Err()).To(MatchError(And(
 			ContainSubstring("failed to check installation status of git"),
 			ContainSubstring("exit status 1"),
 		)))
-		Expect(sdk.ExitStatus(err)).To(Equal(1))
 	})
 })

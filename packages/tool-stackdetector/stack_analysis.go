@@ -1,19 +1,23 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // ProjectAnalysis represents comprehensive project analysis results
 type ProjectAnalysis struct {
-	Technologies    []Technology
-	Dependencies    []Dependency
-	ProjectSize     ProjectSize
-	Recommendations []string
-	Issues          []string
+	Technologies    []Technology `json:"technologies"`
+	Dependencies    []Dependency `json:"dependencies"`
+	ProjectSize     ProjectSize  `json:"project_size"`
+	Recommendations []string     `json:"recommendations"`
+	Issues          []string     `json:"issues"`
 }
 
 // Dependency represents a project dependency
@@ -33,37 +37,66 @@ type ProjectSize struct {
 	LinesOfCode   int `json:"lines_of_code"`
 }
 
-// handleAnalyze performs deep project analysis
-func (p *StackDetectorPlugin) handleAnalyze(args []string) error {
-	dir := "."
-	verbose := false
+// handleAnalyze performs deep project analysis and returns structured results per item.
+func (p *StackDetectorPlugin) handleAnalyze(ctx context.Context, cc *sdk.CommandContext, items []StackDetectorItem, settings StackDetectorSettings) ([]sdk.Result, error) {
+	targets := resolveTargets(items, settings)
+	results := make([]sdk.Result, 0, len(targets))
 
-	// Parse arguments
-	for i, arg := range args {
-		if arg == "--verbose" {
-			verbose = true
-		} else if i == 0 && !strings.HasPrefix(arg, "--") {
-			dir = arg
+	for _, target := range targets {
+		if err := ctx.Err(); err != nil {
+			return results, err
 		}
+
+		if err := p.ValidateDirectory(target.dir); err != nil {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  err.Error(),
+			})
+			continue
+		}
+
+		analysis, err := p.performProjectAnalysis(target.dir)
+		if err != nil {
+			wrapped := fmt.Errorf("failed to analyze project: %w", err)
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  wrapped.Error(),
+			})
+			continue
+		}
+
+		payload, err := json.Marshal(analysis)
+		if err != nil {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusFailed,
+				Error:  err.Error(),
+			})
+			continue
+		}
+
+		if cc.Options.DryRun {
+			results = append(results, sdk.Result{
+				Item:   target.dir,
+				Status: sdk.StatusPlanned,
+				Data:   payload,
+			})
+			continue
+		}
+
+		fmt.Printf("🔬 Analyzing project structure in: %s\n", target.dir)
+		p.displayAnalysisResults(analysis, settings.Verbose)
+
+		results = append(results, sdk.Result{
+			Item:   target.dir,
+			Status: sdk.StatusInstalled,
+			Data:   payload,
+		})
 	}
 
-	// Validate directory
-	if err := p.ValidateDirectory(dir); err != nil {
-		return err
-	}
-
-	fmt.Printf("🔬 Analyzing project structure in: %s\n", dir)
-
-	// Perform comprehensive analysis
-	analysis, err := p.performProjectAnalysis(dir)
-	if err != nil {
-		return fmt.Errorf("failed to analyze project: %w", err)
-	}
-
-	// Display results
-	p.displayAnalysisResults(analysis, verbose)
-
-	return nil
+	return results, nil
 }
 
 // performProjectAnalysis conducts comprehensive project analysis
@@ -113,7 +146,7 @@ func (p *StackDetectorPlugin) analyzeDependencies(dir string) ([]Dependency, err
 		if _, err := os.Stat(path); err == nil {
 			deps, err := analyzer(path)
 			if err != nil {
-				fmt.Printf("Warning: failed to analyze %s: %v\n", file, err)
+				fmt.Fprintf(os.Stderr, "Warning: failed to analyze %s: %v\n", file, err)
 				continue
 			}
 			dependencies = append(dependencies, deps...)

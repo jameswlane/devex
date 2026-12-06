@@ -1,10 +1,15 @@
 package main_test
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 )
 
@@ -12,64 +17,112 @@ var _ = Describe("Shell Tool", func() {
 	var plugin *main.ShellPlugin
 
 	BeforeEach(func() {
-		info := sdk.PluginInfo{
-			Name:        "tool-shell",
-			Version:     "test",
-			Description: "Test shell plugin",
-		}
-		plugin = &main.ShellPlugin{
-			BasePlugin: sdk.NewBasePlugin(info),
-		}
+		plugin = main.NewShellPlugin()
 	})
 
-	Describe("Execute", func() {
-		Context("with valid commands", func() {
-			It("should route setup command correctly", func() {
-				Skip("Integration test - requires shell environment setup")
+	Describe("Manifest", func() {
+		It("advertises protocol v2 metadata and commands", func() {
+			info := plugin.Info()
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+			Expect(info.Name).To(Equal("tool-shell"))
+			Expect(info.Provides).To(ContainElement("shell"))
+			Expect(info.Roles).To(ContainElement("shell"))
+			Expect(info.SupportsDescribe).To(BeTrue())
+		})
+	})
+
+	Describe("ExecuteRequest", func() {
+		Context("with CLI setup request shapes", func() {
+			It("configures only selected_shell from shell_configuration.go", func() {
+				home := GinkgoT().TempDir()
+				GinkgoT().Setenv("HOME", home)
+				GinkgoT().Setenv("SHELL", "/bin/zsh")
+
+				req := sdktest.NewRequest("setup").
+					Settings(map[string]any{"selected_shell": "bash"}).
+					Build()
+				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Item).To(Equal("bash"))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(resp.Results[0].Changes).NotTo(BeEmpty())
+				Expect(filepath.Join(home, ".bashrc")).To(BeAnExistingFile())
+				Expect(filepath.Join(home, ".zshrc")).NotTo(BeAnExistingFile())
 			})
 
-			It("should route switch command correctly", func() {
-				Skip("Integration test - requires shell switching capabilities")
+			It("configures shell from actions.go config/parameters shape", func() {
+				home := GinkgoT().TempDir()
+				GinkgoT().Setenv("HOME", home)
+				GinkgoT().Setenv("SHELL", "/bin/bash")
+
+				req := sdktest.NewRequest("setup").
+					Settings(map[string]any{
+						"config":     map[string]any{"shell": "fish"},
+						"parameters": map[string]any{},
+					}).
+					Build()
+				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Item).To(Equal("fish"))
+				Expect(filepath.Join(home, ".config", "fish", "config.fish")).To(BeAnExistingFile())
 			})
 
-			It("should route config command correctly", func() {
-				Skip("Integration test - requires shell configuration access")
-			})
+			It("honors dry_run without modifying rc files", func() {
+				home := GinkgoT().TempDir()
+				GinkgoT().Setenv("HOME", home)
 
-			It("should route backup command correctly", func() {
-				Skip("Integration test - requires file system access")
+				req := sdktest.NewRequest("setup").
+					Settings(map[string]any{"selected_shell": "bash"}).
+					DryRun(true).
+					Build()
+				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+				Expect(filepath.Join(home, ".bashrc")).NotTo(BeAnExistingFile())
 			})
 		})
 
 		Context("with invalid commands", func() {
 			It("should return error for unknown command", func() {
-				err := plugin.Execute("invalid-command", []string{})
+				req := sdktest.NewRequest("invalid-command").Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("unknown command"))
 			})
 		})
-	})
 
-	Describe("Command Routing", func() {
-		It("should support all documented commands", func() {
-			supportedCommands := []string{"setup", "switch", "config", "backup"}
-
-			for _, command := range supportedCommands {
-				Skip("Integration test for command: " + command)
-			}
-		})
-	})
-
-	Describe("Error Handling", func() {
-		Context("missing shell environment", func() {
-			It("should provide actionable error message", func() {
-				Skip("Integration test - requires specific shell environment")
+		Context("with mismatched API version", func() {
+			It("refuses requests with a different api_version", func() {
+				req := sdktest.NewRequest("setup").APIVersion(1).Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("API version"))
 			})
 		})
 
-		Context("shell command failures", func() {
-			It("should handle shell detection errors gracefully", func() {
-				Skip("Integration test - requires specific error scenarios")
+		Context("config and backup commands", func() {
+			It("checks shell config status and backs up files honoring dry_run", func() {
+				home := GinkgoT().TempDir()
+				GinkgoT().Setenv("HOME", home)
+				GinkgoT().Setenv("SHELL", "/bin/bash")
+
+				bashrc := filepath.Join(home, ".bashrc")
+				Expect(os.WriteFile(bashrc, []byte("# existing\n"), 0o600)).To(Succeed())
+
+				cfgResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("config").Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(cfgResp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+
+				dryResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").DryRun(true).Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dryResp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+
+				backupResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(backupResp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(backupResp.Results[0].Changes).To(HaveLen(1))
 			})
 		})
 	})
@@ -84,27 +137,11 @@ var _ = Describe("Shell Tool", func() {
 				}
 
 				for _, cmd := range dangerousCommands {
-					err := plugin.Execute(cmd, []string{})
+					req := sdktest.NewRequest(cmd).Build()
+					_, err := sdktest.RunProvider(context.Background(), plugin, req)
 					Expect(err).To(HaveOccurred())
 					Expect(err.Error()).To(ContainSubstring("potentially dangerous character"))
 				}
-			})
-		})
-
-		Context("argument validation", func() {
-			It("should handle arguments safely", func() {
-				// Arguments are passed through to handlers
-				// Security should be handled at the handler level
-				Expect(true).To(BeTrue()) // Placeholder
-			})
-		})
-	})
-
-	Describe("Integration Points", func() {
-		Context("SDK integration", func() {
-			It("should use SDK command execution functions", func() {
-				// Verify that the plugin uses SDK functions for safety
-				Skip("Implementation detail - verified through integration tests")
 			})
 		})
 	})

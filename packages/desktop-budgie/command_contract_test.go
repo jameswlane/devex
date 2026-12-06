@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,17 @@ var budgieFakes = []string{"gsettings", "dconf", "budgie-panel"}
 // gset is the recorded call for `gsettings set schema key value`.
 func gset(schema, key, value string) sdktest.Call {
 	return sdktest.Call{Args: []string{"set", schema, key, value}}
+}
+
+func runBudgie(plugin *BudgiePlugin, command string, settings *BudgieSettings, items ...BudgieItem) (sdk.Response, error) {
+	b := sdktest.NewRequest(command)
+	if settings != nil {
+		b = b.Settings(settings)
+	}
+	for _, item := range items {
+		b = b.Item(item)
+	}
+	return sdktest.RunProvider(context.Background(), plugin, b.Build())
 }
 
 var _ = Describe("Budgie command contracts", func() {
@@ -85,14 +97,17 @@ var _ = Describe("Budgie command contracts", func() {
 		{
 			command: "configure",
 			routes: func() {
-				Expect(plugin.Execute("configure", nil)).To(Succeed())
+				resp, err := runBudgie(plugin, "configure", nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Changes).To(HaveLen(len(configureCalls)))
 				Expect(recorder.Calls("gsettings")).To(Equal(configureCalls))
 			},
 			fails: func() {
 				// Configuration is best-effort: a failed key is reported and the rest still apply.
 				fail("gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", "Arc-Dark")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure", nil)).To(Succeed())
+					_, err := runBudgie(plugin, "configure", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set org.gnome.desktop.interface.gtk-theme: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(Equal(configureCalls))
@@ -102,7 +117,8 @@ var _ = Describe("Budgie command contracts", func() {
 			command: "set-background",
 			routes: func() {
 				wallpaper := fixture("wall.png", "image")
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(Succeed())
+				_, err := runBudgie(plugin, "set-background", &BudgieSettings{Wallpaper: wallpaper})
+				Expect(err).NotTo(HaveOccurred())
 				uri := "file://" + wallpaper
 				Expect(recorder.Calls("gsettings")).To(Equal([]sdktest.Call{
 					gset("org.gnome.desktop.background", "picture-uri", uri),
@@ -113,20 +129,23 @@ var _ = Describe("Budgie command contracts", func() {
 			fails: func() {
 				wallpaper := fixture("wall.png", "image")
 				fail("gsettings", "set", "org.gnome.desktop.background", "picture-uri", "file://"+wallpaper)
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(MatchError("failed to set wallpaper: exit status 42"))
+				_, err := runBudgie(plugin, "set-background", &BudgieSettings{Wallpaper: wallpaper})
+				Expect(err).To(MatchError("failed to set wallpaper: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(HaveLen(1))
 			},
 		},
 		{
 			command: "configure-panel",
 			routes: func() {
-				Expect(plugin.Execute("configure-panel", nil)).To(Succeed())
+				_, err := runBudgie(plugin, "configure-panel", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal(panelCalls))
 			},
 			fails: func() {
 				fail("gsettings", "set", "com.solus-project.budgie-panel", "dark-theme", "true")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-panel", nil)).To(Succeed())
+					_, err := runBudgie(plugin, "configure-panel", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set com.solus-project.budgie-panel.dark-theme: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(Equal(panelCalls))
@@ -136,7 +155,8 @@ var _ = Describe("Budgie command contracts", func() {
 			command: "install-applets",
 			routes: func() {
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("install-applets", nil)).To(Succeed())
+					_, err := runBudgie(plugin, "install-applets", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("1. WeatherShow - Weather information applet"))
 				noNativeCalls()
@@ -145,20 +165,23 @@ var _ = Describe("Budgie command contracts", func() {
 				panel, err := exec.LookPath("budgie-panel")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(os.Remove(panel)).To(Succeed())
-				Expect(plugin.Execute("install-applets", nil)).To(MatchError("budgie-panel command not found"))
+				_, err = runBudgie(plugin, "install-applets", nil)
+				Expect(err).To(MatchError("budgie-panel command not found"))
 				noNativeCalls()
 			},
 		},
 		{
 			command: "apply-theme",
 			routes: func() {
-				Expect(plugin.Execute("apply-theme", []string{"Arc-Dark"})).To(Succeed())
+				_, err := runBudgie(plugin, "apply-theme", &BudgieSettings{Theme: "Arc-Dark"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal([]sdktest.Call{
 					gset("org.gnome.desktop.interface", "gtk-theme", "Arc-Dark"),
 					gset("com.solus-project.budgie-panel", "dark-theme", "true"),
 				}))
 				recorder.Reset()
-				Expect(plugin.Execute("apply-theme", []string{"Papirus-Icons"})).To(Succeed())
+				_, err = runBudgie(plugin, "apply-theme", nil, BudgieItem{Theme: "Papirus-Icons"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("gsettings")).To(Equal([]sdktest.Call{
 					gset("org.gnome.desktop.interface", "gtk-theme", "Papirus-Icons"),
 					gset("org.gnome.desktop.interface", "icon-theme", "Papirus-Icons"),
@@ -167,7 +190,8 @@ var _ = Describe("Budgie command contracts", func() {
 			},
 			fails: func() {
 				fail("gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", "Arc-Dark")
-				Expect(plugin.Execute("apply-theme", []string{"Arc-Dark"})).To(MatchError("failed to set GTK theme: exit status 42"))
+				_, err := runBudgie(plugin, "apply-theme", &BudgieSettings{Theme: "Arc-Dark"})
+				Expect(err).To(MatchError("failed to set GTK theme: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(HaveLen(1))
 			},
 		},
@@ -175,7 +199,8 @@ var _ = Describe("Budgie command contracts", func() {
 			command: "backup",
 			routes: func() {
 				recorder.Script("dconf", []string{"dump", "/com/solus-project/budgie-panel/"}, sdktest.Response{Stdout: "[/]\ndark-theme=true\n"})
-				Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+				_, err := runBudgie(plugin, "backup", &BudgieSettings{BackupDir: fixtures})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("dconf")).To(Equal([]sdktest.Call{{Args: []string{"dump", "/com/solus-project/budgie-panel/"}}}))
 				backups, err := filepath.Glob(filepath.Join(fixtures, "budgie-settings-*.conf"))
 				Expect(err).NotTo(HaveOccurred())
@@ -183,7 +208,8 @@ var _ = Describe("Budgie command contracts", func() {
 				Expect(os.ReadFile(backups[0])).To(BeEquivalentTo("[/]\ndark-theme=true\n"))
 
 				recorder.Reset()
-				Expect(plugin.Execute("backup", nil)).To(Succeed())
+				_, err = runBudgie(plugin, "backup", nil)
+				Expect(err).NotTo(HaveOccurred())
 				defaults, err := filepath.Glob(filepath.Join(sdk.PathsForHome("").Backups(), "budgie", "budgie-settings-*.conf"))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(defaults).To(HaveLen(1))
@@ -191,7 +217,8 @@ var _ = Describe("Budgie command contracts", func() {
 			},
 			fails: func() {
 				fail("dconf", "dump", "/com/solus-project/budgie-panel/")
-				Expect(plugin.Execute("backup", []string{fixtures})).To(MatchError("failed to dump dconf settings: exit status 42"))
+				_, err := runBudgie(plugin, "backup", &BudgieSettings{BackupDir: fixtures})
+				Expect(err).To(MatchError("failed to dump dconf settings: exit status 42"))
 				Expect(filepath.Glob(filepath.Join(fixtures, "budgie-settings-*"))).To(BeEmpty())
 			},
 		},
@@ -203,7 +230,8 @@ var _ = Describe("Budgie command contracts", func() {
 				backup := fixture("backup.conf", content)
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
 				recorder.CaptureStdin("dconf", []string{"load", "/com/solus-project/budgie-panel/"})
-				Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+				_, err := runBudgie(plugin, "restore", &BudgieSettings{BackupFile: backup})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("dconf")).To(Equal([]sdktest.Call{{Args: []string{"load", "/com/solus-project/budgie-panel/"}}}))
 				Expect(recorder.Stdin("dconf", []string{"load", "/com/solus-project/budgie-panel/"})).To(Equal([]string{content}))
 			},
@@ -211,10 +239,20 @@ var _ = Describe("Budgie command contracts", func() {
 				backup := fixture("backup.conf", "[/]\n")
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
 				fail("dconf", "load", "/com/solus-project/budgie-panel/")
-				Expect(plugin.Execute("restore", []string{backup})).To(MatchError("failed to restore dconf settings: exit status 42"))
+				_, err := runBudgie(plugin, "restore", &BudgieSettings{BackupFile: backup})
+				Expect(err).To(MatchError("failed to restore dconf settings: exit status 42"))
 			},
 		},
 	}
+
+	It("declares protocol v2 metadata", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(Equal([]string{"budgie"}))
+		Expect(info.Roles).To(Equal([]string{"desktop"}))
+		Expect(info.Requires).To(BeEmpty())
+		Expect(info.Schemas).To(BeEmpty())
+	})
 
 	It("has a contract for every advertised command", func() {
 		covered := make([]string, 0, len(contracts))
@@ -229,12 +267,30 @@ var _ = Describe("Budgie command contracts", func() {
 		It("reports native failures from "+contract.command, contract.fails)
 	}
 
+	It("honors dry_run without running native commands", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("configure").DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		noNativeCalls()
+	})
+
+	It("describes configure without running native commands", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("configure").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Plugin).To(Equal("desktop-budgie"))
+		Expect(desc.Actions).To(HaveLen(len(configureCalls)))
+		noNativeCalls()
+	})
+
 	// #303: configure operations are best-effort per key but fail when no key applied.
 	DescribeTable("fails when every settings write fails",
 		func(command, message string, calls func() []sdktest.Call) {
 			recorder.Fallback("gsettings", sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(context.Background(), sdk.NewRequest(command), nil)
+			})
 			Expect(err).To(MatchError(message))
 			// The native failure is wrapped, so the plugin exits with its status.
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
@@ -253,7 +309,9 @@ var _ = Describe("Budgie command contracts", func() {
 				fail("gsettings", call.Args...)
 			}
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = runBudgie(plugin, command, nil)
+			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(output).To(ContainSubstring("complete!"))
 			Expect(recorder.Calls("gsettings")).To(Equal(all))
@@ -263,34 +321,39 @@ var _ = Describe("Budgie command contracts", func() {
 	)
 
 	It("rejects an unknown command without native calls", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := runBudgie(plugin, "unknown", nil)
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		noNativeCalls()
 	})
 
 	It("requires a Budgie session without contacting a live desktop", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
-		Expect(plugin.Execute("configure", nil)).To(MatchError("budgie desktop environment is not available on this system"))
+		_, err := runBudgie(plugin, "configure", nil)
+		Expect(err).To(MatchError("budgie desktop environment is not available on this system"))
 		noNativeCalls()
 	})
 
 	DescribeTable("validates input before native calls",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(command string, settings *BudgieSettings, message string) {
+			_, err := runBudgie(plugin, command, settings)
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			noNativeCalls()
 		},
 		Entry("missing wallpaper", "set-background", nil, "please provide a path"),
-		Entry("absent wallpaper", "set-background", []string{"/nonexistent/wall.png"}, "wallpaper file not found"),
+		Entry("absent wallpaper", "set-background", &BudgieSettings{Wallpaper: "/nonexistent/wall.png"}, "wallpaper file not found"),
 		Entry("missing theme", "apply-theme", nil, "please provide a theme name"),
 		Entry("missing backup", "restore", nil, "please provide path to backup file"),
-		Entry("absent backup", "restore", []string{"/nonexistent/backup.conf"}, "backup file not found"),
+		Entry("absent backup", "restore", &BudgieSettings{BackupFile: "/nonexistent/backup.conf"}, "backup file not found"),
 	)
 
 	It("does not restore when the confirmation is declined or unreadable", func() {
 		backup := fixture("backup.conf", "[/]\n")
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
-		Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+		_, err := runBudgie(plugin, "restore", &BudgieSettings{BackupFile: backup})
+		Expect(err).NotTo(HaveOccurred())
 		sdktest.CloseStdin(GinkgoT())
-		Expect(plugin.Execute("restore", []string{backup})).To(MatchError(ContainSubstring("failed to read user input")))
+		_, err = runBudgie(plugin, "restore", &BudgieSettings{BackupFile: backup})
+		Expect(err).To(MatchError(ContainSubstring("failed to read user input")))
 		noNativeCalls()
 	})
 })

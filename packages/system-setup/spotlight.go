@@ -5,9 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -305,49 +303,59 @@ printf '%s\n' "DEVEX_SPOTLIGHT exit $?"
 
 const spotlightMarker = "DEVEX_SPOTLIGHT "
 
-func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, args []string) error {
-	opts, err := parseSpotlightArgs(args)
+func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
+	opts, err := resolveSpotlightOptions(cc, items, settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if p.platform() != "darwin" {
-		return fmt.Errorf("spotlight configuration is only available on macOS")
+		return nil, fmt.Errorf("spotlight configuration is only available on macOS")
 	}
 	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
 	if err != nil {
-		return fmt.Errorf("resolve user: %w", err)
+		return nil, fmt.Errorf("resolve user: %w", err)
 	}
 	paths := sdk.PathsForHome(identity.HomeDir)
 
 	if opts.restore != "" {
-		return p.restoreSpotlight(ctx, opts.restore, opts.dryRun)
+		if err := p.restoreSpotlight(ctx, opts.restore, opts.dryRun); err != nil {
+			return nil, err
+		}
+		status := sdk.StatusInstalled
+		var changes []sdk.Change
+		if opts.dryRun {
+			status = sdk.StatusPlanned
+		} else {
+			changes = []sdk.Change{{Kind: "spotlight", Action: "restore", Name: opts.restore}}
+		}
+		return []sdk.Result{{Item: "spotlight", Status: status, Changes: changes}}, nil
 	}
 
 	node, source, err := loadMacOSSection(opts.configPath, paths, "spotlight", []string{"indexing", "exclude"})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if node == nil {
 		fmt.Printf("No Spotlight configuration found. Add a spotlight: section to %s\n", userMacOSConfigPath(paths))
-		return nil
+		return []sdk.Result{{Item: "spotlight", Status: sdk.StatusSkipped}}, nil
 	}
 	var cfg SpotlightConfig
 	if err := node.Decode(&cfg); err != nil {
-		return fmt.Errorf("parse spotlight section in %s: %w", source, err)
+		return nil, fmt.Errorf("parse spotlight section in %s: %w", source, err)
 	}
 	fmt.Printf("Spotlight configuration: %s\n", source)
 
 	ops, err := p.planSpotlight(ctx, &cfg, identity.HomeDir)
 	if err != nil {
-		return fmt.Errorf("invalid spotlight configuration in %s: %w", source, err)
+		return nil, fmt.Errorf("invalid spotlight configuration in %s: %w", source, err)
 	}
 	if len(ops) == 0 {
 		fmt.Println("\n✓ Spotlight already matches the configuration")
-		return nil
+		return []sdk.Result{{Item: "spotlight", Status: sdk.StatusAlreadyInstalled}}, nil
 	}
 	if opts.dryRun {
 		fmt.Println("\nDry run: Spotlight was not changed")
-		return nil
+		return []sdk.Result{{Item: "spotlight", Status: sdk.StatusPlanned}}, nil
 	}
 	if !opts.apply {
 		hint := "devex plugin run system-setup spotlight --apply"
@@ -355,24 +363,27 @@ func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, args []string) 
 			hint += " --config " + shellQuote(opts.configPath)
 		}
 		fmt.Printf("\nTo apply these changes (needs administrator rights), run: %s\n", hint)
-		return nil
+		return []sdk.Result{{Item: "spotlight", Status: sdk.StatusPlanned}}, nil
 	}
 
 	// Reserve the record first, so no change is made that cannot be undone.
 	backup, err := writeSpotlightRecord(paths, "", spotlightRecord{Version: 1})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	done, runErr := p.runSpotlightOps(ctx, ops)
 	// Record what changed even after a failure, so --restore can undo it.
 	applied := spotlightRecord{Version: 1, Indexing: map[string]*bool{}}
+	var changes []sdk.Change
 	for _, change := range done {
 		switch change.op {
 		case "index-on", "index-off":
 			previous := change.op == "index-off"
 			applied.Indexing[change.arg] = &previous
+			changes = append(changes, sdk.Change{Kind: "spotlight", Action: change.op, Name: change.arg})
 		case "excluded":
 			applied.Excluded = append(applied.Excluded, change.arg)
+			changes = append(changes, sdk.Change{Kind: "spotlight", Action: "exclude", Name: change.arg})
 		case "present":
 			fmt.Printf("✓ %s is already excluded\n", change.arg)
 		}
@@ -380,38 +391,39 @@ func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, args []string) 
 	if len(applied.Indexing) == 0 && len(applied.Excluded) == 0 {
 		_ = os.Remove(backup)
 		if runErr != nil {
-			return runErr
+			return nil, runErr
 		}
 		fmt.Println("\n✓ Spotlight already matches the configuration")
-		return nil
+		return []sdk.Result{{Item: "spotlight", Status: sdk.StatusAlreadyInstalled}}, nil
 	}
 	if _, err := writeSpotlightRecord(paths, backup, applied); err != nil {
 		// Print the record so the changes can still be undone by hand.
 		if data, marshalErr := json.Marshal(applied); marshalErr == nil {
 			fmt.Printf("Save this as a .json file and pass it to --restore: %s\n", data)
 		}
-		return errors.Join(runErr, err)
+		return nil, errors.Join(runErr, err)
 	}
 	if runErr != nil {
-		return fmt.Errorf("%w (changes made so far are recorded in %s)", runErr, backup)
+		return nil, fmt.Errorf("%w (changes made so far are recorded in %s)", runErr, backup)
 	}
+	changes = append(changes, sdk.Change{Kind: "file", Action: "create", Name: backup})
 	fmt.Printf("\n✓ Spotlight updated. Restore with: devex plugin run system-setup spotlight --restore %s\n", backup)
-	return nil
+	return []sdk.Result{{
+		Item:    "spotlight",
+		Status:  sdk.StatusInstalled,
+		Changes: changes,
+	}}, nil
 }
 
-func parseSpotlightArgs(args []string) (spotlightOptions, error) {
-	fs := flag.NewFlagSet("spotlight", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var opts spotlightOptions
-	fs.BoolVar(&opts.apply, "apply", false, "Apply the Spotlight configuration")
-	fs.BoolVar(&opts.dryRun, "dry-run", false, "Show the changes without applying them")
-	fs.StringVar(&opts.configPath, "config", "", "Read the spotlight: section from this YAML file")
-	fs.StringVar(&opts.restore, "restore", "", "Undo the changes recorded in this file")
-	if err := fs.Parse(args); err != nil {
-		return opts, fmt.Errorf("parse spotlight flags: %w", err)
+func resolveSpotlightOptions(cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) (spotlightOptions, error) {
+	if len(items) > 0 {
+		return spotlightOptions{}, fmt.Errorf("spotlight takes no positional arguments")
 	}
-	if fs.NArg() > 0 {
-		return opts, fmt.Errorf("spotlight takes no positional arguments (unexpected: %v)", fs.Args())
+	opts := spotlightOptions{
+		apply:      settings.Apply,
+		dryRun:     settings.DryRun || (cc != nil && cc.Options.DryRun),
+		configPath: settings.Config,
+		restore:    settings.Restore,
 	}
 	if value := os.Getenv("DEVEX_DRY_RUN"); value != "" {
 		if dry, err := strconv.ParseBool(value); err == nil && dry {
@@ -419,6 +431,91 @@ func parseSpotlightArgs(args []string) (spotlightOptions, error) {
 		}
 	}
 	return opts, nil
+}
+
+func (p *SystemSetupPlugin) describeSpotlight(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) (sdk.Description, error) {
+	opts, err := resolveSpotlightOptions(cc, items, settings)
+	if err != nil {
+		return sdk.Description{}, err
+	}
+	if p.platform() != "darwin" {
+		return sdk.Description{}, fmt.Errorf("spotlight configuration is only available on macOS")
+	}
+	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return sdk.Description{}, fmt.Errorf("resolve user: %w", err)
+	}
+	paths := sdk.PathsForHome(identity.HomeDir)
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        p.Info().Name,
+		Command:       "spotlight",
+		Actions:       []sdk.PlannedAction{},
+	}
+	if opts.restore != "" {
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionFile,
+			Target: spotlightPrivacyPlist,
+			Scope:  sdk.ScopeSystem,
+			Detail: fmt.Sprintf("Restore Spotlight settings from %s", opts.restore),
+		})
+		return desc, nil
+	}
+	node, source, err := loadMacOSSection(opts.configPath, paths, "spotlight", []string{"indexing", "exclude"})
+	if err != nil {
+		return sdk.Description{}, err
+	}
+	if node == nil {
+		desc.AlreadySatisfied = true
+		desc.Notes = append(desc.Notes, fmt.Sprintf("No Spotlight configuration found in %s", userMacOSConfigPath(paths)))
+		return desc, nil
+	}
+	var cfg SpotlightConfig
+	if err := node.Decode(&cfg); err != nil {
+		return sdk.Description{}, fmt.Errorf("parse spotlight section in %s: %w", source, err)
+	}
+	ops, err := p.planSpotlight(ctx, &cfg, identity.HomeDir)
+	if err != nil {
+		return sdk.Description{}, fmt.Errorf("invalid spotlight configuration in %s: %w", source, err)
+	}
+	if len(ops) == 0 {
+		desc.AlreadySatisfied = true
+		return desc, nil
+	}
+	for i := 0; i < len(ops); {
+		switch ops[i] {
+		case "index":
+			if i+2 < len(ops) {
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionShell,
+					Target: ops[i+1],
+					Scope:  sdk.ScopeSystem,
+					Detail: fmt.Sprintf("Set Spotlight indexing %s on %s", ops[i+2], ops[i+1]),
+				})
+				i += 3
+			} else {
+				i++
+			}
+		case "exclude":
+			if i+1 < len(ops) {
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionFile,
+					Target: ops[i+1],
+					Scope:  sdk.ScopeSystem,
+					Detail: fmt.Sprintf("Exclude %s from Spotlight indexing", ops[i+1]),
+				})
+				i += 2
+			} else {
+				i++
+			}
+		default:
+			i++
+		}
+	}
+	if len(desc.Actions) == 0 {
+		desc.AlreadySatisfied = true
+	}
+	return desc, nil
 }
 
 // planSpotlight validates the configuration, prints the plan and returns the

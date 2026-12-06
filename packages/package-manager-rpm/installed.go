@@ -13,37 +13,57 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-func (p *RpmPlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	if err := validatePackages(args); err != nil {
-		return err
+func (p *RpmPlugin) checkSingleInstalled(ctx context.Context, pkg string) (bool, error) {
+	// rpm prints "package X is not installed" as a translated notice on
+	// stdout, so pin the C locale and inspect stdout to recognise it. A
+	// failed database open prints the same notice, plus "error:" on stderr.
+	var stdout, stderr bytes.Buffer
+	err := p.runWithIO(ctx, sdk.CommandIsInstalled, io.MultiWriter(os.Stdout, &stdout), io.MultiWriter(os.Stderr, &stderr), []string{"LC_ALL=C"}, "--query", pkg)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err != nil {
+		if rpmPackageAbsent(pkg, err, stdout.String(), stderr.String()) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
+	}
+	return true, nil
+}
+
+func (p *RpmPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []RpmItem, _ RpmSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := collectRPMItems(items); err != nil {
+		return nil, err
 	}
 	if !p.IsAvailable() {
-		return fmt.Errorf("rpm is not available on this system; this plugin requires an RPM-based distribution")
+		return nil, fmt.Errorf("rpm is not available on this system; this plugin requires an RPM-based distribution")
 	}
 
-	var missing []string
-	for _, pkg := range args {
-		// rpm prints "package X is not installed" as a translated notice on
-		// stdout, so pin the C locale and inspect stdout to recognise it. A
-		// failed database open prints the same notice, plus "error:" on stderr.
-		var stdout, stderr bytes.Buffer
-		err := p.runWithIO(ctx, "is-installed", io.MultiWriter(os.Stdout, &stdout), io.MultiWriter(os.Stderr, &stderr), []string{"LC_ALL=C"}, "--query", pkg)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			if rpmPackageAbsent(pkg, err, stdout.String(), stderr.String()) {
-				missing = append(missing, pkg)
-				continue
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allInstalled := true
+		for _, pkg := range item.effectivePackages() {
+			installed, err := p.checkSingleInstalled(ctx, pkg)
+			if err != nil {
+				return results, err
 			}
-			return fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
+			if !installed {
+				allInstalled = false
+			}
 		}
+		status := sdk.StatusInstalled
+		if !allInstalled {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
 	}
-
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
-	}
-	return nil
+	return results, nil
 }
 
 func rpmPackageAbsent(pkg string, err error, stdout, stderr string) bool {

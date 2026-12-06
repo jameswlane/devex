@@ -93,4 +93,4 @@ lifecycle:
           - down
           - --file={{ resource.compose-stack.metadata.compose_file }}
           - --project={{ resource.compose-stack.external_id }}
-          - --volumes
+          - --with-volumes

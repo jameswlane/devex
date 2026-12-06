@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -57,7 +58,7 @@ var _ = Describe("EMERGE execution boundary", func() {
 		recorder = sdktest.NewRecorder(GinkgoT())
 		plugin = main.NewEmergePlugin()
 		for _, contract := range contracts {
-			err := plugin.Execute(contract.command, contract.args)
+			_, err := plugin.ExecuteRequest(context.Background(), buildReq(contract.command, contract.items...), nil)
 			Expect(err).To(MatchError("emerge is not available on this system; install sys-apps/portage"), contract.command)
 		}
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
@@ -78,7 +79,7 @@ var _ = Describe("EMERGE execution boundary", func() {
 			It(fmt.Sprintf("reports a sudo denial for %s as an authorization error without running %s", contract.command, executable), func() {
 				sudoArgv := append([]string{"-n", "--", executable}, contract.nativeArgv...)
 				recorder.Script("sudo", sudoArgv, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
-				err := plugin.Execute(contract.command, contract.args)
+				_, err := plugin.ExecuteRequest(context.Background(), buildReq(contract.command, contract.items...), nil)
 				expectAuthorization(err, sdk.AuthorizationDenied)
 				Expect(sdk.ExitStatus(err)).To(Equal(1))
 				Expect(recorder.Calls(executable)).To(BeEmpty())
@@ -86,7 +87,7 @@ var _ = Describe("EMERGE execution boundary", func() {
 
 			It(fmt.Sprintf("keeps a native exit 42 from %s distinct from authorization", contract.command), func() {
 				recorder.Script(executable, contract.nativeArgv, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
-				err := plugin.Execute(contract.command, contract.args)
+				_, err := plugin.ExecuteRequest(context.Background(), buildReq(contract.command, contract.items...), nil)
 				var auth *sdk.AuthorizationError
 				Expect(errors.As(err, &auth)).To(BeFalse())
 				Expect(sdk.ExitStatus(err)).To(Equal(42))
@@ -95,7 +96,7 @@ var _ = Describe("EMERGE execution boundary", func() {
 
 			It(fmt.Sprintf("requires authorization for %s when sudo is unavailable", contract.command), func() {
 				sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}
-				err := plugin.Execute(contract.command, contract.args)
+				_, err := plugin.ExecuteRequest(context.Background(), buildReq(contract.command, contract.items...), nil)
 				expectAuthorization(err, sdk.AuthorizationRequired)
 				Expect(recorder.Calls(executable)).To(BeEmpty())
 				Expect(recorder.Calls("sudo")).To(BeEmpty())
@@ -118,7 +119,8 @@ var _ = Describe("EMERGE execution boundary", func() {
 			executable := executableFor(contract)
 			if contract.elevated {
 				It(fmt.Sprintf("runs %s directly without requesting another elevation", contract.command), func() {
-					Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+					_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(contract.command, contract.items...))
+					Expect(err).To(Succeed())
 					Expect(recorder.Calls(executable)).To(Equal([]sdktest.Call{{Args: contract.nativeArgv}}))
 					Expect(recorder.Calls("sudo")).To(BeEmpty())
 				})
@@ -127,16 +129,16 @@ var _ = Describe("EMERGE execution boundary", func() {
 
 			It(fmt.Sprintf("runs %s as the invoking user instead of root", contract.command), func() {
 				switchArgv := append([]string{"-n", "-H", "-u", "builder", "--", "env", "HOME=" + home, "USER=builder", "LOGNAME=builder", executable}, contract.nativeArgv...)
-				// Answer at the sudo boundary so the spec proves the identity switch, not root execution.
 				recorder.Script("sudo", switchArgv, sdktest.Response{})
-				Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(contract.command, contract.items...))
+				Expect(err).To(Succeed())
 				Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: switchArgv}}))
 				Expect(recorder.Calls(executable)).To(BeEmpty())
 			})
 
 			It(fmt.Sprintf("rejects %s as root without an invoking user before native execution", contract.command), func() {
 				GinkgoT().Setenv("SUDO_USER", "")
-				err := plugin.Execute(contract.command, contract.args)
+				_, err := plugin.ExecuteRequest(context.Background(), buildReq(contract.command, contract.items...), nil)
 				expectAuthorization(err, sdk.AuthorizationRequired)
 				Expect(err.Error()).To(ContainSubstring("user-scope operations cannot run as root"))
 				Expect(recorder.Calls(executable)).To(BeEmpty())

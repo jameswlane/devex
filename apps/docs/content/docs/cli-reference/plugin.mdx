@@ -13,7 +13,7 @@ devex plugin list --format json
 devex plugin search desktop
 devex plugin install tool-stackdetector
 devex plugin info tool-stackdetector
-devex plugin run tool-stackdetector detect --path .
+devex plugin run tool-stackdetector detect --path=.
 devex plugin update tool-stackdetector tool-shell
 devex plugin update --all
 devex plugin remove tool-stackdetector
@@ -30,13 +30,15 @@ devex plugin registry
 
 `install <name>` downloads the current registry release for your operating system and architecture. Downloads require SHA-256 verification and valid executable metadata before replacing an existing plugin.
 
-`run <name> <command> [args...]` requires an installed plugin and a command advertised by its metadata. Arguments after `run` pass through literally, including plugin flags and `--`. Place DevEx flags before `plugin run`, for example:
+`run <name> <command> [args...]` requires an installed plugin speaking protocol v2 and a command advertised by its metadata (or the standard `describe` and `schema` commands). If the installed plugin uses an older protocol version, DevEx updates it from the registry when online; a plugin requiring a newer protocol version is refused until DevEx itself is upgraded. Place DevEx flags before `plugin run`, for example:
 
 ```bash
-devex --offline plugin run tool-stackdetector detect --path .
+devex --offline plugin run tool-stackdetector detect --path=.
 ```
 
-The child receives stdin and streams stdout and stderr directly. DevEx preserves the child's nonzero exit status and cancels the child when interrupted. Use `devex plugin info <name>` to discover supported commands.
+Arguments after `<command>` are converted into a structured protocol v2 JSON request: flag values must be inline (`--key=value` or `-k=value`), a bare `--flag` means `true`, repeated value flags form a list, dashes in keys become underscores (`--with-volumes` becomes `with_volumes`), and positional words become item IDs. Because values must be inline, `--cask docker` sets `cask=true` with item `docker`. Pass `--help` before `--` to print command help without running the plugin.
+
+DevEx writes the request to a private temporary run directory (`0700`, files `0600`) and invokes `<plugin> --request <dir>/request.json --response <dir>/events.ndjson`. The request is not sent on stdin, so `stdin`, `stdout`, and `stderr` stay attached to your terminal for interactive prompts, sudo elevation, and live output on Unix and Windows. DevEx preserves the child's nonzero exit status and cancels the child when interrupted. `is-installed` exits nonzero when any requested item is absent; `describe` and `schema` print their JSON data to stdout. Use `devex plugin info <name>` to discover supported commands.
 
 ## Update
 

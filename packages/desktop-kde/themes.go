@@ -19,8 +19,8 @@ func NewThemeManager() *ThemeManager {
 	return &ThemeManager{}
 }
 
-// ListThemes lists available KDE themes
-func (tm *ThemeManager) ListThemes(ctx context.Context, args []string) error {
+// ListThemes lists available KDE themes.
+func (tm *ThemeManager) ListThemes(_ context.Context) error {
 	fmt.Println("Available KDE Plasma themes:")
 
 	if err := tm.listPlasmaThemes(); err != nil {
@@ -46,13 +46,12 @@ func (tm *ThemeManager) ListThemes(ctx context.Context, args []string) error {
 	return nil
 }
 
-// ApplyTheme applies KDE themes
-func (tm *ThemeManager) ApplyTheme(ctx context.Context, args []string) error {
-	if len(args) == 0 {
+// ApplyTheme applies KDE themes.
+func (tm *ThemeManager) ApplyTheme(_ context.Context, themeName string) error {
+	if themeName == "" {
 		return fmt.Errorf("please provide a theme name")
 	}
 
-	themeName := args[0]
 	fmt.Printf("Applying theme: %s\n", themeName)
 
 	// Apply Plasma theme

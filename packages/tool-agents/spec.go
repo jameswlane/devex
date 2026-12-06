@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 )
 
@@ -32,6 +31,8 @@ type Spec struct {
 
 // AgentSpec describes the resolved configuration for one coding agent.
 type AgentSpec struct {
+	// ID names the request item so its result matches it; it is the agent name.
+	ID              string          `json:"id,omitempty"`
 	Name            string          `json:"name"`
 	Preset          string          `json:"preset,omitempty"`
 	Instructions    string          `json:"instructions,omitempty"`
@@ -92,16 +93,19 @@ func IsForbiddenPermissionMode(value string) bool {
 	}
 }
 
-// LoadSpec reads and strictly validates a JSON spec file.
-func LoadSpec(path string) (Spec, error) {
-	if strings.TrimSpace(path) == "" {
-		return Spec{}, fmt.Errorf("--config file path is required")
+// ParseAgentSpec decodes a single AgentSpec item strictly (disallowing unknown fields).
+func ParseAgentSpec(data []byte) (AgentSpec, error) {
+	var agent AgentSpec
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&agent); err != nil {
+		return AgentSpec{}, fmt.Errorf("decode agent item: %w", err)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Spec{}, fmt.Errorf("read config %q: %w", path, err)
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return AgentSpec{}, fmt.Errorf("decode agent item: unexpected trailing JSON data")
 	}
-	return ParseSpec(data)
+	return agent, nil
 }
 
 // ParseSpec decodes and validates a JSON spec payload.

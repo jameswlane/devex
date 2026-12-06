@@ -2,28 +2,96 @@ package installers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 )
 
-type snapProcessExecutor struct{ path string }
+type v2ProcessExecutor struct{ path string }
 
-func (executor snapProcessExecutor) ExecutePluginWithContext(ctx context.Context, _ string, args []string) error {
-	output, err := exec.CommandContext(ctx, executor.path, args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("snap plugin: %w: %s", err, output)
+// RunPlugin executes the compiled v2 plugin binary directly via os/exec so an
+// active sdktest.NewRecorder intercepts commands run by the plugin subprocess
+// (brew, snap, ...) rather than the plugin binary itself.
+func (executor v2ProcessExecutor) RunPlugin(ctx context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+	if req.APIVersion == 0 {
+		req.APIVersion = sdk.APIVersion
 	}
-	return nil
+	reqBytes, err := json.Marshal(req)
+	if err != nil {
+		return sdk.Response{}, fmt.Errorf("marshal request: %w", err)
+	}
+	runDir, err := os.MkdirTemp("", "devex-v2-bin-*")
+	if err != nil {
+		return sdk.Response{}, fmt.Errorf("create run dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(runDir) }()
+
+	reqPath := filepath.Join(runDir, "request.json")
+	respPath := filepath.Join(runDir, "events.ndjson")
+	if err := os.WriteFile(reqPath, reqBytes, 0o600); err != nil {
+		return sdk.Response{}, fmt.Errorf("write request: %w", err)
+	}
+	if err := os.WriteFile(respPath, nil, 0o600); err != nil {
+		return sdk.Response{}, fmt.Errorf("create response file: %w", err)
+	}
+
+	output, runErr := exec.CommandContext(ctx, executor.path, "--request", reqPath, "--response", respPath).CombinedOutput()
+	file, openErr := os.Open(respPath)
+	if openErr != nil {
+		if runErr != nil {
+			return sdk.Response{}, fmt.Errorf("plugin failed: %w: %s", runErr, strings.TrimSpace(string(output)))
+		}
+		return sdk.Response{}, openErr
+	}
+	defer func() { _ = file.Close() }()
+
+	resp, parseErr := sdk.ParseEvents(file, nil)
+	if parseErr != nil {
+		return resp, parseErr
+	}
+	if runErr != nil {
+		if respErr := resp.Err(); respErr != nil {
+			return resp, respErr
+		}
+		return resp, fmt.Errorf("plugin failed: %w: %s", runErr, strings.TrimSpace(string(output)))
+	}
+	return resp, resp.Err()
+}
+
+func buildPluginBinary(ctx context.Context, pluginDir, name string) string {
+	path := testhelper.Executable(GinkgoT().TempDir(), name)
+	build := exec.CommandContext(ctx, "go", "build", "-o", path, ".")
+	build.Dir = pluginDir
+	if hostHomeDir != "" {
+		// Preserve the host's Go caches so BeforeEach's temp HOME doesn't re-download
+		// read-only module cache trees into GinkgoT().TempDir().
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(kv, "HOME=") {
+				continue
+			}
+			env = append(env, kv)
+		}
+		env = append(env, "HOME="+hostHomeDir)
+		build.Env = env
+	} else {
+		build.Env = append(os.Environ(), "GOFLAGS="+os.Getenv("GOFLAGS")+" -modcacherw")
+	}
+	output, err := build.CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), string(output))
+	return path
 }
 
 var _ = Describe("Typed package installation", func() {
@@ -34,18 +102,14 @@ var _ = Describe("Typed package installation", func() {
 			// fake sudo (#428). Linux CI covers this spec.
 			Skip("the Snap plugin subprocess requires Linux sudo elevation")
 		}
-		path := testhelper.Executable(GinkgoT().TempDir(), "snap-plugin")
-		build := exec.CommandContext(context.Background(), "go", "build", "-o", path, ".")
-		build.Dir = "../../../../packages/package-manager-snap"
-		// The suite isolates HOME; make its temporary module cache removable.
-		build.Env = append(os.Environ(), "GOFLAGS="+os.Getenv("GOFLAGS")+" -modcacherw")
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
+		path := buildPluginBinary(context.Background(), "../../../../packages/package-manager-snap", "snap-plugin")
 		recorder := sdktest.NewRecorder(GinkgoT(), "snap")
-		installer := &PluginBasedInstaller{method: "snap", pluginBootstrap: snapProcessExecutor{path: path}}
+		installer := &PluginBasedInstaller{method: "snap", pluginBootstrap: v2ProcessExecutor{path: path}, ctx: context.Background()}
+
 		Expect(installer.Install("sudo snap install nvim --classic", nil)).To(Succeed())
 		Expect(installer.InstallPackages(context.Background(), "", []string{"nvim", "ghostty"}, []string{"--classic"})).To(Succeed())
 		Expect(installer.InstallPackages(context.Background(), `nvim --channel "latest/edge"`, nil, nil)).To(Succeed())
+
 		Expect(recorder.Calls("snap")).To(HaveLen(3))
 		calls := recorder.Calls("snap")
 		Expect(calls[0].Args).To(Equal([]string{"install", "--classic", "nvim"}))
@@ -53,27 +117,42 @@ var _ = Describe("Typed package installation", func() {
 		Expect(calls[2].Args).To(Equal([]string{"install", "--channel=latest/edge", "nvim"}))
 	})
 
-	DescribeTable("records native argv without losing identifiers or option values", func(method, command string, packages, options, want []string) {
-		recorder := sdktest.NewRecorder(GinkgoT(), "intent")
-		installer := &PluginBasedInstaller{method: method, pluginBootstrap: intentExecutor{}, ctx: context.Background()}
-		Expect(installer.InstallPackages(context.Background(), command, packages, options)).To(Succeed())
-		Expect(recorder.Calls("intent")).To(Equal([]sdktest.Call{{Args: want}}))
-	},
-		Entry("legacy Snap classic", "snap", "sudo snap install nvim --classic", nil, nil, []string{"install", "--classic", "nvim"}),
-		Entry("multiple identifiers", "snap", "", []string{"nvim", "ghostty"}, []string{"--classic"}, []string{"install", "--classic", "nvim", "ghostty"}),
-		Entry("separate channel value", "snap", `nvim --channel "latest/edge"`, nil, nil, []string{"install", "--channel=latest/edge", "nvim"}),
-		Entry("literal option value", "snap", "", []string{"nvim"}, []string{"--channel", `track with spaces;$(literal)'"`}, []string{"install", `--channel=track with spaces;$(literal)'"`, "nvim"}),
-		Entry("literal backslashes", "deb", `"C:\Program Files\archive.deb"`, nil, nil, []string{"install", `C:\Program Files\archive.deb`}),
-		Entry("quoted archive", "deb", `sudo apt install "./archive with spaces.deb"`, nil, nil, []string{"install", "./archive with spaces.deb"}),
-		Entry("typed manager name is a package", "apt", "", []string{"apt", "sudo"}, nil, []string{"install", "apt", "sudo"}),
-		Entry("winget package ID", "winget", "Anthropic.ClaudeCode", nil, nil, []string{"install", "Anthropic.ClaudeCode"}),
-		Entry("winget machine scope", "winget", "", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"}, []string{"install", "--scope=machine", "Docker.DockerDesktop"}),
+	DescribeTable("encodes structured v2 package requests without losing identifiers or option values",
+		func(method, command string, packages, options, wantPackages []string, wantOptions map[string]any, wantScope string) {
+			executor := &recordingPluginExecutor{}
+			installer := &PluginBasedInstaller{method: method, pluginBootstrap: executor, ctx: context.Background()}
+			Expect(installer.InstallPackages(context.Background(), command, packages, options)).To(Succeed())
+			Expect(executor.name).To(Equal("package-manager-" + method))
+			Expect(executor.req.Command).To(Equal(sdk.CommandInstall))
+			Expect(executor.req.Options.Scope).To(Equal(wantScope))
+			items := decodePackagesItems(executor.req)
+			Expect(items).To(HaveLen(len(wantPackages)))
+			for i, pkg := range wantPackages {
+				Expect(items[i].ID).To(Equal(pkg))
+				Expect(items[i].Packages).To(Equal([]string{pkg}))
+				if wantOptions == nil {
+					Expect(items[i].Options).To(BeEmpty())
+				} else {
+					Expect(items[i].Options).To(Equal(wantOptions))
+				}
+			}
+		},
+		Entry("legacy Snap classic", "snap", "sudo snap install nvim --classic", nil, nil, []string{"nvim"}, map[string]any{"classic": true}, ""),
+		Entry("multiple identifiers", "snap", "", []string{"nvim", "ghostty"}, []string{"--classic"}, []string{"nvim", "ghostty"}, map[string]any{"classic": true}, ""),
+		Entry("separate channel value", "snap", `nvim --channel "latest/edge"`, nil, nil, []string{"nvim"}, map[string]any{"channel": "latest/edge"}, ""),
+		Entry("literal option value", "snap", "", []string{"nvim"}, []string{"--channel", `track with spaces;$(literal)'"`}, []string{"nvim"}, map[string]any{"channel": `track with spaces;$(literal)'"`}, ""),
+		Entry("literal backslashes", "deb", `"C:\Program Files\archive.deb"`, nil, nil, []string{`C:\Program Files\archive.deb`}, nil, ""),
+		Entry("quoted archive", "deb", `sudo apt install "./archive with spaces.deb"`, nil, nil, []string{"./archive with spaces.deb"}, nil, ""),
+		Entry("typed manager name is a package", "apt", "", []string{"apt", "sudo"}, nil, []string{"apt", "sudo"}, nil, ""),
+		Entry("winget package ID", "winget", "Anthropic.ClaudeCode", nil, nil, []string{"Anthropic.ClaudeCode"}, nil, ""),
+		Entry("winget machine scope", "winget", "", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"}, []string{"Docker.DockerDesktop"}, map[string]any{"scope": "machine"}, "machine"),
 	)
+
 	DescribeTable("rejects malformed requests before execution", func(command string, packages, options []string) {
-		recorder := sdktest.NewRecorder(GinkgoT(), "intent")
-		installer := &PluginBasedInstaller{method: "snap", pluginBootstrap: intentExecutor{}}
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "snap", pluginBootstrap: executor}
 		Expect(installer.InstallPackages(context.Background(), command, packages, options)).To(HaveOccurred())
-		Expect(recorder.Calls("intent")).To(BeEmpty())
+		Expect(executor.calls).To(BeZero())
 	},
 		Entry("missing channel value", "nvim --channel", nil, nil),
 		Entry("unknown option", "nvim --unknown", nil, nil),
@@ -87,6 +166,7 @@ var _ = Describe("Typed package installation", func() {
 		Entry("manager without packages", "sudo snap install", nil, nil),
 		Entry("empty request", "", nil, nil),
 	)
+
 	It("uses only identifiers for structured discovery and removal", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor}
@@ -94,14 +174,16 @@ var _ = Describe("Typed package installation", func() {
 		installed, err := installer.IsInstalled(app.PackageQueryCommand())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(installed).To(BeTrue())
-		Expect(executor.args).To(Equal([]string{"is-installed", "apt", "sudo"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(itemIDs(executor.req)).To(Equal([]string{"apt", "sudo"}))
 		Expect(installer.Uninstall(app.PackageQueryCommand(), nil)).To(Succeed())
-		Expect(executor.args).To(Equal([]string{"remove", "apt", "sudo"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
+		Expect(itemIDs(executor.req)).To(Equal([]string{"apt", "sudo"}))
 	})
 
 	It("preserves Snap options in shipped neovim and ghostty definitions", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "intent")
-		installer := &PluginBasedInstaller{method: "snap", pluginBootstrap: intentExecutor{}}
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "snap", pluginBootstrap: executor}
 		count := 0
 		for _, name := range []string{"neovim", "ghostty"} {
 			data, err := os.ReadFile(filepath.Join("../../config/applications/development", name+".yaml"))
@@ -112,6 +194,11 @@ var _ = Describe("Typed package installation", func() {
 			visit = func(config types.OSConfig) {
 				if config.InstallMethod == "snap" {
 					Expect(installer.InstallPackages(context.Background(), config.InstallCommand, config.Packages, config.Options)).To(Succeed())
+					items := decodePackagesItems(executor.req)
+					Expect(items).NotTo(BeEmpty())
+					Expect(items[0].Options).To(HaveKeyWithValue("classic", true))
+					Expect(items[0].ID).NotTo(Equal("snap"))
+					Expect(items[0].ID).NotTo(Equal("sudo"))
 					count++
 				}
 				for _, alternative := range config.Alternatives {
@@ -121,10 +208,5 @@ var _ = Describe("Typed package installation", func() {
 			visit(app.Linux)
 		}
 		Expect(count).To(BeNumerically(">=", 3))
-		for _, call := range recorder.Calls("intent") {
-			Expect(call.Args).To(ContainElement("--classic"))
-			Expect(call.Args).NotTo(ContainElement("snap"))
-			Expect(call.Args).NotTo(ContainElement("sudo"))
-		}
 	})
 })

@@ -173,8 +173,8 @@ verify_desktop() {
 # apply records the pending plan and verify retries it in the new session.
 install_extensions() {
 	local output status=0
-	output="$(devex plugin run desktop-gnome install-extensions --extensions "$STATE/extensions.json" \
-		--expected-plan "$(plan_hash "$STATE/extensions-plan.json")" 2>&1)" || status=$?
+	output="$(devex plugin run desktop-gnome install-extensions --extensions="$STATE/extensions.json" \
+		--expected-plan="$(plan_hash "$STATE/extensions-plan.json")" 2>&1)" || status=$?
 	printf '%s\n' "$output"
 	if ((status == 0)); then
 		rm -f "$STATE/extensions-pending"
@@ -210,8 +210,11 @@ plan_hash() {
 
 apply_desktop() {
 	local plugin="desktop-$DESKTOP"
-	log "installing plugin $plugin"
-	devex plugin install "$plugin"
+	# Source runs stage plugins built from the checkout and skip downloads.
+	if [[ "${DEVEX_SKIP_PLUGIN_DOWNLOAD:-}" != 1 ]]; then
+		log "installing plugin $plugin"
+		devex plugin install "$plugin"
+	fi
 	devex plugin run "$plugin" describe >"$STATE/plan.json"
 	python3 -c 'import json, sys; plan = json.load(open(sys.argv[1])); assert plan and all(plan), "empty plan"' "$STATE/plan.json" ||
 		{
@@ -221,7 +224,7 @@ apply_desktop() {
 	local hash
 	hash="$(plan_hash "$STATE/plan.json")"
 	log "applying settings plan $hash"
-	run_settings "$plugin" configure --expected-plan "$hash"
+	run_settings "$plugin" configure --expected-plan="$hash"
 	log "installing and configuring fonts"
 	devex plugin run "$plugin" install-fonts jetbrainsmono
 	case "$DESKTOP" in
@@ -232,7 +235,7 @@ apply_desktop() {
 		shell="$(gnome-shell --version | awk '{print $3}')"
 		log "installing extension $EXTENSION for GNOME Shell $shell"
 		printf '{"shell_version":"%s","extensions":[{"uuid":"%s"}]}\n' "$shell" "$EXTENSION" >"$STATE/extensions.json"
-		devex plugin run "$plugin" describe install-extensions --extensions "$STATE/extensions.json" >"$STATE/extensions-plan.json"
+		devex plugin run "$plugin" describe install-extensions --extensions="$STATE/extensions.json" >"$STATE/extensions-plan.json"
 		install_extensions
 		;;
 	kde)

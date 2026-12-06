@@ -1,6 +1,8 @@
 package main_test
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -15,14 +17,15 @@ var _ = Describe("Unattended NIXPKGS execution", func() {
 		GinkgoT().Setenv("CI", "true")
 		plugin := main.NewNixpkgsPlugin()
 		for _, contract := range contracts {
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed(), contract.command)
+			req := buildReq(contract.command, contract.items...)
+			req.Options.Unattended = true
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(Succeed(), contract.command)
 		}
 		for _, contract := range contracts {
 			Expect(recorder.Calls(executableFor(contract))).To(ContainElement(
 				sdktest.Call{Args: contract.nativeArgv}), contract.command)
 		}
-		// nix-env and nix-channel never prompt and act on the user's profile,
-		// so unattended mode needs neither a confirmation flag nor sudo.
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
 })

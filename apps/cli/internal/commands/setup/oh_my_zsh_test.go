@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -102,7 +103,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 
 		Expect(model.ohMyZshStep()).To(Equal(&pluginStep{
 			plugin: "tool-shell", command: "oh-my-zsh",
-			args:       []string{"install", "--theme", "agnoster", "--plugins", "git,docker"},
+			args:       []string{"install", "--theme=agnoster", "--plugins=git,docker"},
 			minVersion: ohMyZshPluginMinVersion,
 		}))
 	})
@@ -146,7 +147,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 
 		Expect(fromEnv.ohMyZshStep()).NotTo(BeNil())
 		Expect(fromEnv.ohMyZshStep()).To(Equal(fromConfig.ohMyZshStep()))
-		Expect(fromEnv.ohMyZshStep().args).To(Equal([]string{"install", "--theme", "agnoster", "--plugins", "git,docker"}))
+		Expect(fromEnv.ohMyZshStep().args).To(Equal([]string{"install", "--theme=agnoster", "--plugins=git,docker"}))
 		Expect(fromEnv.applyOhMyZsh(context.Background(), nil)).To(Succeed())
 		Expect(fromEnv.shellSwitched).To(BeFalse())
 	})
@@ -159,7 +160,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		Expect(ensured).To(Equal([]pluginStep{*model.ohMyZshStep()}))
 		view := model.renderInstallPlan()
 		Expect(view).To(ContainSubstring("Oh My Zsh:"))
-		Expect(view).To(ContainSubstring("plugin: tool-shell oh-my-zsh install --theme robbyrussell --plugins git"))
+		Expect(view).To(ContainSubstring("plugin: tool-shell oh-my-zsh install --theme=robbyrussell --plugins=git"))
 		Expect(view).To(ContainSubstring("Download: " + filepath.Join(home, ".oh-my-zsh") + " — clone https://github.com/ohmyzsh/ohmyzsh.git at pinned commit"))
 		Expect(view).To(ContainSubstring("File: " + filepath.Join(home, ".zshrc") + " — set in the DevEx block: plugins=(git) (user)"))
 		Expect(view).To(ContainSubstring("Note: Login shell remains unchanged."))
@@ -305,12 +306,16 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 	})
 
 	It("keeps the data of a plugin's error result", func() {
-		output, err := readPluginSetupResult(strings.NewReader(`progress text
-{"status":"error","message":"Oh My Zsh setup failed","error":"disk full","data":{"undo":[{"kind":"oh-my-zsh","path":"/h/.oh-my-zsh","value":"`+strings.Repeat("e", 40)+`"}]}}
-`), "tool-shell oh-my-zsh")
-
-		Expect(err).To(MatchError("tool-shell oh-my-zsh failed: disk full"))
-		decoded, err := decodePluginStepResult(output.Data)
+		raw := `{"type":"progress","message":"working"}
+{"type":"result","item":"oh-my-zsh","status":"failed","error":"disk full","data":{"undo":[{"kind":"oh-my-zsh","path":"/h/.oh-my-zsh","value":"` + strings.Repeat("e", 40) + `"}]}}
+`
+		resp, err := sdk.ParseEvents(strings.NewReader(raw), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Err()).To(MatchError("oh-my-zsh: disk full"))
+		Expect(resp.Results).To(HaveLen(1))
+		var data map[string]any
+		Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
+		decoded, err := decodePluginStepResult(data)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(decoded.undo).To(HaveLen(1))
 	})

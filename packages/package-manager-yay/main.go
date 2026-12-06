@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -12,153 +13,503 @@ import (
 
 var version = "dev" // Set by goreleaser
 
-// YayPlugin implements the Yay package manager
-type YayPlugin struct {
-	*sdk.PackageManagerPlugin
+// YayItem is the per-item payload accepted by the Yay plugin.
+type YayItem struct {
+	sdk.PackagesItem
+	Query string `json:"query,omitempty"`
 }
 
-// NewYayPlugin creates a new Yay plugin
+func (i YayItem) effectivePackages() []string {
+	if len(i.Packages) > 0 {
+		return i.Packages
+	}
+	if i.ID != "" {
+		return []string{i.ID}
+	}
+	return nil
+}
+
+func (i YayItem) itemID() string {
+	if i.ID != "" {
+		return i.ID
+	}
+	if len(i.Packages) > 0 {
+		return i.Packages[0]
+	}
+	return i.Query
+}
+
+// YaySettings holds provider-wide settings for Yay commands.
+type YaySettings struct {
+	Query string `json:"query,omitempty"`
+}
+
+// YayPlugin implements the Yay package manager over protocol v2.
+type YayPlugin struct {
+	*sdk.PackageManagerPlugin
+	provider *sdk.Provider[YayItem, YaySettings]
+}
+
+// NewYayPlugin creates a new Yay plugin wired for protocol v2.
 func NewYayPlugin() *YayPlugin {
+	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-yay",
 		Version:     version,
 		Description: "Yay AUR helper for Arch Linux",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"yay", "aur", "arch", "linux"},
+		Provides:    []string{"yay"},
+		Roles:       []string{"package-manager"},
+		Requires:    []string{"git", "base-devel"},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
-				Name:        "install",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+				Name:        sdk.CommandEnsureInstalled,
+				Privilege:   userPriv,
+				Description: "Ensure packages are installed using Yay",
+				Usage:       "Install any requested packages not already present",
+			},
+			{
+				Name:        sdk.CommandInstall,
+				Privilege:   userPriv,
 				Description: "Install packages using Yay",
 				Usage:       "Install one or more packages with dependency resolution",
 			},
 			{
-				Name:        "remove",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
-				Description: "Remove packages using Yay",
+				Name:        sdk.CommandUninstall,
+				Privilege:   userPriv,
+				Description: "Uninstall packages using Yay",
 				Usage:       "Remove one or more packages from the system",
 			},
 			{
+				Name:        sdk.CommandUpgrade,
+				Privilege:   userPriv,
+				Description: "Synchronize repositories and upgrade all packages",
+				Usage:       "Perform a full system and AUR upgrade",
+			},
+			{
 				Name:        "update",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+				Privilege:   userPriv,
 				Description: "Synchronize repositories and upgrade all packages",
 				Usage:       "Perform a full system and AUR upgrade",
 			},
 			{
 				Name:        "search",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+				Privilege:   userPriv,
 				Description: "Search for packages",
 				Usage:       "Search for packages by name or description",
 			},
 			{
-				Name:        "list",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+				Name:        sdk.CommandList,
+				Privilege:   userPriv,
 				Description: "List packages",
 				Usage:       "List installed packages",
 			},
 			{
-				Name:        "is-installed",
-				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+				Name:        sdk.CommandIsInstalled,
+				Privilege:   userPriv,
 				Description: "Check whether packages are installed",
-				Usage:       "Returns the native query status for one or more packages",
+				Usage:       "Report per-item installed or not_installed status",
 			},
 		},
 	}
 
-	return &YayPlugin{
+	plugin := &YayPlugin{
 		PackageManagerPlugin: sdk.NewPackageManagerPlugin(info, "yay"),
 	}
+	plugin.initProvider(info)
+	return plugin
 }
 
-// Execute handles command execution
-func (p *YayPlugin) Execute(command string, args []string) error {
-	ctx := context.Background()
-
-	switch command {
-	case "install":
-		return p.handleInstall(ctx, args)
-	case "remove":
-		return p.handleRemove(ctx, args)
-	case "update":
-		return p.handleUpdate(ctx, args)
-	case "search":
-		return p.handleSearch(ctx, args)
-	case "list":
-		return p.handleList(ctx, args)
-	case "is-installed":
-		return p.handleIsInstalled(ctx, args)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
-	}
+func (p *YayPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[YayItem, YaySettings](info)
+	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
+	prov.Handle(sdk.CommandInstall, p.handleInstall)
+	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
+	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
+	prov.Handle("update", p.handleUpdate)
+	prov.Handle("search", p.handleSearch)
+	prov.Handle(sdk.CommandList, p.handleList)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
 }
 
-func validateOperands(args []string, missing string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("%s", missing)
+// Info returns the plugin's protocol v2 manifest.
+func (p *YayPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
 	}
-	for _, arg := range args {
-		if strings.TrimSpace(arg) == "" || strings.HasPrefix(arg, "-") {
-			return fmt.Errorf("invalid operand %q: provide package names or search terms, not yay options", arg)
+	return p.PackageManagerPlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *YayPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
+	if p.provider == nil {
+		p.initProvider(p.PackageManagerPlugin.Info())
+	}
+	return p.provider.ExecuteRequest(ctx, req, emit)
+}
+
+func collectYayOperands(items []YayItem, missing string) ([]string, error) {
+	if len(items) == 0 {
+		return nil, fmt.Errorf("%s", missing)
+	}
+	var operands []string
+	for _, item := range items {
+		pkgs := item.effectivePackages()
+		if len(pkgs) == 0 {
+			return nil, fmt.Errorf("invalid operand %q: provide package names or search terms, not yay options", item.ID)
+		}
+		for _, arg := range pkgs {
+			if strings.TrimSpace(arg) == "" || strings.HasPrefix(arg, "-") {
+				return nil, fmt.Errorf("invalid operand %q: provide package names or search terms, not yay options", arg)
+			}
+			operands = append(operands, arg)
 		}
 	}
-	return nil
-}
-
-func (p *YayPlugin) handleInstall(ctx context.Context, args []string) error {
-	if err := validateOperands(args, "no packages specified"); err != nil {
-		return err
+	if len(operands) == 0 {
+		return nil, fmt.Errorf("%s", missing)
 	}
-	return p.runYay(ctx, true, append([]string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None"}, args...)...)
+	return operands, nil
 }
 
-func (p *YayPlugin) handleRemove(ctx context.Context, args []string) error {
-	if err := validateOperands(args, "no packages specified"); err != nil {
-		return err
+func yayChanges(packages []string, action string) []sdk.Change {
+	changes := make([]sdk.Change, 0, len(packages))
+	for _, pkg := range packages {
+		changes = append(changes, sdk.Change{
+			Kind:   "package",
+			Action: action,
+			Name:   pkg,
+		})
 	}
-	return p.runYay(ctx, false, append([]string{"-R", "--noconfirm"}, args...)...)
+	return changes
 }
 
-func (p *YayPlugin) handleUpdate(ctx context.Context, args []string) error {
-	if len(args) != 0 {
-		return fmt.Errorf("update takes no arguments; it synchronizes and upgrades all packages")
+func (p *YayPlugin) listInstalledSet(ctx context.Context) (map[string]bool, error) {
+	output, err := p.runYayOutput(ctx, "-Qq")
+	if err != nil {
+		return nil, err
+	}
+	installed := make(map[string]bool)
+	for _, name := range strings.Fields(output) {
+		installed[name] = true
+	}
+	return installed, nil
+}
+
+func (p *YayPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []YayItem, settings YaySettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := collectYayOperands(items, "no packages specified"); err != nil {
+		return nil, err
+	}
+	installed, err := p.listInstalledSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var alreadyInstalled []sdk.Result
+	var toInstall []YayItem
+	for _, item := range items {
+		allPresent := true
+		for _, pkg := range item.effectivePackages() {
+			if !installed[pkg] {
+				allPresent = false
+				break
+			}
+		}
+		if allPresent {
+			alreadyInstalled = append(alreadyInstalled, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusAlreadyInstalled,
+			})
+		} else {
+			toInstall = append(toInstall, item)
+		}
+	}
+	if len(toInstall) == 0 {
+		return alreadyInstalled, nil
+	}
+	installedResults, err := p.handleInstall(ctx, cc, toInstall, settings)
+	return append(alreadyInstalled, installedResults...), err
+}
+
+func (p *YayPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []YayItem, _ YaySettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	packages, err := collectYayOperands(items, "no packages specified")
+	if err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: yayChanges(item.effectivePackages(), "install"),
+			})
+		}
+		return results, nil
+	}
+	if err := p.runYay(ctx, true, append([]string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None"}, packages...)...); err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusInstalled,
+			Changes: yayChanges(item.effectivePackages(), "installed"),
+		})
+	}
+	return results, nil
+}
+
+func (p *YayPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []YayItem, _ YaySettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	packages, err := collectYayOperands(items, "no packages specified")
+	if err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: yayChanges(item.effectivePackages(), "remove"),
+			})
+		}
+		return results, nil
+	}
+	if err := p.runYay(ctx, false, append([]string{"-R", "--noconfirm"}, packages...)...); err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusRemoved,
+			Changes: yayChanges(item.effectivePackages(), "removed"),
+		})
+	}
+	return results, nil
+}
+
+func (p *YayPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []YayItem, _ YaySettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != 0 {
+		return nil, fmt.Errorf("upgrade takes no arguments; it synchronizes and upgrades all packages")
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "yay", Status: sdk.StatusPlanned}}, nil
 	}
 	// Arch does not support partial upgrades: never refresh with -Sy alone.
-	return p.runYay(ctx, true, "-Syu", "--noconfirm")
+	if err := p.runYay(ctx, true, "-Syu", "--noconfirm"); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "yay", Status: sdk.StatusUpgraded}}, nil
 }
 
-func (p *YayPlugin) handleSearch(ctx context.Context, args []string) error {
-	if err := validateOperands(args, "no search term specified"); err != nil {
-		return err
+func (p *YayPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []YayItem, _ YaySettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return p.runYay(ctx, false, append([]string{"-Ss"}, args...)...)
+	if len(items) != 0 {
+		return nil, fmt.Errorf("update takes no arguments; it synchronizes and upgrades all packages")
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: "yay", Status: sdk.StatusPlanned}}, nil
+	}
+	// Arch does not support partial upgrades: never refresh with -Sy alone.
+	if err := p.runYay(ctx, true, "-Syu", "--noconfirm"); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "yay", Status: sdk.StatusUpgraded}}, nil
 }
 
-func (p *YayPlugin) handleList(ctx context.Context, args []string) error {
-	if len(args) != 0 {
-		return fmt.Errorf("list takes no arguments; use is-installed to query packages")
+func (p *YayPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []YayItem, settings YaySettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return p.runYay(ctx, false, "-Q")
+	var operands []string
+	if strings.TrimSpace(settings.Query) != "" {
+		if strings.HasPrefix(settings.Query, "-") {
+			return nil, fmt.Errorf("invalid operand %q: provide package names or search terms, not yay options", settings.Query)
+		}
+		operands = append(operands, settings.Query)
+	}
+	for _, item := range items {
+		if strings.TrimSpace(item.Query) != "" {
+			if strings.HasPrefix(item.Query, "-") {
+				return nil, fmt.Errorf("invalid operand %q: provide package names or search terms, not yay options", item.Query)
+			}
+			operands = append(operands, item.Query)
+			continue
+		}
+		pkgs := item.effectivePackages()
+		for _, arg := range pkgs {
+			if strings.TrimSpace(arg) == "" || strings.HasPrefix(arg, "-") {
+				return nil, fmt.Errorf("invalid operand %q: provide package names or search terms, not yay options", arg)
+			}
+			operands = append(operands, arg)
+		}
+	}
+	if len(operands) == 0 {
+		return nil, fmt.Errorf("no search term specified")
+	}
+	if err := p.runYay(ctx, false, append([]string{"-Ss"}, operands...)...); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: strings.Join(operands, " "), Status: sdk.StatusInstalled}}, nil
 }
 
-func (p *YayPlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	if err := validateOperands(args, "no packages specified"); err != nil {
-		return err
+func (p *YayPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []YayItem, _ YaySettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return p.runYay(ctx, false, append([]string{"-Q"}, args...)...)
+	if len(items) != 0 {
+		return nil, fmt.Errorf("list takes no arguments; use is-installed to query packages")
+	}
+	if err := p.runYay(ctx, false, "-Q"); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "yay", Status: sdk.StatusInstalled}}, nil
+}
+
+func (p *YayPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []YayItem, _ YaySettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := collectYayOperands(items, "no packages specified"); err != nil {
+		return nil, err
+	}
+	installed, err := p.listInstalledSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allPresent := true
+		for _, pkg := range item.effectivePackages() {
+			if !installed[pkg] {
+				allPresent = false
+				break
+			}
+		}
+		status := sdk.StatusInstalled
+		if !allPresent {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
+	}
+	return results, nil
+}
+
+func (p *YayPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []YayItem, _ YaySettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        "package-manager-yay",
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	switch targetCommand {
+	case sdk.CommandInstall, sdk.CommandEnsureInstalled:
+		pkgs, err := collectYayOperands(items, "no packages specified")
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, pkg := range pkgs {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: pkg,
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("Install AUR/Arch package %s with yay", pkg),
+			})
+		}
+		return desc, nil
+	case sdk.CommandUninstall:
+		pkgs, err := collectYayOperands(items, "no packages specified")
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, pkg := range pkgs {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: pkg,
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("Remove package %s with yay", pkg),
+			})
+		}
+		return desc, nil
+	case sdk.CommandUpgrade, "update":
+		if len(items) != 0 {
+			return sdk.Description{}, fmt.Errorf("%s takes no arguments; it synchronizes and upgrades all packages", targetCommand)
+		}
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionPackage,
+			Target: "yay",
+			Scope:  sdk.ScopeUser,
+			Detail: "Synchronize repositories and upgrade all packages with yay -Syu",
+		})
+		return desc, nil
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+}
+
+func (p *YayPlugin) resolveUserPrivilege() (sdk.OperationPrivilege, error) {
+	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return sdk.OperationPrivilege{}, fmt.Errorf("resolve yay build user: %w", err)
+	}
+	if identity.UID == "0" {
+		return sdk.OperationPrivilege{}, sdk.NewAuthorizationRequiredError("yay must never run as root; run DevEx as a regular user or preserve the invoking account with SUDO_USER", nil)
+	}
+	return sdk.OperationPrivilege{Scope: sdk.ScopeUser, User: identity}, nil
+}
+
+func (p *YayPlugin) runYayOutput(ctx context.Context, args ...string) (string, error) {
+	privilege, err := p.resolveUserPrivilege()
+	if err != nil {
+		return "", err
+	}
+	if _, err := exec.LookPath("yay"); err != nil {
+		return "", fmt.Errorf("yay is unavailable: install yay from a trusted Arch source as a regular user, then retry: %w", err)
+	}
+	var stdout bytes.Buffer
+	err = sdk.RunOperation(ctx, sdk.ExecutionRequest{
+		Privilege: privilege,
+		Name:      "yay",
+		Args:      args,
+	}, sdk.OperationIO{Stdout: &stdout, Stderr: os.Stderr})
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil {
+		return "", fmt.Errorf("yay %s failed; check the output above and sudo access for yay's pacman step: %w", args[0], err)
+	}
+	return stdout.String(), nil
 }
 
 func (p *YayPlugin) runYay(ctx context.Context, builds bool, args ...string) error {
-	// Resolve the invoking account even in an elevated DevEx process, then pin
-	// every command to it. The SDK adapter switches identity before running yay.
-	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	privilege, err := p.resolveUserPrivilege()
 	if err != nil {
-		return fmt.Errorf("resolve yay build user: %w", err)
+		return err
 	}
-	if identity.UID == "0" {
-		return sdk.NewAuthorizationRequiredError("yay must never run as root; run DevEx as a regular user or preserve the invoking account with SUDO_USER", nil)
-	}
-	privilege := sdk.OperationPrivilege{Scope: sdk.ScopeUser, User: identity}
 	if _, err := exec.LookPath("yay"); err != nil {
 		return fmt.Errorf("yay is unavailable: install yay from a trusted Arch source as a regular user, then retry: %w", err)
 	}
@@ -172,12 +523,14 @@ func (p *YayPlugin) runYay(ctx context.Context, builds bool, args ...string) err
 	}
 	// yay alone authorizes its native pacman step through sudo. Never elevate yay.
 	if err := sdk.ExecOperationWithContext(ctx, privilege, "yay", args...); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("yay %s failed; check the output above and sudo access for yay's pacman step: %w", args[0], err)
 	}
 	return nil
 }
 
 func main() {
-	plugin := NewYayPlugin()
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewYayPlugin())
 }

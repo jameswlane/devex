@@ -13,6 +13,14 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
+func miseToolsReq(cmd string, tools ...string) sdk.Request {
+	b := sdktest.NewRequest(cmd)
+	for _, t := range tools {
+		b.Item(sdk.PackagesItem{ID: t, Packages: []string{t}})
+	}
+	return b.Build()
+}
+
 var _ = Describe("describe ensure-installed", func() {
 	var (
 		plugin   *main.MisePlugin
@@ -34,7 +42,7 @@ var _ = Describe("describe ensure-installed", func() {
 	It("lists the verified download, the installer and the rc change without making them", func() {
 		recorder.Script("which", []string{"mise"}, sdktest.Response{ExitCode: 1})
 
-		description, err := plugin.Describe(context.Background(), "ensure-installed", nil)
+		description, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Validate()).To(Succeed())
 		Expect(description.AlreadySatisfied).To(BeFalse())
@@ -54,13 +62,13 @@ var _ = Describe("describe ensure-installed", func() {
 		recorder.Script("which", []string{"mise"}, sdktest.Response{ExitCode: 1})
 		GinkgoT().Setenv("MISE_INSTALL_PATH", "/opt/tools/mise")
 
-		description, err := plugin.Describe(context.Background(), "ensure-installed", nil)
+		description, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Actions[0].Detail).To(Equal("installs mise to /opt/tools/mise"))
 	})
 
 	It("lists only the rc change when mise is installed but not activated", func() {
-		description, err := plugin.Describe(context.Background(), "ensure-installed", nil)
+		description, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Downloads).To(BeEmpty())
 		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
@@ -72,7 +80,7 @@ var _ = Describe("describe ensure-installed", func() {
 	It("is already satisfied when mise is installed and activated", func() {
 		Expect(os.WriteFile(bashrc, []byte("eval \"$(mise activate bash)\"\n"), 0o644)).To(Succeed())
 
-		description, err := plugin.Describe(context.Background(), "ensure-installed", nil)
+		description, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.AlreadySatisfied).To(BeTrue())
 		Expect(description.Actions).To(BeEmpty())
@@ -83,14 +91,14 @@ var _ = Describe("describe ensure-installed", func() {
 		Expect(os.WriteFile(tcsh, []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
 		GinkgoT().Setenv("SHELL", tcsh)
 
-		description, err := plugin.Describe(context.Background(), "ensure-installed", nil)
+		description, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.AlreadySatisfied).To(BeTrue())
 		Expect(description.Notes).To(ConsistOf(ContainSubstring("unsupported shell: tcsh")))
 	})
 
 	It("does not describe other commands", func() {
-		_, err := plugin.Describe(context.Background(), "install", []string{"node@lts"})
+		_, err := sdktest.DescribeProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "node@lts"))
 		Expect(err).To(MatchError(sdk.ErrDescribeUnsupported))
 		Expect(recorder.Calls("which")).To(BeEmpty())
 	})

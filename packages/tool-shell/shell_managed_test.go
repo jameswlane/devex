@@ -1,10 +1,12 @@
 package main_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -15,16 +17,13 @@ var _ = Describe("Managed shell setup", func() {
 		home := GinkgoT().TempDir()
 		GinkgoT().Setenv("HOME", home)
 		GinkgoT().Setenv("SHELL", "/bin/bash")
-		stdin, err := os.Open(os.DevNull)
-		Expect(err).NotTo(HaveOccurred())
-		oldStdin := os.Stdin
-		os.Stdin = stdin
-		DeferCleanup(func() { os.Stdin = oldStdin; Expect(stdin.Close()).To(Succeed()) })
 		plugin := main.NewShellPlugin()
 		path := filepath.Join(home, ".bashrc")
 		original := "export HISTSIZE=42\nHISTCONTROL=ignoredups\nalias ll='custom-list'\n# DevEx Shell Configuration\n" + strings.Join(plugin.GetShellConfigs("bash"), "\n") + "\n# user init\neval \"$(zoxide init bash)\"\n"
 		Expect(os.WriteFile(path, []byte(original), 0600)).To(Succeed())
-		Expect(plugin.Execute("setup", nil)).To(Succeed())
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("setup").Build())
+		Expect(err).NotTo(HaveOccurred())
 		first, err := os.ReadFile(path)
 		Expect(err).NotTo(HaveOccurred())
 		text := string(first)
@@ -37,7 +36,9 @@ var _ = Describe("Managed shell setup", func() {
 		info, err := os.Stat(path)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0600)))
-		Expect(plugin.Execute("setup", nil)).To(Succeed())
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("setup").Build())
+		Expect(err).NotTo(HaveOccurred())
 		second, err := os.ReadFile(path)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(second).To(Equal(first))

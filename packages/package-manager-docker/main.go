@@ -1,28 +1,37 @@
 package main
 
-// Build timestamp: 2025-09-06
-
 import (
-	"fmt"
-	"os"
-
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var version = "dev" // Set by goreleaser
 
-// NewDockerPlugin creates a new Docker plugin
+// NewDockerPlugin creates a new Docker plugin wired for protocol v2.
 func NewDockerPlugin() *DockerInstaller {
+
 	info := sdk.PluginInfo{
+		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-docker",
 		Version:     version,
 		Description: "Docker container management and Docker Engine installation",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "docker", "containers", "linux"},
+		Provides:    []string{"docker"},
+		Roles:       []string{"package-manager"},
+		Requires:    []string{},
+		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{
-				Name:        "install",
+				Name:        sdk.CommandEnsureInstalled,
+				Description: "Install Docker Engine if not present, or ensure containers are running",
+				Usage:       "Install Docker Engine and configure system",
+				Flags: map[string]string{
+					"add-user": "Add current user to docker group",
+				},
+			},
+			{
+				Name:        sdk.CommandInstall,
 				Description: "Install and run Docker containers",
 				Usage:       "Install Docker containers or Docker Engine",
 				Flags: map[string]string{
@@ -35,13 +44,36 @@ func NewDockerPlugin() *DockerInstaller {
 				},
 			},
 			{
-				Name:        "remove",
+				Name:        sdk.CommandUninstall,
 				Description: "Remove Docker containers",
 				Usage:       "Remove Docker containers from the system",
 				Flags: map[string]string{
-					"force":   "Force removal of running containers",
-					"volumes": "Remove associated volumes",
+					"force":        "Force removal of running containers",
+					"with-volumes": "Remove associated volumes",
 				},
+			},
+			{
+				Name:        sdk.CommandIsInstalled,
+				Description: "Check if Docker or requested containers are installed",
+				Usage:       "Reports per-item installed/not_installed status",
+			},
+			{
+				Name:        sdk.CommandUpgrade,
+				Description: "Pull latest versions of Docker images",
+				Usage:       "Pull updated images from registry",
+			},
+			{
+				Name:        sdk.CommandList,
+				Description: "List containers",
+				Usage:       "List running or all containers",
+				Flags: map[string]string{
+					"all": "Show all containers (including stopped)",
+				},
+			},
+			{
+				Name:        "remove-engine",
+				Description: "Remove the Docker Engine packages ensure-installed installs",
+				Usage:       "Remove Docker Engine, keeping images, containers and volumes",
 			},
 			{
 				Name:        "start",
@@ -57,14 +89,6 @@ func NewDockerPlugin() *DockerInstaller {
 				Name:        "restart",
 				Description: "Restart containers",
 				Usage:       "Restart one or more containers",
-			},
-			{
-				Name:        "list",
-				Description: "List containers",
-				Usage:       "List running or all containers",
-				Flags: map[string]string{
-					"all": "Show all containers (including stopped)",
-				},
 			},
 			{
 				Name:        "logs",
@@ -124,19 +148,6 @@ func NewDockerPlugin() *DockerInstaller {
 				Usage:       "Check if Docker daemon is running",
 			},
 			{
-				Name:        "ensure-installed",
-				Description: "Install Docker Engine if not present",
-				Usage:       "Install Docker Engine and configure system",
-				Flags: map[string]string{
-					"add-user": "Add current user to docker group",
-				},
-			},
-			{
-				Name:        "remove-engine",
-				Description: "Remove the Docker Engine packages ensure-installed installs",
-				Usage:       "Remove Docker Engine, keeping images, containers and volumes",
-			},
-			{
 				Name:        "compose",
 				Description: "Docker Compose operations",
 				Usage:       "Manage multi-container applications with Docker Compose",
@@ -146,26 +157,28 @@ func NewDockerPlugin() *DockerInstaller {
 					"detach":  "Run in background",
 				},
 			},
+			{
+				Name:        sdk.CommandDescribe,
+				Description: "Describe planned actions without mutating system state",
+				Usage:       "Return planned actions for ensure-installed",
+			},
+			{
+				Name:        sdk.CommandSchema,
+				Description: "Emit JSON Schemas for Docker items and settings",
+				Usage:       "Emit item and settings schemas",
+			},
 		},
 	}
 
-	return &DockerInstaller{
+	plugin := &DockerInstaller{
 		PackageManagerPlugin: sdk.NewPackageManagerPlugin(info, "docker"),
 		logger:               sdk.NewDefaultLogger(false),
 		osReleasePath:        "/etc/os-release",
 	}
+	plugin.initProvider(info)
+	return plugin
 }
 
 func main() {
-	plugin := NewDockerPlugin()
-
-	// Handle args with panic recovery
-	defer func() {
-		if r := recover(); r != nil {
-			fmt.Fprintf(os.Stderr, "Plugin panic recovered: %v\n", r)
-			os.Exit(1)
-		}
-	}()
-
-	sdk.HandleArgs(plugin, os.Args[1:])
+	sdk.Serve(NewDockerPlugin())
 }

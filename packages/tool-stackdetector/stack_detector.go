@@ -1,92 +1,140 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"sort"
 	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// Execute handles command execution
-func (p *StackDetectorPlugin) Execute(command string, args []string) error {
-	switch command {
-	case "detect", "analyze", "report":
-		if wantsHelp(args) {
-			p.printCommandHelp(command)
-			return nil
-		}
+// StackDetectorItem is a typed per-item payload accepted by tool-stackdetector commands.
+type StackDetectorItem struct {
+	sdk.PackagesItem
+	Path   string `json:"path,omitempty"`
+	Format string `json:"format,omitempty"`
+	Output string `json:"output,omitempty"`
+}
+
+// StackDetectorSettings holds provider-wide settings for tool-stackdetector commands.
+type StackDetectorSettings struct {
+	Path    string `json:"path,omitempty"`
+	Verbose bool   `json:"verbose,omitempty"`
+	Format  string `json:"format,omitempty"`
+	Output  string `json:"output,omitempty"`
+}
+
+func (p *StackDetectorPlugin) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[StackDetectorItem, StackDetectorSettings](info)
+	prov.Handle("detect", p.handleDetect)
+	prov.Handle("analyze", p.handleAnalyze)
+	prov.Handle("report", p.handleReport)
+	prov.HandleDescribe(p.handleDescribe)
+	p.provider = prov
+}
+
+// Info returns the plugin's protocol v2 manifest.
+func (p *StackDetectorPlugin) Info() sdk.PluginInfo {
+	if p.provider != nil {
+		return p.provider.Info()
+	}
+	return p.BasePlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (p *StackDetectorPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
+	if p.provider == nil {
+		p.initProvider(p.BasePlugin.Info())
+	}
+	return p.provider.ExecuteRequest(ctx, req, emitter)
+}
+
+type stackTarget struct {
+	dir    string
+	format string
+	output string
+}
+
+func resolveTargets(items []StackDetectorItem, settings StackDetectorSettings) []stackTarget {
+	defaultDir := strings.TrimSpace(settings.Path)
+	if defaultDir == "" {
+		defaultDir = "."
+	}
+	defaultFormat := strings.TrimSpace(settings.Format)
+	if defaultFormat == "" {
+		defaultFormat = "text"
+	}
+	defaultOutput := strings.TrimSpace(settings.Output)
+
+	if len(items) == 0 {
+		return []stackTarget{{
+			dir:    defaultDir,
+			format: defaultFormat,
+			output: defaultOutput,
+		}}
 	}
 
-	switch command {
-	case "detect":
-		return p.handleDetect(args)
-	case "analyze":
-		return p.handleAnalyze(args)
+	targets := make([]stackTarget, 0, len(items))
+	for _, item := range items {
+		dir := firstNonEmpty(item.Path, item.ID, firstSliceValue(item.Packages), defaultDir)
+		format := firstNonEmpty(item.Format, defaultFormat)
+		output := firstNonEmpty(item.Output, defaultOutput)
+		targets = append(targets, stackTarget{
+			dir:    dir,
+			format: format,
+			output: output,
+		})
+	}
+	return targets
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func firstSliceValue(values []string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func (p *StackDetectorPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []StackDetectorItem, settings StackDetectorSettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        "tool-stackdetector",
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+
+	switch targetCommand {
+	case "detect", "analyze":
+		desc.AlreadySatisfied = true
+		return desc, nil
 	case "report":
-		return p.handleReport(args)
+		targets := resolveTargets(items, settings)
+		for _, target := range targets {
+			if target.output != "" {
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionFile,
+					Target: target.output,
+					Scope:  sdk.ScopeUser,
+					Detail: fmt.Sprintf("Write %s stack report for %s to %s", target.format, target.dir, target.output),
+				})
+			}
+		}
+		if len(desc.Actions) == 0 {
+			desc.AlreadySatisfied = true
+		}
+		return desc, nil
 	default:
-		return fmt.Errorf("unknown command: %s", command)
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
-}
-
-// wantsHelp reports whether args ask for command help.
-func wantsHelp(args []string) bool {
-	for _, arg := range args {
-		if arg == "--help" || arg == "-h" {
-			return true
-		}
-	}
-	return false
-}
-
-// printCommandHelp prints usage for a command from the plugin metadata.
-func (p *StackDetectorPlugin) printCommandHelp(command string) {
-	info := p.Info()
-	fmt.Printf("Usage: %s %s [flags]\n", info.Name, command)
-	for _, cmd := range info.Commands {
-		if cmd.Name != command {
-			continue
-		}
-		if cmd.Description != "" {
-			fmt.Printf("\n%s\n", cmd.Description)
-		}
-		if cmd.Usage != "" {
-			fmt.Printf("%s\n", cmd.Usage)
-		}
-		if len(cmd.Flags) > 0 {
-			names := make([]string, 0, len(cmd.Flags))
-			for name := range cmd.Flags {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			fmt.Println("\nFlags:")
-			for _, name := range names {
-				fmt.Printf("  --%s\t%s\n", name, cmd.Flags[name])
-			}
-		}
-	}
-	fmt.Println("  -h, --help\tShow this help")
-}
-
-// parseDetectArgs returns the directory to analyze for the detect command.
-// It accepts --path <dir>, --path=<dir>, or a positional directory.
-func parseDetectArgs(args []string) (string, error) {
-	dir := "."
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--path":
-			if i+1 >= len(args) {
-				return "", fmt.Errorf("flag --path requires a directory")
-			}
-			dir = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--path="):
-			dir = strings.TrimPrefix(arg, "--path=")
-		case strings.HasPrefix(arg, "-"):
-			return "", fmt.Errorf("unknown flag %q for detect (see 'detect --help')", arg)
-		default:
-			dir = arg
-		}
-	}
-	return dir, nil
 }

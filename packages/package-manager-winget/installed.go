@@ -7,39 +7,64 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+func (p *WingetPlugin) isPackageInstalled(ctx context.Context, req request, id string) (bool, error) {
+	argv := append([]string{"list", "--id", id, "--exact"}, req.scopeArgs()...)
+	argv = append(argv, sourceAgreement...)
+	// Query at the scope that installed the package: scope=machine runs at
+	// system scope from an elevated terminal, like the install it checks.
+	err := p.run(ctx, req.privilege(), argv...)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err == nil {
+		return true, nil
+	}
+	if code, ok := hresult(err); ok && code == hrNoApplicationsFound {
+		return false, nil
+	}
+	return false, fmt.Errorf("failed to check installation status of winget package %s: %w", id, err)
+}
+
 // handleIsInstalled queries each identifier separately: winget list --id
 // --exact exits with NO_APPLICATIONS_FOUND for a package that is absent.
-func (p *WingetPlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	req, err := parseRequest(args)
+func (p *WingetPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []WingetItem, settings WingetSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	req, err := parseRequest(cc, items, settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !p.IsAvailable() {
-		return fmt.Errorf("%s", errMissingWinget)
+		return nil, fmt.Errorf("%s", errMissingWinget)
 	}
 
-	var missing []string
-	for _, id := range req.ids {
-		argv := append([]string{"list", "--id", id, "--exact"}, req.scopeArgs()...)
-		argv = append(argv, sourceAgreement...)
-		// Query at the scope that installed the package: --scope=machine runs at
-		// system scope from an elevated terminal, like the install it checks.
-		err := p.run(ctx, req.privilege(), argv...)
-		if ctx.Err() != nil {
-			return ctx.Err()
+	cache := make(map[string]bool, len(req.ids))
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allPresent := true
+		for _, id := range item.effectivePackages() {
+			present, checked := cache[id]
+			if !checked {
+				var queryErr error
+				present, queryErr = p.isPackageInstalled(ctx, req, id)
+				if queryErr != nil {
+					return results, queryErr
+				}
+				cache[id] = present
+			}
+			if !present {
+				allPresent = false
+			}
 		}
-		if err == nil {
-			continue
+		status := sdk.StatusInstalled
+		if !allPresent {
+			status = sdk.StatusNotInstalled
 		}
-		if code, ok := hresult(err); ok && code == hrNoApplicationsFound {
-			missing = append(missing, id)
-			continue
-		}
-		return fmt.Errorf("failed to check installation status of winget package %s: %w", id, err)
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
 	}
-
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
-	}
-	return nil
+	return results, nil
 }

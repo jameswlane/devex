@@ -2,6 +2,7 @@ package installers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -17,7 +18,24 @@ var _ = Describe("plugin install method (#757)", func() {
 
 		Expect(installer.Install("package-manager-mise ensure-installed", nil)).To(Succeed())
 		Expect(executor.name).To(Equal("package-manager-mise"))
-		Expect(executor.args).To(Equal([]string{"ensure-installed"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandEnsureInstalled))
+		Expect(executor.req.Settings).To(BeEmpty())
+	})
+
+	It("parses flags into underscore-keyed settings for plugin commands", func() {
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "plugin", pluginBootstrap: executor, ctx: context.Background()}
+
+		Expect(installer.Install("package-manager-docker@0.1.9 ensure-installed --add-user --channel=stable --scope=machine", nil)).To(Succeed())
+		Expect(executor.name).To(Equal("package-manager-docker"))
+		Expect(executor.req.Command).To(Equal(sdk.CommandEnsureInstalled))
+		Expect(executor.req.Options.Scope).To(Equal("machine"))
+		var settings map[string]any
+		Expect(json.Unmarshal(executor.req.Settings, &settings)).To(Succeed())
+		Expect(settings).To(Equal(map[string]any{
+			"add_user": true,
+			"channel":  "stable",
+		}))
 	})
 
 	It("runs a configured uninstall_command the same way", func() {
@@ -26,7 +44,10 @@ var _ = Describe("plugin install method (#757)", func() {
 
 		Expect(installer.Uninstall("tool-example remove --keep-config", nil)).To(Succeed())
 		Expect(executor.name).To(Equal("tool-example"))
-		Expect(executor.args).To(Equal([]string{"remove", "--keep-config"}))
+		Expect(executor.req.Command).To(Equal("remove"))
+		var settings map[string]any
+		Expect(json.Unmarshal(executor.req.Settings, &settings)).To(Succeed())
+		Expect(settings).To(Equal(map[string]any{"keep_config": true}))
 	})
 
 	It("refuses a command that doesn't name a plugin and a command", func() {
@@ -46,7 +67,7 @@ var _ = Describe("plugin install method (#757)", func() {
 		Expect(installer.Uninstall("package-manager-docker@0.1.9 remove-engine", nil)).To(Succeed())
 		Expect(executor.ensured).To(Equal([]string{"package-manager-docker@0.1.9"}))
 		Expect(executor.name).To(Equal("package-manager-docker"))
-		Expect(executor.args).To(Equal([]string{"remove-engine"}))
+		Expect(executor.req.Command).To(Equal("remove-engine"))
 
 		executor = &versionedPluginExecutor{ensureErr: errors.New("plugin package-manager-docker 0.1.8 is older than the required 0.1.9")}
 		installer.pluginBootstrap = executor

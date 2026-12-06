@@ -34,13 +34,13 @@ Git version control system configuration plugin for DevEx. Provides comprehensiv
 
 ```bash
 # Configure only the Git identity
-devex plugin run tool-git config --name "Your Name" --email "your@email.com"
+devex plugin run tool-git config --name="Your Name" --email="your@email.com"
 
 # Also apply recommended settings that are not already configured
-devex plugin run tool-git config --name "Your Name" --email "your@email.com" --defaults
+devex plugin run tool-git config --name="Your Name" --email="your@email.com" --defaults
 
 # Generate and configure SSH key
-devex plugin run tool-git ssh --mode generate --path "$HOME/.ssh/id_devex"
+devex plugin run tool-git ssh --mode=generate --path="$HOME/.ssh/id_devex"
 # Review the preview, then add --apply to consent to an unencrypted key
 
 # Set up GPG signing
@@ -163,11 +163,11 @@ key path, stages files in a protected directory, and publishes without overwrite
 The standalone plugin command also supports preview and public-key display:
 
 ```sh
-devex plugin run tool-git ssh --mode generate --path "$HOME/.ssh/id_devex"
+devex plugin run tool-git ssh --mode=generate --path="$HOME/.ssh/id_devex"
 # Review the preview before explicitly consenting:
-devex plugin run tool-git ssh --mode generate --path "$HOME/.ssh/id_devex" --apply
+devex plugin run tool-git ssh --mode=generate --path="$HOME/.ssh/id_devex" --apply
 # Display/export only the public key (never the private key):
-devex plugin run tool-git ssh --mode existing --path "$HOME/.ssh/id_devex"
+devex plugin run tool-git ssh --mode=existing --path="$HOME/.ssh/id_devex"
 cat "$HOME/.ssh/id_devex.pub"  # copy this public key to your host
 ```
 

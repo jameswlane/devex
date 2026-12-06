@@ -20,9 +20,9 @@ Solus eopkg package manager plugin for DevEx. Provides modern package management
 Run plugin operations through `devex plugin run`; the [Operations](#operations) table lists the native command behind each one. Native manager flags are not passed through.
 
 ```bash
-# Install and remove packages
+# Install and uninstall packages
 devex plugin run package-manager-eopkg install git neovim
-devex plugin run package-manager-eopkg remove neovim
+devex plugin run package-manager-eopkg uninstall neovim
 
 # Refresh repository indexes
 devex plugin run package-manager-eopkg update
@@ -39,14 +39,14 @@ Solus commands. Mutating operations run with system privileges; queries run as t
 | Command | Native command | Privilege |
 | --- | --- | --- |
 | `install` | `eopkg install --yes-all <packages>` | system |
-| `remove` | `eopkg remove --yes-all <packages>` | system |
+| `uninstall` | `eopkg remove --yes-all <packages>` | system |
+| `is-installed` | `eopkg list-installed`, matched against requested package names | user |
 | `update` | `eopkg update-repo` (refreshes repository indexes only) | system |
+| `upgrade` | `eopkg upgrade --yes-all [packages]` | system |
 | `search` | `eopkg search <phrase>` | user |
 | `list` | `eopkg list-installed` | user |
 
 Package arguments that are empty or start with `-` are rejected before any native command runs.
-
-The plugin does not advertise an `is-installed` query, so `devex status` and uninstall checks report installation state as unknown for this manager instead of probing it.
 
 ## 🚀 Platform Support
 

@@ -23,7 +23,7 @@ import (
 
 type retryLifecycleExecutor struct{ bootstrap *bootstrap.PluginBootstrap }
 
-func (e retryLifecycleExecutor) ExecutePlugin(ctx context.Context, name string, args []string, opts templateexec.PluginExecOptions) error {
+func (e retryLifecycleExecutor) RunPlugin(ctx context.Context, name string, req sdk.Request, opts templateexec.PluginExecOptions) (sdk.Response, error) {
 	var env []string
 	if len(opts.Env) > 0 {
 		keys := make([]string, 0, len(opts.Env))
@@ -36,7 +36,7 @@ func (e retryLifecycleExecutor) ExecutePlugin(ctx context.Context, name string, 
 			env = append(env, k+"="+opts.Env[k])
 		}
 	}
-	return e.bootstrap.ExecutePluginWithOptions(ctx, name, args, sdk.PluginRunOptions{
+	return e.bootstrap.RunPluginWithOptions(ctx, name, req, sdk.PluginRunOptions{
 		Env: env,
 		Dir: opts.WorkingDir,
 	})
@@ -72,13 +72,18 @@ func appendAttempt(p string) {
 }
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--plugin-info" {
-		fmt.Println("{\"name\":\"package-manager-apt\",\"version\":\"1.0.0\"}")
+		fmt.Println("{\"api_version\":2,\"name\":\"package-manager-apt\",\"version\":\"1.0.0\"}")
 		return
 	}
 	countPath := %q
 	succeed := %v
 	if _, err := os.Stat(countPath); err == nil && succeed {
 		appendAttempt(countPath)
+		// Report the protocol v2 result to the --response file.
+		if f, _ := os.OpenFile(os.Args[4], os.O_WRONLY|os.O_APPEND, 0); f != nil {
+			_, _ = f.WriteString("{\"type\":\"result\",\"item\":\"git\",\"status\":\"installed\"}\n")
+			_ = f.Close()
+		}
 		return
 	}
 	appendAttempt(countPath)

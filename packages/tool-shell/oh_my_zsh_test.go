@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -14,6 +12,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -75,37 +74,57 @@ var _ = Describe("oh-my-zsh install", func() {
 
 	Describe("arguments", func() {
 		It("defaults to robbyrussell with the git plugin", func() {
-			Expect(parseOhMyZshInstall([]string{"install"})).To(Equal(defaultOptions))
+			Expect(resolveOhMyZshOptions(nil, []ShellItem{{ID: "install"}})).To(Equal(defaultOptions))
 		})
 
 		It("reads the theme and comma- or space-separated plugins", func() {
-			options, err := parseOhMyZshInstall([]string{"install", "--theme", "agnoster", "--plugins=git,docker kubectl"})
+			raw, err := sdk.MarshalSettings(map[string]any{"theme": "agnoster", "plugins": "git,docker kubectl"})
+			Expect(err).NotTo(HaveOccurred())
+			options, err := resolveOhMyZshOptions(raw, []ShellItem{{ID: "install"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(options).To(Equal(ohMyZshOptions{theme: "agnoster", plugins: []string{"git", "docker", "kubectl"}}))
 		})
 
-		It("accepts a theme starting with dashes in the equals form", func() {
-			options, err := parseOhMyZshInstall([]string{"install", "--theme=--odd"})
+		It("reads plugins passed as a JSON array", func() {
+			raw, err := sdk.MarshalSettings(map[string]any{"action": "install", "theme": "agnoster", "plugins": []string{"git", "docker"}})
+			Expect(err).NotTo(HaveOccurred())
+			options, err := resolveOhMyZshOptions(raw, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(options).To(Equal(ohMyZshOptions{theme: "agnoster", plugins: []string{"git", "docker"}}))
+		})
+
+		It("accepts a theme starting with dashes", func() {
+			raw, err := sdk.MarshalSettings(map[string]any{"theme": "--odd"})
+			Expect(err).NotTo(HaveOccurred())
+			options, err := resolveOhMyZshOptions(raw, []ShellItem{{ID: "install"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(options.theme).To(Equal("--odd"))
 		})
 
 		It("accepts an empty plugin list", func() {
-			options, err := parseOhMyZshInstall([]string{"install", "--plugins", ""})
+			raw, err := sdk.MarshalSettings(map[string]any{"plugins": ""})
+			Expect(err).NotTo(HaveOccurred())
+			options, err := resolveOhMyZshOptions(raw, []ShellItem{{ID: "install"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(options.plugins).To(BeEmpty())
 		})
 
 		DescribeTable("rejects malformed arguments",
-			func(args []string) {
-				_, err := parseOhMyZshInstall(args)
+			func(settings map[string]any, items []ShellItem) {
+				var raw json.RawMessage
+				if settings != nil {
+					var err error
+					raw, err = sdk.MarshalSettings(settings)
+					Expect(err).NotTo(HaveOccurred())
+				}
+				_, err := resolveOhMyZshOptions(raw, items)
 				Expect(err).To(MatchError(ContainSubstring("usage: oh-my-zsh install")))
 			},
-			Entry("no subcommand", []string{}),
-			Entry("other subcommand", []string{"remove"}),
-			Entry("missing value", []string{"install", "--theme"}),
-			Entry("unknown option", []string{"install", "--force"}),
-			Entry("flag as a value", []string{"install", "--theme", "--plugins=git"}),
+			Entry("no subcommand", nil, nil),
+			Entry("other subcommand", nil, []ShellItem{{ID: "remove"}}),
+			Entry("missing theme value", map[string]any{"theme": true}, []ShellItem{{ID: "install"}}),
+			Entry("unknown option", map[string]any{"force": true}, []ShellItem{{ID: "install"}}),
+			Entry("missing plugins value", map[string]any{"plugins": true}, []ShellItem{{ID: "install"}}),
 		)
 	})
 
@@ -406,16 +425,18 @@ var _ = Describe("oh-my-zsh install", func() {
 			return os.WriteFile(defaultsDir(), []byte("not a directory"), 0o600)
 		}
 
-		stdout := captureStdout(func() {
-			err := NewShellPlugin().Execute(ohMyZshCommand, []string{"install"})
-			Expect(err).To(MatchError(ContainSubstring("create bundled Zsh directory")))
-		})
+		req := sdktest.NewRequest(ohMyZshCommand).
+			Item(sdk.PackagesItem{ID: "install", Packages: []string{"install"}}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewShellPlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring("create bundled Zsh directory")))
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+		Expect(resp.Results[0].Error).To(ContainSubstring("create bundled Zsh directory"))
 
-		var output sdk.PluginSetupOutput
-		Expect(json.Unmarshal(bytes.TrimSpace(stdout), &output)).To(Succeed())
-		Expect(output.Status).To(Equal(string(sdk.SetupStatusError)))
-		Expect(output.Error).To(ContainSubstring("create bundled Zsh directory"))
-		undo, ok := output.Data["undo"].([]interface{})
+		var data map[string]any
+		Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
+		undo, ok := data["undo"].([]any)
 		Expect(ok).To(BeTrue())
 		Expect(undo).To(HaveLen(1))
 		Expect(undo[0]).To(HaveKeyWithValue("kind", undoKindOhMyZsh))
@@ -432,8 +453,11 @@ var _ = Describe("oh-my-zsh install", func() {
 			}
 			return nil
 		}
-		err := NewShellPlugin().ExecuteContext(ctx, ohMyZshCommand, []string{"install"})
-		Expect(err).To(MatchError(context.Canceled))
+		req := sdktest.NewRequest(ohMyZshCommand).
+			Item(sdk.PackagesItem{ID: "install", Packages: []string{"install"}}).
+			Build()
+		_, err := sdktest.RunProvider(ctx, NewShellPlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring(context.Canceled.Error())))
 		Expect(filepath.Join(home, ".oh-my-zsh")).NotTo(BeADirectory())
 	})
 
@@ -649,12 +673,16 @@ var _ = Describe("oh-my-zsh install", func() {
 
 	Describe("the plugin command", func() {
 		It("describes only oh-my-zsh install", func() {
-			_, err := NewShellPlugin().Describe(context.Background(), "setup", nil)
+			_, err := sdktest.DescribeProvider(context.Background(), NewShellPlugin(), sdktest.NewRequest("setup").Build())
 			Expect(err).To(MatchError(sdk.ErrDescribeUnsupported))
 		})
 
 		It("describes through the plugin with HOME's state", func() {
-			description, err := NewShellPlugin().Describe(context.Background(), ohMyZshCommand, []string{"install", "--plugins", "git,docker"})
+			req := sdktest.NewRequest(ohMyZshCommand).
+				Item(sdk.PackagesItem{ID: "install", Packages: []string{"install"}}).
+				Settings(map[string]any{"plugins": "git,docker"}).
+				Build()
+			description, err := sdktest.DescribeProvider(context.Background(), NewShellPlugin(), req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(description.Validate()).To(Succeed())
 			Expect(description.Plugin).To(Equal("tool-shell"))
@@ -662,22 +690,45 @@ var _ = Describe("oh-my-zsh install", func() {
 			Expect(calls).To(BeEmpty())
 		})
 
+		It("honors dry_run without cloning or writing files", func() {
+			req := sdktest.NewRequest(ohMyZshCommand).
+				Item(sdk.PackagesItem{ID: "install", Packages: []string{"install"}}).
+				Settings(map[string]any{"theme": "robbyrussell", "plugins": "git"}).
+				DryRun(true).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewShellPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(calls).To(BeEmpty())
+			Expect(filepath.Join(home, ".oh-my-zsh")).NotTo(BeADirectory())
+		})
+
 		It("rejects bad plugin names with its own message, not the generic argument check", func() {
-			err := NewShellPlugin().Execute(ohMyZshCommand, []string{"install", "--plugins", "git,bad;name"})
-			Expect(err).To(MatchError(`invalid Oh My Zsh plugin "bad;name": use letters, digits, dots, underscores, or hyphens`))
+			req := sdktest.NewRequest(ohMyZshCommand).
+				Item(sdk.PackagesItem{ID: "install", Packages: []string{"install"}}).
+				Settings(map[string]any{"plugins": "git,bad;name"}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), NewShellPlugin(), req)
+			Expect(err).To(MatchError(ContainSubstring(`invalid Oh My Zsh plugin "bad;name": use letters, digits, dots, underscores, or hyphens`)))
 			Expect(os.ReadDir(home)).To(BeEmpty())
 		})
 
-		It("reports changes and undo records as an SDK setup result", func() {
-			stdout := captureStdout(func() {
-				Expect(NewShellPlugin().Execute(ohMyZshCommand, []string{"install"})).To(Succeed())
-			})
+		It("reports changes and undo records in the v2 result data", func() {
+			req := sdktest.NewRequest(ohMyZshCommand).
+				Item(sdk.PackagesItem{ID: "install", Packages: []string{"install"}}).
+				Settings(map[string]any{"theme": "robbyrussell", "plugins": "git"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewShellPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[0].Changes).To(HaveLen(5))
 
-			var output sdk.PluginSetupOutput
-			Expect(json.Unmarshal(bytes.TrimSpace(stdout), &output)).To(Succeed())
-			Expect(output.Status).To(Equal(string(sdk.SetupStatusSuccess)))
-			Expect(output.Data["changes"]).To(ContainElement(ContainSubstring("Oh My Zsh installed at")))
-			undo, ok := output.Data["undo"].([]interface{})
+			var data map[string]any
+			Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
+			Expect(data["changes"]).To(ContainElement(ContainSubstring("Oh My Zsh installed at")))
+			undo, ok := data["undo"].([]any)
 			Expect(ok).To(BeTrue())
 			Expect(undo).To(HaveLen(5))
 			Expect(undo[0]).To(HaveKeyWithValue("kind", undoKindOhMyZsh))
@@ -685,21 +736,3 @@ var _ = Describe("oh-my-zsh install", func() {
 		})
 	})
 })
-
-// captureStdout returns what run printed on stdout.
-func captureStdout(run func()) []byte {
-	reader, writer, err := os.Pipe()
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { _ = reader.Close(); _ = writer.Close() })
-	previous := os.Stdout
-	os.Stdout = writer
-	done := make(chan []byte, 1)
-	go func() {
-		data, _ := io.ReadAll(reader)
-		done <- data
-	}()
-	defer func() { os.Stdout = previous }()
-	run()
-	Expect(writer.Close()).To(Succeed())
-	return <-done
-}

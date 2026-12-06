@@ -37,11 +37,11 @@ passed through.
 # Find an app ID
 devex plugin run package-manager-mas search xcode
 
-# Install, check, upgrade, and remove by app ID
+# Install, check, upgrade, and uninstall by app ID
 devex plugin run package-manager-mas install 497799835
 devex plugin run package-manager-mas is-installed 497799835
 devex plugin run package-manager-mas upgrade 497799835
-devex plugin run package-manager-mas remove 497799835
+devex plugin run package-manager-mas uninstall 497799835
 devex plugin run package-manager-mas list
 ```
 
@@ -50,8 +50,8 @@ devex plugin run package-manager-mas list
 | Command | Native command | Privilege |
 | --- | --- | --- |
 | `install` | `mas install <app-id>...` | system |
-| `is-installed` | `mas list <app-id>`, once for each app ID; reports missing apps with the SDK's not-installed status | user |
-| `remove` | `mas uninstall <app-id>...` | system |
+| `is-installed` | `mas list <app-id>`, once for each app ID; reports missing apps with `not_installed` result status | user |
+| `uninstall` | `mas uninstall <app-id>...` | system |
 | `update` | Unsupported: the App Store has no local package index to refresh. Use `upgrade` | n/a (no native call) |
 | `upgrade` | `mas upgrade <app-id>...`; only the given apps, never every outdated app | system |
 | `search` | `mas search <term>...` | user |
@@ -65,9 +65,9 @@ ID (`https://apps.apple.com/app/xcode/id497799835`), and `mas search` prints it
 in its first column.
 
 For `is-installed`, mas's `No installed apps with ADAM ID <id>` answer (exit
-status 1) returns the standard not-installed exit code 3. Any other failure,
-such as a missing mas, cancellation, or a mas too old to accept app IDs, is a
-query failure and is not treated as absence.
+status 1) produces a per-item `not_installed` result (which `devex plugin run`
+exits nonzero on). Any other failure, such as a missing mas, cancellation, or a
+mas too old to accept app IDs, is a query failure and is not treated as absence.
 
 ## Application configuration
 
@@ -97,26 +97,25 @@ App Store and ask for an administrator password.
 
 ```bash
 cd packages/package-manager-mas
-go build -o /tmp/devex-plugin-package-manager-mas .
-plugin=/tmp/devex-plugin-package-manager-mas
+go build -o ~/.devex/plugins/devex-plugin-package-manager-mas .
 id=497799835 # replace with an app this account owns
 
-$plugin --plugin-info                     # JSON naming package-manager-mas
-$plugin search xcode                      # rows of "<id>  <name>  (<version>)"
-$plugin list                              # installed App Store apps
-$plugin is-installed "$id"; echo $?       # 0 when installed
-$plugin is-installed 1; echo $?           # 3: not installed
-$plugin install xcode; echo $?            # 1: invalid App Store app ID, mas not run
-$plugin update; echo $?                   # 1: unsupported, use upgrade
-$plugin remove "$id"                      # asks for elevation, then uninstalls
-$plugin is-installed "$id"; echo $?       # 3
-$plugin install "$id"                     # reinstalls from the App Store
-$plugin is-installed "$id"; echo $?       # 0
-$plugin upgrade "$id"                     # no-op when already current
+~/.devex/plugins/devex-plugin-package-manager-mas --plugin-info # JSON naming package-manager-mas
+devex plugin run package-manager-mas search xcode               # rows of "<id>  <name>  (<version>)"
+devex plugin run package-manager-mas list                       # installed App Store apps
+devex plugin run package-manager-mas is-installed "$id"; echo $? # 0 when installed
+devex plugin run package-manager-mas is-installed 1; echo $?     # nonzero: not installed
+devex plugin run package-manager-mas install xcode; echo $?      # nonzero: invalid App Store app ID, mas not run
+devex plugin run package-manager-mas update; echo $?             # nonzero: unsupported, use upgrade
+devex plugin run package-manager-mas uninstall "$id"             # asks for elevation, then uninstalls
+devex plugin run package-manager-mas is-installed "$id"; echo $? # nonzero: not installed
+devex plugin run package-manager-mas install "$id"               # reinstalls from the App Store
+devex plugin run package-manager-mas is-installed "$id"; echo $? # 0
+devex plugin run package-manager-mas upgrade "$id"               # no-op when already current
 ```
 
 To check the sign-in message, sign out in the App Store app, run
-`$plugin install "$id"`, and confirm the error names the App Store sign-in
+`devex plugin run package-manager-mas install "$id"`, and confirm the error names the App Store sign-in
 requirement. Then sign in again.
 
 ## License

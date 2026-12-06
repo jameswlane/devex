@@ -12,24 +12,24 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("Managed entry ownership", func() {
 	var (
-		home    string
-		specDir string
+		home string
 	)
 
 	BeforeEach(func() {
 		home = GinkgoT().TempDir()
-		specDir = GinkgoT().TempDir()
 	})
 
 	apply := func(env Env, spec Spec) error {
 		var out bytes.Buffer
-		return NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), "apply", []string{"--config", writeSpecFile(specDir, spec)})
+		_, err := sdktest.RunProvider(context.Background(), NewAgentsPluginWithDeps(env, &out), buildAgentRequest("apply", spec, false))
+		return err
 	}
 
 	It("keeps a Claude rule the user already had when DevEx stops declaring it", func() {
@@ -179,8 +179,8 @@ var _ = Describe("Managed entry ownership", func() {
 
 	It("keeps ownership of a written rule when printing the status fails", func() {
 		env := newTestEnv(home, nil, "claude")
-		specPath := writeSpecFile(specDir, Spec{Agents: []AgentSpec{{Name: AgentClaude, AllowedCommands: []string{"go test"}}}})
-		err := NewAgentsPluginWithDeps(env, failingWriter{}).ExecuteContext(context.Background(), "apply", []string{"--config", specPath})
+		req := buildAgentRequest("apply", Spec{Agents: []AgentSpec{{Name: AgentClaude, AllowedCommands: []string{"go test"}}}}, false)
+		_, err := sdktest.RunProvider(context.Background(), NewAgentsPluginWithDeps(env, failingWriter{}), req)
 		Expect(err).To(HaveOccurred())
 
 		Expect(apply(env, Spec{Agents: []AgentSpec{{Name: AgentClaude}}})).To(Succeed())

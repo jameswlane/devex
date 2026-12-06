@@ -68,31 +68,87 @@ func (d *DockerInstaller) BuildDockerComposeArgs(args []string) ([]string, error
 	return append(globalArgs, commandArgs...), nil
 }
 
-// handleCompose handles Docker Compose operations
-func (d *DockerInstaller) handleCompose(ctx context.Context, args []string) error {
-	composeArgs, err := d.BuildDockerComposeArgs(args)
-	if err != nil {
-		return err
+// handleCompose handles Docker Compose operations.
+func (d *DockerInstaller) handleCompose(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
-	// Check if docker compose or docker-compose is available
+	var rawArgs []string
+	file := settings.File
+	project := settings.Project
+	if project == "" {
+		project = settings.ProjectName
+	}
+	detach := settings.Detach != nil && *settings.Detach
+
+	if len(items) > 0 {
+		if items[0].File != "" {
+			file = items[0].File
+		}
+		if items[0].Project != "" {
+			project = items[0].Project
+		}
+		if items[0].Detach != nil {
+			detach = *items[0].Detach
+		}
+		if len(items[0].Subcommand) > 0 {
+			rawArgs = append(rawArgs, items[0].Subcommand...)
+		} else {
+			rawArgs = append(rawArgs, collectDockerTargets(items)...)
+		}
+	}
+	if file != "" {
+		rawArgs = append(rawArgs, "--file", file)
+	}
+	if project != "" {
+		rawArgs = append(rawArgs, "--project", project)
+	}
+	if detach {
+		rawArgs = append(rawArgs, "--detach")
+	}
+	if settings.WithVolumes {
+		rawArgs = append(rawArgs, "--volumes")
+	}
+
+	composeArgs, err := d.BuildDockerComposeArgs(rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	if cc != nil && cc.Options.DryRun {
+		return composeResults(items, sdk.StatusPlanned), nil
+	}
+
 	composeCmd := "docker"
 	fallbackArgs := composeArgs[1:]
 
 	if !sdk.CommandExists("docker") {
-		return fmt.Errorf("docker is not installed")
+		return nil, fmt.Errorf("docker is not installed")
 	}
 
-	// Test if docker compose is available, fallback to docker-compose
-	// The version check doesn't reach the daemon, so it needs no sudo.
 	if err := sdk.ExecCommandWithContext(ctx, false, "docker", "compose", "version"); err != nil {
 		if sdk.CommandExists("docker-compose") {
 			composeCmd = "docker-compose"
 			composeArgs = fallbackArgs
 		} else {
-			return fmt.Errorf("docker compose is not available")
+			return nil, fmt.Errorf("docker compose is not available")
 		}
 	}
 
-	return d.runDockerTool(ctx, composeCmd, composeArgs...)
+	if err := d.runDockerTool(ctx, composeCmd, composeArgs...); err != nil {
+		return nil, err
+	}
+	return composeResults(items, sdk.StatusInstalled), nil
+}
+
+// composeResults answers every request item: one compose call serves them all.
+func composeResults(items []DockerItem, status sdk.ResultStatus) []sdk.Result {
+	if len(items) == 0 {
+		return []sdk.Result{{Item: "compose", Status: status}}
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{Item: item.itemID(), Status: status})
+	}
+	return results
 }

@@ -38,23 +38,27 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 		GinkgoT().Setenv("SHELL", "/bin/bash")
 	})
 
-	It("calls an advertised command and sends only the selected shell via the SDK protocol", func(ctx SpecContext) {
+	It("calls an advertised command and sends only selected_shell via protocol v2", func(ctx SpecContext) {
 		output, err := exec.CommandContext(ctx, pluginPath, "--plugin-info").Output()
 		Expect(err).NotTo(HaveOccurred())
 		var info sdk.PluginInfo
 		Expect(json.Unmarshal(output, &info)).To(Succeed())
-		cmd, err := shellSetupCommand(ctx, pluginPath, "fish")
-		Expect(err).NotTo(HaveOccurred())
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		commands := make([]string, 0, len(info.Commands))
 		for _, command := range info.Commands {
 			commands = append(commands, command.Name)
 		}
-		Expect(cmd.Args[1:]).To(HaveLen(1))
-		Expect(commands).To(ContainElement(cmd.Args[1]))
-		var input sdk.PluginSetupInput
-		Expect(json.NewDecoder(cmd.Stdin).Decode(&input)).To(Succeed())
-		Expect(input.Command).To(Equal(cmd.Args[1]))
-		Expect(input.Parameters).To(Equal(map[string]interface{}{"selected_shell": "fish"}))
+
+		req, err := shellSetupRequest("fish")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(commands).To(ContainElement(req.Command))
+		var settings map[string]any
+		Expect(json.Unmarshal(req.Settings, &settings)).To(Succeed())
+		Expect(settings).To(Equal(map[string]any{"selected_shell": "fish"}))
+
+		_, err = shellSetupRequest("tcsh")
+		Expect(err).To(MatchError(ContainSubstring("unsupported shell")))
 	})
 
 	It("configures only bash through setup's real plugin discovery and invocation", func(ctx SpecContext) {
@@ -82,28 +86,18 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(content)).To(Equal("keep existing configuration\n"))
 		}
-
-		// The summary's recovery command must work without CLI plugin registration.
-		model.recordShellConfigurationFailure("bash", errors.New("retry configuration"))
-		_, recovery, found := strings.Cut(model.installation.getErrors()[0], "Recover: ")
-		Expect(found).To(BeTrue())
-		if runtime.GOOS != "windows" {
-			output, err := exec.CommandContext(ctx, "sh", "-c", recovery).CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), string(output))
-			Expect(string(output)).To(ContainSubstring(`"status":"success"`))
-		}
 	})
 
 	It("honors an explicit fish selection even when the current shell is bash", func(ctx SpecContext) {
-		Expect(runShellSetup(ctx, pluginPath, "fish")).To(Succeed())
+		Expect(runShellSetup(ctx, installedExecutor(pluginPath, "tool-shell"), "fish")).To(Succeed())
 		Expect(filepath.Join(os.Getenv("HOME"), ".config", "fish", "config.fish")).To(BeAnExistingFile())
 		Expect(filepath.Join(os.Getenv("HOME"), ".bashrc")).NotTo(BeAnExistingFile())
 		Expect(filepath.Join(os.Getenv("HOME"), ".zshrc")).NotTo(BeAnExistingFile())
 	})
 
-	It("reports SDK failures even when the plugin exits successfully", func(ctx SpecContext) {
+	It("reports structured v2 failures cleanly", func(ctx SpecContext) {
 		Expect(os.Mkdir(filepath.Join(os.Getenv("HOME"), ".bashrc"), 0755)).To(Succeed())
-		err := runShellSetup(ctx, pluginPath, "bash")
+		err := runShellSetup(ctx, installedExecutor(pluginPath, "tool-shell"), "bash")
 		Expect(err).To(MatchError(ContainSubstring("failed to add configurations")))
 		Expect(err.Error()).To(ContainSubstring(".bashrc"))
 	})
@@ -117,11 +111,11 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 	It("propagates cancellation and process launch failures", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		Expect(runShellSetup(ctx, pluginPath, "bash")).To(MatchError(ContainSubstring("context canceled")))
-		Expect(runShellSetup(context.Background(), filepath.Join(GinkgoT().TempDir(), "missing"), "bash")).To(MatchError(ContainSubstring("tool-shell setup failed")))
+		Expect(runShellSetup(ctx, installedExecutor(pluginPath, "tool-shell"), "bash")).To(MatchError(ContainSubstring("context canceled")))
+		Expect(runShellSetup(context.Background(), managerExecutor{sdk.NewExecutableManager(GinkgoT().TempDir())}, "bash")).To(MatchError(ContainSubstring("tool-shell setup failed")))
 	})
 
-	It("quotes the recovery input so a single quote cannot break out of it", func(ctx SpecContext) {
+	It("quotes the recovery shell argument safely", func(ctx SpecContext) {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX sh quoting test requires /bin/sh")
 		}
@@ -130,29 +124,21 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 		model.recordShellConfigurationFailure(shell, errors.New("retry configuration"))
 		_, recovery, found := strings.Cut(model.installation.getErrors()[0], "Recover: ")
 		Expect(found).To(BeTrue())
-		printfPart, _, found := strings.Cut(recovery, " | ")
-		Expect(found).To(BeTrue())
+		Expect(recovery).To(HavePrefix("devex plugin run tool-shell setup --selected-shell="))
 
-		output, err := exec.CommandContext(ctx, "sh", "-c", printfPart).CombinedOutput()
+		quotedArg := strings.TrimPrefix(recovery, "devex plugin run tool-shell setup --selected-shell=")
+		output, err := exec.CommandContext(ctx, "sh", "-c", "printf '%s' "+quotedArg).CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
-		expected, err := json.Marshal(sdk.PluginSetupInput{
-			Command:    "setup",
-			Parameters: map[string]interface{}{"selected_shell": shell},
-		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(output)).To(Equal(string(expected) + "\n"))
+		Expect(string(output)).To(Equal(shell))
 	})
 
-	It("includes the reason and selected-shell recovery command in both final summaries", func() {
+	It("includes the reason and recovery command in both final summaries", func() {
 		model := &SetupModel{step: StepComplete, system: SystemInfo{shells: []string{"bash"}}}
 		model.recordShellConfigurationFailure("bash", errors.New("permission denied"))
 		for _, summary := range []string{model.View(), captureAutomatedCompletion(model)} {
 			Expect(summary).To(Or(ContainSubstring("completed with 1 errors"), ContainSubstring("Completed with Issues")))
 			Expect(summary).To(ContainSubstring("permission denied"))
-			Expect(summary).To(ContainSubstring(`"selected_shell":"bash"`))
-			dirs, err := sdk.ResolvePaths()
-			Expect(err).NotTo(HaveOccurred())
-			Expect(summary).To(ContainSubstring("| " + singleQuote(filepath.Join(dirs.Plugins(), "devex-plugin-tool-shell")) + " setup"))
+			Expect(summary).To(ContainSubstring("devex plugin run tool-shell setup --selected-shell='bash'"))
 			Expect(summary).NotTo(ContainSubstring("Your environment is configured"))
 		}
 	})
@@ -170,4 +156,18 @@ func captureAutomatedCompletion(model *SetupModel) string {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(reader.Close()).To(Succeed())
 	return string(output)
+}
+
+// managerExecutor runs plugins straight from an SDK manager, without the
+// bootstrap's registry update.
+type managerExecutor struct{ *sdk.ExecutableManager }
+
+func (m managerExecutor) RunPluginWithOptions(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	return m.Run(ctx, name, req, opts)
+}
+
+func installedExecutor(path, name string) managerExecutor {
+	manager := sdk.NewExecutableManager(GinkgoT().TempDir())
+	Expect(manager.InstallPlugin(path, name)).To(Succeed())
+	return managerExecutor{manager}
 }

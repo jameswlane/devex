@@ -14,9 +14,10 @@ linux:
   # Installed via mise's aqua backend from the canonical aaif-goose/goose
   # repository (block/goose redirects to aaif-goose/goose), avoiding
   # download_cli.sh's interactive goose configure prompt. Windows is omitted:
-  # the aqua package only covers Linux and macOS.
+  # the aqua package only covers Linux and macOS. Pinned to 1.61.1 because the
+  # v1.62.0 release ships no Linux goose binary; unpin when one is published.
   install_method: mise
-  install_command: aqua:aaif-goose/goose@latest
+  install_command: aqua:aaif-goose/goose@1.61.1
   uninstall_command: aqua:aaif-goose/goose
   self_updating: false
   official_support: true

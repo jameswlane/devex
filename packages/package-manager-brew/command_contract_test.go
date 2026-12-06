@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"slices"
 
@@ -12,27 +14,27 @@ import (
 )
 
 type operationContract struct {
-	command string
-	args    []string
-	argv    []string
-	// noninteractive records whether Homebrew prompts are disabled for the call.
+	name           string
+	command        string
+	req            sdk.Request
+	argv           []string
 	noninteractive bool
 }
 
 var brewContracts = []operationContract{
-	{command: "install", args: []string{"git", "wget"}, argv: []string{"install", "git", "wget"}, noninteractive: true},
-	{command: "install", args: []string{"--cask", "firefox"}, argv: []string{"install", "--cask", "firefox"}, noninteractive: true},
-	{command: "install", args: []string{"--formula", "docker"}, argv: []string{"install", "--formula", "docker"}, noninteractive: true},
-	{command: "remove", args: []string{"git", "wget"}, argv: []string{"uninstall", "git", "wget"}, noninteractive: true},
-	{command: "remove", args: []string{"--cask", "firefox"}, argv: []string{"uninstall", "--cask", "firefox"}, noninteractive: true},
-	{command: "is-installed", args: []string{"--cask", "firefox"}, argv: []string{"list", "--versions", "--cask", "firefox"}},
-	{command: "is-installed", args: []string{"git"}, argv: []string{"list", "--versions", "--formula", "git"}},
-	{command: "update", argv: []string{"update"}, noninteractive: true},
-	{command: "upgrade", argv: []string{"upgrade"}, noninteractive: true},
-	{command: "upgrade", args: []string{"--cask", "firefox"}, argv: []string{"upgrade", "--cask", "firefox"}, noninteractive: true},
-	// Search keeps today's single joined phrase rather than a multi-term policy.
-	{command: "search", args: []string{"json", "parser"}, argv: []string{"search", "json parser"}},
-	{command: "list", argv: []string{"list"}},
+	{name: "install batch", command: sdk.CommandInstall, req: brewReq(sdk.CommandInstall, nil, "git", "wget"), argv: []string{"install", "git", "wget"}, noninteractive: true},
+	{name: "install cask", command: sdk.CommandInstall, req: brewReq(sdk.CommandInstall, map[string]any{"cask": true}, "firefox"), argv: []string{"install", "--cask", "firefox"}, noninteractive: true},
+	{name: "install formula", command: sdk.CommandInstall, req: brewReq(sdk.CommandInstall, map[string]any{"formula": true}, "docker"), argv: []string{"install", "--formula", "docker"}, noninteractive: true},
+	{name: "ensure-installed present", command: sdk.CommandEnsureInstalled, req: brewReq(sdk.CommandEnsureInstalled, nil, "git"), argv: []string{"list", "--versions", "--formula", "git"}},
+	{name: "uninstall batch", command: sdk.CommandUninstall, req: brewReq(sdk.CommandUninstall, nil, "git", "wget"), argv: []string{"uninstall", "git", "wget"}, noninteractive: true},
+	{name: "uninstall cask", command: sdk.CommandUninstall, req: brewReq(sdk.CommandUninstall, map[string]any{"cask": true}, "firefox"), argv: []string{"uninstall", "--cask", "firefox"}, noninteractive: true},
+	{name: "is-installed cask", command: sdk.CommandIsInstalled, req: brewReq(sdk.CommandIsInstalled, map[string]any{"cask": true}, "firefox"), argv: []string{"list", "--versions", "--cask", "firefox"}},
+	{name: "is-installed formula", command: sdk.CommandIsInstalled, req: brewReq(sdk.CommandIsInstalled, nil, "git"), argv: []string{"list", "--versions", "--formula", "git"}},
+	{name: "update", command: "update", req: sdktest.NewRequest("update").Build(), argv: []string{"update"}, noninteractive: true},
+	{name: "upgrade all", command: sdk.CommandUpgrade, req: sdktest.NewRequest(sdk.CommandUpgrade).Build(), argv: []string{"upgrade"}, noninteractive: true},
+	{name: "upgrade cask", command: sdk.CommandUpgrade, req: brewReq(sdk.CommandUpgrade, map[string]any{"cask": true}, "firefox"), argv: []string{"upgrade", "--cask", "firefox"}, noninteractive: true},
+	{name: "search", command: "search", req: brewReq("search", nil, "json", "parser"), argv: []string{"search", "json parser"}},
+	{name: "list", command: sdk.CommandList, req: sdktest.NewRequest(sdk.CommandList).Build(), argv: []string{"list"}},
 }
 
 var _ = Describe("Brew command contracts", func() {
@@ -58,8 +60,9 @@ var _ = Describe("Brew command contracts", func() {
 
 	for _, contract := range brewContracts {
 		contract := contract
-		It(fmt.Sprintf("runs %s %v as the current user with exact argv", contract.command, contract.args), func() {
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+		It(fmt.Sprintf("runs %s as the current user with exact argv", contract.name), func() {
+			_, err := sdktest.RunProvider(context.Background(), plugin, contract.req)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{{Args: contract.argv, ElevationRequested: false}}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 			expected := ""
@@ -69,23 +72,26 @@ var _ = Describe("Brew command contracts", func() {
 			Expect(recorder.Environment("brew", "NONINTERACTIVE")).To(Equal([]string{expected}))
 		})
 
-		It(fmt.Sprintf("propagates native errors from %s %v", contract.command, contract.args), func() {
+		It(fmt.Sprintf("propagates native errors from %s", contract.name), func() {
 			recorder.Script("brew", contract.argv, sdktest.Response{ExitCode: 42, Stderr: "brew failed\n"})
-			err := plugin.Execute(contract.command, contract.args)
-			Expect(err).To(MatchError(ContainSubstring("exit status 42")))
-			Expect(sdk.ExitStatus(err)).To(Equal(42))
+			var stdout, stderr bytes.Buffer
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, contract.req, &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(42))
 		})
 	}
 
 	It("rejects an unknown command without invoking Homebrew", func() {
-		Expect(plugin.Execute("services", nil)).To(MatchError("unknown command: services"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("services").Build())
+		Expect(err).To(MatchError(ContainSubstring("unknown command")))
 		Expect(recorder.Calls("brew")).To(BeEmpty())
 	})
 
-	for _, command := range []string{"install", "remove", "is-installed", "search"} {
+	for _, command := range []string{sdk.CommandEnsureInstalled, sdk.CommandInstall, sdk.CommandUninstall, sdk.CommandIsInstalled, "search"} {
 		command := command
 		It(fmt.Sprintf("rejects missing arguments for %s without invoking Homebrew", command), func() {
-			Expect(plugin.Execute(command, nil)).To(HaveOccurred())
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).Build())
+			Expect(err).To(HaveOccurred())
 			Expect(recorder.Calls("brew")).To(BeEmpty())
 		})
 	}

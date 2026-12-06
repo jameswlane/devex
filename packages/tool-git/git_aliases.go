@@ -8,16 +8,106 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// HandleAliases installs useful Git aliases to improve workflow efficiency
-func (p *GitPlugin) HandleAliases(ctx context.Context, args []string) error {
-	// Check if this is a "set" command for custom aliases
-	if len(args) >= 3 && args[0] == "set" {
-		return p.setCustomAlias(ctx, args[1], args[2])
+type aliasPair struct {
+	name    string
+	command string
+}
+
+func (p *GitPlugin) extractCustomAliases(items []GitItem, settings GitSettings) []aliasPair {
+	var pairs []aliasPair
+	if settings.Alias != "" || settings.Command != "" {
+		pairs = append(pairs, aliasPair{name: settings.Alias, command: settings.Command})
+	}
+	for name, cmd := range settings.Aliases {
+		pairs = append(pairs, aliasPair{name: name, command: cmd})
+	}
+	for _, item := range items {
+		name := item.Alias
+		if name == "" {
+			name = item.Key
+		}
+		if name == "" {
+			name = item.ID
+		}
+		cmd := item.Command
+		if cmd == "" {
+			cmd = item.Value
+		}
+		if name != "" || cmd != "" {
+			pairs = append(pairs, aliasPair{name: name, command: cmd})
+		}
+	}
+	return pairs
+}
+
+// handleAliases installs useful Git aliases or custom aliases via protocol v2.
+func (p *GitPlugin) handleAliases(ctx context.Context, cc *sdk.CommandContext, items []GitItem, settings GitSettings) ([]sdk.Result, error) {
+	if err := p.ensureGitAvailable(); err != nil {
+		return nil, err
 	}
 
-	if !defaultsRequested(args) {
+	custom := p.extractCustomAliases(items, settings)
+	if len(custom) > 0 {
+		for _, pair := range custom {
+			if err := p.validateValues(pair.name, pair.command); err != nil {
+				return nil, err
+			}
+			if err := p.validateAliasName(pair.name); err != nil {
+				return nil, err
+			}
+			if err := p.validateAliasCommand(pair.command); err != nil {
+				return nil, err
+			}
+		}
+		if cc.Options.DryRun {
+			results := make([]sdk.Result, 0, len(custom))
+			for _, pair := range custom {
+				results = append(results, sdk.Result{
+					Item:   pair.name,
+					Status: sdk.StatusPlanned,
+					Changes: []sdk.Change{{
+						Kind:   "git-alias",
+						Action: "set",
+						Name:   "alias." + pair.name,
+					}},
+				})
+			}
+			return results, nil
+		}
+
+		results := make([]sdk.Result, 0, len(custom))
+		for _, pair := range custom {
+			if err := p.setCustomAlias(ctx, pair.name, pair.command); err != nil {
+				return results, err
+			}
+			results = append(results, sdk.Result{
+				Item:   pair.name,
+				Status: sdk.StatusInstalled,
+				Changes: []sdk.Change{{
+					Kind:   "git-alias",
+					Action: "set",
+					Name:   "alias." + pair.name,
+				}},
+			})
+		}
+		return results, nil
+	}
+
+	if !settings.Defaults {
 		fmt.Println("No aliases installed. Use 'tool-git aliases --defaults' to install the recommended aliases.")
-		return nil
+		return []sdk.Result{{Item: "aliases", Status: sdk.StatusSkipped}}, nil
+	}
+
+	if cc.Options.DryRun {
+		return []sdk.Result{{
+			Item:   "aliases",
+			Status: sdk.StatusPlanned,
+			Changes: []sdk.Change{{
+				Kind:   "git-alias",
+				Action: "set",
+				Name:   "defaults",
+			}},
+		}}, nil
 	}
 
 	fmt.Println("Installing Git aliases...")
@@ -25,6 +115,7 @@ func (p *GitPlugin) HandleAliases(ctx context.Context, args []string) error {
 	aliases := p.GetGitAliases()
 
 	installed := 0
+	var changes []sdk.Change
 	for alias, command := range aliases {
 		key := fmt.Sprintf("alias.%s", alias)
 		set, err := p.setGlobalConfigIfUnset(ctx, key, command)
@@ -32,56 +123,53 @@ func (p *GitPlugin) HandleAliases(ctx context.Context, args []string) error {
 			fmt.Printf("Warning: failed to install alias '%s': %v\n", alias, err)
 		} else if set {
 			installed++
+			changes = append(changes, sdk.Change{
+				Kind:   "git-alias",
+				Action: "set",
+				Name:   key,
+			})
 		}
 	}
 
 	fmt.Printf("\nInstalled %d git aliases!\n", installed)
 	fmt.Println("Use 'git la' to list all aliases")
 
-	return nil
+	return []sdk.Result{{
+		Item:    "aliases",
+		Status:  sdk.StatusInstalled,
+		Changes: changes,
+	}}, nil
 }
 
-// setCustomAlias sets a custom git alias
+// setCustomAlias sets a custom git alias.
 func (p *GitPlugin) setCustomAlias(ctx context.Context, aliasName, aliasCommand string) error {
-	// Additional validation for alias names and commands
 	if err := p.validateAliasName(aliasName); err != nil {
 		return err
 	}
-
 	if err := p.validateAliasCommand(aliasCommand); err != nil {
 		return err
 	}
-
 	return sdk.ExecCommandWithContext(ctx, false, "git", "config", "--global", fmt.Sprintf("alias.%s", aliasName), aliasCommand)
 }
 
-// validateAliasName validates that an alias name is safe
 func (p *GitPlugin) validateAliasName(name string) error {
-	// Alias names should only contain letters, numbers, and hyphens
 	if name == "" {
 		return fmt.Errorf("alias name cannot be empty")
 	}
-
-	// Check for dangerous characters that were already caught by general validation
-	// This is additional semantic validation
 	if strings.Contains(name, " ") {
 		return fmt.Errorf("alias name cannot contain spaces")
 	}
-
 	return nil
 }
 
-// validateAliasCommand validates that an alias command is safe
 func (p *GitPlugin) validateAliasCommand(command string) error {
 	if command == "" {
 		return fmt.Errorf("alias command cannot be empty")
 	}
-
-	// Additional validation can be added here if needed
 	return nil
 }
 
-// GetGitAliases returns a comprehensive set of useful Git aliases
+// GetGitAliases returns a comprehensive set of useful Git aliases.
 func (p *GitPlugin) GetGitAliases() map[string]string {
 	return map[string]string{
 		// Basic shortcuts

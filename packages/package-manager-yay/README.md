@@ -9,12 +9,13 @@ installing a helper or toolchain automatically.
 
 ## Operations
 
-The standalone plugin executable accepts an operation followed by its operands:
+Run these operations through `devex plugin run package-manager-yay <command>`
+or protocol v2 `--request` / `--response` transport:
 
 | Operation | Native argv |
 | --- | --- |
 | `install <packages...>` | `yay -S --needed --noconfirm --answerdiff=None --answerclean=None <packages...>` |
-| `remove <packages...>` | `yay -R --noconfirm <packages...>` |
+| `uninstall <packages...>` | `yay -R --noconfirm <packages...>` |
 | `update` | `yay -Syu --noconfirm` |
 | `search <terms...>` | `yay -Ss <terms...>` |
 | `list` | `yay -Q` |
@@ -22,10 +23,10 @@ The standalone plugin executable accepts an operation followed by its operands:
 
 `update` synchronizes repositories and performs a **full system and AUR upgrade**.
 It never runs `-Sy` alone, which would leave Arch exposed to partial upgrades.
-`is-installed` preserves yay's native nonzero query status when a package is
-absent. Native failures, cancellation, and authorization errors propagate to the
-caller. Package arguments and search terms are passed as separate argv entries;
-raw yay flags are not accepted as operands.
+`is-installed` reports per-item `installed` or `not_installed` results (which
+`devex plugin run` exits nonzero on when absent). Native failures, cancellation,
+and authorization errors propagate to the caller. Package arguments and search
+terms are passed as separate items; raw yay flags are not accepted as operands.
 
 ## User identity and authorization
 
@@ -72,7 +73,7 @@ or package cache. These commands perform real installations and full upgrades
 
    ```sh
    cd packages/package-manager-yay
-   mise exec -- go build -o /tmp/devex-package-manager-yay .
+   mise exec -- go build -o ~/.devex/plugins/devex-plugin-package-manager-yay .
    ```
 
 2. Log in as the regular user, authenticate with `sudo -v`, and choose a small
@@ -80,21 +81,21 @@ or package cache. These commands perform real installations and full upgrades
    that reviewed package name, then exercise each operation:
 
    ```sh
-   /tmp/devex-package-manager-yay search "$aur_package"
-   /tmp/devex-package-manager-yay install "$aur_package"
-   /tmp/devex-package-manager-yay is-installed "$aur_package"
-   /tmp/devex-package-manager-yay list
-   /tmp/devex-package-manager-yay update
-   /tmp/devex-package-manager-yay remove "$aur_package"
-   /tmp/devex-package-manager-yay is-installed "$aur_package" # expect nonzero
+   devex plugin run package-manager-yay search "$aur_package"
+   devex plugin run package-manager-yay install "$aur_package"
+   devex plugin run package-manager-yay is-installed "$aur_package"
+   devex plugin run package-manager-yay list
+   devex plugin run package-manager-yay update
+   devex plugin run package-manager-yay uninstall "$aur_package"
+   devex plugin run package-manager-yay is-installed "$aur_package" # expect nonzero
    ```
 
 3. Repeat installation through an elevated entry point:
-   `sudo /tmp/devex-package-manager-yay install "$aur_package"`. During a build,
+   `sudo devex plugin run package-manager-yay install "$aur_package"`. During a build,
    inspect `ps -eo user,pid,ppid,args` from a second VM terminal: yay and makepkg
    must belong to the invoking account, while pacman may run as root. Check that
-   build/cache files under that user's home are user-owned, then remove the
-   package again. Run `sudo env -u SUDO_USER /tmp/devex-package-manager-yay list`
+   build/cache files under that user's home are user-owned, then uninstall the
+   package again. Run `sudo env -u SUDO_USER devex plugin run package-manager-yay list`
    and confirm it refuses root execution.
 4. In snapshot clones, remove yay, git, or base-devel in turn and verify the
    corresponding actionable setup error. Deny the regular user's sudo access

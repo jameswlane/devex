@@ -1,151 +1,61 @@
 package main_test
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-git"
 )
 
 var _ = Describe("Git Config", func() {
-	var plugin *main.GitPlugin
+	var (
+		plugin   *main.GitPlugin
+		recorder *sdktest.Recorder
+	)
 
 	BeforeEach(func() {
-		info := sdk.PluginInfo{
-			Name:        "tool-git",
-			Version:     "test",
-			Description: "Test git plugin",
-		}
-		plugin = &main.GitPlugin{
-			BasePlugin: sdk.NewBasePlugin(info),
-		}
+		plugin = main.NewGitPlugin()
+		recorder = sdktest.NewRecorder(GinkgoT(), "git")
 	})
 
-	Describe("ParseConfigArgs", func() {
-		Context("with valid arguments", func() {
-			It("should parse name and email correctly", func() {
-				args := []string{"--name", "John Doe", "--email", "john@example.com"}
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal("John Doe"))
-				Expect(email).To(Equal("john@example.com"))
-			})
-
-			It("should handle name only", func() {
-				args := []string{"--name", "John Doe"}
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal("John Doe"))
-				Expect(email).To(Equal(""))
-			})
-
-			It("should handle email only", func() {
-				args := []string{"--email", "john@example.com"}
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal(""))
-				Expect(email).To(Equal("john@example.com"))
-			})
-
-			It("should handle reverse order", func() {
-				args := []string{"--email", "john@example.com", "--name", "John Doe"}
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal("John Doe"))
-				Expect(email).To(Equal("john@example.com"))
-			})
+	Describe("config request settings", func() {
+		It("configures user name and email from structured settings", func() {
+			req := sdktest.NewRequest("config").
+				Settings(main.GitSettings{Name: "John Doe", Email: "john@example.com"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("git")).To(Equal([]sdktest.Call{
+				{Args: []string{"config", "--global", "user.name", "John Doe"}},
+				{Args: []string{"config", "--global", "user.email", "john@example.com"}},
+			}))
 		})
 
-		Context("with missing values", func() {
-			It("should handle missing name value", func() {
-				args := []string{"--name"}
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal(""))
-				Expect(email).To(Equal(""))
-			})
-
-			It("should handle missing email value", func() {
-				args := []string{"--email"}
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal(""))
-				Expect(email).To(Equal(""))
-			})
+		It("handles apostrophes and unicode characters in names", func() {
+			for _, name := range []string{"John O'Connor", "José María"} {
+				req := sdktest.NewRequest("config").
+					Settings(main.GitSettings{Name: name, Email: "user@test.com"}).
+					Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(recorder.Calls("git")).To(ContainElement(sdktest.Call{Args: []string{"config", "--global", "user.name", "John O'Connor"}}))
+			Expect(recorder.Calls("git")).To(ContainElement(sdktest.Call{Args: []string{"config", "--global", "user.name", "José María"}}))
 		})
 
-		Context("with empty arguments", func() {
-			It("should return empty strings", func() {
-				var args []string
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal(""))
-				Expect(email).To(Equal(""))
-			})
-		})
-
-		Context("with extra arguments", func() {
-			It("should ignore unknown flags", func() {
-				args := []string{"--name", "John Doe", "--unknown", "value", "--email", "john@example.com"}
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal("John Doe"))
-				Expect(email).To(Equal("john@example.com"))
-			})
-		})
-	})
-
-	Describe("GetCurrentConfig", func() {
-		Context("when git is available", func() {
-			It("should return empty string for non-existent config", func() {
-				Skip("Integration test - requires git to be installed and configured")
-			})
-		})
-	})
-
-	Describe("HandleConfig", func() {
-		Context("when git is not available", func() {
-			It("should be handled by Execute method", func() {
-				Skip("Integration test - git availability is checked in Execute")
-			})
-		})
-
-		Context("with valid configuration", func() {
-			It("should configure user name and email", func() {
-				Skip("Integration test - requires git and modifies global config")
-			})
-		})
-	})
-
-	Describe("SetUserConfig", func() {
-		It("should set user configuration", func() {
-			Skip("Integration test - modifies global git config")
-		})
-	})
-
-	Describe("SetSensibleDefaults", func() {
-		It("should set recommended defaults", func() {
-			Skip("Integration test - modifies global git config")
-		})
-	})
-
-	Describe("Input Validation", func() {
-		Context("with dangerous input", func() {
-			It("should handle special characters in names", func() {
-				// Names with special characters should be handled gracefully
-				args := []string{"--name", "John O'Connor", "--email", "john@test.com"}
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal("John O'Connor"))
-				Expect(email).To(Equal("john@test.com"))
-			})
-
-			It("should handle unicode characters", func() {
-				args := []string{"--name", "José María", "--email", "jose@test.com"}
-				name, email := plugin.ParseConfigArgs(args)
-				Expect(name).To(Equal("José María"))
-				Expect(email).To(Equal("jose@test.com"))
-			})
-		})
-	})
-
-	Describe("Error Handling", func() {
-		It("should provide helpful error messages", func() {
-			// Error handling is primarily in the Execute method
-			// which checks for git availability first
-			Expect(true).To(BeTrue()) // Placeholder for error handling tests
+		It("returns skipped when no name, email, or defaults are configured", func() {
+			recorder.Script("git", []string{"config", "--global", "user.name"}, sdktest.Response{ExitCode: 1})
+			recorder.Script("git", []string{"config", "--global", "user.email"}, sdktest.Response{ExitCode: 1})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("config").Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
 		})
 	})
 })

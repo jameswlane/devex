@@ -1,16 +1,25 @@
 package main_test
 
 import (
-	"errors"
+	"bytes"
+	"context"
 	"fmt"
-	"os/exec"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	main "github.com/jameswlane/devex/packages/package-manager-dnf"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
+
+func dnfReq(command string, pkgs ...string) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, pkg := range pkgs {
+		b.Item(sdk.PackagesItem{ID: pkg, Packages: []string{pkg}})
+	}
+	return b.Build()
+}
 
 type operationContract struct {
 	command    string
@@ -19,8 +28,7 @@ type operationContract struct {
 	nativeArgv []string
 	elevated   bool
 	pending    string
-	// queries are package specifications checked before the native call.
-	queries []string
+	queries    []string
 }
 
 func installedQuery(spec string) []string {
@@ -35,13 +43,10 @@ func providesQuery(spec string) []string {
 	return []string{"repoquery", "--installed", "--quiet", "--cacheonly", "--whatprovides", spec}
 }
 
-// unmatchedCalls are the queries made for a specification that matches
-// neither an installed package nor an installed provide.
 func unmatchedCalls(spec string) []sdktest.Call {
 	return []sdktest.Call{installedQueryCall(spec), {Args: providesQuery(spec)}}
 }
 
-// scriptInstalled makes each spec resolve to one installed package.
 func scriptInstalled(recorder *sdktest.Recorder, specs ...string) {
 	for _, spec := range specs {
 		recorder.Script("dnf", installedQuery(spec), sdktest.Response{Stdout: spec + "-0:1.0-1.fc42.x86_64\n"})
@@ -57,16 +62,16 @@ func expectedCalls(contract operationContract, native []string) []sdktest.Call {
 }
 
 var dnfContracts = []operationContract{
-	{command: "upgrade", currentArg: []string{"upgrade", "--assumeyes"}, nativeArgv: []string{"upgrade", "--assumeyes"}, elevated: true},
+	{command: sdk.CommandUpgrade, currentArg: []string{"upgrade", "--assumeyes"}, nativeArgv: []string{"upgrade", "--assumeyes"}, elevated: true},
 	{
-		command:    "install",
+		command:    sdk.CommandInstall,
 		args:       []string{"git", "vim"},
 		currentArg: []string{"install", "--assumeyes", "git", "vim"},
 		nativeArgv: []string{"install", "--assumeyes", "git", "vim"},
 		elevated:   true,
 	},
 	{
-		command:    "remove",
+		command:    sdk.CommandUninstall,
 		args:       []string{"git", "vim"},
 		currentArg: []string{"remove", "--assumeyes", "git", "vim"},
 		nativeArgv: []string{"remove", "--assumeyes", "git", "vim"},
@@ -86,7 +91,7 @@ var dnfContracts = []operationContract{
 		nativeArgv: []string{"search", "web", "server"},
 	},
 	{
-		command:    "list",
+		command:    sdk.CommandList,
 		currentArg: []string{"list", "--installed"},
 		nativeArgv: []string{"list", "--installed"},
 	},
@@ -103,23 +108,86 @@ var _ = Describe("DNF command contracts", func() {
 		plugin = main.NewDnfPlugin()
 	})
 
-	It("has a contract for every advertised command", func() {
-		advertised := make([]string, 0, len(plugin.Info().Commands))
-		for _, command := range plugin.Info().Commands {
+	It("exposes protocol v2 manifest fields and has a contract for every advertised command", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(Equal([]string{"dnf"}))
+		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.SupportsDescribe).To(BeTrue())
+
+		advertised := make([]string, 0, len(info.Commands))
+		for _, command := range info.Commands {
 			advertised = append(advertised, command.Name)
 		}
-		covered := []string{"is-installed", "add-repository", "enable-repository", "enable-copr", "import-key"}
+		covered := []string{sdk.CommandEnsureInstalled, sdk.CommandIsInstalled, "add-repository", "enable-repository", "enable-copr", "import-key"}
 		for _, contract := range dnfContracts {
 			covered = append(covered, contract.command)
 		}
 		Expect(covered).To(ConsistOf(advertised))
 	})
 
+	It("refuses requests with a mismatched api_version", func() {
+		req := sdktest.NewRequest(sdk.CommandIsInstalled).
+			APIVersion(sdk.APIVersion + 1).
+			Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).
+			Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("API version"))
+	})
+
+	It("returns a schema response for the built-in schema command", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).NotTo(BeEmpty())
+	})
+
+	It("supports dry_run and describe without invoking dnf", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Items(
+				sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+				sdk.PackagesItem{ID: "vim", Packages: []string{"vim"}},
+			).
+			DryRun(true).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(2))
+		Expect(recorder.Calls("dnf")).To(BeEmpty())
+	})
+
+	It("reports already_installed and installs only missing items in ensure-installed", func() {
+		recorder.Script("rpm", []string{"-q", "--", "ripgrep"}, sdktest.Response{ExitCode: 1})
+		req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+			Items(
+				sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
+				sdk.PackagesItem{ID: "ripgrep", Packages: []string{"ripgrep"}},
+			).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		resGit, ok := resp.ResultFor("git")
+		Expect(ok).To(BeTrue())
+		Expect(resGit.Status).To(Equal(sdk.StatusAlreadyInstalled))
+		resRG, ok := resp.ResultFor("ripgrep")
+		Expect(ok).To(BeTrue())
+		Expect(resRG.Status).To(Equal(sdk.StatusInstalled))
+		Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{Args: []string{"install", "--assumeyes", "ripgrep"}, ElevationRequested: true}}))
+	})
+
 	for _, contract := range dnfContracts {
 		contract := contract
 		It(fmt.Sprintf("routes %s with its current argv and elevation behavior", contract.command), func() {
 			scriptInstalled(recorder, contract.queries...)
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, dnfReq(contract.command, contract.args...))
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("dnf")).To(Equal(expectedCalls(contract, contract.currentArg)))
 		})
 
@@ -129,12 +197,16 @@ var _ = Describe("DNF command contracts", func() {
 				ExitCode: 42,
 				Stderr:   "dnf failed\n",
 			})
-			Expect(plugin.Execute(contract.command, contract.args)).To(MatchError("exit status 42"))
+			var stdout, stderr bytes.Buffer
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, dnfReq(contract.command, contract.args...), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(42))
 		})
 
 		assertNativeArgv := func() {
 			scriptInstalled(recorder, contract.queries...)
-			Expect(plugin.Execute(contract.command, contract.args)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, dnfReq(contract.command, contract.args...))
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("dnf")).To(Equal(expectedCalls(contract, contract.nativeArgv)))
 		}
 		if contract.pending == "" {
@@ -145,11 +217,12 @@ var _ = Describe("DNF command contracts", func() {
 	}
 
 	It("rejects an unknown command", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("unknown").Build())
+		Expect(err).To(MatchError(ContainSubstring("unknown command")))
 		Expect(recorder.Calls("dnf")).To(BeEmpty())
 	})
 
-	Describe("remove", func() {
+	Describe("uninstall", func() {
 		removal := sdktest.Call{Args: []string{"remove", "--assumeyes", "git", "vim"}, ElevationRequested: true}
 
 		for _, unattendedEnv := range []string{"DEVEX_UNATTENDED", "CI"} {
@@ -157,7 +230,8 @@ var _ = Describe("DNF command contracts", func() {
 				GinkgoT().Setenv(unattendedEnv, "true")
 				sdktest.CloseStdin(GinkgoT())
 				scriptInstalled(recorder, "git", "vim")
-				Expect(plugin.Execute("remove", []string{"git", "vim"})).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, dnfReq(sdk.CommandUninstall, "git", "vim"))
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{
 					installedQueryCall("git"), installedQueryCall("vim"), removal,
 				}))
@@ -166,7 +240,9 @@ var _ = Describe("DNF command contracts", func() {
 
 		It("queries every specification without elevation before the elevated transaction", func() {
 			scriptInstalled(recorder, "git", "vim")
-			Expect(plugin.Execute("remove", []string{"git", "vim"})).To(Succeed())
+			resp, err := sdktest.RunProvider(context.Background(), plugin, dnfReq(sdk.CommandUninstall, "git", "vim"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
 			Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{
 				installedQueryCall("git"), installedQueryCall("vim"), removal,
 			}))
@@ -177,7 +253,8 @@ var _ = Describe("DNF command contracts", func() {
 			recorder.Script("dnf", installedQuery("kernel*"), sdktest.Response{
 				Stdout: "kernel-0:6.11.4-301.fc42.x86_64\nkernel-core-0:6.11.4-301.fc42.x86_64\n",
 			})
-			Expect(plugin.Execute("remove", []string{"kernel*"})).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, dnfReq(sdk.CommandUninstall, "kernel*"))
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{
 				installedQueryCall("kernel*"),
 				{Args: []string{"remove", "--assumeyes", "kernel*"}, ElevationRequested: true},
@@ -188,7 +265,8 @@ var _ = Describe("DNF command contracts", func() {
 			recorder.Script("dnf", providesQuery("/usr/bin/vim"), sdktest.Response{
 				Stdout: "vim-enhanced-2:9.1.0-1.fc42.x86_64\n",
 			})
-			Expect(plugin.Execute("remove", []string{"/usr/bin/vim"})).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, dnfReq(sdk.CommandUninstall, "/usr/bin/vim"))
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("dnf")).To(Equal(append(unmatchedCalls("/usr/bin/vim"),
 				sdktest.Call{Args: []string{"remove", "--assumeyes", "/usr/bin/vim"}, ElevationRequested: true},
 			)))
@@ -197,10 +275,8 @@ var _ = Describe("DNF command contracts", func() {
 		DescribeTable("rejects a specification that matches nothing, stopping at the first miss",
 			func(packages []string, queried []string) {
 				scriptInstalled(recorder, "git")
-				// Unscripted "missing" queries return no output, as DNF does when
-				// neither a package nor a provide matches.
-				err := plugin.Execute("remove", packages)
-				Expect(err).To(MatchError(`cannot remove package "missing": no installed package matches`))
+				_, err := sdktest.RunProvider(context.Background(), plugin, dnfReq(sdk.CommandUninstall, packages...))
+				Expect(err).To(MatchError(ContainSubstring(`cannot remove package "missing": no installed package matches`)))
 				calls := make([]sdktest.Call, 0, len(queried)+1)
 				for _, spec := range queried {
 					if spec == "missing" {
@@ -219,7 +295,7 @@ var _ = Describe("DNF command contracts", func() {
 		)
 
 		It("rejects option-like specifications without querying DNF", func() {
-			err := plugin.Execute("remove", []string{"--all"})
+			_, err := sdktest.RunProvider(context.Background(), plugin, dnfReq(sdk.CommandUninstall, "--all"))
 			Expect(err).To(MatchError(ContainSubstring("must not start with '-'")))
 			Expect(recorder.Calls("dnf")).To(BeEmpty())
 		})
@@ -228,23 +304,23 @@ var _ = Describe("DNF command contracts", func() {
 			recorder.Script("dnf", installedQuery("git"), sdktest.Response{
 				ExitCode: 2, Stderr: "Error: rpmdb open failed\n",
 			})
-			err := plugin.Execute("remove", []string{"git"})
-			Expect(err).To(MatchError(ContainSubstring(`cannot remove package "git": installed-package query failed: Error: rpmdb open failed: exit status 2`)))
-			var exitErr *exec.ExitError
-			Expect(errors.As(err, &exitErr)).To(BeTrue())
-			Expect(exitErr.ExitCode()).To(Equal(2))
+			var stdout, stderr bytes.Buffer
+			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, dnfReq(sdk.CommandUninstall, "git"), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(2))
+			Expect(resp.Err()).To(MatchError(ContainSubstring(`cannot remove package "git": installed-package query failed: Error: rpmdb open failed: exit status 2`)))
 			Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{installedQueryCall("git")}))
 		})
 
-		It("returns a native DNF failure unchanged", func() {
+		It("returns a native DNF failure exit code unchanged", func() {
 			scriptInstalled(recorder, "git")
 			recorder.Script("dnf", []string{"remove", "--assumeyes", "git"}, sdktest.Response{
 				ExitCode: 42, Stderr: "transaction failed\n",
 			})
-			err := plugin.Execute("remove", []string{"git"})
-			Expect(err).To(BeAssignableToTypeOf(&exec.ExitError{}))
-			Expect(err.(*exec.ExitError).ExitCode()).To(Equal(42))
-			Expect(err).To(MatchError("exit status 42"))
+			var stdout, stderr bytes.Buffer
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, dnfReq(sdk.CommandUninstall, "git"), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(42))
 		})
 	})
 
@@ -252,7 +328,8 @@ var _ = Describe("DNF command contracts", func() {
 		func(output string) {
 			recorder.Script("dnf", []string{"list", "--installed"}, sdktest.Response{Stdout: output})
 			captured := sdktest.CaptureStdout(GinkgoT(), func() {
-				Expect(plugin.Execute("list", nil)).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandList).Build())
+				Expect(err).NotTo(HaveOccurred())
 			})
 			Expect(captured).To(Equal(output))
 			Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{
@@ -263,10 +340,11 @@ var _ = Describe("DNF command contracts", func() {
 		Entry("an empty listing", ""),
 	)
 
-	for _, command := range []string{"install", "remove", "search"} {
+	for _, command := range []string{sdk.CommandEnsureInstalled, sdk.CommandInstall, sdk.CommandUninstall, "search"} {
 		command := command
 		It(fmt.Sprintf("rejects missing arguments for %s without invoking DNF", command), func() {
-			Expect(plugin.Execute(command, nil)).To(HaveOccurred())
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).Build())
+			Expect(err).To(HaveOccurred())
 			Expect(recorder.Calls("dnf")).To(BeEmpty())
 			Expect(recorder.Calls("rpm")).To(BeEmpty())
 		})

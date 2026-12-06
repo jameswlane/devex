@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -31,6 +32,7 @@ var _ = Describe("AppImage URL policy contracts", func() {
 	var plugin *AppimagePlugin
 	var calls []string
 	var respond func(*http.Request) (*http.Response, error)
+
 	response := func(req *http.Request, status int, location string) *http.Response {
 		h := make(http.Header)
 		if location != "" {
@@ -38,6 +40,7 @@ var _ = Describe("AppImage URL policy contracts", func() {
 		}
 		return &http.Response{StatusCode: status, Status: fmt.Sprintf("%d fixture", status), Header: h, Body: io.NopCloser(strings.NewReader("not an AppImage")), Request: req}
 	}
+
 	BeforeEach(func() {
 		sdktest.NewRecorder(GinkgoT(), "AppImage")
 		plugin = NewAppimagePlugin()
@@ -50,32 +53,38 @@ var _ = Describe("AppImage URL policy contracts", func() {
 		calls = nil
 		respond = func(r *http.Request) (*http.Response, error) { return response(r, 200, ""), nil }
 	})
-	for _, command := range []string{"validate-url", "install"} {
+
+	for _, command := range []string{"validate-url", sdk.CommandInstall} {
+		command := command
 		Context(command, func() {
-			args := func(url string) []string {
-				if command == "install" {
-					return []string{url, "tool", "--cli"}
+			reqFor := func(url string) sdk.Request {
+				if command == sdk.CommandInstall {
+					return appimageInstallReq(url, "tool", map[string]any{"cli": true})
 				}
-				return []string{url}
+				return appimageSimpleReq("validate-url", url)
 			}
 			expectedSuccess := func(probes ...string) []string {
-				if command == "install" {
+				if command == sdk.CommandInstall {
 					return append(probes, "GET "+source)
 				}
 				return probes
 			}
 			for _, url := range []string{"http://example.test/tool", "file:///tmp/tool", "https:///tool", "https://localhost/tool", "https://192.168.1.1/tool", ":bad"} {
+				url := url
 				It("rejects "+url+" before transport", func() {
-					Expect(plugin.Execute(command, args(url))).To(HaveOccurred())
+					_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(url))
+					Expect(err).To(HaveOccurred())
 					Expect(calls).To(BeEmpty())
 				})
 			}
 			It("accepts a 2xx probe without claiming to verify content", func() {
-				Expect(plugin.Execute(command, args(source))).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(source))
+				Expect(err).NotTo(HaveOccurred())
 				Expect(calls).To(Equal(expectedSuccess("HEAD " + source)))
 			})
 			for _, status := range []int{405, 501} {
 				for _, fallbackStatus := range []int{200, 206} {
+					status, fallbackStatus := status, fallbackStatus
 					It(fmt.Sprintf("falls back from HEAD %d to ranged GET %d", status, fallbackStatus), func() {
 						body := &probeBody{}
 						respond = func(r *http.Request) (*http.Response, error) {
@@ -90,7 +99,8 @@ var _ = Describe("AppImage URL policy contracts", func() {
 							}
 							return response(r, 200, ""), nil
 						}
-						Expect(plugin.Execute(command, args(source))).To(Succeed())
+						_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(source))
+						Expect(err).NotTo(HaveOccurred())
 						Expect(calls).To(Equal(expectedSuccess("HEAD "+source, "GET "+source)))
 						Expect(body.reads).To(BeZero())
 						Expect(body.closes).To(Equal(1))
@@ -98,9 +108,11 @@ var _ = Describe("AppImage URL policy contracts", func() {
 				}
 			}
 			for _, status := range []int{300, 304, 403, 404, 500} {
+				status := status
 				It(fmt.Sprintf("rejects HEAD %d without fallback", status), func() {
 					respond = func(r *http.Request) (*http.Response, error) { return response(r, status, ""), nil }
-					Expect(plugin.Execute(command, args(source))).To(MatchError(ContainSubstring(fmt.Sprintf("URL returned status %d", status))))
+					_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(source))
+					Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf("URL returned status %d", status))))
 					Expect(calls).To(Equal([]string{"HEAD " + source}))
 				})
 			}
@@ -111,7 +123,8 @@ var _ = Describe("AppImage URL policy contracts", func() {
 					}
 					return response(r, 403, ""), nil
 				}
-				Expect(plugin.Execute(command, args(source))).To(MatchError(ContainSubstring("URL returned status 403")))
+				_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(source))
+				Expect(err).To(MatchError(ContainSubstring("URL returned status 403")))
 				Expect(calls).To(Equal([]string{"HEAD " + source, "GET " + source}))
 				Expect(filepath.Join(os.Getenv("HOME"), ".local/bin/tool")).NotTo(BeAnExistingFile())
 			})
@@ -122,17 +135,20 @@ var _ = Describe("AppImage URL policy contracts", func() {
 					}
 					return response(r, 200, ""), nil
 				}
-				Expect(plugin.Execute(command, args(source))).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(source))
+				Expect(err).NotTo(HaveOccurred())
 				expected := []string{"HEAD " + source, "HEAD " + target}
-				if command == "install" {
+				if command == sdk.CommandInstall {
 					expected = append(expected, "GET "+source, "GET "+target)
 				}
 				Expect(calls).To(Equal(expected))
 			})
 			for _, location := range []string{"http://cdn.example.test/tool", "https://localhost/tool", "https://10.0.0.1/tool"} {
+				location := location
 				It("rejects redirect to "+location+" before transport", func() {
 					respond = func(r *http.Request) (*http.Response, error) { return response(r, 302, location), nil }
-					Expect(plugin.Execute(command, args(source))).To(HaveOccurred())
+					_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(source))
+					Expect(err).To(HaveOccurred())
 					Expect(calls).To(Equal([]string{"HEAD " + source}))
 				})
 			}
@@ -150,7 +166,8 @@ var _ = Describe("AppImage URL policy contracts", func() {
 					}
 					return response(r, 200, ""), nil
 				}
-				Expect(plugin.Execute(command, args(source))).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(source))
+				Expect(err).NotTo(HaveOccurred())
 				Expect(calls).To(Equal(expectedSuccess("HEAD "+source, "HEAD "+target, "GET "+target, "GET https://cdn.example.test/probe")))
 			})
 			It("rejects fallback redirects to HTTP before transport", func() {
@@ -160,7 +177,8 @@ var _ = Describe("AppImage URL policy contracts", func() {
 					}
 					return response(r, 302, "http://example.test/insecure"), nil
 				}
-				Expect(plugin.Execute(command, args(source))).To(MatchError(ContainSubstring("only HTTPS")))
+				_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(source))
+				Expect(err).To(MatchError(ContainSubstring("only HTTPS")))
 				Expect(calls).To(Equal([]string{"HEAD " + source, "GET " + source}))
 			})
 			It("preserves fallback transport failures", func() {
@@ -171,15 +189,18 @@ var _ = Describe("AppImage URL policy contracts", func() {
 					}
 					return nil, failure
 				}
-				Expect(errors.Is(plugin.Execute(command, args(source)), failure)).To(BeTrue())
+				_, err := plugin.ExecuteRequest(context.Background(), reqFor(source), nil)
+				Expect(errors.Is(err, failure)).To(BeTrue())
 				Expect(calls).To(Equal([]string{"HEAD " + source, "GET " + source}))
 			})
 			It("bounds redirect loops", func() {
 				respond = func(r *http.Request) (*http.Response, error) { return response(r, 302, source), nil }
-				Expect(plugin.Execute(command, args(source))).To(MatchError(ContainSubstring("stopped after 10 redirects")))
+				_, err := sdktest.RunProvider(context.Background(), plugin, reqFor(source))
+				Expect(err).To(MatchError(ContainSubstring("stopped after 10 redirects")))
 				Expect(calls).To(HaveLen(10))
 			})
 			for _, phase := range []string{"HEAD", "fallback"} {
+				phase := phase
 				It("propagates cancellation during "+phase, func() {
 					ctx, cancel := context.WithCancel(context.Background())
 					defer cancel()
@@ -195,7 +216,8 @@ var _ = Describe("AppImage URL policy contracts", func() {
 							return nil, errors.New("request did not receive caller cancellation")
 						}
 					}
-					Expect(errors.Is(plugin.ExecuteContext(ctx, command, args(source)), context.Canceled)).To(BeTrue())
+					_, err := plugin.ExecuteRequest(ctx, reqFor(source), nil)
+					Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 					expected := []string{"HEAD " + source}
 					if phase == "fallback" {
 						expected = append(expected, "GET "+source)
@@ -206,17 +228,20 @@ var _ = Describe("AppImage URL policy contracts", func() {
 			It("does not start a request for an expired context", func() {
 				ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 				defer cancel()
-				Expect(errors.Is(plugin.ExecuteContext(ctx, command, args(source)), context.DeadlineExceeded)).To(BeTrue())
+				_, err := plugin.ExecuteRequest(ctx, reqFor(source), nil)
+				Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue())
 				Expect(calls).To(BeEmpty())
 			})
 			It("preserves transport failures", func() {
 				failure := errors.New("fixture transport failure")
 				respond = func(*http.Request) (*http.Response, error) { return nil, failure }
-				Expect(errors.Is(plugin.Execute(command, args(source)), failure)).To(BeTrue())
+				_, err := plugin.ExecuteRequest(context.Background(), reqFor(source), nil)
+				Expect(errors.Is(err, failure)).To(BeTrue())
 				Expect(calls).To(Equal([]string{"HEAD " + source}))
 			})
 		})
 	}
+
 	It("enforces redirect policy again on the actual install download", func() {
 		respond = func(r *http.Request) (*http.Response, error) {
 			if r.Method == http.MethodGet {
@@ -224,9 +249,11 @@ var _ = Describe("AppImage URL policy contracts", func() {
 			}
 			return response(r, 200, ""), nil
 		}
-		Expect(plugin.Execute("install", []string{source, "tool", "--cli"})).To(MatchError(ContainSubstring("only HTTPS")))
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(source, "tool", map[string]any{"cli": true}))
+		Expect(err).To(MatchError(ContainSubstring("only HTTPS")))
 		Expect(calls).To(Equal([]string{"HEAD " + source, "GET " + source}))
 	})
+
 	It("cancels the actual install download with the caller context", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -242,7 +269,8 @@ var _ = Describe("AppImage URL policy contracts", func() {
 				return nil, errors.New("download did not receive caller cancellation")
 			}
 		}
-		Expect(errors.Is(plugin.ExecuteContext(ctx, "install", []string{source, "tool", "--cli"}), context.Canceled)).To(BeTrue())
+		_, err := plugin.ExecuteRequest(ctx, appimageInstallReq(source, "tool", map[string]any{"cli": true}), nil)
+		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 		Expect(calls).To(Equal([]string{"HEAD " + source, "GET " + source}))
 	})
 })

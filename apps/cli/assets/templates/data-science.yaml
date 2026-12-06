@@ -218,7 +218,7 @@ lifecycle:
       if: has_resource("mlflow")
       plugin:
         name: package-manager-docker
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.mlflow.external_id }}"
           - --force
@@ -227,7 +227,7 @@ lifecycle:
       if: has_resource("jupyter")
       plugin:
         name: package-manager-docker
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.jupyter.external_id }}"
           - --force

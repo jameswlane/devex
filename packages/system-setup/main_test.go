@@ -7,9 +7,21 @@ import (
 	"testing"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func runSystemCommand(plugin *SystemSetupPlugin, command string, settings map[string]any, items ...SystemItem) (sdk.Response, error) {
+	b := sdktest.NewRequest(command)
+	if len(settings) > 0 {
+		b = b.Settings(settings)
+	}
+	for _, item := range items {
+		b = b.Item(item)
+	}
+	return sdktest.RunProvider(context.Background(), plugin, b.Build())
+}
 
 func TestSystemSetup(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -89,7 +101,10 @@ var _ = Describe("macOS operation authorization", func() {
 	})
 
 	It("applies only the selected user operation without authorization or security mutations", func() {
-		Expect(plugin.configureMacOS(context.Background(), []string{"--apply", "finder-hidden-files"})).To(Succeed())
+		plugin.goos = "darwin"
+		resp, err := runSystemCommand(plugin, "configure", map[string]any{"apply": true}, SystemItem{ID: "finder-hidden-files"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).NotTo(BeEmpty())
 		Expect(adapter.plans).To(HaveLen(2))
 		for _, plan := range adapter.plans {
 			Expect(plan.Privilege.Scope).To(Equal(sdk.ScopeUser))
@@ -102,15 +117,49 @@ var _ = Describe("macOS operation authorization", func() {
 	})
 
 	It("requires an explicit operation instead of applying every missing setting", func() {
-		Expect(plugin.configureMacOS(context.Background(), []string{"--apply"})).To(MatchError(ContainSubstring("select at least one macOS operation")))
+		plugin.goos = "darwin"
+		_, err := runSystemCommand(plugin, "configure", map[string]any{"apply": true})
+		Expect(err).To(MatchError(ContainSubstring("select at least one macOS operation")))
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("authorizes only the selected system operation", func() {
-		Expect(plugin.configureMacOS(context.Background(), []string{"--apply", "developer-mode"})).To(Succeed())
+		plugin.goos = "darwin"
+		_, err := runSystemCommand(plugin, "apply", nil, SystemItem{ID: "developer-mode"})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(adapter.plans).To(HaveLen(1))
 		Expect(adapter.plans[0].Name).To(Equal("DevToolsSecurity"))
 		Expect(adapter.plans[0].Elevate).To(BeTrue())
+	})
+
+	It("honors dry_run on configure/apply without invoking commands", func() {
+		plugin.goos = "darwin"
+		req := sdktest.NewRequest("apply").
+			Item(SystemItem{ID: "developer-mode"}).
+			DryRun(true).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(adapter.plans).To(BeEmpty())
+		res, ok := resp.ResultFor("developer-mode")
+		Expect(ok).To(BeTrue())
+		Expect(res.Status).To(Equal(sdk.StatusPlanned))
+	})
+
+	It("advertises protocol v2 metadata and describes supported commands", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(ContainElement("system-setup"))
+		Expect(info.Roles).To(ContainElement("system"))
+		Expect(info.SupportsDescribe).To(BeTrue())
+
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("configure").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+
+		valDesc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("validate").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(valDesc.AlreadySatisfied).To(BeTrue())
 	})
 
 	It("requests system authorization only for developer mode", func() {

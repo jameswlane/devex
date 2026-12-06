@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"context"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -68,16 +69,24 @@ var _ = Describe("Global Git configuration", func() {
 
 	Describe("config", func() {
 		It("sets only the requested user identity by default", func() {
-			Expect(plugin.Execute("config", []string{"--name", "N", "--email", "E"})).To(Succeed())
+			req := sdktest.NewRequest("config").
+				Settings(main.GitSettings{Name: "N", Email: "E"}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("git")).To(Equal(identityCalls()))
 		})
 
-		It("applies only missing recommended settings with --defaults", func() {
+		It("applies only missing recommended settings with defaults", func() {
 			existing := map[string]string{"core.editor": "nano"}
 			scriptSettings(recommendedSettings, existing)
 
+			req := sdktest.NewRequest("config").
+				Settings(main.GitSettings{Name: "N", Email: "E", Defaults: true}).
+				Build()
 			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				Expect(plugin.Execute("config", []string{"--name", "N", "--email", "E", "--defaults"})).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
 			})
 
 			Expect(recorder.Calls("git")).To(ConsistOf(expectedDefaultCalls(recommendedSettings, existing)))
@@ -91,8 +100,12 @@ var _ = Describe("Global Git configuration", func() {
 		// Several credential helpers: --get exits 2.
 		recorder.Script("git", []string{"config", "--global", "--get", "credential.helper"}, sdktest.Response{ExitCode: 2})
 
+		req := sdktest.NewRequest("config").
+			Settings(main.GitSettings{Name: "N", Email: "E", Defaults: true}).
+			Build()
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
-			Expect(plugin.Execute("config", []string{"--name", "N", "--email", "E", "--defaults"})).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
 		})
 
 		for _, call := range recorder.Calls("git") {
@@ -102,21 +115,34 @@ var _ = Describe("Global Git configuration", func() {
 	})
 
 	Describe("setup", func() {
-		BeforeEach(func() {
-			sdktest.ProvideStdin(GinkgoT(), `{"command":"setup","parameters":{"git_full_name":"N","git_email":"E"},"environment":{}}`)
-		})
-
 		It("sets only the requested user identity by default", func() {
-			Expect(plugin.Execute("setup", nil)).To(Succeed())
+			req := sdktest.NewRequest("setup").
+				Settings(map[string]any{
+					"parameters": map[string]any{
+						"git_full_name": "N",
+						"git_email":     "E",
+					},
+				}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("git")).To(Equal(identityCalls()))
 		})
 
-		It("applies only missing recommended settings with --defaults", func() {
+		It("applies only missing recommended settings with defaults", func() {
 			existing := map[string]string{"core.editor": "nano"}
 			scriptSettings(recommendedSettings, existing)
 
+			req := sdktest.NewRequest("setup").
+				Settings(map[string]any{
+					"defaults": true,
+					"parameters": map[string]any{
+						"git_full_name": "N",
+						"git_email":     "E",
+					},
+				}).Build()
 			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				Expect(plugin.Execute("setup", []string{"--defaults"})).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
 			})
 
 			Expect(recorder.Calls("git")).To(ConsistOf(expectedDefaultCalls(recommendedSettings, existing)))
@@ -126,15 +152,16 @@ var _ = Describe("Global Git configuration", func() {
 	})
 
 	Describe("aliases", func() {
-		It("does not install recommended aliases without --defaults", func() {
+		It("does not install recommended aliases without defaults", func() {
 			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				Expect(plugin.Execute("aliases", nil)).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("aliases").Build())
+				Expect(err).NotTo(HaveOccurred())
 			})
 			Expect(recorder.Calls("git")).To(BeEmpty())
 			Expect(output).To(ContainSubstring("aliases --defaults"))
 		})
 
-		It("installs only missing recommended aliases with --defaults", func() {
+		It("installs only missing recommended aliases with defaults", func() {
 			aliases := plugin.GetGitAliases()
 			settings := make([]defaultSetting, 0, len(aliases))
 			for alias, command := range aliases {
@@ -143,8 +170,12 @@ var _ = Describe("Global Git configuration", func() {
 			existing := map[string]string{"alias.st": "status --short"}
 			scriptSettings(settings, existing)
 
+			req := sdktest.NewRequest("aliases").
+				Settings(main.GitSettings{Defaults: true}).
+				Build()
 			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				Expect(plugin.Execute("aliases", []string{"--defaults"})).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
 			})
 
 			expected := expectedDefaultCalls(settings, existing)

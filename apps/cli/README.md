@@ -389,10 +389,10 @@ selections. A failed transaction may have partially completed; no rollback is
 claimed. These commands do not run install hooks, add dependencies, or apply
 shell/desktop configuration.
 
-APT targeted upgrades require a plugin advertising `upgrade-packages`. Older
-plugins return an actionable error and a nonzero exit; the CLI never falls back
-to `upgrade`, which older plugins implement as a system-wide upgrade. Release the
-new APT plugin before the CLI for uninterrupted targeted-upgrade support.
+APT targeted upgrades use the standard protocol v2 `upgrade` command with
+explicit package items (`apt-get install --only-upgrade -y`). Plugins speaking
+an older protocol API version are automatically updated from the registry when
+online, or rejected with an outdated protocol API version error offline.
 
 ## Runtime logging
 

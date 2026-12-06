@@ -12,6 +12,7 @@ import (
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -133,31 +134,46 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		sdk.NewPrivilegeResolver = oldResolver
 	})
 
+	runSpotlight := func(settings map[string]any) error {
+		b := sdktest.NewRequest("spotlight")
+		if len(settings) > 0 {
+			b = b.Settings(settings)
+		}
+		_, err := sdktest.RunProvider(context.Background(), plugin, b.Build())
+		return err
+	}
+
 	It("changes nothing when no spotlight: section is set", func() {
 		writeConfig("spotlight: null\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 		Expect(records()).To(BeEmpty())
 	})
 
-	It("only previews without --apply", func() {
+	It("only previews without --apply and supports describe", func() {
 		writeConfig("spotlight:\n  indexing:\n    /: false\n  exclude:\n    - ~/Projects\n")
-		Expect(plugin.Execute("spotlight", nil)).To(Succeed())
+		Expect(runSpotlight(nil)).To(Succeed())
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("spotlight").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Actions).To(HaveLen(2))
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("honors --dry-run and DEVEX_DRY_RUN with --apply", func() {
 		writeConfig("spotlight:\n  indexing:\n    /: false\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply", "--dry-run"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true, "dry_run": true})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("spotlight").Settings(map[string]any{"apply": true}).DryRun(true).Build())
+		Expect(err).NotTo(HaveOccurred())
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("applies indexing and exclusions as root in one authorization and records what changed", func() {
 		writeConfig("spotlight:\n  indexing:\n    /: false\n  exclude:\n    - ~/Projects\n")
 		adapter.stdout = "DEVEX_SPOTLIGHT index-off /\rDEVEX_SPOTLIGHT excluded " + projects + "\rDEVEX_SPOTLIGHT restarted mds\rDEVEX_SPOTLIGHT exit 0"
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 
 		Expect(adapter.plans).To(HaveLen(1))
 		Expect(adapter.plans[0].Privilege.Scope).To(Equal(sdk.ScopeSystem))
@@ -172,14 +188,14 @@ var _ = Describe("macOS Spotlight configuration", func() {
 	It("does not record directories that were already excluded", func() {
 		writeConfig("spotlight:\n  exclude:\n    - " + projects + "\n")
 		adapter.stdout = "DEVEX_SPOTLIGHT present " + projects + "\nDEVEX_SPOTLIGHT exit 0\n"
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(HaveLen(1))
 		Expect(records()).To(BeEmpty())
 	})
 
 	It("skips the authorization when every volume already matches", func() {
 		writeConfig("spotlight:\n  indexing:\n    /: true\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 		Expect(records()).To(BeEmpty())
 	})
@@ -187,7 +203,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 	It("waits out the transitioning state mdutil reports after mds restarts", func() {
 		transitions = 3
 		writeConfig("spotlight:\n  indexing:\n    /: true\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(transitions).To(BeZero())
 		Expect(adapter.plans).To(BeEmpty())
 	})
@@ -195,7 +211,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 	It("gives up on a volume that stays in transition", func() {
 		transitions = spotlightStatusAttempts
 		writeConfig("spotlight:\n  indexing:\n    /: true\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("kMDConfigSearchLevelTransitioning")))
+		Expect(runSpotlight(map[string]any{"apply": true})).To(MatchError(ContainSubstring("kMDConfigSearchLevelTransitioning")))
 		Expect(transitions).To(BeZero())
 	})
 
@@ -203,7 +219,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		indexing["/Volumes/Work"] = "/Volumes/Work:\n\tIndexing and searching disabled.\n"
 		writeConfig("spotlight:\n  indexing:\n    /Volumes/Work: true\n")
 		adapter.stdout = "DEVEX_SPOTLIGHT index-on /Volumes/Work\nDEVEX_SPOTLIGHT exit 0\n"
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/Volumes/Work", "on"}))
 		disabled := false
 		Expect(readRecord(records()[0]).Indexing).To(Equal(map[string]*bool{"/Volumes/Work": &disabled}))
@@ -213,11 +229,9 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		other := filepath.Join(home, "Code")
 		Expect(os.MkdirAll(other, 0o755)).To(Succeed())
 		writeConfig("spotlight:\n  exclude:\n    - ~/Projects\n    - ~/Code\n")
-		// The script reports a failure on stdout and exits 0, as it must for
-		// the macOS adapter to pass its output on.
 		adapter.stdout = "DEVEX_SPOTLIGHT excluded " + projects + "\radd " + other + " to the Privacy list failed\rDEVEX_SPOTLIGHT restarted mds\rDEVEX_SPOTLIGHT exit 1"
 
-		err := plugin.Execute("spotlight", []string{"--apply"})
+		err := runSpotlight(map[string]any{"apply": true})
 		Expect(err).To(MatchError(ContainSubstring("to the Privacy list failed")))
 		Expect(err).To(MatchError(ContainSubstring("changes made so far are recorded in")))
 		Expect(records()).To(HaveLen(1))
@@ -227,14 +241,14 @@ var _ = Describe("macOS Spotlight configuration", func() {
 	It("does not record a volume the script found already switched", func() {
 		writeConfig("spotlight:\n  indexing:\n    /: false\n")
 		adapter.stdout = "DEVEX_SPOTLIGHT index-same /\nDEVEX_SPOTLIGHT exit 0\n"
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(records()).To(BeEmpty())
 	})
 
 	It("fails when the script reports no result", func() {
 		writeConfig("spotlight:\n  indexing:\n    /: false\n")
 		adapter.stdout = "DEVEX_SPOTLIGHT index-off /\n"
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("reported no result")))
+		Expect(runSpotlight(map[string]any{"apply": true})).To(MatchError(ContainSubstring("reported no result")))
 		Expect(records()).To(HaveLen(1))
 	})
 
@@ -243,14 +257,15 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		backups := filepath.Join(home, ".local", "share", "devex", "backups")
 		Expect(os.MkdirAll(filepath.Dir(backups), 0o755)).To(Succeed())
 		Expect(os.WriteFile(backups, nil, 0o644)).To(Succeed())
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("create backup directory")))
+		Expect(runSpotlight(map[string]any{"apply": true})).To(MatchError(ContainSubstring("create backup directory")))
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("explains a denied administrator prompt", func() {
 		writeConfig("spotlight:\n  indexing:\n    /: false\n")
 		adapter.err = sdk.NewAuthorizationDeniedError("authorization canceled", -128, errors.New("User canceled"))
-		err := plugin.Execute("spotlight", []string{"--apply"})
+		req := sdktest.NewRequest("spotlight").Settings(map[string]any{"apply": true}).Build()
+		_, err := plugin.ExecuteRequest(context.Background(), req, nil)
 		var authorization *sdk.AuthorizationError
 		Expect(errors.As(err, &authorization)).To(BeTrue())
 		Expect(err).To(MatchError(ContainSubstring("need administrator rights")))
@@ -260,7 +275,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 	DescribeTable("rejects configurations it cannot apply safely",
 		func(section, message string) {
 			writeConfig("spotlight:\n" + section)
-			Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring(message)))
+			Expect(runSpotlight(map[string]any{"apply": true})).To(MatchError(ContainSubstring(message)))
 			Expect(adapter.plans).To(BeEmpty())
 		},
 		Entry("unknown key", "  excludes:\n    - ~/Projects\n", `unknown key "excludes"; use indexing or exclude`),
@@ -277,22 +292,22 @@ var _ = Describe("macOS Spotlight configuration", func() {
 	It("rejects a directory that is not on the startup disk", func() {
 		mounts[projects] = "/Volumes/Work"
 		writeConfig("spotlight:\n  exclude:\n    - ~/Projects\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("only directories on the startup disk")))
+		Expect(runSpotlight(map[string]any{"apply": true})).To(MatchError(ContainSubstring("only directories on the startup disk")))
 	})
 
 	It("rejects a directory that is not a volume for indexing", func() {
 		writeConfig("spotlight:\n  indexing:\n    /Users: false\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("not a volume mount point")))
+		Expect(runSpotlight(map[string]any{"apply": true})).To(MatchError(ContainSubstring("not a volume mount point")))
 	})
 
 	It("rejects a file and skips a missing directory", func() {
 		file := filepath.Join(home, "notes.txt")
 		Expect(os.WriteFile(file, nil, 0o644)).To(Succeed())
 		writeConfig("spotlight:\n  exclude:\n    - " + file + "\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("is not a directory")))
+		Expect(runSpotlight(map[string]any{"apply": true})).To(MatchError(ContainSubstring("is not a directory")))
 
 		writeConfig("spotlight:\n  exclude:\n    - ~/Missing\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
@@ -301,14 +316,14 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Expect(os.MkdirAll(odd, 0o755)).To(Succeed())
 		writeConfig("spotlight:\n  exclude:\n    - '" + odd + "'\n")
 		adapter.stdout = "DEVEX_SPOTLIGHT present " + odd + "\nDEVEX_SPOTLIGHT exit 0\n"
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(Succeed())
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"exclude", odd}))
 	})
 
 	It("rejects paths with line breaks, which the script cannot match", func() {
 		Expect(os.MkdirAll(filepath.Join(home, "a\nb"), 0o755)).To(Succeed())
 		writeConfig("spotlight:\n  exclude:\n    - \"" + home + "/a\\nb\"\n")
-		Expect(plugin.Execute("spotlight", []string{"--apply"})).To(MatchError(ContainSubstring("control character")))
+		Expect(runSpotlight(map[string]any{"apply": true})).To(MatchError(ContainSubstring("control character")))
 	})
 
 	It("drops the data volume prefix Spotlight ignores", func() {
@@ -319,7 +334,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 
 	It("is only available on macOS", func() {
 		plugin.goos = "linux"
-		Expect(plugin.Execute("spotlight", nil)).To(MatchError(ContainSubstring("only available on macOS")))
+		Expect(runSpotlight(nil)).To(MatchError(ContainSubstring("only available on macOS")))
 	})
 
 	Describe("restore", func() {
@@ -332,7 +347,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		It("switches volumes back and removes only the recorded exclusions", func() {
 			path := writeRecord(`{"version":1,"indexing":{"/":true},"excluded":["` + projects + `"]}`)
 			adapter.stdout = "DEVEX_SPOTLIGHT index-on /\nDEVEX_SPOTLIGHT included " + projects + "\nDEVEX_SPOTLIGHT exit 0\n"
-			Expect(plugin.Execute("spotlight", []string{"--restore", path})).To(Succeed())
+			Expect(runSpotlight(map[string]any{"restore": path})).To(Succeed())
 			Expect(adapter.plans).To(HaveLen(1))
 			Expect(adapter.plans[0].Elevate).To(BeTrue())
 			Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/", "on", "include", projects}))
@@ -340,14 +355,14 @@ var _ = Describe("macOS Spotlight configuration", func() {
 
 		It("previews with --dry-run", func() {
 			path := writeRecord(`{"version":1,"excluded":["` + projects + `"]}`)
-			Expect(plugin.Execute("spotlight", []string{"--restore", path, "--dry-run"})).To(Succeed())
+			Expect(runSpotlight(map[string]any{"restore": path, "dry_run": true})).To(Succeed())
 			Expect(adapter.plans).To(BeEmpty())
 		})
 
 		DescribeTable("rejects files that are not DevEx records",
 			func(content string) {
 				path := writeRecord(content)
-				Expect(plugin.Execute("spotlight", []string{"--restore", path})).To(MatchError(ContainSubstring("is not a DevEx Spotlight record")))
+				Expect(runSpotlight(map[string]any{"restore": path})).To(MatchError(ContainSubstring("is not a DevEx Spotlight record")))
 				Expect(adapter.plans).To(BeEmpty())
 			},
 			Entry("a plist", "<?xml version=\"1.0\"?><plist/>"),

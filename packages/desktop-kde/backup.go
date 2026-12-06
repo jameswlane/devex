@@ -27,13 +27,13 @@ func NewBackupManager() *BackupManager {
 	return &BackupManager{}
 }
 
-// CreateBackup creates a backup of KDE settings
-func (bm *BackupManager) CreateBackup(ctx context.Context, args []string) error {
-	backupDir := bm.getBackupDirectory(args)
+// CreateBackup creates a backup of KDE settings.
+func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, error) {
+	backupDir := bm.getBackupDirectory(dir)
 
 	// Create backup directory
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
-		return fmt.Errorf("failed to create backup directory: %w", err)
+		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
 	timestamp := bm.generateTimestamp()
@@ -43,20 +43,18 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, args []string) error 
 
 	// Backup KDE configuration files
 	if err := bm.createConfigBackup(ctx, backupFile); err != nil {
-		return fmt.Errorf("failed to create backup: %w", err)
+		return "", fmt.Errorf("failed to create backup: %w", err)
 	}
 
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
-	return nil
+	return backupFile, nil
 }
 
-// RestoreBackup restores KDE settings from backup
-func (bm *BackupManager) RestoreBackup(ctx context.Context, args []string) error {
-	if len(args) == 0 {
+// RestoreBackup restores KDE settings from backup.
+func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) error {
+	if backupFile == "" {
 		return fmt.Errorf("please provide path to backup file")
 	}
-
-	backupFile := args[0]
 
 	// Check if file exists
 	if _, err := os.Stat(backupFile); err != nil {
@@ -87,9 +85,9 @@ func (bm *BackupManager) RestoreBackup(ctx context.Context, args []string) error
 	return nil
 }
 
-// ListBackups lists available backup files
-func (bm *BackupManager) ListBackups(ctx context.Context, args []string) error {
-	backupDir := bm.getBackupDirectory(args)
+// ListBackups lists available backup files.
+func (bm *BackupManager) ListBackups(_ context.Context, dir string) error {
+	backupDir := bm.getBackupDirectory(dir)
 
 	fmt.Printf("Backup files in %s:\n", backupDir)
 
@@ -487,10 +485,10 @@ func walkBackup(backupFile string, visit func(*tar.Header, io.Reader) error) err
 	}
 }
 
-// getBackupDirectory determines the backup directory to use
-func (bm *BackupManager) getBackupDirectory(args []string) string {
-	if len(args) > 0 {
-		return args[0]
+// getBackupDirectory determines the backup directory to use.
+func (bm *BackupManager) getBackupDirectory(dir string) string {
+	if dir != "" {
+		return dir
 	}
 	return filepath.Join(sdk.PathsForHome("").Backups(), "kde")
 }

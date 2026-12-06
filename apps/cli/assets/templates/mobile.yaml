@@ -199,7 +199,7 @@ lifecycle:
       if: has_resource("node")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.node.external_id }}"
@@ -208,7 +208,7 @@ lifecycle:
       if: has_resource("java")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.java.external_id }}"
@@ -217,7 +217,7 @@ lifecycle:
       if: has_resource("flutter")
       plugin:
         name: package-manager-mise
-        command: update
+        command: upgrade
         min_version: 0.2.9
         args:
           - "{{ resource.flutter.external_id }}"
@@ -296,7 +296,7 @@ lifecycle:
       if: has_resource("cocoapods")
       plugin:
         name: package-manager-brew
-        command: remove
+        command: uninstall
         args:
           - --formula
           - "{{ resource.cocoapods.external_id }}"
@@ -305,7 +305,7 @@ lifecycle:
       if: has_resource("android-studio-macos")
       plugin:
         name: package-manager-brew
-        command: remove
+        command: uninstall
         args:
           - --cask
           - "{{ resource.android-studio-macos.external_id }}"
@@ -314,7 +314,7 @@ lifecycle:
       if: has_resource("android-studio-linux")
       plugin:
         name: package-manager-flatpak
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.android-studio-linux.external_id }}"
     - id: flutter-remove
@@ -322,7 +322,7 @@ lifecycle:
       if: has_resource("flutter")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.flutter.external_id }}"
     - id: java-remove
@@ -330,7 +330,7 @@ lifecycle:
       if: has_resource("java")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.java.external_id }}"
     - id: node-remove
@@ -338,6 +338,6 @@ lifecycle:
       if: has_resource("node")
       plugin:
         name: package-manager-mise
-        command: remove
+        command: uninstall
         args:
           - "{{ resource.node.external_id }}"

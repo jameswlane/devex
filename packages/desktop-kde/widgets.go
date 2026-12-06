@@ -15,8 +15,8 @@ func NewWidgetManager() *WidgetManager {
 	return &WidgetManager{}
 }
 
-// InstallWidgets installs KDE Plasma widgets
-func (wm *WidgetManager) InstallWidgets(ctx context.Context, args []string) error {
+// InstallWidgets installs KDE Plasma widgets.
+func (wm *WidgetManager) InstallWidgets(_ context.Context) error {
 	fmt.Println("Installing KDE Plasma widgets...")
 
 	// Check if plasmapkg2 is available
@@ -39,8 +39,8 @@ func (wm *WidgetManager) InstallWidgets(ctx context.Context, args []string) erro
 	return nil
 }
 
-// ListWidgets lists installed widgets
-func (wm *WidgetManager) ListWidgets(ctx context.Context, args []string) error {
+// ListWidgets lists installed widgets.
+func (wm *WidgetManager) ListWidgets(ctx context.Context) error {
 	fmt.Println("Listing KDE Plasma widgets...")
 
 	if !sdk.CommandExists("plasmapkg2") {
@@ -56,13 +56,12 @@ func (wm *WidgetManager) ListWidgets(ctx context.Context, args []string) error {
 	return nil
 }
 
-// RemoveWidget removes a widget
-func (wm *WidgetManager) RemoveWidget(ctx context.Context, args []string) error {
-	if len(args) == 0 {
+// RemoveWidget removes a widget.
+func (wm *WidgetManager) RemoveWidget(ctx context.Context, widgetName string) error {
+	if widgetName == "" {
 		return fmt.Errorf("please provide a widget name to remove")
 	}
 
-	widgetName := args[0]
 	fmt.Printf("Removing widget: %s\n", widgetName)
 
 	if !sdk.CommandExists("plasmapkg2") {
@@ -77,8 +76,8 @@ func (wm *WidgetManager) RemoveWidget(ctx context.Context, args []string) error 
 	return nil
 }
 
-// ConfigureWidget configures widget settings
-func (wm *WidgetManager) ConfigureWidget(ctx context.Context, args []string) error {
+// ConfigureWidget configures widget settings.
+func (wm *WidgetManager) ConfigureWidget(_ context.Context) error {
 	fmt.Println("Widget configuration help:")
 	fmt.Println()
 	fmt.Println("To configure widgets:")

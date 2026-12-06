@@ -11,112 +11,246 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// DebInstaller implements DEB package installer functionality
+// DebItem is the per-item payload accepted by the DEB plugin.
+type DebItem struct {
+	sdk.PackagesItem
+	TargetDir          string `json:"target_dir,omitempty"`
+	ArtifactPath       string `json:"artifact_path,omitempty"`
+	VerificationPolicy string `json:"verification_policy,omitempty"`
+	SHA256             string `json:"sha256,omitempty"`
+	SignatureURL       string `json:"signature_url,omitempty"`
+	PublicKey          string `json:"public_key,omitempty"`
+	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
+}
+
+func (i DebItem) effectivePackages() []string {
+	if len(i.Packages) > 0 {
+		return i.Packages
+	}
+	if i.ID != "" {
+		return []string{i.ID}
+	}
+	return nil
+}
+
+func (i DebItem) itemID() string {
+	if i.ID != "" {
+		return i.ID
+	}
+	if len(i.Packages) > 0 {
+		return i.Packages[0]
+	}
+	return ""
+}
+
+// DebSettings holds provider-wide settings for DEB commands.
+type DebSettings struct {
+	Force              bool   `json:"force,omitempty"`
+	NoDeps             bool   `json:"no_deps,omitempty"`
+	DownloadOnly       bool   `json:"download_only,omitempty"`
+	Purge              bool   `json:"purge,omitempty"`
+	TargetDir          string `json:"target_dir,omitempty"`
+	ArtifactPath       string `json:"artifact_path,omitempty"`
+	VerificationPolicy string `json:"verification_policy,omitempty"`
+	SHA256             string `json:"sha256,omitempty"`
+	SignatureURL       string `json:"signature_url,omitempty"`
+	PublicKey          string `json:"public_key,omitempty"`
+	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
+}
+
+// DebInstaller implements DEB package installer functionality over protocol v2.
 type DebInstaller struct {
 	*sdk.PackageManagerPlugin
-	logger sdk.Logger
+	provider *sdk.Provider[DebItem, DebSettings]
+	logger   sdk.Logger
 }
 
-// Execute handles command execution
-func (d *DebInstaller) Execute(command string, args []string) error {
-	ctx := context.Background()
-
-	// Ensure dpkg is available
-	d.EnsureAvailable()
-
-	switch command {
-	case "install":
-		return d.handleInstall(ctx, args)
-	case "remove":
-		return d.handleRemove(ctx, args)
-	case "info":
-		return d.handleInfo(ctx, args)
-	case "list-files":
-		return d.handleListFiles(ctx, args)
-	case "verify":
-		return d.handleVerify(ctx, args)
-	case "is-installed":
-		return d.handleIsInstalled(ctx, args)
-	case "extract":
-		return d.handleExtract(ctx, args)
-	default:
-		return fmt.Errorf("unknown command: %s", command)
-	}
+func (d *DebInstaller) initProvider(info sdk.PluginInfo) {
+	prov := sdk.NewProvider[DebItem, DebSettings](info)
+	prov.Handle(sdk.CommandEnsureInstalled, d.handleInstall)
+	prov.Handle(sdk.CommandInstall, d.handleInstall)
+	prov.Handle(sdk.CommandUninstall, d.handleUninstall)
+	prov.Handle(sdk.CommandIsInstalled, d.handleIsInstalled)
+	prov.Handle(sdk.CommandUpgrade, d.handleUpgrade)
+	prov.Handle(sdk.CommandList, d.handleList)
+	prov.Handle("info", d.handleInfo)
+	prov.Handle("list-files", d.handleListFiles)
+	prov.Handle("verify", d.handleVerify)
+	prov.Handle("extract", d.handleExtract)
+	prov.HandleDescribe(d.handleDescribe)
+	d.provider = prov
 }
 
-// handleInstall installs .deb packages with dependency resolution
-func (d *DebInstaller) handleInstall(ctx context.Context, args []string) error {
-	args, verification, parseErr := sdk.ParseVerificationArgs(args)
-	if parseErr != nil {
-		return parseErr
+// Info returns the plugin's protocol v2 manifest.
+func (d *DebInstaller) Info() sdk.PluginInfo {
+	if d.provider != nil {
+		return d.provider.Info()
 	}
-	if len(verification.Arguments()) > 0 && len(args) != 1 {
-		return fmt.Errorf("verification metadata requires exactly one artifact")
+	return d.PackageManagerPlugin.Info()
+}
+
+// ExecuteRequest dispatches a protocol v2 request through the typed provider.
+func (d *DebInstaller) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
+	if d.provider == nil {
+		d.initProvider(d.PackageManagerPlugin.Info())
+	}
+	return d.provider.ExecuteRequest(ctx, req, emit)
+}
+
+func (d *DebInstaller) checkAvailable() error {
+	if !d.IsAvailable() {
+		return fmt.Errorf("dpkg is not available on this system")
+	}
+	return nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func extractDebVerification(item DebItem, settings DebSettings) (sdk.ArtifactVerification, error) {
+	v := sdk.ArtifactVerification{
+		CachedPath:    firstNonEmpty(item.ArtifactPath, settings.ArtifactPath),
+		Policy:        firstNonEmpty(item.VerificationPolicy, settings.VerificationPolicy),
+		SHA256:        firstNonEmpty(item.SHA256, settings.SHA256),
+		SignatureURL:  firstNonEmpty(item.SignatureURL, settings.SignatureURL),
+		PublicKeyPath: firstNonEmpty(item.PublicKey, settings.PublicKey),
+		Fingerprint:   firstNonEmpty(item.SignerFingerprint, settings.SignerFingerprint),
+	}
+	return sdk.VerificationFromOptions(v, item.Options)
+}
+
+func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
+	results, err := d.handleInstall(ctx, cc, items, settings)
+	if err != nil {
+		return results, err
+	}
+	for i := range results {
+		if results[i].Status == sdk.StatusInstalled {
+			results[i].Status = sdk.StatusUpgraded
+		}
+	}
+	return results, nil
+}
+
+// handleInstall installs .deb packages with dependency resolution.
+func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no packages specified")
 	}
 
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
+	type installTarget struct {
+		item         DebItem
+		sources      []string
+		verification sdk.ArtifactVerification
+	}
+	targets := make([]installTarget, 0, len(items))
+	totalSources := 0
+	hasVerification := false
+
+	for _, item := range items {
+		sources := item.effectivePackages()
+		if len(sources) == 0 {
+			return nil, fmt.Errorf("no packages specified")
+		}
+		v, err := extractDebVerification(item, settings)
+		if err != nil {
+			return nil, err
+		}
+		if len(v.Arguments()) > 0 {
+			hasVerification = true
+		}
+		totalSources += len(sources)
+		targets = append(targets, installTarget{item: item, sources: sources, verification: v})
+	}
+	if totalSources == 0 {
+		return nil, fmt.Errorf("no packages specified")
+	}
+	if hasVerification && totalSources != 1 {
+		return nil, fmt.Errorf("verification metadata requires exactly one artifact")
 	}
 
-	var debFiles []string
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(targets))
+		for _, t := range targets {
+			results = append(results, sdk.Result{
+				Item:   t.item.itemID(),
+				Status: sdk.StatusPlanned,
+			})
+		}
+		return results, nil
+	}
+	if err := d.checkAvailable(); err != nil {
+		return nil, err
+	}
+
+	type resolvedFile struct {
+		path         string
+		verification sdk.ArtifactVerification
+	}
+	var debFiles []resolvedFile
 	tempFiles := make(map[string]bool)
-	// Remove downloaded packages on every return path, including failures.
 	defer func() {
 		for f := range tempFiles {
 			d.cleanupTempFile(f)
 		}
 	}()
 
-	// Process each argument - could be a file path or URL
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "http://") || strings.HasPrefix(arg, "https://") {
-			// Download the .deb file
-			d.logger.Printf("Downloading package from: %s\n", arg)
-			var localPath string
-			var err error
-			if verification.CachedPath != "" {
-				var temporary *os.File
-				temporary, err = os.CreateTemp("", "devex-cached-*.deb")
-				if err == nil {
-					localPath = temporary.Name()
-					_ = temporary.Close()
-					tempFiles[localPath] = true
-					err = sdk.CopyCachedArtifact(ctx, verification.CachedPath, localPath)
+	for _, t := range targets {
+		for _, arg := range t.sources {
+			if strings.HasPrefix(arg, "http://") || strings.HasPrefix(arg, "https://") {
+				d.logger.Printf("Downloading package from: %s\n", arg)
+				var localPath string
+				var err error
+				if t.verification.CachedPath != "" {
+					var temporary *os.File
+					temporary, err = os.CreateTemp("", "devex-cached-*.deb")
+					if err == nil {
+						localPath = temporary.Name()
+						_ = temporary.Close()
+						tempFiles[localPath] = true
+						err = sdk.CopyCachedArtifact(ctx, t.verification.CachedPath, localPath)
+					}
+				} else {
+					localPath, err = d.downloadDebFile(ctx, arg)
 				}
+				if err != nil {
+					return nil, fmt.Errorf("failed to download %s: %w", arg, err)
+				}
+				debFiles = append(debFiles, resolvedFile{path: localPath, verification: t.verification})
+				tempFiles[localPath] = true
 			} else {
-				localPath, err = d.downloadDebFile(ctx, arg)
+				if err := d.validateFilePath(arg); err != nil {
+					return nil, fmt.Errorf("invalid file path %s: %w", arg, err)
+				}
+				debFiles = append(debFiles, resolvedFile{path: arg, verification: t.verification})
 			}
-			if err != nil {
-				return fmt.Errorf("failed to download %s: %w", arg, err)
-			}
-			debFiles = append(debFiles, localPath)
-			tempFiles[localPath] = true
-		} else {
-			// Local file
-			if err := d.validateFilePath(arg); err != nil {
-				return fmt.Errorf("invalid file path %s: %w", arg, err)
-			}
-			debFiles = append(debFiles, arg)
 		}
 	}
 
-	for _, path := range debFiles {
-		verified, err := sdk.VerifyArtifact(ctx, path, verification)
+	for _, rf := range debFiles {
+		verified, err := sdk.VerifyArtifact(ctx, rf.path, rf.verification)
 		if err != nil {
-			return fmt.Errorf("download integrity verification failed: %w", err)
+			return nil, fmt.Errorf("download integrity verification failed: %w", err)
 		}
 		fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 	}
-	// Dependency checking and installation are best-effort: their failures are
-	// warnings because dpkg -i below is the authoritative check. If a
-	// dependency is still unmet, dpkg -i fails and that error is returned.
+
 	d.logger.Println("Verifying packages...")
 	var depList []missingDependency
 	seen := make(map[missingDependency]bool)
-	for _, debFile := range debFiles {
-		deps, err := d.getMissingDependencies(debFile)
+	for _, rf := range debFiles {
+		deps, err := d.getMissingDependencies(rf.path)
 		if err != nil {
-			d.logger.Warning("Failed to check dependencies for %s: %v", debFile, err)
+			d.logger.Warning("Failed to check dependencies for %s: %v", rf.path, err)
 			continue
 		}
 		for _, dep := range deps {
@@ -127,154 +261,236 @@ func (d *DebInstaller) handleInstall(ctx context.Context, args []string) error {
 		}
 	}
 
-	// Install missing dependencies if any
-	if len(depList) > 0 {
+	if len(depList) > 0 && !settings.NoDeps {
 		d.logger.Printf("Installing missing dependencies: %v\n", dependencyNames(depList))
 		if err := d.installDependencies(ctx, depList); err != nil {
 			d.logger.Warning("Failed to install some dependencies (continuing; dpkg -i reports any that remain unmet): %v", err)
 		}
 	}
 
-	// Install the .deb packages
-	for _, debFile := range debFiles {
-		d.logger.Printf("Installing package: %s\n", debFile)
-		if err := sdk.ExecCommandWithContext(ctx, true, "dpkg", "-i", debFile); err != nil {
-			// Repair the dpkg state so the system is not left with a broken
-			// package. The install still failed: apt-get -f may resolve the
-			// problem by removing the package, so a successful repair does not
-			// prove it was installed.
-			installErr := fmt.Errorf("failed to install %s: %w", debFile, err)
+	for _, rf := range debFiles {
+		cc.Progress("", fmt.Sprintf("Installing package: %s", rf.path), 70)
+		d.logger.Printf("Installing package: %s\n", rf.path)
+		if err := sdk.ExecCommandWithContext(ctx, true, "dpkg", "-i", rf.path); err != nil {
+			installErr := fmt.Errorf("failed to install %s: %w", rf.path, err)
 			d.logger.Warning("Installation failed, attempting to fix dependencies...")
 			if fixErr := sdk.ExecCommandWithContext(ctx, true, "apt-get", "install", "-f", "-y"); fixErr != nil {
 				d.logger.ErrorMsg("Failed to fix dependencies: %v", fixErr)
-				return errors.Join(installErr, fmt.Errorf("dependency repair with apt-get install -f failed: %w", fixErr))
+				return nil, errors.Join(installErr, fmt.Errorf("dependency repair with apt-get install -f failed: %w", fixErr))
 			}
-			return installErr
+			return nil, installErr
 		}
 	}
 
 	d.logger.Success("Successfully installed %d package(s)", len(debFiles))
-	return nil
+	results := make([]sdk.Result, 0, len(targets))
+	for _, t := range targets {
+		results = append(results, sdk.Result{
+			Item:    t.item.itemID(),
+			Status:  sdk.StatusInstalled,
+			Changes: packageChanges(t.sources, "installed"),
+		})
+	}
+	return results, nil
 }
 
-// handleRemove removes installed packages
-func (d *DebInstaller) handleRemove(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
+// handleUninstall removes installed packages.
+func (d *DebInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no packages specified")
 	}
 
-	// Validate every name before removing anything.
-	for _, pkg := range args {
-		if err := d.validatePackageName(pkg); err != nil {
-			return fmt.Errorf("invalid package name '%s': %w", pkg, err)
+	var allPkgs []string
+	for _, item := range items {
+		pkgs := item.effectivePackages()
+		if len(pkgs) == 0 {
+			return nil, fmt.Errorf("no packages specified")
+		}
+		for _, pkg := range pkgs {
+			if err := d.validatePackageName(pkg); err != nil {
+				return nil, fmt.Errorf("invalid package name '%s': %w", pkg, err)
+			}
+			allPkgs = append(allPkgs, pkg)
 		}
 	}
 
-	d.logger.Printf("Removing packages: %s\n", strings.Join(args, ", "))
+	if cc.Options.DryRun {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.itemID(),
+				Status:  sdk.StatusPlanned,
+				Changes: packageChanges(item.effectivePackages(), "remove"),
+			})
+		}
+		return results, nil
+	}
+	if err := d.checkAvailable(); err != nil {
+		return nil, err
+	}
 
-	for _, pkg := range args {
-		// Skip only packages dpkg confirms are absent; a failed query is an error.
-		installed, err := d.isPackageInstalled(pkg)
-		if err != nil {
-			return fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
-		}
-		if !installed {
-			d.logger.Printf("Package %s is not installed, skipping\n", pkg)
-			continue
-		}
+	d.logger.Printf("Removing packages: %s\n", strings.Join(allPkgs, ", "))
+	dpkgFlag := "-r"
+	if settings.Purge {
+		dpkgFlag = "-P"
+	}
 
-		// Remove the package
-		if err := sdk.ExecCommandWithContext(ctx, true, "dpkg", "-r", pkg); err != nil {
-			return fmt.Errorf("failed to remove package %s: %w", pkg, err)
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		removedAny := false
+		for _, pkg := range item.effectivePackages() {
+			installed, err := d.isPackageInstalled(pkg)
+			if err != nil {
+				return results, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
+			}
+			if !installed {
+				d.logger.Printf("Package %s is not installed, skipping\n", pkg)
+				continue
+			}
+			if err := sdk.ExecCommandWithContext(ctx, true, "dpkg", dpkgFlag, pkg); err != nil {
+				return results, fmt.Errorf("failed to remove package %s: %w", pkg, err)
+			}
+			removedAny = true
 		}
+		status := sdk.StatusNotInstalled
+		var changes []sdk.Change
+		if removedAny {
+			status = sdk.StatusRemoved
+			changes = packageChanges(item.effectivePackages(), "removed")
+		}
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  status,
+			Changes: changes,
+		})
 	}
 
 	d.logger.Success("Successfully removed packages")
-	return nil
+	return results, nil
 }
 
-// handleInfo shows information about a .deb package
-func (d *DebInstaller) handleInfo(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no package file specified")
+func (d *DebInstaller) handleList(ctx context.Context, _ *sdk.CommandContext, _ []DebItem, _ DebSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.checkAvailable(); err != nil {
+		return nil, err
+	}
+	if err := sdk.ExecCommandWithContext(ctx, false, "dpkg-query", "-W"); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "deb", Status: sdk.StatusInstalled}}, nil
+}
+
+// handleInfo shows information about a .deb package.
+func (d *DebInstaller) handleInfo(ctx context.Context, _ *sdk.CommandContext, items []DebItem, _ DebSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var all []string
+	for _, item := range items {
+		all = append(all, item.effectivePackages()...)
+	}
+	if len(all) == 0 {
+		return nil, fmt.Errorf("no package file specified")
+	}
+	if err := d.checkAvailable(); err != nil {
+		return nil, err
 	}
 
-	for _, debFile := range args {
+	for _, debFile := range all {
 		d.logger.Printf("Package information for: %s\n", debFile)
-
-		// Check if it's a file or installed package
 		if d.isLocalFile(debFile) {
 			if err := sdk.ExecCommandWithContext(ctx, false, "dpkg-deb", "-I", debFile); err != nil {
-				return fmt.Errorf("failed to get info for %s: %w", debFile, err)
+				return nil, fmt.Errorf("failed to get info for %s: %w", debFile, err)
 			}
 		} else {
-			// Try as an installed package
 			if err := sdk.ExecCommandWithContext(ctx, false, "dpkg", "-s", debFile); err != nil {
-				return installedQueryError(debFile, err)
+				return nil, installedQueryError(debFile, err)
 			}
 		}
-
-		if len(args) > 1 {
+		if len(all) > 1 {
 			fmt.Println("---")
 		}
 	}
 
-	return nil
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled})
+	}
+	return results, nil
 }
 
-// handleListFiles lists files in a .deb package
-func (d *DebInstaller) handleListFiles(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no package file specified")
+// handleListFiles lists files in a .deb package.
+func (d *DebInstaller) handleListFiles(ctx context.Context, _ *sdk.CommandContext, items []DebItem, _ DebSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var all []string
+	for _, item := range items {
+		all = append(all, item.effectivePackages()...)
+	}
+	if len(all) == 0 {
+		return nil, fmt.Errorf("no package file specified")
+	}
+	if err := d.checkAvailable(); err != nil {
+		return nil, err
 	}
 
-	for _, debFile := range args {
+	for _, debFile := range all {
 		d.logger.Printf("Files in package: %s\n", debFile)
-
-		// Check if it's a file or installed package
 		if d.isLocalFile(debFile) {
 			if err := sdk.ExecCommandWithContext(ctx, false, "dpkg-deb", "-c", debFile); err != nil {
-				return fmt.Errorf("failed to list files for %s: %w", debFile, err)
+				return nil, fmt.Errorf("failed to list files for %s: %w", debFile, err)
 			}
 		} else {
-			// Try as an installed package
 			if err := sdk.ExecCommandWithContext(ctx, false, "dpkg", "-L", debFile); err != nil {
-				return installedQueryError(debFile, err)
+				return nil, installedQueryError(debFile, err)
 			}
 		}
-
-		if len(args) > 1 {
+		if len(all) > 1 {
 			fmt.Println("---")
 		}
 	}
 
-	return nil
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled})
+	}
+	return results, nil
 }
 
-// handleVerify verifies package integrity and dependencies
-func (d *DebInstaller) handleVerify(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no package file specified")
+// handleVerify verifies package integrity and dependencies.
+func (d *DebInstaller) handleVerify(ctx context.Context, _ *sdk.CommandContext, items []DebItem, _ DebSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var all []string
+	for _, item := range items {
+		all = append(all, item.effectivePackages()...)
+	}
+	if len(all) == 0 {
+		return nil, fmt.Errorf("no package file specified")
+	}
+	if err := d.checkAvailable(); err != nil {
+		return nil, err
 	}
 
-	for _, debFile := range args {
+	for _, debFile := range all {
 		if err := d.validateFilePath(debFile); err != nil {
-			return fmt.Errorf("package file validation failed for %s: %w", debFile, err)
+			return nil, fmt.Errorf("package file validation failed for %s: %w", debFile, err)
 		}
-
 		d.logger.Printf("Verifying package: %s\n", debFile)
-
-		// Check package integrity
 		if err := sdk.ExecCommandWithContext(ctx, false, "dpkg-deb", "--info", debFile); err != nil {
 			d.logger.ErrorMsg("Package integrity check failed for %s", debFile)
-			return err
+			return nil, err
 		}
-
-		// Check dependencies. A check that could not run fails verification;
-		// missing dependencies are reported, since install can resolve them.
 		deps, err := d.getMissingDependencies(debFile)
 		if err != nil {
-			return fmt.Errorf("failed to check dependencies for %s: %w", debFile, err)
+			return nil, fmt.Errorf("failed to check dependencies for %s: %w", debFile, err)
 		}
 		if len(deps) > 0 {
 			d.logger.Warning("Missing dependencies: %s", strings.Join(dependencyNames(deps), ", "))
@@ -283,73 +499,164 @@ func (d *DebInstaller) handleVerify(ctx context.Context, args []string) error {
 		}
 	}
 
-	return nil
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled})
+	}
+	return results, nil
 }
 
-// handleIsInstalled checks if packages are installed
-func (d *DebInstaller) handleIsInstalled(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
+// handleIsInstalled checks if packages are installed, returning per-item results with exit 0.
+func (d *DebInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []DebItem, _ DebSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no packages specified")
+	}
+	for _, item := range items {
+		pkgs := item.effectivePackages()
+		if len(pkgs) == 0 {
+			return nil, fmt.Errorf("no packages specified")
+		}
+		for _, pkg := range pkgs {
+			if err := d.validatePackageName(pkg); err != nil {
+				return nil, fmt.Errorf("invalid package name '%s': %w", pkg, err)
+			}
+		}
+	}
+	if err := d.checkAvailable(); err != nil {
+		return nil, err
 	}
 
-	var missing []string
-	for _, pkg := range args {
-		if err := d.validatePackageName(pkg); err != nil {
-			return fmt.Errorf("invalid package name '%s': %w", pkg, err)
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		allInstalled := true
+		for _, pkg := range item.effectivePackages() {
+			installed, err := d.isPackageInstalled(pkg)
+			if err != nil {
+				return results, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
+			}
+			if installed {
+				d.logger.Success("Package %s is installed", pkg)
+				continue
+			}
+			if strings.HasSuffix(pkg, ".deb") {
+				return results, fmt.Errorf("cannot confirm whether %s is installed: dpkg-query needs the package name, not a .deb file name", pkg)
+			}
+			d.logger.ErrorMsg("Package %s is not installed", pkg)
+			allInstalled = false
 		}
-
-		installed, err := d.isPackageInstalled(pkg)
-		if err != nil {
-			return fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
+		status := sdk.StatusInstalled
+		if !allInstalled {
+			status = sdk.StatusNotInstalled
 		}
-
-		if installed {
-			d.logger.Success("Package %s is installed", pkg)
-			continue
-		}
-		if strings.HasSuffix(pkg, ".deb") {
-			// A .deb file name never matches a dpkg package name, so a negative
-			// query doesn't prove the package it contains is absent.
-			return fmt.Errorf("cannot confirm whether %s is installed: dpkg-query needs the package name, not a .deb file name", pkg)
-		}
-		d.logger.ErrorMsg("Package %s is not installed", pkg)
-		missing = append(missing, pkg)
+		results = append(results, sdk.Result{
+			Item:   item.itemID(),
+			Status: status,
+		})
 	}
-
-	if len(missing) > 0 {
-		// The query ran and found these absent: report that as NotInstalledError
-		// (exit code 3) so the CLI can tell it from a failed query.
-		return &sdk.NotInstalledError{Packages: missing}
-	}
-	return nil
+	return results, nil
 }
 
-// handleExtract extracts .deb package contents without installing
-func (d *DebInstaller) handleExtract(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no package file specified")
+// handleExtract extracts .deb package contents without installing.
+func (d *DebInstaller) handleExtract(ctx context.Context, _ *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-
-	debFile := args[0]
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no package file specified")
+	}
+	firstPkgs := items[0].effectivePackages()
+	if len(firstPkgs) == 0 {
+		return nil, fmt.Errorf("no package file specified")
+	}
+	debFile := firstPkgs[0]
 	if err := d.validateFilePath(debFile); err != nil {
-		return fmt.Errorf("package file validation failed: %w", err)
+		return nil, fmt.Errorf("package file validation failed: %w", err)
 	}
 
-	// Determine target directory
 	targetDir := "."
-	if len(args) > 1 {
-		targetDir = args[1]
-		if err := d.validateFilePath(targetDir); err != nil {
-			return fmt.Errorf("target directory validation failed: %w", err)
+	if items[0].TargetDir != "" {
+		targetDir = items[0].TargetDir
+	} else if s, ok := items[0].Options["target_dir"].(string); ok && s != "" {
+		targetDir = s
+	} else if settings.TargetDir != "" {
+		targetDir = settings.TargetDir
+	} else if len(firstPkgs) > 1 {
+		targetDir = firstPkgs[1]
+	} else if len(items) > 1 {
+		if secondPkgs := items[1].effectivePackages(); len(secondPkgs) > 0 {
+			targetDir = secondPkgs[0]
 		}
 	}
+	if targetDir != "." {
+		if err := d.validateFilePath(targetDir); err != nil {
+			return nil, fmt.Errorf("target directory validation failed: %w", err)
+		}
+	}
+	if err := d.checkAvailable(); err != nil {
+		return nil, err
+	}
 
-	return d.extractPackage(ctx, debFile, targetDir)
+	if err := d.extractPackage(ctx, debFile, targetDir); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: debFile, Status: sdk.StatusInstalled}}, nil
 }
 
-// isPackageInstalled checks if a package is installed
+func (d *DebInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []DebItem, settings DebSettings) (sdk.Description, error) {
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        "package-manager-deb",
+		Command:       targetCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	switch targetCommand {
+	case sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade:
+		if len(items) == 0 {
+			return sdk.Description{}, fmt.Errorf("no packages specified")
+		}
+		for _, item := range items {
+			v, err := extractDebVerification(item, settings)
+			if err != nil {
+				return sdk.Description{}, err
+			}
+			for _, src := range item.effectivePackages() {
+				if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
+					desc.Downloads = append(desc.Downloads, sdk.PlannedDownload{URL: src, Verification: v})
+				}
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionPackage,
+					Target: src,
+					Scope:  sdk.ScopeSystem,
+					Detail: fmt.Sprintf("Install DEB package %s", src),
+				})
+			}
+		}
+		return desc, nil
+	case sdk.CommandUninstall:
+		if len(items) == 0 {
+			return sdk.Description{}, fmt.Errorf("no packages specified")
+		}
+		for _, item := range items {
+			for _, pkg := range item.effectivePackages() {
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionPackage,
+					Target: pkg,
+					Scope:  sdk.ScopeSystem,
+					Detail: fmt.Sprintf("Remove DEB package %s", pkg),
+				})
+			}
+		}
+		return desc, nil
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+}
+
+// isPackageInstalled checks if a package is installed.
 func (d *DebInstaller) isPackageInstalled(packageName string) (bool, error) {
-	// Use dpkg-query to check if the package is installed
 	ctx := context.Background()
 	output, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-W", "-f=${Status}", packageName)
 	if err != nil {
@@ -358,24 +665,29 @@ func (d *DebInstaller) isPackageInstalled(packageName string) (bool, error) {
 		}
 		return false, fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
 	}
-
-	// Check if package is properly installed
 	return strings.Contains(output, "install ok installed"), nil
 }
 
-// dpkgPackageAbsent reports whether a dpkg-query failure means the package is
-// unknown to dpkg. dpkg-query exits 1 when a requested package isn't found and
-// 2 on fatal errors; anything else (including timeouts) is a failed query.
 func dpkgPackageAbsent(err error) bool {
 	var exitErr *exec.ExitError
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
 }
 
-// installedQueryError describes a failed dpkg query for an installed package,
-// keeping the native error so callers can inspect its exit status.
 func installedQueryError(pkg string, err error) error {
 	if dpkgPackageAbsent(err) {
 		return fmt.Errorf("package %s not found (neither as file nor installed package): %w", pkg, err)
 	}
 	return fmt.Errorf("failed to query installed package %s: %w", pkg, err)
+}
+
+func packageChanges(packages []string, action string) []sdk.Change {
+	changes := make([]sdk.Change, 0, len(packages))
+	for _, pkg := range packages {
+		changes = append(changes, sdk.Change{
+			Kind:   "package",
+			Action: action,
+			Name:   pkg,
+		})
+	}
+	return changes
 }

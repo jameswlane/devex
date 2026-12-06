@@ -251,7 +251,7 @@ var _ = Describe("PluginBootstrap", func() {
 			Expect(requiredPlugins).NotTo(BeEmpty())
 
 			for _, pluginName := range requiredPlugins {
-				err = pluginBootstrap.ExecutePluginWithContext(ctx, pluginName, nil)
+				_, err = pluginBootstrap.RunPlugin(ctx, pluginName, sdk.NewRequest("status"))
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring(pluginName))
 				Expect(err.Error()).To(ContainSubstring("failed to download plugin"))

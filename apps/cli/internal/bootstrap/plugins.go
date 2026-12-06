@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"text/tabwriter"
 
@@ -407,6 +408,59 @@ func (b *PluginBootstrap) EnsurePluginVersionWithContext(ctx context.Context, pl
 	return plugin, nil
 }
 
+// ensurePluginAPIVersion checks that an installed plugin speaks sdk.APIVersion.
+// A plugin with a newer api_version is refused immediately (telling the user to
+// upgrade devex). A plugin with an older or missing api_version is updated
+// through the registry download path when online; if it remains outdated, an
+// actionable error is returned.
+func (b *PluginBootstrap) ensurePluginAPIVersion(ctx context.Context, pluginName string, plugin sdk.PluginMetadata) (sdk.PluginMetadata, error) {
+	err := sdk.CheckAPIVersion(pluginName, plugin.APIVersion)
+	if err == nil {
+		return plugin, nil
+	}
+	var versionErr *sdk.PluginAPIVersionError
+	if !errors.As(err, &versionErr) || versionErr.IsTooNew() {
+		return sdk.PluginMetadata{}, err
+	}
+
+	if viper.GetBool("offline") || b.skipDownload || viper.GetBool("skip-plugin-download") || b.downloader == nil {
+		return sdk.PluginMetadata{}, err
+	}
+
+	log.Info("Updating outdated plugin to match protocol version", "plugin", pluginName, "plugin_api_version", plugin.APIVersion, "required_api_version", sdk.APIVersion)
+	if downloadErr := b.downloader.DownloadValidatedPluginWithContext(ctx, pluginName); downloadErr != nil {
+		return sdk.PluginMetadata{}, fmt.Errorf("%w: automatic update failed: %w", err, downloadErr)
+	}
+	if discoverErr := b.manager.DiscoverPluginsWithContext(ctx); discoverErr != nil {
+		return sdk.PluginMetadata{}, fmt.Errorf("rediscover updated plugin %s: %w", pluginName, discoverErr)
+	}
+	updated, installed := b.manager.ListPluginsWithContext(ctx)[pluginName]
+	if !installed {
+		return sdk.PluginMetadata{}, fmt.Errorf("plugin %s was updated but could not be discovered; run 'devex plugin info %s' to diagnose the installation", pluginName, pluginName)
+	}
+	if checkErr := sdk.CheckAPIVersion(pluginName, updated.APIVersion); checkErr != nil {
+		return sdk.PluginMetadata{}, checkErr
+	}
+	return updated, nil
+}
+
+// Environment returns the detected host environment formatted for v2 plugin requests.
+func (b *PluginBootstrap) Environment() sdk.Environment {
+	if b != nil && b.platform != nil {
+		return sdk.Environment{
+			OS:           b.platform.OS,
+			Distribution: b.platform.Distribution,
+			Version:      b.platform.Version,
+			Arch:         b.platform.Architecture,
+			Desktop:      b.platform.DesktopEnv,
+		}
+	}
+	return sdk.Environment{
+		OS:   runtime.GOOS,
+		Arch: runtime.GOARCH,
+	}
+}
+
 func pluginSatisfies(plugin sdk.PluginMetadata, required *semver.Version) bool {
 	installed, err := semver.NewVersion(plugin.Version)
 	if err != nil {
@@ -461,75 +515,120 @@ func (b *PluginBootstrap) PluginDownloadError(pluginName string) error {
 	return b.downloadErrors[pluginName]
 }
 
-// ExecutePlugin executes a plugin with given arguments
-func (b *PluginBootstrap) ExecutePlugin(pluginName string, args []string) error {
-	return b.ExecutePluginWithContext(context.Background(), pluginName, args)
-}
-
-// ExecutePluginWithContext executes a plugin with cancellation from the caller.
-func (b *PluginBootstrap) ExecutePluginWithContext(ctx context.Context, pluginName string, args []string) error {
-	return b.ExecutePluginWithIO(ctx, pluginName, args, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
-}
-
 func (b *PluginBootstrap) checkOrgPolicy(pluginName string) error {
 	return security.PluginFilter(b.homeDir)(pluginName)
 }
 
-// DescribePlugin asks an installed plugin what command would change, without
-// running it. Unlike ExecutePlugin it never downloads the plugin: a plugin that
+// DescribePlugin asks an installed plugin what req would change, without
+// running it. Unlike RunPlugin it never downloads the plugin: a plugin that
 // is not installed yet cannot be previewed.
-func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName, command string, args []string) (sdk.Description, error) {
+func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName string, req sdk.Request) (sdk.Description, error) {
 	if err := validatePluginName(pluginName); err != nil {
 		return sdk.Description{}, fmt.Errorf("invalid plugin name: %w", err)
 	}
 	if err := b.checkOrgPolicy(pluginName); err != nil {
 		return sdk.Description{}, err
 	}
-	return b.manager.DescribePlugin(ctx, pluginName, command, args)
+	if req.Environment == (sdk.Environment{}) {
+		req.Environment = b.Environment()
+	}
+	return b.manager.DescribePlugin(ctx, pluginName, req)
 }
 
-// ExecutePluginWithIO executes a plugin like ExecutePluginWithContext, with
-// caller-owned streams.
-func (b *PluginBootstrap) ExecutePluginWithIO(ctx context.Context, pluginName string, args []string, streams sdk.OperationIO) error {
-	return b.ExecutePluginWithOptions(ctx, pluginName, args, sdk.PluginRunOptions{IO: streams})
+// RunPlugin executes a v2 plugin request using standard terminal streams.
+func (b *PluginBootstrap) RunPlugin(ctx context.Context, pluginName string, req sdk.Request) (sdk.Response, error) {
+	return b.RunPluginWithIO(ctx, pluginName, req, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
 }
 
-// ExecutePluginWithOptions executes a plugin with caller-owned streams,
+// RunPluginWithIO executes a v2 plugin request with caller-owned streams.
+func (b *PluginBootstrap) RunPluginWithIO(ctx context.Context, pluginName string, req sdk.Request, streams sdk.OperationIO) (sdk.Response, error) {
+	return b.RunPluginWithOptions(ctx, pluginName, req, sdk.PluginRunOptions{IO: streams})
+}
+
+// RunPluginWithOptions executes a v2 plugin request with caller-owned streams,
 // environment overrides, and working directory.
-func (b *PluginBootstrap) ExecutePluginWithOptions(ctx context.Context, pluginName string, args []string, opts sdk.PluginRunOptions) error {
+func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
 	if !interaction.IsInteractiveMode() {
 		ctx = sdk.WithUnattended(ctx)
+		req.Options.Unattended = true
 	}
 	if err := validatePluginName(pluginName); err != nil {
-		return fmt.Errorf("invalid plugin name: %w", err)
+		return sdk.Response{}, fmt.Errorf("invalid plugin name: %w", err)
 	}
 	if err := b.checkOrgPolicy(pluginName); err != nil {
-		return err
+		return sdk.Response{}, err
 	}
-	if _, installed := b.manager.ListPluginsWithContext(ctx)[pluginName]; !installed {
+	if req.APIVersion == 0 {
+		req.APIVersion = sdk.APIVersion
+	}
+	if req.Environment == (sdk.Environment{}) {
+		req.Environment = b.Environment()
+	}
+
+	plugin, installed := b.manager.ListPluginsWithContext(ctx)[pluginName]
+	if !installed {
 		if err := b.PluginDownloadError(pluginName); err != nil {
-			return fmt.Errorf("required plugin %s is unavailable: %w", pluginName, err)
+			return sdk.Response{}, fmt.Errorf("required plugin %s is unavailable: %w", pluginName, err)
 		}
 		// Steps can need plugins the startup bootstrap didn't fetch; download
 		// and verify them now unless --offline or --skip-plugin-download is set.
-		if _, err := b.EnsurePluginWithContext(ctx, pluginName); err != nil {
-			return err
+		var err error
+		plugin, err = b.EnsurePluginWithContext(ctx, pluginName)
+		if err != nil {
+			return sdk.Response{}, err
 		}
 	}
+	if _, err := b.ensurePluginAPIVersion(ctx, pluginName, plugin); err != nil {
+		return sdk.Response{}, err
+	}
 
-	manager, eligible := installretry.Eligible(pluginName, args)
+	manager, eligible := installretry.Eligible(pluginName, req)
 	if !eligible {
-		return b.manager.ExecutePluginWithOptions(ctx, pluginName, args, opts)
+		return b.manager.Run(ctx, pluginName, req, opts)
 	}
 	policy, err := installretry.Configured()
 	if err != nil {
-		return err
+		return sdk.Response{}, err
 	}
-	return policy.Run(ctx, manager, opts.IO.Stderr, func(stderr io.Writer) error {
+	var lastResp sdk.Response
+	err = policy.Run(ctx, manager, opts.IO.Stderr, func(stderr io.Writer) error {
 		attemptOpts := opts
 		attemptOpts.IO.Stderr = stderr
-		return b.manager.ExecutePluginWithOptions(ctx, pluginName, args, attemptOpts)
+		var runErr error
+		lastResp, runErr = b.manager.Run(ctx, pluginName, req, attemptOpts)
+		return runErr
 	})
+	return lastResp, err
+}
+
+// RunInstalledPlugin runs an already installed plugin without downloading or
+// updating it, for previews shown before the user accepts a plan. A plugin
+// built for another protocol version is refused, not replaced.
+func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	if !interaction.IsInteractiveMode() {
+		ctx = sdk.WithUnattended(ctx)
+		req.Options.Unattended = true
+	}
+	if err := validatePluginName(pluginName); err != nil {
+		return sdk.Response{}, fmt.Errorf("invalid plugin name: %w", err)
+	}
+	if err := b.checkOrgPolicy(pluginName); err != nil {
+		return sdk.Response{}, err
+	}
+	plugin, installed := b.manager.ListPluginsWithContext(ctx)[pluginName]
+	if !installed {
+		return sdk.Response{}, fmt.Errorf("plugin %s is not installed", pluginName)
+	}
+	if err := sdk.CheckAPIVersion(pluginName, plugin.APIVersion); err != nil {
+		return sdk.Response{}, err
+	}
+	if req.APIVersion == 0 {
+		req.APIVersion = sdk.APIVersion
+	}
+	if req.Environment == (sdk.Environment{}) {
+		req.Environment = b.Environment()
+	}
+	return b.manager.Run(ctx, pluginName, req, opts)
 }
 
 // GetPlatform returns the detected platform
@@ -553,7 +652,7 @@ func NewPluginManagementCmd() *cobra.Command {
 func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "plugin", Short: "Install, inspect, run, update, and remove DevEx plugins",
-		Example: "  devex plugin list --format json\n  devex plugin install tool-stackdetector\n  devex plugin run tool-stackdetector detect --path .\n  devex plugin update --all",
+		Example: "  devex plugin list --format json\n  devex plugin install tool-stackdetector\n  devex plugin run tool-stackdetector detect --path=.\n  devex plugin update --all",
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			// Cobra cannot short-circuit help for run, which parses its own
 			// flags, so skip config and plugin setup when run help is requested.
@@ -630,6 +729,30 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 
 // parsePluginRunFlags applies global flags that precede the plugin name and
 // returns the rest unparsed, so plugin flags pass through unchanged.
+// printPluginCommandHelp prints a plugin command's description and flags from
+// its manifest. Flag values go inline: --name=value.
+func printPluginCommandHelp(w io.Writer, plugin, command string, commands []sdk.PluginCommand) {
+	_, _ = fmt.Fprintf(w, "devex plugin run %s %s [items...] [--flag=value...] [-- command...]\n", plugin, command)
+	for _, c := range commands {
+		if c.Name != command {
+			continue
+		}
+		if c.Description != "" {
+			_, _ = fmt.Fprintf(w, "\n%s\n", c.Description)
+		}
+		if c.Usage != "" && c.Usage != c.Description {
+			_, _ = fmt.Fprintf(w, "%s\n", c.Usage)
+		}
+		if len(c.Flags) > 0 {
+			_, _ = fmt.Fprintln(w, "\nFlags:")
+			names := slices.Sorted(maps.Keys(c.Flags))
+			for _, name := range names {
+				_, _ = fmt.Fprintf(w, "  --%s=VALUE  %s\n", name, c.Flags[name])
+			}
+		}
+	}
+}
+
 func parsePluginRunFlags(cmd *cobra.Command, args []string) ([]string, error) {
 	flags := pflag.NewFlagSet("plugin-run", pflag.ContinueOnError)
 	flags.SetInterspersed(false)
@@ -816,19 +939,67 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(getCommandNames(metadata.Commands), args[1]) {
+	// An older plugin is updated first, so its commands are the current ones.
+	if metadata, err = b.ensurePluginAPIVersion(cmd.Context(), args[0], metadata); err != nil {
+		return err
+	}
+	// The SDK answers schema and describe for every provider, declared or not.
+	standard := args[1] == sdk.CommandSchema || args[1] == sdk.CommandDescribe
+	if !standard && !slices.Contains(getCommandNames(metadata.Commands), args[1]) {
 		return fmt.Errorf("unknown command %q for plugin %s; run 'devex plugin info %s' for available commands", args[1], args[0], args[0])
+	}
+	// --help before -- shows the command's help and never runs it.
+	operandArgs := args[2:]
+	if i := slices.Index(operandArgs, "--"); i >= 0 {
+		operandArgs = operandArgs[:i]
+	}
+	if slices.Contains(operandArgs, "--help") || slices.Contains(operandArgs, "-h") {
+		printPluginCommandHelp(cmd.OutOrStdout(), args[0], args[1], metadata.Commands)
+		return nil
 	}
 	ctx := cmd.Context()
 	if !interaction.IsInteractiveMode() {
 		ctx = sdk.WithUnattended(ctx)
 	}
+	// describe names the command it previews first: describe install git.
+	operands, target := args[2:], ""
+	if args[1] == sdk.CommandDescribe && len(operands) > 0 && !strings.HasPrefix(operands[0], "-") {
+		target, operands = operands[0], operands[1:]
+	}
+	req, err := sdk.RequestFromArgs(args[1], operands)
+	if err != nil {
+		return err
+	}
+	req.TargetCommand = target
+	req.Environment = b.Environment()
+	req.Options.Unattended = !interaction.IsInteractiveMode()
 	opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}}
-	// The plugin cannot see a --dry-run flag DevEx consumed, so pass it on.
 	if viper.GetBool("dry-run") {
+		req.Options.DryRun = true
 		opts.Env = []string{"DEVEX_DRY_RUN=true"}
 	}
-	return b.manager.ExecutePluginWithOptions(ctx, args[0], args[1:], opts)
+	resp, err := b.manager.Run(ctx, args[0], req, opts)
+	if err != nil {
+		return err
+	}
+	// is-installed exits nonzero when something is missing, so shell
+	// conditionals keep working.
+	if req.Command == sdk.CommandIsInstalled {
+		if missing := resp.MissingItems(); len(missing) > 0 {
+			return fmt.Errorf("not installed: %s", strings.Join(missing, ", "))
+		}
+	}
+	// describe and schema answer with data rather than terminal output.
+	if req.Command == sdk.CommandDescribe || req.Command == sdk.CommandSchema {
+		for _, result := range resp.Results {
+			if len(result.Data) > 0 {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", result.Data); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (b *PluginBootstrap) handleRemovePlugin(cmd *cobra.Command, args []string) error {

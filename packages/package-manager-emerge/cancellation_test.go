@@ -36,7 +36,10 @@ var _ = Describe("native cancellation", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		done := make(chan error, 1)
-		go func() { done <- main.NewEmergePlugin().ExecuteContext(ctx, "search", []string{"git"}) }()
+		go func() {
+			_, err := main.NewEmergePlugin().ExecuteRequest(ctx, buildReq("search", pkgItems("git")...), nil)
+			done <- err
+		}()
 		Eventually(func() bool { _, err := os.Stat(started); return err == nil }, 5*time.Second).Should(BeTrue())
 		cancel()
 		Eventually(done, 3*time.Second).Should(Receive(MatchError(context.Canceled)))
@@ -69,7 +72,10 @@ var _ = Describe("native cancellation", func() {
 		var stderr bytes.Buffer
 		done := make(chan error, 1)
 		go func() {
-			done <- manager.ExecutePluginWithIO(ctx, "package-manager-emerge", []string{"install", "git"}, sdk.OperationIO{Stderr: &stderr})
+			_, err := manager.Run(ctx, "package-manager-emerge", buildReq(sdk.CommandInstall, pkgItems("git")...), sdk.PluginRunOptions{
+				IO: sdk.OperationIO{Stderr: &stderr},
+			})
+			done <- err
 		}()
 		Eventually(func() bool { _, err := os.Stat(started); return err == nil }, 10*time.Second).Should(BeTrue())
 		data, err := os.ReadFile(started)

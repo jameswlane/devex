@@ -168,6 +168,17 @@ var defaultKDEFonts = []string{
 	"fonts-inconsolata", "fonts-cascadia-code", "fonts-noto", "fonts-liberation",
 }
 
+func runKDE(plugin *KDEPlugin, command string, settings *KDESettings, items ...KDEItem) (sdk.Response, error) {
+	b := sdktest.NewRequest(command)
+	if settings != nil {
+		b = b.Settings(settings)
+	}
+	for _, item := range items {
+		b = b.Item(item)
+	}
+	return sdktest.RunProvider(context.Background(), plugin, b.Build())
+}
+
 var _ = Describe("KDE command contracts", func() {
 	var (
 		recorder *sdktest.Recorder
@@ -245,27 +256,40 @@ var _ = Describe("KDE command contracts", func() {
 
 	contracts := []desktopContract{
 		{command: "describe", routes: func() {
-			output := sdktest.CaptureStdout(GinkgoT(), func() { Expect(plugin.Execute("describe", nil)).To(Succeed()) })
+			var resp sdk.Response
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				var err error
+				resp, err = runKDE(plugin, "describe", nil)
+				Expect(err).NotTo(HaveOccurred())
+			})
+			// The plan travels only as result data; devex prints it once.
+			Expect(output).To(BeEmpty())
+			Expect(resp.Results).To(HaveLen(1))
 			var commands [][]string
-			Expect(json.Unmarshal([]byte(output), &commands)).To(Succeed())
+			Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
 			Expect(commands).NotTo(BeEmpty())
 			noNativeCalls()
 		}, fails: func() {
 			recorder.Fallback("kwriteconfig5", sdktest.Response{ExitCode: 42})
-			Expect(plugin.Execute("describe", nil)).To(Succeed())
+			_, err := runKDE(plugin, "describe", nil)
+			Expect(err).NotTo(HaveOccurred())
 			noNativeCalls()
 		}},
 		{
 			command: "configure",
 			routes: func() {
-				Expect(plugin.Execute("configure", nil)).To(Succeed())
+				resp, err := runKDE(plugin, "configure", nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Changes).To(HaveLen(len(configureCalls)))
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal(configureCalls))
 			},
 			fails: func() {
 				// Configuration is best-effort: a failed key is reported and the rest still apply.
 				fail("kwriteconfig5", configureCalls[2].Args...)
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure", nil)).To(Succeed())
+					_, err := runKDE(plugin, "configure", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set Windows.FocusPolicy: exit status 42"))
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal(configureCalls))
@@ -275,12 +299,14 @@ var _ = Describe("KDE command contracts", func() {
 			command: "set-background",
 			routes: func() {
 				wallpaper := fixture("wall.png", "image")
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(Succeed())
+				_, err := runKDE(plugin, "set-background", &KDESettings{Wallpaper: wallpaper})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("plasma-apply-wallpaperimage")).To(Equal([]sdktest.Call{{Args: []string{wallpaper}}}))
 				Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
 
 				removeFake("plasma-apply-wallpaperimage")
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(Succeed())
+				_, err = runKDE(plugin, "set-background", nil, KDEItem{Path: wallpaper})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal([]sdktest.Call{
 					kwrite("plasma-org.kde.plasma.desktop-appletsrc", "Containments", "wallpaper", wallpaper),
 				}))
@@ -288,22 +314,28 @@ var _ = Describe("KDE command contracts", func() {
 			fails: func() {
 				wallpaper := fixture("wall.png", "image")
 				fail("plasma-apply-wallpaperimage", wallpaper)
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(MatchError("failed to set wallpaper: exit status 42"))
+				_, err := runKDE(plugin, "set-background", &KDESettings{Wallpaper: wallpaper})
+				Expect(err).To(MatchError("failed to set wallpaper: exit status 42"))
 				removeFake("plasma-apply-wallpaperimage")
 				fail("kwriteconfig5", kwrite("plasma-org.kde.plasma.desktop-appletsrc", "Containments", "wallpaper", wallpaper).Args...)
-				Expect(plugin.Execute("set-background", []string{wallpaper})).To(MatchError("failed to set wallpaper: exit status 42"))
+				_, err = runKDE(plugin, "set-background", &KDESettings{Wallpaper: wallpaper})
+				Expect(err).To(MatchError("failed to set wallpaper: exit status 42"))
 			},
 		},
 		{
 			command: "configure-panel",
 			routes: func() {
-				Expect(plugin.Execute("configure-panel", nil)).To(Succeed())
+				resp, err := runKDE(plugin, "configure-panel", nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Changes).To(HaveLen(len(panelCalls)))
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal(panelCalls))
 			},
 			fails: func() {
 				fail("kwriteconfig5", panelCalls[0].Args...)
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-panel", nil)).To(Succeed())
+					_, err := runKDE(plugin, "configure-panel", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set Panel always visible: exit status 42"))
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal(panelCalls))
@@ -313,48 +345,55 @@ var _ = Describe("KDE command contracts", func() {
 			command: "install-widgets",
 			routes: func() {
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("install-widgets", nil)).To(Succeed())
+					_, err := runKDE(plugin, "install-widgets", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("1. System Monitor - Monitor system resources"))
 				noNativeCalls()
 			},
 			fails: func() {
 				removeFake("plasmapkg2")
-				Expect(plugin.Execute("install-widgets", nil)).To(MatchError(ContainSubstring("plasmapkg2 tool not found")))
+				_, err := runKDE(plugin, "install-widgets", nil)
+				Expect(err).To(MatchError(ContainSubstring("plasmapkg2 tool not found")))
 				noNativeCalls()
 			},
 		},
 		{
 			command: "list-widgets",
 			routes: func() {
-				Expect(plugin.Execute("list-widgets", nil)).To(Succeed())
+				_, err := runKDE(plugin, "list-widgets", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("plasmapkg2")).To(Equal([]sdktest.Call{{Args: []string{"--list"}}}))
 			},
 			fails: func() {
 				removeFake("plasmapkg2")
-				Expect(plugin.Execute("list-widgets", nil)).To(MatchError("plasmapkg2 tool not found"))
-				// A failed native listing is covered by the plasmapkg2 --list failure spec.
+				_, err := runKDE(plugin, "list-widgets", nil)
+				Expect(err).To(MatchError("plasmapkg2 tool not found"))
 			},
 		},
 		{
 			command: "remove-widget",
 			routes: func() {
-				Expect(plugin.Execute("remove-widget", []string{"org.kde.plasma.notes"})).To(Succeed())
+				_, err := runKDE(plugin, "remove-widget", &KDESettings{Widget: "org.kde.plasma.notes"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("plasmapkg2")).To(Equal([]sdktest.Call{{Args: []string{"--remove", "org.kde.plasma.notes"}}}))
 				Expect(recorder.Calls("sudo")).To(BeEmpty())
 			},
 			fails: func() {
 				fail("plasmapkg2", "--remove", "org.kde.plasma.notes")
-				Expect(plugin.Execute("remove-widget", []string{"org.kde.plasma.notes"})).To(MatchError("failed to remove widget org.kde.plasma.notes: exit status 42"))
+				_, err := runKDE(plugin, "remove-widget", &KDESettings{Widget: "org.kde.plasma.notes"})
+				Expect(err).To(MatchError("failed to remove widget org.kde.plasma.notes: exit status 42"))
 				removeFake("plasmapkg2")
-				Expect(plugin.Execute("remove-widget", []string{"org.kde.plasma.notes"})).To(MatchError("plasmapkg2 tool not found"))
+				_, err = runKDE(plugin, "remove-widget", &KDESettings{Widget: "org.kde.plasma.notes"})
+				Expect(err).To(MatchError("plasmapkg2 tool not found"))
 			},
 		},
 		{
 			command: "configure-widget",
 			routes: func() {
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-widget", nil)).To(Succeed())
+					_, err := runKDE(plugin, "configure-widget", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Widget configuration is typically done through the GUI."))
 				noNativeCalls()
@@ -362,14 +401,16 @@ var _ = Describe("KDE command contracts", func() {
 			fails: func() {
 				// Guidance only: it needs no KDE tooling beyond session detection.
 				removeFake("plasmapkg2")
-				Expect(plugin.Execute("configure-widget", nil)).To(Succeed())
+				_, err := runKDE(plugin, "configure-widget", nil)
+				Expect(err).NotTo(HaveOccurred())
 				noNativeCalls()
 			},
 		},
 		{
 			command: "apply-theme",
 			routes: func() {
-				Expect(plugin.Execute("apply-theme", []string{"BreezeDark"})).To(Succeed())
+				_, err := runKDE(plugin, "apply-theme", &KDESettings{Theme: "BreezeDark"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("plasma-apply-desktoptheme")).To(Equal([]sdktest.Call{{Args: []string{"BreezeDark"}}}))
 				Expect(recorder.Calls("plasma-apply-colorscheme")).To(Equal([]sdktest.Call{{Args: []string{"BreezeDark"}}}))
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal([]sdktest.Call{kwrite("kdeglobals", "KDE", "widgetStyle", "BreezeDark")}))
@@ -378,7 +419,8 @@ var _ = Describe("KDE command contracts", func() {
 				recorder.Reset()
 				removeFake("plasma-apply-desktoptheme")
 				removeFake("plasma-apply-colorscheme")
-				Expect(plugin.Execute("apply-theme", []string{"BreezeDark"})).To(Succeed())
+				_, err = runKDE(plugin, "apply-theme", nil, KDEItem{Theme: "BreezeDark"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal([]sdktest.Call{
 					kwrite("plasmarc", "Theme", "name", "BreezeDark"),
 					kwrite("kdeglobals", "General", "ColorScheme", "BreezeDark"),
@@ -390,7 +432,8 @@ var _ = Describe("KDE command contracts", func() {
 				// reported and the remaining components still apply.
 				fail("plasma-apply-colorscheme", "BreezeDark")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("apply-theme", []string{"BreezeDark"})).To(Succeed())
+					_, err := runKDE(plugin, "apply-theme", &KDESettings{Theme: "BreezeDark"})
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Note: 'BreezeDark' may not be a color scheme"))
 				Expect(recorder.Calls("plasma-apply-desktoptheme")).To(HaveLen(1))
@@ -400,7 +443,10 @@ var _ = Describe("KDE command contracts", func() {
 		{
 			command: "install-fonts",
 			routes: func() {
-				Expect(plugin.Execute("install-fonts", nil)).To(Succeed())
+				resp, err := runKDE(plugin, "install-fonts", nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Item).To(Equal("install-fonts"))
 				// argv only here: elevation is pinned by the install-fonts privilege specs.
 				Expect(argvOf(recorder.Calls("apt-get"))).To(Equal([][]string{append([]string{"install", "-y"}, defaultKDEFonts...)}))
 				Expect(recorder.Calls("fc-cache")).To(Equal([]sdktest.Call{{Args: []string{"-f", "-v"}}}))
@@ -417,13 +463,25 @@ var _ = Describe("KDE command contracts", func() {
 				} {
 					removeFake(manager.previous)
 					recorder.Reset()
-					Expect(plugin.Execute("install-fonts", []string{"Hack", "custom-font"})).To(Succeed())
+					_, err := runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"Hack", "custom-font"}})
+					Expect(err).NotTo(HaveOccurred())
 					Expect(recorder.Calls(manager.name)).To(Equal([]sdktest.Call{{Args: manager.args, ElevationRequested: true}}), manager.name)
+				}
+
+				// Fonts named as operands each get a result, so devex does not
+				// report them as left without one.
+				resp, err = runKDE(plugin, "install-fonts", nil, KDEItem{ID: "hack"}, KDEItem{ID: "custom-font"})
+				Expect(err).NotTo(HaveOccurred())
+				for _, id := range []string{"hack", "custom-font"} {
+					result, ok := resp.ResultFor(id)
+					Expect(ok).To(BeTrue(), id)
+					Expect(result.Status).To(Equal(sdk.StatusInstalled))
 				}
 			},
 			fails: func() {
 				fail("apt-get", "install", "-y", "fonts-hack")
-				Expect(plugin.Execute("install-fonts", []string{"hack"})).To(MatchError("failed to install fonts: exit status 42"))
+				_, err := runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"hack"}})
+				Expect(err).To(MatchError("failed to install fonts: exit status 42"))
 				Expect(recorder.Calls("fc-cache")).To(BeEmpty())
 				Expect(recorder.Calls("kbuildsycoca5")).To(BeEmpty())
 
@@ -432,7 +490,8 @@ var _ = Describe("KDE command contracts", func() {
 				fail("fc-cache", "-f", "-v")
 				fail("kbuildsycoca5", "--noincremental")
 				output := captureFontStderr(func() {
-					Expect(plugin.Execute("install-fonts", []string{"noto"})).To(Succeed())
+					_, err := runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"noto"}})
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to refresh font cache: exit status 42"))
 				Expect(output).To(ContainSubstring("Warning: Failed to update KDE cache: exit status 42"))
@@ -440,22 +499,26 @@ var _ = Describe("KDE command contracts", func() {
 				for _, manager := range []string{"apt-get", "dnf", "pacman", "zypper"} {
 					removeFake(manager)
 				}
-				Expect(plugin.Execute("install-fonts", []string{"hack"})).To(MatchError("failed to install fonts: no supported package manager found"))
+				_, err = runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"hack"}})
+				Expect(err).To(MatchError("failed to install fonts: no supported package manager found"))
 			},
 		},
 		{
 			command: "configure-fonts",
 			routes: func() {
-				Expect(plugin.Execute("configure-fonts", nil)).To(Succeed())
+				_, err := runKDE(plugin, "configure-fonts", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal(fontCalls("JetBrains Mono,10,-1,5,50,0,0,0,0,0")))
 				recorder.Reset()
-				Expect(plugin.Execute("configure-fonts", []string{"Fira Code"})).To(Succeed())
+				_, err = runKDE(plugin, "configure-fonts", nil, KDEItem{Font: "Fira Code"})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal(fontCalls("Fira Code,10,-1,5,50,0,0,0,0,0")))
 			},
 			fails: func() {
 				fail("kwriteconfig5", fontCalls("")[0].Args...)
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("configure-fonts", nil)).To(Succeed())
+					_, err := runKDE(plugin, "configure-fonts", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set General font: exit status 42"))
 				Expect(recorder.Calls("kwriteconfig5")).To(HaveLen(9))
@@ -473,7 +536,8 @@ var _ = Describe("KDE command contracts", func() {
 				Expect(os.WriteFile(filepath.Join(home, ".local", "share", "icons", "Fixture-Icons", "index.theme"), nil, 0o600)).To(Succeed())
 				recorder.Script("kreadconfig5", themeReads[0].Args, sdktest.Response{Stdout: "Fixture-Plasma\n"})
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-themes", nil)).To(Succeed())
+					_, err := runKDE(plugin, "list-themes", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				for _, entry := range []string{"Fixture-Plasma", "FixtureScheme", "Fixture-Icons", "Breeze"} {
 					Expect(output).To(ContainSubstring("  - " + entry + "\n"))
@@ -484,14 +548,16 @@ var _ = Describe("KDE command contracts", func() {
 			fails: func() {
 				fail("kreadconfig5", themeReads[0].Args...)
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-themes", nil)).To(Succeed())
+					_, err := runKDE(plugin, "list-themes", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).NotTo(ContainSubstring("Plasma Theme:"))
 				Expect(output).To(ContainSubstring("Color Scheme:"))
 				removeFake("kreadconfig5")
 				recorder.Reset()
 				output = sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-themes", nil)).To(Succeed())
+					_, err := runKDE(plugin, "list-themes", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("kreadconfig5 not available"))
 				noNativeCalls()
@@ -501,7 +567,8 @@ var _ = Describe("KDE command contracts", func() {
 			command: "restart-plasma",
 			routes: func() {
 				// Running shell: graceful stop, still running, forced stop, start, verify.
-				Expect(plugin.Execute("restart-plasma", nil)).To(Succeed())
+				_, err := runKDE(plugin, "restart-plasma", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("pgrep")).To(Equal([]sdktest.Call{plasmashell, plasmashell, plasmashell}))
 				Expect(recorder.Calls("killall")).To(Equal([]sdktest.Call{
 					{Args: []string{"-TERM", "plasmashell"}},
@@ -513,13 +580,15 @@ var _ = Describe("KDE command contracts", func() {
 			fails: func() {
 				fail("killall", "-TERM", "plasmashell")
 				fail("killall", "-KILL", "plasmashell")
-				Expect(plugin.Execute("restart-plasma", nil)).To(MatchError("failed to stop plasmashell: exit status 42"))
+				_, err := runKDE(plugin, "restart-plasma", nil)
+				Expect(err).To(MatchError("failed to stop plasmashell: exit status 42"))
 				Expect(recorder.Calls("plasmashell")).To(BeEmpty())
 
 				// A stopped shell is started, and a start that never appears is an error.
 				recorder.Reset()
 				recorder.Script("pgrep", plasmashell.Args, sdktest.Response{ExitCode: 1})
-				Expect(plugin.Execute("restart-plasma", nil)).To(MatchError("plasmashell failed to start properly"))
+				_, err = runKDE(plugin, "restart-plasma", nil)
+				Expect(err).To(MatchError("plasmashell failed to start properly"))
 				Expect(recorder.Calls("killall")).To(BeEmpty())
 				Expect(recorder.Calls("pgrep")).To(HaveLen(2))
 			},
@@ -532,7 +601,8 @@ var _ = Describe("KDE command contracts", func() {
 				useHostTar(hostTar, hostGzip)
 				homeConfig("kdeglobals", "[General]\n")
 				homeConfig("kwinrc", "[Windows]\n")
-				Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+				_, err := runKDE(plugin, "backup", &KDESettings{BackupDir: fixtures})
+				Expect(err).NotTo(HaveOccurred())
 				calls := recorder.Calls("tar")
 				Expect(calls).To(HaveLen(1))
 				Expect(calls[0].ElevationRequested).To(BeFalse())
@@ -543,16 +613,19 @@ var _ = Describe("KDE command contracts", func() {
 				Expect(calls[0].Args[2:]).To(Equal([]string{"-C", os.Getenv("HOME"), "--dereference", "--hard-dereference", ".config/kdeglobals", ".config/kwinrc"}))
 
 				recorder.Reset()
-				Expect(plugin.Execute("backup", nil)).To(Succeed())
+				_, err = runKDE(plugin, "backup", nil)
+				Expect(err).NotTo(HaveOccurred())
 				Expect(filepath.Dir(recorder.Calls("tar")[0].Args[1])).To(Equal(filepath.Join(sdk.PathsForHome("").Backups(), "kde")))
 				Expect(recorder.Calls("tar")[0].Args[1]).To(HavePrefix(os.Getenv("HOME")))
 			},
 			fails: func() {
-				Expect(plugin.Execute("backup", []string{fixtures})).To(MatchError("failed to create backup: no KDE configuration files found to backup"))
+				_, err := runKDE(plugin, "backup", &KDESettings{BackupDir: fixtures})
+				Expect(err).To(MatchError("failed to create backup: no KDE configuration files found to backup"))
 				Expect(recorder.Calls("tar")).To(BeEmpty())
 				homeConfig("kdeglobals", "[General]\n")
 				recorder.Fallback("tar", sdktest.Response{ExitCode: 42})
-				Expect(plugin.Execute("backup", []string{fixtures})).To(MatchError("failed to create backup: exit status 42"))
+				_, err = runKDE(plugin, "backup", &KDESettings{BackupDir: fixtures})
+				Expect(err).To(MatchError("failed to create backup: exit status 42"))
 			},
 		},
 		{
@@ -563,14 +636,16 @@ var _ = Describe("KDE command contracts", func() {
 				backup := filepath.Join(fixtures, "kde.tar.gz")
 				writeTarGz(backup, map[string]string{".config/kdeglobals": content})
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
-				Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+				_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+				Expect(err).NotTo(HaveOccurred())
 				Expect(os.ReadFile(filepath.Join(os.Getenv("HOME"), ".config", "kdeglobals"))).To(BeEquivalentTo(content))
 				noNativeCalls()
 			},
 			fails: func() {
 				backup := fixture("kde.tar.gz", "archive")
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
-				Expect(plugin.Execute("restore", []string{backup})).To(MatchError(HavePrefix("failed to read backup: not a gzip-compressed tar archive: ")))
+				_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+				Expect(err).To(MatchError(HavePrefix("failed to read backup: not a gzip-compressed tar archive: ")))
 				Expect(filesUnder(os.Getenv("HOME"))).To(BeEmpty())
 				noNativeCalls()
 			},
@@ -581,27 +656,39 @@ var _ = Describe("KDE command contracts", func() {
 				fixture("kde-settings-2026-01-02.tar.gz", "archive")
 				fixture("unrelated.tar.gz", "archive")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-backups", []string{fixtures})).To(Succeed())
+					_, err := runKDE(plugin, "list-backups", &KDESettings{BackupDir: fixtures})
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("  - kde-settings-2026-01-02.tar.gz ("))
 				Expect(output).NotTo(ContainSubstring("unrelated"))
 				defaults := filepath.Join(sdk.PathsForHome("").Backups(), "kde")
 				Expect(defaults).To(HavePrefix(os.Getenv("HOME")))
 				output = sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-backups", nil)).To(Succeed())
+					_, err := runKDE(plugin, "list-backups", nil)
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Backup files in " + defaults + ":"))
 				noNativeCalls()
 			},
 			fails: func() {
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
-					Expect(plugin.Execute("list-backups", []string{filepath.Join(fixtures, "missing")})).To(Succeed())
+					_, err := runKDE(plugin, "list-backups", &KDESettings{BackupDir: filepath.Join(fixtures, "missing")})
+					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("No backup directory found or unable to read"))
 				noNativeCalls()
 			},
 		},
 	}
+
+	It("declares protocol v2 metadata", func() {
+		info := plugin.Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(Equal([]string{"kde"}))
+		Expect(info.Roles).To(Equal([]string{"desktop"}))
+		Expect(info.Requires).To(BeEmpty())
+		Expect(info.Schemas).To(BeEmpty())
+	})
 
 	It("has a contract for every advertised command", func() {
 		covered := make([]string, 0, len(contracts))
@@ -615,6 +702,31 @@ var _ = Describe("KDE command contracts", func() {
 		It("routes "+contract.command+" with its current native dispatch", contract.routes)
 		It("reports native failures from "+contract.command, contract.fails)
 	}
+
+	It("honors dry_run without running native commands", func() {
+		req := sdktest.NewRequest("configure").DryRun(true).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		noNativeCalls()
+	})
+
+	It("returns structured v2 Description for describe with target_command", func() {
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("configure").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Plugin).To(Equal("desktop-kde"))
+		Expect(desc.Command).To(Equal("configure"))
+		Expect(desc.Actions).To(HaveLen(len(configureCalls)))
+		noNativeCalls()
+
+		fontDesc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("install-fonts").Settings(&KDESettings{Fonts: []string{"hack"}}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fontDesc.Command).To(Equal("install-fonts"))
+		Expect(fontDesc.Actions).NotTo(BeEmpty())
+		Expect(fontDesc.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
+		noNativeCalls()
+	})
 
 	// Restore from a valid relative-path archive returns each member to the same
 	// path beneath HOME with exact contents.
@@ -632,7 +744,8 @@ var _ = Describe("KDE command contracts", func() {
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
 
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
-			Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+			_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+			Expect(err).NotTo(HaveOccurred())
 		})
 
 		Expect(output).To(ContainSubstring("Restored 2 files."))
@@ -650,7 +763,8 @@ var _ = Describe("KDE command contracts", func() {
 		backup := filepath.Join(fixtures, "redirect.tar.gz")
 		writeTarGz(backup, map[string]string{".config/redirect/kdeglobals": "overwrite"})
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
-		Expect(plugin.Execute("restore", []string{backup})).To(MatchError(ContainSubstring("path escapes from parent")))
+		_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+		Expect(err).To(MatchError(ContainSubstring("path escapes from parent")))
 		Expect(os.ReadFile(sentinel)).To(BeEquivalentTo("unchanged"))
 		noNativeCalls()
 	})
@@ -659,7 +773,7 @@ var _ = Describe("KDE command contracts", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		Expect(os.WriteFile(filepath.Join(os.Getenv("HOME"), ".config", "kdeglobals"), []byte("fixture"), 0600)).To(Succeed())
-		err := NewBackupManager().CreateBackup(ctx, []string{fixtures})
+		_, err := NewBackupManager().CreateBackup(ctx, fixtures)
 		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 		Expect(recorder.Calls("tar")).To(BeEmpty())
 	})
@@ -675,7 +789,8 @@ var _ = Describe("KDE command contracts", func() {
 				{header: bad, content: "payload"},
 			})
 			sdktest.ProvideStdin(GinkgoT(), "y\n")
-			Expect(plugin.Execute("restore", []string{backup})).To(MatchError("failed to read backup: " + message))
+			_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+			Expect(err).To(MatchError("failed to read backup: " + message))
 			Expect(filesUnder(os.Getenv("HOME"))).To(BeEmpty())
 			home := os.Getenv("HOME")
 			Expect(filepath.Join(filepath.Dir(home), "devex-evil")).NotTo(BeAnExistingFile())
@@ -695,7 +810,8 @@ var _ = Describe("KDE command contracts", func() {
 		backup := filepath.Join(fixtures, "empty.tar.gz")
 		writeTarEntries(backup, []tarEntry{{header: tar.Header{Name: ".config/", Typeflag: tar.TypeDir, Mode: 0o700}}})
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
-		Expect(plugin.Execute("restore", []string{backup})).To(MatchError("failed to read backup: backup contains no KDE configuration files"))
+		_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+		Expect(err).To(MatchError("failed to read backup: backup contains no KDE configuration files"))
 		Expect(filesUnder(os.Getenv("HOME"))).To(BeEmpty())
 	})
 
@@ -723,7 +839,8 @@ var _ = Describe("KDE command contracts", func() {
 		unrelated := filepath.Join(home, ".config", "unrelatedrc")
 		Expect(os.WriteFile(unrelated, []byte("keep"), 0o600)).To(Succeed())
 
-		Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+		_, err := runKDE(plugin, "backup", &KDESettings{BackupDir: fixtures})
+		Expect(err).NotTo(HaveOccurred())
 		args := recorder.Calls("tar")[0].Args
 		Expect(args[2:]).To(Equal([]string{"-C", home, "--dereference", "--hard-dereference",
 			".config/katerc", ".config/kateschemarc", ".config/kdeglobals", ".config/plasma-localerc", ".config/plasmashellrc",
@@ -740,7 +857,8 @@ var _ = Describe("KDE command contracts", func() {
 		Expect(os.WriteFile(filepath.Join(home, ".config", "kdeglobals"), []byte("corrupt"), 0o600)).To(Succeed())
 		Expect(os.WriteFile(unrelated, []byte("changed"), 0o600)).To(Succeed())
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
-		Expect(plugin.Execute("restore", []string{backups[0]})).To(Succeed())
+		_, err = runKDE(plugin, "restore", &KDESettings{BackupFile: backups[0]})
+		Expect(err).NotTo(HaveOccurred())
 
 		expected := []string{".config/unrelatedrc"}
 		for name, content := range originals {
@@ -759,12 +877,13 @@ var _ = Describe("KDE command contracts", func() {
 		elevated := sdktest.Call{Args: install, ElevationRequested: true}
 
 		It("declares system scope for install-fonts only", func() {
-			Expect(sdk.PluginOperationPrivilege(plugin.Info(), []string{"install-fonts"})).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeSystem}))
-			Expect(sdk.PluginOperationPrivilege(plugin.Info(), []string{"configure-fonts"})).To(BeNil())
+			Expect(sdk.PluginOperationPrivilege(plugin.Info(), sdk.NewRequest("install-fonts"))).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeSystem}))
+			Expect(sdk.PluginOperationPrivilege(plugin.Info(), sdk.NewRequest("configure-fonts"))).To(BeNil())
 		})
 
 		It("requests elevation for system font package installs", func() {
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(Succeed())
+			_, err := runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"hack"}})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{elevated}))
 			// Interactive: a non-prompting authorization probe, then sudo -n for the manager.
 			Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
@@ -777,7 +896,8 @@ var _ = Describe("KDE command contracts", func() {
 
 		It("uses sudo -n without an authorization probe when unattended", func() {
 			GinkgoT().Setenv(sdk.UnattendedEnv, "1")
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(Succeed())
+			_, err := runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"hack"}})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: append([]string{"-n", "--", "apt-get"}, install...)}}))
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{elevated}))
 			Expect(recorder.Calls("fc-cache")).To(Equal([]sdktest.Call{{Args: []string{"-f", "-v"}}}), "fc-cache stays a user-scope process")
@@ -797,7 +917,8 @@ var _ = Describe("KDE command contracts", func() {
 			GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
 			home := os.Getenv("HOME")
 
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(Succeed())
+			_, err := runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"hack"}})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: install}}))
 			Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
 				{Args: append([]string{"-n", "-H", "-u", "devex-test-user", "--", "env", "HOME=" + home, "USER=devex-test-user", "LOGNAME=devex-test-user", "fc-cache"}, []string{"-f", "-v"}...)},
@@ -807,7 +928,8 @@ var _ = Describe("KDE command contracts", func() {
 
 		It("reports sudo authorization failures distinctly", func() {
 			recorder.Script("sudo", append([]string{"-n", "--", "apt-get"}, install...), sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
-			err := plugin.Execute("install-fonts", []string{"hack"})
+			req := sdktest.NewRequest("install-fonts").Settings(&KDESettings{Fonts: []string{"hack"}}).Build()
+			_, err := plugin.ExecuteRequest(context.Background(), req, nil)
 			Expect(err).To(MatchError(HavePrefix("failed to install fonts: authorization-denied: ")))
 			var auth *sdk.AuthorizationError
 			Expect(errors.As(err, &auth)).To(BeTrue())
@@ -820,7 +942,8 @@ var _ = Describe("KDE command contracts", func() {
 
 		It("preserves the package manager's exit status", func() {
 			fail("apt-get", install...)
-			err := plugin.Execute("install-fonts", []string{"hack"})
+			req := sdktest.NewRequest("install-fonts").Settings(&KDESettings{Fonts: []string{"hack"}}).Build()
+			_, err := plugin.ExecuteRequest(context.Background(), req, nil)
 			Expect(err).To(MatchError("failed to install fonts: exit status 42"))
 			var auth *sdk.AuthorizationError
 			Expect(errors.As(err, &auth)).To(BeFalse())
@@ -832,19 +955,21 @@ var _ = Describe("KDE command contracts", func() {
 		It("does not need session variables but still needs the desktop installed", func() {
 			GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
 			GinkgoT().Setenv("DESKTOP_SESSION", "")
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(Succeed())
+			_, err := runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"hack"}})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{elevated}))
 
 			recorder.Reset()
 			removeFake("kwriteconfig5")
-			Expect(plugin.Execute("install-fonts", []string{"hack"})).To(MatchError("KDE Plasma desktop environment is not available on this system"))
+			_, err = runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"hack"}})
+			Expect(err).To(MatchError("KDE Plasma desktop environment is not available on this system"))
 			noNativeCalls()
 		})
 	})
 
 	It("propagates plasmapkg2 --list failures", func() {
 		fail("plasmapkg2", "--list")
-		err := plugin.Execute("list-widgets", nil)
+		_, err := plugin.ExecuteRequest(context.Background(), sdk.NewRequest("list-widgets"), nil)
 		Expect(err).To(MatchError("failed to list installed plasmoids: exit status 42"))
 		Expect(sdk.ExitStatus(err)).To(Equal(42))
 		Expect(recorder.Calls("plasmapkg2")).To(Equal([]sdktest.Call{{Args: []string{"--list"}}}))
@@ -855,7 +980,8 @@ var _ = Describe("KDE command contracts", func() {
 		Expect(hostGzipErr).NotTo(HaveOccurred())
 		useHostTar(hostTar, hostGzip)
 		kdeglobals := homeConfig("kdeglobals", "[General]\n")
-		Expect(plugin.Execute("backup", []string{fixtures})).To(Succeed())
+		_, err := runKDE(plugin, "backup", &KDESettings{BackupDir: fixtures})
+		Expect(err).NotTo(HaveOccurred())
 		args := recorder.Calls("tar")[0].Args
 		relative := strings.TrimPrefix(kdeglobals, os.Getenv("HOME")+string(filepath.Separator))
 		Expect(args[2:]).To(Equal([]string{"-C", os.Getenv("HOME"), "--dereference", "--hard-dereference", relative}))
@@ -868,7 +994,9 @@ var _ = Describe("KDE command contracts", func() {
 		func(command, operation string, calls func() []sdktest.Call) {
 			recorder.Fallback("kwriteconfig5", sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(context.Background(), sdk.NewRequest(command), nil)
+			})
 			Expect(err).To(MatchError(HavePrefix(fmt.Sprintf("%s applied no settings: all %d writes failed: exit status 42", operation, len(calls())))))
 			// The native failure is wrapped, so the plugin exits with its status.
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
@@ -887,7 +1015,9 @@ var _ = Describe("KDE command contracts", func() {
 				recorder.Script("kwriteconfig5", call.Args, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 			}
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute(command, nil) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = runKDE(plugin, command, nil)
+			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(output).To(ContainSubstring("onfiguration complete!"))
 			Expect(recorder.Calls("kwriteconfig5")).To(Equal(all))
@@ -898,16 +1028,17 @@ var _ = Describe("KDE command contracts", func() {
 	)
 
 	It("previews exactly the native commands configure runs, with no preview side effects", func() {
-		var err error
-		preview := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.Execute("describe", nil) })
+		resp, err := runKDE(plugin, "describe", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
+		Expect(resp.Results).To(HaveLen(1))
 		var commands [][]string
-		Expect(json.Unmarshal([]byte(preview), &commands)).To(Succeed())
+		Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
 		canonical, err := json.Marshal(commands)
 		Expect(err).NotTo(HaveOccurred())
 		hash := fmt.Sprintf("%x", sha256.Sum256(canonical))
-		Expect(plugin.Execute("configure", []string{"--expected-plan", hash})).To(Succeed())
+		_, err = runKDE(plugin, "configure", &KDESettings{ExpectedPlan: hash})
+		Expect(err).NotTo(HaveOccurred())
 		actual := recorder.Calls("kwriteconfig5")
 		Expect(actual).To(HaveLen(len(commands)))
 		for i, call := range actual {
@@ -917,50 +1048,58 @@ var _ = Describe("KDE command contracts", func() {
 	})
 
 	It("rejects a stale accepted plan before changing settings", func() {
-		Expect(plugin.Execute("configure", []string{"--expected-plan", "stale"})).To(MatchError(ContainSubstring("plan changed")))
+		_, err := runKDE(plugin, "configure", &KDESettings{ExpectedPlan: "stale"})
+		Expect(err).To(MatchError(ContainSubstring("plan changed")))
 		Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
 	})
 
 	It("describes settings without a desktop session", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
-		Expect(plugin.Execute("describe", nil)).To(Succeed())
+		_, err := runKDE(plugin, "describe", nil)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
 	})
 
 	It("rejects an unknown command without native calls", func() {
-		Expect(plugin.Execute("unknown", nil)).To(MatchError("unknown command: unknown"))
+		_, err := runKDE(plugin, "unknown", nil)
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		noNativeCalls()
 	})
 
 	It("requires a Plasma session without contacting a live desktop", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
-		Expect(plugin.Execute("configure", nil)).To(MatchError("KDE Plasma desktop environment is not available on this system"))
+		_, err := runKDE(plugin, "configure", nil)
+		Expect(err).To(MatchError("KDE Plasma desktop environment is not available on this system"))
 		GinkgoT().Setenv("DESKTOP_SESSION", "plasmawayland")
-		Expect(plugin.Execute("configure-widget", nil)).To(Succeed())
+		_, err = runKDE(plugin, "configure-widget", nil)
+		Expect(err).NotTo(HaveOccurred())
 		noNativeCalls()
 	})
 
 	DescribeTable("validates input before native calls",
-		func(command string, args []string, message string) {
-			Expect(plugin.Execute(command, args)).To(MatchError(ContainSubstring(message)))
+		func(command string, settings *KDESettings, message string) {
+			_, err := runKDE(plugin, command, settings)
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			noNativeCalls()
 		},
 		Entry("missing wallpaper", "set-background", nil, "please provide a path"),
-		Entry("absent wallpaper", "set-background", []string{"/nonexistent/wall.png"}, "wallpaper file not found"),
+		Entry("absent wallpaper", "set-background", &KDESettings{Wallpaper: "/nonexistent/wall.png"}, "wallpaper file not found"),
 		Entry("missing widget", "remove-widget", nil, "please provide a widget name"),
 		Entry("missing theme", "apply-theme", nil, "please provide a theme name"),
-		Entry("unsafe font package", "install-fonts", []string{"hack;reboot"}, "invalid font argument"),
-		Entry("unsafe font name", "configure-fonts", []string{"Mono$(id)"}, "invalid font name"),
+		Entry("unsafe font package", "install-fonts", &KDESettings{Fonts: []string{"hack;reboot"}}, "invalid font argument"),
+		Entry("unsafe font name", "configure-fonts", &KDESettings{Fonts: []string{"Mono$(id)"}}, "invalid font name"),
 		Entry("missing backup", "restore", nil, "please provide path to backup file"),
-		Entry("absent backup", "restore", []string{"/nonexistent/kde.tar.gz"}, "backup file not found"),
+		Entry("absent backup", "restore", &KDESettings{BackupFile: "/nonexistent/kde.tar.gz"}, "backup file not found"),
 	)
 
 	It("does not restore when the confirmation is declined or unreadable", func() {
 		backup := fixture("kde.tar.gz", "archive")
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
-		Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+		_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+		Expect(err).NotTo(HaveOccurred())
 		sdktest.CloseStdin(GinkgoT())
-		Expect(plugin.Execute("restore", []string{backup})).To(Succeed())
+		_, err = runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+		Expect(err).NotTo(HaveOccurred())
 		noNativeCalls()
 	})
 })

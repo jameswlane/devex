@@ -21,7 +21,7 @@ systems and runs nothing. Other distributions are not supported; use
 | Command | Native command | Elevated |
 | --- | --- | --- |
 | `install <pkg>...` | `<backend> install --assumeyes <pkg>...` | yes |
-| `remove <pkg>...` | per package: a glob is matched against installed names, `name.arch` and NEVRAs from `rpm -qa`; otherwise `rpm -q`, then `rpm -q --whatprovides`, then `<backend> remove --assumeyes <pkg>...` | removal only |
+| `uninstall <pkg>...` | per package: a glob is matched against installed names, `name.arch` and NEVRAs from `rpm -qa`; otherwise `rpm -q`, then `rpm -q --whatprovides`, then `<backend> remove --assumeyes <pkg>...` | removal only |
 | `update` | `<backend> makecache --assumeyes` | yes |
 | `upgrade [pkg]...` | `<backend> upgrade --assumeyes [pkg]...` | yes |
 | `search <keyword>...` | `<backend> search <keyword>...` | no |
@@ -34,14 +34,15 @@ systems and runs nothing. Other distributions are not supported; use
   plugin SDK, so a missing sudo credential fails instead of prompting.
 - Native stderr is passed through and the native exit status is returned
   unchanged.
-- `remove` fails before starting a transaction when a package matches
+- `uninstall` fails before starting a transaction when a package matches
   nothing installed, because YUM can exit 0 in that case.
 - `add-repository` needs `yum-config-manager` from `yum-utils` (RHEL/CentOS 7)
   or `dnf-plugins-core` (RHEL 8+); the plugin says so when it is missing.
 
 ## Disposable smoke procedure
 
-Run these in throwaway containers; nothing touches the host.
+Run these in throwaway containers; nothing touches the host. Protocol v2 plugins
+take `--request <file> --response <file>` (or run through `devex plugin run`).
 
 ```bash
 # Build the plugin for Linux from the repository root
@@ -50,12 +51,22 @@ Run these in throwaway containers; nothing touches the host.
 # RHEL 8+ family: the yum alias backed by DNF
 docker run --rm -v /tmp/yum-plugin:/usr/local/bin/devex-plugin-package-manager-yum:ro \
   rockylinux:9 sh -c '
-    devex-plugin-package-manager-yum update &&
-    devex-plugin-package-manager-yum install tree &&
-    devex-plugin-package-manager-yum is-installed tree &&
-    devex-plugin-package-manager-yum list | grep -q "^tree" &&
-    devex-plugin-package-manager-yum remove tree &&
-    ! devex-plugin-package-manager-yum is-installed tree'
+    run_v2() {
+      d=$(mktemp -d)
+      printf "%s" "$1" > "$d/request.json"
+      : > "$d/events.ndjson"
+      devex-plugin-package-manager-yum --request "$d/request.json" --response "$d/events.ndjson"
+      rc=$?
+      cat "$d/events.ndjson"
+      rm -rf "$d"
+      return "$rc"
+    }
+    run_v2 "{\"api_version\":2,\"command\":\"update\"}" &&
+    run_v2 "{\"api_version\":2,\"command\":\"install\",\"items\":[{\"id\":\"tree\",\"packages\":[\"tree\"]}]}" &&
+    run_v2 "{\"api_version\":2,\"command\":\"is-installed\",\"items\":[{\"id\":\"tree\",\"packages\":[\"tree\"]}]}" | grep -q "\"status\":\"installed\"" &&
+    run_v2 "{\"api_version\":2,\"command\":\"list\"}" | grep -q "^tree" &&
+    run_v2 "{\"api_version\":2,\"command\":\"uninstall\",\"items\":[{\"id\":\"tree\",\"packages\":[\"tree\"]}]}" &&
+    run_v2 "{\"api_version\":2,\"command\":\"is-installed\",\"items\":[{\"id\":\"tree\",\"packages\":[\"tree\"]}]}" | grep -q "\"status\":\"not_installed\""'
 
 # Legacy YUM 3: CentOS 7 is end of life, so point it at the vault mirror first
 docker run --rm -v /tmp/yum-plugin:/usr/local/bin/devex-plugin-package-manager-yum:ro \
@@ -63,9 +74,18 @@ docker run --rm -v /tmp/yum-plugin:/usr/local/bin/devex-plugin-package-manager-y
     sed -i -e "s/^mirrorlist/#mirrorlist/" \
       -e "s|^#baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|" \
       /etc/yum.repos.d/CentOS-*.repo &&
-    devex-plugin-package-manager-yum install tree &&
-    devex-plugin-package-manager-yum list | grep -q "^tree" &&
-    devex-plugin-package-manager-yum remove tree'
+    run_v2() {
+      d=$(mktemp -d)
+      printf "%s" "$1" > "$d/request.json"
+      : > "$d/events.ndjson"
+      devex-plugin-package-manager-yum --request "$d/request.json" --response "$d/events.ndjson"
+      rc=$?
+      rm -rf "$d"
+      return "$rc"
+    }
+    run_v2 "{\"api_version\":2,\"command\":\"install\",\"items\":[{\"id\":\"tree\",\"packages\":[\"tree\"]}]}" &&
+    run_v2 "{\"api_version\":2,\"command\":\"list\"}" | grep -q "^tree" &&
+    run_v2 "{\"api_version\":2,\"command\":\"uninstall\",\"items\":[{\"id\":\"tree\",\"packages\":[\"tree\"]}]}"'
 ```
 
 The containers run as root, so no `sudo` is involved.

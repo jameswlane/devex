@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,36 +11,32 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleIsInstalled distinguishes a successful empty query from native failures.
-func (p *SnapPlugin) handleIsInstalled(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no packages specified")
-	}
-	for _, pkg := range args {
-		if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
-			return fmt.Errorf("invalid package name: %q", pkg)
-		}
-	}
+// listInstalledSnaps runs `snap list` without sudo and returns the set of installed snap names.
+func (p *SnapPlugin) listInstalledSnaps(ctx context.Context) (map[string]bool, error) {
 	native, err := exec.LookPath("snap")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	native, err = filepath.Abs(native)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dir, err := os.Getwd()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	query := []string{"list"}
 	var output bytes.Buffer
-	err = sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: native, Args: query, Dir: dir}, sdk.OperationIO{Stdout: &output, Stderr: os.Stderr})
+	err = sdk.RunOperation(ctx, sdk.ExecutionRequest{
+		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+		Name:      native,
+		Args:      []string{"list"},
+		Dir:       dir,
+	}, sdk.OperationIO{Stdout: &output, Stderr: os.Stderr})
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	installed := make(map[string]bool)
 	for _, line := range strings.Split(output.String(), "\n") {
@@ -53,14 +48,40 @@ func (p *SnapPlugin) handleIsInstalled(ctx context.Context, args []string) error
 			installed[fields[0]] = true
 		}
 	}
-	var missing []string
-	for _, pkg := range args {
-		if !installed[pkg] {
-			missing = append(missing, pkg)
+	return installed, nil
+}
+
+// handleIsInstalled reports per-item installed or not_installed status with exit 0,
+// while propagating native snap failures.
+func (p *SnapPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []SnapItem, settings SnapSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	resolved, err := resolveSnapItems(items, settings)
+	if err != nil {
+		return nil, err
+	}
+	installed, err := p.listInstalledSnaps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(resolved))
+	for _, item := range resolved {
+		allInstalled := true
+		for _, pkg := range item.packages {
+			if !installed[pkg] {
+				allInstalled = false
+				break
+			}
 		}
+		status := sdk.StatusInstalled
+		if !allInstalled {
+			status = sdk.StatusNotInstalled
+		}
+		results = append(results, sdk.Result{
+			Item:   item.id,
+			Status: status,
+		})
 	}
-	if len(missing) > 0 {
-		return &sdk.NotInstalledError{Packages: missing}
-	}
-	return nil
+	return results, nil
 }

@@ -12,6 +12,14 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+func ensureInstalledReq(addUser bool) sdk.Request {
+	b := sdktest.NewRequest(sdk.CommandEnsureInstalled)
+	if addUser {
+		b.Settings(map[string]any{"add_user": true})
+	}
+	return b.Build()
+}
+
 var _ = Describe("Docker Engine ensure-installed", func() {
 	var recorder *sdktest.Recorder
 
@@ -41,7 +49,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 	})
 
 	It("describes Docker's documented Ubuntu install without making it", func() {
-		description, err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		description, err := sdktest.DescribeProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), ensureInstalledReq(true))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Validate()).To(Succeed())
 		Expect(description.AlreadySatisfied).To(BeFalse())
@@ -59,7 +67,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 
 	DescribeTable("describes each distribution's documented install",
 		func(release string, want []sdk.PlannedAction) {
-			description, err := newInstaller(release).Describe(context.Background(), "ensure-installed", nil)
+			description, err := sdktest.DescribeProvider(context.Background(), newInstaller(release), ensureInstalledReq(false))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(description.Actions).To(Equal(append(want,
 				sdk.PlannedAction{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"})))
@@ -86,7 +94,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 	It("is already satisfied when Docker runs and the user reaches its socket", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
 
-		description, err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		description, err := sdktest.DescribeProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), ensureInstalledReq(true))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Validate()).To(Succeed())
 		Expect(description.AlreadySatisfied).To(BeTrue())
@@ -98,7 +106,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
 		recorder.Script("id", []string{"-nG", "devex-test-user"}, sdktest.Response{Stdout: "devex-test-user sudo\n"})
 
-		description, err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		description, err := sdktest.DescribeProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), ensureInstalledReq(true))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
 			{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"},
@@ -111,7 +119,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
 
-		description, err := newInstaller("ID=arch\n").Describe(context.Background(), "ensure-installed", nil)
+		description, err := sdktest.DescribeProvider(context.Background(), newInstaller("ID=arch\n"), ensureInstalledReq(false))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Actions[0]).To(Equal(sdk.PlannedAction{Kind: sdk.ActionPackage, Target: "docker docker-buildx docker-compose", Scope: sdk.ScopeSystem, Detail: "installed with pacman"}))
 	})
@@ -136,7 +144,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			}
 		}
 
-		description, err := newInstaller("ID=arch\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		description, err := sdktest.DescribeProvider(context.Background(), newInstaller("ID=arch\n"), ensureInstalledReq(true))
 		Expect(err).NotTo(HaveOccurred())
 		for _, action := range description.Actions {
 			Expect(action.Kind).NotTo(Equal(sdk.ActionGroup))
@@ -147,14 +155,15 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		installer := newInstaller("ID=arch\n")
 		installer.systemdRunDir = filepath.Join(GinkgoT().TempDir(), "missing")
 
-		description, err := installer.Describe(context.Background(), "ensure-installed", nil)
+		description, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Actions).To(HaveLen(1))
 		Expect(description.Notes).To(ConsistOf(ContainSubstring("systemd is not running")))
 	})
 
 	It("refuses to describe other commands", func() {
-		_, err := NewDockerPlugin().Describe(context.Background(), "install", []string{"postgres:16"})
+		req := sdktest.NewRequest(sdk.CommandInstall).Item(DockerItem{Image: "postgres:16"}).Build()
+		_, err := sdktest.DescribeProvider(context.Background(), NewDockerPlugin(), req)
 		Expect(err).To(MatchError(sdk.ErrDescribeUnsupported))
 	})
 
@@ -194,10 +203,15 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			}
 		}
 
+		removeEngineReq := func() sdk.Request {
+			return sdktest.NewRequest("remove-engine").Build()
+		}
+
 		DescribeTable("removes the packages ensure-installed installed",
 			func(release, manager string, args []string) {
 				dpkgInstalled(dockerEnginePackages...)
-				Expect(newInstaller(release).ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+				_, err := sdktest.RunProvider(context.Background(), newInstaller(release), removeEngineReq())
+				Expect(err).To(Succeed())
 				Expect(recorder.Calls(manager)).To(ContainElement(sdktest.Call{Args: args, ElevationRequested: true}))
 			},
 			Entry("Debian", "ID=debian\nVERSION_CODENAME=bookworm\n", "apt-get", []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}),
@@ -207,7 +221,8 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 
 		It("checks each package without elevation", func() {
 			dpkgInstalled(dockerEnginePackages...)
-			Expect(newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), removeEngineReq())
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("dpkg-query")).To(HaveLen(len(dockerEnginePackages)))
 			for _, call := range recorder.Calls("dpkg-query") {
 				Expect(call.ElevationRequested).To(BeFalse())
@@ -218,14 +233,16 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			dpkgInstalled("docker-ce", "docker-ce-cli", "containerd.io")
 			recorder.Script("dpkg-query", []string{"-W", "-f=${db:Status-Status}", "docker-compose-plugin"}, sdktest.Response{Stdout: "config-files"})
 
-			Expect(newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), removeEngineReq())
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io"}, ElevationRequested: true}}))
 		})
 
 		It("removes only the Arch packages that are installed", func() {
 			recorder.Script("pacman", []string{"-Q", "docker-compose"}, sdktest.Response{ExitCode: 1, Stderr: "error: package 'docker-compose' was not found\n"})
 
-			Expect(newInstaller("ID=arch\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=arch\n"), removeEngineReq())
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("pacman")).To(ContainElement(sdktest.Call{Args: []string{"-R", "--noconfirm", "docker", "docker-buildx"}, ElevationRequested: true}))
 		})
 
@@ -235,7 +252,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 				recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching docker-ce\n"})
 				recorder.Fallback("rpm", sdktest.Response{ExitCode: 1})
 
-				err := newInstaller(release).ExecuteContext(context.Background(), "remove-engine", nil)
+				_, err := sdktest.RunProvider(context.Background(), newInstaller(release), removeEngineReq())
 
 				Expect(err).To(MatchError(And(ContainSubstring("dockerd is installed"), ContainSubstring("docker.io"), ContainSubstring("/var/lib/docker"))))
 				Expect(recorder.Calls(manager)).To(BeEmpty())
@@ -249,7 +266,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 			dpkgInstalled("docker-compose-plugin")
 
-			err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), removeEngineReq())
 
 			Expect(err).To(MatchError(ContainSubstring("dockerd is installed, but docker-ce")))
 			Expect(recorder.Calls("apt-get")).To(BeEmpty())
@@ -262,7 +279,8 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			recorder.Fallback("rpm", sdktest.Response{ExitCode: 1})
 			recorder.Script("rpm", []string{"-q", "--quiet", "docker-compose-plugin"}, sdktest.Response{ExitCode: 1})
 
-			Expect(newInstaller("ID=fedora\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=fedora\n"), removeEngineReq())
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{Args: []string{"remove", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin"}, ElevationRequested: true}}))
 		})
 
@@ -271,12 +289,14 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 			dpkgInstalled("docker-ce-cli")
 
-			Expect(newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), removeEngineReq())
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: []string{"remove", "-y", "docker-ce-cli"}, ElevationRequested: true}}))
 		})
 
 		It("succeeds without removing anything when Docker is not installed", func() {
-			Expect(newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").ExecuteContext(context.Background(), "remove-engine", nil)).To(Succeed())
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), removeEngineReq())
+			Expect(err).To(Succeed())
 			Expect(recorder.Calls("apt-get")).To(BeEmpty())
 		})
 	})
@@ -284,7 +304,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 	It("fails ensure-installed when docker.service does not start", func() {
 		recorder.Script("systemctl", []string{"enable", "--now", "docker.service"}, sdktest.Response{ExitCode: 1, Stderr: "Job for docker.service failed\n"})
 
-		err := newInstaller("ID=arch\n").ExecuteContext(context.Background(), "ensure-installed", []string{"--add-user"})
+		_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=arch\n"), ensureInstalledReq(true))
 
 		Expect(err).To(MatchError(ContainSubstring("failed to enable and start docker.service")))
 		Expect(recorder.Calls("usermod")).To(BeEmpty())
@@ -293,7 +313,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 	It("fails ensure-installed when the requested group change fails", func() {
 		recorder.Script("usermod", []string{"-aG", "docker", "devex-test-user"}, sdktest.Response{ExitCode: 6})
 
-		err := newInstaller("ID=arch\n").ExecuteContext(context.Background(), "ensure-installed", []string{"--add-user"})
+		_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=arch\n"), ensureInstalledReq(true))
 
 		Expect(err).To(MatchError(ContainSubstring("failed to add user to docker group")))
 	})
@@ -302,7 +322,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n"})
 
-		description, err := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n").Describe(context.Background(), "ensure-installed", []string{"--add-user"})
+		description, err := sdktest.DescribeProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), ensureInstalledReq(true))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
 			{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add devex-test-user to the group"},
@@ -325,7 +345,8 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			}
 		}
 
-		Expect(newInstaller("ID=arch\n").ExecuteContext(context.Background(), "ensure-installed", []string{"--add-user"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=arch\n"), ensureInstalledReq(true))
+		Expect(err).To(Succeed())
 		Expect(recorder.Calls("usermod")).To(BeEmpty())
 	})
 
@@ -350,9 +371,8 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			}
 			GinkgoT().Setenv("USER", "root")
 
-			err := newInstaller("ID=arch\n").ExecuteContext(context.Background(), "ensure-installed", []string{"--add-user"})
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=arch\n"), ensureInstalledReq(true))
 			if !dockerRunning {
-				// The fake pacman installs no docker binary.
 				Expect(err).To(MatchError(ContainSubstring("verification failed")))
 			} else {
 				Expect(err).NotTo(HaveOccurred())
@@ -361,7 +381,6 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			Expect(recorder.Calls("usermod")[0].Args).To(Equal([]string{"-aG", "docker", "alice"}))
 		},
 		Entry("on a fresh install", false),
-		// Sudo reaches a running daemon's socket, so the invoking user's groups decide.
 		Entry("when Docker already runs", true),
 	)
 })

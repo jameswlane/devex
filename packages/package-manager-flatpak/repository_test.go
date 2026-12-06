@@ -1,7 +1,10 @@
 package main_test
 
 import (
+	"context"
+
 	main "github.com/jameswlane/devex/packages/package-manager-flatpak"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -9,12 +12,21 @@ import (
 
 const flathubRepoURL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 
+func flatpakPkgReq(cmd string, pkgs ...string) sdk.Request {
+	b := sdktest.NewRequest(cmd)
+	for _, p := range pkgs {
+		b.Item(sdk.PackagesItem{ID: p, Packages: []string{p}})
+	}
+	return b.Build()
+}
+
 var _ = Describe("Flathub repository setup", func() {
 	It("adds Flathub to the system installation with elevation by default", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		plugin := main.NewFlatpakPlugin()
 
-		Expect(plugin.Execute("add-flathub", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-flathub").Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
 			{Args: []string{"remote-list", "--system", "--columns=name"}},
@@ -26,7 +38,8 @@ var _ = Describe("Flathub repository setup", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		plugin := main.NewFlatpakPlugin()
 
-		Expect(plugin.Execute("add-flathub", []string{"--user"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-flathub").Settings(map[string]any{"user": true}).Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
 			{Args: []string{"remote-list", "--user", "--columns=name"}},
@@ -41,7 +54,10 @@ var _ = Describe("Flathub repository setup", func() {
 		})
 		plugin := main.NewFlatpakPlugin()
 
-		Expect(plugin.Execute("add-flathub", nil)).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-flathub").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
 			{Args: []string{"remote-list", "--system", "--columns=name"}},
@@ -55,7 +71,8 @@ var _ = Describe("Flathub repository setup", func() {
 		})
 		plugin := main.NewFlatpakPlugin()
 
-		Expect(plugin.Execute("add-flathub", nil)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-flathub").Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
 			{Args: []string{"remote-list", "--system", "--columns=name"}},
@@ -74,7 +91,8 @@ var _ = Describe("Flatpak install scope", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		recorder.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
 
-		Expect(main.NewFlatpakPlugin().Execute("install", []string{"org.example.App"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq(sdk.CommandInstall, "org.example.App"))
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
 			{Args: []string{"list", "--app"}},
@@ -88,13 +106,148 @@ var _ = Describe("Flatpak install scope", func() {
 		recorder.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "fedora\n"})
 		recorder.Script("flatpak", []string{"remote-list", "--user", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
 
-		Expect(main.NewFlatpakPlugin().Execute("install", []string{"org.example.App"})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq(sdk.CommandInstall, "org.example.App"))
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
 			{Args: []string{"list", "--app"}},
 			{Args: []string{"remote-list", "--system", "--columns=name"}},
 			{Args: []string{"remote-list", "--user", "--columns=name"}},
 			{Args: []string{"install", "--user", "-y", "org.example.App"}},
+		}))
+	})
+})
+
+var _ = Describe("Flatpak protocol v2", func() {
+	BeforeEach(func() {
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
+		GinkgoT().Setenv("CI", "")
+	})
+
+	It("checks remote-add operands before adding and keys results to the request items", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		plugin := main.NewFlatpakPlugin()
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, flatpakPkgReq("remote-add", "example", "https://example.com/repo.flatpakrepo", "extra"))
+		Expect(err).To(MatchError(ContainSubstring("exactly <name> <url>")))
+		Expect(recorder.Calls("flatpak")).To(BeEmpty())
+
+		both, err := sdk.RequestFromArgs("remote-add", []string{"extra1", "extra2", "--name=example", "--url=https://example.com/repo.flatpakrepo"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, both)
+		Expect(err).To(MatchError(ContainSubstring("not both")))
+		Expect(recorder.Calls("flatpak")).To(BeEmpty())
+
+		remove, err := sdk.RequestFromArgs("remote-remove", []string{"first", "--", "second"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, remove)
+		Expect(err).To(MatchError(ContainSubstring("exactly one remote")))
+		Expect(recorder.Calls("flatpak")).To(BeEmpty())
+
+		typed := sdktest.NewRequest("remote-add").
+			Item(map[string]any{"id": "repo-1", "name": "example", "url": "https://example.com/repo.flatpakrepo"}).
+			Settings(map[string]any{"user": true}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, typed)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(ConsistOf(HaveField("Item", "repo-1")))
+		Expect(recorder.Calls("flatpak")).To(HaveLen(1))
+	})
+
+	It("exposes v2 manifest metadata and runs as the invoking user", func() {
+		info := main.NewFlatpakPlugin().Info()
+		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(info.Provides).To(ContainElement("flatpak"))
+		Expect(info.Roles).To(ContainElement("package-manager"))
+
+		// The plugin elevates only its system-wide flatpak calls, so a --user
+		// remote or install stays in the invoking user's installation.
+		for _, scope := range []string{"", "user", "system"} {
+			req := sdktest.NewRequest("add-flathub").Scope(scope).Build()
+			Expect(sdk.PluginOperationPrivilege(info, req)).To(BeNil())
+		}
+	})
+
+	It("refuses unsupported protocol versions", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			APIVersion(1).
+			Item(sdk.PackagesItem{ID: "org.example.App", Packages: []string{"org.example.App"}}).
+			Build()
+		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), req)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("serves schema for items and settings", func() {
+		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandSchema).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+	})
+
+	It("describes install, uninstall, add-flathub, and system ensure-installed", func() {
+		p := main.NewFlatpakPlugin()
+
+		desc, err := sdktest.DescribeProvider(context.Background(), p, flatpakPkgReq(sdk.CommandInstall, "org.example.App"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(HaveLen(1))
+		Expect(desc.Actions[0].Target).To(Equal("org.example.App"))
+
+		desc, err = sdktest.DescribeProvider(context.Background(), p, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(HaveLen(1))
+		Expect(desc.Actions[0].Target).To(Equal("flatpak"))
+
+		desc, err = sdktest.DescribeProvider(context.Background(), p, sdktest.NewRequest("add-flathub").Settings(map[string]any{"user": true}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(HaveLen(1))
+		Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
+	})
+
+	It("reports planned results on dry-run without invoking flatpak", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(sdk.PackagesItem{ID: "org.example.One", Packages: []string{"org.example.One"}}).
+			Item(sdk.PackagesItem{ID: "org.example.Two", Packages: []string{"org.example.Two"}}).
+			DryRun(true).
+			Build()
+
+		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+		Expect(recorder.Calls("flatpak")).To(BeEmpty())
+	})
+
+	It("returns per-item installed and not_installed statuses with exit 0 for is-installed", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Script("flatpak", []string{"list", "--app"}, sdktest.Response{Stdout: "org.example.One\n"})
+
+		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq(sdk.CommandIsInstalled, "org.example.One", "org.example.Two"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Item).To(Equal("org.example.One"))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(resp.Results[1].Item).To(Equal("org.example.Two"))
+		Expect(resp.Results[1].Status).To(Equal(sdk.StatusNotInstalled))
+	})
+
+	It("installs batches with explicit user scope and remote", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(sdk.PackagesItem{ID: "org.example.One", Packages: []string{"org.example.One"}}).
+			Item(sdk.PackagesItem{ID: "org.example.Two", Packages: []string{"org.example.Two"}}).
+			Scope("user").
+			Settings(map[string]any{"remote": "flathub"}).
+			Build()
+
+		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
+			{Args: []string{"list", "--app"}},
+			{Args: []string{"install", "--user", "-y", "flathub", "org.example.One"}},
+			{Args: []string{"list", "--app"}},
+			{Args: []string{"install", "--user", "-y", "flathub", "org.example.Two"}},
 		}))
 	})
 })

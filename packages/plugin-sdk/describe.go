@@ -1,34 +1,24 @@
 package sdk
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
-	"os"
-	"slices"
 	"strings"
 )
-
-// DescribeCommand asks a plugin what a command would change, without running
-// it: `<plugin> --describe <command> [args...]`. The plugin prints one
-// Description as JSON on stdout and exits 0. It is a flag, like
-// --plugin-info, so it never collides with a plugin's own commands.
-const DescribeCommand = "--describe"
 
 // DescriptionSchemaVersion is the Description JSON schema this SDK writes and
 // reads. Readers reject newer versions instead of guessing at them.
 const DescriptionSchemaVersion = 1
 
-// DescribeUnsupportedExitCode is the exit status of `--describe` when the plugin,
+// DescribeUnsupportedExitCode is the exit status of `describe` when the plugin,
 // or the requested command, cannot be described. Callers then fall back to a
 // step that is marked as not previewed.
 const DescribeUnsupportedExitCode = 3
 
-// ErrDescribeUnsupported is returned by Describer.Describe for commands the
+// ErrDescribeUnsupported is returned by DescribeHandler for commands the
 // plugin cannot describe.
 var ErrDescribeUnsupported = errors.New("command does not support describe")
 
@@ -74,13 +64,6 @@ type Description struct {
 	Actions          []PlannedAction   `json:"actions"`
 	Downloads        []PlannedDownload `json:"downloads,omitempty"`
 	Notes            []string          `json:"notes,omitempty"`
-}
-
-// Describer is implemented by plugins that can describe commands. Build the
-// Description with Changes from the same code path the command runs, so the
-// description and the behavior cannot drift.
-type Describer interface {
-	Describe(ctx context.Context, command string, args []string) (Description, error)
 }
 
 // Validate checks a Description against the schema.
@@ -187,87 +170,10 @@ func (c *Changes) Description(plugin, command string, args []string) Description
 	}
 }
 
-// runDescribe handles `--describe <command> [args...]` and returns the exit
-// status. Anything the plugin prints while describing goes to stderr, so
-// stdout carries only the JSON.
-func runDescribe(ctx context.Context, plugin Plugin, args []string, stdout, stderr io.Writer) int {
-	describer, ok := plugin.(Describer)
-	if !ok {
-		_, _ = fmt.Fprintf(stderr, "Error: %s does not support %s\n", plugin.Info().Name, DescribeCommand)
-		return DescribeUnsupportedExitCode
-	}
-	if len(args) < 1 {
-		_, _ = fmt.Fprintf(stderr, "Usage: %s <command> [args...]\n", DescribeCommand)
-		return 1
-	}
-	command := args[0]
-
-	realStdout := os.Stdout
-	os.Stdout = os.Stderr
-	description, err := describer.Describe(WithUnattended(ctx), command, args[1:])
-	os.Stdout = realStdout
-
-	if errors.Is(err, ErrDescribeUnsupported) {
-		_, _ = fmt.Fprintf(stderr, "Error: %s cannot describe %q\n", plugin.Info().Name, command)
-		return DescribeUnsupportedExitCode
-	}
-	if err != nil {
-		writeExecutionError(stderr, err)
-		return 1
-	}
-	if description.SchemaVersion == 0 {
-		description.SchemaVersion = DescriptionSchemaVersion
-	}
-	if description.Plugin == "" {
-		description.Plugin = plugin.Info().Name
-	}
-	if description.Command == "" {
-		description.Command = command
-	}
-	if description.Args == nil && len(args) > 1 {
-		description.Args = append([]string(nil), args[1:]...)
-	}
-	if description.Actions == nil {
-		description.Actions = []PlannedAction{}
-	}
-	if err := description.Validate(); err != nil {
-		_, _ = fmt.Fprintf(stderr, "Error: invalid description: %v\n", err)
-		return 1
-	}
-	data, err := json.Marshal(description)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
-	}
-	_, _ = fmt.Fprintf(stdout, "%s\n", data)
-	return 0
-}
-
-// maxDescriptionSize bounds the describe output a caller reads.
-const maxDescriptionSize = 1 << 20
-
-// limitedBuffer keeps at most max bytes and records overflow.
-type limitedBuffer struct {
-	bytes.Buffer
-	max      int
-	overflow bool
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := b.max - b.Len(); len(p) > room {
-		if room > 0 {
-			b.Buffer.Write(p[:room])
-		}
-		b.overflow = true
-		return len(p), nil
-	}
-	return b.Buffer.Write(p)
-}
-
-// DescribePlugin asks an installed plugin what command would change. It never
+// DescribePlugin asks an installed v2 plugin what req would change. It never
 // elevates, never reads stdin, and returns ErrDescribeUnsupported when the
 // plugin does not advertise describe support or declines the command.
-func (em *ExecutableManager) DescribePlugin(ctx context.Context, pluginName, command string, args []string) (Description, error) {
+func (em *ExecutableManager) DescribePlugin(ctx context.Context, pluginName string, req Request) (Description, error) {
 	if err := ctx.Err(); err != nil {
 		return Description{}, err
 	}
@@ -286,15 +192,29 @@ func (em *ExecutableManager) DescribePlugin(ctx context.Context, pluginName, com
 	if !exists {
 		return Description{}, fmt.Errorf("plugin %s is not installed", pluginName)
 	}
+	if err := CheckAPIVersion(pluginName, plugin.APIVersion); err != nil {
+		return Description{}, err
+	}
 	if !plugin.SupportsDescribe {
 		return Description{}, ErrDescribeUnsupported
 	}
 
-	stdout := &limitedBuffer{max: maxDescriptionSize}
-	var diagnostic diagnosticTail
-	cmd := NewCommandContext(ctx, plugin.Path, append([]string{DescribeCommand, command}, args...)...)
-	configureOperationCommand(cmd, ExecutionRequest{Unattended: true})
-	err := runPreparedCommand(cmd, OperationIO{Stdout: stdout, Stderr: &diagnostic})
+	target := strings.TrimSpace(req.TargetCommand)
+	if target == "" {
+		target = strings.TrimSpace(req.Command)
+	}
+	if target == "" {
+		return Description{}, fmt.Errorf("%s describe requires a target command", pluginName)
+	}
+
+	describeReq := req
+	describeReq.APIVersion = APIVersion
+	describeReq.Command = CommandDescribe
+	describeReq.TargetCommand = target
+	describeReq.Options.DryRun = true
+	describeReq.Options.Unattended = true
+
+	resp, err := RunBinary(WithUnattended(ctx), plugin.Path, describeReq, nil, PluginRunOptions{})
 	if ctx.Err() != nil {
 		return Description{}, ctx.Err()
 	}
@@ -302,20 +222,25 @@ func (em *ExecutableManager) DescribePlugin(ctx context.Context, pluginName, com
 		if ExitStatus(err) == DescribeUnsupportedExitCode {
 			return Description{}, ErrDescribeUnsupported
 		}
-		if tail := strings.TrimSpace(diagnostic.String()); tail != "" {
-			return Description{}, fmt.Errorf("%s describe %s failed: %w: %s", pluginName, command, err, tail)
+		return Description{}, fmt.Errorf("%s describe %s failed: %w", pluginName, target, err)
+	}
+	return ExtractDescription(pluginName, target, resp)
+}
+
+// ExtractDescription decodes and validates a Description from a describe response.
+func ExtractDescription(pluginName, targetCommand string, resp Response) (Description, error) {
+	for _, res := range resp.Results {
+		if len(res.Data) == 0 {
+			continue
 		}
-		return Description{}, fmt.Errorf("%s describe %s failed: %w", pluginName, command, err)
+		description, err := ParseDescription(res.Data)
+		if err != nil {
+			return Description{}, fmt.Errorf("%s describe %s: %w", pluginName, targetCommand, err)
+		}
+		if description.Plugin != pluginName || description.Command != targetCommand {
+			return Description{}, fmt.Errorf("%s describe %s returned a description of %s %s", pluginName, targetCommand, description.Plugin, description.Command)
+		}
+		return description, nil
 	}
-	if stdout.overflow {
-		return Description{}, fmt.Errorf("%s describe %s printed more than %d bytes", pluginName, command, maxDescriptionSize)
-	}
-	description, err := ParseDescription(stdout.Bytes())
-	if err != nil {
-		return Description{}, fmt.Errorf("%s describe %s: %w", pluginName, command, err)
-	}
-	if description.Plugin != pluginName || description.Command != command || !slices.Equal(description.Args, args) {
-		return Description{}, fmt.Errorf("%s describe %s returned a description of %s %s %v", pluginName, command, description.Plugin, description.Command, description.Args)
-	}
-	return description, nil
+	return Description{}, fmt.Errorf("%s describe %s returned no description", pluginName, targetCommand)
 }

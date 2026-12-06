@@ -9,23 +9,58 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// HandleConfig configures Git user info and explicitly requested defaults
-func (p *GitPlugin) HandleConfig(ctx context.Context, args []string) error {
+// handleConfig configures Git user info and explicitly requested defaults via protocol v2.
+func (p *GitPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, items []GitItem, settings GitSettings) ([]sdk.Result, error) {
+	if err := p.ensureGitAvailable(); err != nil {
+		return nil, err
+	}
+
+	// Validate all incoming settings and item fields before running git.
+	if err := p.validateValues(settings.Name, settings.Email, settings.GitFullName, settings.GitEmail); err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		if err := p.validateValues(item.ID, item.Name, item.Email, item.Key, item.Value); err != nil {
+			return nil, err
+		}
+		if err := p.validateValues(item.Packages...); err != nil {
+			return nil, err
+		}
+	}
+
+	fullName, email := p.resolveSetupIdentity(items, settings)
+
+	if cc.Options.DryRun {
+		var changes []sdk.Change
+		if fullName != "" {
+			changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "user.name"})
+		}
+		if email != "" {
+			changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "user.email"})
+		}
+		if settings.Defaults {
+			changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "defaults"})
+		}
+		return []sdk.Result{{
+			Item:    "git",
+			Status:  sdk.StatusPlanned,
+			Changes: changes,
+		}}, nil
+	}
+
 	fmt.Println("Configuring Git...")
 
-	// Parse command line arguments for name and email
-	fullName, email := p.ParseConfigArgs(args)
+	hasInput := fullName != "" || email != "" || settings.Defaults || len(items) > 0
 
-	// Get current configuration or use provided values
 	if fullName == "" {
 		if currentName := p.GetCurrentConfig("user.name"); currentName != "" {
 			fmt.Printf("Current user name: %s\n", currentName)
 			fullName = currentName
 		} else {
 			fmt.Println("No git user name configured")
-			if len(args) == 0 {
+			if !hasInput {
 				fmt.Println("Use: git config --name \"Your Name\" --email \"your@email.com\"")
-				return nil
+				return []sdk.Result{{Item: "git", Status: sdk.StatusSkipped}}, nil
 			}
 		}
 	}
@@ -36,51 +71,41 @@ func (p *GitPlugin) HandleConfig(ctx context.Context, args []string) error {
 			email = currentEmail
 		} else {
 			fmt.Println("No git user email configured")
-			if len(args) == 0 {
+			if !hasInput {
 				fmt.Println("Use: git config --name \"Your Name\" --email \"your@email.com\"")
-				return nil
+				return []sdk.Result{{Item: "git", Status: sdk.StatusSkipped}}, nil
 			}
 		}
 	}
 
-	// Set user configuration
 	if err := p.SetUserConfig(ctx, fullName, email); err != nil {
-		return err
+		return nil, err
 	}
 
-	if defaultsRequested(args) {
+	var changes []sdk.Change
+	if fullName != "" {
+		changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "user.name"})
+	}
+	if email != "" {
+		changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "user.email"})
+	}
+
+	if settings.Defaults {
 		if err := p.SetSensibleDefaults(ctx); err != nil {
-			return err
+			return nil, err
 		}
+		changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "defaults"})
 	}
 
 	fmt.Println("\nGit configuration complete!")
-	return nil
+	return []sdk.Result{{
+		Item:    "git",
+		Status:  sdk.StatusInstalled,
+		Changes: changes,
+	}}, nil
 }
 
-// ParseConfigArgs parses command line arguments for name and email
-func (p *GitPlugin) ParseConfigArgs(args []string) (string, string) {
-	var fullName, email string
-
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--name":
-			if i+1 < len(args) {
-				fullName = args[i+1]
-				i++
-			}
-		case "--email":
-			if i+1 < len(args) {
-				email = args[i+1]
-				i++
-			}
-		}
-	}
-
-	return fullName, email
-}
-
-// GetCurrentConfig gets the current value of a git configuration key
+// GetCurrentConfig gets the current value of a git configuration key.
 func (p *GitPlugin) GetCurrentConfig(key string) string {
 	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(p.GetTimeout("shell"), "shell", "git", "config", "--global", key)
 	if err != nil {
@@ -89,7 +114,7 @@ func (p *GitPlugin) GetCurrentConfig(key string) string {
 	return strings.TrimSpace(output)
 }
 
-// SetUserConfig sets the Git username and email
+// SetUserConfig sets the Git username and email.
 func (p *GitPlugin) SetUserConfig(ctx context.Context, fullName, email string) error {
 	if fullName != "" {
 		if err := sdk.ExecCommandWithTimeoutAndOperation(p.GetTimeout("shell"), "shell", false, "git", "config", "--global", "user.name", fullName); err != nil {
@@ -108,7 +133,7 @@ func (p *GitPlugin) SetUserConfig(ctx context.Context, fullName, email string) e
 	return nil
 }
 
-// SetSensibleDefaults sets recommended Git configuration defaults that are unset
+// SetSensibleDefaults sets recommended Git configuration defaults that are unset.
 func (p *GitPlugin) SetSensibleDefaults(ctx context.Context) error {
 	configs := map[string]string{
 		"init.defaultBranch":  "main",
@@ -152,13 +177,4 @@ func (p *GitPlugin) setGlobalConfigIfUnset(ctx context.Context, key, value strin
 	}
 	fmt.Printf("Set %s\n", key)
 	return true, nil
-}
-
-func defaultsRequested(args []string) bool {
-	for _, arg := range args {
-		if arg == "--defaults" {
-			return true
-		}
-	}
-	return false
 }

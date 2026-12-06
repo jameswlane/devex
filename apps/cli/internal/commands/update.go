@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,12 +21,15 @@ import (
 )
 
 type packageMaintenanceExecutor interface {
-	ExecutePluginWithIO(context.Context, string, []string, sdk.OperationIO) error
+	RunPluginWithIO(context.Context, string, sdk.Request, sdk.OperationIO) (sdk.Response, error)
 }
 
 type packageMaintenanceOperation struct {
-	manager string
-	args    []string
+	manager  string
+	command  string
+	packages []string
+	scope    string
+	args     []string
 }
 
 // NewUpdateCmd refreshes repository metadata without upgrading applications.
@@ -142,12 +144,14 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				failures = append(failures, err)
 				break
 			}
-			var diagnostic maintenanceDiagnostic
-			stderr := io.MultiWriter(cmd.ErrOrStderr(), &diagnostic)
-			if err := executor.ExecutePluginWithIO(ctx, "package-manager-"+op.manager, op.args, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: stderr}); err != nil {
-				if op.manager == "apt" && op.args[0] == "upgrade-packages" && strings.Contains(strings.ToLower(err.Error()+string(diagnostic)), "unknown command") {
-					err = fmt.Errorf("package-manager-apt is too old for targeted upgrades; update plugins: %w", err)
-				}
+			req, reqErr := maintenanceRequest(op)
+			if reqErr != nil {
+				failure := fmt.Errorf("%s %s: %w", op.manager, action, reqErr)
+				cmd.PrintErrln(failure)
+				failures = append(failures, failure)
+				continue
+			}
+			if _, err := executor.RunPluginWithIO(ctx, "package-manager-"+op.manager, req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}); err != nil {
 				failure := fmt.Errorf("%s %s: %w", op.manager, action, err)
 				cmd.PrintErrln(failure)
 				failures = append(failures, failure)
@@ -245,32 +249,67 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 	})
 	plan := make([]packageMaintenanceOperation, 0, len(keys))
 	for _, key := range keys {
-		args := []string{action}
-		if key.manager == "apt" && action == "upgrade" {
-			args[0] = "upgrade-packages"
-		}
-		if key.manager == "mise" && action == "upgrade" {
-			// The mise plugin's update command runs `mise upgrade <tools>`.
-			args[0] = "update"
-		}
+		command := action
 		if key.manager == "curlpipe" && action == "upgrade" {
 			// Install scripts fetch the newest release, so running the
 			// script again is the vendor's documented upgrade.
-			args[0] = "install"
+			command = sdk.CommandInstall
 		}
+		args := []string{command}
+		scope := ""
 		if key.scope != "" {
 			args = append(args, key.scope)
+			if strings.HasPrefix(key.scope, "--scope=") {
+				scope = strings.TrimPrefix(key.scope, "--scope=")
+			} else if key.scope == "--user" {
+				scope = "user"
+			}
 		}
+		var pkgs []string
 		seen := map[string]bool{}
 		for _, pkg := range grouped[key] {
 			if !seen[pkg] {
 				args = append(args, pkg)
+				pkgs = append(pkgs, pkg)
 				seen[pkg] = true
 			}
 		}
-		plan = append(plan, packageMaintenanceOperation{manager: key.manager, args: args})
+		plan = append(plan, packageMaintenanceOperation{
+			manager:  key.manager,
+			command:  command,
+			packages: pkgs,
+			scope:    scope,
+			args:     args,
+		})
 	}
 	return plan, skipped, failures
+}
+
+func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
+	req := sdk.NewRequest(op.command)
+	if op.scope != "" {
+		req.Options.Scope = op.scope
+	}
+	var optMap map[string]any
+	if op.scope != "" {
+		if op.manager == "curlpipe" && op.scope == "user" {
+			optMap = map[string]any{"user": true}
+		} else {
+			optMap = map[string]any{"scope": op.scope}
+		}
+	}
+	for _, pkg := range op.packages {
+		raw, err := sdk.MarshalItem(sdk.PackagesItem{
+			ID:       pkg,
+			Packages: []string{pkg},
+			Options:  optMap,
+		})
+		if err != nil {
+			return sdk.Request{}, err
+		}
+		req.Items = append(req.Items, raw)
+	}
+	return req, nil
 }
 
 // maintenancePackages resolves identifiers the way installation does, from
@@ -347,8 +386,8 @@ func maintenanceNativeCommands(op packageMaintenanceOperation) []string {
 		"apt:update": {"apt-get update"}, "dnf:update": {"dnf makecache --assumeyes"},
 		"zypper:update": {"zypper --non-interactive refresh"}, "xbps:update": {"xbps-install --sync"},
 		"eopkg:update": {"eopkg update-repo"}, "emerge:update": {"emerge --ask=n --sync"}, "apk:update": {"apk update"},
-		"apt:upgrade-packages": {"apt-get update", "apt-get install --only-upgrade -y"},
-		"dnf:upgrade":          {"dnf upgrade --assumeyes"}, "zypper:upgrade": {"zypper --non-interactive update"},
+		"apt:upgrade": {"apt-get update", "apt-get install --only-upgrade -y"},
+		"dnf:upgrade": {"dnf upgrade --assumeyes"}, "zypper:upgrade": {"zypper --non-interactive update"},
 		"xbps:upgrade": {"xbps-install --yes --update"}, "eopkg:upgrade": {"eopkg upgrade --yes-all"},
 		"snap:upgrade": {"snap refresh"}, "nixpkgs:upgrade": {"nix-env --upgrade"}, "mas:upgrade": {"mas upgrade"},
 		"winget:update": {"winget source update"}, "winget:upgrade": {"winget upgrade"},
@@ -366,22 +405,4 @@ func maintenanceNativeCommands(op packageMaintenanceOperation) []string {
 		}
 	}
 	return result
-}
-
-// maintenanceDiagnostic retains bounded stderr for legacy plugin failures whose
-// returned error contains only an exit status. Diagnostics still stream normally.
-type maintenanceDiagnostic []byte
-
-func (d *maintenanceDiagnostic) Write(p []byte) (int, error) {
-	const limit = 8192
-	n := len(p)
-	if len(p) >= limit {
-		*d = append((*d)[:0], p[len(p)-limit:]...)
-	} else {
-		if len(*d)+len(p) > limit {
-			*d = (*d)[len(*d)+len(p)-limit:]
-		}
-		*d = append(*d, p...)
-	}
-	return n, nil
 }

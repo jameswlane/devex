@@ -51,14 +51,14 @@ var _ = Describe("Dynamic action plugin installation", func() {
 		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
 		marker = filepath.Join(home, "executions")
 		inputPath = filepath.Join(home, "input.json")
-		info, err := json.Marshal(sdk.PluginInfo{Name: "action-recorder", Version: "1.0.0", Commands: []sdk.PluginCommand{{Name: "setup"}}})
+		info, err := json.Marshal(sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: "action-recorder", Version: "1.0.0", Commands: []sdk.PluginCommand{{Name: "setup"}}})
 		Expect(err).NotTo(HaveOccurred())
-		payload = []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '" + string(info) + "'\n exit 0\nfi\nprintf '%s\\n' \"$1\" >> '" + marker + "'\ncat > '" + inputPath + "'\necho '{\"status\":\"success\"}'\n")
+		payload = []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '" + string(info) + "'\n exit 0\nfi\nREQ=\"$2\"\nRESP=\"$4\"\nCMD=$(sed -n 's/.*\"command\":\"\\([^\"]*\\)\".*/\\1/p' \"$REQ\")\nprintf '%s\\n' \"$CMD\" >> '" + marker + "'\ncp \"$REQ\" '" + inputPath + "'\nprintf '%s\\n' '{\"type\":\"result\",\"item\":\"setup\",\"status\":\"installed\"}' >> \"$RESP\"\n")
 		checksum = fmt.Sprintf("%x", sha256.Sum256(payload))
 		requests.Store(0)
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			requests.Add(1)
-			metadata := sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Name: "action-recorder", Version: "1.0.0"}, Binaries: map[string]sdk.PlatformBinary{runtime.GOOS + "-" + runtime.GOARCH: {URL: server.URL + "/binary", Checksum: checksum, Size: int64(len(payload))}}}
+			metadata := sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: "action-recorder", Version: "1.0.0"}, Binaries: map[string]sdk.PlatformBinary{runtime.GOOS + "-" + runtime.GOARCH: {URL: server.URL + "/binary", Checksum: checksum, Size: int64(len(payload))}}}
 			switch r.URL.Path {
 			case "/api/v1/plugins/action-recorder":
 				_ = json.NewEncoder(w).Encode(metadata)
@@ -84,11 +84,17 @@ var _ = Describe("Dynamic action plugin installation", func() {
 		Expect(filepath.Join(pluginDir, ".devex-plugin-action-recorder.install.json")).To(BeAnExistingFile())
 		data, err := os.ReadFile(inputPath)
 		Expect(err).NotTo(HaveOccurred())
-		var input sdk.PluginSetupInput
-		Expect(json.Unmarshal(data, &input)).To(Succeed())
-		Expect(input.Command).To(Equal("setup"))
-		Expect(input.Config).To(HaveKeyWithValue("selected", "expected"))
-		Expect(input.Parameters).To(HaveKeyWithValue("choice", "expected"))
+		var req sdk.Request
+		Expect(json.Unmarshal(data, &req)).To(Succeed())
+		Expect(req.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(req.Command).To(Equal("setup"))
+		var settings struct {
+			Config     map[string]any `json:"config"`
+			Parameters map[string]any `json:"parameters"`
+		}
+		Expect(json.Unmarshal(req.Settings, &settings)).To(Succeed())
+		Expect(settings.Config).To(HaveKeyWithValue("selected", "expected"))
+		Expect(settings.Parameters).To(HaveKeyWithValue("choice", "expected"))
 		count := requests.Load()
 		viper.Set("offline", true)
 		viper.Set("skip-plugin-download", true)

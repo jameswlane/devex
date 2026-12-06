@@ -21,7 +21,7 @@ identifier. This plugin is experimental and runs only on Windows.
     elevate any installer that needs it, which shows a UAC prompt.
   - With `--scope=machine`, run DevEx from a terminal opened with **Run as
     administrator**. No UAC prompt appears.
-  - In unattended mode (`DEVEX_UNATTENDED=1` or `CI=true`), `install`, `remove`,
+  - In unattended mode (`DEVEX_UNATTENDED=1` or `CI=true`), `install`, `uninstall`,
     and `upgrade` require an explicit `--scope=user` (regular terminal) or
     `--scope=machine` (Administrator terminal) so winget never blocks on a UAC
     prompt.
@@ -39,11 +39,11 @@ passed through; only `--scope` is accepted.
 # Find a package identifier (the Id column)
 devex plugin run package-manager-winget search ripgrep
 
-# Install, check, upgrade, and remove by identifier
+# Install, check, upgrade, and uninstall by identifier
 devex plugin run package-manager-winget install BurntSushi.ripgrep.MSVC
 devex plugin run package-manager-winget is-installed BurntSushi.ripgrep.MSVC
 devex plugin run package-manager-winget upgrade BurntSushi.ripgrep.MSVC
-devex plugin run package-manager-winget remove BurntSushi.ripgrep.MSVC
+devex plugin run package-manager-winget uninstall BurntSushi.ripgrep.MSVC
 
 # Refresh source metadata only, and list installed packages
 devex plugin run package-manager-winget update
@@ -61,8 +61,8 @@ names the package and keeps winget's exit status.
 | Command | Native command | Privilege |
 | --- | --- | --- |
 | `install` | `winget install --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --no-upgrade [--scope <scope>]` | user; system with `--scope=machine` |
-| `is-installed` | `winget list --id <id> --exact [--scope <scope>] --accept-source-agreements --disable-interactivity`, once for each identifier; reports missing packages with the SDK's not-installed status | user; system with `--scope=machine` |
-| `remove` | `winget uninstall --id <id> --exact --silent --accept-source-agreements --disable-interactivity [--scope <scope>]` | user; system with `--scope=machine` |
+| `is-installed` | `winget list --id <id> --exact [--scope <scope>] --accept-source-agreements --disable-interactivity`, once for each identifier; reports missing packages with `not_installed` result status | user; system with `--scope=machine` |
+| `uninstall` | `winget uninstall --id <id> --exact --silent --accept-source-agreements --disable-interactivity [--scope <scope>]` | user; system with `--scope=machine` |
 | `update` | `winget source update --disable-interactivity`: refreshes source metadata, changes no packages | user |
 | `upgrade` | `winget upgrade --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity [--scope <scope>]`; only the given packages, never every outdated package | user; system with `--scope=machine` |
 | `search` | `winget search --query "<term>..." --accept-source-agreements --disable-interactivity` | user |
@@ -84,9 +84,9 @@ starts with `-` are rejected before winget runs.
 
 ### Scope
 
-`--scope=user` or `--scope=machine` (also `--scope user`) may appear once,
+`--scope=user` or `--scope=machine` may appear once,
 anywhere in the arguments, and applies to every identifier in the call. For
-`install`, `is-installed`, `remove`, and `upgrade`, `--scope=machine` runs at
+`install`, `is-installed`, `uninstall`, and `upgrade`, `--scope=machine` runs at
 system scope and needs an elevated terminal.
 
 ### Results and exit codes
@@ -98,7 +98,7 @@ for these results (values from winget's `AppInstallerErrors.h`):
 | --- | --- | --- |
 | `0x8A150061` `PACKAGE_ALREADY_INSTALLED`, `0x8A15010D` `INSTALL_ALREADY_INSTALLED` | Already installed | `install` succeeds and says to use `upgrade` |
 | `0x8A15002B` `UPDATE_NOT_APPLICABLE` | No newer version | `upgrade` succeeds as already up to date |
-| `0x8A150014` `NO_APPLICATIONS_FOUND` | No such package | `is-installed` reports it missing (exit code 3); other commands name the unknown or absent identifier |
+| `0x8A150014` `NO_APPLICATIONS_FOUND` | No such package | `is-installed` reports `not_installed` (nonzero via `devex plugin run`); other commands name the unknown or absent identifier |
 | `0x800704C7` (`ERROR_CANCELLED`) | The UAC prompt for an installer was declined | Authorization-denied error with winget's status |
 | `0x8A15010C` `INSTALL_CANCELLED_BY_USER` | The installer was cancelled, often by a declined UAC prompt | Error that suggests approving the prompt or using `--scope=machine` |
 | `0x8A150019` `COMMAND_REQUIRES_ADMIN` | Needs an elevated terminal | Error that suggests Run as administrator with `--scope=machine` |

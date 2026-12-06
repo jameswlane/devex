@@ -58,12 +58,14 @@ var _ = Describe("APT add-repository sudo workflow", func() {
 		sourceLine := "deb [signed-by=" + keyPath + "] https://example.com/repo stable main"
 
 		plugin := main.NewAPTPlugin()
-		Expect(plugin.Execute("add-repository", []string{
-			server.URL + "/key.gpg",
-			keyPath,
-			sourceLine,
-			sourceFile,
-		})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+			Item(main.APTItem{
+				KeyURL:     server.URL + "/key.gpg",
+				KeyPath:    keyPath,
+				SourceLine: sourceLine,
+				SourceFile: sourceFile,
+			}).Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		installCalls := recorder.Calls("install")
 		Expect(installCalls).To(HaveLen(2))
@@ -113,13 +115,15 @@ var _ = Describe("APT add-repository sudo workflow", func() {
 		sourceLine := "deb [signed-by=" + keyPath + "] https://example.com/repo stable main"
 
 		plugin := main.NewAPTPlugin()
-		Expect(plugin.Execute("add-repository", []string{
-			server.URL + "/key.asc",
-			keyPath,
-			sourceLine,
-			sourceFile,
-			"true",
-		})).To(Succeed())
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+			Item(main.APTItem{
+				KeyURL:         server.URL + "/key.asc",
+				KeyPath:        keyPath,
+				SourceLine:     sourceLine,
+				SourceFile:     sourceFile,
+				RequireDearmor: true,
+			}).Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("gpg")).To(BeEmpty())
 		Expect(recorder.Calls("file")).To(BeEmpty())
@@ -144,13 +148,14 @@ var _ = Describe("APT add-repository sudo workflow", func() {
 
 		workDir := GinkgoT().TempDir()
 		keyPath := filepath.Join(workDir, "bad.gpg")
-		err := main.NewAPTPlugin().Execute("add-repository", []string{
-			server.URL + "/key.asc",
-			keyPath,
-			"deb [signed-by=" + keyPath + "] https://example.com/repo stable main",
-			filepath.Join(workDir, "bad.list"),
-			"true",
-		})
+		_, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), sdktest.NewRequest("add-repository").
+			Item(main.APTItem{
+				KeyURL:         server.URL + "/key.asc",
+				KeyPath:        keyPath,
+				SourceLine:     "deb [signed-by=" + keyPath + "] https://example.com/repo stable main",
+				SourceFile:     filepath.Join(workDir, "bad.list"),
+				RequireDearmor: true,
+			}).Build())
 		Expect(err).To(MatchError(ContainSubstring("not a valid ASCII-armored GPG public key")))
 		Expect(recorder.Calls("install")).To(BeEmpty())
 		Expect(keyPath).NotTo(BeAnExistingFile())
@@ -169,12 +174,14 @@ var _ = Describe("APT add-repository sudo workflow", func() {
 		Expect(os.WriteFile(sourceFile, []byte(sourceLine+"\n"), 0o644)).To(Succeed())
 
 		plugin := main.NewAPTPlugin()
-		Expect(plugin.Execute("add-repository", []string{
-			"https://example.com/key.gpg",
-			keyPath,
-			sourceLine,
-			sourceFile,
-		})).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+			Item(main.APTItem{
+				KeyURL:     "https://example.com/key.gpg",
+				KeyPath:    keyPath,
+				SourceLine: sourceLine,
+				SourceFile: sourceFile,
+			}).Build())
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("install")).To(BeEmpty())
 		Expect(recorder.Calls("apt-get")).To(ContainElement(sdktest.Call{

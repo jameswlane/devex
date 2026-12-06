@@ -27,6 +27,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/execinputs"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -553,19 +554,19 @@ type pluginBootstrapExecutor struct {
 
 var templateInstallPluginExecutorResolver = resolveTemplateInstallPluginExecutor
 
-func (e pluginBootstrapExecutor) ExecutePlugin(ctx context.Context, pluginName string, args []string, opts templateexec.PluginExecOptions) error {
+func (e pluginBootstrapExecutor) RunPlugin(ctx context.Context, pluginName string, req sdk.Request, opts templateexec.PluginExecOptions) (sdk.Response, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return sdk.Response{}, err
 	}
 	if e.bootstrap == nil {
-		return fmt.Errorf("plugin bootstrap is required")
+		return sdk.Response{}, fmt.Errorf("plugin bootstrap is required")
 	}
 	if opts.MinVersion != "" {
 		if _, err := e.bootstrap.EnsurePluginVersionWithContext(ctx, pluginName, opts.MinVersion); err != nil {
-			return err
+			return sdk.Response{}, err
 		}
 	}
-	return e.bootstrap.ExecutePluginWithOptions(ctx, pluginName, args, sdk.PluginRunOptions{
+	return e.bootstrap.RunPluginWithOptions(ctx, pluginName, req, sdk.PluginRunOptions{
 		IO:  sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr},
 		Env: sortedEnvSlice(opts.Env),
 		Dir: opts.WorkingDir,
@@ -731,20 +732,23 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 
 		osConfig := app.GetOSConfig()
 		pluginName := types.InstallPluginName(osConfig.InstallMethod, osConfig.InstallCommand)
-		installArgs := []string{"install"}
+		privReq := sdk.NewRequest(sdk.CommandInstall)
 		if osConfig.InstallMethod == types.InstallMethodPlugin {
-			_, installArgs, _ = types.ParsePluginCommand(osConfig.InstallCommand)
-		}
-		if osConfig.InstallMethod == "curlpipe" && osConfig.InstallScope == "user" {
-			installArgs = append(installArgs, "--user")
-		}
-		// A plugin step's flags are already in installArgs.
-		if osConfig.InstallMethod != types.InstallMethodPlugin {
+			if _, _, parsedReq, parseErr := installers.BuildPluginCommandRequest(osConfig.InstallCommand); parseErr == nil {
+				privReq = parsedReq
+			}
+		} else {
+			if osConfig.InstallScope != "" {
+				privReq.Options.Scope = osConfig.InstallScope
+			}
 			if request, reqErr := types.ResolvePackageInstall(osConfig.InstallMethod, osConfig.InstallCommand, osConfig.Packages, osConfig.Options); reqErr == nil {
-				installArgs = append(installArgs, request.Options...)
+				_, _, scope := sdk.ParseFlagArgs(request.Options)
+				if scope != "" {
+					privReq.Options.Scope = scope
+				}
 			}
 		}
-		privilege := sdk.PluginOperationPrivilege(plugins[pluginName].PluginInfo, installArgs)
+		privilege := sdk.PluginOperationPrivilege(plugins[pluginName].PluginInfo, privReq)
 		channelDetail := formatDryRunChannelDetail(app)
 		if privilege == nil {
 			fmt.Fprintf(out, "Would install %s%s (scope: unspecified; legacy or unavailable plugin metadata)\n", app.Name, channelDetail)

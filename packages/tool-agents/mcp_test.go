@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -72,19 +73,23 @@ func newFakeClaudeEnv(home string, envVars map[string]string, installedBins ...s
 
 var _ = Describe("MCP server configuration", func() {
 	var (
-		home    string
-		specDir string
+		home string
 	)
 
 	BeforeEach(func() {
 		home = GinkgoT().TempDir()
-		specDir = GinkgoT().TempDir()
 	})
 
 	runPlugin := func(env Env, cmd string, spec Spec, extraArgs ...string) (string, error) {
 		var out bytes.Buffer
-		args := append([]string{"--config", writeSpecFile(specDir, spec)}, extraArgs...)
-		err := NewAgentsPluginWithDeps(env, &out).ExecuteContext(context.Background(), cmd, args)
+		dryRun := cmd == "diff"
+		for _, arg := range extraArgs {
+			if arg == "--dry-run" {
+				dryRun = true
+			}
+		}
+		req := buildAgentRequest(cmd, spec, dryRun)
+		_, err := sdktest.RunProvider(context.Background(), NewAgentsPluginWithDeps(env, &out), req)
 		return out.String(), err
 	}
 
