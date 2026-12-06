@@ -360,8 +360,7 @@ func (opt InstallOption) Flags() []string {
 func (opt InstallOption) InstallCommand() string {
 	pkgs := opt.Packages()
 	if opt.Provider == InstallMethodPlugin {
-		tokens := make([]string, 0, len(pkgs)+len(opt.Flags()))
-		tokens = append(tokens, pkgs...)
+		tokens := append([]string{}, pkgs...)
 		tokens = append(tokens, opt.Flags()...)
 		if len(tokens) > 0 {
 			return strings.Join(tokens, " ")
@@ -374,8 +373,7 @@ func (opt InstallOption) InstallCommand() string {
 		}
 		if len(pkgs) > 0 {
 			flags := opt.Flags()
-			tokens := make([]string, 0, 2+len(flags)*2+len(pkgs))
-			tokens = append(tokens, "docker", "run")
+			tokens := []string{"docker", "run"}
 			for _, flag := range flags {
 				if name, val, ok := strings.Cut(flag, "="); ok {
 					tokens = append(tokens, name, val)

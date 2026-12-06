@@ -40,6 +40,12 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+		}))
 		DeferCleanup(types.PinCatalogArchForTesting("amd64"))
 
 		homeDir = GinkgoT().TempDir()

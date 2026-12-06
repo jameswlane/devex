@@ -506,8 +506,8 @@ func unionStrings(base, extra []string) []string {
 	if len(base) == 0 && len(extra) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
+	seen := map[string]bool{}
+	var out []string
 	for _, list := range [][]string{base, extra} {
 		for _, item := range list {
 			key := strings.ToLower(strings.TrimSpace(item))

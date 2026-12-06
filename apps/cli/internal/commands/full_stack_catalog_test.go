@@ -27,6 +27,12 @@ var _ = Describe("Full-stack catalog applications", func() {
 
 	BeforeEach(func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+		}))
 		settings = config.CrossPlatformSettings{}
 		byName = map[string]types.CrossPlatformApp{}
 		Expect(fs.WalkDir(shipconfig.Files, "applications", func(path string, entry fs.DirEntry, err error) error {
