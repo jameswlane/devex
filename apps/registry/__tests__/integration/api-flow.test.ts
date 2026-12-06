@@ -264,11 +264,14 @@ const mockData = {
 		supportsWindows: false,
 		// Stored as the YAML catalog writes it (scripts/sync-database.ts)
 		platforms: {
-			linux: {
-				install_method: "apt",
-				install_command: "code",
-				official_support: true,
-			},
+			install: [
+				{
+					provider: "apt",
+					platforms: ["debian", "ubuntu"],
+					official: true,
+					apt: { packages: ["code"] },
+				},
+			],
 		},
 	},
 	plugin: {
@@ -450,7 +453,7 @@ describe("API Integration Flow", () => {
 			expect(pluginsData.items[0].name).toBe("package-manager-apt");
 		});
 
-		it("serves each application's install method and command from every endpoint (#479)", async () => {
+		it("serves each application's catalog v2 install options from every endpoint (#479, #857)", async () => {
 			const appsData = await (
 				await applicationsGet(createMockRequest("/api/v1/applications"))
 			).json();
@@ -459,11 +462,11 @@ describe("API Integration Flow", () => {
 			).json();
 
 			const expected = expect.objectContaining({
-				install_method: "apt",
-				install_command: "code",
+				provider: "apt",
+				apt: { packages: ["code"] },
 			});
-			expect(appsData.items[0].platforms.linux).toEqual(expected);
-			expect(registryData.data.applications[0].platforms.linux).toEqual(
+			expect(appsData.items[0].platforms.install[0]).toEqual(expected);
+			expect(registryData.data.applications[0].platforms.install[0]).toEqual(
 				expected,
 			);
 		});

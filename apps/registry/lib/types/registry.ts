@@ -44,8 +44,8 @@ export interface ApplicationResponse {
 	type: "application";
 	official: boolean;
 	default: boolean;
-	// Platform documents as the YAML catalog writes them (install_method,
-	// install_command, official_support, alternatives, ...)
+	// Catalog v2 definition document stored in platforms (install options and
+	// app-level fields such as depends_on, verify, hooks, ...)
 	platforms: PlatformDocuments;
 	tags: string[];
 	desktopEnvironments: string[];

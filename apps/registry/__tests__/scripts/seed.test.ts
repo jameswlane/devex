@@ -2,32 +2,23 @@ import { describe, expect, it } from "vitest";
 import { createPlatformInfo } from "../../scripts/seed";
 
 describe("seed createPlatformInfo", () => {
-	it("stores the snake_case platform keys the sync and API use", () => {
-		const alternatives = [{ install_method: "snap", install_command: "x" }];
-		expect(
-			createPlatformInfo({
-				installMethod: "apt",
-				installCommand: "docker-ce",
-				officialSupport: true,
-				alternatives,
-			}),
-		).toEqual({
-			install_method: "apt",
-			install_command: "docker-ce",
-			official_support: true,
-			alternatives,
+	it("normalizes catalog v2 platform documents matching sync and API", () => {
+		const install = [
+			{
+				provider: "apt",
+				platforms: ["debian", "ubuntu"],
+				official: true,
+				apt: { packages: ["docker-ce"] },
+			},
+		];
+		expect(createPlatformInfo({ install, depends_on: ["curl"] })).toEqual({
+			install,
+			depends_on: ["curl"],
 		});
 	});
 
-	it("defaults official_support and alternatives", () => {
-		expect(
-			createPlatformInfo({ installMethod: "brew", installCommand: "git" }),
-		).toEqual({
-			install_method: "brew",
-			install_command: "git",
-			official_support: false,
-			alternatives: [],
-		});
-		expect(createPlatformInfo(null)).toBeNull();
+	it("defaults missing or null platform documents to an empty install list", () => {
+		expect(createPlatformInfo({})).toEqual({ install: [] });
+		expect(createPlatformInfo(null)).toEqual({ install: [] });
 	});
 });

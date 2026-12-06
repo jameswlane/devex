@@ -48,16 +48,22 @@ describe("application writes keep the platform columns in sync (#494)", () => {
 		prisma.application.update.mockResolvedValue({ id: "app-1" });
 	});
 
-	it("derives the columns from the stored platforms", () => {
+	it("derives the columns from the stored catalog v2 platforms", () => {
 		expect(
-			platformSupportFlags({ linux: { install_method: "apt" }, macos: null }),
+			platformSupportFlags({
+				install: [{ provider: "apt", platforms: ["debian", "ubuntu"] }],
+			}),
 		).toEqual({
 			supportsLinux: true,
 			supportsMacOS: false,
 			supportsWindows: false,
 		});
-		expect(platformSupportFlags({ all: { install_method: "docker" } })).toEqual(
-			{ supportsLinux: true, supportsMacOS: true, supportsWindows: true },
+		expect(platformSupportFlags({ install: [{ provider: "docker" }] })).toEqual(
+			{
+				supportsLinux: true,
+				supportsMacOS: true,
+				supportsWindows: true,
+			},
 		);
 		expect(platformSupportFlags(undefined)).toEqual({
 			supportsLinux: false,
@@ -72,7 +78,9 @@ describe("application writes keep the platform columns in sync (#494)", () => {
 				name: "bat",
 				description: "cat clone",
 				category: "development",
-				platforms: { linux: { install_method: "apt" } },
+				platforms: {
+					install: [{ provider: "apt", platforms: ["linux"] }],
+				},
 			}),
 		);
 
@@ -87,7 +95,11 @@ describe("application writes keep the platform columns in sync (#494)", () => {
 
 	it("PUT recomputes the columns when platforms change", async () => {
 		await PUT(
-			jsonRequest({ platforms: { windows: { install_method: "winget" } } }),
+			jsonRequest({
+				platforms: {
+					install: [{ provider: "winget", platforms: ["windows"] }],
+				},
+			}),
 			{
 				params: Promise.resolve({ id: "bat" }),
 			},

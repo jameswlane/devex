@@ -1,80 +1,128 @@
 /**
- * Platform documents for applications.
+ * Catalog v2 platform documents for applications.
  *
- * The sync stores each platform object exactly as the YAML catalog writes it
- * (install_method, install_command, official_support, alternatives, ...), and
- * every API response serves those documents unchanged, so list, detail and
- * registry responses all use the same keys.
+ * The sync stores each application's `install` option list and app-level base
+ * fields (`depends_on`, `conflicts`, `hooks`, `verify`, `system_requirements`,
+ * `config_files`, `themes`, `sandbox_prerequisites`, `setup_hint`) inside the
+ * `platforms` JSON column, and every API response serves that document
+ * unchanged so list, detail, and registry responses all use the same shape.
  */
 
-export type PlatformDocument = Record<string, unknown> & {
-	alternatives: unknown[];
+export type InstallOptionDocument = Record<string, unknown> & {
+	provider: string;
+	platforms?: string[];
 };
 
-export interface PlatformDocuments {
-	all?: PlatformDocument;
-	linux: PlatformDocument | null;
-	macos: PlatformDocument | null;
-	windows: PlatformDocument | null;
-}
+export type PlatformDocuments = Record<string, unknown> & {
+	install: InstallOptionDocument[];
+};
 
 /** YAML catalog keys the sync reads for one application. */
 export interface ApplicationYaml {
-	all_platforms?: unknown;
-	linux?: unknown;
-	macos?: unknown;
-	windows?: unknown;
+	install?: unknown;
+	depends_on?: unknown;
+	conflicts?: unknown;
+	hooks?: unknown;
+	verify?: unknown;
+	system_requirements?: unknown;
+	config_files?: unknown;
+	themes?: unknown;
+	sandbox_prerequisites?: unknown;
+	setup_hint?: unknown;
 	desktop_environments?: unknown;
 }
+
+const APP_LEVEL_FIELDS = [
+	"depends_on",
+	"conflicts",
+	"hooks",
+	"verify",
+	"system_requirements",
+	"config_files",
+	"themes",
+	"sandbox_prerequisites",
+	"setup_hint",
+] as const;
 
 function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function toDocument(value: unknown): PlatformDocument | null {
-	if (!isObject(value)) return null;
-	return {
-		...value,
-		alternatives: Array.isArray(value.alternatives) ? value.alternatives : [],
-	};
+function osFamilyForPlatformSpec(
+	spec: string,
+): "linux" | "macos" | "windows" | null {
+	const withoutArch = spec.split("/")[0];
+	const target = withoutArch.split("@")[0].trim().toLowerCase();
+	if (!target) return null;
+	if (target === "macos" || target === "darwin") return "macos";
+	if (target === "windows") return "windows";
+	return "linux";
 }
 
-/** Builds the response platforms from the stored JSON column. */
+function normalizeInstallOptions(value: unknown): InstallOptionDocument[] {
+	if (!Array.isArray(value)) return [];
+	return value.filter(
+		(entry): entry is InstallOptionDocument =>
+			isObject(entry) &&
+			typeof entry.provider === "string" &&
+			entry.provider.trim().length > 0,
+	);
+}
+
+/** Builds the response platforms document from the stored JSON column. */
 export function platformDocuments(platforms: unknown): PlatformDocuments {
 	const stored = isObject(platforms) ? platforms : {};
-	const documents: PlatformDocuments = {
-		linux: toDocument(stored.linux),
-		macos: toDocument(stored.macos),
-		windows: toDocument(stored.windows),
+	return {
+		...stored,
+		install: normalizeInstallOptions(stored.install),
 	};
-	const all = toDocument(stored.all);
-	if (all) documents.all = all;
-	return documents;
 }
 
 /**
  * Derives the supportsLinux/MacOS/Windows columns from a stored platforms
- * object. Every writer of `platforms` sets these columns through this helper,
- * so the platform filters and stats match the stored documents.
+ * document. Every writer of `platforms` sets these columns through this helper,
+ * so the platform filters and stats match the stored install options.
  */
 export function platformSupportFlags(platforms: unknown) {
 	const stored = isObject(platforms) ? platforms : {};
-	const all = isObject(stored.all);
+	const options = normalizeInstallOptions(stored.install);
+	let supportsLinux = false;
+	let supportsMacOS = false;
+	let supportsWindows = false;
+
+	for (const option of options) {
+		if (!Array.isArray(option.platforms) || option.platforms.length === 0) {
+			supportsLinux = true;
+			supportsMacOS = true;
+			supportsWindows = true;
+			continue;
+		}
+		for (const raw of option.platforms) {
+			if (typeof raw !== "string") continue;
+			const family = osFamilyForPlatformSpec(raw);
+			if (family === "linux") supportsLinux = true;
+			else if (family === "macos") supportsMacOS = true;
+			else if (family === "windows") supportsWindows = true;
+		}
+	}
+
 	return {
-		supportsLinux: all || isObject(stored.linux),
-		supportsMacOS: all || isObject(stored.macos),
-		supportsWindows: all || isObject(stored.windows),
+		supportsLinux,
+		supportsMacOS,
+		supportsWindows,
 	};
 }
 
 /** Builds the stored platform data for one YAML application definition. */
 export function applicationPlatformData(app: ApplicationYaml) {
-	const platforms: Record<string, unknown> = {};
+	const install = normalizeInstallOptions(app.install);
+	const platforms: PlatformDocuments = { install };
 
-	if (isObject(app.all_platforms)) platforms.all = app.all_platforms;
-	if (isObject(app.linux)) platforms.linux = app.linux;
-	if (isObject(app.macos)) platforms.macos = app.macos;
-	if (isObject(app.windows)) platforms.windows = app.windows;
+	for (const field of APP_LEVEL_FIELDS) {
+		if (app[field] !== undefined) {
+			platforms[field] = app[field];
+		}
+	}
 
 	const desktopEnvironments = Array.isArray(app.desktop_environments)
 		? app.desktop_environments.filter(

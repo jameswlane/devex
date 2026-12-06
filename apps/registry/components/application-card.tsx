@@ -1,3 +1,4 @@
+import { platformSupportFlags } from "@/lib/application-platforms";
 import type { ApplicationResponse } from "@/lib/types/registry";
 import { PlatformIcon } from "./platform-icon";
 
@@ -6,6 +7,8 @@ interface ApplicationCardProps {
 }
 
 export function ApplicationCard({ app }: ApplicationCardProps) {
+	const { supportsLinux, supportsMacOS, supportsWindows } =
+		platformSupportFlags(app.platforms);
 	return (
 		<div className="bg-white rounded-lg shadow-md p-6 hover:shadow-lg transition-shadow">
 			{/* Header */}
@@ -52,9 +55,9 @@ export function ApplicationCard({ app }: ApplicationCardProps) {
 
 			{/* Platform Support */}
 			<div className="flex items-center space-x-3 mb-4">
-				{app.platforms.linux && <PlatformIcon platform="linux" showLabel />}
-				{app.platforms.macos && <PlatformIcon platform="macos" showLabel />}
-				{app.platforms.windows && <PlatformIcon platform="windows" showLabel />}
+				{supportsLinux && <PlatformIcon platform="linux" showLabel />}
+				{supportsMacOS && <PlatformIcon platform="macos" showLabel />}
+				{supportsWindows && <PlatformIcon platform="windows" showLabel />}
 			</div>
 
 			{/* GitHub Link */}
