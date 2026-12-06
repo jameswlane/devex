@@ -394,16 +394,15 @@ func (p *GNOMEPlugin) handleInstallFonts(ctx context.Context, cc *sdk.CommandCon
 		if _, err := p.fonts.planWithAcceptance(fonts, settings.ExpectedPlan, hasExpected); err != nil {
 			return nil, fmt.Errorf("failed to install fonts: %w", err)
 		}
-		return []sdk.Result{{Item: "install-fonts", Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults("install-fonts", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 	if err := p.fonts.InstallFonts(ctx, fonts, settings.ExpectedPlan, hasExpected); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{
-		Item:    "install-fonts",
+	return cc.ItemResults("install-fonts", sdk.Result{
 		Status:  sdk.StatusInstalled,
 		Changes: []sdk.Change{{Kind: "package", Action: "install", Name: "gnome-fonts"}},
-	}}, nil
+	}), nil
 }
 
 func (p *GNOMEPlugin) handleConfigureFonts(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
@@ -417,13 +416,13 @@ func (p *GNOMEPlugin) handleConfigureFonts(ctx context.Context, cc *sdk.CommandC
 				return nil, fmt.Errorf("invalid font name %q: %w", font, err)
 			}
 		}
-		return []sdk.Result{{Item: "configure-fonts", Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults("configure-fonts", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 	changes, err := p.fonts.ConfigureFonts(ctx, fonts)
 	if err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: "configure-fonts", Status: sdk.StatusInstalled, Changes: changes}}, nil
+	return cc.ItemResults("configure-fonts", sdk.Result{Status: sdk.StatusInstalled, Changes: changes}), nil
 }
 
 func (p *GNOMEPlugin) handleListThemes(ctx context.Context, _ *sdk.CommandContext, _ []GNOMEItem, _ GNOMESettings) ([]sdk.Result, error) {

@@ -259,9 +259,15 @@ var _ = Describe("GNOME command contracts", func() {
 					previous := map[string]string{"dnf": "apt-get", "pacman": "dnf", "zypper": "pacman"}[manager.name]
 					removeFake(previous)
 					recorder.Reset()
-					_, err := runGNOME(plugin, "install-fonts", nil, "Hack", "custom-font")
+					resp, err := runGNOME(plugin, "install-fonts", nil, "Hack", "custom-font")
 					Expect(err).NotTo(HaveOccurred())
 					Expect(argvOf(recorder.Calls(manager.name))).To(Equal([][]string{manager.args}), manager.name)
+					// Each font operand gets its own result.
+					for _, id := range []string{"Hack", "custom-font"} {
+						result, ok := resp.ResultFor(id)
+						Expect(ok).To(BeTrue(), id)
+						Expect(result.Status).To(Equal(sdk.StatusInstalled))
+					}
 				}
 			},
 			fails: func() {

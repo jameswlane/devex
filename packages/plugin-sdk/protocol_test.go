@@ -392,6 +392,21 @@ var _ = Describe("Plugin protocol v2", func() {
 		})
 	})
 
+	Describe("Results for every item", func() {
+		It("reports a whole-request result under each item ID, or the fallback without items", func() {
+			p := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "batch"})
+			p.Handle(sdk.CommandInstall, func(_ context.Context, cc *sdk.CommandContext, _ []sdk.PackagesItem, _ struct{}) ([]sdk.Result, error) {
+				return cc.ItemResults("install", sdk.Result{Status: sdk.StatusInstalled}), nil
+			})
+			resp, err := sdktest.RunProvider(context.Background(), p, sdktest.NewRequest(sdk.CommandInstall).Item(sdk.PackagesItem{ID: "a"}).Item(sdk.PackagesItem{ID: "b"}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "a", Status: sdk.StatusInstalled}, {Item: "b", Status: sdk.StatusInstalled}}))
+			resp, err = sdktest.RunProvider(context.Background(), p, sdktest.NewRequest(sdk.CommandInstall).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "install", Status: sdk.StatusInstalled}}))
+		})
+	})
+
 	Describe("Version refusal in both directions", func() {
 		It("refuses on the plugin side when request api_version differs from provider version", func() {
 			p := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "strict-plugin"})

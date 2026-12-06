@@ -124,6 +124,30 @@ type CommandContext struct {
 	emitter     *EventEmitter
 }
 
+// ItemResults copies result once per request item, under each item's ID, so a
+// command that acts on its items as a whole still reports every one of them.
+// Without items it reports a single result under fallback.
+func (c *CommandContext) ItemResults(fallback string, result Result) []Result {
+	var ids []string
+	if c != nil {
+		for _, raw := range c.Request.Items {
+			if id := requestItemID(raw); id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		ids = []string{fallback}
+	}
+	results := make([]Result, 0, len(ids))
+	for _, id := range ids {
+		r := result
+		r.Item = id
+		results = append(results, r)
+	}
+	return results
+}
+
 // Progress reports progress for item (or "" for overall progress).
 func (c *CommandContext) Progress(item, message string, percent int) {
 	if c != nil && c.emitter != nil {

@@ -443,8 +443,10 @@ var _ = Describe("KDE command contracts", func() {
 		{
 			command: "install-fonts",
 			routes: func() {
-				_, err := runKDE(plugin, "install-fonts", nil)
+				resp, err := runKDE(plugin, "install-fonts", nil)
 				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Item).To(Equal("install-fonts"))
 				// argv only here: elevation is pinned by the install-fonts privilege specs.
 				Expect(argvOf(recorder.Calls("apt-get"))).To(Equal([][]string{append([]string{"install", "-y"}, defaultKDEFonts...)}))
 				Expect(recorder.Calls("fc-cache")).To(Equal([]sdktest.Call{{Args: []string{"-f", "-v"}}}))
@@ -464,6 +466,16 @@ var _ = Describe("KDE command contracts", func() {
 					_, err := runKDE(plugin, "install-fonts", &KDESettings{Fonts: []string{"Hack", "custom-font"}})
 					Expect(err).NotTo(HaveOccurred())
 					Expect(recorder.Calls(manager.name)).To(Equal([]sdktest.Call{{Args: manager.args, ElevationRequested: true}}), manager.name)
+				}
+
+				// Fonts named as operands each get a result, so devex does not
+				// report them as left without one.
+				resp, err = runKDE(plugin, "install-fonts", nil, KDEItem{ID: "hack"}, KDEItem{ID: "custom-font"})
+				Expect(err).NotTo(HaveOccurred())
+				for _, id := range []string{"hack", "custom-font"} {
+					result, ok := resp.ResultFor(id)
+					Expect(ok).To(BeTrue(), id)
+					Expect(result.Status).To(Equal(sdk.StatusInstalled))
 				}
 			},
 			fails: func() {
