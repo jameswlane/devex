@@ -277,6 +277,17 @@ var _ = Describe("Plugin-owned schemas", func() {
 				"unsupported flag --enabled; this provider accepts --apiToken, --cask, --channel, --mirrors, --retries, --scope, --secrets, --tap, --token"))
 		})
 
+		It("stays quiet about a catalog command whose plugin is not installed", func() {
+			// Every shipped install option names the plugin that runs it, and
+			// on a fresh machine none of them is installed yet. Those flags
+			// are not a section the user wrote, so an unreadable schema is
+			// nothing to report.
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				"package-manager-absent ensure-installed --cask=false")
+			Expect(findings).To(BeEmpty())
+		})
+
 		It("names the closest flag when one is misspelled", func() {
 			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
 				"applications/development/sample.yaml", "Sample", "linux.install_command",

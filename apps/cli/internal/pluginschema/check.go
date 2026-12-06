@@ -107,7 +107,12 @@ func (c *Checker) CheckPluginCommand(ctx context.Context, file, app, field, comm
 	}
 	doc, loadErr := c.load(ctx, plugin)
 	if loadErr != nil {
-		return []Finding{unvalidated(plugin, file, app, field, loadErr)}
+		// The plugin an install option names is absent until that option
+		// runs, so on a fresh machine no catalog command can be checked.
+		// These flags are not a section the user wrote, and an unreadable
+		// schema says nothing about the configuration, so nothing is
+		// reported: the plugin refuses an unknown flag itself when it runs.
+		return nil
 	}
 	if doc.Settings == nil {
 		return nil

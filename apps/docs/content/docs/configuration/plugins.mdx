@@ -58,9 +58,10 @@ the field:
 Error: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-docker/add_users: unknown field "add_users"; did you mean "add_user"?
 ```
 
-An invalid section is an error and stops the command. A section whose plugin is
-not installed, or that an `--offline` run cannot ask, is reported as a warning
-that says it was not checked. Such a section is never silently dropped:
+An invalid section is an error and stops the command. A block you wrote under
+`plugins:` whose plugin is not installed, or that an `--offline` run cannot ask,
+is reported as a warning that says it was not checked. Such a block is never
+silently dropped:
 
 ```
 Warning: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-zypper: not checked: plugin package-manager-zypper is not installed
@@ -72,7 +73,10 @@ In JSON output the two cases carry the categories `plugin_schema` and
 Catalog entries whose install method is `plugin` are checked the same way: the
 flags of `install_command` and `uninstall_command` are the provider section
 such an entry carries, and they are validated against the plugin's settings
-schema before an install starts rather than failing part way through it.
+schema before an install starts rather than failing part way through it. An
+entry whose plugin is not installed yet is passed over in silence: that plugin
+arrives with the install, the flags are the catalog's rather than yours, and the
+plugin refuses a flag it does not accept when it runs.
 
 A plugin's settings reach it from the block and from a command's flags
 together, so neither has to carry every setting the plugin requires. What each
