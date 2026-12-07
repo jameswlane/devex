@@ -389,13 +389,21 @@ var _ = Describe("Plugin installation discovery", func() {
 })
 
 type schemaValidatingExecutor struct {
-	version    string
-	schemaJSON json.RawMessage
-	schemaErr  error
-	store      *pluginschema.Store
-	runCalls   []sdk.Request
-	runResp    sdk.Response
-	runErr     error
+	version        string
+	schemaJSON     json.RawMessage
+	schemaErr      error
+	store          *pluginschema.Store
+	pluginSettings map[string]map[string]any
+	runCalls       []sdk.Request
+	runResp        sdk.Response
+	runErr         error
+}
+
+func (e *schemaValidatingExecutor) PluginSettings(pluginName string) map[string]any {
+	if e.pluginSettings == nil {
+		return nil
+	}
+	return e.pluginSettings[pluginName]
 }
 
 func newSchemaValidatingExecutor(homeDir, pluginName, version string, schemaJSON json.RawMessage, schemaErr error) *schemaValidatingExecutor {
@@ -504,6 +512,65 @@ var _ = Describe("Structured provider item schema validation before dispatch (It
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("package-manager-apt 0.1.0"))
 		Expect(err.Error()).To(ContainSubstring("publishes no item schema"))
+		Expect(err.Error()).To(ContainSubstring("devex plugin update package-manager-apt"))
+		Expect(exec.runCalls).To(BeEmpty())
+	})
+
+	It("rejects configured plugins.package-manager-apt.sources against an old plugin whose settings schema omits sources", func() {
+		oldAptSchema := json.RawMessage(`{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"id": {"type": "string"},
+						"packages": {"type": "array", "items": {"type": "string"}}
+					}
+				},
+				"settings": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"yes": {"type": "boolean"},
+						"update": {"type": "boolean"},
+						"skip_update": {"type": "boolean"}
+					}
+				}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.2.0", oldAptSchema, nil)
+		exec.pluginSettings = map[string]map[string]any{
+			"package-manager-apt": {
+				"sources": []map[string]any{{
+					"name": "corp",
+					"uri":  "https://packages.corp.example/apt",
+				}},
+			},
+		}
+
+		// With items (e.g., regular apt install): fails with update-the-plugin error and never dispatches.
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandInstall)
+		req.Items = []json.RawMessage{jqItem}
+
+		resp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(`package-manager-apt 0.2.0 does not understand "sources"`))
+		Expect(err.Error()).To(ContainSubstring("devex plugin update package-manager-apt"))
+		Expect(exec.runCalls).To(BeEmpty())
+		jqRes, ok := resp.ResultFor("jq")
+		Expect(ok).To(BeTrue())
+		Expect(jqRes.Status).To(Equal(sdk.StatusFailed))
+
+		// With zero items (e.g., settings-only add-repository): also fails without dispatching.
+		emptyReq := sdk.NewRequest("add-repository")
+		_, err = dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", emptyReq, false)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(`package-manager-apt 0.2.0 does not understand "sources"`))
 		Expect(err.Error()).To(ContainSubstring("devex plugin update package-manager-apt"))
 		Expect(exec.runCalls).To(BeEmpty())
 	})

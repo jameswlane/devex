@@ -306,14 +306,14 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 	if types.MapHasSources(e.effectivePluginSettings(step.Request.Plugin)) {
 		return manual, nil
 	}
+	if step.App != nil && (len(step.App.PreInstall) > 0 || len(step.App.PostInstall) > 0 || step.App.HasProviderSources() || types.MapHasNonEmptyKey(step.App.ProviderConfig, "debconf") || len(step.App.ConfigFiles) > 0 || len(step.App.Themes) > 0 || len(step.App.CleanupFiles) > 0 || len(step.App.Dependencies) > 0 || len(step.App.ShellUpdates) > 0 || len(step.App.Options) > 0 || len(step.App.Packages) > 1 || (len(step.App.Packages) == 1 && step.App.Packages[0] != step.Request.Args[0])) {
+		return manual, nil
+	}
 
 	// Query exact prior state; no removal is permitted on an ambiguous query.
 	output, err := exec.CommandContext(ctx, "dpkg-query", "-W", "-f=${Status}", step.Request.Args[0]).CombinedOutput()
 	if err == nil && strings.TrimSpace(string(output)) == "install ok installed" {
 		return Compensation{Kind: "noop"}, nil
-	}
-	if step.App != nil && (len(step.App.PreInstall) > 0 || len(step.App.PostInstall) > 0 || step.App.HasProviderSources() || types.MapHasNonEmptyKey(step.App.ProviderConfig, "debconf") || len(step.App.ConfigFiles) > 0 || len(step.App.Themes) > 0 || len(step.App.CleanupFiles) > 0 || len(step.App.Dependencies) > 0 || len(step.App.ShellUpdates) > 0 || len(step.App.Options) > 0 || len(step.App.Packages) > 1 || (len(step.App.Packages) == 1 && step.App.Packages[0] != step.Request.Args[0])) {
-		return manual, nil
 	}
 	if err == nil {
 		return manual, nil

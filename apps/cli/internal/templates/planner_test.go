@@ -768,6 +768,52 @@ var _ = Describe("Template Runtime Planner", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(stepRequest(removePlan, "compose-remove").Args).To(Equal([]string{"down", "--file=docker-compose.yml", "--project=devex-server", "--with-volumes"}))
 	})
+
+	It("rejects explicit positional args that override packages of a structured catalog apt app during planning", func() {
+		ghApp := &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "GitHub CLI"},
+			InstallMethod:  "apt",
+			Packages:       []string{"gh"},
+			ProviderConfig: map[string]any{"packages": []string{"gh"}},
+		}
+		badSpec := templates.TemplateSpec{
+			SchemaVersion: templates.TemplateSchemaVersion,
+			ID:            "apt-override-args",
+			Name:          "APT Override Args",
+			Version:       "1.0.0",
+			Lifecycle: map[templates.LifecycleAction][]templates.TemplateStepSpec{
+				templates.LifecycleInstall: {{
+					ID: "install-gh",
+					App: &templates.TemplateAppAction{
+						App:  ghApp,
+						Args: []string{"different-pkg"},
+					},
+				}},
+			},
+		}
+		badPath := writeSpec(tempDir, badSpec)
+		planner := templates.TemplatePlanner{Manager: manager}
+
+		_, err := planner.Plan(context.Background(), badPath, templates.PlanOptions{Action: templates.LifecycleInstall})
+		Expect(err).To(MatchError(ContainSubstring("step install-gh: args cannot override the packages of catalog app GitHub CLI")))
+
+		// Matching positional args or flags-only args plan successfully.
+		okSpec := badSpec
+		okSpec.ID = "apt-matching-args"
+		okSpec.Lifecycle = map[templates.LifecycleAction][]templates.TemplateStepSpec{
+			templates.LifecycleInstall: {{
+				ID: "install-gh",
+				App: &templates.TemplateAppAction{
+					App:  ghApp,
+					Args: []string{"--yes", "gh"},
+				},
+			}},
+		}
+		okPath := writeSpec(tempDir, okSpec)
+		plan, err := planner.Plan(context.Background(), okPath, templates.PlanOptions{Action: templates.LifecycleInstall})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepRequest(plan, "install-gh").Args).To(Equal([]string{"--yes", "gh"}))
+	})
 })
 
 func writeSpec(tempDir string, spec templates.TemplateSpec) string {

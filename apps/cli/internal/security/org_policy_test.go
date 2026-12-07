@@ -159,5 +159,37 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckHook("echo forbidden", sdk.ScopeUser)).To(MatchError(ContainSubstring("security.deny_commands")))
 			Expect(policy.CheckHook("echo ok", sdk.ScopeSystem)).To(MatchError(ContainSubstring("privilege.max_scope")))
 		})
+
+		It("matches URL schemes and hosts case-insensitively in both app sources and plugin settings", func() {
+			policy := &OrgPolicy{
+				Version: "1",
+				Sources: PolicyRules{Deny: []string{"https://evil.example"}},
+			}
+			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"tool"},
+					"sources": []any{
+						map[string]any{
+							"name":    "tool",
+							"uri":     "HTTPS://EVIL.EXAMPLE/apt",
+							"key_url": "HTTPS://evil.example/key",
+						},
+					},
+				},
+			}}}
+			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.deny")))
+
+			// Same case-insensitive check for plugin settings (plugins.package-manager-apt.sources).
+			Expect(policy.CheckPluginSettings(map[string]any{
+				"sources": []any{
+					map[string]any{
+						"name":    "corp",
+						"uri":     "https://ok.example/apt",
+						"key_url": "HTTPS://evil.example/key",
+					},
+				},
+			})).To(MatchError(ContainSubstring("sources.deny")))
+		})
 	})
 })

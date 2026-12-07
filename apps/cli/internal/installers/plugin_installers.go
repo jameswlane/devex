@@ -416,6 +416,10 @@ type pluginSchemaSource interface {
 	InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata
 }
 
+type pluginSettingsSource interface {
+	PluginSettings(pluginName string) map[string]any
+}
+
 type pluginEnsurer interface {
 	EnsurePluginWithContext(ctx context.Context, pluginName string) (sdk.PluginMetadata, error)
 }
@@ -429,12 +433,61 @@ func EffectivePluginSettings(pluginName string) map[string]any {
 	return pluginBootstrap.PluginSettings(pluginName)
 }
 
-// ValidateProviderRequest validates every item in a structured provider request
-// against the plugin's published item schema before dispatching to the plugin.
-// Items that fail validation (or every item when the plugin publishes no item
-// schema) are returned in failedResults and excluded from validReq.
+// effectiveRequestSettings merges the configured plugins.<name> block (via
+// executor.PluginSettings, if supported) with reqSettings using the same
+// request-wins case-insensitive override and CLI-owned key stripping as
+// bootstrap.applyPluginSettings.
+func effectiveRequestSettings(executor any, pluginName string, rawReqSettings json.RawMessage) (map[string]any, error) {
+	merged := make(map[string]any)
+	if provider, ok := executor.(pluginSettingsSource); ok && provider != nil {
+		for k, v := range provider.PluginSettings(pluginName) {
+			if pluginschema.CLIOwned(k) {
+				continue
+			}
+			// Round-trip through JSON so slice/struct types match schema validation
+			// expectations ([]any / map[string]any), just like applyPluginSettings.
+			raw, err := json.Marshal(v)
+			if err != nil {
+				return nil, fmt.Errorf("encode configured setting %s for plugin %s: %w", k, pluginName, err)
+			}
+			var decoded any
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				return nil, fmt.Errorf("decode configured setting %s for plugin %s: %w", k, pluginName, err)
+			}
+			merged[k] = decoded
+		}
+	}
+	if len(rawReqSettings) > 0 && string(rawReqSettings) != "null" {
+		var fromRequest map[string]any
+		if err := json.Unmarshal(rawReqSettings, &fromRequest); err == nil {
+			for key, val := range fromRequest {
+				if pluginschema.CLIOwned(key) {
+					continue
+				}
+				for configured := range merged {
+					if configured != key && strings.EqualFold(configured, key) {
+						delete(merged, configured)
+					}
+				}
+				merged[key] = val
+			}
+		}
+	}
+	return merged, nil
+}
+
+// ValidateProviderRequest validates the effective merged plugin settings
+// (plugins.<name> + request settings) and every item in a structured provider
+// request against the installed plugin's published schema before dispatch.
+// Items that fail validation (or every item when the plugin's schema rejects
+// the settings or publishes no schema) are returned in failedResults and
+// excluded from validReq.
 func ValidateProviderRequest(ctx context.Context, executor any, pluginName string, req sdk.Request) (validReq sdk.Request, validIndices []int, failedResults map[int]sdk.Result, err error) {
-	if len(req.Items) == 0 {
+	effectiveSettings, err := effectiveRequestSettings(executor, pluginName, req.Settings)
+	if err != nil {
+		return sdk.Request{}, nil, nil, err
+	}
+	if len(req.Items) == 0 && len(effectiveSettings) == 0 {
 		return req, nil, nil, nil
 	}
 	schemaSrc, ok := executor.(pluginSchemaSource)
@@ -478,8 +531,10 @@ func ValidateProviderRequest(ctx context.Context, executor any, pluginName strin
 		pluginDesc = pluginName + " " + strings.TrimSpace(doc.Version)
 	}
 
-	if loadErr != nil || doc == nil || doc.Item == nil {
-		msg := fmt.Sprintf("%s publishes no item schema and cannot accept structured configuration; run 'devex plugin update %s'", pluginDesc, pluginName)
+	failAll := func(msg string) (sdk.Request, []int, map[int]sdk.Result, error) {
+		if len(req.Items) == 0 {
+			return sdk.Request{}, nil, nil, errors.New(msg)
+		}
 		failed := make(map[int]sdk.Result, len(req.Items))
 		for i, raw := range req.Items {
 			failed[i] = sdk.Result{
@@ -488,9 +543,31 @@ func ValidateProviderRequest(ctx context.Context, executor any, pluginName strin
 				Error:  msg,
 			}
 		}
-		validReq = req
-		validReq.Items = nil
-		return validReq, nil, failed, nil
+		cleared := req
+		cleared.Items = nil
+		return cleared, nil, failed, nil
+	}
+
+	// Gate effective merged plugin settings against the plugin's settings schema
+	// before dispatching, so an older plugin never silently ignores settings such
+	// as plugins.package-manager-apt.sources.
+	if len(effectiveSettings) > 0 {
+		if loadErr != nil || doc == nil || doc.Settings == nil {
+			msg := fmt.Sprintf("%s publishes no settings schema and cannot accept configured settings; run 'devex plugin update %s'", pluginDesc, pluginName)
+			return failAll(msg)
+		}
+		if issues := pluginschema.ValidateShape(doc.Settings, effectiveSettings); len(issues) > 0 {
+			return failAll(formatProviderSchemaError(pluginName, pluginDesc, issues))
+		}
+	}
+
+	if len(req.Items) == 0 {
+		return req, nil, nil, nil
+	}
+
+	if loadErr != nil || doc == nil || doc.Item == nil {
+		msg := fmt.Sprintf("%s publishes no item schema and cannot accept structured configuration; run 'devex plugin update %s'", pluginDesc, pluginName)
+		return failAll(msg)
 	}
 
 	validReq = req

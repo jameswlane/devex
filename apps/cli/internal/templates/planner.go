@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -457,6 +458,9 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 			result.Request.Args = append(append([]string(nil), app.Options...), app.Packages...)
 		}
 	}
+	if err := ValidateStructuredStepArgs(result); err != nil {
+		return result, err
+	}
 	if err := validatePlannedAppRequest(result.Request); err != nil {
 		return result, err
 	}
@@ -464,6 +468,70 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		return result, fmt.Errorf("plugin '%s' is not available", plugin)
 	}
 	return result, nil
+}
+
+// IsStructuredCatalogAptStep reports whether step dispatches a structured
+// catalog-backed apt item whose packages and sources come from step.App.
+func IsStructuredCatalogAptStep(step PlannedStep) bool {
+	if step.App == nil || step.Request.Plugin != "package-manager-apt" || len(step.App.ProviderConfig) == 0 {
+		return false
+	}
+	switch step.Request.Command {
+	case sdk.CommandInstall, sdk.CommandUninstall, sdk.CommandIsInstalled, sdk.CommandEnsureInstalled, "add-repository", "remove-repository":
+		return true
+	default:
+		return false
+	}
+}
+
+func catalogAppPackages(app *types.AppConfig) []string {
+	if app == nil {
+		return nil
+	}
+	if len(app.Packages) > 0 {
+		return app.Packages
+	}
+	if raw, ok := app.ProviderConfig["packages"]; ok {
+		switch typed := raw.(type) {
+		case []string:
+			if len(typed) > 0 {
+				return typed
+			}
+		case []any:
+			pkgs := make([]string, 0, len(typed))
+			for _, elem := range typed {
+				if s, ok := elem.(string); ok && strings.TrimSpace(s) != "" {
+					pkgs = append(pkgs, s)
+				}
+			}
+			if len(pkgs) > 0 {
+				return pkgs
+			}
+		}
+	}
+	if app.InstallCommand != "" {
+		_, pos, _ := sdk.ParseFlagArgs(splitInstallCommand(app.InstallCommand))
+		return pos
+	}
+	return nil
+}
+
+// ValidateStructuredStepArgs rejects explicit positional args on a structured
+// catalog-backed apt step when they differ from the packages declared by the
+// catalog app, keeping planning and execution in agreement.
+func ValidateStructuredStepArgs(step PlannedStep) error {
+	if !IsStructuredCatalogAptStep(step) {
+		return nil
+	}
+	_, positional, _ := sdk.ParseFlagArgs(step.Request.Args)
+	if len(positional) == 0 {
+		return nil
+	}
+	appPackages := catalogAppPackages(step.App)
+	if !slices.Equal(positional, appPackages) {
+		return fmt.Errorf("step %s: args cannot override the packages of catalog app %s", step.ID, step.App.Name)
+	}
+	return nil
 }
 
 // pruneSkippedDependencies drops depends_on references to steps whose `if`

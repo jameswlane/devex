@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
@@ -283,5 +284,114 @@ var _ = Describe("Lifecycle compensation", func() {
 		comp, err = withPluginSources.PrepareCompensation(context.Background(), baseStep)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(comp.Kind).To(Equal("manual"))
+	})
+
+	It("returns manual rather than noop when package is already installed but step has provider sources or debconf", func() {
+		if goruntime.GOOS == "windows" {
+			Skip("APT dpkg-query compensation requires Linux")
+		}
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/bin/sh\necho 'install ok installed'\n"), 0o700)).To(Succeed())
+		GinkgoT().Setenv("PATH", dir)
+
+		baseStep := templates.PlannedStep{
+			ID:      "app-step",
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"code"}},
+		}
+
+		withSources := baseStep
+		withSources.App = &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "Visual Studio Code"},
+			ProviderConfig: map[string]any{"packages": []string{"code"}, "sources": []map[string]any{{"name": "vscode"}}},
+		}
+		comp, err := (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), withSources)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+
+		withDebconf := baseStep
+		withDebconf.App = &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "Visual Studio Code"},
+			ProviderConfig: map[string]any{"packages": []string{"code"}, "debconf": []string{"code code/add-microsoft-repo boolean false"}},
+		}
+		comp, err = (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), withDebconf)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+	})
+
+	It("rejects explicit positional args that override packages on a structured catalog apt step", func() {
+		recorder := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		app := &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "GitHub CLI"},
+			InstallMethod:  "apt",
+			Packages:       []string{"gh"},
+			ProviderConfig: map[string]any{"packages": []string{"gh"}},
+		}
+		step := templates.PlannedStep{
+			ID:      "install-gh",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"other-pkg"}},
+			App:     app,
+		}
+		_, err := executor.ExecuteStep(context.Background(), step)
+		Expect(err).To(MatchError("step install-gh: args cannot override the packages of catalog app GitHub CLI"))
+		Expect(recorder.calls).To(BeEmpty())
+
+		// Flags-only args are permitted and forwarded without overriding catalog packages.
+		stepFlags := step
+		stepFlags.Request.Args = []string{"--yes"}
+		_, err = executor.ExecuteStep(context.Background(), stepFlags)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.calls).To(HaveLen(1))
+		Expect(string(recorder.calls[0].req.Settings)).To(ContainSubstring(`"yes":true`))
+	})
+
+	It("enforces organization policy on catalog-backed app steps before hooks or plugin dispatch", func() {
+		teamDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", teamDir)
+		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte("version: '1'\nsources:\n  deny:\n    - https://evil.example\n"), 0o600)).To(Succeed())
+		security.ResetOrgPolicyCache()
+		DeferCleanup(security.ResetOrgPolicyCache)
+
+		marker := filepath.Join(GinkgoT().TempDir(), "hook-ran")
+		recorder := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		app := &types.AppConfig{
+			BaseConfig:    types.BaseConfig{Name: "EvilTool"},
+			InstallMethod: "apt",
+			Packages:      []string{"evil"},
+			PreInstall:    []types.InstallCommand{{Shell: "touch " + marker}},
+			ProviderConfig: map[string]any{
+				"packages": []string{"evil"},
+				"sources": []map[string]any{{
+					"name":    "evil",
+					"uri":     "HTTPS://evil.example/apt",
+					"key_url": "https://evil.example/key.gpg",
+				}},
+			},
+		}
+		step := templates.PlannedStep{
+			ID:      "app-evil",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"evil"}},
+			App:     app,
+		}
+
+		// Both direct ExecuteStep and ExecutionRuntime.Execute refuse the step before hooks or plugin calls.
+		_, err := executor.ExecuteStep(context.Background(), step)
+		Expect(err).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(recorder.calls).To(BeEmpty())
+		Expect(marker).NotTo(BeAnExistingFile())
+
+		rt := templateexec.NewExecutionRuntime(newMemoryStateStore(), recorder)
+		_, rtErr := rt.Execute(context.Background(), templates.ExecutionPlan{
+			ID:         "run-policy",
+			TemplateID: "tpl-policy",
+			Action:     templates.LifecycleInstall,
+			Steps:      []templates.PlannedStep{step},
+		}, templateexec.ExecuteOptions{})
+		Expect(rtErr).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(recorder.calls).To(BeEmpty())
+		Expect(marker).NotTo(BeAnExistingFile())
 	})
 })

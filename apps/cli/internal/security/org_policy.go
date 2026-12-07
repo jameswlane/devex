@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -414,15 +415,59 @@ func (p *OrgPolicy) checkOption(opt types.InstallOption) error {
 	return nil
 }
 
+// normalizePolicyURL lowercases the scheme and host of an http(s) URL so policy
+// prefix matching is case-insensitive for scheme and host regardless of input casing.
+func normalizePolicyURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if parsed, err := url.Parse(trimmed); err == nil {
+		scheme := strings.ToLower(parsed.Scheme)
+		if scheme == "http" || scheme == "https" {
+			parsed.Scheme = scheme
+			if parsed.Host != "" {
+				parsed.Host = strings.ToLower(parsed.Host)
+			}
+			return parsed.String()
+		}
+	}
+	lower := strings.ToLower(trimmed)
+	for _, prefix := range []string{"http://", "https://"} {
+		if strings.HasPrefix(lower, prefix) {
+			rest := trimmed[len(prefix):]
+			if idx := strings.IndexAny(rest, "/?#"); idx >= 0 {
+				return prefix + strings.ToLower(rest[:idx]) + rest[idx:]
+			}
+			return prefix + strings.ToLower(rest)
+		}
+	}
+	return trimmed
+}
+
+func isHTTPURLToken(token string) bool {
+	if parsed, err := url.Parse(token); err == nil {
+		scheme := strings.ToLower(parsed.Scheme)
+		if (scheme == "http" || scheme == "https") && parsed.Host != "" {
+			return true
+		}
+	}
+	lower := strings.ToLower(token)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+func extractHTTPURLTokens(value string) []string {
+	var sources []string
+	for _, token := range strings.Fields(value) {
+		token = strings.Trim(token, `"'[]`)
+		if isHTTPURLToken(token) {
+			sources = append(sources, normalizePolicyURL(token))
+		}
+	}
+	return sources
+}
+
 func extractSourceURLs(v any) []string {
 	var sources []string
 	collectConfigStrings(v, func(value string) {
-		for _, token := range strings.Fields(value) {
-			token = strings.Trim(token, `"'[]`)
-			if strings.HasPrefix(token, "http://") || strings.HasPrefix(token, "https://") {
-				sources = append(sources, token)
-			}
-		}
+		sources = append(sources, extractHTTPURLTokens(value)...)
 	})
 	return sources
 }
@@ -433,12 +478,7 @@ func appSources(opt types.InstallOption) []string {
 	// provider section without knowing provider-specific field names.
 	add := func(values ...string) {
 		for _, value := range values {
-			for _, token := range strings.Fields(value) {
-				token = strings.Trim(token, `"'[]`)
-				if strings.HasPrefix(token, "http://") || strings.HasPrefix(token, "https://") {
-					sources = append(sources, token)
-				}
-			}
+			sources = append(sources, extractHTTPURLTokens(value)...)
 		}
 	}
 	verif := opt.Verification()
@@ -506,18 +546,19 @@ func collectConfigStrings(v any, emit func(string)) {
 }
 
 func (p *OrgPolicy) checkSource(source string) error {
+	normalized := normalizePolicyURL(source)
 	for _, prefix := range p.Sources.Deny {
-		if strings.HasPrefix(source, prefix) {
-			return p.violation("sources.deny", source)
+		if strings.HasPrefix(normalized, normalizePolicyURL(prefix)) {
+			return p.violation("sources.deny", normalized)
 		}
 	}
 	if len(p.Sources.Allow) == 0 {
 		return nil
 	}
 	for _, prefix := range p.Sources.Allow {
-		if strings.HasPrefix(source, prefix) {
+		if strings.HasPrefix(normalized, normalizePolicyURL(prefix)) {
 			return nil
 		}
 	}
-	return p.violation("sources.allow", source)
+	return p.violation("sources.allow", normalized)
 }
