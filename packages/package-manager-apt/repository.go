@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -632,12 +633,36 @@ func aptURIWithoutSchemeOrCreds(rawURI string) string {
 	if at := strings.LastIndex(authority, "@"); at >= 0 {
 		authority = authority[at+1:]
 	}
+	// apt drops IPv6 brackets, parses the port as a number (":00443" is
+	// written as ":443") and omits an empty port.
+	host, port := authority, ""
 	if strings.HasPrefix(authority, "[") {
 		if end := strings.Index(authority, "]"); end > 0 {
-			authority = authority[1:end] + authority[end+1:]
+			host = authority[1:end]
+			port = strings.TrimPrefix(authority[end+1:], ":")
+		}
+	} else if colon := strings.LastIndex(authority, ":"); colon >= 0 {
+		host, port = authority[:colon], authority[colon+1:]
+	}
+	if port != "" {
+		if n, err := strconv.Atoi(port); err == nil && n >= 0 {
+			host += ":" + strconv.Itoa(n)
+		} else {
+			host += ":" + port
 		}
 	}
-	return authority + path
+	// apt decodes percent-escapes in the path before building the file name.
+	if decoded, err := url.PathUnescape(path); err == nil {
+		path = decoded
+	}
+	return host + path
+}
+
+// aptEscapeSuite applies the escaping apt uses for a suite inside an index
+// URI: only '%', '+' and '~' are percent-encoded (checked against
+// apt-get update --print-uris).
+func aptEscapeSuite(suite string) string {
+	return strings.NewReplacer("%", "%25", "+", "%2b", "~", "%7e").Replace(suite)
 }
 
 func aptReleaseFileNames(rawURI, suite string) []string {
@@ -650,9 +675,9 @@ func aptReleaseFileNames(rawURI, suite string) []string {
 	case suite == "/":
 		relPath = base
 	case strings.HasSuffix(suite, "/"):
-		relPath = base + suite
+		relPath = base + aptEscapeSuite(suite)
 	default:
-		relPath = base + "dists/" + suite + "/"
+		relPath = base + "dists/" + aptEscapeSuite(suite) + "/"
 	}
 	prefix := quoteAPTListName(relPath)
 	return []string{prefix + "InRelease", prefix + "Release"}
@@ -675,161 +700,6 @@ func verifySourceIndexes(listsDir string, src APTSource) error {
 		}
 	}
 	return nil
-}
-
-// normalizeAPTErrorURI normalizes a repository URI for matching apt-get update
-// error lines: strips userinfo, lowercases scheme and host, collapses repeated
-// path slashes, and removes trailing slashes.
-func normalizeAPTErrorURI(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return strings.TrimRight(strings.ToLower(trimmed), "/")
-	}
-	parsed.User = nil
-	parsed.Scheme = strings.ToLower(parsed.Scheme)
-	parsed.Host = strings.ToLower(parsed.Host)
-	for strings.Contains(parsed.Path, "//") {
-		parsed.Path = strings.ReplaceAll(parsed.Path, "//", "/")
-	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/")
-	return parsed.String()
-}
-
-func isAPTReleaseTargetToken(tok string) bool {
-	switch tok {
-	case "InRelease", "Release", "Release.gpg", "Packages":
-		return true
-	default:
-		return false
-	}
-}
-
-func matchesAPTSuiteField(fields []string, suite string) bool {
-	if len(fields) == 0 {
-		return false
-	}
-	token := strings.TrimRight(fields[0], ":")
-	if suite == "/" {
-		if token == "/" {
-			return true
-		}
-		// For flat root suite "/", apt prints two spaces and omits the suite token,
-		// e.g. "Err:2 https://example.com/repo  InRelease".
-		return len(fields) == 1 && isAPTReleaseTargetToken(token)
-	}
-	return token == suite
-}
-
-func matchesFailedFetchURL(fetchedURL, normSourceURI, suite string) bool {
-	normFetched := normalizeAPTErrorURI(fetchedURL)
-	if normFetched == "" {
-		return false
-	}
-	switch {
-	case suite == "/":
-		prefix := normSourceURI + "/"
-		if !strings.HasPrefix(normFetched, prefix) {
-			return false
-		}
-		rest := strings.TrimPrefix(normFetched, prefix)
-		return rest != "" && !strings.Contains(rest, "/")
-	case strings.HasSuffix(suite, "/"):
-		prefix := normSourceURI + "/" + strings.TrimLeft(suite, "/")
-		return strings.HasPrefix(normFetched, prefix)
-	default:
-		prefix := normSourceURI + "/dists/" + strings.TrimLeft(suite, "/") + "/"
-		return strings.HasPrefix(normFetched, prefix)
-	}
-}
-
-func matchAPTUpdateFailureLine(line, normSourceURI, suite string) bool {
-	line = strings.TrimSpace(line)
-	if line == "" {
-		return false
-	}
-	// 1. "Err:3 https://example.com/repo stable InRelease"
-	if strings.HasPrefix(line, "Err:") {
-		fields := strings.Fields(line)
-		if len(fields) >= 3 && normalizeAPTErrorURI(fields[1]) == normSourceURI {
-			return matchesAPTSuiteField(fields[2:], suite)
-		}
-		return false
-	}
-	if !strings.HasPrefix(line, "W:") && !strings.HasPrefix(line, "E:") {
-		return false
-	}
-	// 2. "W: Failed to fetch https://example.com/repo/dists/stable/InRelease ..."
-	if idx := strings.Index(line, "Failed to fetch "); idx >= 0 {
-		rest := strings.TrimSpace(line[idx+len("Failed to fetch "):])
-		if fields := strings.Fields(rest); len(fields) > 0 {
-			if matchesFailedFetchURL(fields[0], normSourceURI, suite) {
-				return true
-			}
-		}
-	}
-	// 3. "E: The repository 'https://example.com/repo stable InRelease' is not signed."
-	if idx := strings.Index(line, "The repository '"); idx >= 0 {
-		rest := line[idx+len("The repository '"):]
-		if end := strings.IndexByte(rest, '\''); end > 0 {
-			fields := strings.Fields(rest[:end])
-			if len(fields) >= 2 && normalizeAPTErrorURI(fields[0]) == normSourceURI {
-				if matchesAPTSuiteField(fields[1:], suite) {
-					return true
-				}
-			}
-		}
-	}
-	// 4. "W: GPG error: https://example.com/repo stable InRelease: ..."
-	//    "E: Signature verification failed: https://example.com/repo stable Release: ..."
-	for _, marker := range []string{"GPG error: ", "Signature verification failed: "} {
-		if idx := strings.Index(line, marker); idx >= 0 {
-			rest := strings.TrimSpace(line[idx+len(marker):])
-			if colon := strings.Index(rest, ": "); colon > 0 {
-				rest = rest[:colon]
-			}
-			fields := strings.Fields(rest)
-			if len(fields) >= 2 && normalizeAPTErrorURI(fields[0]) == normSourceURI {
-				if matchesAPTSuiteField(fields[1:], suite) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-// checkUpdateOutputForSource reports an error when apt-get update output
-// contains a fetch or signature verification failure matching src's normalized
-// URI and any of its suites.
-func checkUpdateOutputForSource(updateOutput string, src APTSource) error {
-	if strings.TrimSpace(updateOutput) == "" {
-		return nil
-	}
-	normURI := normalizeAPTErrorURI(src.URI)
-	normalizedOut := strings.ReplaceAll(updateOutput, "\r", "\n")
-	for _, rawLine := range strings.Split(normalizedOut, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
-		}
-		for _, suite := range src.Suites {
-			if matchAPTUpdateFailureLine(line, normURI, suite) {
-				return fmt.Errorf("APT failed to refresh %s %s: %s", src.URI, suite, line)
-			}
-		}
-	}
-	return nil
-}
-
-// verifySourceIndexesWithOutput verifies that apt-get update reported no fetch
-// or verification failure for src and that listsDir contains a Release or
-// InRelease file for every suite declared by src.
-func verifySourceIndexesWithOutput(listsDir, updateOutput string, src APTSource) error {
-	if err := checkUpdateOutputForSource(updateOutput, src); err != nil {
-		return err
-	}
-	return verifySourceIndexes(listsDir, src)
 }
 
 func listsStateData(state string) json.RawMessage {
@@ -1587,7 +1457,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 				allConfigured = append(allConfigured, configuredItemSources[i]...)
 			}
 		}
-		status, updateOut, refreshErr := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged, allConfigured)
+		status, refreshErr := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged, allConfigured)
 		if refreshErr != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -1607,7 +1477,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 		if listsStatus == "refreshed" || listsStatus == "fresh" {
 			var settingsIdxErr error
 			for _, src := range configuredSettingsSources {
-				if idxErr := verifySourceIndexesWithOutput(a.listsPath(), updateOut, src); idxErr != nil {
+				if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
 					settingsIdxErr = idxErr
 					break
 				}
@@ -1626,7 +1496,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 						continue
 					}
 					for _, src := range configuredItemSources[i] {
-						if idxErr := verifySourceIndexesWithOutput(a.listsPath(), updateOut, src); idxErr != nil {
+						if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
 							results[i].Status = sdk.StatusFailed
 							results[i].Error = idxErr.Error()
 							break

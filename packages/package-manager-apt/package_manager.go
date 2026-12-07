@@ -5,18 +5,15 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -355,15 +352,12 @@ func aptMirrorWarning(elapsed time.Duration) string {
 
 // ensureListsFresh runs apt-get update once when lists are stale, unpopulated,
 // sources changed, any DevEx-configured source is missing its release index, or
-// settings.Update is true. Safety rule: ignore skip_update when this call
-// itself created or updated a source, keyring, or pin file so package lists are
-// never older than a source write. Returns one of "skipped", "fresh",
-// "refreshed", or "failed", along with the captured apt-get update output when
-// an update ran.
-func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandContext, settings APTSettings, getOpts []string, maxAge time.Duration, sourcesChanged bool, configuredSources []APTSource) (string, string, error) {
-	if settings.SkipUpdate && !sourcesChanged {
-		return "skipped", "", nil
-	}
+// settings.Update is true. Safety rule: skip_update is ignored when this call
+// itself created or updated a source, keyring, or pin file, or when a
+// DevEx-configured source has no release index yet, so packages never install
+// from lists that predate their source. Returns one of "skipped", "fresh",
+// "refreshed", or "failed".
+func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandContext, settings APTSettings, getOpts []string, maxAge time.Duration, sourcesChanged bool, configuredSources []APTSource) (string, error) {
 	path := a.listsPath()
 	missingIndex := false
 	for _, src := range configuredSources {
@@ -371,6 +365,9 @@ func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandCont
 			missingIndex = true
 			break
 		}
+	}
+	if settings.SkipUpdate && !sourcesChanged && !missingIndex {
+		return "skipped", nil
 	}
 	fresh := false
 	if !settings.Update && !sourcesChanged && !missingIndex && maxAge > 0 {
@@ -382,21 +379,21 @@ func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandCont
 	if fresh {
 		cc.Progress("", "Package lists are fresh; skipping apt-get update", 25)
 		a.getLogger().Println("Package lists are fresh; skipping apt-get update")
-		return "fresh", "", nil
+		return "fresh", nil
 	}
 	cc.Progress("", "Updating package lists...", 20)
 	a.getLogger().Println("Updating package lists...")
 	start := a.now()
 	args := append(append([]string{}, getOpts...), "update")
-	updateOut, err := a.execMutationCapture(ctx, cc, "update", args...)
+	err := a.execMutation(ctx, cc, "update", args...)
 	if warning := aptMirrorWarning(a.now().Sub(start)); warning != "" {
 		a.getLogger().Warning("%s", warning)
 		cc.Progress("", "Warning: "+warning, 30)
 	}
 	if err != nil {
-		return "failed", updateOut, fmt.Errorf("failed to update package lists: %w", err)
+		return "failed", fmt.Errorf("failed to update package lists: %w", err)
 	}
-	return "refreshed", updateOut, nil
+	return "refreshed", nil
 }
 
 func (a *APTInstaller) applyDebconf(ctx context.Context, cc *sdk.CommandContext, lines []string) error {
@@ -599,7 +596,7 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 				allConfigured = append(allConfigured, configuredItemSources[i]...)
 			}
 		}
-		listsStatus, updateOut, refreshErr := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged, allConfigured)
+		listsStatus, refreshErr := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged, allConfigured)
 		if refreshErr != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -620,12 +617,12 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 			return results, nil
 		}
 
-		// Verify release indexes and apt-get update diagnostics for every
-		// DevEx-configured source after refresh so a silently failed or stale
-		// repository never causes a package to install from the distro.
+		// Verify release indexes for every DevEx-configured source after the
+		// refresh so a repository that apt-get update silently skipped never
+		// lets a package install from the distribution instead.
 		if listsStatus == "refreshed" || listsStatus == "fresh" {
 			for _, src := range configuredSettingsSources {
-				if idxErr := verifySourceIndexesWithOutput(a.listsPath(), updateOut, src); idxErr != nil {
+				if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
 					results := make([]sdk.Result, 0, len(items))
 					for i, item := range items {
 						msg := idxErr.Error()
@@ -647,7 +644,7 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 					continue
 				}
 				for _, src := range configuredItemSources[i] {
-					if idxErr := verifySourceIndexesWithOutput(a.listsPath(), updateOut, src); idxErr != nil {
+					if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
 						itemSourceErr[i] = idxErr
 						break
 					}
@@ -1504,70 +1501,6 @@ func (a *APTInstaller) execMutation(ctx context.Context, cc *sdk.CommandContext,
 		},
 		sdk.OperationIO{Stdout: os.Stdout, Stderr: os.Stderr},
 	)
-}
-
-const maxCapturedUpdateOutput = 2 * 1024 * 1024
-
-type syncCaptureBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncCaptureBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if remaining := maxCapturedUpdateOutput - b.buf.Len(); remaining > 0 {
-		if len(p) > remaining {
-			_, _ = b.buf.Write(p[:remaining])
-		} else {
-			_, _ = b.buf.Write(p)
-		}
-	}
-	return len(p), nil
-}
-
-func (b *syncCaptureBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
-// execMutationCapture runs an apt-get mutation while streaming stdout and
-// stderr to the terminal and capturing a copy for post-update diagnostics.
-func (a *APTInstaller) execMutationCapture(ctx context.Context, cc *sdk.CommandContext, operation string, args ...string) (string, error) {
-	var captured syncCaptureBuffer
-	timeout := a.GetTimeout(operation)
-	opCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	stdout := io.MultiWriter(os.Stdout, &captured)
-	stderr := io.MultiWriter(os.Stderr, &captured)
-
-	var err error
-	if !a.isUnattended(cc) {
-		err = sdk.ExecCommandWithIO(opCtx, true, sdk.OperationIO{Stdin: os.Stdin, Stdout: stdout, Stderr: stderr}, "apt-get", args...)
-		if err != nil && errors.Is(opCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			return captured.String(), &sdk.TimeoutError{
-				Command:   "apt-get",
-				Args:      args,
-				Timeout:   timeout,
-				Operation: operation,
-			}
-		}
-		return captured.String(), err
-	}
-	err = sdk.RunOperation(
-		opCtx,
-		sdk.ExecutionRequest{
-			Privilege:  sdk.OperationPrivilege{Scope: sdk.ScopeSystem},
-			Name:       "apt-get",
-			Args:       args,
-			Unattended: true,
-			Env:        []string{"DEBIAN_FRONTEND=noninteractive"},
-		},
-		sdk.OperationIO{Stdout: stdout, Stderr: stderr},
-	)
-	return captured.String(), err
 }
 
 func packageChanges(packages []string, action string) []sdk.Change {

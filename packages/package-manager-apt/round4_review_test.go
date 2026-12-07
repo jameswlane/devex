@@ -103,7 +103,7 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 		})
 	})
 
-	Context("Item 2: missing release index forces refresh and update output failures fail managed sources even with stale files", func() {
+	Context("Item 2: a missing release index forces a refresh, even with skip_update", func() {
 		It("forces apt-get update when lists are fresh and populated but a DevEx-configured source is missing its release file", func() {
 			src := main.APTSource{
 				Name:           "mirror-recover",
@@ -141,101 +141,54 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 			Expect(recorder.Calls("apt-get")).To(HaveLen(2))
 		})
 
-		DescribeTable("fails a managed source when apt-get update output reports a fetch or verification failure even if an older release file exists",
-			func(sourceURI, suite, stdout, stderr string) {
-				src := main.APTSource{
-					Name:           "stale-repo",
-					URI:            sourceURI,
-					Suites:         []string{suite},
-					KeyURL:         server.URL + "/key-a.asc",
-					KeyFingerprint: fingerprintOf(keyA),
-				}
-				if suite != "./" && suite != "/" {
-					src.Components = []string{"main"}
-				}
-				// Pre-populate an older release file on disk so file existence alone would pass.
-				writeFakeReleaseIndex(listsDir, src.URI, suite)
-				recorder.Script("apt-get", []string{"update"}, sdktest.Response{
-					ExitCode: 0,
-					Stdout:   stdout,
-					Stderr:   stderr,
-				})
-
-				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
-					Item(main.APTItem{
-						PackagesItem: sdk.PackagesItem{ID: "StaleApp", Packages: []string{"stale-pkg"}},
-						Sources:      []main.APTSource{src},
-					}).
-					Unattended(true).
-					Build())
-				Expect(err).To(HaveOccurred())
-				Expect(resp.Results).To(HaveLen(1))
-				Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
-				Expect(resp.Results[0].Error).To(ContainSubstring("APT failed to refresh"))
-
-				// Package was never installed because the repo refresh failed.
-				Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
-					{Args: []string{"update"}, ElevationRequested: true},
-				}))
-			},
-			Entry("Err:N line (with carriage-return progress prefix and trailing slash mismatch)",
-				"https://example.com/repo/", "stable",
-				"\r0% [Working]\r            \rErr:3 https://example.com/repo stable InRelease\n  403  Forbidden\n",
-				"",
-			),
-			Entry("W: Failed to fetch line",
-				"https://example.com/repo", "stable",
-				"",
-				"W: Failed to fetch https://example.com/repo/dists/stable/InRelease  The following signatures were invalid: EXPKEYSIG 1234\nW: Some index files failed to download. They have been ignored, or old ones used instead.\n",
-			),
-			Entry("E: The repository ... is not signed line",
-				"https://example.com/repo/", "stable",
-				"",
-				"E: The repository 'https://example.com/repo stable InRelease' is not signed.\n",
-			),
-			Entry("W: GPG error line",
-				"https://example.com/repo", "stable",
-				"",
-				"W: GPG error: https://example.com/repo stable InRelease: The following signatures couldn't be verified because the public key is not available: NO_PUBKEY 1234567890ABCDEF\n",
-			),
-			Entry("E: Signature verification failed line (apt 3.x)",
-				"https://example.com/repo", "stable",
-				"",
-				"E: Signature verification failed: https://example.com/repo stable Release: Signed file isn't valid, got 'NODATA'\n",
-			),
-			Entry("flat suite ./ Failed to fetch line",
-				"https://typora.io/linux", "./",
-				"",
-				"W: Failed to fetch https://typora.io/linux/./InRelease  500 Internal Server Error\n",
-			),
-		)
-
-		It("tolerates fetch or GPG failures for unrelated user repositories or different suites", func() {
+		It("refreshes despite skip_update while a DevEx source has no release index, then honours it once the index exists", func() {
 			src := main.APTSource{
-				Name:           "good-repo",
-				URI:            "https://example.com/repo",
+				Name:           "mirror-skip",
+				URI:            "https://skip.example/repo",
 				Suites:         []string{"stable"},
 				Components:     []string{"main"},
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
-			writeFakeReleaseIndex(listsDir, src.URI, "stable")
-			recorder.Script("apt-get", []string{"update"}, sdktest.Response{
-				ExitCode: 0,
-				Stdout:   "Err:1 https://unrelated-user.example/apt noble InRelease\nErr:2 https://example.com/repo testing InRelease\n",
-				Stderr:   "W: Failed to fetch https://unrelated-user.example/apt/dists/noble/InRelease  Connection timed out\nW: GPG error: https://example.com/repo-other stable InRelease: BADSIG\n",
-			})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "good-pkg"}, sdktest.Response{Stdout: "install ok installed\t1.0\n"})
+			item := main.APTItem{PackagesItem: sdk.PackagesItem{ID: "SkipApp", Packages: []string{"skip-pkg"}}, Sources: []main.APTSource{src}}
+			skip := main.APTSettings{SkipUpdate: true, ListsMaxAge: "15m"}
 
-			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
-				Item(main.APTItem{
-					PackagesItem: sdk.PackagesItem{ID: "GoodApp", Packages: []string{"good-pkg"}},
-					Sources:      []main.APTSource{src},
-				}).
-				Unattended(true).
-				Build())
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			// Preparation writes the source while the mirror is down: it refreshes
+			// (the write overrides skip_update) and fails on the missing index.
+			prepResp, prepErr := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+				Item(item).Settings(skip).Unattended(true).Build())
+			Expect(prepErr).To(HaveOccurred())
+			Expect(prepResp.Results[0].Status).To(Equal(sdk.StatusFailed))
+			Expect(recorder.Calls("apt-get")).To(HaveLen(1))
+
+			// Retry with the source unchanged and skip_update still set: the
+			// missing index forces another refresh, for prep and for install,
+			// and the package is never installed from other repositories.
+			retryResp, retryErr := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+				Item(item).Settings(skip).Unattended(true).Build())
+			Expect(retryErr).To(HaveOccurred())
+			Expect(retryResp.Results[0].Error).To(ContainSubstring("could not download the index"))
+			Expect(recorder.Calls("apt-get")).To(HaveLen(2))
+
+			installResp, installErr := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Item(item).Settings(skip).Unattended(true).Build())
+			Expect(installErr).To(HaveOccurred())
+			Expect(installResp.Results[0].Status).To(Equal(sdk.StatusFailed))
+			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
+				{Args: []string{"update"}, ElevationRequested: true},
+				{Args: []string{"update"}, ElevationRequested: true},
+				{Args: []string{"update"}, ElevationRequested: true},
+			}))
+
+			// Once the mirror recovered and apt has the index, skip_update holds.
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
+			// (The fake dpkg-query never reports the package installed, so only
+			// the apt-get calls are checked: install runs with no refresh.)
+			_, _ = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Item(item).Settings(skip).Unattended(true).Build())
+			calls := recorder.Calls("apt-get")
+			Expect(calls).To(HaveLen(4))
+			Expect(calls[3].Args).To(Equal([]string{"install", "-y", "skip-pkg"}))
 		})
 	})
 
@@ -403,6 +356,40 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 				"https://user:pass@example.com:8443/private", "stable",
 				"example.com:8443_private_dists_stable_InRelease",
 				"example.com:8443_private_dists_stable_Release",
+			), Entry("port with leading zeros is written as a number",
+				"https://example.invalid:00443/repo", "stable",
+				"example.invalid:443_repo_dists_stable_InRelease",
+				"example.invalid:443_repo_dists_stable_Release",
+			),
+			Entry("empty port is dropped",
+				"https://h3.invalid:/r", "stable",
+				"h3.invalid_r_dists_stable_InRelease",
+				"h3.invalid_r_dists_stable_Release",
+			),
+			Entry("host case is kept",
+				"https://EXAMPLE.invalid:443/Up", "stable",
+				"EXAMPLE.invalid:443_Up_dists_stable_InRelease",
+				"EXAMPLE.invalid:443_Up_dists_stable_Release",
+			),
+			Entry("suite with + is URI-escaped before quoting",
+				"https://example.invalid:00443/repo", "stable+custom",
+				"example.invalid:443_repo_dists_stable%252bcustom_InRelease",
+				"example.invalid:443_repo_dists_stable%252bcustom_Release",
+			),
+			Entry("suite with ~, _, = and % characters",
+				"https://example.invalid/repo2", "st~a_b=c%d",
+				"example.invalid_repo2_dists_st%257ea%5fb%3dc%2525d_InRelease",
+				"example.invalid_repo2_dists_st%257ea%5fb%3dc%2525d_Release",
+			),
+			Entry("flat suite with +",
+				"https://h5.invalid/r", "flat+dir/",
+				"h5.invalid_r_flat%252bdir_InRelease",
+				"h5.invalid_r_flat%252bdir_Release",
+			),
+			Entry("percent-escapes in the path are decoded, + kept and ~ quoted",
+				"https://h1.invalid/r+x~y%41/", "stable",
+				"h1.invalid_r+x%7eyA_dists_stable_InRelease",
+				"h1.invalid_r+x%7eyA_dists_stable_Release",
 			),
 		)
 	})
