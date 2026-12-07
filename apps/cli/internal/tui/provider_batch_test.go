@@ -147,7 +147,7 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(string(recorded[1].req.Items[0])).To(ContainSubstring(`"https://cli.github.com/packages"`))
 	})
 
-	It("batches an apt dependency chain and apps with config files, themes, or post-install hooks", func() {
+	It("batches apps with config files, themes, or post-install hooks and keeps an unfinished dependency chain per app", func() {
 		apps := []types.CrossPlatformApp{
 			providerAppWithSources("GitHub CLI", "apt", []string{"gh"}, []map[string]any{
 				{"name": "github-cli", "uri": "https://cli.github.com/packages"},
@@ -163,17 +163,17 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 
 		batch, err := PreparePackageBatch(context.Background(), apps, &MockRepository{}, config.CrossPlatformSettings{})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(batch.BatchInstalled).To(HaveKey("GitHub CLI"))
-		Expect(batch.BatchInstalled).To(HaveKey("jq"))
+		// curl has no prerequisite and batches; GitHub CLI and jq wait for
+		// theirs on the scheduler path.
 		Expect(batch.BatchInstalled).To(HaveKey("curl"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("jq"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("GitHub CLI"))
 
-		// The in-run dependencies keep the preparation call, so a failed
-		// prerequisite source is known before the combined install.
 		Expect(recorded).To(HaveLen(3))
 		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
 		Expect(recorded[1].req.Command).To(Equal("add-repository"))
 		Expect(recorded[2].req.Command).To(Equal(sdk.CommandInstall))
-		Expect(recorded[2].req.Items).To(HaveLen(3))
+		Expect(reqItemIDs(recorded[2].req)).To(Equal([]string{"curl"}))
 		Expect(string(recorded[2].req.Settings)).To(ContainSubstring(`"skip_update":true`))
 	})
 
@@ -238,13 +238,13 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(string(recorded[3].req.Settings)).To(ContainSubstring(`"skip_update":true`))
 	})
 
-	It("excludes a dependent batch app and records a dependency failed error when its prerequisite fails in prep", func() {
+	It("keeps a dependent out of the combined install so a failed prerequisite never leaves it installed alone", func() {
 		prereq := providerAppWithSources("prereq", "apt", []string{"prereq-pkg"}, []map[string]any{{"name": "prereq-src"}})
 		dependent := providerApp("dependent", "apt", "dep-pkg")
 		dependent.DependsOn = []string{"prereq"}
 		independent := providerApp("independent", "apt", "ind-pkg")
-		// Every app can batch; the in-run dependency alone requires the
-		// preparation call.
+		// The dependent's unfinished prerequisite keeps it per app, so the
+		// run needs the preparation call.
 
 		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
 			switch req.Command {
@@ -272,13 +272,40 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(batch.BatchInstalled).NotTo(HaveKey("prereq"))
 		Expect(batch.BatchInstalled).NotTo(HaveKey("dependent"))
 		Expect(batch.BatchErrors["prereq"]).To(MatchError(ContainSubstring("bad key fingerprint")))
-		Expect(batch.BatchErrors["dependent"]).To(MatchError(ContainSubstring("dependency prereq failed")))
 
-		// Combined install carried only independent (with skip_update:true).
+		// Combined install carried only independent (with skip_update:true);
+		// the dependent waits for its prerequisite on the scheduler path.
 		Expect(recorded).To(HaveLen(3))
 		Expect(recorded[2].req.Command).To(Equal(sdk.CommandInstall))
 		Expect(reqItemIDs(recorded[2].req)).To(Equal([]string{"independent"}))
 		Expect(string(recorded[2].req.Settings)).To(ContainSubstring(`"skip_update":true`))
+	})
+
+	It("never sends a dependent in the combined install with its prerequisite, so a failed per-item retry can't install it alone", func() {
+		prereq := providerApp("prereq", "apt", "prereq-pkg")
+		dependent := providerApp("dependent", "apt", "dep-pkg")
+		dependent.DependsOn = []string{"prereq"}
+
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			results := make([]sdk.Result, 0, len(req.Items))
+			for _, id := range reqItemIDs(req) {
+				if req.Command == sdk.CommandInstall && id == "prereq" {
+					results = append(results, sdk.Result{Item: id, Status: sdk.StatusFailed, Error: "dpkg failed"})
+					continue
+				}
+				results = append(results, sdk.Result{Item: id, Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)})
+			}
+			return sdk.Response{Results: results}, nil
+		}
+
+		batch, err := PreparePackageBatch(context.Background(), []types.CrossPlatformApp{prereq, dependent}, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.BatchInstalled).NotTo(HaveKey("dependent"))
+		for _, call := range recorded {
+			if call.req.Command == sdk.CommandInstall {
+				Expect(reqItemIDs(call.req)).NotTo(ContainElement("dependent"))
+			}
+		}
 	})
 
 	It("sends no skip_update anywhere and installs each app on its own when the prep call fails without results", func() {

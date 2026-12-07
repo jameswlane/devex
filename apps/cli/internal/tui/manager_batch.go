@@ -97,8 +97,13 @@ func inRunDependencyMap(allApps []types.CrossPlatformApp) (runNames map[string]s
 // An app joins the combined batch when:
 //   - it has no pre-install hooks (app or option level) and no conflicts with any
 //     app in the run; and
-//   - every app it depends on (app or option level, transitively) that is in
-//     this run is either already installed or is also a batch member.
+//   - every app it depends on (app or option level) that is in this run is
+//     already installed.
+//
+// An app with an unfinished in-run prerequisite keeps per-app scheduling, so
+// it installs only after its prerequisite succeeds: a combined transaction
+// that fails falls back to per-item installs, which could otherwise install
+// the dependent without its prerequisite.
 //
 // Config files, themes, and post-install hooks do not block batching; they
 // still run in each app's own lifecycle after the batch.
@@ -124,21 +129,12 @@ func providerBatchEligibility(allApps, candidates []types.CrossPlatformApp, prei
 		eligible[app.Name] = true
 	}
 
-	// Fixed-point pruning: disqualify any app with an in-run dependency that is
-	// neither already installed nor itself eligible for the batch.
-	for {
-		changed := false
-		for name := range eligible {
-			for _, dep := range inRunDeps[name] {
-				if !preinstalled[dep] && !eligible[dep] {
-					delete(eligible, name)
-					changed = true
-					break
-				}
+	for name := range eligible {
+		for _, dep := range inRunDeps[name] {
+			if !preinstalled[dep] {
+				delete(eligible, name)
+				break
 			}
-		}
-		if !changed {
-			break
 		}
 	}
 
@@ -210,12 +206,11 @@ func (si *StreamingInstaller) recordFailedResults(resp sdk.Response, provider, f
 }
 
 // prepareProviderBatch installs the provider's apps with as few plugin calls as
-// possible. When every candidate can join the combined install and none
-// depends on another app in the run, that install is the only call. Otherwise
-// one add-repository call first writes every candidate's sources and applies
-// the list freshness rule once, per-app prep errors are recorded (and exclude
-// their dependents), and the combined install sends skip_update: true when the
-// lists are usable.
+// possible. When every candidate can join the combined install, that install
+// is the only call. Otherwise one add-repository call first writes every
+// candidate's sources and applies the list freshness rule once, per-app prep
+// errors are recorded, and the combined install sends skip_update: true when
+// the lists are usable.
 func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps, allowedApps []types.CrossPlatformApp, provider string) error {
 	var candidates []types.CrossPlatformApp
 	for _, app := range allowedApps {
@@ -247,11 +242,9 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 	// run's only plugin call: the plugin writes the sources, refreshes the
 	// lists at most once and installs. Otherwise one preparation call writes
 	// every candidate's sources first, so per-app installs can skip the
-	// refresh. A batch app that depends on another app in the run also needs
-	// the preparation call: a prerequisite whose source fails must be known
-	// before the combined install, or the dependent would install without it.
+	// refresh.
 	listsUsable := false
-	if len(perAppApps) > 0 || batchHasInRunDependencies(allApps, batchApps) {
+	if len(perAppApps) > 0 {
 		usable, done, prepErr := si.prepareProviderSources(ctx, provider, candidates)
 		if prepErr != nil || done {
 			return prepErr
@@ -262,18 +255,6 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 		return nil
 	}
 	return si.installProviderBatch(ctx, allApps, batchApps, provider, listsUsable)
-}
-
-// batchHasInRunDependencies reports whether any batch app depends on another
-// app in the run.
-func batchHasInRunDependencies(allApps, batchApps []types.CrossPlatformApp) bool {
-	_, inRunDeps := inRunDependencyMap(allApps)
-	for _, app := range batchApps {
-		if len(inRunDeps[app.Name]) > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 // prepareProviderSources sends one add-repository call carrying every
@@ -332,27 +313,6 @@ func (si *StreamingInstaller) prepareProviderSources(ctx context.Context, provid
 // install call, skipping the refresh when a preparation call already made the
 // lists usable, and records per-app results.
 func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps, batchApps []types.CrossPlatformApp, provider string, listsUsable bool) error {
-	// Exclude batch apps whose in-run dependencies failed during preparation.
-	_, inRunDeps := inRunDependencyMap(allApps)
-	for {
-		changed := false
-		for _, app := range batchApps {
-			if si.batch.errorFor(app.Name) != nil {
-				continue
-			}
-			for _, dep := range inRunDeps[app.Name] {
-				if depErr := si.batch.errorFor(dep); depErr != nil {
-					si.batch.setError(app.Name, fmt.Errorf("dependency %s failed: %w", dep, depErr))
-					changed = true
-					break
-				}
-			}
-		}
-		if !changed {
-			break
-		}
-	}
-
 	runnableBatch := make([]types.CrossPlatformApp, 0, len(batchApps))
 	for _, app := range batchApps {
 		if si.batch.errorFor(app.Name) == nil {

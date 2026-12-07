@@ -11,12 +11,11 @@ after the transaction, once per app. Simple mise requests share `mise use --glob
 Batch failure falls back to individual app installs so unrelated apps can finish.
 Requests with options retain their individual installation behavior.
 
-When every APT app in a run can join the combined install and none depends on
-another app in the run, that `install`
+When every APT app in a run can join the combined install, that `install`
 request is the run's only APT plugin call: the plugin writes sources, refreshes
 at most once, verifies the indexes and installs, with no `skip_update`. A run
-that also has APT apps that must install on their own, or in-run dependencies
-between batched apps, starts with a single
+that also has APT apps that must install on their own (including apps whose
+in-run prerequisites aren't installed yet), starts with a single
 `add-repository` preparation call carrying every APT app in the run
 (batch-eligible and per-app, with or without sources). The plugin merges
 `plugins.package-manager-apt.sources`, writes all effective sources, keys, and
@@ -24,8 +23,7 @@ pins, runs `apt-get update` at most once according to the freshness rule,
 verifies package indexes for DevEx-configured sources, and reports explicit list
 state (`refreshed`, `fresh`, or `failed`). After a successful preparation, both
 the combined install of eligible APT apps (no pre-install hooks, no conflicts
-with apps in the run, and all transitive in-run dependencies installed or also
-batched and unfailed) and every per-app APT install send `skip_update: true`
+with apps in the run, and every in-run dependency already installed) and every per-app APT install send `skip_update: true`
 (the plugin still ignores `skip_update`, including a configured one, if an
 `install` or `add-repository` call itself writes a source/key/pin file). If preparation fails without results, DevEx omits
 `skip_update` and each app installs individually. Config files, themes, and

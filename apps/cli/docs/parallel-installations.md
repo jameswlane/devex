@@ -28,8 +28,7 @@ Invalid template graphs (unknown dependencies, duplicate IDs, cycles) fail befor
 step execution. Hooks, conflicts, config files and themes create serial barriers in the
 scheduler; non-package-manager template operations also create barriers to
 preserve implicit ordering. APT preparation and batching complete before concurrent app work. When every
-APT app in the run can join the combined install and none depends on another
-app in the run, that install is the run's only
+APT app in the run can join the combined install, that install is the run's only
 APT plugin call: the plugin writes sources, refreshes at most once and installs,
 with no `skip_update`. Otherwise DevEx first
 sends one `add-repository` call carrying every APT app in the run (batch-eligible
@@ -38,7 +37,8 @@ writes all effective sources/keys/pins, applies the refresh rule once, and
 verifies package indexes for DevEx-configured sources. When preparation reports
 usable lists (`refreshed` or `fresh`), both the combined package install (for
 eligible apps with no pre-install hooks, no conflicts with apps in the run, and
-all transitive in-run dependencies installed or also batched and unfailed) and
+every in-run dependency already installed; an app whose prerequisite is still
+to install waits for it on the scheduler path) and
 every subsequent per-app APT install send `skip_update: true`; config files,
 themes and post-install hooks still run in each app's own lifecycle afterward.
 If the preparation call fails without results, DevEx sends no `skip_update` and

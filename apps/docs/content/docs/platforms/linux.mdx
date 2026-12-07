@@ -55,8 +55,8 @@ OpenPGP key pinning, debconf preseeding, and multi-app batching:
   already installed), that `install` request is the run's only APT
   plugin call: the plugin writes sources, refreshes at most once, verifies the
   indexes and installs. When the run also has APT apps that must install on
-  their own, or a batched app depends on another app in the run (so a failed
-  prerequisite source is known before the install), DevEx first sends one `add-repository` preparation call carrying every
+  their own (including apps whose in-run prerequisites aren't installed yet;
+  they install only after their prerequisites succeed), DevEx first sends one `add-repository` preparation call carrying every
   APT app in the run (batch-eligible and per-app, with or without sources;
   `add-repository` with no sources applies the refresh rule). The plugin merges
   `plugins.package-manager-apt.sources`, writes effective sources/keys/pins,
@@ -68,7 +68,7 @@ OpenPGP key pinning, debconf preseeding, and multi-app batching:
   distribution instead; a missing index also forces the refresh), and reports explicit list state
   (`refreshed`/`fresh`/`failed`). After successful preparation, both the
   combined install of eligible surviving APT apps (no pre-install hooks, no
-  conflicts, and no failed in-run dependencies) and every per-app APT install
+  conflicts, and every in-run dependency already installed) and every per-app APT install
   send `skip_update: true`. As a safety guard, the plugin ignores `skip_update`,
   including a configured one, if an `install` or `add-repository` call itself
   writes or updates a source, keyring, or pin file, or a DevEx source has no
