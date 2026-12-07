@@ -691,7 +691,11 @@ func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecut
 			resp, runErr = executor.RunPlugin(ctx, pluginName, req)
 		}
 		if pluginReturnedNothing(resp, runErr) {
-			runErr = markProviderNoResults(runErr)
+			// Every result was synthesized by the SDK for a plugin that never
+			// answered; drop them so callers retry the items instead of
+			// recording them as failed by the plugin.
+			resp.Results = nil
+			return resp, markProviderNoResults(runErr)
 		}
 		return resp, runErr
 	}

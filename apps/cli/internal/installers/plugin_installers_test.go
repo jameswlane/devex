@@ -707,11 +707,14 @@ var _ = Describe("Structured provider item schema validation before dispatch (It
 		_, ok := resp.ResultFor("jq")
 		Expect(ok).To(BeFalse())
 
-		// All valid: the SDK's synthesized failures are kept, but the error is marked.
+		// All valid: the SDK's synthesized failures are dropped and the error is
+		// marked, so a batch caller retries jq on its own instead of failing it.
 		only := sdk.NewRequest(sdk.CommandInstall)
 		only.Items = []json.RawMessage{jqItem}
-		_, err = dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", only, false)
+		onlyResp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", only, false)
 		Expect(err).To(MatchError(ErrProviderNoResults))
+		Expect(err).To(MatchError(ContainSubstring("panic: boom")))
+		Expect(onlyResp.Results).To(BeEmpty())
 	})
 
 	It("marks a plugin call that fails without results when every item passes the schema gate (round 4 item 4)", func() {
