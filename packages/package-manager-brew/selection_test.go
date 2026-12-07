@@ -18,7 +18,19 @@ import (
 func brewReq(command string, opts map[string]any, pkgs ...string) sdk.Request {
 	b := sdktest.NewRequest(command)
 	for _, pkg := range pkgs {
-		b.Item(sdk.PackagesItem{ID: pkg, Packages: []string{pkg}, Options: opts})
+		b.Item(BrewItem{PackagesItem: sdk.PackagesItem{ID: pkg, Packages: []string{pkg}, Options: opts}})
+	}
+	return b.Build()
+}
+
+func brewTypedReq(command string, cask, formula bool, pkgs ...string) sdk.Request {
+	b := sdktest.NewRequest(command)
+	for _, pkg := range pkgs {
+		b.Item(BrewItem{
+			PackagesItem: sdk.PackagesItem{ID: pkg, Packages: []string{pkg}},
+			Cask:         cask,
+			Formula:      formula,
+		})
 	}
 	return b.Build()
 }
@@ -42,11 +54,13 @@ var _ = Describe("Brew formula and Cask selection", func() {
 	for _, tc := range []badCase{
 		{desc: "unsupported option force", opts: map[string]any{"force": true}, pkgs: []string{"git"}},
 		{desc: "unsupported option f", opts: map[string]any{"f": true}, pkgs: []string{"git"}},
-		{desc: "non-boolean cask", opts: map[string]any{"cask": "firefox"}, pkgs: []string{"firefox"}},
-		{desc: "both cask and formula", opts: map[string]any{"cask": true, "formula": true}, pkgs: []string{"docker"}},
+		{desc: "legacy options.cask", opts: map[string]any{"cask": true}, pkgs: []string{"firefox"}},
+		{desc: "legacy options.formula", opts: map[string]any{"formula": true}, pkgs: []string{"docker"}},
+		{desc: "non-boolean cask option", opts: map[string]any{"cask": "firefox"}, pkgs: []string{"firefox"}},
 		{desc: "unsupported appdir option", opts: map[string]any{"appdir": "/tmp"}, pkgs: []string{"firefox"}},
 		{desc: "path traversal", pkgs: []string{"../../etc/passwd"}},
 		{desc: "shell injection", pkgs: []string{"git;id"}},
+		{desc: "one slash package", pkgs: []string{"user/repo"}},
 		{desc: "too many slashes", pkgs: []string{"a/b/c/d"}},
 		{desc: "subshell", pkgs: []string{"$(id)"}},
 		{desc: "flag as package", pkgs: []string{"--force"}},
@@ -62,18 +76,36 @@ var _ = Describe("Brew formula and Cask selection", func() {
 		}
 	}
 
-	It("accepts tap-qualified and versioned names in a single batch call", func() {
-		resp, err := sdktest.RunProvider(context.Background(), plugin, brewReq(sdk.CommandInstall, nil, "python@3.12", "homebrew/cask/firefox", "jesseduffield/lazydocker/lazydocker"))
+	It("rejects both cask and formula set on an item without invoking Homebrew", func() {
+		_, err := sdktest.RunProvider(context.Background(), plugin, brewTypedReq(sdk.CommandInstall, true, true, "docker"))
+		Expect(err).To(HaveOccurred())
+		Expect(recorder.Calls("brew")).To(BeEmpty())
+	})
+
+	It("accepts tap-qualified and versioned names in a single batch call when taps are declared", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Items(
+				BrewItem{PackagesItem: sdk.PackagesItem{ID: "python@3.12", Packages: []string{"python@3.12"}}},
+				BrewItem{PackagesItem: sdk.PackagesItem{ID: "firefox", Packages: []string{"homebrew/cask/firefox"}}, Tap: &BrewTap{Name: "homebrew/cask"}},
+				BrewItem{PackagesItem: sdk.PackagesItem{ID: "lazydocker", Packages: []string{"jesseduffield/lazydocker/lazydocker"}}, Tap: &BrewTap{Name: "jesseduffield/lazydocker"}},
+			).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveLen(3))
 		for _, res := range resp.Results {
 			Expect(res.Status).To(Equal(sdk.StatusInstalled))
 		}
-		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{{Args: []string{"install", "python@3.12", "homebrew/cask/firefox", "jesseduffield/lazydocker/lazydocker"}}}))
+		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{
+			{Args: []string{"tap"}},
+			{Args: []string{"tap", "homebrew/cask"}},
+			{Args: []string{"tap", "jesseduffield/lazydocker"}},
+			{Args: []string{"install", "python@3.12", "homebrew/cask/firefox", "jesseduffield/lazydocker/lazydocker"}},
+		}))
 	})
 
-	It("applies cask option from item options or provider settings", func() {
-		resp, err := sdktest.RunProvider(context.Background(), plugin, brewReq(sdk.CommandInstall, map[string]any{"cask": true}, "firefox"))
+	It("applies cask field from item or provider settings", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, brewTypedReq(sdk.CommandInstall, true, false, "firefox"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveLen(1))
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
@@ -81,7 +113,7 @@ var _ = Describe("Brew formula and Cask selection", func() {
 
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Settings(BrewSettings{Cask: true}).
-			Item(sdk.PackagesItem{ID: "ghostty", Packages: []string{"ghostty"}}).
+			Item(BrewItem{PackagesItem: sdk.PackagesItem{ID: "ghostty", Packages: []string{"ghostty"}}}).
 			Build()
 		resp, err = sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
@@ -92,8 +124,8 @@ var _ = Describe("Brew formula and Cask selection", func() {
 	It("supports dry_run without mutating the system", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Items(
-				sdk.PackagesItem{ID: "git", Packages: []string{"git"}},
-				sdk.PackagesItem{ID: "firefox", Packages: []string{"firefox"}, Options: map[string]any{"cask": true}},
+				BrewItem{PackagesItem: sdk.PackagesItem{ID: "git", Packages: []string{"git"}}},
+				BrewItem{PackagesItem: sdk.PackagesItem{ID: "firefox", Packages: []string{"firefox"}}, Cask: true},
 			).
 			DryRun(true).
 			Build()
@@ -182,7 +214,7 @@ var _ = Describe("Brew formula and Cask selection", func() {
 
 		It("checks only the selected kind", func() {
 			recorder.Script("brew", []string{"list", "--versions", "--cask", "bat"}, absent)
-			resp, err := sdktest.RunProvider(context.Background(), plugin, brewReq(sdk.CommandIsInstalled, map[string]any{"cask": true}, "bat"))
+			resp, err := sdktest.RunProvider(context.Background(), plugin, brewTypedReq(sdk.CommandIsInstalled, true, false, "bat"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.MissingItems()).To(Equal([]string{"bat"}))
 			Expect(recorder.Calls("brew")).To(HaveLen(1))
@@ -269,13 +301,13 @@ var _ = Describe("Brew under an elevated DevEx", func() {
 		Expect(err).NotTo(HaveOccurred())
 		switchArgv := []string{"-n", "-H", "-u", "builder", "--", "env", "HOME=" + home, "USER=builder", "LOGNAME=builder", "NONINTERACTIVE=1", brew, "install", "--cask", "firefox"}
 		recorder.Script("sudo", switchArgv, sdktest.Response{})
-		_, err = sdktest.RunProvider(context.Background(), NewBrewPlugin(), brewReq(sdk.CommandInstall, map[string]any{"cask": true}, "firefox"))
+		_, err = sdktest.RunProvider(context.Background(), NewBrewPlugin(), brewTypedReq(sdk.CommandInstall, true, false, "firefox"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: switchArgv}}))
 		Expect(recorder.Calls("brew")).To(BeEmpty())
 
 		GinkgoT().Setenv("SUDO_USER", "")
-		_, err = sdktest.RunProvider(context.Background(), NewBrewPlugin(), brewReq(sdk.CommandInstall, map[string]any{"cask": true}, "firefox"))
+		_, err = sdktest.RunProvider(context.Background(), NewBrewPlugin(), brewTypedReq(sdk.CommandInstall, true, false, "firefox"))
 		Expect(err).To(MatchError(ContainSubstring("user-scope operations cannot run as root")))
 		Expect(recorder.Calls("brew")).To(BeEmpty())
 	})

@@ -1,0 +1,687 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+)
+
+type fakeBrewCall struct {
+	Args         []string
+	NonInteract  string
+	NoAnalytics  string
+	NoAutoUpdate string
+	CaskOpts     string
+}
+
+type fakeBrewHarness struct {
+	binDir    string
+	stateDir  string
+	dataHome  string
+	logFile   string
+	tapsFile  string
+	pkgsFile  string
+	casksFile string
+}
+
+func newFakeBrewHarness() *fakeBrewHarness {
+	root := GinkgoT().TempDir()
+	binDir := filepath.Join(root, "bin")
+	stateDir := filepath.Join(root, "state")
+	dataHome := filepath.Join(root, "xdg-data")
+	homeDir := filepath.Join(root, "home")
+	Expect(os.MkdirAll(binDir, 0o755)).To(Succeed())
+	Expect(os.MkdirAll(stateDir, 0o755)).To(Succeed())
+	Expect(os.MkdirAll(dataHome, 0o755)).To(Succeed())
+	Expect(os.MkdirAll(homeDir, 0o755)).To(Succeed())
+
+	h := &fakeBrewHarness{
+		binDir:    binDir,
+		stateDir:  stateDir,
+		dataHome:  dataHome,
+		logFile:   filepath.Join(stateDir, "calls.log"),
+		tapsFile:  filepath.Join(stateDir, "taps.txt"),
+		pkgsFile:  filepath.Join(stateDir, "formulae.txt"),
+		casksFile: filepath.Join(stateDir, "casks.txt"),
+	}
+	Expect(os.WriteFile(h.logFile, nil, 0o600)).To(Succeed())
+	Expect(os.WriteFile(h.tapsFile, nil, 0o600)).To(Succeed())
+	Expect(os.WriteFile(h.pkgsFile, nil, 0o600)).To(Succeed())
+	Expect(os.WriteFile(h.casksFile, nil, 0o600)).To(Succeed())
+
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+LOG=%q
+TAPS=%q
+FORMULAE=%q
+CASKS=%q
+
+printf '%%s\t%%s\t%%s\t%%s\t' "${NONINTERACTIVE:-}" "${HOMEBREW_NO_ANALYTICS:-}" "${HOMEBREW_NO_AUTO_UPDATE:-}" "${HOMEBREW_CASK_OPTS:-}" >> "$LOG"
+first=1
+for arg in "$@"; do
+  if [ "$first" -eq 0 ]; then
+    printf '\037' >> "$LOG"
+  fi
+  printf '%%s' "$arg" >> "$LOG"
+  first=0
+done
+printf '\n' >> "$LOG"
+
+cmd="${1:-}"
+shift || true
+
+case "$cmd" in
+  tap)
+    if [ "$#" -eq 0 ]; then
+      cat "$TAPS"
+      exit 0
+    fi
+    tap_name=$(printf '%%s' "$1" | tr '[:upper:]' '[:lower:]')
+    if ! grep -Fxq "$tap_name" "$TAPS"; then
+      printf '%%s\n' "$tap_name" >> "$TAPS"
+    fi
+    exit 0
+    ;;
+  untap)
+    tap_name=$(printf '%%s' "$1" | tr '[:upper:]' '[:lower:]')
+    grep -Fxv "$tap_name" "$TAPS" > "${TAPS}.tmp" || true
+    mv "${TAPS}.tmp" "$TAPS"
+    exit 0
+    ;;
+  install)
+    kind="formula"
+    for arg in "$@"; do
+      case "$arg" in
+        --cask) kind="cask" ;;
+        --formula) kind="formula" ;;
+        *)
+          target="$FORMULAE"
+          if [ "$kind" = "cask" ]; then target="$CASKS"; fi
+          if ! grep -Fxq "$arg" "$target"; then
+            printf '%%s\n' "$arg" >> "$target"
+          fi
+          ;;
+      esac
+    done
+    exit 0
+    ;;
+  uninstall)
+    kind=""
+    for arg in "$@"; do
+      case "$arg" in
+        --cask) kind="cask" ;;
+        --formula) kind="formula" ;;
+        *)
+          if [ "$kind" != "cask" ]; then
+            grep -Fxv "$arg" "$FORMULAE" > "${FORMULAE}.tmp" || true
+            mv "${FORMULAE}.tmp" "$FORMULAE"
+          fi
+          if [ "$kind" != "formula" ]; then
+            grep -Fxv "$arg" "$CASKS" > "${CASKS}.tmp" || true
+            mv "${CASKS}.tmp" "$CASKS"
+          fi
+          ;;
+      esac
+    done
+    exit 0
+    ;;
+  list)
+    if [ "${1:-}" = "--full-name" ]; then
+      cat "$FORMULAE" "$CASKS"
+      exit 0
+    fi
+    if [ "${1:-}" = "--versions" ]; then
+      kind="${2:-}"
+      pkg="${3:-}"
+      target="$FORMULAE"
+      if [ "$kind" = "--cask" ]; then target="$CASKS"; fi
+      if grep -Fxq "$pkg" "$target"; then
+        printf '%%s 1.0.0\n' "$pkg"
+        exit 0
+      fi
+      exit 1
+    fi
+    cat "$FORMULAE" "$CASKS"
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+`, h.logFile, h.tapsFile, h.pkgsFile, h.casksFile)
+
+	brewPath := filepath.Join(binDir, "brew")
+	Expect(os.WriteFile(brewPath, []byte(script), 0o755)).To(Succeed())
+
+	GinkgoT().Setenv("PATH", binDir+":/usr/bin:/bin")
+	GinkgoT().Setenv("HOME", homeDir)
+	GinkgoT().Setenv("XDG_DATA_HOME", dataHome)
+	GinkgoT().Setenv("NONINTERACTIVE", "")
+	GinkgoT().Setenv("HOMEBREW_NO_ANALYTICS", "")
+	GinkgoT().Setenv("HOMEBREW_NO_AUTO_UPDATE", "")
+	GinkgoT().Setenv("HOMEBREW_CASK_OPTS", "")
+
+	return h
+}
+
+func (h *fakeBrewHarness) seedTaps(taps ...string) {
+	var lines []string
+	for _, t := range taps {
+		lines = append(lines, strings.ToLower(t))
+	}
+	Expect(os.WriteFile(h.tapsFile, []byte(strings.Join(lines, "\n")+"\n"), 0o600)).To(Succeed())
+}
+
+func (h *fakeBrewHarness) seedFormulae(pkgs ...string) {
+	Expect(os.WriteFile(h.pkgsFile, []byte(strings.Join(pkgs, "\n")+"\n"), 0o600)).To(Succeed())
+}
+
+func (h *fakeBrewHarness) seedCasks(casks ...string) {
+	Expect(os.WriteFile(h.casksFile, []byte(strings.Join(casks, "\n")+"\n"), 0o600)).To(Succeed())
+}
+
+func (h *fakeBrewHarness) calls() []fakeBrewCall {
+	data, err := os.ReadFile(h.logFile)
+	Expect(err).NotTo(HaveOccurred())
+	raw := strings.TrimRight(string(data), "\r\n")
+	if raw == "" {
+		return nil
+	}
+	var out []fakeBrewCall
+	for _, line := range strings.Split(raw, "\n") {
+		parts := strings.SplitN(line, "\t", 5)
+		Expect(parts).To(HaveLen(5))
+		var args []string
+		if parts[4] != "" {
+			args = strings.Split(parts[4], "\x1f")
+		}
+		out = append(out, fakeBrewCall{
+			NonInteract:  parts[0],
+			NoAnalytics:  parts[1],
+			NoAutoUpdate: parts[2],
+			CaskOpts:     parts[3],
+			Args:         args,
+		})
+	}
+	return out
+}
+
+func (h *fakeBrewHarness) resetLog() {
+	Expect(os.WriteFile(h.logFile, nil, 0o600)).To(Succeed())
+}
+
+func (h *fakeBrewHarness) ownershipPath() string {
+	return filepath.Join(h.dataHome, "devex", "package-manager-brew", "ownership.json")
+}
+
+func (h *fakeBrewHarness) readOwnedTaps() []string {
+	data, err := os.ReadFile(h.ownershipPath())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	Expect(err).NotTo(HaveOccurred())
+	var state struct {
+		Version int                       `json:"version"`
+		Taps    map[string]map[string]any `json:"taps"`
+	}
+	Expect(json.Unmarshal(data, &state)).To(Succeed())
+	out := make([]string, 0, len(state.Taps))
+	for name := range state.Taps {
+		out = append(out, name)
+	}
+	return out
+}
+
+var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
+	var (
+		harness *fakeBrewHarness
+		plugin  *BrewPlugin
+	)
+
+	BeforeEach(func() {
+		harness = newFakeBrewHarness()
+		plugin = NewBrewPlugin()
+	})
+
+	Describe("tap lifecycle and deduplication", func() {
+		It("taps each unique missing tap once per call across settings and items, with NONINTERACTIVE=1", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Settings(map[string]any{
+					"taps": []map[string]any{
+						{"name": "corp/tools", "url": "https://git.corp.example/homebrew-tools.git"},
+						{"name": "anomalyco/tap"},
+					},
+				}).
+				Items(
+					map[string]any{
+						"id":       "opencode",
+						"packages": []string{"anomalyco/tap/opencode"},
+						"tap":      map[string]any{"name": "anomalyco/tap"},
+					},
+					map[string]any{
+						"id":       "opencode-helper",
+						"packages": []string{"anomalyco/tap/helper"},
+						"tap":      map[string]any{"name": "AnomalyCo/tap"},
+					},
+					map[string]any{
+						"id":       "orca",
+						"packages": []string{"stablyai/orca/orca"},
+						"cask":     true,
+						"tap":      map[string]any{"name": "stablyai/orca"},
+					},
+				).
+				Build()
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+
+			calls := harness.calls()
+			var tapListCalls, tapAddCalls [][]string
+			for _, c := range calls {
+				if len(c.Args) == 1 && c.Args[0] == "tap" {
+					tapListCalls = append(tapListCalls, c.Args)
+				}
+				if len(c.Args) >= 2 && c.Args[0] == "tap" {
+					Expect(c.NonInteract).To(Equal("1"))
+					tapAddCalls = append(tapAddCalls, c.Args)
+				}
+			}
+			Expect(tapListCalls).To(HaveLen(1))
+			Expect(tapAddCalls).To(Equal([][]string{
+				{"tap", "corp/tools", "https://git.corp.example/homebrew-tools.git"},
+				{"tap", "anomalyco/tap"},
+				{"tap", "stablyai/orca"},
+			}))
+			Expect(harness.readOwnedTaps()).To(ConsistOf("corp/tools", "anomalyco/tap", "stablyai/orca"))
+		})
+
+		It("never records or untaps a pre-existing user tap", func() {
+			harness.seedTaps("anomalyco/tap")
+
+			installReq := sdktest.NewRequest(sdk.CommandInstall).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "anomalyco/tap"},
+				}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, installReq)
+			Expect(err).NotTo(HaveOccurred())
+
+			for _, c := range harness.calls() {
+				if len(c.Args) >= 2 && c.Args[0] == "tap" {
+					Fail(fmt.Sprintf("unexpected brew tap add call: %v", c.Args))
+				}
+			}
+			Expect(harness.readOwnedTaps()).To(BeEmpty())
+
+			harness.resetLog()
+			uninstallReq := sdktest.NewRequest(sdk.CommandUninstall).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "anomalyco/tap"},
+				}).
+				Build()
+			_, err = sdktest.RunProvider(context.Background(), plugin, uninstallReq)
+			Expect(err).NotTo(HaveOccurred())
+
+			for _, c := range harness.calls() {
+				Expect(c.Args[0]).NotTo(Equal("untap"))
+			}
+		})
+
+		It("untaps a DevEx-owned tap on uninstall only when unused and not in settings.taps, without --force", func() {
+			installReq := sdktest.NewRequest(sdk.CommandInstall).
+				Items(
+					map[string]any{
+						"id":       "kilo",
+						"packages": []string{"Kilo-Org/tap/kilo"},
+						"tap":      map[string]any{"name": "Kilo-Org/tap"},
+					},
+					map[string]any{
+						"id":       "opencode",
+						"packages": []string{"anomalyco/tap/opencode"},
+						"tap":      map[string]any{"name": "anomalyco/tap"},
+					},
+				).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, installReq)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(harness.readOwnedTaps()).To(ConsistOf("kilo-org/tap", "anomalyco/tap"))
+
+			// Seed a second formula still installed from kilo-org/tap and a cask still installed from anomalyco/tap.
+			harness.seedFormulae("Kilo-Org/tap/kilo", "kilo-org/tap/other-tool", "anomalyco/tap/opencode")
+			harness.seedCasks("anomalyco/tap/other-cask")
+			harness.resetLog()
+
+			// Uninstall kilo -> kilo-org/tap is still used by other-tool, must NOT untap.
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).
+				Item(map[string]any{
+					"id":       "kilo",
+					"packages": []string{"Kilo-Org/tap/kilo"},
+					"tap":      map[string]any{"name": "Kilo-Org/tap"},
+				}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			for _, c := range harness.calls() {
+				Expect(c.Args[0]).NotTo(Equal("untap"))
+			}
+			Expect(harness.readOwnedTaps()).To(ConsistOf("kilo-org/tap", "anomalyco/tap"))
+
+			// Uninstall opencode while anomalyco/tap/other-cask is still installed -> must NOT untap.
+			harness.resetLog()
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "anomalyco/tap"},
+				}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			for _, c := range harness.calls() {
+				Expect(c.Args[0]).NotTo(Equal("untap"))
+			}
+			Expect(harness.readOwnedTaps()).To(ConsistOf("kilo-org/tap", "anomalyco/tap"))
+
+			// Clear the extra cask so only settings.taps protects anomalyco/tap.
+			harness.seedCasks()
+
+			// Uninstall opencode with anomalyco/tap in settings.taps -> must NOT untap.
+			harness.resetLog()
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).
+				Settings(map[string]any{
+					"taps": []map[string]any{{"name": "anomalyco/tap"}},
+				}).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "anomalyco/tap"},
+				}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			for _, c := range harness.calls() {
+				Expect(c.Args[0]).NotTo(Equal("untap"))
+			}
+			Expect(harness.readOwnedTaps()).To(ConsistOf("kilo-org/tap", "anomalyco/tap"))
+
+			// Now remove opencode without settings.taps -> anomalyco/tap has no installed formulae/casks -> untap without --force.
+			harness.resetLog()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "anomalyco/tap"},
+				}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			var untapCalls [][]string
+			for _, c := range harness.calls() {
+				if len(c.Args) > 0 && c.Args[0] == "untap" {
+					Expect(c.Args).NotTo(ContainElement("--force"))
+					Expect(c.NonInteract).To(Equal("1"))
+					untapCalls = append(untapCalls, c.Args)
+				}
+			}
+			Expect(untapCalls).To(Equal([][]string{{"untap", "anomalyco/tap"}}))
+			Expect(harness.readOwnedTaps()).To(ConsistOf("kilo-org/tap"))
+			Expect(resp.Results[0].Changes).To(ContainElement(sdk.Change{
+				Kind:   "repository",
+				Action: "removed",
+				Name:   "anomalyco/tap",
+			}))
+		})
+
+		It("taps settings.taps before the first install on ensure-installed", func() {
+			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+				Settings(map[string]any{
+					"taps": []map[string]any{{"name": "corp/tools"}},
+				}).
+				Item(map[string]any{
+					"id":       "ripgrep",
+					"packages": []string{"ripgrep"},
+				}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+
+			calls := harness.calls()
+			tapIdx, installIdx := -1, -1
+			for i, c := range calls {
+				if len(c.Args) == 2 && c.Args[0] == "tap" && c.Args[1] == "corp/tools" {
+					tapIdx = i
+				}
+				if len(c.Args) >= 2 && c.Args[0] == "install" {
+					installIdx = i
+				}
+			}
+			Expect(tapIdx).To(BeNumerically(">=", 0))
+			Expect(installIdx).To(BeNumerically(">", tapIdx))
+		})
+	})
+
+	Describe("tap validation and tap-qualified packages", func() {
+		It("rejects a tap-qualified package without a declared tap", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+				}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("anomalyco/tap"))
+			Expect(harness.calls()).To(BeEmpty())
+		})
+
+		It("rejects a tap-qualified package with a mismatched tap", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "other/tap"},
+				}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("anomalyco/tap"))
+			Expect(harness.calls()).To(BeEmpty())
+		})
+
+		DescribeTable("rejects invalid tap names and non-HTTPS tap URLs",
+			func(tap map[string]any) {
+				req := sdktest.NewRequest(sdk.CommandInstall).
+					Item(map[string]any{
+						"id":       "tool",
+						"packages": []string{"tool"},
+						"tap":      tap,
+					}).
+					Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).To(HaveOccurred())
+				Expect(harness.calls()).To(BeEmpty())
+			},
+			Entry("missing name", map[string]any{"url": "https://example.com/tap.git"}),
+			Entry("no slash", map[string]any{"name": "justone"}),
+			Entry("two slashes", map[string]any{"name": "a/b/c"}),
+			Entry("homebrew- prefix not stripped", map[string]any{"name": "user/homebrew-tools"}),
+			Entry("http url", map[string]any{"name": "user/tools", "url": "http://example.com/tap.git"}),
+			Entry("ssh url", map[string]any{"name": "user/tools", "url": "ssh://git@example.com/tap.git"}),
+			Entry("file url", map[string]any{"name": "user/tools", "url": "file:///tmp/tap"}),
+			Entry("leading dash", map[string]any{"name": "-user/tools"}),
+		)
+	})
+
+	Describe("plugin-wide settings environment and cask_options allowlist", func() {
+		It("passes HOMEBREW_NO_ANALYTICS=1 when analytics is false without calling brew analytics off", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Settings(map[string]any{
+					"analytics":      false,
+					"no_auto_update": true,
+				}).
+				Item(map[string]any{
+					"id":       "git",
+					"packages": []string{"git"},
+				}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+
+			calls := harness.calls()
+			Expect(calls).To(HaveLen(1))
+			Expect(calls[0].Args).To(Equal([]string{"install", "git"}))
+			Expect(calls[0].NoAnalytics).To(Equal("1"))
+			Expect(calls[0].NoAutoUpdate).To(Equal("1"))
+			Expect(calls[0].CaskOpts).To(BeEmpty())
+		})
+
+		It("passes allowlisted cask_options via HOMEBREW_CASK_OPTS for cask operations only", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Settings(map[string]any{
+					"cask_options": []string{"--appdir=/Applications", "--fontdir=~/Library/Fonts", "--language=en", "--require-sha", "--no-binaries"},
+				}).
+				Items(
+					map[string]any{
+						"id":       "git",
+						"packages": []string{"git"},
+					},
+					map[string]any{
+						"id":       "ghostty",
+						"packages": []string{"ghostty"},
+						"cask":     true,
+					},
+				).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+
+			calls := harness.calls()
+			Expect(calls).To(HaveLen(2))
+			Expect(calls[0].Args).To(Equal([]string{"install", "git"}))
+			Expect(calls[0].CaskOpts).To(BeEmpty())
+			Expect(calls[1].Args).To(Equal([]string{"install", "--cask", "ghostty"}))
+			Expect(calls[1].CaskOpts).To(Equal("--appdir=/Applications --fontdir=~/Library/Fonts --language=en --require-sha --no-binaries"))
+		})
+
+		DescribeTable("rejects disallowed cask_options without running brew",
+			func(opt string) {
+				req := sdktest.NewRequest(sdk.CommandInstall).
+					Settings(map[string]any{
+						"cask_options": []string{opt},
+					}).
+					Item(map[string]any{
+						"id":       "ghostty",
+						"packages": []string{"ghostty"},
+						"cask":     true,
+					}).
+					Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).To(HaveOccurred())
+				Expect(harness.calls()).To(BeEmpty())
+			},
+			Entry("no-quarantine", "--no-quarantine"),
+			Entry("force", "--force"),
+			Entry("adopt", "--adopt"),
+			Entry("empty appdir", "--appdir="),
+			Entry("appdir with spaces", "--appdir=/tmp/my apps"),
+			Entry("appdir path traversal", "--appdir=/tmp/../etc"),
+			Entry("unknown dir option", "--evildir=/tmp"),
+			Entry("shell injection in language", "--language=en;id"),
+		)
+	})
+
+	Describe("dry-run and describe", func() {
+		It("plans tap and package changes on dry-run without running brew", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Settings(map[string]any{
+					"taps": []map[string]any{{"name": "corp/tools", "url": "https://git.corp.example/tools.git"}},
+				}).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "anomalyco/tap"},
+				}).
+				DryRun(true).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(harness.calls()).To(BeEmpty())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(resp.Results[0].Changes).To(ContainElements(
+				sdk.Change{Kind: "repository", Action: "tap", Name: "corp/tools", Detail: map[string]any{"url": "https://git.corp.example/tools.git"}},
+				sdk.Change{Kind: "repository", Action: "tap", Name: "anomalyco/tap"},
+				sdk.Change{Kind: "package", Action: "install", Name: "anomalyco/tap/opencode"},
+			))
+
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Validate()).To(Succeed())
+			Expect(desc.Actions).To(ContainElements(
+				WithTransform(func(a sdk.PlannedAction) [2]string { return [2]string{string(a.Kind), a.Target} }, Equal([2]string{string(sdk.ActionRepository), "corp/tools"})),
+				WithTransform(func(a sdk.PlannedAction) [2]string { return [2]string{string(a.Kind), a.Target} }, Equal([2]string{string(sdk.ActionRepository), "anomalyco/tap"})),
+				WithTransform(func(a sdk.PlannedAction) [2]string { return [2]string{string(a.Kind), a.Target} }, Equal([2]string{string(sdk.ActionPackage), "anomalyco/tap/opencode"})),
+			))
+			Expect(harness.calls()).To(BeEmpty())
+
+			ensureReq := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+				Settings(map[string]any{
+					"taps": []map[string]any{{"name": "corp/tools"}},
+				}).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "anomalyco/tap"},
+				}).
+				DryRun(true).
+				Build()
+			ensureResp, err := sdktest.RunProvider(context.Background(), plugin, ensureReq)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ensureResp.Results).To(HaveLen(1))
+			Expect(ensureResp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(ensureResp.Results[0].Changes).To(ContainElements(
+				sdk.Change{Kind: "repository", Action: "tap", Name: "corp/tools"},
+				sdk.Change{Kind: "repository", Action: "tap", Name: "anomalyco/tap"},
+			))
+			Expect(harness.calls()).To(BeEmpty())
+		})
+	})
+
+	Describe("schema annotations", func() {
+		It("publishes item and settings schemas with x-devex-source annotations on tap fields", func() {
+			info := plugin.Info()
+			Expect(info.Schemas).To(ConsistOf("item", "settings"))
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).NotTo(BeEmpty())
+
+			var doc map[string]any
+			Expect(json.Unmarshal(resp.Results[0].Data, &doc)).To(Succeed())
+			props := doc["properties"].(map[string]any)
+
+			itemProps := props["item"].(map[string]any)["properties"].(map[string]any)
+			tapProps := itemProps["tap"].(map[string]any)["properties"].(map[string]any)
+			Expect(tapProps["name"].(map[string]any)[sdk.AnnotationSource]).To(Equal("tap"))
+			Expect(tapProps["url"].(map[string]any)[sdk.AnnotationSource]).To(Equal("url"))
+
+			settingsProps := props["settings"].(map[string]any)["properties"].(map[string]any)
+			tapsItemProps := settingsProps["taps"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+			Expect(tapsItemProps["name"].(map[string]any)[sdk.AnnotationSource]).To(Equal("tap"))
+			Expect(tapsItemProps["url"].(map[string]any)[sdk.AnnotationSource]).To(Equal("url"))
+			for _, k := range []string{"analytics", "no_auto_update", "cask_options", "enabled"} {
+				Expect(settingsProps).To(HaveKey(k))
+			}
+		})
+	})
+})

@@ -22,18 +22,18 @@ type operationContract struct {
 }
 
 var brewContracts = []operationContract{
-	{name: "install batch", command: sdk.CommandInstall, req: brewReq(sdk.CommandInstall, nil, "git", "wget"), argv: []string{"install", "git", "wget"}, noninteractive: true},
-	{name: "install cask", command: sdk.CommandInstall, req: brewReq(sdk.CommandInstall, map[string]any{"cask": true}, "firefox"), argv: []string{"install", "--cask", "firefox"}, noninteractive: true},
-	{name: "install formula", command: sdk.CommandInstall, req: brewReq(sdk.CommandInstall, map[string]any{"formula": true}, "docker"), argv: []string{"install", "--formula", "docker"}, noninteractive: true},
-	{name: "ensure-installed present", command: sdk.CommandEnsureInstalled, req: brewReq(sdk.CommandEnsureInstalled, nil, "git"), argv: []string{"list", "--versions", "--formula", "git"}},
-	{name: "uninstall batch", command: sdk.CommandUninstall, req: brewReq(sdk.CommandUninstall, nil, "git", "wget"), argv: []string{"uninstall", "git", "wget"}, noninteractive: true},
-	{name: "uninstall cask", command: sdk.CommandUninstall, req: brewReq(sdk.CommandUninstall, map[string]any{"cask": true}, "firefox"), argv: []string{"uninstall", "--cask", "firefox"}, noninteractive: true},
-	{name: "is-installed cask", command: sdk.CommandIsInstalled, req: brewReq(sdk.CommandIsInstalled, map[string]any{"cask": true}, "firefox"), argv: []string{"list", "--versions", "--cask", "firefox"}},
-	{name: "is-installed formula", command: sdk.CommandIsInstalled, req: brewReq(sdk.CommandIsInstalled, nil, "git"), argv: []string{"list", "--versions", "--formula", "git"}},
+	{name: "install batch", command: sdk.CommandInstall, req: brewTypedReq(sdk.CommandInstall, false, false, "git", "wget"), argv: []string{"install", "git", "wget"}, noninteractive: true},
+	{name: "install cask", command: sdk.CommandInstall, req: brewTypedReq(sdk.CommandInstall, true, false, "firefox"), argv: []string{"install", "--cask", "firefox"}, noninteractive: true},
+	{name: "install formula", command: sdk.CommandInstall, req: brewTypedReq(sdk.CommandInstall, false, true, "docker"), argv: []string{"install", "--formula", "docker"}, noninteractive: true},
+	{name: "ensure-installed present", command: sdk.CommandEnsureInstalled, req: brewTypedReq(sdk.CommandEnsureInstalled, false, false, "git"), argv: []string{"list", "--versions", "--formula", "git"}},
+	{name: "uninstall batch", command: sdk.CommandUninstall, req: brewTypedReq(sdk.CommandUninstall, false, false, "git", "wget"), argv: []string{"uninstall", "git", "wget"}, noninteractive: true},
+	{name: "uninstall cask", command: sdk.CommandUninstall, req: brewTypedReq(sdk.CommandUninstall, true, false, "firefox"), argv: []string{"uninstall", "--cask", "firefox"}, noninteractive: true},
+	{name: "is-installed cask", command: sdk.CommandIsInstalled, req: brewTypedReq(sdk.CommandIsInstalled, true, false, "firefox"), argv: []string{"list", "--versions", "--cask", "firefox"}},
+	{name: "is-installed formula", command: sdk.CommandIsInstalled, req: brewTypedReq(sdk.CommandIsInstalled, false, false, "git"), argv: []string{"list", "--versions", "--formula", "git"}},
 	{name: "update", command: "update", req: sdktest.NewRequest("update").Build(), argv: []string{"update"}, noninteractive: true},
 	{name: "upgrade all", command: sdk.CommandUpgrade, req: sdktest.NewRequest(sdk.CommandUpgrade).Build(), argv: []string{"upgrade"}, noninteractive: true},
-	{name: "upgrade cask", command: sdk.CommandUpgrade, req: brewReq(sdk.CommandUpgrade, map[string]any{"cask": true}, "firefox"), argv: []string{"upgrade", "--cask", "firefox"}, noninteractive: true},
-	{name: "search", command: "search", req: brewReq("search", nil, "json", "parser"), argv: []string{"search", "json parser"}},
+	{name: "upgrade cask", command: sdk.CommandUpgrade, req: brewTypedReq(sdk.CommandUpgrade, true, false, "firefox"), argv: []string{"upgrade", "--cask", "firefox"}, noninteractive: true},
+	{name: "search", command: "search", req: brewTypedReq("search", false, false, "json", "parser"), argv: []string{"search", "json parser"}},
 	{name: "list", command: sdk.CommandList, req: sdktest.NewRequest(sdk.CommandList).Build(), argv: []string{"list"}},
 }
 
