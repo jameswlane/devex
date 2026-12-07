@@ -336,9 +336,6 @@ func CrossPlatformAppFromLegacy(legacy types.AppConfig) types.CrossPlatformApp {
 	if legacy.DownloadURL != "" {
 		opts["url"] = legacy.DownloadURL
 	}
-	if len(legacy.AptSources) > 0 {
-		opts["apt_sources"] = legacy.AptSources
-	}
 	if len(legacy.CleanupFiles) > 0 {
 		opts["cleanup_files"] = legacy.CleanupFiles
 	}

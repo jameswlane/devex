@@ -30,21 +30,6 @@ var _ = Describe("AppConfig", func() {
 			Expect(err.Error()).To(ContainSubstring("install method is required"))
 		})
 
-		It("returns an error if APT sources are invalid", func() {
-			app := types.AppConfig{
-				BaseConfig: types.BaseConfig{
-					Name: "TestApp",
-				},
-				InstallMethod: "apt",
-				AptSources: []types.AptSource{
-					{SourceRepo: "", SourceName: ""},
-				},
-			}
-			err := app.Validate()
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("APT source at index 0 must have repo and list_file defined"))
-		})
-
 		It("validates successfully with valid fields", func() {
 			app := types.AppConfig{
 				BaseConfig: types.BaseConfig{
@@ -106,24 +91,6 @@ var _ = Describe("Font", func() {
 			err := font.Validate()
 			Expect(err).ToNot(HaveOccurred())
 		})
-	})
-})
-
-var _ = Describe("AptSource", func() {
-	It("allows creation with all fields", func() {
-		source := types.AptSource{
-			KeySource:      "https://example.com/key",
-			KeyName:        "example-key",
-			SourceRepo:     "http://example.com/repo",
-			SourceName:     "example-repo",
-			RequireDearmor: true,
-		}
-
-		Expect(source.KeySource).To(Equal("https://example.com/key"))
-		Expect(source.KeyName).To(Equal("example-key"))
-		Expect(source.SourceRepo).To(Equal("http://example.com/repo"))
-		Expect(source.SourceName).To(Equal("example-repo"))
-		Expect(source.RequireDearmor).To(BeTrue())
 	})
 })
 

@@ -76,6 +76,12 @@ var _ = Describe("APT v2 plugin binary end-to-end transport", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(schemaResp.Results).NotTo(BeEmpty())
 
+		// --schema CLI flag emits x-devex-source annotations for uri and key_url.
+		schemaOut, err := exec.CommandContext(ctx, binPath, "--schema").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(schemaOut))
+		Expect(string(schemaOut)).To(ContainSubstring(`"x-devex-source": "repository"`))
+		Expect(string(schemaOut)).To(ContainSubstring(`"x-devex-source": "key"`))
+
 		// Plugin refuses requests with mismatched api_version.
 		badReq := sdk.NewRequest(sdk.CommandIsInstalled)
 		badReq.APIVersion = sdk.APIVersion + 1

@@ -16,9 +16,9 @@ install:
     platforms: [linux]
     apt:
       packages: [typora]
-      options:
-        apt_sources:
-          - key_source: https://typora.io/linux/public-key.asc
-            key_name: /etc/apt/trusted.gpg.d/typora.asc
-            source_repo: deb https://typora.io/linux ./
-            source_name: /etc/apt/sources.list.d/typora.list
+      sources:
+        - name: typora
+          uri: https://typora.io/linux
+          suites: [./]
+          key_url: https://typora.io/linux/public-key.asc
+          key_fingerprint: 4AC441BE68B4ADAB7439FBF9BA300B7755AFCFAE

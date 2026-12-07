@@ -90,7 +90,6 @@ var _ = Describe("Plan digests", func() {
 		Entry("offline", agentapi.ExecutionPolicy{InstallConcurrency: 1, Offline: true}),
 		Entry("cache bypass", agentapi.ExecutionPolicy{InstallConcurrency: 1, NoCache: true}),
 		Entry("plugin downloads", agentapi.ExecutionPolicy{InstallConcurrency: 1, SkipPluginDownload: true}),
-		Entry("APT list age", agentapi.ExecutionPolicy{InstallConcurrency: 1, AptListsMaxAge: "0s"}),
 	)
 
 	It("returns the selected roots and merged settings it was computed from", func() {

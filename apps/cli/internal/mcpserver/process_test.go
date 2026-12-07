@@ -272,7 +272,7 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 	}, SpecTimeout(2*time.Minute))
 
 	It("starts without installer tools and writes nothing when value-taking global flags precede the command", func(ctx SpecContext) {
-		serve(ctx, GinkgoT().TempDir(), "--install-concurrency", "1", "--apt-lists-max-age", "15m", "--log-level", "error")
+		serve(ctx, GinkgoT().TempDir(), "--install-concurrency", "1", "--log-level", "error")
 	}, SpecTimeout(2*time.Minute))
 })
 

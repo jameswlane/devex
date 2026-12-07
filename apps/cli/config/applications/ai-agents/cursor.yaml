@@ -7,10 +7,6 @@ desktop_environments:
 depends_on:
   - curl
   - gpg
-hooks:
-  pre_install:
-    - scope: system
-      shell: echo "cursor cursor/add-cursor-repo boolean false" | debconf-set-selections
 verify:
   binary: cursor
 install:
@@ -23,12 +19,15 @@ install:
     official: true
     apt:
       packages: [cursor]
+      sources:
+        - name: cursor
+          uri: https://downloads.cursor.com/aptrepo
+          suites: [stable]
+          components: [main]
+          arch: [amd64, arm64]
+          key_url: https://downloads.cursor.com/keys/anysphere.asc
+          key_fingerprint: 380FF4BCDC34A4BD92A3565342A1772E62E492D6
+      debconf:
+        - cursor cursor/add-cursor-repo boolean false
       options:
-        apt_sources:
-          - key_source: https://downloads.cursor.com/keys/anysphere.asc
-            key_name: /etc/apt/keyrings/cursor.gpg
-            key_fingerprint: 380FF4BCDC34A4BD92A3565342A1772E62E492D6
-            require_dearmor: true
-            source_repo: deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/cursor.gpg] https://downloads.cursor.com/aptrepo stable main
-            source_name: /etc/apt/sources.list.d/cursor.list
         uninstall_command: cursor

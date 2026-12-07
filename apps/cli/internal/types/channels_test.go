@@ -221,10 +221,8 @@ var _ = Describe("Application install channels", func() {
 						Platforms: []string{"linux"},
 						Config: map[string]any{
 							"packages": []string{"editor"},
-							"options": map[string]any{
-								"apt_sources": []types.AptSource{
-									{SourceRepo: "deb [arch=%ARCHITECTURE%] https://example.invalid stable main"},
-								},
+							"sources": []any{
+								map[string]any{"name": "editor", "uri": "https://example.invalid"},
 							},
 						},
 					},
@@ -232,7 +230,7 @@ var _ = Describe("Application install channels", func() {
 			}
 			selectedApt, err := aptApp.WithChannel("apt")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(selectedApt.SelectedOption().AptSources()[0].SourceRepo).To(ContainSubstring("arch=amd64"))
+			Expect(selectedApt.SelectedOption().HasProviderSources()).To(BeTrue())
 
 			DeferCleanup(types.PinCatalogOSForTesting("darwin"))
 			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "darwin", Distribution: "macos", Architecture: "arm64"}))

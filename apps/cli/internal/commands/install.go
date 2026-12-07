@@ -426,7 +426,6 @@ func currentExecutionPolicy() agentapi.ExecutionPolicy {
 		Offline:            viper.GetBool("offline"),
 		NoCache:            viper.GetBool("no-cache"),
 		SkipPluginDownload: viper.GetBool("skip-plugin-download"),
-		AptListsMaxAge:     viper.GetDuration("apt-lists-max-age").String(),
 	}
 }
 
@@ -505,7 +504,6 @@ func pinExecution(snapshot agentapi.ExecutionSnapshot) error {
 	viper.Set("offline", policy.Offline)
 	viper.Set("no-cache", policy.NoCache)
 	viper.Set("skip-plugin-download", policy.SkipPluginDownload)
-	viper.Set("apt-lists-max-age", policy.AptListsMaxAge)
 	viper.Set("plugin.public-key", snapshot.Trust.PluginPublicKey)
 	// The environment variable takes precedence over config.yaml, which plugin
 	// bootstrap would otherwise read again.

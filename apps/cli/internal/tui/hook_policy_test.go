@@ -8,23 +8,34 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("Interactive hook policy", func() {
-	var recorder *sdktest.Recorder
+	var (
+		recorder      *sdktest.Recorder
+		providerCalls int
+	)
 	BeforeEach(func() {
 		original := utils.CommandExec
 		DeferCleanup(func() { utils.CommandExec = original })
 		utils.CommandExec = utils.OSCommandExecutor{}
 		recorder = sdktest.NewRecorder(GinkgoT(), "bash", "env", "apt-get")
+		providerCalls = 0
+		origProvider := runProviderRequest
+		runProviderRequest = func(_ context.Context, _ string, _ sdk.Request) (sdk.Response, error) {
+			providerCalls++
+			return sdk.Response{}, nil
+		}
+		DeferCleanup(func() { runProviderRequest = origProvider })
 	})
 
 	It("blocks unmet requirements before pre-install hooks or packages", func() {
 		GinkgoT().Setenv("DEVEX_MISSING_REQUIREMENT_TEST", "")
-		app := aptApp("example", "example")
+		app := providerApp("example", "apt", "example")
 		app.Hooks.PreInstall = []types.InstallCommand{{Shell: "echo mutated"}}
 		app.SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
 		installer := &StreamingInstaller{}
@@ -32,11 +43,12 @@ var _ = Describe("Interactive hook policy", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("system requirements failed"), ContainSubstring("DEVEX_MISSING_REQUIREMENT_TEST"))))
 		Expect(recorder.Calls("bash")).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
+		Expect(providerCalls).To(BeZero())
 	})
 
 	It("blocks requirements in the modular installer before hooks", func() {
 		GinkgoT().Setenv("DEVEX_MISSING_REQUIREMENT_TEST", "")
-		app := aptApp("example", "example")
+		app := providerApp("example", "apt", "example")
 		app.Hooks.PreInstall = []types.InstallCommand{{Shell: "echo mutated"}}
 		app.SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
 		installer := &RefactoredStreamingInstaller{}
@@ -46,7 +58,7 @@ var _ = Describe("Interactive hook policy", func() {
 	})
 
 	DescribeTable("rejects hooks with actionable errors before any execution", func(scope string) {
-		app := aptApp("example", "example")
+		app := providerApp("example", "apt", "example")
 		app.Hooks.PreInstall = []types.InstallCommand{{Scope: scope, Shell: "echo ok; rm -rf /"}}
 		installer := &StreamingInstaller{}
 		err := installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})
@@ -54,11 +66,11 @@ var _ = Describe("Interactive hook policy", func() {
 		Expect(recorder.Calls("bash")).To(BeEmpty())
 		Expect(recorder.Calls("env")).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
-		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		Expect(providerCalls).To(BeZero())
 	}, Entry("user", "user"), Entry("system", "system"))
 
 	It("returns post-install policy rejections instead of treating them as optional runtime failures", func() {
-		app := aptApp("example", "example")
+		app := providerApp("example", "apt", "example")
 		app.Hooks.PostInstall = []types.InstallCommand{{Shell: "echo ok; rm -rf /"}}
 		installer := &StreamingInstaller{repo: &MockRepository{}, ctx: context.Background(), config: DefaultInstallerConfig(), executor: NewDefaultCommandExecutor()}
 		err := installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})
@@ -67,7 +79,7 @@ var _ = Describe("Interactive hook policy", func() {
 	})
 
 	DescribeTable("fails the app when a post-install command matches a dangerous pattern", func(command, pattern string) {
-		app := aptApp("example", "example")
+		app := providerApp("example", "apt", "example")
 		app.Hooks.PostInstall = []types.InstallCommand{{Command: command}}
 		installer := &StreamingInstaller{repo: &MockRepository{}, ctx: context.Background(), config: DefaultInstallerConfig(), executor: NewDefaultCommandExecutor()}
 		err := installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})
@@ -81,7 +93,7 @@ var _ = Describe("Interactive hook policy", func() {
 		settings := config.CrossPlatformSettings{Security: config.SecurityConfigField{Level: 1, AppSpecificOverrides: map[string][]config.SecurityOverrideField{
 			"example": {{Pattern: `^curl https://example\.test/install \| bash$`, Reason: "reviewed hook"}},
 		}}}
-		app := aptApp("example", "example")
+		app := providerApp("example", "apt", "example")
 		app.Hooks.PreInstall = []types.InstallCommand{{Shell: script}}
 		installer := &StreamingInstaller{repo: &MockRepository{}, ctx: context.Background(), config: DefaultInstallerConfig(), executor: NewDefaultCommandExecutor()}
 		Expect(installer.InstallApp(context.Background(), app, settings)).To(Succeed())

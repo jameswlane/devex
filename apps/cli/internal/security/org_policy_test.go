@@ -108,20 +108,29 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "LazyGit", Install: []types.InstallOption{{Provider: "apt"}}})).To(MatchError(ContainSubstring("applications.deny")))
 		})
 
-		It("checks the repository URL inside an APT source line", func() {
+		It("checks every http(s) URL inside a provider section recursively", func() {
 			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://keys.example/"}}}
-			for _, line := range []string{
-				"deb https://repo.untrusted/apt stable main",
-				"deb [arch=amd64 signed-by=/etc/apt/keyrings/x.gpg] https://repo.untrusted/apt stable main",
-			} {
-				app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
-					Provider: "apt",
-					Config: map[string]any{"options": map[string]any{
-						"apt_sources": []types.AptSource{{KeySource: "https://keys.example/x.gpg", SourceRepo: line}},
-					}},
-				}}}
-				Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("https://repo.untrusted/apt")), line)
-			}
+			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"tool"},
+					"sources": []any{
+						map[string]any{
+							"name":            "tool",
+							"uri":             "https://repo.untrusted/apt",
+							"suites":          []string{"stable"},
+							"components":      []string{"main"},
+							"key_url":         "https://keys.example/x.gpg",
+							"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+						},
+					},
+				},
+			}}}
+			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("https://repo.untrusted/apt")))
+
+			// Disallowed key_url is also caught without knowing apt field names.
+			policyRepoOnly := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://repo.untrusted/"}}}
+			Expect(policyRepoOnly.CheckApp(app)).To(MatchError(ContainSubstring("https://keys.example/x.gpg")))
 		})
 
 		It("checks only the selected configuration, not unused options", func() {

@@ -58,7 +58,7 @@ var _ = Describe("Registry catalog", func() {
 		Expect(app.Install[0].Provider).To(Equal("apt"))
 		Expect(app.Install[0].Packages()).To(Equal([]string{"git"}))
 	})
-	It("keeps v2 install options, apt_sources, depends_on, and hooks", func() {
+	It("keeps v2 install options, sources, depends_on, and hooks", func() {
 		a := Application{Name: "tool", DesktopEnvironments: []string{"gnome"}, Platforms: map[string]json.RawMessage{
 			"depends_on": json.RawMessage(`["curl"]`),
 			"install": json.RawMessage(`[
@@ -72,9 +72,9 @@ var _ = Describe("Registry catalog", func() {
 					},
 					"apt": {
 						"packages": ["tool"],
+						"sources": [{"name": "tool", "uri": "https://example.invalid", "suites": ["stable"], "components": ["main"], "key_url": "https://example.invalid/key.gpg", "key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325"}],
 						"options": {
-							"uninstall_command": "tool",
-							"apt_sources": [{"key_source": "https://example.invalid/key.gpg", "key_name": "/etc/apt/keyrings/tool.gpg", "source_repo": "deb https://example.invalid stable main", "source_name": "/etc/apt/sources.list.d/tool.list"}]
+							"uninstall_command": "tool"
 						}
 					}
 				},
@@ -93,7 +93,7 @@ var _ = Describe("Registry catalog", func() {
 		Expect(app.Install[0].Provider).To(Equal("apt"))
 		Expect(app.Install[0].Official).To(BeTrue())
 		Expect(app.Install[0].UninstallCommand()).To(Equal("tool"))
-		Expect(app.Install[0].AptSources()).To(HaveLen(1))
+		Expect(app.Install[0].HasProviderSources()).To(BeTrue())
 		Expect(app.Install[0].Hooks.PreInstall).To(Equal([]types.InstallCommand{{Command: "prepare-tool", Shell: "bash", Sleep: 2}}))
 		Expect(app.Install[0].Hooks.PostInstall).To(Equal([]types.InstallCommand{{
 			Command:   "tool init",

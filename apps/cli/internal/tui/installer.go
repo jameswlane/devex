@@ -37,19 +37,17 @@ import (
 // Command constants for improved maintainability
 const (
 	// Package managers
-	CmdApt              = "apt"
-	CmdAptGet           = "apt-get"
-	CmdAptKey           = "apt-key"
-	CmdAptCache         = "apt-cache"
-	CmdAddAptRepository = "add-apt-repository"
-	CmdDpkg             = "dpkg"
-	CmdDnf              = "dnf"
-	CmdYum              = "yum"
-	CmdPacman           = "pacman"
-	CmdZypper           = "zypper"
-	CmdFlatpak          = "flatpak"
-	CmdSnap             = "snap"
-	CmdBrew             = "brew"
+	CmdApt      = "apt"
+	CmdAptGet   = "apt-get"
+	CmdAptCache = "apt-cache"
+	CmdDpkg     = "dpkg"
+	CmdDnf      = "dnf"
+	CmdYum      = "yum"
+	CmdPacman   = "pacman"
+	CmdZypper   = "zypper"
+	CmdFlatpak  = "flatpak"
+	CmdSnap     = "snap"
+	CmdBrew     = "brew"
 
 	// Development tools
 	CmdGit    = "git"
@@ -255,7 +253,7 @@ type StreamingInstaller struct {
 	progressManager     *progresspkg.ProgressManager     // Optional progress manager for enhanced tracking
 	postInstallMutex    sync.Mutex
 	postInstallWarnings []error
-	apt                 aptRunState // APT work shared by all apps in one run
+	batch               batchRunState // Shared batch state across apps in one run
 }
 
 // SecureString represents a string that should be scrubbed from memory to prevent
@@ -296,58 +294,56 @@ func (ss *SecureString) Clear() {
 //nolint:unused // Legacy code will be removed in next cleanup
 var (
 	allowedCommands = map[string]bool{
-		CmdApt:              true,
-		CmdAptGet:           true,
-		CmdAptKey:           true, // SECURITY: Added for GPG key management
-		CmdAptCache:         true, // SECURITY: Added for package information
-		CmdAddAptRepository: true, // SECURITY: Added for PPA management
-		CmdDpkg:             true,
-		CmdCurl:             true,
-		CmdWget:             true,
-		CmdGit:              true,
-		CmdDocker:           true,
-		CmdNpm:              true,
-		CmdPip:              true,
-		CmdPip3:             true,
-		CmdGo:               true,
-		CmdCargo:            true,
-		CmdFlatpak:          true,
-		CmdSnap:             true,
-		CmdDnf:              true,
-		CmdYum:              true,
-		CmdPacman:           true,
-		CmdZypper:           true,
-		CmdBrew:             true,
-		CmdMise:             true,
-		CmdBash:             true, // SECURITY: Added for script execution (curlpipe installs)
-		CmdSh:               true, // SECURITY: Added for basic shell execution
-		CmdMkdir:            true,
-		CmdCp:               true,
-		CmdMv:               true,
-		CmdChmod:            true,
-		CmdChown:            true,
-		"ln":                true,
-		"tar":               true,
-		"unzip":             true,
-		"gunzip":            true,
-		"echo":              true,
-		"cat":               true,
-		"which":             true,
-		"whereis":           true,
-		"id":                true,
-		"whoami":            true, // SECURITY: Added for repository source addition
-		"tee":               true, // SECURITY: Added for repository source addition
-		"sleep":             true, // SECURITY: Added for timing operations
-		"rm":                true, // SECURITY: Added for file removal (validated by dangerous patterns)
-		"gpg":               true, // SECURITY: Added for GPG key management
-		"gpg2":              true, // SECURITY: Added for GPG key management
-		"fastfetch":         true, // SECURITY: Added for system information
-		"neofetch":          true, // SECURITY: Added for system information
-		"systemctl":         true, // SECURITY: Added for service management
-		"usermod":           true, // SECURITY: Added for user management
-		"sudo":              true, // SECURITY: Added for privilege escalation (validated separately)
-		"nvim":              true, // SECURITY: Added for text editor
-		"gtk-launch":        true, // SECURITY: Added for application launching
+		CmdApt:       true,
+		CmdAptGet:    true,
+		CmdAptCache:  true, // SECURITY: Added for package information
+		CmdDpkg:      true,
+		CmdCurl:      true,
+		CmdWget:      true,
+		CmdGit:       true,
+		CmdDocker:    true,
+		CmdNpm:       true,
+		CmdPip:       true,
+		CmdPip3:      true,
+		CmdGo:        true,
+		CmdCargo:     true,
+		CmdFlatpak:   true,
+		CmdSnap:      true,
+		CmdDnf:       true,
+		CmdYum:       true,
+		CmdPacman:    true,
+		CmdZypper:    true,
+		CmdBrew:      true,
+		CmdMise:      true,
+		CmdBash:      true, // SECURITY: Added for script execution (curlpipe installs)
+		CmdSh:        true, // SECURITY: Added for basic shell execution
+		CmdMkdir:     true,
+		CmdCp:        true,
+		CmdMv:        true,
+		CmdChmod:     true,
+		CmdChown:     true,
+		"ln":         true,
+		"tar":        true,
+		"unzip":      true,
+		"gunzip":     true,
+		"echo":       true,
+		"cat":        true,
+		"which":      true,
+		"whereis":    true,
+		"id":         true,
+		"whoami":     true, // SECURITY: Added for repository source addition
+		"tee":        true, // SECURITY: Added for repository source addition
+		"sleep":      true, // SECURITY: Added for timing operations
+		"rm":         true, // SECURITY: Added for file removal (validated by dangerous patterns)
+		"gpg":        true, // SECURITY: Added for GPG key management
+		"gpg2":       true, // SECURITY: Added for GPG key management
+		"fastfetch":  true, // SECURITY: Added for system information
+		"neofetch":   true, // SECURITY: Added for system information
+		"systemctl":  true, // SECURITY: Added for service management
+		"usermod":    true, // SECURITY: Added for user management
+		"sudo":       true, // SECURITY: Added for privilege escalation (validated separately)
+		"nvim":       true, // SECURITY: Added for text editor
+		"gtk-launch": true, // SECURITY: Added for application launching
 	}
 
 	// dangerousPatterns are regex patterns for potentially dangerous command constructs
@@ -699,7 +695,7 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 		Apps     []types.CrossPlatformApp
 		Settings config.CrossPlatformSettings
 	}{apps, settings})
-	si.apt = aptRunState{listsPath: si.apt.listsPath, now: si.apt.now}
+	si.batch = batchRunState{}
 	si.analyzeInstallPlan(apps)
 	contexts := make(map[string]context.Context)
 	ctx = state.WithAuditApplications(ctx, contexts)
@@ -732,7 +728,7 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 		return si.preparePackageRun(ctx, allowed, settings.HomeDir)
 	}
 	return si.installationResult(runInstallLanes(ctx, apps, prepare, func(ctx context.Context, i int, app types.CrossPlatformApp) error {
-		if si.apt.has(si.apt.preinstalled, app.Name) {
+		if si.batch.has(si.batch.preinstalled, app.Name) {
 			outcomes.Record(app.Name, OutcomeSkipped, nil)
 			complete(app.Name, nil)
 			si.sendLog("INFO", fmt.Sprintf("%s is already installed; skipping", app.Name))
@@ -740,6 +736,15 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 				si.program.Send(AppCompleteMsg{AppName: app.Name, Skipped: true})
 			}
 			return nil
+		}
+		if batchErr := si.batch.errorFor(app.Name); batchErr != nil {
+			outcomes.Record(app.Name, installOutcome(ctx, batchErr), batchErr)
+			complete(app.Name, batchErr)
+			si.sendLog("ERROR", fmt.Sprintf("Failed to install %s: %v", app.Name, batchErr))
+			if si.program != nil {
+				si.program.Send(AppCompleteMsg{AppName: app.Name, Error: batchErr})
+			}
+			return batchErr
 		}
 		if err := AuthorizeInstallation(ctx, []types.CrossPlatformApp{app}, false); err != nil {
 			return err
@@ -1056,8 +1061,11 @@ func (si *StreamingInstaller) recordFailedInstallation(appName string, startTime
 
 // executeInstallCommand executes the main installation command
 func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
-	if si.apt.has(si.apt.batchInstalled, app.Name) {
+	if si.batch.has(si.batch.batchInstalled, app.Name) {
 		return nil
+	}
+	if batchErr := si.batch.errorFor(app.Name); batchErr != nil {
+		return batchErr
 	}
 	downloadURL := opt.DownloadURL()
 	// User-scope scripts go through the curlpipe plugin, which runs them as
@@ -1065,13 +1073,21 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	// keep the archive installer, as on the plain install path, and
 	// hook-driven definitions install through their own hooks.
 	userScript := opt.Provider == "curlpipe" && opt.Scope == "user" && !installers.IsReleaseArchive(downloadURL) && !opt.IsHookDrivenCurlpipe()
-	if opt.Provider == "deb" || opt.Provider == "appimage" || opt.Provider == "winget" || userScript {
+	if opt.Provider == "apt" || opt.Provider == "deb" || opt.Provider == "appimage" || opt.Provider == "winget" || userScript {
 		timeout := si.config.InstallationTimeout
 		if timeout <= 0 {
 			timeout = DefaultInstallerConfig().InstallationTimeout
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
+		if opt.Provider == "apt" {
+			req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
+			if err != nil {
+				return err
+			}
+			_, err = runProviderRequest(ctx, opt.Provider, req)
+			return err
+		}
 		if opt.Provider == "winget" {
 			// winget has no shell form here: the plugin resolves the package
 			// ID and --scope, as on the plain install path.
@@ -1099,13 +1115,6 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		return runPluginCommand(pluginCtx, command)
 	}
 	switch opt.Provider {
-	case "apt":
-		req, err := opt.ResolvePackages()
-		if err != nil {
-			return err
-		}
-		args := strings.Join(append(append([]string{}, req.Options...), req.Packages...), " ")
-		return si.executeAptInstall(ctx, app, opt, args)
 	case "curlpipe":
 		return si.executeCurlPipeInstall(ctx, app, opt)
 	case "docker":
@@ -1153,63 +1162,6 @@ var installPackagesWithPlugin = func(ctx context.Context, method, command string
 		return fmt.Errorf("required plugin package-manager-%s is unavailable", method)
 	}
 	return plugin.InstallPackages(ctx, command, packages, options)
-}
-
-// executeAptInstall handles APT package installation with GPG key validation
-func (si *StreamingInstaller) executeAptInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption, args string) error {
-	if si.apt.has(si.apt.batchInstalled, app.Name) {
-		si.sendLog("INFO", fmt.Sprintf("%s was installed in the batch APT transaction", app.Name))
-		return nil
-	}
-
-	if err := si.addAptSources(ctx, app.Name, *opt); err != nil {
-		return err
-	}
-	if err := si.ensureAptLists(ctx); err != nil {
-		return err
-	}
-
-	// Install package - construct proper APT command
-	// Use 'apt-get' for scripted operations to avoid CLI warnings
-	aptCommand := fmt.Sprintf("sudo -n apt-get install -y %s", args)
-	return si.executeCommandStream(ctx, aptCommand)
-}
-
-// addModernGPGKey downloads and processes a GPG key using modern keyring approach
-// A non-empty fingerprint pins the key: a mismatch fails the install.
-func (si *StreamingInstaller) addModernGPGKey(ctx context.Context, keyURL, keyName, fingerprint string, requireDearmor bool) error {
-	si.sendLog("INFO", "Downloading and processing GPG key...")
-
-	// Validate the key URL is HTTPS
-	if !strings.HasPrefix(keyURL, "https://") {
-		return fmt.Errorf("GPG key URL must use HTTPS: %s", keyURL)
-	}
-
-	// Check if the GPG key file already exists
-	if info, err := os.Stat(keyName); err == nil && info.Mode().IsRegular() {
-		si.sendLog("INFO", "GPG key file already exists")
-		return nil
-	}
-
-	// Ensure the keyrings directory exists
-	createDirCmd := "sudo -n mkdir -p /etc/apt/keyrings"
-	if err := si.executeCommandStream(ctx, createDirCmd); err != nil {
-		return fmt.Errorf("failed to create keyrings directory: %w", err)
-	}
-
-	if fingerprint != "" {
-		return si.addPinnedGPGKey(ctx, keyURL, keyName, fingerprint)
-	}
-	if requireDearmor {
-		// Download and dearmor the key in one command
-		downloadAndDearmorCmd := fmt.Sprintf("curl -fsSL %s | sudo -n gpg --dearmor -o %s", keyURL, keyName)
-		si.sendLog("INFO", fmt.Sprintf("Downloading and dearmorying GPG key: %s", downloadAndDearmorCmd))
-		return si.executeCommandStream(ctx, downloadAndDearmorCmd)
-	}
-	// Download the key directly
-	downloadCmd := fmt.Sprintf("curl -fsSL %s | sudo -n tee %s > /dev/null", keyURL, keyName)
-	si.sendLog("INFO", fmt.Sprintf("Downloading GPG key: %s", downloadCmd))
-	return si.executeCommandStream(ctx, downloadCmd)
 }
 
 // executePackageManagerInstall handles package manager installations with intelligent updates

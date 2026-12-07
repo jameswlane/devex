@@ -9,8 +9,6 @@ import (
 type SystemPaths struct {
 	// YUM/DNF repository directory
 	YumReposDir string
-	// APT sources directory
-	AptSourcesDir string
 	// Pacman configuration directory
 	PacmanConfDir string
 	// Zypper repository directory
@@ -25,7 +23,6 @@ type SystemPaths struct {
 func GetSystemPaths() *SystemPaths {
 	return &SystemPaths{
 		YumReposDir:      getEnvWithDefault("DEVEX_YUM_REPOS_DIR", "/etc/yum.repos.d"),
-		AptSourcesDir:    getEnvWithDefault("DEVEX_APT_SOURCES_DIR", "/etc/apt/sources.list.d"),
 		PacmanConfDir:    getEnvWithDefault("DEVEX_PACMAN_CONF_DIR", "/etc/pacman.d"),
 		ZypperReposDir:   getEnvWithDefault("DEVEX_ZYPPER_REPOS_DIR", "/etc/zypp/repos.d"),
 		FlatpakSystemDir: getEnvWithDefault("DEVEX_FLATPAK_SYSTEM_DIR", "/var/lib/flatpak"),
@@ -38,8 +35,6 @@ func (sp *SystemPaths) GetRepositoryFilePath(repoType, repoName string) string {
 	switch repoType {
 	case "yum", "dnf":
 		return filepath.Join(sp.YumReposDir, repoName+".repo")
-	case "apt":
-		return filepath.Join(sp.AptSourcesDir, repoName+".list")
 	case "zypper":
 		return filepath.Join(sp.ZypperReposDir, repoName+".repo")
 	default:

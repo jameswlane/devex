@@ -1241,3 +1241,90 @@ var _ = Describe("Rollback Command", func() {
 		})
 	})
 })
+
+type recordingProviderItemInstaller struct {
+	installed      bool
+	probedName     string
+	probedConfig   map[string]any
+	removedName    string
+	removedConfig  map[string]any
+	uninstallCalls int
+}
+
+func (r *recordingProviderItemInstaller) Install(string, types.Repository) error { return nil }
+func (r *recordingProviderItemInstaller) Uninstall(string, types.Repository) error {
+	return nil
+}
+func (r *recordingProviderItemInstaller) IsInstalled(string) (bool, error) {
+	return r.installed, nil
+}
+func (r *recordingProviderItemInstaller) IsInstalledItem(appName string, providerConfig map[string]any) (bool, error) {
+	r.probedName = appName
+	r.probedConfig = providerConfig
+	return r.installed, nil
+}
+func (r *recordingProviderItemInstaller) UninstallItem(_ context.Context, appName string, providerConfig map[string]any) error {
+	r.uninstallCalls++
+	r.removedName = appName
+	r.removedConfig = providerConfig
+	return nil
+}
+
+var _ = Describe("APT uninstall delegation to provider plugin", func() {
+	It("forwards the raw apt provider section to UninstallItem even when packages are already absent", func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		homeDir := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), homeDir)
+
+		repo := mocks.NewMockRepository()
+		Expect(repo.AddApp("GitHub CLI")).To(Succeed())
+
+		gh := types.CrossPlatformApp{
+			Name:        "GitHub CLI",
+			Description: "GitHub CLI",
+			Category:    "Development",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"gh"},
+					"sources": []map[string]any{{
+						"name":            "github-cli",
+						"uri":             "https://cli.github.com/packages",
+						"suites":          []string{"stable"},
+						"components":      []string{"main"},
+						"key_url":         "https://cli.github.com/packages/githubcli-archive-keyring.gpg",
+						"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+					}},
+				},
+			}},
+		}
+		settings := config.CrossPlatformSettings{
+			HomeDir:              homeDir,
+			ApplicationOverrides: []types.CrossPlatformApp{gh},
+		}
+
+		recorder := &recordingProviderItemInstaller{installed: false}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(_ context.Context, method string) types.BaseInstaller {
+			if method == "apt" {
+				return recorder
+			}
+			return nil
+		}))
+
+		var out bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, settings)
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"--app", "GitHub CLI", "--force", "--backup=false"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		Expect(recorder.probedName).To(Equal("GitHub CLI"))
+		Expect(recorder.probedConfig).To(HaveKey("sources"))
+		Expect(recorder.uninstallCalls).To(Equal(1))
+		Expect(recorder.removedName).To(Equal("GitHub CLI"))
+		Expect(recorder.removedConfig).To(HaveKey("sources"))
+		_, getErr := repo.GetApp("GitHub CLI")
+		Expect(getErr).To(HaveOccurred())
+	})
+})

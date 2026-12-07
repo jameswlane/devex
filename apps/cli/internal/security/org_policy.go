@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -331,31 +332,34 @@ func (p *OrgPolicy) CheckAppConfig(app types.AppConfig) error {
 	if p == nil {
 		return nil
 	}
-	opts := map[string]any{}
-	if len(app.Options) > 0 {
-		opts["flags"] = app.Options
-	}
-	if app.UninstallCommand != "" {
-		opts["uninstall_command"] = app.UninstallCommand
-	}
-	if app.DownloadURL != "" {
-		opts["url"] = app.DownloadURL
-	}
-	if len(app.AptSources) > 0 {
-		opts["apt_sources"] = app.AptSources
-	}
-	if len(app.CleanupFiles) > 0 {
-		opts["cleanup_files"] = app.CleanupFiles
-	}
-	if app.InstallDir != "" {
-		opts["destination"] = app.InstallDir
-	}
-	if app.Verification != (sdk.ArtifactVerification{}) {
-		opts["verification"] = app.Verification
-	}
-	pkgs := app.Packages
-	if len(pkgs) == 0 && app.InstallCommand != "" {
-		pkgs = strings.Fields(app.InstallCommand)
+	var cfg map[string]any
+	if len(app.ProviderConfig) > 0 {
+		cfg = app.ProviderConfig
+	} else {
+		opts := map[string]any{}
+		if len(app.Options) > 0 {
+			opts["flags"] = app.Options
+		}
+		if app.UninstallCommand != "" {
+			opts["uninstall_command"] = app.UninstallCommand
+		}
+		if app.DownloadURL != "" {
+			opts["url"] = app.DownloadURL
+		}
+		if len(app.CleanupFiles) > 0 {
+			opts["cleanup_files"] = app.CleanupFiles
+		}
+		if app.InstallDir != "" {
+			opts["destination"] = app.InstallDir
+		}
+		if app.Verification != (sdk.ArtifactVerification{}) {
+			opts["verification"] = app.Verification
+		}
+		pkgs := app.Packages
+		if len(pkgs) == 0 && app.InstallCommand != "" {
+			pkgs = strings.Fields(app.InstallCommand)
+		}
+		cfg = types.ProviderConfig(pkgs, opts)
 	}
 	return p.CheckApp(types.CrossPlatformApp{
 		Name:        app.Name,
@@ -369,7 +373,7 @@ func (p *OrgPolicy) CheckAppConfig(app types.AppConfig) error {
 			Provider:     app.InstallMethod,
 			Scope:        app.InstallScope,
 			SelfUpdating: app.SelfUpdating,
-			Config:       types.ProviderConfig(pkgs, opts),
+			Config:       cfg,
 		}},
 	})
 }
@@ -398,8 +402,8 @@ func (p *OrgPolicy) checkOption(opt types.InstallOption) error {
 
 func appSources(opt types.InstallOption) []string {
 	var sources []string
-	// Fields may hold more than a URL, such as an APT source line
-	// "deb [signed-by=...] https://repo suite main", so check every token.
+	// Fields may hold more than a URL, so check every http(s) token across the
+	// provider section without knowing provider-specific field names.
 	add := func(values ...string) {
 		for _, value := range values {
 			for _, token := range strings.Fields(value) {
@@ -412,9 +416,7 @@ func appSources(opt types.InstallOption) []string {
 	}
 	verif := opt.Verification()
 	add(opt.InstallCommand(), opt.DownloadURL(), opt.BrewTap(), verif.SignatureURL, verif.PublicKeyPath)
-	for _, source := range opt.AptSources() {
-		add(source.KeySource, source.SourceRepo)
-	}
+	collectConfigStrings(opt.Config, func(s string) { add(s) })
 	for _, file := range opt.ConfigFiles {
 		add(file.Source)
 	}
@@ -429,6 +431,51 @@ func appSources(opt types.InstallOption) []string {
 		}
 	}
 	return sources
+}
+
+func collectConfigStrings(v any, emit func(string)) {
+	if v == nil {
+		return
+	}
+	switch typed := v.(type) {
+	case string:
+		emit(typed)
+	case []string:
+		for _, s := range typed {
+			emit(s)
+		}
+	case []any:
+		for _, elem := range typed {
+			collectConfigStrings(elem, emit)
+		}
+	case map[string]any:
+		for _, val := range typed {
+			collectConfigStrings(val, emit)
+		}
+	default:
+		rv := reflect.ValueOf(v)
+		switch rv.Kind() {
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < rv.Len(); i++ {
+				collectConfigStrings(rv.Index(i).Interface(), emit)
+			}
+		case reflect.Map:
+			iter := rv.MapRange()
+			for iter.Next() {
+				collectConfigStrings(iter.Value().Interface(), emit)
+			}
+		case reflect.Struct:
+			for i := 0; i < rv.NumField(); i++ {
+				if rv.Type().Field(i).IsExported() {
+					collectConfigStrings(rv.Field(i).Interface(), emit)
+				}
+			}
+		case reflect.Pointer:
+			if !rv.IsNil() {
+				collectConfigStrings(rv.Elem().Interface(), emit)
+			}
+		}
+	}
 }
 
 func (p *OrgPolicy) checkSource(source string) error {

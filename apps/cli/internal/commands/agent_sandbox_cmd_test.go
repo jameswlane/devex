@@ -126,19 +126,16 @@ var _ = Describe("Agent sandbox command", func() {
 		if runtime.GOOS != "linux" {
 			Skip("post-install Linux sandbox check only runs on Linux")
 		}
-		oldPrepare, oldBatch, oldSources, oldInstall, oldQuery := prepareApplicationInstallers, preparePackageBatch, prepareAptSources, installApplication, nativeApplicationInstalled
+		oldPrepare, oldBatch, oldInstall, oldQuery := prepareApplicationInstallers, preparePackageBatch, installApplication, nativeApplicationInstalled
 		oldProbe, oldErrWriter := plainInstallSandboxProbe, plainInstallErrWriter
 		DeferCleanup(func() {
-			prepareApplicationInstallers, preparePackageBatch, prepareAptSources, installApplication, nativeApplicationInstalled = oldPrepare, oldBatch, oldSources, oldInstall, oldQuery
+			prepareApplicationInstallers, preparePackageBatch, installApplication, nativeApplicationInstalled = oldPrepare, oldBatch, oldInstall, oldQuery
 			plainInstallSandboxProbe, plainInstallErrWriter = oldProbe, oldErrWriter
 		})
 
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
 		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
 			return tui.PackageBatch{}, nil
-		}
-		prepareAptSources = func(context.Context, types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) error {
-			return nil
 		}
 		installApplication = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
 			return nil
@@ -186,19 +183,16 @@ var _ = Describe("Agent sandbox command", func() {
 		if runtime.GOOS != "linux" {
 			Skip("post-install Linux sandbox check only runs on Linux")
 		}
-		oldPrepare, oldBatch, oldSources, oldInstall, oldQuery := prepareApplicationInstallers, preparePackageBatch, prepareAptSources, installApplication, nativeApplicationInstalled
+		oldPrepare, oldBatch, oldInstall, oldQuery := prepareApplicationInstallers, preparePackageBatch, installApplication, nativeApplicationInstalled
 		oldProbe, oldErrWriter := plainInstallSandboxProbe, plainInstallErrWriter
 		DeferCleanup(func() {
-			prepareApplicationInstallers, preparePackageBatch, prepareAptSources, installApplication, nativeApplicationInstalled = oldPrepare, oldBatch, oldSources, oldInstall, oldQuery
+			prepareApplicationInstallers, preparePackageBatch, installApplication, nativeApplicationInstalled = oldPrepare, oldBatch, oldInstall, oldQuery
 			plainInstallSandboxProbe, plainInstallErrWriter = oldProbe, oldErrWriter
 		})
 
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
 		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
 			return tui.PackageBatch{}, nil
-		}
-		prepareAptSources = func(context.Context, types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) error {
-			return nil
 		}
 		installApplication = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
 			return nil

@@ -15,12 +15,13 @@ install:
     official: true
     apt:
       packages: [devin-desktop]
+      sources:
+        - name: windsurf
+          uri: https://windsurf-stable.codeiumdata.com/wVxQEIWkwPUEAGf3/apt
+          suites: [stable]
+          components: [main]
+          arch: [amd64]
+          key_url: https://windsurf-stable.codeiumdata.com/wVxQEIWkwPUEAGf3/windsurf.gpg
+          key_fingerprint: EE2C46CC44E1578C23135B0E9E608A1B9FD62A3F
       options:
-        apt_sources:
-          - key_source: https://windsurf-stable.codeiumdata.com/wVxQEIWkwPUEAGf3/windsurf.gpg
-            key_name: /etc/apt/keyrings/windsurf-stable.gpg
-            key_fingerprint: EE2C46CC44E1578C23135B0E9E608A1B9FD62A3F
-            require_dearmor: true
-            source_repo: deb [arch=amd64 signed-by=/etc/apt/keyrings/windsurf-stable.gpg] https://windsurf-stable.codeiumdata.com/wVxQEIWkwPUEAGf3/apt stable main
-            source_name: /etc/apt/sources.list.d/windsurf.list
         uninstall_command: devin-desktop

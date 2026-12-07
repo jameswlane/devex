@@ -34,13 +34,14 @@ install:
     official: true
     apt:
       packages: [ulauncher]
+      sources:
+        - name: ulauncher-jammy
+          uri: http://ppa.launchpad.net/agornostal/ulauncher/ubuntu
+          suites: [jammy]
+          components: [main]
+          key_url: https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xfaf1020699503176
+          key_fingerprint: 59EBDE772980C381CA13FA59FAF1020699503176
       options:
-        apt_sources:
-          - key_source: http://keyserver.ubuntu.com/pks/lookup?op=get&search=0xfaf1020699503176
-            key_name: /usr/share/keyrings/ulauncher-archive-keyring.gpg
-            source_repo: deb [signed-by=/usr/share/keyrings/ulauncher-archive-keyring.gpg] http://ppa.launchpad.net/agornostal/ulauncher/ubuntu jammy main
-            source_name: /etc/apt/sources.list.d/ulauncher-jammy.list
-            require_dearmor: true
         uninstall_command: ulauncher
   - provider: yay
     platforms: [arch]

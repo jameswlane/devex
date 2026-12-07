@@ -40,7 +40,7 @@ type AppConfig struct {
 	PostInstall        []InstallCommand   `mapstructure:"post_install" yaml:"post_install"`
 	ConfigFiles        []ConfigFile       `mapstructure:"config_files" yaml:"config_files"`
 	Themes             []Theme            `mapstructure:"themes" yaml:"themes"`
-	AptSources         []AptSource        `mapstructure:"apt_sources" yaml:"apt_sources"`
+	ProviderConfig     map[string]any     `mapstructure:"provider_config" yaml:"provider_config,omitempty" json:"provider_config,omitempty"`
 	CleanupFiles       []string           `mapstructure:"cleanup_files" yaml:"cleanup_files"`
 	Conflicts          []string           `mapstructure:"conflicts" yaml:"conflicts"`
 	DockerOptions      DockerOptions      `mapstructure:"docker_options" yaml:"docker_options"`
@@ -78,16 +78,6 @@ func (a *AppConfig) Validate() error {
 	if a.InstallMethod == "" {
 		return fmt.Errorf("install method is required for app %s", a.Name)
 	}
-	if a.InstallMethod == "apt" {
-		for i, source := range a.AptSources {
-			if source.SourceRepo == "" || source.SourceName == "" {
-				return fmt.Errorf("APT source at index %d must have repo and list_file defined", i)
-			}
-			if source.KeySource == "" || source.KeyName == "" {
-				return fmt.Errorf("APT source at index %d must include a GPG key URL", i)
-			}
-		}
-	}
 	if a.InstallMethod == "curlpipe" && a.DownloadURL == "" && !a.IsHookDrivenCurlpipe() {
 		return fmt.Errorf("download URL is required for app %s with install method curlpipe", a.Name)
 	}
@@ -113,14 +103,10 @@ func (d *DockerOptions) Validate() error {
 	return nil
 }
 
-// AptSource defines a source repository for APT.
-type AptSource struct {
-	KeySource      string `mapstructure:"key_source" yaml:"key_source" json:"key_source"`
-	KeyName        string `mapstructure:"key_name" yaml:"key_name" json:"key_name"`
-	KeyFingerprint string `mapstructure:"key_fingerprint" yaml:"key_fingerprint,omitempty" json:"key_fingerprint,omitempty"` // SECURITY: GPG key fingerprint for validation
-	SourceRepo     string `mapstructure:"source_repo" yaml:"source_repo" json:"source_repo"`
-	SourceName     string `mapstructure:"source_name" yaml:"source_name" json:"source_name"`
-	RequireDearmor bool   `mapstructure:"require_dearmor" yaml:"require_dearmor,omitempty" json:"require_dearmor,omitempty"`
+// HasProviderSources reports whether the provider section declares a non-empty
+// top-level "sources" list without inspecting provider-specific fields.
+func (a AppConfig) HasProviderSources() bool {
+	return hasProviderSources(a.ProviderConfig)
 }
 
 // ConfigFile defines a source and destination for configuration files.
@@ -421,11 +407,7 @@ func PinCatalogOSForTesting(goos string) (restore func()) {
 	return func() { catalogOS = previous }
 }
 
-// ArchitecturePlaceholder in an APT source line stands for the host's dpkg
-// architecture, as `dpkg --print-architecture` reports it.
-const ArchitecturePlaceholder = "%ARCHITECTURE%"
-
-// catalogArch names the Go architecture whose dpkg name replaces the placeholder.
+// catalogArch names the Go architecture used for catalog selection.
 var catalogArch = runtime.GOARCH
 
 // CatalogArch returns the Go architecture used for catalog selection.
@@ -433,29 +415,13 @@ func CatalogArch() string {
 	return catalogArch
 }
 
-// PinCatalogArchForTesting makes placeholder replacement use goarch instead of
-// the host architecture. It returns a function that restores the previous
-// value. Production code must not call it.
+// PinCatalogArchForTesting pins the architecture used for catalog selection.
+// It returns a function that restores the previous value. Production code must
+// not call it.
 func PinCatalogArchForTesting(goarch string) (restore func()) {
 	previous := catalogArch
 	catalogArch = goarch
 	return func() { catalogArch = previous }
-}
-
-// dpkgArchitecture maps a Go architecture to its Debian architecture name.
-func dpkgArchitecture(goarch string) string {
-	switch goarch {
-	case "arm":
-		return "armhf"
-	case "386":
-		return "i386"
-	case "mips64le":
-		return "mips64el"
-	case "mipsle":
-		return "mipsel"
-	default:
-		return goarch
-	}
 }
 
 func catalogArchitecture(arch string) string {
@@ -719,7 +685,7 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 		PostInstall:        opt.Hooks.PostInstall,
 		ConfigFiles:        opt.ConfigFiles,
 		Themes:             opt.Themes,
-		AptSources:         opt.AptSources(),
+		ProviderConfig:     cloneAnyMap(opt.Config),
 		CleanupFiles:       opt.CleanupFiles(),
 		Conflicts:          app.Conflicts,
 		DownloadURL:        opt.DownloadURL(),

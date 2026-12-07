@@ -22,6 +22,12 @@ func validateCurlpipeRemoval(app types.AppConfig) error {
 	return nil
 }
 
+// providerItemRemover is implemented by plugin installers that uninstall an app
+// using its raw provider section without the CLI inspecting any fields.
+type providerItemRemover interface {
+	UninstallItem(ctx context.Context, appName string, providerConfig map[string]any) error
+}
+
 // uninstallConfiguredApplication removes app. keepData is exported to curlpipe
 // uninstall shells as DEVEX_UNINSTALL_KEEP_DATA=1 so they can keep user data
 // (for example Ollama's model store) when --keep-data is set.
@@ -53,6 +59,11 @@ func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, in
 			return fmt.Errorf("uninstall command for %s failed: %w", app.Name, err)
 		}
 		return nil
+	}
+	if app.InstallMethod == "apt" && len(app.ProviderConfig) > 0 {
+		if remover, ok := installer.(providerItemRemover); ok {
+			return remover.UninstallItem(ctx, app.Name, app.ProviderConfig)
+		}
 	}
 	return installer.Uninstall(packageRemovalCommand(app), repo)
 }

@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -332,5 +333,55 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(executor.name).To(Equal("package-manager-apk"))
 		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
 		Expect(itemIDs(executor.req)).To(Equal([]string{"git"}))
+	})
+
+	It("forwards raw provider sections untouched for install, is-installed, and uninstall", func() {
+		executor := &recordingPluginExecutor{
+			resp: sdk.Response{Results: []sdk.Result{{Item: "GitHub CLI", Status: sdk.StatusInstalled}}},
+		}
+		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
+
+		providerSection := map[string]any{
+			"packages": []string{"gh"},
+			"sources": []map[string]any{{
+				"name":            "github-cli",
+				"uri":             "https://cli.github.com/packages",
+				"suites":          []string{"stable"},
+				"components":      []string{"main"},
+				"key_url":         "https://cli.github.com/packages/githubcli-archive-keyring.gpg",
+				"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+			}},
+			"debconf":      []string{"gh gh/example boolean false"},
+			"opaque_field": map[string]any{"nested": "kept-verbatim"},
+		}
+
+		Expect(installer.InstallItem(context.Background(), "GitHub CLI", providerSection)).To(Succeed())
+		Expect(executor.name).To(Equal("package-manager-apt"))
+		Expect(executor.req.Command).To(Equal(sdk.CommandInstall))
+		Expect(executor.req.Items).To(HaveLen(1))
+		var decoded map[string]any
+		Expect(json.Unmarshal(executor.req.Items[0], &decoded)).To(Succeed())
+		Expect(decoded["id"]).To(Equal("GitHub CLI"))
+		Expect(decoded["packages"]).To(Equal([]any{"gh"}))
+		Expect(decoded["debconf"]).To(Equal([]any{"gh gh/example boolean false"}))
+		Expect(decoded["opaque_field"]).To(Equal(map[string]any{"nested": "kept-verbatim"}))
+		Expect(decoded["sources"]).To(HaveLen(1))
+
+		installed, err := installer.IsInstalledItem("GitHub CLI", providerSection)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installed).To(BeTrue())
+		Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+
+		Expect(installer.UninstallItem(context.Background(), "GitHub CLI", providerSection)).To(Succeed())
+		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
+		Expect(string(executor.req.Items[0])).To(ContainSubstring(`"key_fingerprint":"7F38BBB59D064DBCB3D84D725612B36462313325"`))
+
+		req, err := BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{{
+			Name:    "GitHub CLI",
+			Install: []types.InstallOption{{Provider: "apt", Config: providerSection}},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Items).To(HaveLen(1))
+		Expect(string(req.Items[0])).To(ContainSubstring(`"opaque_field":{"nested":"kept-verbatim"}`))
 	})
 })

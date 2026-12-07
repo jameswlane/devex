@@ -78,6 +78,18 @@ var _ = Describe("Full-stack catalog applications", func() {
 				Expect(opt.InstalledBinary()).To(Equal(binary), distro)
 				Expect(opt.UninstallCommand()).To(Equal(pkg), distro)
 				Expect(opt.Official).To(BeTrue(), distro)
+				if opt.HasProviderSources() {
+					Expect(opt.Hooks.PreInstall).To(BeEmpty(), distro)
+					rawSources, ok := opt.Config["sources"].([]any)
+					Expect(ok).To(BeTrue(), distro)
+					Expect(rawSources).NotTo(BeEmpty(), distro)
+					src, ok := rawSources[0].(map[string]any)
+					Expect(ok).To(BeTrue(), distro)
+					Expect(src["uri"]).To(ContainSubstring(repoSubstring), distro)
+					Expect(src["key_url"]).To(HavePrefix("https://"), distro)
+					Expect(src["key_fingerprint"]).To(MatchRegexp(`^[0-9A-Fa-f]{40}$`), distro)
+					continue
+				}
 				Expect(opt.Hooks.PreInstall).To(HaveLen(1), distro)
 				hook := opt.Hooks.PreInstall[0]
 				Expect(hook.Scope).To(Equal("system"), distro)

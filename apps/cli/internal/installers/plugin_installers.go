@@ -375,6 +375,135 @@ func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]strin
 	return packages, options, nil
 }
 
+// BuildProviderItem marshals a protocol v2 request item from an application's
+// name and its selected option's provider section (opt.Config) without reading
+// any provider-specific field.
+func BuildProviderItem(appName string, providerConfig map[string]any) (json.RawMessage, error) {
+	item := make(map[string]any, len(providerConfig)+1)
+	for k, v := range providerConfig {
+		item[k] = v
+	}
+	item["id"] = appName
+	return sdk.MarshalItem(item)
+}
+
+// BuildProviderRequest builds a protocol v2 Request carrying one item per app,
+// marshalling each app's selected option's provider section as-is.
+func BuildProviderRequest(command string, apps []types.CrossPlatformApp) (sdk.Request, error) {
+	req := sdk.NewRequest(command)
+	for _, app := range apps {
+		raw, err := BuildProviderItem(app.Name, app.SelectedOption().Config)
+		if err != nil {
+			return sdk.Request{}, fmt.Errorf("build %s request item for %s: %w", command, app.Name, err)
+		}
+		req.Items = append(req.Items, raw)
+	}
+	return req, nil
+}
+
+var providerRequestRunnerForTesting func(context.Context, string, sdk.Request) (sdk.Response, error)
+
+// SetProviderRequestRunnerForTesting replaces RunProviderRequest for tests
+// across packages and returns a restore function.
+func SetProviderRequestRunnerForTesting(fn func(context.Context, string, sdk.Request) (sdk.Response, error)) func() {
+	prev := providerRequestRunnerForTesting
+	providerRequestRunnerForTesting = fn
+	return func() { providerRequestRunnerForTesting = prev }
+}
+
+// RunProviderRequest executes a protocol v2 request against the package-manager
+// plugin for provider, using the initialized plugin bootstrap. Read-only
+// queries (is-installed) mirror output to stderr so machine-readable commands
+// keep stdout clean.
+func RunProviderRequest(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+	if providerRequestRunnerForTesting != nil {
+		return providerRequestRunnerForTesting(ctx, provider, req)
+	}
+	if testMode {
+		results := make([]sdk.Result, 0, len(req.Items))
+		status := sdk.StatusInstalled
+		switch req.Command {
+		case sdk.CommandIsInstalled:
+			status = sdk.StatusNotInstalled
+		case sdk.CommandUninstall:
+			status = sdk.StatusRemoved
+		}
+		for _, raw := range req.Items {
+			var env struct {
+				ID string `json:"id"`
+			}
+			_ = json.Unmarshal(raw, &env)
+			results = append(results, sdk.Result{Item: env.ID, Status: status})
+		}
+		return sdk.Response{Results: results}, nil
+	}
+	if pluginBootstrap == nil {
+		return sdk.Response{}, fmt.Errorf("plugin bootstrap not initialized")
+	}
+	if !interaction.IsInteractiveMode() {
+		ctx = sdk.WithUnattended(ctx)
+	}
+	pluginName := "package-manager-" + provider
+	if req.Command == sdk.CommandIsInstalled {
+		return pluginBootstrap.RunPluginWithIO(ctx, pluginName, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
+	}
+	return pluginBootstrap.RunPlugin(ctx, pluginName, req)
+}
+
+// InstallItem sends a single provider-section item to the plugin's install command.
+func (p *PluginBasedInstaller) InstallItem(ctx context.Context, appName string, providerConfig map[string]any) error {
+	if p.pluginBootstrap == nil {
+		return fmt.Errorf("plugin bootstrap not initialized")
+	}
+	raw, err := BuildProviderItem(appName, providerConfig)
+	if err != nil {
+		return err
+	}
+	req := sdk.NewRequest(sdk.CommandInstall)
+	req.Items = []json.RawMessage{raw}
+	if !interaction.IsInteractiveMode() {
+		ctx = sdk.WithUnattended(ctx)
+	}
+	_, err = p.pluginBootstrap.RunPlugin(ctx, "package-manager-"+p.method, req)
+	return err
+}
+
+// UninstallItem sends a single provider-section item to the plugin's uninstall command.
+func (p *PluginBasedInstaller) UninstallItem(ctx context.Context, appName string, providerConfig map[string]any) error {
+	if p.pluginBootstrap == nil {
+		return fmt.Errorf("plugin bootstrap not initialized")
+	}
+	raw, err := BuildProviderItem(appName, providerConfig)
+	if err != nil {
+		return err
+	}
+	req := sdk.NewRequest(sdk.CommandUninstall)
+	req.Items = []json.RawMessage{raw}
+	if !interaction.IsInteractiveMode() {
+		ctx = sdk.WithUnattended(ctx)
+	}
+	_, err = p.pluginBootstrap.RunPlugin(ctx, "package-manager-"+p.method, req)
+	return err
+}
+
+// IsInstalledItem sends a single provider-section item to the plugin's is-installed command.
+func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig map[string]any) (bool, error) {
+	if p.pluginBootstrap == nil {
+		return false, fmt.Errorf("plugin bootstrap not initialized")
+	}
+	raw, err := BuildProviderItem(appName, providerConfig)
+	if err != nil {
+		return false, err
+	}
+	req := sdk.NewRequest(sdk.CommandIsInstalled)
+	req.Items = []json.RawMessage{raw}
+	resp, err := p.executeQuietly("package-manager-"+p.method, req)
+	if err != nil {
+		return false, fmt.Errorf("plugin package-manager-%s installation check failed: %w", p.method, err)
+	}
+	return len(resp.MissingItems()) == 0, nil
+}
+
 // buildPackageRequest constructs a single v2 Request carrying one PackagesItem per package.
 func buildPackageRequest(command string, packages, options []string) (sdk.Request, error) {
 	req := sdk.NewRequest(command)
@@ -550,8 +679,13 @@ func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.
 		return InstallArtifact(ctx, app)
 	}
 
-	if plugin, ok := installer.(*PluginBasedInstaller); ok && (len(app.Packages) > 0 || len(app.Options) > 0) {
-		return plugin.InstallPackages(ctx, app.InstallCommand, app.Packages, app.Options)
+	if plugin, ok := installer.(*PluginBasedInstaller); ok {
+		if app.InstallMethod == "apt" && len(app.ProviderConfig) > 0 {
+			return plugin.InstallItem(ctx, app.Name, app.ProviderConfig)
+		}
+		if len(app.Packages) > 0 || len(app.Options) > 0 {
+			return plugin.InstallPackages(ctx, app.InstallCommand, app.Packages, app.Options)
+		}
 	}
 	return installer.Install(app.InstallCommand, repo)
 }

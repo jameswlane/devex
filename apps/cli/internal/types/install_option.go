@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -301,8 +302,6 @@ func cloneAnyValue(v any) any {
 		return out
 	case []string:
 		return append([]string(nil), typed...)
-	case []AptSource:
-		return append([]AptSource(nil), typed...)
 	default:
 		return v
 	}
@@ -459,38 +458,27 @@ func (opt InstallOption) InstalledBinary() string {
 	return opt.Verify.Binary
 }
 
-// AptSources returns options.apt_sources with %ARCHITECTURE% replaced by the
-// host's dpkg architecture. The stored provider configuration is not modified.
-func (opt InstallOption) AptSources() []AptSource {
-	opts := opt.optionsMap()
-	if opts == nil {
-		return nil
+// HasProviderSources reports whether this option's provider section carries a
+// non-empty top-level "sources" list without reading provider-specific fields.
+func (opt InstallOption) HasProviderSources() bool {
+	return hasProviderSources(opt.Config)
+}
+
+func hasProviderSources(config map[string]any) bool {
+	if len(config) == 0 {
+		return false
 	}
-	raw, ok := opts["apt_sources"]
+	raw, ok := config["sources"]
 	if !ok || raw == nil {
-		return nil
+		return false
 	}
-	var sources []AptSource
-	switch typed := raw.(type) {
-	case []AptSource:
-		sources = append([]AptSource(nil), typed...)
+	v := reflect.ValueOf(raw)
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
+		return v.Len() > 0
 	default:
-		data, err := yaml.Marshal(raw)
-		if err != nil {
-			return nil
-		}
-		if err := yaml.Unmarshal(data, &sources); err != nil {
-			return nil
-		}
+		return false
 	}
-	if len(sources) == 0 {
-		return nil
-	}
-	arch := dpkgArchitecture(catalogArch)
-	for i := range sources {
-		sources[i].SourceRepo = strings.ReplaceAll(sources[i].SourceRepo, ArchitecturePlaceholder, arch)
-	}
-	return sources
 }
 
 // Verification returns options.verification from the provider section.

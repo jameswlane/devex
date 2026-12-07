@@ -210,7 +210,7 @@ func skipReason(app types.CrossPlatformApp, linux types.InstallOption) string {
 		return "no Linux install definition"
 	case method != "apt":
 		return fmt.Sprintf("installed with %s; add it to the Dockerfile or a Feature yourself", method)
-	case len(linux.AptSources()) > 0:
+	case linux.HasProviderSources():
 		return "needs a third-party apt repository; add the repository to the Dockerfile yourself"
 	case len(linux.Hooks.PreInstall) > 0 || len(linux.Hooks.PostInstall) > 0:
 		return "has setup hooks that DevEx runs on the host"

@@ -413,7 +413,7 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 		if len(opt.CleanupFiles()) > 0 {
 			effects = append(effects, "cleanup_files")
 		}
-		if len(opt.AptSources()) > 0 || opt.BrewTap() != "" {
+		if opt.HasProviderSources() || opt.BrewTap() != "" {
 			effects = append(effects, "package_sources")
 		}
 		for i, dep := range deps {
