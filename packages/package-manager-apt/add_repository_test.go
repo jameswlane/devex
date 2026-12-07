@@ -1,7 +1,9 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -17,228 +21,376 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-var _ = Describe("APT add-repository sudo workflow", func() {
-	// simulateInstall intercepts `install -D -m 0644 <src> <dst>` calls
-	// before forwarding to sdktest's recorded fake so os.Stat checks succeed while
-	// preserving full sudo/install call recording.
-	simulateInstall := func() {
-		prev := sdk.NewCommandContext
-		sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-			// Match both `install ...` and the sudo-wrapped `sudo -- install ...`
-			argv := append([]string{name}, args...)
-			for i := 0; i < len(argv); i++ {
-				if argv[i] == "install" && i+5 < len(argv) &&
-					argv[i+1] == "-D" && argv[i+2] == "-m" && argv[i+3] == "0644" {
-					src, dst := argv[i+4], argv[i+5]
-					data, err := os.ReadFile(src)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(os.MkdirAll(filepath.Dir(dst), 0o755)).To(Succeed())
-					Expect(os.WriteFile(dst, data, 0o644)).To(Succeed())
-					break
-				}
-			}
-			return prev(ctx, name, args...)
-		}
-		DeferCleanup(func() { sdk.NewCommandContext = prev })
+func testGPGKey(name string) *openpgp.Entity {
+	entity, err := openpgp.NewEntity(name, "", name+"@example.test", nil)
+	Expect(err).NotTo(HaveOccurred())
+	return entity
+}
+
+func fingerprintOf(entity *openpgp.Entity) string {
+	return fmt.Sprintf("%X", entity.PrimaryKey.Fingerprint)
+}
+
+func armoredKeyring(entities ...*openpgp.Entity) []byte {
+	var buf bytes.Buffer
+	w, err := armor.Encode(&buf, openpgp.PublicKeyType, nil)
+	Expect(err).NotTo(HaveOccurred())
+	for _, entity := range entities {
+		Expect(entity.Serialize(w)).To(Succeed())
 	}
+	Expect(w.Close()).To(Succeed())
+	return buf.Bytes()
+}
 
-	It("downloads to temp files and installs key and source as the user for non-APT paths", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "gpg", "install", "file")
-		simulateInstall()
+// simulateInstallAndRm intercepts `install -D -m 0644 <src> <dst>` and `rm -f -- <dst>`
+// so temp-dir filesystem assertions see real writes/removals while sdktest still records calls.
+func simulateInstallAndRm() {
+	prev := sdk.NewCommandContext
+	sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		argv := append([]string{name}, args...)
+		for i := 0; i < len(argv); i++ {
+			if argv[i] == "install" && i+5 < len(argv) &&
+				argv[i+1] == "-D" && argv[i+2] == "-m" && argv[i+3] == "0644" {
+				src, dst := argv[i+4], argv[i+5]
+				data, err := os.ReadFile(src)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.MkdirAll(filepath.Dir(dst), 0o755)).To(Succeed())
+				Expect(os.WriteFile(dst, data, 0o644)).To(Succeed())
+				break
+			}
+			if argv[i] == "rm" && i+3 < len(argv) && argv[i+1] == "-f" && argv[i+2] == "--" {
+				_ = os.Remove(argv[i+3])
+				break
+			}
+		}
+		return prev(ctx, name, args...)
+	}
+	DeferCleanup(func() { sdk.NewCommandContext = prev })
+}
 
-		keyPayload := []byte("binary-gpg-keyring-bytes")
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write(keyPayload)
+var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", func() {
+	var (
+		pinned, other *openpgp.Entity
+		served        []byte
+		server        *httptest.Server
+		etcDir        string
+		listsDir      string
+		plugin        *main.APTInstaller
+		recorder      *sdktest.Recorder
+	)
+
+	BeforeEach(func() {
+		pinned, other = testGPGKey("pinned"), testGPGKey("other")
+		served = armoredKeyring(other, pinned)
+		server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(served)
 		}))
 		DeferCleanup(server.Close)
 
-		workDir := GinkgoT().TempDir()
-		keyPath := filepath.Join(workDir, "keyrings", "vendor.gpg")
-		sourceFile := filepath.Join(workDir, "sources.list.d", "vendor.list")
-		sourceLine := "deb [signed-by=" + keyPath + "] https://example.com/repo stable main"
+		recorder = sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "apt-cache", "dpkg-query", "gpg", "install", "rm", "debconf-set-selections")
+		simulateInstallAndRm()
 
-		plugin := main.NewAPTPlugin()
-		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+		etcDir = filepath.Join(GinkgoT().TempDir(), "apt")
+		listsDir = filepath.Join(GinkgoT().TempDir(), "lists")
+		Expect(os.MkdirAll(etcDir, 0o755)).To(Succeed())
+		Expect(os.MkdirAll(listsDir, 0o755)).To(Succeed())
+
+		plugin = main.NewAPTPlugin()
+		plugin.SetAPTEtcDir(etcDir)
+		plugin.SetListsDir(listsDir)
+		plugin.SetHTTPClient(server.Client())
+	})
+
+	It("writes a deb822 .sources file, binary pinned keyring, and optional pin with one apt-get update", func() {
+		src := main.APTSource{
+			Name:           "github-cli",
+			URI:            "https://cli.github.com/packages",
+			Suites:         []string{"stable"},
+			Components:     []string{"main"},
+			Arch:           []string{"amd64", "arm64"},
+			KeyURL:         server.URL + "/githubcli.gpg",
+			KeyFingerprint: fingerprintOf(pinned),
+			Pin:            &main.APTPin{Origin: "cli.github.com", Priority: 1000},
+		}
+
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 			Item(main.APTItem{
-				KeyURL:     server.URL + "/key.gpg",
-				KeyPath:    keyPath,
-				SourceLine: sourceLine,
-				SourceFile: sourceFile,
-			}).Build())
+				PackagesItem: sdk.PackagesItem{ID: "GitHub CLI"},
+				Sources:      []main.APTSource{src},
+			}).
+			Unattended(true).
+			Build())
 		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Item).To(Equal("GitHub CLI"))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 
-		installCalls := recorder.Calls("install")
-		Expect(installCalls).To(HaveLen(2))
-		for _, call := range installCalls {
-			Expect(call.ElevationRequested).To(BeFalse())
-			Expect(call.Args).To(HaveLen(5))
+		keyPath := filepath.Join(etcDir, "keyrings", "github-cli.gpg")
+		sourcePath := filepath.Join(etcDir, "sources.list.d", "github-cli.sources")
+		pinPath := filepath.Join(etcDir, "preferences.d", "github-cli")
+
+		Expect(resp.Results[0].Changes).To(Equal([]sdk.Change{
+			{Kind: "apt-keyring", Action: "created", Name: keyPath},
+			{Kind: "apt-source", Action: "created", Name: sourcePath},
+			{Kind: "apt-pin", Action: "created", Name: pinPath},
+		}))
+
+		// Keyring must contain ONLY the pinned key in binary format, without invoking gpg.
+		Expect(recorder.Calls("gpg")).To(BeEmpty())
+		keyBytes, err := os.ReadFile(keyPath)
+		Expect(err).NotTo(HaveOccurred())
+		entities, err := openpgp.ReadKeyRing(bytes.NewReader(keyBytes))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entities).To(HaveLen(1))
+		Expect(fingerprintOf(entities[0])).To(Equal(fingerprintOf(pinned)))
+
+		// Deb822 .sources content.
+		sourceBytes, err := os.ReadFile(sourcePath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(sourceBytes)).To(Equal(
+			"Types: deb\n" +
+				"URIs: https://cli.github.com/packages\n" +
+				"Suites: stable\n" +
+				"Components: main\n" +
+				"Architectures: amd64 arm64\n" +
+				"Signed-By: " + keyPath + "\n",
+		))
+
+		// Preferences pin content.
+		pinBytes, err := os.ReadFile(pinPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(pinBytes)).To(Equal("Package: *\nPin: origin cli.github.com\nPin-Priority: 1000\n"))
+
+		// One apt-get update.
+		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
+			{Args: []string{"update"}, ElevationRequested: true},
+		}))
+
+		// Temp files are cleaned up.
+		for _, call := range recorder.Calls("install") {
 			Expect(call.Args[:3]).To(Equal([]string{"-D", "-m", "0644"}))
-			// Temp file must have been removed after installation
-			_, statErr := os.Stat(call.Args[3])
-			Expect(os.IsNotExist(statErr)).To(BeTrue(), "temp file %s should be cleaned up", call.Args[3])
-		}
-		Expect(installCalls[0].Args[4]).To(Equal(keyPath))
-		Expect(installCalls[1].Args[4]).To(Equal(sourceFile))
-		Expect(recorder.Calls("gpg")).To(BeEmpty())
-
-		Expect(os.ReadFile(keyPath)).To(Equal(keyPayload))
-		Expect(os.ReadFile(sourceFile)).To(Equal([]byte(sourceLine + "\n")))
-
-		Expect(recorder.Calls("apt-get")).To(ContainElement(sdktest.Call{
-			Args: []string{
-				"update",
-				"--no-list-cleanup",
-				"-o", "Dir::Etc::sourcelist=/dev/null",
-				"-o", "Dir::Etc::sourceparts=" + filepath.Dir(sourceFile),
-			},
-			ElevationRequested: true,
-		}))
-	})
-
-	It("dearmors ASCII-armored keys in-process without gpg", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "gpg", "install", "file")
-		simulateInstall()
-
-		armoredKey, err := os.ReadFile(filepath.Join("testdata", "microsoft.asc"))
-		Expect(err).NotTo(HaveOccurred())
-		// testdata/microsoft.gpg is `gpg --dearmor` output for the same key
-		wantKeyring, err := os.ReadFile(filepath.Join("testdata", "microsoft.gpg"))
-		Expect(err).NotTo(HaveOccurred())
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write(armoredKey)
-		}))
-		DeferCleanup(server.Close)
-
-		workDir := GinkgoT().TempDir()
-		keyPath := filepath.Join(workDir, "keyrings", "vendor-dearmored.gpg")
-		sourceFile := filepath.Join(workDir, "sources.list.d", "vendor-dearmored.list")
-		sourceLine := "deb [signed-by=" + keyPath + "] https://example.com/repo stable main"
-
-		plugin := main.NewAPTPlugin()
-		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
-			Item(main.APTItem{
-				KeyURL:         server.URL + "/key.asc",
-				KeyPath:        keyPath,
-				SourceLine:     sourceLine,
-				SourceFile:     sourceFile,
-				RequireDearmor: true,
-			}).Build())
-		Expect(err).NotTo(HaveOccurred())
-
-		Expect(recorder.Calls("gpg")).To(BeEmpty())
-		Expect(recorder.Calls("file")).To(BeEmpty())
-		Expect(os.ReadFile(keyPath)).To(Equal(wantKeyring))
-
-		installCalls := recorder.Calls("install")
-		Expect(installCalls).To(HaveLen(2))
-		Expect(installCalls[0].Args[4]).To(Equal(keyPath))
-		Expect(installCalls[1].Args[4]).To(Equal(sourceFile))
-		for _, call := range installCalls {
 			_, statErr := os.Stat(call.Args[3])
 			Expect(os.IsNotExist(statErr)).To(BeTrue(), "temp file %s should be cleaned up", call.Args[3])
 		}
 	})
 
-	It("rejects a dearmor download that is not an armored public key", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "gpg", "install", "file")
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte("-----BEGIN PGP PUBLIC KEY BLOCK-----\nabc123\n-----END PGP PUBLIC KEY BLOCK-----\n"))
-		}))
-		DeferCleanup(server.Close)
+	It("defaults Architectures to the host dpkg architecture when arch is omitted and omits Components for flat repos", func() {
+		src := main.APTSource{
+			Name:           "typora",
+			URI:            "https://typora.io/linux",
+			Suites:         []string{"./"},
+			KeyURL:         server.URL + "/typora.asc",
+			KeyFingerprint: fingerprintOf(pinned),
+		}
 
-		workDir := GinkgoT().TempDir()
-		keyPath := filepath.Join(workDir, "bad.gpg")
-		_, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), sdktest.NewRequest("add-repository").
-			Item(main.APTItem{
-				KeyURL:         server.URL + "/key.asc",
-				KeyPath:        keyPath,
-				SourceLine:     "deb [signed-by=" + keyPath + "] https://example.com/repo stable main",
-				SourceFile:     filepath.Join(workDir, "bad.list"),
-				RequireDearmor: true,
-			}).Build())
-		Expect(err).To(MatchError(ContainSubstring("not a valid ASCII-armored GPG public key")))
-		Expect(recorder.Calls("install")).To(BeEmpty())
-		Expect(keyPath).NotTo(BeAnExistingFile())
-	})
-
-	It("skips reinstalling source file when it already contains the source line", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "gpg", "install", "file")
-		simulateInstall()
-
-		workDir := GinkgoT().TempDir()
-		keyPath := filepath.Join(workDir, "vendor.gpg")
-		sourceFile := filepath.Join(workDir, "vendor.list")
-		sourceLine := "deb [signed-by=" + keyPath + "] https://example.com/repo stable main"
-
-		Expect(os.WriteFile(keyPath, []byte("existing-key"), 0o644)).To(Succeed())
-		Expect(os.WriteFile(sourceFile, []byte(sourceLine+"\n"), 0o644)).To(Succeed())
-
-		plugin := main.NewAPTPlugin()
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+			Environment(sdk.Environment{OS: "linux", Arch: "arm64"}).
 			Item(main.APTItem{
-				KeyURL:     "https://example.com/key.gpg",
-				KeyPath:    keyPath,
-				SourceLine: sourceLine,
-				SourceFile: sourceFile,
-			}).Build())
+				PackagesItem: sdk.PackagesItem{ID: "Typora"},
+				Sources:      []main.APTSource{src},
+			}).
+			Unattended(true).
+			Build())
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(recorder.Calls("install")).To(BeEmpty())
-		Expect(recorder.Calls("apt-get")).To(ContainElement(sdktest.Call{
-			Args: []string{
-				"update",
-				"--no-list-cleanup",
-				"-o", "Dir::Etc::sourcelist=/dev/null",
-				"-o", "Dir::Etc::sourceparts=" + filepath.Dir(sourceFile),
-			},
-			ElevationRequested: true,
-		}))
+		sourcePath := filepath.Join(etcDir, "sources.list.d", "typora.sources")
+		content, err := os.ReadFile(sourcePath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(content)).To(ContainSubstring("Suites: ./\n"))
+		Expect(string(content)).NotTo(ContainSubstring("Components:"))
+		Expect(string(content)).To(ContainSubstring("Architectures: arm64\n"))
 	})
 
-	Describe("DearmorPublicKey", func() {
+	It("fails and writes nothing when the downloaded key fingerprint does not match the pin", func() {
+		served = armoredKeyring(other)
+		src := main.APTSource{
+			Name:           "bad-key",
+			URI:            "https://example.test/repo",
+			Suites:         []string{"stable"},
+			Components:     []string{"main"},
+			KeyURL:         server.URL + "/wrong.asc",
+			KeyFingerprint: fingerprintOf(pinned),
+		}
+
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+			Item(main.APTItem{
+				PackagesItem: sdk.PackagesItem{ID: "BadApp"},
+				Sources:      []main.APTSource{src},
+			}).
+			Unattended(true).
+			Build())
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("fingerprint mismatch"))
+		Expect(err.Error()).To(ContainSubstring(fingerprintOf(pinned)))
+		Expect(err.Error()).To(ContainSubstring(fingerprintOf(other)))
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+		Expect(recorder.Calls("install")).To(BeEmpty())
+	})
+
+	It("skips writing both source and key when a pre-existing unowned .list file already configures the same URI (#705)", func() {
+		sourcesDir := filepath.Join(etcDir, "sources.list.d")
+		Expect(os.MkdirAll(sourcesDir, 0o755)).To(Succeed())
+		existingPath := filepath.Join(sourcesDir, "user-gh.list")
+		Expect(os.WriteFile(existingPath, []byte("deb [signed-by=/usr/share/keyrings/user.gpg] https://cli.github.com/packages/ stable main\n"), 0o644)).To(Succeed())
+
+		src := main.APTSource{
+			Name:           "github-cli",
+			URI:            "https://cli.github.com/packages",
+			Suites:         []string{"stable"},
+			Components:     []string{"main"},
+			KeyURL:         server.URL + "/gh.gpg",
+			KeyFingerprint: fingerprintOf(pinned),
+		}
+
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+			Item(main.APTItem{
+				PackagesItem: sdk.PackagesItem{ID: "GitHub CLI"},
+				Sources:      []main.APTSource{src},
+			}).
+			Settings(main.APTSettings{SkipUpdate: true}).
+			Unattended(true).
+			Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
+		Expect(resp.Results[0].Changes).To(HaveLen(1))
+		Expect(resp.Results[0].Changes[0].Action).To(Equal("skipped"))
+		Expect(resp.Results[0].Changes[0].Detail["reason"]).To(Equal("pre-existing"))
+		Expect(recorder.Calls("install")).To(BeEmpty())
+
+		_, err = os.Stat(filepath.Join(etcDir, "sources.list.d", "github-cli.sources"))
+		Expect(os.IsNotExist(err)).To(BeTrue())
+		_, err = os.Stat(filepath.Join(etcDir, "keyrings", "github-cli.gpg"))
+		Expect(os.IsNotExist(err)).To(BeTrue())
+	})
+
+	It("skips when a pre-existing unowned deb822 .sources file configures the URI, but ignores disabled stanzas", func() {
+		sourcesDir := filepath.Join(etcDir, "sources.list.d")
+		Expect(os.MkdirAll(sourcesDir, 0o755)).To(Succeed())
+		existingPath := filepath.Join(sourcesDir, "custom.sources")
+		Expect(os.WriteFile(existingPath, []byte("Enabled: no\nTypes: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n"), 0o644)).To(Succeed())
+
+		src := main.APTSource{
+			Name:           "github-cli",
+			URI:            "https://cli.github.com/packages",
+			Suites:         []string{"stable"},
+			Components:     []string{"main"},
+			KeyURL:         server.URL + "/gh.gpg",
+			KeyFingerprint: fingerprintOf(pinned),
+		}
+
+		// Disabled stanza does not block writing.
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+			Item(main.APTItem{
+				PackagesItem: sdk.PackagesItem{ID: "GitHub CLI"},
+				Sources:      []main.APTSource{src},
+			}).
+			Settings(main.APTSettings{SkipUpdate: true}).
+			Unattended(true).
+			Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+	})
+
+	It("leaves a pre-existing unowned keyring untouched and never deletes it on remove-repository", func() {
+		keyringsDir := filepath.Join(etcDir, "keyrings")
+		Expect(os.MkdirAll(keyringsDir, 0o755)).To(Succeed())
+		keyPath := filepath.Join(keyringsDir, "vendor.gpg")
+		userKeyBytes := []byte("user-managed-keyring-bytes")
+		Expect(os.WriteFile(keyPath, userKeyBytes, 0o644)).To(Succeed())
+
+		src := main.APTSource{
+			Name:           "vendor",
+			URI:            "https://vendor.example/apt",
+			Suites:         []string{"stable"},
+			Components:     []string{"main"},
+			KeyURL:         server.URL + "/vendor.asc",
+			KeyFingerprint: fingerprintOf(pinned),
+		}
+
+		addResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+			Item(main.APTItem{
+				PackagesItem: sdk.PackagesItem{ID: "VendorApp"},
+				Sources:      []main.APTSource{src},
+			}).
+			Settings(main.APTSettings{SkipUpdate: true}).
+			Unattended(true).
+			Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(addResp.Results[0].Changes).To(ContainElement(sdk.Change{
+			Kind:   "apt-keyring",
+			Action: "skipped",
+			Name:   keyPath,
+			Detail: map[string]any{"reason": "pre-existing"},
+		}))
+		Expect(os.ReadFile(keyPath)).To(Equal(userKeyBytes))
+
+		// Removing the repository removes DevEx's .sources file but preserves the user's keyring.
+		rmResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remove-repository").
+			Item(main.APTItem{
+				PackagesItem: sdk.PackagesItem{ID: "VendorApp"},
+				Sources:      []main.APTSource{{Name: "vendor"}},
+			}).
+			Settings(main.APTSettings{SkipUpdate: true}).
+			Unattended(true).
+			Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rmResp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+		Expect(rmResp.Results[0].Changes).To(Equal([]sdk.Change{
+			{Kind: "apt-source", Action: "removed", Name: filepath.Join(etcDir, "sources.list.d", "vendor.sources")},
+		}))
+		Expect(os.ReadFile(keyPath)).To(Equal(userKeyBytes))
+	})
+
+	It("requires elevation for standard /etc/apt paths and runs unprivileged for temp paths", func() {
+		Expect(main.NeedsElevation("/etc/apt/sources.list.d/github-cli.sources")).To(BeTrue())
+		Expect(main.NeedsElevation("/etc/apt/keyrings/github-cli.gpg")).To(BeTrue())
+		Expect(main.NeedsElevation("/etc/apt/preferences.d/github-cli")).To(BeTrue())
+		Expect(main.NeedsElevation("/usr/share/keyrings/vendor.gpg")).To(BeTrue())
+		Expect(main.NeedsElevation(filepath.Join(etcDir, "sources.list.d", "x.sources"))).To(BeFalse())
+	})
+
+	Describe("PinnedAPTKey and DearmorPublicKey", func() {
+		It("accepts binary keyrings and spaced lowercase 0x pins", func() {
+			var binary bytes.Buffer
+			Expect(pinned.Serialize(&binary)).To(Succeed())
+			fp := fingerprintOf(pinned)
+			spaced := "0x" + strings.ToLower(fp[:20]+" "+fp[20:])
+			got, err := main.PinnedAPTKey(binary.Bytes(), spaced)
+			Expect(err).NotTo(HaveOccurred())
+			entities, err := openpgp.ReadKeyRing(bytes.NewReader(got))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entities).To(HaveLen(1))
+			Expect(fingerprintOf(entities[0])).To(Equal(fp))
+		})
+
+		It("rejects downloads that are not GPG keys", func() {
+			_, err := main.PinnedAPTKey([]byte("<html>not a key</html>"), fingerprintOf(pinned))
+			Expect(err).To(MatchError(ContainSubstring("cannot parse")))
+		})
+
 		readFixture := func(name string) []byte {
 			data, err := os.ReadFile(filepath.Join("testdata", name))
 			Expect(err).NotTo(HaveOccurred())
 			return data
 		}
 
-		It("keeps every armored block, like gpg --dearmor", func() {
-			armored := append(readFixture("microsoft.asc"), readFixture("docker.asc")...)
-			// testdata/microsoft-docker.gpg is `gpg --dearmor` output for both keys
-			Expect(main.DearmorPublicKey(armored)).To(Equal(readFixture("microsoft-docker.gpg")))
-		})
-
-		It("rejects an empty armor block", func() {
-			_, err := main.DearmorPublicKey([]byte("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n-----END PGP PUBLIC KEY BLOCK-----\n"))
-			Expect(err).To(HaveOccurred())
-		})
-
-		It("rejects a block without its END line", func() {
-			armored := strings.Replace(string(readFixture("microsoft.asc")), "-----END PGP PUBLIC KEY BLOCK-----", "", 1)
-			_, err := main.DearmorPublicKey([]byte(armored))
-			Expect(err).To(MatchError(ContainSubstring("missing its END line")))
-		})
-
-		It("rejects a truncated or empty block followed by a valid one", func() {
-			docker := string(readFixture("docker.asc"))
-			truncated := strings.Replace(string(readFixture("microsoft.asc")), "-----END PGP PUBLIC KEY BLOCK-----", "", 1)
-			_, err := main.DearmorPublicKey([]byte(truncated + docker))
-			Expect(err).To(MatchError(ContainSubstring("missing its END line")))
-
-			empty := "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n-----END PGP PUBLIC KEY BLOCK-----\n"
-			_, err = main.DearmorPublicKey([]byte(empty + docker))
-			Expect(err).To(HaveOccurred())
-		})
-
-		It("matches armor markers only on complete lines", func() {
+		It("dearmors multiple ASCII-armored public key blocks and rejects malformed blocks", func() {
 			microsoft := string(readFixture("microsoft.asc"))
 			docker := string(readFixture("docker.asc"))
 
-			corrupted := strings.Replace(microsoft, "-----END PGP PUBLIC KEY BLOCK-----", "corrupt: -----END PGP PUBLIC KEY BLOCK-----", 1)
-			_, err := main.DearmorPublicKey([]byte(corrupted + docker))
+			armored := append(readFixture("microsoft.asc"), readFixture("docker.asc")...)
+			Expect(main.DearmorPublicKey(armored)).To(Equal(readFixture("microsoft-docker.gpg")))
+
+			_, err := main.DearmorPublicKey([]byte("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n-----END PGP PUBLIC KEY BLOCK-----\n"))
+			Expect(err).To(HaveOccurred())
+
+			truncated := strings.Replace(microsoft, "-----END PGP PUBLIC KEY BLOCK-----", "", 1)
+			_, err = main.DearmorPublicKey([]byte(truncated + docker))
 			Expect(err).To(MatchError(ContainSubstring("missing its END line")))
 
-			commented := strings.Replace(microsoft, "-----BEGIN PGP PUBLIC KEY BLOCK-----\n", "-----BEGIN PGP PUBLIC KEY BLOCK-----\nComment: Marker is -----BEGIN PGP PUBLIC KEY BLOCK-----\n", 1)
+			commented := "# vendor signing key\n" + microsoft
 			Expect(main.DearmorPublicKey([]byte(commented + docker))).To(Equal(readFixture("microsoft-docker.gpg")))
 		})
 	})

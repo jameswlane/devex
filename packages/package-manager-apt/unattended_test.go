@@ -19,6 +19,7 @@ var _ = Describe("Unattended APT execution", func() {
 		recorder.Script("apt-cache", []string{"policy", "git"}, sdktest.Response{Stdout: "Candidate: 1.0\n"})
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "git"}, sdktest.Response{Stdout: "install ok installed\t1:2.43.0-1"})
 		plugin := main.NewAPTPlugin()
+		plugin.SetListsDir(GinkgoT().TempDir())
 
 		gitItem := sdk.PackagesItem{ID: "git", Packages: []string{"git"}}
 		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(gitItem).Unattended(true).Build())
@@ -51,6 +52,7 @@ var _ = Describe("Elevated APT environment", func() {
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewAPTPlugin()
+		plugin.SetListsDir(GinkgoT().TempDir())
 
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Unattended(true).Build())
 		Expect(err).NotTo(HaveOccurred())

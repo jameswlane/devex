@@ -1,18 +1,20 @@
 // Package main implements the APT package manager plugin for the DevEx CLI.
-// This plugin provides Debian/Ubuntu package management with repository
-// management, GPG key handling, and security validation over plugin protocol v2.
+// This plugin provides Debian/Ubuntu package management with deb822 repository
+// management, pinned GPG keyrings, ownership tracking, debconf preseeding, and
+// batched package transactions over plugin protocol v2.
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -27,12 +29,9 @@ type APTVersion struct {
 // APTItem is the per-item payload accepted by the APT plugin.
 type APTItem struct {
 	sdk.PackagesItem
-	KeyURL         string `json:"key_url,omitempty" devex:"source=key,description=URL of the signing key this repository is trusted by"`
-	KeyPath        string `json:"key_path,omitempty"`
-	SourceLine     string `json:"source_line,omitempty" devex:"source=repository,description=APT source line the packages are installed from"`
-	SourceFile     string `json:"source_file,omitempty"`
-	RequireDearmor bool   `json:"require_dearmor,omitempty"`
-	Query          string `json:"query,omitempty"`
+	Sources []APTSource `json:"sources,omitempty" devex:"description=Third-party APT sources required by this item"`
+	Debconf []string    `json:"debconf,omitempty" devex:"description=Debconf preseed lines applied before package installation"`
+	Query   string      `json:"query,omitempty" devex:"description=Search query string"`
 }
 
 func (i APTItem) effectivePackages() []string {
@@ -52,31 +51,30 @@ func (i APTItem) itemID() string {
 	if len(i.Packages) > 0 {
 		return i.Packages[0]
 	}
-	if i.SourceFile != "" {
-		return i.SourceFile
+	if len(i.Sources) > 0 && i.Sources[0].Name != "" {
+		return i.Sources[0].Name
 	}
 	return i.Query
 }
 
 // APTSettings holds provider-wide settings for APT commands.
 type APTSettings struct {
-	Yes            bool   `json:"yes,omitempty"`
-	Update         bool   `json:"update,omitempty"`
-	SkipUpdate     bool   `json:"skip_update,omitempty"`
-	FixBroken      bool   `json:"fix_broken,omitempty"`
-	Purge          bool   `json:"purge,omitempty"`
-	Autoremove     bool   `json:"autoremove,omitempty"`
-	Installed      bool   `json:"installed,omitempty"`
-	Upgradable     bool   `json:"upgradable,omitempty"`
-	Manual         bool   `json:"manual,omitempty"`
-	Query          string `json:"query,omitempty"`
-	KeyURL         string `json:"key_url,omitempty" devex:"source=key,description=URL of the signing key this repository is trusted by"`
-	KeyPath        string `json:"key_path,omitempty"`
-	SourceLine     string `json:"source_line,omitempty" devex:"source=repository,description=APT source line the packages are installed from"`
-	SourceFile     string `json:"source_file,omitempty"`
-	RequireDearmor bool   `json:"require_dearmor,omitempty"`
-	FixIssues      bool   `json:"fix_issues,omitempty"`
-	Verbose        bool   `json:"verbose,omitempty"`
+	sdk.SettingsBase
+	Yes         bool        `json:"yes,omitempty" devex:"description=Automatically answer yes to prompts"`
+	Update      bool        `json:"update,omitempty" devex:"description=Force package list refresh before installing"`
+	SkipUpdate  bool        `json:"skip_update,omitempty" devex:"description=Skip updating package lists"`
+	FixBroken   bool        `json:"fix_broken,omitempty" devex:"description=Attempt to fix broken dependencies"`
+	Purge       bool        `json:"purge,omitempty" devex:"description=Remove packages and their configuration files"`
+	Autoremove  bool        `json:"autoremove,omitempty" devex:"description=Remove automatically installed dependencies"`
+	Installed   bool        `json:"installed,omitempty" devex:"description=List only installed packages"`
+	Upgradable  bool        `json:"upgradable,omitempty" devex:"description=List only upgradable packages"`
+	Manual      bool        `json:"manual,omitempty" devex:"description=List manually installed packages"`
+	Query       string      `json:"query,omitempty" devex:"description=Search query string"`
+	Sources     []APTSource `json:"sources,omitempty" devex:"description=Extra APT sources configured on every install or add-repository call"`
+	ListsMaxAge string      `json:"lists_max_age,omitempty" devex:"description=Reuse populated APT lists younger than this duration (default 15m; 0 always refreshes)"`
+	GetOptions  []string    `json:"get_options,omitempty" devex:"description=Extra allowlisted apt-get -o Key=Value options"`
+	FixIssues   bool        `json:"fix_issues,omitempty" devex:"description=Attempt to fix repository issues"`
+	Verbose     bool        `json:"verbose,omitempty" devex:"description=Enable verbose output"`
 }
 
 // APTInstaller implements APT package manager functionality as a protocol v2 plugin.
@@ -86,6 +84,42 @@ type APTInstaller struct {
 	logger        sdk.Logger
 	aptVersion    *APTVersion
 	versionCached bool
+
+	// Overridable filesystem, clock, and HTTP hooks for isolated testing.
+	aptEtcDir     string
+	listsDir      string
+	ownershipPath string
+	httpClient    *http.Client
+	nowFn         func() time.Time
+}
+
+// SetAPTEtcDir overrides the /etc/apt root directory (for testing).
+func (a *APTInstaller) SetAPTEtcDir(dir string) { a.aptEtcDir = dir }
+
+// SetListsDir overrides the /var/lib/apt/lists directory (for testing).
+func (a *APTInstaller) SetListsDir(dir string) { a.listsDir = dir }
+
+// SetOwnershipPath overrides the ownership state file path (for testing).
+func (a *APTInstaller) SetOwnershipPath(path string) { a.ownershipPath = path }
+
+// SetHTTPClient overrides the HTTP client used to download GPG keys (for testing).
+func (a *APTInstaller) SetHTTPClient(client *http.Client) { a.httpClient = client }
+
+// SetNow overrides the clock used for list freshness and slow-mirror warnings (for testing).
+func (a *APTInstaller) SetNow(fn func() time.Time) { a.nowFn = fn }
+
+func (a *APTInstaller) now() time.Time {
+	if a.nowFn != nil {
+		return a.nowFn()
+	}
+	return time.Now()
+}
+
+func (a *APTInstaller) listsPath() string {
+	if strings.TrimSpace(a.listsDir) != "" {
+		return a.listsDir
+	}
+	return "/var/lib/apt/lists"
 }
 
 func (a *APTInstaller) initProvider(info sdk.PluginInfo) {
@@ -114,6 +148,14 @@ func (a *APTInstaller) Info() sdk.PluginInfo {
 	return a.PackageManagerPlugin.Info()
 }
 
+// Schema returns the plugin's JSON Schema document for item and settings payloads.
+func (a *APTInstaller) Schema() map[string]any {
+	if a.provider == nil {
+		a.initProvider(a.PackageManagerPlugin.Info())
+	}
+	return a.provider.Schema()
+}
+
 // ExecuteRequest dispatches a protocol v2 request through the typed provider.
 func (a *APTInstaller) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
 	if a.provider == nil {
@@ -127,7 +169,6 @@ func (a *APTInstaller) SetLogger(logger sdk.Logger) {
 	a.logger = logger
 }
 
-// getLogger returns the logger, or a silent logger if none is set.
 func (a *APTInstaller) getLogger() sdk.Logger {
 	if a.logger != nil {
 		return a.logger
@@ -190,13 +231,11 @@ func (a *APTInstaller) GetAPTCommand() string {
 	return "apt"
 }
 
-// isPackageInstalled checks if a package is installed using dpkg-query.
 func (a *APTInstaller) isPackageInstalled(packageName string) (bool, error) {
 	installed, _, err := a.packageState(packageName)
 	return installed, err
 }
 
-// packageState reports whether a package is installed and its version.
 func (a *APTInstaller) packageState(packageName string) (bool, string, error) {
 	if err := a.validatePackageName(packageName); err != nil {
 		return false, "", err
@@ -210,7 +249,6 @@ func (a *APTInstaller) packageState(packageName string) (bool, string, error) {
 		return false, "", fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
 	}
 
-	// An unqualified name matches one record per installed architecture.
 	for _, line := range strings.Split(output, "\n") {
 		status, version, _ := strings.Cut(strings.TrimSpace(line), "\t")
 		if strings.Contains(status, "install ok installed") {
@@ -220,9 +258,28 @@ func (a *APTInstaller) packageState(packageName string) (bool, string, error) {
 	return false, "", nil
 }
 
-// versionedResult reports each package's installed version in Changes, and
-// the item's version when it is a single package; versions are informational,
-// so a failed query leaves them empty.
+// queryInstalledPackages probes all packages in one dpkg-query invocation.
+// dpkg-query exits 1 when some packages are absent while still printing the
+// known ones, so output is parsed on exit 0 or 1.
+func (a *APTInstaller) queryInstalledPackages(packages []string) map[string]bool {
+	installed := make(map[string]bool, len(packages))
+	if len(packages) == 0 {
+		return installed
+	}
+	args := append([]string{"-W", "-f=${Package}\t${Status}\n"}, packages...)
+	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "dpkg-query", args...)
+	if err != nil && !dpkgPackageAbsent(err) {
+		return installed
+	}
+	for _, line := range strings.Split(output, "\n") {
+		name, status, found := strings.Cut(line, "\t")
+		if found && strings.HasSuffix(strings.TrimSpace(status), "install ok installed") {
+			installed[strings.TrimSpace(name)] = true
+		}
+	}
+	return installed
+}
+
 func (a *APTInstaller) versionedResult(item APTItem, status sdk.ResultStatus, action string) sdk.Result {
 	changes := packageChanges(item.effectivePackages(), action)
 	for i := range changes {
@@ -237,41 +294,11 @@ func (a *APTInstaller) versionedResult(item APTItem, status sdk.ResultStatus, ac
 	return result
 }
 
-// dpkgPackageAbsent reports whether a dpkg-query failure means the package is
-// unknown to dpkg. dpkg-query exits 1 when a requested package isn't found and
-// 2 on fatal errors; anything else (including timeouts) is a failed query.
 func dpkgPackageAbsent(err error) bool {
 	var exitErr *exec.ExitError
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
 }
 
-// validatePackageAvailability checks if a package is available in repositories.
-func (a *APTInstaller) validatePackageAvailability(packageName string) error {
-	if err := a.validatePackageName(packageName); err != nil {
-		return err
-	}
-
-	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "apt-cache", "policy", packageName)
-	if err != nil {
-		return fmt.Errorf("failed to check package availability: %w", err)
-	}
-
-	if strings.Contains(output, "Unable to locate package") ||
-		strings.Contains(output, "No packages found") ||
-		strings.Contains(output, "Package not found") {
-		return fmt.Errorf("package '%s' not found in any repository", packageName)
-	}
-
-	if !strings.Contains(output, "Candidate:") && !strings.Contains(output, "Version table:") {
-		return fmt.Errorf("no installable candidate found for package '%s'", packageName)
-	}
-
-	a.getLogger().Debug("Package availability validated", "package", packageName)
-	return nil
-}
-
-// collectValidatedPackages expands items into a flat deduplicated package list
-// after validating every package name.
 func (a *APTInstaller) collectValidatedPackages(items []APTItem) ([]string, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("no packages specified")
@@ -301,6 +328,84 @@ func (a *APTInstaller) collectValidatedPackages(items []APTItem) ([]string, erro
 	return packages, nil
 }
 
+// populatedAptLists reports whether path holds at least one downloaded *_Packages index.
+func populatedAptLists(path string) bool {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.Contains(entry.Name(), "_Packages") {
+			return true
+		}
+	}
+	return false
+}
+
+// aptMirrorWarning gives actionable guidance when apt-get update takes longer than 20s.
+func aptMirrorWarning(elapsed time.Duration) string {
+	if elapsed <= 20*time.Second {
+		return ""
+	}
+	return fmt.Sprintf("apt-get update took %s. Check for a slow mirror or IPv4/IPv6 connectivity delays; try apt-get -o Acquire::ForceIPv4=true update or choose a closer mirror.", elapsed.Round(time.Second))
+}
+
+// ensureListsFresh runs apt-get update once when lists are stale, unpopulated,
+// sources changed, or settings.Update is true.
+func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandContext, settings APTSettings, getOpts []string, maxAge time.Duration, sourcesChanged bool) error {
+	if settings.SkipUpdate {
+		return nil
+	}
+	path := a.listsPath()
+	fresh := false
+	if !settings.Update && !sourcesChanged && maxAge > 0 {
+		if info, err := os.Stat(path); err == nil {
+			age := a.now().Sub(info.ModTime())
+			fresh = age >= 0 && age < maxAge && populatedAptLists(path)
+		}
+	}
+	if fresh {
+		cc.Progress("", "Package lists are fresh; skipping apt-get update", 25)
+		a.getLogger().Println("Package lists are fresh; skipping apt-get update")
+		return nil
+	}
+	cc.Progress("", "Updating package lists...", 20)
+	a.getLogger().Println("Updating package lists...")
+	start := a.now()
+	args := append(append([]string{}, getOpts...), "update")
+	err := a.execMutation(ctx, cc, "update", args...)
+	if warning := aptMirrorWarning(a.now().Sub(start)); warning != "" {
+		a.getLogger().Warning("%s", warning)
+		cc.Progress("", "Warning: "+warning, 30)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to update package lists: %w", err)
+	}
+	return nil
+}
+
+func (a *APTInstaller) applyDebconf(ctx context.Context, cc *sdk.CommandContext, lines []string) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	payload := strings.Join(lines, "\n") + "\n"
+	opCtx, cancel := context.WithTimeout(ctx, a.GetTimeout("install"))
+	defer cancel()
+	return sdk.RunOperation(
+		opCtx,
+		sdk.ExecutionRequest{
+			Privilege:  sdk.OperationPrivilege{Scope: sdk.ScopeSystem},
+			Name:       "debconf-set-selections",
+			Unattended: a.isUnattended(cc),
+		},
+		sdk.OperationIO{
+			Stdin:  strings.NewReader(payload),
+			Stdout: os.Stdout,
+			Stderr: os.Stderr,
+		},
+	)
+}
+
 func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -309,87 +414,283 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	if err != nil {
 		return nil, err
 	}
+	getOpts, err := validateGetOptions(settings.GetOptions)
+	if err != nil {
+		return nil, err
+	}
+	maxAge, err := parseListsMaxAge(settings.ListsMaxAge)
+	if err != nil {
+		return nil, err
+	}
+	for _, src := range settings.Sources {
+		if err := a.validateAPTSource(src); err != nil {
+			return nil, fmt.Errorf("invalid settings source: %w", err)
+		}
+	}
+	for _, item := range items {
+		for _, src := range item.Sources {
+			if err := a.validateAPTSource(src); err != nil {
+				return nil, fmt.Errorf("invalid source for %s: %w", item.itemID(), err)
+			}
+		}
+		for _, line := range item.Debconf {
+			if err := validateDebconfLine(line); err != nil {
+				return nil, fmt.Errorf("invalid debconf preseed for %s: %w", item.itemID(), err)
+			}
+		}
+	}
+
 	if cc.Options.DryRun {
 		results := make([]sdk.Result, 0, len(items))
 		for _, item := range items {
+			changes := a.plannedSourceChanges(item.Sources, "create")
+			changes = append(changes, packageChanges(item.effectivePackages(), "install")...)
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "install"),
+				Changes: changes,
 			})
 		}
 		return results, nil
 	}
+
 	if err := a.checkAvailable(); err != nil {
 		return nil, err
 	}
 
-	cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(packages, ", ")), 10)
-	a.getLogger().Printf("Installing packages: %s\n", strings.Join(packages, ", "))
-
-	if !settings.SkipUpdate {
-		cc.Progress("", "Updating package lists...", 20)
-		a.getLogger().Println("Updating package lists...")
-		if err := a.execMutation(ctx, cc, "update", "update"); err != nil {
-			a.getLogger().Warning("Failed to update package lists: %v", err)
+	// Step (a): apply settings sources and every item's sources + keys + pins.
+	hasAnySources := len(settings.Sources) > 0
+	for _, item := range items {
+		if len(item.Sources) > 0 {
+			hasAnySources = true
+			break
+		}
+	}
+	var st *ownershipState
+	if hasAnySources {
+		st, err = a.loadOwnership()
+		if err != nil {
+			return nil, err
 		}
 	}
 
-	if err := a.validatePackagesParallel(packages); err != nil {
-		return nil, err
+	sourcesChanged := false
+	stateDirty := false
+	for _, src := range settings.Sources {
+		_, mod, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
+		if dirty {
+			stateDirty = true
+		}
+		if mod {
+			sourcesChanged = true
+		}
+		if applyErr != nil {
+			if stateDirty {
+				_ = a.saveOwnership(st)
+			}
+			return nil, fmt.Errorf("apply settings source %s: %w", src.Name, applyErr)
+		}
 	}
 
-	cmdArgs := []string{"install", "-y"}
-	if settings.FixBroken {
-		cmdArgs = append(cmdArgs, "--fix-broken")
+	itemSourceChanges := make([][]sdk.Change, len(items))
+	itemSourceErr := make([]error, len(items))
+	for i, item := range items {
+		id := item.itemID()
+		for _, src := range item.Sources {
+			ch, mod, dirty, applyErr := a.applySource(ctx, cc, id, src, st)
+			if dirty {
+				stateDirty = true
+			}
+			if mod {
+				sourcesChanged = true
+			}
+			itemSourceChanges[i] = append(itemSourceChanges[i], ch...)
+			if applyErr != nil {
+				itemSourceErr[i] = fmt.Errorf("prepare APT source %s: %w", src.Name, applyErr)
+				break
+			}
+		}
 	}
-	cmdArgs = append(cmdArgs, packages...)
-	cc.Progress("", fmt.Sprintf("Running apt install for %d package(s)...", len(packages)), 60)
-	if err := a.execMutation(ctx, cc, "install", cmdArgs...); err != nil {
-		return nil, fmt.Errorf("failed to install packages [%s]: %w", strings.Join(packages, ", "), err)
+	if stateDirty {
+		if err := a.saveOwnership(st); err != nil {
+			return nil, err
+		}
 	}
 
+	// Pre-check which packages are already installed via dpkg-query.
+	installedMap := a.queryInstalledPackages(packages)
+
+	var installIndices []int
+	var packagesToInstall []string
+	seenInstallPkg := make(map[string]bool)
+	var debconfLines []string
+	for i, item := range items {
+		if itemSourceErr[i] != nil {
+			continue
+		}
+		needsInstall := false
+		for _, pkg := range item.effectivePackages() {
+			if !installedMap[pkg] {
+				needsInstall = true
+				if !seenInstallPkg[pkg] {
+					seenInstallPkg[pkg] = true
+					packagesToInstall = append(packagesToInstall, pkg)
+				}
+			}
+		}
+		if needsInstall {
+			installIndices = append(installIndices, i)
+			debconfLines = append(debconfLines, item.Debconf...)
+		}
+	}
+
+	// Step (b): debconf preseeds before package installation.
+	if len(debconfLines) > 0 {
+		cc.Progress("", "Applying debconf preseeds...", 15)
+		if err := a.applyDebconf(ctx, cc, debconfLines); err != nil {
+			return nil, fmt.Errorf("apply debconf preseeds: %w", err)
+		}
+	}
+
+	// Step (c): run apt-get update once when a source changed or lists are stale/unpopulated.
+	if len(packagesToInstall) > 0 || sourcesChanged || settings.Update {
+		if err := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged); err != nil {
+			return nil, err
+		}
+	}
+
+	// Step (d) & (e): combined apt-get install -y of missing packages; on failure with
+	// multiple items, retry each item individually without another update.
+	itemInstallErr := make([]error, len(items))
+	if len(packagesToInstall) > 0 {
+		cc.Progress("", fmt.Sprintf("Running apt-get install for %d package(s)...", len(packagesToInstall)), 60)
+		a.getLogger().Printf("Installing packages: %s\n", strings.Join(packagesToInstall, ", "))
+
+		batchArgs := a.buildInstallArgs(getOpts, settings, packagesToInstall)
+		if err := a.execMutation(ctx, cc, "install", batchArgs...); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if len(installIndices) == 1 {
+				itemInstallErr[installIndices[0]] = fmt.Errorf("failed to install packages [%s]: %w", strings.Join(packagesToInstall, ", "), err)
+			} else {
+				a.getLogger().Warning("Combined apt-get install failed (%v); retrying items individually", err)
+				for _, idx := range installIndices {
+					var missing []string
+					for _, pkg := range items[idx].effectivePackages() {
+						if !installedMap[pkg] {
+							missing = append(missing, pkg)
+						}
+					}
+					if len(missing) == 0 {
+						continue
+					}
+					singleArgs := a.buildInstallArgs(getOpts, settings, missing)
+					if retryErr := a.execMutation(ctx, cc, "install", singleArgs...); retryErr != nil {
+						if ctx.Err() != nil {
+							return nil, ctx.Err()
+						}
+						itemInstallErr[idx] = fmt.Errorf("failed to install packages [%s]: %w", strings.Join(missing, ", "), retryErr)
+					}
+				}
+			}
+		}
+	}
+
+	// Step (f): one result per item, with source + package changes and versions.
 	results := make([]sdk.Result, 0, len(items))
-	var verifyErr error
-	for _, item := range items {
+	for i, item := range items {
+		id := item.itemID()
+		if itemSourceErr[i] != nil {
+			results = append(results, sdk.Result{
+				Item:    id,
+				Status:  sdk.StatusFailed,
+				Changes: itemSourceChanges[i],
+				Error:   itemSourceErr[i].Error(),
+			})
+			continue
+		}
+		if itemInstallErr[i] != nil {
+			results = append(results, sdk.Result{
+				Item:    id,
+				Status:  sdk.StatusFailed,
+				Changes: itemSourceChanges[i],
+				Error:   itemInstallErr[i].Error(),
+			})
+			continue
+		}
+
 		pkgs := item.effectivePackages()
-		var itemErr error
-		changes := packageChanges(pkgs, "installed")
-		for i, pkg := range pkgs {
+		allPreinstalled := true
+		for _, pkg := range pkgs {
+			if !installedMap[pkg] {
+				allPreinstalled = false
+				break
+			}
+		}
+
+		if allPreinstalled {
+			version := ""
+			if len(pkgs) == 1 {
+				if installed, v, err := a.packageState(pkgs[0]); err == nil && installed {
+					version = v
+				}
+			}
+			results = append(results, sdk.Result{
+				Item:    id,
+				Status:  sdk.StatusAlreadyInstalled,
+				Version: version,
+				Changes: itemSourceChanges[i],
+			})
+			continue
+		}
+
+		var verifyErr error
+		pkgChanges := packageChanges(pkgs, "installed")
+		for j, pkg := range pkgs {
 			installed, version, err := a.packageState(pkg)
 			if err != nil {
 				a.getLogger().Warning("Failed to verify installation of %s: %v", pkg, err)
 			} else if !installed {
-				itemErr = fmt.Errorf("installation verification failed for package: %s", pkg)
+				verifyErr = fmt.Errorf("installation verification failed for package: %s", pkg)
 				break
 			}
-			changes[i].Version = version
+			pkgChanges[j].Version = version
 		}
-		if itemErr != nil {
+		changes := append(append([]sdk.Change{}, itemSourceChanges[i]...), pkgChanges...)
+		if verifyErr != nil {
 			results = append(results, sdk.Result{
-				Item:   item.itemID(),
-				Status: sdk.StatusFailed,
-				Error:  itemErr.Error(),
+				Item:    id,
+				Status:  sdk.StatusFailed,
+				Changes: itemSourceChanges[i],
+				Error:   verifyErr.Error(),
 			})
-			if verifyErr == nil {
-				verifyErr = itemErr
-			}
 			continue
 		}
-		result := sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled, Changes: changes}
-		// An item's version is its package's; a group reports per-package versions in Changes.
-		if len(changes) == 1 {
-			result.Version = changes[0].Version
+		res := sdk.Result{
+			Item:    id,
+			Status:  sdk.StatusInstalled,
+			Changes: changes,
 		}
-		results = append(results, result)
+		if len(pkgChanges) == 1 {
+			res.Version = pkgChanges[0].Version
+		}
+		results = append(results, res)
 	}
 
-	if verifyErr != nil {
-		return results, verifyErr
-	}
-	cc.Progress("", fmt.Sprintf("Successfully installed packages: %s", strings.Join(packages, ", ")), 100)
-	a.getLogger().Success("Successfully installed packages: %s", strings.Join(packages, ", "))
+	cc.Progress("", "APT install completed", 100)
 	return results, nil
+}
+
+func (a *APTInstaller) buildInstallArgs(getOpts []string, settings APTSettings, pkgs []string) []string {
+	args := make([]string, 0, len(getOpts)+len(pkgs)+3)
+	args = append(args, getOpts...)
+	args = append(args, "install", "-y")
+	if settings.FixBroken {
+		args = append(args, "--fix-broken")
+	}
+	args = append(args, pkgs...)
+	return args
 }
 
 func (a *APTInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
@@ -448,13 +749,27 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	if _, err := a.collectValidatedPackages(items); err != nil {
 		return nil, err
 	}
+	getOpts, err := validateGetOptions(settings.GetOptions)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		for _, src := range item.Sources {
+			if err := validateSourceName(src.Name); err != nil {
+				return nil, fmt.Errorf("invalid source for %s: %w", item.itemID(), err)
+			}
+		}
+	}
+
 	if cc.Options.DryRun {
 		results := make([]sdk.Result, 0, len(items))
 		for _, item := range items {
+			changes := packageChanges(item.effectivePackages(), "remove")
+			changes = append(changes, a.plannedSourceChanges(item.Sources, "remove")...)
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "remove"),
+				Changes: changes,
 			})
 		}
 		return results, nil
@@ -485,55 +800,98 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 		}
 	}
 
-	if len(packagesToRemove) == 0 {
-		a.getLogger().Println("No packages to remove")
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:   item.itemID(),
-				Status: sdk.StatusNotInstalled,
-			})
+	if len(packagesToRemove) > 0 {
+		subcmd := "remove"
+		if settings.Purge {
+			subcmd = "purge"
 		}
-		return results, nil
-	}
-
-	subcmd := "remove"
-	if settings.Purge {
-		subcmd = "purge"
-	}
-	cmdArgs := append([]string{subcmd, "-y"}, packagesToRemove...)
-	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packagesToRemove, ", ")), 50)
-	if err := a.execMutation(ctx, cc, "remove", cmdArgs...); err != nil {
-		return nil, fmt.Errorf("failed to remove packages [%s]: %w", strings.Join(packagesToRemove, ", "), err)
-	}
-	if settings.Autoremove {
-		if err := a.execMutation(ctx, cc, "remove", "autoremove", "-y"); err != nil {
-			a.getLogger().Warning("Failed to autoremove unused packages: %v", err)
+		cmdArgs := append(append([]string{}, getOpts...), subcmd, "-y")
+		cmdArgs = append(cmdArgs, packagesToRemove...)
+		cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packagesToRemove, ", ")), 50)
+		if err := a.execMutation(ctx, cc, "remove", cmdArgs...); err != nil {
+			return nil, fmt.Errorf("failed to remove packages [%s]: %w", strings.Join(packagesToRemove, ", "), err)
+		}
+		if settings.Autoremove {
+			autoArgs := append(append([]string{}, getOpts...), "autoremove", "-y")
+			if err := a.execMutation(ctx, cc, "remove", autoArgs...); err != nil {
+				a.getLogger().Warning("Failed to autoremove unused packages: %v", err)
+			}
 		}
 	}
 
+	hasSources := false
+	for _, item := range items {
+		if len(item.Sources) > 0 {
+			hasSources = true
+			break
+		}
+	}
+	var st *ownershipState
+	if hasSources {
+		st, err = a.loadOwnership()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	stateDirty := false
 	results := make([]sdk.Result, 0, len(items))
 	for i, item := range items {
-		if !itemHasInstalled[i] {
+		id := item.itemID()
+		var changes []sdk.Change
+		if itemHasInstalled[i] {
+			changes = append(changes, packageChanges(item.effectivePackages(), "removed")...)
+		}
+		var sourceErr error
+		if len(item.Sources) > 0 {
+			srcChanges, dirty, rmErr := a.removeSourcesForItem(ctx, id, item.Sources, st)
+			if dirty {
+				stateDirty = true
+			}
+			changes = append(changes, srcChanges...)
+			sourceErr = rmErr
+		}
+		if sourceErr != nil {
 			results = append(results, sdk.Result{
-				Item:   item.itemID(),
+				Item:    id,
+				Status:  sdk.StatusFailed,
+				Changes: changes,
+				Error:   sourceErr.Error(),
+			})
+			continue
+		}
+		if !itemHasInstalled[i] && len(changes) == 0 {
+			results = append(results, sdk.Result{
+				Item:   id,
 				Status: sdk.StatusNotInstalled,
 			})
 			continue
 		}
 		results = append(results, sdk.Result{
-			Item:    item.itemID(),
+			Item:    id,
 			Status:  sdk.StatusRemoved,
-			Changes: packageChanges(item.effectivePackages(), "removed"),
+			Changes: changes,
 		})
 	}
 
-	a.getLogger().Success("Successfully removed packages: %s", strings.Join(packagesToRemove, ", "))
+	if stateDirty {
+		if err := a.saveOwnership(st); err != nil {
+			return results, err
+		}
+	}
+
+	if len(packagesToRemove) > 0 {
+		a.getLogger().Success("Successfully removed packages: %s", strings.Join(packagesToRemove, ", "))
+	}
 	return results, nil
 }
 
-func (a *APTInstaller) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ []APTItem, _ APTSettings) ([]sdk.Result, error) {
+func (a *APTInstaller) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	getOpts, err := validateGetOptions(settings.GetOptions)
+	if err != nil {
 		return nil, err
 	}
 	if cc.Options.DryRun {
@@ -544,19 +902,23 @@ func (a *APTInstaller) handleUpdate(ctx context.Context, cc *sdk.CommandContext,
 	}
 	cc.Progress("", "Updating package lists...", 50)
 	a.getLogger().Println("Updating package lists...")
-	if err := a.execMutation(ctx, cc, "update", "update"); err != nil {
+	args := append(append([]string{}, getOpts...), "update")
+	if err := a.execMutation(ctx, cc, "update", args...); err != nil {
 		return nil, fmt.Errorf("failed to update package lists: %w", err)
 	}
 	a.getLogger().Success("Package lists updated successfully")
 	return []sdk.Result{{Item: "apt", Status: sdk.StatusUpgraded}}, nil
 }
 
-func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []APTItem, _ APTSettings) ([]sdk.Result, error) {
+func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	getOpts, err := validateGetOptions(settings.GetOptions)
+	if err != nil {
+		return nil, err
+	}
 
-	// Targeted upgrade when specific items are provided.
 	if len(items) > 0 {
 		var packages []string
 		seen := make(map[string]bool)
@@ -596,20 +958,22 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 		}
 
 		cc.Progress("", "Updating package lists...", 20)
-		if err := a.execMutation(ctx, cc, "update", "update"); err != nil {
+		updateArgs := append(append([]string{}, getOpts...), "update")
+		if err := a.execMutation(ctx, cc, "update", updateArgs...); err != nil {
 			return nil, fmt.Errorf("failed to update package lists: %w", err)
 		}
 
-		upgradeArgs := append([]string{"install", "--only-upgrade", "-y"}, packages...)
+		upgradeArgs := append(append([]string{}, getOpts...), "install", "--only-upgrade", "-y")
+		upgradeArgs = append(upgradeArgs, packages...)
 		cc.Progress("", fmt.Sprintf("Upgrading packages: %s", strings.Join(packages, ", ")), 60)
-		var err error
+		var upgradeErr error
 		if a.isUnattended(cc) {
-			err = a.execMutation(ctx, cc, "upgrade", upgradeArgs...)
+			upgradeErr = a.execMutation(ctx, cc, "upgrade", upgradeArgs...)
 		} else {
-			err = sdk.ExecCommandWithTimeoutAndOperation(a.GetTimeout("upgrade"), "upgrade", true, "apt-get", upgradeArgs...)
+			upgradeErr = sdk.ExecCommandWithTimeoutAndOperation(a.GetTimeout("upgrade"), "upgrade", true, "apt-get", upgradeArgs...)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to upgrade packages: %w", err)
+		if upgradeErr != nil {
+			return nil, fmt.Errorf("failed to upgrade packages: %w", upgradeErr)
 		}
 
 		results := make([]sdk.Result, 0, len(items))
@@ -619,7 +983,6 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 		return results, nil
 	}
 
-	// Full system upgrade when no items are supplied.
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "apt", Status: sdk.StatusPlanned}}, nil
 	}
@@ -628,10 +991,12 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 	}
 
 	a.getLogger().Println("Upgrading installed packages...")
-	if err := a.execMutation(ctx, cc, "update", "update"); err != nil {
+	updateArgs := append(append([]string{}, getOpts...), "update")
+	if err := a.execMutation(ctx, cc, "update", updateArgs...); err != nil {
 		return nil, fmt.Errorf("failed to update package lists: %w", err)
 	}
-	if err := a.execMutation(ctx, cc, "upgrade", "upgrade", "-y"); err != nil {
+	upgradeArgs := append(append([]string{}, getOpts...), "upgrade", "-y")
+	if err := a.execMutation(ctx, cc, "upgrade", upgradeArgs...); err != nil {
 		return nil, fmt.Errorf("failed to upgrade packages: %w", err)
 	}
 	a.getLogger().Success("Packages upgraded successfully")
@@ -795,11 +1160,53 @@ func (a *APTInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 		Command:       targetCommand,
 		Actions:       []sdk.PlannedAction{},
 	}
+	addSourceDescriptions := func(sources []APTSource) error {
+		for _, src := range sources {
+			if err := a.validateAPTSource(src); err != nil {
+				return err
+			}
+			keyPath := a.keyringFilePath(src.Name)
+			sourcePath := a.sourceFilePath(src.Name)
+			desc.Actions = append(desc.Actions,
+				sdk.PlannedAction{
+					Kind:   sdk.ActionFile,
+					Target: keyPath,
+					Scope:  sdk.ScopeSystem,
+					Detail: fmt.Sprintf("Install pinned GPG key at %s", keyPath),
+				},
+				sdk.PlannedAction{
+					Kind:   sdk.ActionRepository,
+					Target: sourcePath,
+					Scope:  sdk.ScopeSystem,
+					Detail: fmt.Sprintf("Configure deb822 APT repository in %s", sourcePath),
+				},
+			)
+			if src.Pin != nil {
+				pinPath := a.pinFilePath(src.Name)
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionFile,
+					Target: pinPath,
+					Scope:  sdk.ScopeSystem,
+					Detail: fmt.Sprintf("Configure APT preferences pin in %s", pinPath),
+				})
+			}
+		}
+		return nil
+	}
+
 	switch targetCommand {
 	case sdk.CommandInstall, sdk.CommandEnsureInstalled:
 		pkgs, err := a.collectValidatedPackages(items)
 		if err != nil {
 			return sdk.Description{}, err
+		}
+		if err := addSourceDescriptions(settings.Sources); err != nil {
+			return sdk.Description{}, err
+		}
+		for _, item := range items {
+			if err := addSourceDescriptions(item.Sources); err != nil {
+				return sdk.Description{}, err
+			}
 		}
 		for _, pkg := range pkgs {
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
@@ -822,6 +1229,19 @@ func (a *APTInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 				Scope:  sdk.ScopeSystem,
 				Detail: fmt.Sprintf("Remove APT package %s", pkg),
 			})
+		}
+		for _, item := range items {
+			for _, src := range item.Sources {
+				if err := validateSourceName(src.Name); err != nil {
+					return sdk.Description{}, err
+				}
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionRepository,
+					Target: a.sourceFilePath(src.Name),
+					Scope:  sdk.ScopeSystem,
+					Detail: fmt.Sprintf("Remove DevEx-owned APT source %s and unused keyring %s", a.sourceFilePath(src.Name), a.keyringFilePath(src.Name)),
+				})
+			}
 		}
 		return desc, nil
 	case sdk.CommandUpgrade:
@@ -856,107 +1276,51 @@ func (a *APTInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 		})
 		return desc, nil
 	case "add-repository":
-		sources, err := extractAPTSources(items, settings)
-		if err != nil {
+		if len(settings.Sources) == 0 {
+			hasItemSources := false
+			for _, item := range items {
+				if len(item.Sources) > 0 {
+					hasItemSources = true
+					break
+				}
+			}
+			if !hasItemSources {
+				return sdk.Description{}, fmt.Errorf("add-repository requires at least one source")
+			}
+		}
+		if err := addSourceDescriptions(settings.Sources); err != nil {
 			return sdk.Description{}, err
 		}
-		for _, src := range sources {
-			desc.Actions = append(desc.Actions,
-				sdk.PlannedAction{
-					Kind:   sdk.ActionFile,
-					Target: src.KeyPath,
-					Scope:  sdk.ScopeSystem,
-					Detail: fmt.Sprintf("Install GPG key at %s", src.KeyPath),
-				},
-				sdk.PlannedAction{
-					Kind:   sdk.ActionRepository,
-					Target: src.SourceFile,
-					Scope:  sdk.ScopeSystem,
-					Detail: fmt.Sprintf("Configure APT repository in %s", src.SourceFile),
-				},
-			)
+		for _, item := range items {
+			if err := addSourceDescriptions(item.Sources); err != nil {
+				return sdk.Description{}, err
+			}
 		}
 		return desc, nil
 	case "remove-repository":
-		sources, err := extractRemoveSources(items, settings)
-		if err != nil {
-			return sdk.Description{}, err
+		var allSources []APTSource
+		allSources = append(allSources, settings.Sources...)
+		for _, item := range items {
+			allSources = append(allSources, item.Sources...)
 		}
-		for _, src := range sources {
+		if len(allSources) == 0 {
+			return sdk.Description{}, fmt.Errorf("remove-repository requires at least one source")
+		}
+		for _, src := range allSources {
+			if err := validateSourceName(src.Name); err != nil {
+				return sdk.Description{}, err
+			}
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionRepository,
-				Target: src.SourceFile,
+				Target: a.sourceFilePath(src.Name),
 				Scope:  sdk.ScopeSystem,
-				Detail: fmt.Sprintf("Remove APT repository %s and key %s", src.SourceFile, src.KeyPath),
+				Detail: fmt.Sprintf("Remove DevEx-owned APT source %s and unused keyring %s", a.sourceFilePath(src.Name), a.keyringFilePath(src.Name)),
 			})
 		}
 		return desc, nil
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
-}
-
-// validatePackagesParallel validates multiple packages concurrently for better performance.
-func (a *APTInstaller) validatePackagesParallel(packages []string) error {
-	type validationResult struct {
-		pkg       string
-		err       error
-		installed bool
-	}
-
-	const maxWorkers = 5
-	workers := maxWorkers
-	if len(packages) < workers {
-		workers = len(packages)
-	}
-
-	packagesChan := make(chan string, len(packages))
-	resultsChan := make(chan validationResult, len(packages))
-
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for pkg := range packagesChan {
-				result := validationResult{pkg: pkg}
-
-				if err := a.validatePackageAvailability(pkg); err != nil {
-					result.err = fmt.Errorf("package validation failed for '%s': %w", pkg, err)
-					resultsChan <- result
-					continue
-				}
-
-				if installed, err := a.isPackageInstalled(pkg); err == nil {
-					result.installed = installed
-				}
-
-				resultsChan <- result
-			}
-		}()
-	}
-
-	for _, pkg := range packages {
-		packagesChan <- pkg
-	}
-	close(packagesChan)
-
-	go func() {
-		wg.Wait()
-		close(resultsChan)
-	}()
-
-	var firstError error
-	for result := range resultsChan {
-		if result.err != nil && firstError == nil {
-			firstError = result.err
-		}
-		if result.installed {
-			a.getLogger().Printf("Package %s is already installed, skipping\n", result.pkg)
-		}
-	}
-
-	return firstError
 }
 
 func (a *APTInstaller) isUnattended(cc *sdk.CommandContext) bool {
