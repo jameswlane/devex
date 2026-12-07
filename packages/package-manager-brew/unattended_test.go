@@ -23,9 +23,10 @@ var _ = Describe("Unattended brew execution", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{
 			{Args: []string{"install", "example"}, ElevationRequested: false},
+			{Args: []string{"list", "--versions", "--formula", "example"}, ElevationRequested: false},
 			{Args: []string{"uninstall", "example"}, ElevationRequested: false},
 			{Args: []string{"update"}, ElevationRequested: false},
 		}))
-		Expect(recorder.Environment("brew", "NONINTERACTIVE")).To(Equal([]string{"1", "1", "1"}))
+		Expect(recorder.Environment("brew", "NONINTERACTIVE")).To(Equal([]string{"1", "", "1", "1"}))
 	})
 })

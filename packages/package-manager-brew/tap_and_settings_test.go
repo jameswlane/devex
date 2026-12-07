@@ -121,13 +121,20 @@ case "$cmd" in
         --cask) kind="cask" ;;
         --formula) kind="formula" ;;
         *)
-          if [ "$kind" != "cask" ]; then
+          found=0
+          if [ "$kind" != "cask" ] && grep -Fxq "$arg" "$FORMULAE"; then
+            found=1
             grep -Fxv "$arg" "$FORMULAE" > "${FORMULAE}.tmp" || true
             mv "${FORMULAE}.tmp" "$FORMULAE"
           fi
-          if [ "$kind" != "formula" ]; then
+          if [ "$kind" != "formula" ] && grep -Fxq "$arg" "$CASKS"; then
+            found=1
             grep -Fxv "$arg" "$CASKS" > "${CASKS}.tmp" || true
             mv "${CASKS}.tmp" "$CASKS"
+          fi
+          if [ "$found" -eq 0 ]; then
+            printf 'Error: No such keg or cask: %%s\n' "$arg" >&2
+            exit 1
           fi
           ;;
       esac
@@ -466,6 +473,97 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 			}
 			Expect(tapIdx).To(BeNumerically(">=", 0))
 			Expect(installIdx).To(BeNumerically(">", tapIdx))
+		})
+	})
+
+	Describe("uninstall when packages are already absent", func() {
+		It("skips brew uninstall and reports not_installed for a fully absent item", func() {
+			req := sdktest.NewRequest(sdk.CommandUninstall).
+				Item(map[string]any{
+					"id":       "git",
+					"packages": []string{"git"},
+				}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+			Expect(resp.Results[0].Changes).To(ContainElement(sdk.Change{
+				Kind:   "package",
+				Action: "skipped",
+				Name:   "git",
+				Detail: map[string]any{"reason": "not installed"},
+			}))
+			for _, c := range harness.calls() {
+				Expect(c.Args[0]).NotTo(Equal("uninstall"))
+			}
+		})
+
+		It("still cleans up a DevEx-owned tap when the item package was already removed outside DevEx", func() {
+			// Install through DevEx so anomalyco/tap is recorded as DevEx-owned.
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "anomalyco/tap"},
+				}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(harness.readOwnedTaps()).To(ConsistOf("anomalyco/tap"))
+
+			// Simulate the user uninstalling the formula directly via brew.
+			harness.seedFormulae()
+			harness.resetLog()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).
+				Item(map[string]any{
+					"id":       "opencode",
+					"packages": []string{"anomalyco/tap/opencode"},
+					"tap":      map[string]any{"name": "anomalyco/tap"},
+				}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(resp.Results[0].Changes).To(ContainElements(
+				sdk.Change{Kind: "package", Action: "skipped", Name: "anomalyco/tap/opencode", Detail: map[string]any{"reason": "not installed"}},
+				sdk.Change{Kind: "repository", Action: "removed", Name: "anomalyco/tap"},
+			))
+			var untapCalls [][]string
+			for _, c := range harness.calls() {
+				Expect(c.Args[0]).NotTo(Equal("uninstall"))
+				if len(c.Args) > 0 && c.Args[0] == "untap" {
+					untapCalls = append(untapCalls, c.Args)
+				}
+			}
+			Expect(untapCalls).To(Equal([][]string{{"untap", "anomalyco/tap"}}))
+			Expect(harness.readOwnedTaps()).To(BeEmpty())
+		})
+
+		It("removes only installed packages in a partially installed multi-package item", func() {
+			harness.seedFormulae("ripgrep")
+
+			req := sdktest.NewRequest(sdk.CommandUninstall).
+				Item(map[string]any{
+					"id":       "devtools",
+					"packages": []string{"ripgrep", "fd"},
+				}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(resp.Results[0].Changes).To(Equal([]sdk.Change{
+				{Kind: "package", Action: "removed", Name: "ripgrep"},
+				{Kind: "package", Action: "skipped", Name: "fd", Detail: map[string]any{"reason": "not installed"}},
+			}))
+			var uninstallCalls [][]string
+			for _, c := range harness.calls() {
+				if len(c.Args) > 0 && c.Args[0] == "uninstall" {
+					uninstallCalls = append(uninstallCalls, c.Args)
+				}
+			}
+			Expect(uninstallCalls).To(Equal([][]string{{"uninstall", "ripgrep"}}))
 		})
 	})
 

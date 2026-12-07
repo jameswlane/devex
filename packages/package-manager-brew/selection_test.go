@@ -227,6 +227,15 @@ var _ = Describe("Brew formula and Cask selection", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(exitCode).To(Equal(1))
 		})
+
+		It("propagates real brew probe errors during uninstall instead of treating them as absent", func() {
+			recorder.Script("brew", []string{"list", "--versions", "--formula", "git"}, sdktest.Response{ExitCode: 1, Stderr: "Error: broken Homebrew\n"})
+			var stdout, stderr bytes.Buffer
+			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, brewReq(sdk.CommandUninstall, nil, "git"), &stdout, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exitCode).To(Equal(1))
+			Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{{Args: []string{"list", "--versions", "--formula", "git"}}}))
+		})
 	})
 })
 

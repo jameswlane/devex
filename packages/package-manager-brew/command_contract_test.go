@@ -18,6 +18,7 @@ type operationContract struct {
 	command        string
 	req            sdk.Request
 	argv           []string
+	preCalls       [][]string
 	noninteractive bool
 }
 
@@ -26,8 +27,8 @@ var brewContracts = []operationContract{
 	{name: "install cask", command: sdk.CommandInstall, req: brewTypedReq(sdk.CommandInstall, true, false, "firefox"), argv: []string{"install", "--cask", "firefox"}, noninteractive: true},
 	{name: "install formula", command: sdk.CommandInstall, req: brewTypedReq(sdk.CommandInstall, false, true, "docker"), argv: []string{"install", "--formula", "docker"}, noninteractive: true},
 	{name: "ensure-installed present", command: sdk.CommandEnsureInstalled, req: brewTypedReq(sdk.CommandEnsureInstalled, false, false, "git"), argv: []string{"list", "--versions", "--formula", "git"}},
-	{name: "uninstall batch", command: sdk.CommandUninstall, req: brewTypedReq(sdk.CommandUninstall, false, false, "git", "wget"), argv: []string{"uninstall", "git", "wget"}, noninteractive: true},
-	{name: "uninstall cask", command: sdk.CommandUninstall, req: brewTypedReq(sdk.CommandUninstall, true, false, "firefox"), argv: []string{"uninstall", "--cask", "firefox"}, noninteractive: true},
+	{name: "uninstall batch", command: sdk.CommandUninstall, req: brewTypedReq(sdk.CommandUninstall, false, false, "git", "wget"), preCalls: [][]string{{"list", "--versions", "--formula", "git"}, {"list", "--versions", "--formula", "wget"}}, argv: []string{"uninstall", "git", "wget"}, noninteractive: true},
+	{name: "uninstall cask", command: sdk.CommandUninstall, req: brewTypedReq(sdk.CommandUninstall, true, false, "firefox"), preCalls: [][]string{{"list", "--versions", "--cask", "firefox"}}, argv: []string{"uninstall", "--cask", "firefox"}, noninteractive: true},
 	{name: "is-installed cask", command: sdk.CommandIsInstalled, req: brewTypedReq(sdk.CommandIsInstalled, true, false, "firefox"), argv: []string{"list", "--versions", "--cask", "firefox"}},
 	{name: "is-installed formula", command: sdk.CommandIsInstalled, req: brewTypedReq(sdk.CommandIsInstalled, false, false, "git"), argv: []string{"list", "--versions", "--formula", "git"}},
 	{name: "update", command: "update", req: sdktest.NewRequest("update").Build(), argv: []string{"update"}, noninteractive: true},
@@ -63,13 +64,21 @@ var _ = Describe("Brew command contracts", func() {
 		It(fmt.Sprintf("runs %s as the current user with exact argv", contract.name), func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, contract.req)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{{Args: contract.argv, ElevationRequested: false}}))
-			Expect(recorder.Calls("sudo")).To(BeEmpty())
+			expectedCalls := make([]sdktest.Call, 0, len(contract.preCalls)+1)
+			expectedEnv := make([]string, 0, len(contract.preCalls)+1)
+			for _, pre := range contract.preCalls {
+				expectedCalls = append(expectedCalls, sdktest.Call{Args: pre, ElevationRequested: false})
+				expectedEnv = append(expectedEnv, "")
+			}
+			expectedCalls = append(expectedCalls, sdktest.Call{Args: contract.argv, ElevationRequested: false})
 			expected := ""
 			if contract.noninteractive {
 				expected = "1"
 			}
-			Expect(recorder.Environment("brew", "NONINTERACTIVE")).To(Equal([]string{expected}))
+			expectedEnv = append(expectedEnv, expected)
+			Expect(recorder.Calls("brew")).To(Equal(expectedCalls))
+			Expect(recorder.Calls("sudo")).To(BeEmpty())
+			Expect(recorder.Environment("brew", "NONINTERACTIVE")).To(Equal(expectedEnv))
 		})
 
 		It(fmt.Sprintf("propagates native errors from %s", contract.name), func() {

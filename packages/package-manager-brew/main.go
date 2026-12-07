@@ -550,7 +550,42 @@ func (p *BrewPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 		return nil, err
 	}
 
-	for _, group := range groupBySelector(resolved) {
+	probeCache := make(map[string]bool)
+	itemRemoved := make([]map[string]bool, len(resolved))
+	var toRemove []resolvedBrewItem
+	for i, item := range resolved {
+		removedSet := make(map[string]bool)
+		var installedPkgs []string
+		for _, pkg := range item.packages {
+			key := item.selector + "\x00" + pkg
+			installed, cached := probeCache[key]
+			if !cached {
+				var probeErr error
+				installed, probeErr = p.isPackageInstalled(ctx, settings, item.selector, pkg)
+				if probeErr != nil {
+					return nil, probeErr
+				}
+				probeCache[key] = installed
+			}
+			if installed {
+				removedSet[pkg] = true
+				installedPkgs = append(installedPkgs, pkg)
+			} else {
+				fmt.Printf("Package %s is not installed, skipping\n", pkg)
+			}
+		}
+		itemRemoved[i] = removedSet
+		if len(installedPkgs) > 0 {
+			toRemove = append(toRemove, resolvedBrewItem{
+				id:       item.id,
+				selector: item.selector,
+				packages: installedPkgs,
+				tap:      item.tap,
+			})
+		}
+	}
+
+	for _, group := range groupBySelector(toRemove) {
 		cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(group.packages, ", ")), 50)
 		fmt.Printf("Removing packages: %s\n", strings.Join(group.packages, ", "))
 		if err := p.runBrew(ctx, settings, group.selector == "--cask", selectionArgs("uninstall", group.selector, group.packages)...); err != nil {
@@ -562,8 +597,24 @@ func (p *BrewPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 
 	emittedTap := make(map[string]bool)
 	results := make([]sdk.Result, 0, len(resolved))
-	for _, item := range resolved {
-		changes := packageChanges(item.packages, "removed")
+	for i, item := range resolved {
+		changes := make([]sdk.Change, 0, len(item.packages)+1)
+		for _, pkg := range item.packages {
+			if itemRemoved[i][pkg] {
+				changes = append(changes, sdk.Change{
+					Kind:   "package",
+					Action: "removed",
+					Name:   pkg,
+				})
+			} else {
+				changes = append(changes, sdk.Change{
+					Kind:   "package",
+					Action: "skipped",
+					Name:   pkg,
+					Detail: map[string]any{"reason": "not installed"},
+				})
+			}
+		}
 		if item.tap != nil {
 			key := normalizeTapName(item.tap.Name)
 			if ch, ok := tapChanges[key]; ok && !emittedTap[key] {
@@ -571,9 +622,13 @@ func (p *BrewPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 				changes = append(changes, ch)
 			}
 		}
+		status := sdk.StatusRemoved
+		if len(itemRemoved[i]) == 0 && !hasRemovedChange(changes) {
+			status = sdk.StatusNotInstalled
+		}
 		results = append(results, sdk.Result{
 			Item:    item.id,
-			Status:  sdk.StatusRemoved,
+			Status:  status,
 			Changes: changes,
 		})
 	}
@@ -703,22 +758,28 @@ func (p *BrewPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	return results, nil
 }
 
-func (p *BrewPlugin) arePackagesInstalled(ctx context.Context, settings BrewSettings, selector string, packages []string) (bool, error) {
+func (p *BrewPlugin) isPackageInstalled(ctx context.Context, settings BrewSettings, selector, pkg string) (bool, error) {
 	selectors := []string{selector}
 	if selector == "" {
 		selectors = []string{"--formula", "--cask"}
 	}
+	for _, kind := range selectors {
+		found, err := p.listed(ctx, settings, kind, pkg)
+		if err != nil {
+			return false, err
+		}
+		if found {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (p *BrewPlugin) arePackagesInstalled(ctx context.Context, settings BrewSettings, selector string, packages []string) (bool, error) {
 	for _, pkg := range packages {
-		installed := false
-		for _, kind := range selectors {
-			found, err := p.listed(ctx, settings, kind, pkg)
-			if err != nil {
-				return false, err
-			}
-			if found {
-				installed = true
-				break
-			}
+		installed, err := p.isPackageInstalled(ctx, settings, selector, pkg)
+		if err != nil {
+			return false, err
 		}
 		if !installed {
 			return false, nil
@@ -932,6 +993,15 @@ func (p *BrewPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, ta
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
+}
+
+func hasRemovedChange(changes []sdk.Change) bool {
+	for _, ch := range changes {
+		if ch.Action == "removed" {
+			return true
+		}
+	}
+	return false
 }
 
 func packageChanges(packages []string, action string) []sdk.Change {
