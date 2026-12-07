@@ -80,8 +80,7 @@ status and config-show contracts remain unchanged.
           "install_concurrency": {"type": "integer"},
           "offline": {"type": "boolean"},
           "no_cache": {"type": "boolean"},
-          "skip_plugin_download": {"type": "boolean"},
-          "apt_lists_max_age": {"type": "string"}
+          "skip_plugin_download": {"type": "boolean"}
         }},
         "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
       }
@@ -158,7 +157,7 @@ are not tracked by the current loader.
   "roots": ["git"],
   "policy": {
     "rollback_on_failure": false, "install_concurrency": 1, "offline": false,
-    "no_cache": false, "skip_plugin_download": false, "apt_lists_max_age": "15m0s"
+    "no_cache": false, "skip_plugin_download": false
   },
   "digest": "sha256:…"
 }

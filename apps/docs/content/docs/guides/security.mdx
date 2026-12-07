@@ -143,10 +143,13 @@ install:
     official: true
     apt:
       packages: [code]
-      options:
-        apt_sources:
-          - key_source: "https://packages.microsoft.com/keys/microsoft.asc"
-            source_repo: "https://packages.microsoft.com/repos/code"
+      sources:
+        - name: vscode
+          uri: https://packages.microsoft.com/repos/code
+          suites: [stable]
+          components: [main]
+          key_url: https://packages.microsoft.com/keys/microsoft.asc
+          key_fingerprint: BC528686B50D79E339D3721CEB3E94ADBE1229CF
 
 # ❌ Bad: Untrusted or unknown sources
 name: some-tool
@@ -431,7 +434,8 @@ under the DevEx configuration directory. Only one file applies, and an unreadabl
 or invalid file stops installation rather than bypassing policy.
 
 Policies can allow or deny application names, installation methods, plugin names,
-and HTTP(S) source URL prefixes. Deny rules win over allow rules; an empty allow
+and HTTP(S) source URL prefixes (checked across every URL in each install
+option's provider section, including `apt.sources[*].uri` and `key_url`). Deny rules win over allow rules; an empty allow
 list allows everything not denied. Additional rules can limit hooks to user
 privileges, set a minimum command-security level, disable user security overrides,
 and deny shell commands with regular expressions. User configuration may be

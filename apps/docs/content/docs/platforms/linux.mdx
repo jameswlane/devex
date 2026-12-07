@@ -27,6 +27,36 @@ Optional Flatpak and Snap integrations are experimental and require suitable
 host tools and repositories. They are not automatically authorized by choosing
 APT.
 
+### APT repositories, keys and batching
+
+The `package-manager-apt` plugin owns third-party APT repository configuration,
+OpenPGP key pinning, debconf preseeding, and multi-app batching:
+
+- **Deb822 sources and pinned keys:** Catalog options declare `apt.sources` with
+  `name`, `uri`, `suites`, `components`, optional `arch` (defaults to host dpkg
+  architecture), `key_url`, `key_fingerprint`, and optional `pin`. The plugin
+  downloads the key over HTTPS, verifies its primary fingerprint, writes a
+  binary keyring to `/etc/apt/keyrings/<name>.gpg`, writes a deb822
+  `/etc/apt/sources.list.d/<name>.sources` file, and (when `pin` is set) writes
+  `/etc/apt/preferences.d/<name>`.
+- **Pre-existing source protection:** Before writing a repository, the plugin
+  scans `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.{list,sources}`.
+  If an unmanaged entry for the same URI already exists, it leaves the host
+  configuration alone instead of causing an APT `Signed-By` conflict.
+- **Single-update batching:** Eligible APT applications run in one plugin
+  `install` request (applying sources and `debconf` preseeds, refreshing package
+  lists at most once when a source changed or lists are older than
+  `lists_max_age`, and running one `apt-get install -y` with per-item fallback
+  on failure). When dependencies or hooks require per-app ordering, sources are
+  prepared once via `add-repository` before individual installs run.
+- **Plugin settings:** Configure `lists_max_age` (default `15m`, `0` always
+  refreshes), `get_options` (allowlisted `-o Key=Value` pairs such as
+  `["-o", "Acquire::ForceIPv4=true"]`), and extra standalone `sources` under
+  `plugins.package-manager-apt` in `~/.config/devex/config/plugins.yaml`.
+- **Ownership-aware uninstall:** On `devex uninstall`, the plugin removes only
+  files it created whose content hash is unchanged, once no other tracked item
+  owns them (and for keyrings, once no remaining source file references them).
+
 ### Databases and Docker
 
 Choosing a database in `devex setup` adds Docker as a dependency, because each

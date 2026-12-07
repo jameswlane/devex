@@ -12,12 +12,15 @@ Batch failure falls back to individual app installs so unrelated apps can finish
 Requests with options retain their individual installation behavior.
 
 Dependency graphs, pre-install hooks, conflicts, config files and themes retain
-ordered execution rather than eager batching. APT list refresh is attempted at
-most once in a run. Populated lists less than 15 minutes old are reused unless
-sources were written by the batch preparation. Override the age using
-`--apt-lists-max-age 30m`, `DEVEX_APT_LISTS_MAX_AGE=30m`, or
-`apt-lists-max-age: 30m` in configuration; `0` always refreshes.
-An update exceeding 20 seconds logs mirror and `Acquire::ForceIPv4` guidance.
+ordered execution rather than eager batching. When such a barrier is present,
+declared APT sources are prepared once via the APT plugin's `add-repository`
+command before per-app installs run. APT list refresh is attempted at most once
+in a run. Populated lists less than 15 minutes old are reused unless sources
+were written or changed. Override the age under `plugins.package-manager-apt` in
+`~/.config/devex/config/plugins.yaml` using `lists_max_age: 30m` (`0` always
+refreshes). Extra `apt-get` options such as `get_options: ["-o", "Acquire::ForceIPv4=true"]`
+can also be configured in the same plugin block. An update exceeding 20 seconds
+logs mirror and `Acquire::ForceIPv4` guidance.
 
 Installation concurrency remains 1 by default. Use `--install-concurrency 2` to
 allow independent scheduled apps to overlap; package-manager locks and hook
@@ -58,7 +61,9 @@ CLI's non-interactive mode:
   `internal/commands/install.go`.
 - Interactive selection calls `tui.StartInstallation`; its worker calls
   `StreamingInstaller.InstallApps`, which invokes `preparePackageRun` and then
-  `prepareAptRun` (`internal/tui/manager_batch.go` and `apt_batch.go`).
+  `prepareProviderBatch` (`internal/tui/manager_batch.go`), delegating batched
+  APT source setup, list refresh, and package installation to
+  `package-manager-apt`.
 - By contrast, `install --non-interactive` selects `runPlainInstall`, and
   `setup --non-interactive` loops over `installers.InstallCrossPlatformApp` in
   `internal/commands/setup/automation.go`. Neither exercises the batched TUI

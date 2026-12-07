@@ -1,99 +1,97 @@
 # DevEx APT Package Manager Plugin
 
-[![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
 [![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
 [![APT](https://img.shields.io/badge/APT-Package%20Manager-e95420?logo=ubuntu)](https://wiki.debian.org/Apt)
 
-Advanced Package Tool (APT) plugin for DevEx. Provides comprehensive package management for Debian, Ubuntu, and derivative distributions using the APT package management system.
+Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb822 repository configuration, fingerprint-pinned GPG keyrings, APT preferences pins, debconf preseeds, ownership tracking, and single-update batching for Debian, Ubuntu, and derivative distributions.
 
-## 🚀 Features
+## Features
 
-- **📦 Package Management**: Install, remove, update, and search packages
-- **🔄 Repository Management**: Add, remove, and manage APT repositories  
-- **🔑 GPG Key Management**: Handle repository signing keys automatically
-- **🚀 Performance Optimization**: Parallel downloads and smart caching
-- **🛡️ Security**: Verify package signatures and repository authenticity
-- **📊 Dependency Resolution**: Smart dependency handling and conflict resolution
+- **Batched package installation**: Installs multiple items in one `apt-get update` (when needed) and one `apt-get install -y`, falling back to per-item retries without re-updating if the combined transaction fails.
+- **Deb822 sources and pinned keyrings**: Writes `/etc/apt/sources.list.d/<name>.sources` (`Types: deb`, `URIs`, `Suites`, `Components`, `Architectures`, `Signed-By`), binary keyrings to `/etc/apt/keyrings/<name>.gpg` (`0644`) verified against a required 40-hex-char primary OpenPGP fingerprint, and optional `/etc/apt/preferences.d/<name>` pins.
+- **Pre-existing source protection**: Scans `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.{list,sources}` before writing and skips unmanaged repositories for the same URI to avoid APT `Signed-By` conflicts.
+- **Debconf preseeding**: Applies item `debconf` lines through `debconf-set-selections` before installing packages.
+- **Ownership-aware cleanup**: Tracks files created by DevEx (per item ID and SHA-256 content hash) under the user data directory; `uninstall` and `remove-repository` delete only unchanged DevEx-owned files once no other tracked item owns them (and for keyrings, once no remaining source file references them).
 
-## 📦 Supported Operations
+## Supported Operations
 
-### Package Operations
-- **Install**: Single and multi-package installation
-- **Remove**: Safe package removal with dependency checking
-- **Update**: Package list updates and system upgrades
-- **Search**: Package search with detailed information
-- **Hold**: Pin package versions to prevent updates
-- **Purge**: Complete package removal including configuration files
+- `install` — Apply sources, keys, pins, and debconf preseeds; refresh package lists at most once; batch-install missing packages with per-item retry fallback.
+- `uninstall` — Remove packages and clean up unshared, unchanged DevEx-owned source, pin, and keyring files.
+- `is-installed` — Check installed status of items via `dpkg-query`.
+- `add-repository` — Apply structured deb822 `sources` from items and plugin settings and refresh package lists if changed.
+- `remove-repository` — Remove unshared, unchanged DevEx-owned sources, pins, and unreferenced keyrings for items.
+- `validate-repository` — Validate structured `sources` definitions and APT configuration.
+- `update`, `upgrade`, `search`, `info`, `list`, `clean`, `autoremove`, `describe`, `schema`.
 
-### Repository Management
-- **PPA Support**: Ubuntu Personal Package Archive integration
-- **Third-party Repos**: Add external repositories with GPG verification
-- **Repository Priority**: Configure repository preferences and priorities
-- **Mirror Management**: Configure and optimize repository mirrors
+## Configuration
 
-## 🚀 Quick Start
-
-```bash
-# Install packages via DevEx
-devex install firefox git code
-
-# Update package lists
-devex package-manager apt update
-
-# Upgrade system packages
-devex package-manager apt upgrade
-
-# Search for packages
-devex package-manager apt search "text editor"
-```
-
-## 🔧 Configuration
-
-This plugin owns its configuration schema. Read it with:
+This plugin owns both its `item` schema (used under `apt:` in catalog YAML) and its `settings` schema (used under `plugins.package-manager-apt` in `~/.config/devex/config/plugins.yaml`). Read the JSON Schema with:
 
 ```bash
 devex plugin schema package-manager-apt
+# or directly from the binary:
+./devex-plugin-package-manager-apt --schema
 ```
 
-Settings go in the plugin's block in `~/.config/devex/config/plugins.yaml`, and DevEx
-validates the block against the schema before anything runs:
+### Catalog `apt:` section (`item` schema)
+
+```yaml
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [gh]
+      sources:
+        - name: github-cli
+          uri: https://cli.github.com/packages
+          suites: [stable]
+          components: [main]
+          # arch: [amd64, arm64] # optional; defaults to host dpkg architecture
+          key_url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+          key_fingerprint: 7F38BBB59D064DBCB3D84D725612B36462313325
+          # pin: { origin: cli.github.com, priority: 1000 } # optional /etc/apt/preferences.d/<name>
+      debconf:
+        - "cursor cursor/add-cursor-repo boolean false"
+```
+
+### Plugin settings (`settings` schema)
+
+Settings live under `plugins.package-manager-apt` in `~/.config/devex/config/plugins.yaml`:
 
 ```yaml
 plugins:
   package-manager-apt:
-    install_recommends: false   # error: unknown field "install_recommends"
+    lists_max_age: 15m # duration string ("0" always refreshes)
+    get_options:
+      - "-o"
+      - "Acquire::ForceIPv4=true"
+    sources:
+      - name: internal-mirror
+        uri: https://apt.example.com/debian
+        suites: [bookworm]
+        components: [main]
+        key_url: https://apt.example.com/key.gpg
+        key_fingerprint: 0123456789ABCDEF0123456789ABCDEF01234567
     fix_broken: true
     autoremove: true
 ```
 
-`key_url` is annotated `x-devex-source: key` and `source_line`
-`x-devex-source: repository`, so a configuration's trusted signing keys
-and repositories can be listed whatever the plugin is.
+`sources[*].uri` is annotated `x-devex-source: repository` and `sources[*].key_url` is annotated `x-devex-source: key` in both the `item` and `settings` schemas, so a configuration's trusted repositories and signing keys can be discovered without CLI knowledge of APT fields.
 
-## 🧪 Testing
+## Testing
 
 ```bash
-# Test package operations
-go test -run TestAPTInstall
-go test -run TestRepositoryManagement
+ginkgo run ./...
+golangci-lint run ./...
 ```
 
-## 🚀 Platform Support
+## Platform Support
 
-- **Ubuntu**: 18.04+, 20.04+, 22.04+, 24.04+
-- **Debian**: 10+, 11+, 12+
-- **Linux Mint**: 19+, 20+, 21+
-- **Pop!_OS**: 20.04+, 22.04+
-- **Elementary OS**: 6+, 7+
+- **Debian**: 12+
+- **Ubuntu**: 22.04+, 24.04+
+- **Derivatives**: Linux Mint, Pop!_OS, Elementary OS
 
-## 📄 License
+## License
 
 Licensed under the [Apache-2.0 License](../../../LICENSE).
-
----
-
-<div align="center">
-
-**[DevEx CLI](../../cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
-
-</div>

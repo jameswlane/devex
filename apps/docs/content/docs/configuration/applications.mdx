@@ -65,6 +65,32 @@ An application can declare shared top-level fields — `depends_on`, `conflicts`
 
 `depends_on` names other catalog applications, by name or package identifier. `devex install` installs each missing one, and its own dependencies, before the application that needs it, and `--dry-run` lists them in the plan. A dependency is skipped when DevEx already tracks it, when its `verify.binary`, its name, or its single package is found on `PATH`, or when it is a mise tool that the application's own mise packages already install (an npm agent's `node@24` covers `Node.js`). Entries that name no catalog application stay native package names for the package manager. `devex update` and `devex upgrade` never add dependencies.
 
+### Third-party APT repositories and debconf preseeds
+
+An `apt` install option declares its third-party repositories and optional debconf preseeds inside its own `apt:` section; the `package-manager-apt` plugin validates and applies them:
+
+```yaml
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [cursor]
+      sources:
+        - name: cursor
+          uri: https://downloads.cursor.com/aptrepo
+          suites: [stable]
+          components: [main]
+          arch: [amd64, arm64] # optional; defaults to the host dpkg architecture
+          key_url: https://downloads.cursor.com/keys/anysphere.asc
+          key_fingerprint: 380FF4BCDC34A4BD92A3565342A1772E62E492D6
+          # pin: { origin: downloads.cursor.com, priority: 1000 } # optional /etc/apt/preferences.d/<name>
+      debconf:
+        - "cursor cursor/add-cursor-repo boolean false"
+```
+
+The plugin downloads `key_url` over HTTPS, keeps only the key whose primary OpenPGP fingerprint matches `key_fingerprint`, writes a binary keyring to `/etc/apt/keyrings/<name>.gpg` (`0644`), and writes a deb822 source file to `/etc/apt/sources.list.d/<name>.sources`. If an unmanaged source entry for the same `uri` already exists under `/etc/apt/sources.list` or `/etc/apt/sources.list.d/`, the plugin leaves it untouched and skips writing a conflicting file.
+
 ## Install Channels
 
 DevEx ships **official by default, community by choice**:
@@ -135,14 +161,14 @@ The `AI Code Editors` category (`applications/ai-agents/{antigravity,cursor,kiro
 
 All five editors declare `desktop_environments: [graphical]`. On headless Linux hosts (no `DISPLAY`, `WAYLAND_DISPLAY`, or `XDG_CURRENT_DESKTOP` session and no installed `.desktop` entries in `/usr/share/xsessions` or `/usr/share/wayland-sessions`), DevEx skips them with a notice instead of installing unused GUI binaries. Workstations accessed over SSH with an installed X11 or Wayland session still match.
 
-Uninstalling an APT-backed editor removes the package, the DevEx-managed APT source file under `/etc/apt/sources.list.d/` (only when its contents are unchanged), and its keyring under `/etc/apt/keyrings/` (unless another tracked application references it).
+Uninstalling an APT-backed editor removes the package, and `package-manager-apt` removes any DevEx-owned deb822 source file under `/etc/apt/sources.list.d/` (only when unshared and unchanged), any DevEx-owned pin under `/etc/apt/preferences.d/`, and its keyring under `/etc/apt/keyrings/` (only when unchanged and no remaining source file references it).
 
 | Editor | Linux | Notes | Uninstall removes |
 | --- | --- | --- | --- |
 | Antigravity | Pinned Antigravity IDE `2.8.0` tarball (`amd64`/`arm64`, SHA-256 verified) unpacked into `/opt/antigravity-ide` by a system `post_install` hook | Google's apt repository only carries v1.x and there is no `.deb` or AppImage for 2.x; refuses to replace paths DevEx did not create; not self-updating on Linux | `/opt/antigravity-ide`, `/usr/local/bin/antigravity-ide` and `/usr/share/applications/antigravity-ide.desktop` when DevEx created them |
-| Cursor | `apt cursor` (signed `downloads.cursor.com` repo, `amd64`/`arm64`) | Official signed APT repository with pinned GPG fingerprint; preseeds `cursor/add-cursor-repo=false` | `cursor` package, `/etc/apt/sources.list.d/cursor.list`, `/etc/apt/keyrings/cursor.gpg` (when created by DevEx) |
+| Cursor | `apt cursor` (signed `downloads.cursor.com` repo, `amd64`/`arm64`) | Official signed APT repository with pinned GPG fingerprint; preseeds `cursor/add-cursor-repo=false` via `apt.debconf` | `cursor` package, `/etc/apt/sources.list.d/cursor.sources`, `/etc/apt/keyrings/cursor.gpg` (when created by DevEx) |
 | Kiro | `deb kiro` (pinned `1.4.154` `.deb`, `amd64`/`arm64`, SHA-256 verified; Ubuntu 24.04+, Debian 13+ or Linux Mint 22+) | No vendor apt repository; the package adds no apt source; refuses older Ubuntu and Debian releases before installing; self-updating | `kiro` package |
-| Windsurf | `apt devin-desktop` (signed `windsurf-stable.codeiumdata.com` repo, `amd64` only) | Renamed by the vendor to Devin Desktop; unsupported on `linux/arm64` | `devin-desktop` package, `/etc/apt/sources.list.d/windsurf.list`, `/etc/apt/keyrings/windsurf-stable.gpg` (when created by DevEx) |
+| Windsurf | `apt devin-desktop` (signed `windsurf-stable.codeiumdata.com` repo, `amd64` only) | Renamed by the vendor to Devin Desktop; unsupported on `linux/arm64` | `devin-desktop` package, `/etc/apt/sources.list.d/windsurf.sources`, `/etc/apt/keyrings/windsurf.gpg` (when created by DevEx) |
 | Zed | `curlpipe --user` (`https://zed.dev/install.sh`) | Self-updating (`devex` skips); installs `~/.local/zed.app`, `~/.local/bin/zed`, and `dev.zed.Zed.desktop` | `~/.local/zed.app`, `~/.local/bin/zed`, `~/.local/share/applications/dev.zed.Zed.desktop` |
 
 ## AI Agent Connectors
