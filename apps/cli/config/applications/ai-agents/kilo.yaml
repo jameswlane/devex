@@ -55,9 +55,8 @@ install:
     official: true
     brew:
       packages: [Kilo-Org/tap/kilo]
-      options:
-        tap: Kilo-Org/tap
-        uninstall_command: Kilo-Org/tap/kilo
+      tap:
+        name: Kilo-Org/tap
   - provider: curlpipe
     platforms: [macos]
     official: true

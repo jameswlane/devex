@@ -141,10 +141,6 @@ func packageOption(method, name string) (takesValue, supported bool) {
 		case "--classic", "--devmode", "--jailmode", "--edge", "--beta", "--candidate", "--stable":
 			return false, true
 		}
-	case "brew":
-		if name == "--cask" || name == "--formula" {
-			return false, true
-		}
 	case "cargo":
 		if name == "--locked" {
 			return false, true
@@ -255,13 +251,6 @@ func (a AppConfig) PackageQueryCommand() string {
 		return a.WithKindSelector(a.InstallCommand)
 	}
 	args := append([]string{}, a.Packages...)
-	if a.InstallMethod == "brew" {
-		for _, option := range a.Options {
-			if option == "--cask" || option == "--formula" {
-				args = append([]string{option}, args...)
-			}
-		}
-	}
 	if a.InstallMethod == "zypper" || a.InstallMethod == "winget" {
 		// Keep zypper's package or pattern selection, which names what to
 		// query, and winget's scope, which checks at the scope that installed.
@@ -277,11 +266,9 @@ func (a AppConfig) PackageQueryCommand() string {
 
 // WithKindSelector appends the app's typed kind selection to a legacy command
 // string that does not select a kind itself, so query and removal act on the
-// same kind that installation chose: Homebrew's --cask or --formula, Zypper's
-// --type, or winget's --scope. Appending keeps "brew uninstall NAME" forms
-// parseable.
+// same kind that installation chose: Zypper's --type or winget's --scope.
 func (a AppConfig) WithKindSelector(command string) string {
-	if (a.InstallMethod != "brew" && a.InstallMethod != "zypper" && a.InstallMethod != "winget") || strings.TrimSpace(command) == "" {
+	if (a.InstallMethod != "zypper" && a.InstallMethod != "winget") || strings.TrimSpace(command) == "" {
 		return command
 	}
 	tokens, err := splitPackageCommand(command)
@@ -307,8 +294,6 @@ func kindSelector(method string, tokens []string) string {
 	selector := ""
 	for i, token := range tokens {
 		switch {
-		case method == "brew" && (token == "--cask" || token == "--formula"):
-			selector = token
 		case method == "zypper" && strings.HasPrefix(token, "--type="):
 			selector = token
 		case method == "zypper" && (token == "-t" || token == "--type") && i+1 < len(tokens):

@@ -51,24 +51,28 @@ func itemIDs(req sdk.Request) []string {
 }
 
 var _ = Describe("Plugin installation discovery", func() {
-	It("preserves the Docker Desktop cask option for install and uninstall", func() {
+	It("forwards structured Docker Desktop cask items for install and uninstall", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: executor, ctx: context.Background()}
-		Expect(installer.Install("--cask docker", nil)).To(Succeed())
+		providerCfg := map[string]any{"packages": []string{"docker"}, "cask": true}
+		Expect(installer.InstallItem(context.Background(), "Docker", providerCfg)).To(Succeed())
 		Expect(executor.req.Command).To(Equal(sdk.CommandInstall))
-		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
-			ID:       "docker",
-			Packages: []string{"docker"},
-			Options:  map[string]any{"cask": true},
-		}}))
+		Expect(executor.req.Items).To(HaveLen(1))
+		var decoded map[string]any
+		Expect(json.Unmarshal(executor.req.Items[0], &decoded)).To(Succeed())
+		Expect(decoded).To(HaveKeyWithValue("id", "Docker"))
+		Expect(decoded).To(HaveKeyWithValue("cask", true))
+		Expect(decoded["packages"]).To(Equal([]any{"docker"}))
 
-		Expect(installer.Uninstall("--cask docker", nil)).To(Succeed())
+		_, err := installer.UninstallItem(context.Background(), "Docker", providerCfg)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
-		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
-			ID:       "docker",
-			Packages: []string{"docker"},
-			Options:  map[string]any{"cask": true},
-		}}))
+		Expect(executor.req.Items).To(HaveLen(1))
+		decoded = nil
+		Expect(json.Unmarshal(executor.req.Items[0], &decoded)).To(Succeed())
+		Expect(decoded).To(HaveKeyWithValue("id", "Docker"))
+		Expect(decoded).To(HaveKeyWithValue("cask", true))
+		Expect(decoded["packages"]).To(Equal([]any{"docker"}))
 	})
 
 	It("sends a batch install of several packages in a single plugin call", func() {
@@ -171,18 +175,18 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(remaining).To(BeEmpty())
 	})
 
-	It("keeps the kind selector when it leaves out an absent cask", func() {
+	It("keeps the kind selector when it leaves out an absent zypper pattern", func() {
 		executor := &recordingPluginExecutor{}
-		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: executor, ctx: context.Background()}
+		installer := &PluginBasedInstaller{method: "zypper", pluginBootstrap: executor, ctx: context.Background()}
 
-		remaining, err := installer.WithoutPackages("brew install '--cask' 'one' 'two'", "brew install '--cask' 'one' 'two'", []string{"two"})
+		remaining, err := installer.WithoutPackages("zypper install '--type=pattern' 'one' 'two'", "zypper install '--type=pattern' 'one' 'two'", []string{"two"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(installer.Uninstall(remaining, nil)).To(Succeed())
 		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
 		Expect(decodePackagesItems(executor.req)).To(Equal([]sdk.PackagesItem{{
 			ID:       "one",
 			Packages: []string{"one"},
-			Options:  map[string]any{"cask": true},
+			Options:  map[string]any{"type": "pattern"},
 		}}))
 	})
 

@@ -43,9 +43,7 @@ install:
     self_updating: true
     brew:
       packages: [t3-code]
-      options:
-        flags: [--cask]
-        uninstall_command: t3-code
+      cask: true
   - provider: winget
     platforms: [windows]
     official: true

@@ -194,7 +194,14 @@ plugins:
       - "-o"
       - "Acquire::ForceIPv4=true"
   package-manager-brew:
-    cask: true
+    taps:
+      - name: corp/tools
+        url: https://git.corp.example/homebrew-tools.git
+    analytics: false
+    no_auto_update: true
+    cask_options:
+      - "--appdir=/Applications"
+      - "--require-sha"
   package-manager-mise:
     enabled: false   # DevEx asks this plugin to do nothing
 ```

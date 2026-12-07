@@ -526,7 +526,7 @@ func appSources(opt types.InstallOption) []string {
 		}
 	}
 	verif := opt.Verification()
-	add(opt.InstallCommand(), opt.DownloadURL(), opt.BrewTap(), verif.SignatureURL, verif.PublicKeyPath)
+	add(opt.InstallCommand(), opt.DownloadURL(), verif.SignatureURL, verif.PublicKeyPath)
 	sources = append(sources, extractSourceURLs(opt.Config)...)
 	for _, file := range opt.ConfigFiles {
 		add(file.Source)

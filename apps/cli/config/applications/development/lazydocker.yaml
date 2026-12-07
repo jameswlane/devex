@@ -65,17 +65,14 @@ install:
       min_disk_space_mb: 100
     brew:
       packages: [jesseduffield/lazydocker/lazydocker]
-      options:
-        tap: jesseduffield/lazydocker
-        uninstall_command: lazydocker
+      tap:
+        name: jesseduffield/lazydocker
   - id: brew-core
     provider: brew
     platforms: [macos]
     official: true
     brew:
       packages: [lazydocker]
-      options:
-        uninstall_command: lazydocker
   # Upstream documents only scoop and chocolatey, which have no DevEx plugin
   # yet; the winget package is community-maintained. Add the upstream
   # channels back as alternatives once those plugins exist (#813).

@@ -42,9 +42,8 @@ install:
     self_updating: true
     brew:
       packages: [Tencent-CodeBuddy/tap/codebuddy-code]
-      options:
-        tap: Tencent-CodeBuddy/tap
-        uninstall_command: Tencent-CodeBuddy/tap/codebuddy-code
+      tap:
+        name: Tencent-CodeBuddy/tap
   - provider: mise
     platforms: [macos]
     official: true

@@ -86,8 +86,6 @@ install:
     official: true
     brew:
       packages: [bat]
-      options:
-        uninstall_command: bat
   - provider: macports
     platforms: [macos]
     official: true

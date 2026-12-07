@@ -30,9 +30,7 @@ install:
     official: true
     brew:
       packages: [lm-studio]
-      options:
-        flags: [--cask]
-        uninstall_command: lm-studio
+      cask: true
   - provider: winget
     platforms: [windows]
     official: true

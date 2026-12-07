@@ -19,7 +19,10 @@
 #
 # plugins:
 #   package-manager-brew:
-#     cask: true
+#     analytics: false
+#     no_auto_update: true
+#     taps:
+#       - name: anomalyco/tap
 #   package-manager-mise:
 #     enabled: false
 plugins: {}

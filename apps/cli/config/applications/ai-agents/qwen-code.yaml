@@ -46,8 +46,6 @@ install:
     platforms: [linux, macos]
     brew:
       packages: [qwen-code]
-      options:
-        uninstall_command: qwen-code
   - provider: mise
     platforms: [macos]
     official: true

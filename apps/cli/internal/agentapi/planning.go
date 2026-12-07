@@ -423,7 +423,7 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 		if len(opt.CleanupFiles()) > 0 {
 			effects = append(effects, "cleanup_files")
 		}
-		if opt.HasProviderSources() || opt.BrewTap() != "" || types.MapHasSources(effectivePluginSettings) {
+		if hasPackageSources(ctx, s.PluginSchemas, pluginName, opt.Config, effectivePluginSettings) {
 			effects = append(effects, "package_sources")
 		}
 		for i, dep := range deps {
@@ -495,6 +495,19 @@ func Effective(ctx context.Context, s config.CrossPlatformSettings) (EffectiveCo
 		result.Applications = append(result.Applications, EffectiveApp{Name: app.Name, Method: opt.Provider, Default: app.Default})
 	}
 	return result, nil
+}
+
+type providerSourceChecker interface {
+	HasSources(ctx context.Context, plugin string, item, settings map[string]any) (hasSources, checked bool)
+}
+
+func hasPackageSources(ctx context.Context, checker config.PluginSchemaChecker, pluginName string, itemConfig, effectiveSettings map[string]any) bool {
+	if sc, ok := checker.(providerSourceChecker); ok && pluginName != "" {
+		if has, checked := sc.HasSources(ctx, pluginName, itemConfig, effectiveSettings); checked {
+			return has
+		}
+	}
+	return types.MapHasSources(itemConfig) || types.MapHasSources(effectiveSettings)
 }
 
 func effectiveSettingsForPlugin(plugins map[string]map[string]any, pluginName string) map[string]any {

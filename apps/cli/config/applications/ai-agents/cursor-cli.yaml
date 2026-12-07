@@ -50,6 +50,4 @@ install:
     self_updating: true
     brew:
       packages: [cursor-cli]
-      options:
-        flags: [--cask]
-        uninstall_command: cursor-cli
+      cask: true

@@ -51,7 +51,7 @@ var nativeApplicationInstalled = func(ctx context.Context, app types.CrossPlatfo
 	if installer == nil {
 		return false, fmt.Errorf("no installer for %s", opt.Provider)
 	}
-	if opt.Provider == "apt" && len(opt.Config) > 0 {
+	if installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) {
 		if plugin, ok := installer.(*installers.PluginBasedInstaller); ok {
 			return plugin.IsInstalledItem(app.Name, opt.Config)
 		}

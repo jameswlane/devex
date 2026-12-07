@@ -289,8 +289,6 @@ install:
               - ~/.config/nvim/lazy-lock.json
     brew:
       packages: [neovim]
-      options:
-        uninstall_command: neovim
   - provider: macports
     platforms: [macos]
     official: true

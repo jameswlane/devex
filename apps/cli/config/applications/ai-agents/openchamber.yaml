@@ -33,9 +33,7 @@ install:
     self_updating: true
     brew:
       packages: [openchamber]
-      options:
-        flags: [--cask]
-        uninstall_command: openchamber
+      cask: true
   - provider: winget
     platforms: [windows]
     official: true

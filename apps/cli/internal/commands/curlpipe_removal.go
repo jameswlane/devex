@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -21,6 +22,12 @@ func validateCurlpipeRemoval(app types.AppConfig) error {
 		return &sdk.ManualRemovalRequiredError{Applications: []string{app.Name}}
 	}
 	return nil
+}
+
+// providerItemQuerier is implemented by plugin installers that probe an app
+// using its raw provider section without the CLI inspecting any fields.
+type providerItemQuerier interface {
+	IsInstalledItem(appName string, providerConfig map[string]any) (bool, error)
 }
 
 // providerItemRemover is implemented by plugin installers that uninstall an app
@@ -63,7 +70,7 @@ func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, in
 		}
 		return sdk.Response{}, nil
 	}
-	if app.InstallMethod == "apt" && len(app.ProviderConfig) > 0 {
+	if installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
 		if remover, ok := installer.(providerItemRemover); ok {
 			return remover.UninstallItem(ctx, app.Name, app.ProviderConfig)
 		}

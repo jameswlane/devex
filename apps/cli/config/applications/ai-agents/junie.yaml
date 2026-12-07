@@ -40,9 +40,8 @@ install:
     official: true
     brew:
       packages: [jetbrains-junie/junie/junie]
-      options:
-        tap: jetbrains-junie/junie
-        uninstall_command: jetbrains-junie/junie/junie
+      tap:
+        name: jetbrains-junie/junie
   # Official npm channel documented in JetBrains/junie README (`npm install -g @jetbrains/junie`).
   - provider: mise
     platforms: [linux, macos, windows]

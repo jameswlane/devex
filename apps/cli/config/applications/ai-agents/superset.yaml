@@ -31,6 +31,4 @@ install:
     self_updating: true
     brew:
       packages: [paradev]
-      options:
-        flags: [--cask]
-        uninstall_command: paradev
+      cask: true

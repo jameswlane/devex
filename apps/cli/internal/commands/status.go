@@ -371,6 +371,11 @@ func probeAppInstalled(ctx context.Context, app types.AppConfig) (bool, error) {
 	if installer == nil {
 		return false, &agentapi.Error{Category: "unsupported", Message: fmt.Sprintf("No installer available for install method %q; check that its package-manager plugin is installed", app.InstallMethod)}
 	}
+	if installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
+		if querier, ok := installer.(providerItemQuerier); ok {
+			return querier.IsInstalledItem(app.Name, app.ProviderConfig)
+		}
+	}
 	return installer.IsInstalled(app.PackageQueryCommand())
 }
 
@@ -950,7 +955,16 @@ func checkDependencies(ctx context.Context, deps []string, settings config.Cross
 		// Try to get the dependency as an app
 		if depApp, err := settings.GetApplicationByName(dep); err == nil {
 			if installer := getStatusDependencyInstaller(ctx, depApp.InstallMethod); installer != nil {
-				installed, _ := installer.IsInstalled(depApp.PackageQueryCommand())
+				var installed bool
+				if installers.UsesStructuredProviderItem(ctx, depApp.InstallMethod, depApp.ProviderConfig) {
+					if querier, ok := installer.(providerItemQuerier); ok {
+						installed, _ = querier.IsInstalledItem(depApp.Name, depApp.ProviderConfig)
+					} else {
+						installed, _ = installer.IsInstalled(depApp.PackageQueryCommand())
+					}
+				} else {
+					installed, _ = installer.IsInstalled(depApp.PackageQueryCommand())
+				}
 				depStatus.Installed = installed
 				if depStatus.Installed {
 					depStatus.Version = getAppVersion(ctx, depApp)

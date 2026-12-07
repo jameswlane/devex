@@ -35,7 +35,9 @@ provides:
 roles:
   - package-manager
 requires: []
-schemas: []
+schemas:
+  - item
+  - settings
 # Dependencies & Conflicts
 dependencies: []
 conflicts: []

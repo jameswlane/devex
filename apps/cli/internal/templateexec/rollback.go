@@ -306,7 +306,7 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 	if types.MapHasSources(e.effectivePluginSettings(step.Request.Plugin)) {
 		return manual, nil
 	}
-	if step.App != nil && (len(step.App.PreInstall) > 0 || len(step.App.PostInstall) > 0 || step.App.HasProviderSources() || types.MapHasNonEmptyKey(step.App.ProviderConfig, "debconf") || len(step.App.ConfigFiles) > 0 || len(step.App.Themes) > 0 || len(step.App.CleanupFiles) > 0 || len(step.App.Dependencies) > 0 || len(step.App.ShellUpdates) > 0 || len(step.App.Options) > 0 || len(step.App.Packages) > 1 || (len(step.App.Packages) == 1 && step.App.Packages[0] != step.Request.Args[0])) {
+	if step.App != nil && (len(step.App.PreInstall) > 0 || len(step.App.PostInstall) > 0 || step.App.HasProviderSources() || types.MapHasNonEmptyKey(step.App.ProviderConfig, "debconf") || types.HasStructuredProviderFields(step.App.ProviderConfig) || len(step.App.ConfigFiles) > 0 || len(step.App.Themes) > 0 || len(step.App.CleanupFiles) > 0 || len(step.App.Dependencies) > 0 || len(step.App.ShellUpdates) > 0 || len(step.App.Options) > 0 || len(step.App.Packages) > 1 || (len(step.App.Packages) == 1 && step.App.Packages[0] != step.Request.Args[0])) {
 		return manual, nil
 	}
 
@@ -344,13 +344,30 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 	}
 	var req sdk.Request
 	var err error
-	if c.AppName != "" && c.Request.Plugin == "package-manager-apt" {
-		raw, buildErr := installers.BuildProviderItem(c.AppName, map[string]any{"packages": c.Request.Args})
+	provider := ""
+	if strings.HasPrefix(c.Request.Plugin, "package-manager-") {
+		provider = strings.TrimPrefix(c.Request.Plugin, "package-manager-")
+	}
+	// Remove exactly the packages whose prior state was probed; apps with
+	// structured provider fields never get an automatic compensation.
+	providerConfig := map[string]any{"packages": c.Request.Args}
+	if c.AppName != "" && provider != "" && installers.UsesStructuredProviderItemForExecutor(ctx, e.PluginExecutor, provider, providerConfig) {
+		raw, buildErr := installers.BuildProviderItem(c.AppName, providerConfig)
 		if buildErr != nil {
 			return buildErr
 		}
 		req = sdk.NewRequest(c.Request.Command)
 		req.Items = []json.RawMessage{raw}
+		validReq, _, failed, valErr := installers.ValidateProviderRequest(ctx, e.PluginExecutor, c.Request.Plugin, req)
+		if valErr != nil {
+			return valErr
+		}
+		if len(failed) > 0 {
+			for _, res := range failed {
+				return errors.New(res.Error)
+			}
+		}
+		req = validReq
 	} else {
 		req, err = sdk.RequestFromArgs(c.Request.Command, c.Request.Args)
 		if err != nil {

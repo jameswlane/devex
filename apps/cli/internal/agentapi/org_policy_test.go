@@ -9,9 +9,11 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -127,4 +129,120 @@ var _ = Describe("Organization policy installation plans", func() {
 		Expect(err.Error()).To(ContainSubstring("sources.allow"))
 		Expect(err.Error()).To(ContainSubstring("https://packages.corp.example/"))
 	})
+
+	It("reports package_sources generically via x-devex-source annotations in item and settings schemas", func() {
+		schemaDoc := json.RawMessage(`{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"id": {"type": "string"},
+						"packages": {"type": "array", "items": {"type": "string"}},
+						"tap": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"name": {"type": "string", "x-devex-source": "tap"},
+								"url": {"type": "string", "x-devex-source": "url"}
+							}
+						}
+					}
+				},
+				"settings": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"taps": {
+							"type": "array",
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"properties": {
+									"name": {"type": "string", "x-devex-source": "tap"},
+									"url": {"type": "string", "x-devex-source": "url"}
+								}
+							}
+						}
+					}
+				}
+			}
+		}`)
+
+		src := &staticSchemaSource{
+			plugin: "package-manager-brew",
+			schema: schemaDoc,
+		}
+		store := pluginschema.NewStore(home, src)
+		checker := pluginschema.NewChecker(store)
+
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+		brewSettings := config.CrossPlatformSettings{
+			HomeDir:       home,
+			PluginSchemas: checker,
+			ApplicationOverrides: []types.CrossPlatformApp{
+				{
+					Name: "tapped",
+					Install: []types.InstallOption{{
+						Provider:  "brew",
+						Platforms: []string{"macos"},
+						Config: map[string]any{
+							"packages": []any{"acme/tap/tool"},
+							"tap":      map[string]any{"name": "acme/tap"},
+						},
+					}},
+				},
+				{
+					Name: "plain",
+					Install: []types.InstallOption{{
+						Provider:  "brew",
+						Platforms: []string{"macos"},
+						Config: map[string]any{
+							"packages": []any{"git"},
+						},
+					}},
+				},
+			},
+		}
+
+		plan, err := agentapi.PlanInstall(context.Background(), brewSettings, agentapi.PlanRequest{Names: []string{"tapped", "plain"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Apps).To(HaveLen(2))
+		Expect(plan.Apps[0].Effects).To(ContainElement("package_sources"))
+		Expect(plan.Apps[1].Effects).NotTo(ContainElement("package_sources"))
+
+		brewSettings.Plugins = map[string]map[string]any{
+			"package-manager-brew": {
+				"taps": []any{map[string]any{"name": "corp/tools"}},
+			},
+		}
+		plan, err = agentapi.PlanInstall(context.Background(), brewSettings, agentapi.PlanRequest{Names: []string{"plain"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Apps).To(HaveLen(1))
+		Expect(plan.Apps[0].Effects).To(ContainElement("package_sources"))
+	})
 })
+
+type staticSchemaSource struct {
+	plugin string
+	schema json.RawMessage
+}
+
+func (s *staticSchemaSource) InstalledPlugins(_ context.Context) map[string]sdk.PluginMetadata {
+	return map[string]sdk.PluginMetadata{
+		s.plugin: {
+			PluginInfo: sdk.PluginInfo{Name: s.plugin, Version: "1.0.0"},
+			Path:       "/fake/" + s.plugin,
+		},
+	}
+}
+
+func (s *staticSchemaSource) RunInstalledPlugin(_ context.Context, _ string, req sdk.Request, _ sdk.PluginRunOptions) (sdk.Response, error) {
+	if req.Command == sdk.CommandSchema {
+		return sdk.Response{Results: []sdk.Result{{Item: "schema", Status: sdk.StatusInstalled, Data: s.schema}}}, nil
+	}
+	return sdk.Response{}, nil
+}

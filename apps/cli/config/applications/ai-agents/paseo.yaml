@@ -31,9 +31,7 @@ install:
     self_updating: true
     brew:
       packages: [paseo]
-      options:
-        flags: [--cask]
-        uninstall_command: paseo
+      cask: true
   - provider: winget
     platforms: [windows]
     official: true

@@ -43,7 +43,7 @@ func aiAgentCatalogSettings(homeDir string) config.CrossPlatformSettings {
 	brewOpt := func(pkg string, cask bool) types.InstallOption {
 		cfg := map[string]any{"packages": []string{pkg}}
 		if cask {
-			cfg["options"] = map[string]any{"flags": []string{"--cask"}}
+			cfg["cask"] = true
 		}
 		return types.InstallOption{Provider: "brew", Platforms: []string{"macos"}, Config: cfg}
 	}

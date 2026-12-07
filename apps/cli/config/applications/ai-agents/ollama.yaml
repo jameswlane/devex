@@ -145,9 +145,7 @@ install:
       binary: ollama
     brew:
       packages: [ollama-app]
-      options:
-        flags: [--cask]
-        uninstall_command: ollama-app
+      cask: true
   - provider: winget
     platforms: [windows]
     official: true

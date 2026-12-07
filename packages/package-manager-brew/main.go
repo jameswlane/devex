@@ -26,16 +26,17 @@ var brewPrefixes = []string{
 
 // brewPackageName accepts formula and Cask tokens, optionally tap-qualified
 // (user/tap/name) or versioned (python@3.12). It never accepts an option.
-var brewPackageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.@-]*(/[A-Za-z0-9][A-Za-z0-9+_.@-]*){0,2}$`)
+var brewPackageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.@-]*(/[A-Za-z0-9][A-Za-z0-9+_.@-]*/[A-Za-z0-9][A-Za-z0-9+_.@-]*)?$`)
 
 var userScope = &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 
 // BrewItem is the per-item payload accepted by the Homebrew plugin.
 type BrewItem struct {
 	sdk.PackagesItem
-	Cask    bool   `json:"cask,omitempty"`
-	Formula bool   `json:"formula,omitempty"`
-	Query   string `json:"query,omitempty"`
+	Cask    bool     `json:"cask,omitempty" devex:"description=Install or query packages as Homebrew Casks"`
+	Formula bool     `json:"formula,omitempty" devex:"description=Install or query packages as Homebrew formulae"`
+	Tap     *BrewTap `json:"tap,omitempty" devex:"description=Homebrew tap required before installing this item"`
+	Query   string   `json:"query,omitempty" devex:"description=Search query string"`
 }
 
 func (i BrewItem) effectivePackages() []string {
@@ -58,19 +59,28 @@ func (i BrewItem) itemID() string {
 	return i.Query
 }
 
-// BrewSettings holds provider-wide settings for Homebrew commands.
+// BrewSettings holds provider-wide settings and command flags for Homebrew.
 type BrewSettings struct {
-	Cask    bool   `json:"cask,omitempty"`
-	Formula bool   `json:"formula,omitempty"`
-	Query   string `json:"query,omitempty"`
+	sdk.SettingsBase
+	Taps         []BrewTap `json:"taps,omitempty" devex:"description=Homebrew taps added before the first install"`
+	Analytics    *bool     `json:"analytics,omitempty" devex:"description=Set to false to run Homebrew with HOMEBREW_NO_ANALYTICS=1"`
+	NoAutoUpdate bool      `json:"no_auto_update,omitempty" devex:"description=Run Homebrew with HOMEBREW_NO_AUTO_UPDATE=1"`
+	CaskOptions  []string  `json:"cask_options,omitempty" devex:"description=Allowlisted Homebrew cask options passed via HOMEBREW_CASK_OPTS"`
+	Cask         bool      `json:"cask,omitempty" devex:"description=Treat command operands as Homebrew Casks"`
+	Formula      bool      `json:"formula,omitempty" devex:"description=Treat command operands as Homebrew formulae"`
+	Query        string    `json:"query,omitempty" devex:"description=Search query string"`
 }
 
 // BrewPlugin implements the Homebrew package manager over plugin protocol v2.
 type BrewPlugin struct {
 	*sdk.PackageManagerPlugin
-	provider *sdk.Provider[BrewItem, BrewSettings]
-	brew     string
+	provider      *sdk.Provider[BrewItem, BrewSettings]
+	brew          string
+	ownershipPath string
 }
+
+// SetOwnershipPath overrides the tap ownership state file path (for testing).
+func (p *BrewPlugin) SetOwnershipPath(path string) { p.ownershipPath = path }
 
 // NewBrewPlugin creates a new Homebrew plugin wired for protocol v2.
 func NewBrewPlugin() *BrewPlugin {
@@ -85,7 +95,7 @@ func NewBrewPlugin() *BrewPlugin {
 		Provides:    []string{"brew"},
 		Roles:       []string{"package-manager"},
 		Requires:    []string{},
-		Schemas:     []string{},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,
@@ -175,6 +185,14 @@ func (p *BrewPlugin) Info() sdk.PluginInfo {
 	return p.PackageManagerPlugin.Info()
 }
 
+// Schema returns the plugin's JSON Schema document for item and settings payloads.
+func (p *BrewPlugin) Schema() map[string]any {
+	if p.provider == nil {
+		p.initProvider(p.PackageManagerPlugin.Info())
+	}
+	return p.provider.Schema()
+}
+
 // ExecuteRequest dispatches a protocol v2 request through the typed provider.
 func (p *BrewPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
 	if p.provider == nil {
@@ -209,6 +227,7 @@ type resolvedBrewItem struct {
 	id       string
 	selector string
 	packages []string
+	tap      *BrewTap
 }
 
 type selectorGroup struct {
@@ -217,30 +236,11 @@ type selectorGroup struct {
 }
 
 func resolveSelector(item BrewItem, settings BrewSettings) (string, error) {
+	for key := range item.Options {
+		return "", fmt.Errorf("unsupported Homebrew option %q: use top-level cask, formula, or tap fields instead", key)
+	}
 	cask := settings.Cask || item.Cask
 	formula := settings.Formula || item.Formula
-	for key, val := range item.Options {
-		switch key {
-		case "cask":
-			b, ok := val.(bool)
-			if !ok {
-				return "", fmt.Errorf("unsupported Homebrew option %q: expected boolean value", key)
-			}
-			if b {
-				cask = true
-			}
-		case "formula":
-			b, ok := val.(bool)
-			if !ok {
-				return "", fmt.Errorf("unsupported Homebrew option %q: expected boolean value", key)
-			}
-			if b {
-				formula = true
-			}
-		default:
-			return "", fmt.Errorf("unsupported Homebrew option %q: only --cask and --formula are accepted", key)
-		}
-	}
 	if cask && formula {
 		return "", fmt.Errorf("use either --cask or --formula, not both")
 	}
@@ -255,7 +255,7 @@ func resolveSelector(item BrewItem, settings BrewSettings) (string, error) {
 
 func validateBrewPackageName(pkg string) error {
 	if strings.HasPrefix(pkg, "-") {
-		return fmt.Errorf("unsupported Homebrew option %q: only --cask and --formula are accepted", pkg)
+		return fmt.Errorf("unsupported Homebrew option %q: use top-level cask or formula fields instead", pkg)
 	}
 	if !brewPackageName.MatchString(pkg) || strings.Contains(pkg, "..") {
 		return fmt.Errorf("invalid Homebrew package name %q", pkg)
@@ -273,6 +273,11 @@ func resolveBrewItems(items []BrewItem, settings BrewSettings) ([]resolvedBrewIt
 		if err != nil {
 			return nil, err
 		}
+		if item.Tap != nil {
+			if err := validateBrewTap(*item.Tap); err != nil {
+				return nil, err
+			}
+		}
 		pkgs := item.effectivePackages()
 		if len(pkgs) == 0 {
 			return nil, fmt.Errorf("no packages specified")
@@ -281,11 +286,25 @@ func resolveBrewItems(items []BrewItem, settings BrewSettings) ([]resolvedBrewIt
 			if err := validateBrewPackageName(pkg); err != nil {
 				return nil, err
 			}
+			if tapPrefix, qualified := extractPackageTap(pkg); qualified {
+				if item.Tap == nil {
+					return nil, fmt.Errorf("package %q requires tap %q; declare tap: {name: %q} on the brew item", pkg, tapPrefix, tapPrefix)
+				}
+				if normalizeTapName(item.Tap.Name) != normalizeTapName(tapPrefix) {
+					return nil, fmt.Errorf("package %q references tap %q, which does not match declared tap %q", pkg, tapPrefix, item.Tap.Name)
+				}
+			}
+		}
+		var tapCopy *BrewTap
+		if item.Tap != nil {
+			t := *item.Tap
+			tapCopy = &t
 		}
 		resolved = append(resolved, resolvedBrewItem{
 			id:       item.itemID(),
 			selector: selector,
 			packages: pkgs,
+			tap:      tapCopy,
 		})
 	}
 	return resolved, nil
@@ -322,43 +341,108 @@ func selectionArgs(verb, selector string, packages []string) []string {
 	return append(args, packages...)
 }
 
+func plannedInstallResults(resolved []resolvedBrewItem, uniqueTaps []BrewTap) []sdk.Result {
+	tapByKey := make(map[string]BrewTap, len(uniqueTaps))
+	for _, tap := range uniqueTaps {
+		tapByKey[normalizeTapName(tap.Name)] = tap
+	}
+	itemTapKeys := make(map[string]bool)
+	for _, item := range resolved {
+		if item.tap != nil {
+			itemTapKeys[normalizeTapName(item.tap.Name)] = true
+		}
+	}
+
+	emitted := make(map[string]bool)
+	results := make([]sdk.Result, 0, len(resolved))
+	for i, item := range resolved {
+		var changes []sdk.Change
+		if i == 0 {
+			for _, tap := range uniqueTaps {
+				key := normalizeTapName(tap.Name)
+				if !itemTapKeys[key] && !emitted[key] {
+					emitted[key] = true
+					changes = append(changes, tapChange(tap, "tap", ""))
+				}
+			}
+		}
+		if item.tap != nil {
+			key := normalizeTapName(item.tap.Name)
+			if !emitted[key] {
+				emitted[key] = true
+				changes = append(changes, tapChange(tapByKey[key], "tap", ""))
+			}
+		}
+		changes = append(changes, packageChanges(item.packages, "install")...)
+		results = append(results, sdk.Result{
+			Item:    item.id,
+			Status:  sdk.StatusPlanned,
+			Changes: changes,
+		})
+	}
+	return results
+}
+
 func (p *BrewPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateBrewSettings(settings); err != nil {
 		return nil, err
 	}
 	resolved, err := resolveBrewItems(items, settings)
 	if err != nil {
 		return nil, err
 	}
+	uniqueTaps, err := collectUniqueTaps(settings.Taps, resolved)
+	if err != nil {
+		return nil, err
+	}
 	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(resolved))
-		for _, item := range resolved {
-			results = append(results, sdk.Result{
-				Item:    item.id,
-				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.packages, "install"),
-			})
-		}
-		return results, nil
+		return plannedInstallResults(resolved, uniqueTaps), nil
 	}
 	if err := p.ensureBrew(); err != nil {
+		return nil, err
+	}
+
+	addedTaps, err := p.ensureTaps(ctx, cc, settings, resolved)
+	if err != nil {
 		return nil, err
 	}
 
 	for _, group := range groupBySelector(resolved) {
 		cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(group.packages, ", ")), 50)
 		fmt.Printf("Installing packages: %s\n", strings.Join(group.packages, ", "))
-		if err := p.runBrew(ctx, selectionArgs("install", group.selector, group.packages)...); err != nil {
+		if err := p.runBrew(ctx, settings, group.selector != "--formula", selectionArgs("install", group.selector, group.packages)...); err != nil {
 			return nil, err
 		}
 	}
 
+	emittedTap := make(map[string]bool)
 	results := make([]sdk.Result, 0, len(resolved))
-	for _, item := range resolved {
+	for i, item := range resolved {
+		var changes []sdk.Change
+		if i == 0 {
+			for _, tap := range settings.Taps {
+				key := normalizeTapName(tap.Name)
+				if ch, ok := addedTaps[key]; ok && !emittedTap[key] {
+					emittedTap[key] = true
+					changes = append(changes, ch)
+				}
+			}
+		}
+		if item.tap != nil {
+			key := normalizeTapName(item.tap.Name)
+			if ch, ok := addedTaps[key]; ok && !emittedTap[key] {
+				emittedTap[key] = true
+				changes = append(changes, ch)
+			}
+		}
+		changes = append(changes, packageChanges(item.packages, "installed")...)
 		results = append(results, sdk.Result{
 			Item:    item.id,
 			Status:  sdk.StatusInstalled,
-			Changes: packageChanges(item.packages, "installed"),
+			Changes: changes,
 		})
 	}
 	return results, nil
@@ -368,9 +452,19 @@ func (p *BrewPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := validateBrewSettings(settings); err != nil {
+		return nil, err
+	}
 	resolved, err := resolveBrewItems(items, settings)
 	if err != nil {
 		return nil, err
+	}
+	uniqueTaps, err := collectUniqueTaps(settings.Taps, resolved)
+	if err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		return plannedInstallResults(resolved, uniqueTaps), nil
 	}
 	if err := p.ensureBrew(); err != nil {
 		return nil, err
@@ -381,7 +475,7 @@ func (p *BrewPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 	var missingIdx []int
 
 	for i, item := range resolved {
-		installed, err := p.arePackagesInstalled(ctx, item.selector, item.packages)
+		installed, err := p.arePackagesInstalled(ctx, settings, item.selector, item.packages)
 		if err != nil {
 			return nil, err
 		}
@@ -397,6 +491,19 @@ func (p *BrewPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 	}
 
 	if len(missingItems) == 0 {
+		if len(settings.Taps) > 0 {
+			added, err := p.ensureTaps(ctx, cc, settings, nil)
+			if err != nil {
+				return nil, err
+			}
+			// Report the taps this call added on the first result, as install does.
+			for _, tap := range settings.Taps {
+				if ch, ok := added[normalizeTapName(tap.Name)]; ok && len(results) > 0 {
+					results[0].Changes = append(results[0].Changes, ch)
+					delete(added, normalizeTapName(tap.Name))
+				}
+			}
+		}
 		return results, nil
 	}
 
@@ -416,17 +523,33 @@ func (p *BrewPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := validateBrewSettings(settings); err != nil {
+		return nil, err
+	}
 	resolved, err := resolveBrewItems(items, settings)
 	if err != nil {
 		return nil, err
 	}
 	if cc.Options.DryRun {
+		settingsTapSet := make(map[string]bool, len(settings.Taps))
+		for _, t := range settings.Taps {
+			settingsTapSet[normalizeTapName(t.Name)] = true
+		}
+		emittedTap := make(map[string]bool)
 		results := make([]sdk.Result, 0, len(resolved))
 		for _, item := range resolved {
+			changes := packageChanges(item.packages, "remove")
+			if item.tap != nil {
+				key := normalizeTapName(item.tap.Name)
+				if !settingsTapSet[key] && !emittedTap[key] {
+					emittedTap[key] = true
+					changes = append(changes, tapChange(*item.tap, "remove", ""))
+				}
+			}
 			results = append(results, sdk.Result{
 				Item:    item.id,
 				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.packages, "remove"),
+				Changes: changes,
 			})
 		}
 		return results, nil
@@ -435,27 +558,99 @@ func (p *BrewPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 		return nil, err
 	}
 
-	for _, group := range groupBySelector(resolved) {
+	probeCache := make(map[string]bool)
+	itemRemoved := make([]map[string]bool, len(resolved))
+	var toRemove []resolvedBrewItem
+	for i, item := range resolved {
+		removedSet := make(map[string]bool)
+		var installedPkgs []string
+		for _, pkg := range item.packages {
+			key := item.selector + "\x00" + pkg
+			installed, cached := probeCache[key]
+			if !cached {
+				var probeErr error
+				installed, probeErr = p.isPackageInstalled(ctx, settings, item.selector, pkg)
+				if probeErr != nil {
+					return nil, probeErr
+				}
+				probeCache[key] = installed
+			}
+			if installed {
+				removedSet[pkg] = true
+				installedPkgs = append(installedPkgs, pkg)
+			} else {
+				fmt.Printf("Package %s is not installed, skipping\n", pkg)
+			}
+		}
+		itemRemoved[i] = removedSet
+		if len(installedPkgs) > 0 {
+			toRemove = append(toRemove, resolvedBrewItem{
+				id:       item.id,
+				selector: item.selector,
+				packages: installedPkgs,
+				tap:      item.tap,
+			})
+		}
+	}
+
+	for _, group := range groupBySelector(toRemove) {
 		cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(group.packages, ", ")), 50)
 		fmt.Printf("Removing packages: %s\n", strings.Join(group.packages, ", "))
-		if err := p.runBrew(ctx, selectionArgs("uninstall", group.selector, group.packages)...); err != nil {
+		if err := p.runBrew(ctx, settings, group.selector != "--formula", selectionArgs("uninstall", group.selector, group.packages)...); err != nil {
 			return nil, err
 		}
 	}
 
+	tapChanges, cleanupErr := p.cleanupOwnedTaps(ctx, cc, settings, resolved)
+
+	emittedTap := make(map[string]bool)
 	results := make([]sdk.Result, 0, len(resolved))
-	for _, item := range resolved {
+	for i, item := range resolved {
+		changes := make([]sdk.Change, 0, len(item.packages)+1)
+		for _, pkg := range item.packages {
+			if itemRemoved[i][pkg] {
+				changes = append(changes, sdk.Change{
+					Kind:   "package",
+					Action: "removed",
+					Name:   pkg,
+				})
+			} else {
+				changes = append(changes, sdk.Change{
+					Kind:   "package",
+					Action: "skipped",
+					Name:   pkg,
+					Detail: map[string]any{"reason": "not installed"},
+				})
+			}
+		}
+		if item.tap != nil {
+			key := normalizeTapName(item.tap.Name)
+			if ch, ok := tapChanges[key]; ok && !emittedTap[key] {
+				emittedTap[key] = true
+				changes = append(changes, ch)
+			}
+		}
+		status := sdk.StatusRemoved
+		if len(itemRemoved[i]) == 0 && !hasRemovedChange(changes) {
+			status = sdk.StatusNotInstalled
+		}
 		results = append(results, sdk.Result{
 			Item:    item.id,
-			Status:  sdk.StatusRemoved,
-			Changes: packageChanges(item.packages, "removed"),
+			Status:  status,
+			Changes: changes,
 		})
+	}
+	if cleanupErr != nil {
+		return results, cleanupErr
 	}
 	return results, nil
 }
 
-func (p *BrewPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []BrewItem, _ BrewSettings) ([]sdk.Result, error) {
+func (p *BrewPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateBrewSettings(settings); err != nil {
 		return nil, err
 	}
 	if len(items) > 0 {
@@ -468,7 +663,7 @@ func (p *BrewPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, i
 		return nil, err
 	}
 	fmt.Println("Updating package repositories...")
-	if err := p.runBrew(ctx, "update"); err != nil {
+	if err := p.runBrew(ctx, settings, false, "update"); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "brew", Status: sdk.StatusUpgraded}}, nil
@@ -476,6 +671,9 @@ func (p *BrewPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, i
 
 func (p *BrewPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateBrewSettings(settings); err != nil {
 		return nil, err
 	}
 	if len(items) == 0 {
@@ -489,7 +687,7 @@ func (p *BrewPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		if err := p.ensureBrew(); err != nil {
 			return nil, err
 		}
-		if err := p.runBrew(ctx, selectionArgs("upgrade", selector, nil)...); err != nil {
+		if err := p.runBrew(ctx, settings, selector != "--formula", selectionArgs("upgrade", selector, nil)...); err != nil {
 			return nil, err
 		}
 		return []sdk.Result{{Item: "brew", Status: sdk.StatusUpgraded}}, nil
@@ -515,7 +713,7 @@ func (p *BrewPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 	}
 
 	for _, group := range groupBySelector(resolved) {
-		if err := p.runBrew(ctx, selectionArgs("upgrade", group.selector, group.packages)...); err != nil {
+		if err := p.runBrew(ctx, settings, group.selector != "--formula", selectionArgs("upgrade", group.selector, group.packages)...); err != nil {
 			return nil, err
 		}
 	}
@@ -539,6 +737,9 @@ func (p *BrewPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := validateBrewSettings(settings); err != nil {
+		return nil, err
+	}
 	resolved, err := resolveBrewItems(items, settings)
 	if err != nil {
 		return nil, err
@@ -549,7 +750,7 @@ func (p *BrewPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 
 	results := make([]sdk.Result, 0, len(resolved))
 	for _, item := range resolved {
-		installed, err := p.arePackagesInstalled(ctx, item.selector, item.packages)
+		installed, err := p.arePackagesInstalled(ctx, settings, item.selector, item.packages)
 		if err != nil {
 			return results, err
 		}
@@ -565,22 +766,28 @@ func (p *BrewPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	return results, nil
 }
 
-func (p *BrewPlugin) arePackagesInstalled(ctx context.Context, selector string, packages []string) (bool, error) {
+func (p *BrewPlugin) isPackageInstalled(ctx context.Context, settings BrewSettings, selector, pkg string) (bool, error) {
 	selectors := []string{selector}
 	if selector == "" {
 		selectors = []string{"--formula", "--cask"}
 	}
+	for _, kind := range selectors {
+		found, err := p.listed(ctx, settings, kind, pkg)
+		if err != nil {
+			return false, err
+		}
+		if found {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (p *BrewPlugin) arePackagesInstalled(ctx context.Context, settings BrewSettings, selector string, packages []string) (bool, error) {
 	for _, pkg := range packages {
-		installed := false
-		for _, kind := range selectors {
-			found, err := p.listed(ctx, kind, pkg)
-			if err != nil {
-				return false, err
-			}
-			if found {
-				installed = true
-				break
-			}
+		installed, err := p.isPackageInstalled(ctx, settings, selector, pkg)
+		if err != nil {
+			return false, err
 		}
 		if !installed {
 			return false, nil
@@ -589,9 +796,31 @@ func (p *BrewPlugin) arePackagesInstalled(ctx context.Context, selector string, 
 	return true, nil
 }
 
-func (p *BrewPlugin) listed(ctx context.Context, selector, pkg string) (bool, error) {
+// caskToken returns the bare cask token (last path segment) for a tap-qualified
+// name (user/tap/token), or pkg unchanged for an unqualified name. Homebrew's
+// `brew list --versions --cask` looks up operands under Caskroom by token, so
+// tap-qualified operands always report absent there.
+func caskToken(pkg string) string {
+	if _, qualified := extractPackageTap(pkg); qualified {
+		if idx := strings.LastIndex(pkg, "/"); idx >= 0 {
+			return pkg[idx+1:]
+		}
+	}
+	return pkg
+}
+
+func (p *BrewPlugin) listed(ctx context.Context, settings BrewSettings, selector, pkg string) (bool, error) {
+	queryPkg := pkg
+	if selector == "--cask" {
+		queryPkg = caskToken(pkg)
+	}
 	var stdout, stderr bytes.Buffer
-	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: *userScope, Name: p.brew, Args: []string{"list", "--versions", selector, pkg}}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
+	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
+		Privilege: *userScope,
+		Name:      p.brew,
+		Args:      []string{"list", "--versions", selector, queryPkg},
+		Env:       brewSettingsEnv(settings, false, false),
+	}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
 	if err == nil {
 		_, _ = os.Stdout.Write(stdout.Bytes())
 		return true, nil
@@ -608,6 +837,9 @@ func (p *BrewPlugin) listed(ctx context.Context, selector, pkg string) (bool, er
 
 func (p *BrewPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateBrewSettings(settings); err != nil {
 		return nil, err
 	}
 	var terms []string
@@ -638,26 +870,42 @@ func (p *BrewPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, it
 	}
 	fmt.Printf("Searching for: %s\n", searchTerm)
 
-	if err := sdk.ExecOperationWithContext(ctx, *userScope, p.brew, "search", searchTerm); err != nil {
+	if err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
+		Privilege: *userScope,
+		Name:      p.brew,
+		Args:      []string{"search", searchTerm},
+		Env:       brewSettingsEnv(settings, false, false),
+	}, sdk.OperationIO{Stdout: os.Stdout, Stderr: os.Stderr}); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
 }
 
-func (p *BrewPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []BrewItem, _ BrewSettings) ([]sdk.Result, error) {
+func (p *BrewPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateBrewSettings(settings); err != nil {
 		return nil, err
 	}
 	if err := p.ensureBrew(); err != nil {
 		return nil, err
 	}
-	if err := sdk.ExecOperationWithContext(ctx, *userScope, p.brew, "list"); err != nil {
+	if err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
+		Privilege: *userScope,
+		Name:      p.brew,
+		Args:      []string{"list"},
+		Env:       brewSettingsEnv(settings, false, false),
+	}, sdk.OperationIO{Stdout: os.Stdout, Stderr: os.Stderr}); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "brew", Status: sdk.StatusInstalled}}, nil
 }
 
 func (p *BrewPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []BrewItem, settings BrewSettings) (sdk.Description, error) {
+	if err := validateBrewSettings(settings); err != nil {
+		return sdk.Description{}, err
+	}
 	desc := sdk.Description{
 		SchemaVersion: sdk.DescriptionSchemaVersion,
 		Plugin:        "package-manager-brew",
@@ -669,6 +917,22 @@ func (p *BrewPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, ta
 		resolved, err := resolveBrewItems(items, settings)
 		if err != nil {
 			return sdk.Description{}, err
+		}
+		uniqueTaps, err := collectUniqueTaps(settings.Taps, resolved)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, tap := range uniqueTaps {
+			detail := fmt.Sprintf("Add Homebrew tap %s", tap.Name)
+			if tap.URL != "" {
+				detail = fmt.Sprintf("Add Homebrew tap %s (%s)", tap.Name, tap.URL)
+			}
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionRepository,
+				Target: tap.Name,
+				Scope:  sdk.ScopeUser,
+				Detail: detail,
+			})
 		}
 		for _, item := range resolved {
 			for _, pkg := range item.packages {
@@ -695,6 +959,27 @@ func (p *BrewPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, ta
 					Detail: fmt.Sprintf("Uninstall Homebrew package %s", pkg),
 				})
 			}
+		}
+		settingsTapSet := make(map[string]bool, len(settings.Taps))
+		for _, t := range settings.Taps {
+			settingsTapSet[normalizeTapName(t.Name)] = true
+		}
+		seen := make(map[string]bool)
+		for _, item := range resolved {
+			if item.tap == nil {
+				continue
+			}
+			key := normalizeTapName(item.tap.Name)
+			if settingsTapSet[key] || seen[key] {
+				continue
+			}
+			seen[key] = true
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionRepository,
+				Target: item.tap.Name,
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("Remove DevEx-owned Homebrew tap %s if unused", item.tap.Name),
+			})
 		}
 		return desc, nil
 	case sdk.CommandUpgrade:
@@ -735,6 +1020,15 @@ func (p *BrewPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, ta
 	}
 }
 
+func hasRemovedChange(changes []sdk.Change) bool {
+	for _, ch := range changes {
+		if ch.Action == "removed" {
+			return true
+		}
+	}
+	return false
+}
+
 func packageChanges(packages []string, action string) []sdk.Change {
 	changes := make([]sdk.Change, 0, len(packages))
 	for _, pkg := range packages {
@@ -751,7 +1045,13 @@ func main() {
 	sdk.Serve(NewBrewPlugin())
 }
 
-// runBrew disables Homebrew's prompts for DevEx's mutating operations.
-func (p *BrewPlugin) runBrew(ctx context.Context, args ...string) error {
-	return sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: *userScope, Name: p.brew, Args: args, Env: []string{"NONINTERACTIVE=1"}}, sdk.OperationIO{Stdout: os.Stdout, Stderr: os.Stderr})
+// runBrew disables Homebrew's prompts and forwards configured Homebrew
+// environment variables for DevEx's mutating operations.
+func (p *BrewPlugin) runBrew(ctx context.Context, settings BrewSettings, includeCaskOpts bool, args ...string) error {
+	return sdk.RunOperation(ctx, sdk.ExecutionRequest{
+		Privilege: *userScope,
+		Name:      p.brew,
+		Args:      args,
+		Env:       brewSettingsEnv(settings, true, includeCaskOpts),
+	}, sdk.OperationIO{Stdout: os.Stdout, Stderr: os.Stderr})
 }

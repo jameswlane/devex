@@ -1073,14 +1073,15 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	// keep the archive installer, as on the plain install path, and
 	// hook-driven definitions install through their own hooks.
 	userScript := opt.Provider == "curlpipe" && opt.Scope == "user" && !installers.IsReleaseArchive(downloadURL) && !opt.IsHookDrivenCurlpipe()
-	if opt.Provider == "apt" || opt.Provider == "deb" || opt.Provider == "appimage" || opt.Provider == "winget" || userScript {
+	structuredProvider := installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config)
+	if structuredProvider || opt.Provider == "deb" || opt.Provider == "appimage" || opt.Provider == "winget" || userScript {
 		timeout := si.config.InstallationTimeout
 		if timeout <= 0 {
 			timeout = DefaultInstallerConfig().InstallationTimeout
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		if opt.Provider == "apt" {
+		if structuredProvider {
 			req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
 			if err != nil {
 				return err

@@ -120,8 +120,6 @@ install:
     official: true
     brew:
       packages: [gh]
-      options:
-        uninstall_command: gh
   - provider: macports
     platforms: [macos]
     macports:

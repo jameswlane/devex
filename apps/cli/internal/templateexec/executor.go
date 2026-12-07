@@ -424,6 +424,17 @@ type PluginStepExecutor struct {
 	PluginSettings map[string]map[string]any
 }
 
+func (e PluginStepExecutor) isStructuredCatalogStep(ctx context.Context, step templates.PlannedStep) bool {
+	if step.App == nil || len(step.App.ProviderConfig) == 0 || !templates.IsStructuredCatalogCommand(step.Request.Command) {
+		return false
+	}
+	provider := templates.StepProvider(step)
+	if provider == "" {
+		return false
+	}
+	return installers.UsesStructuredProviderItemForExecutor(ctx, e.PluginExecutor, provider, step.App.ProviderConfig)
+}
+
 func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
 	if e.PluginExecutor == nil {
 		return nil, fmt.Errorf("plugin executor is required")
@@ -434,8 +445,11 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 	if step.Request.Command == "" {
 		return nil, fmt.Errorf("step %q is missing a command", step.ID)
 	}
-	if err := templates.ValidateStructuredStepArgs(step); err != nil {
-		return nil, err
+	structured := e.isStructuredCatalogStep(ctx, step)
+	if structured {
+		if err := templates.ValidateStructuredCatalogStepArgs(step); err != nil {
+			return nil, err
+		}
 	}
 	req, err := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
 	if err != nil {
@@ -455,7 +469,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 			return nil, err
 		}
 	}
-	if templates.IsStructuredCatalogAptStep(step) {
+	if structured {
 		raw, buildErr := installers.BuildProviderItem(step.App.Name, step.App.ProviderConfig)
 		if buildErr != nil {
 			return nil, fmt.Errorf("build %s request item for %s: %w", step.Request.Command, step.App.Name, buildErr)

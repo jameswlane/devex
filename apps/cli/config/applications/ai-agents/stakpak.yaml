@@ -33,9 +33,8 @@ install:
     official: true
     brew:
       packages: [stakpak/stakpak/stakpak]
-      options:
-        tap: stakpak/stakpak
-        uninstall_command: stakpak/stakpak/stakpak
+      tap:
+        name: stakpak/stakpak
   - provider: mise
     platforms: [macos]
     official: true

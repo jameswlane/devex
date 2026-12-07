@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"regexp"
 	"runtime"
 	"strings"
@@ -403,18 +402,24 @@ func buildCustomApp(settings config.CrossPlatformSettings, definition customDefi
 		} else if err := validateCustomPackage(input.Method, input.Package); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", platform.Key, err))
 		}
-		uninstallCmd := input.Package
+		providerConfig := map[string]any{
+			"packages": []string{input.Package},
+			"options": map[string]any{
+				"uninstall_command": input.Package,
+			},
+		}
 		if input.Method == "brew" {
-			uninstallCmd = path.Base(input.Package)
+			// The brew plugin removes by package name and owns taps itself: a
+			// tap-qualified package (user/repo/name) declares its tap so the
+			// plugin adds it explicitly and policy can see it.
+			providerConfig = map[string]any{"packages": []string{input.Package}}
+			if parts := strings.Split(input.Package, "/"); len(parts) == 3 {
+				providerConfig["tap"] = map[string]any{"name": parts[0] + "/" + parts[1]}
+			}
 		}
 		opt := types.InstallOption{
 			Provider: input.Method,
-			Config: map[string]any{
-				"packages": []string{input.Package},
-				"options": map[string]any{
-					"uninstall_command": uninstallCmd,
-				},
-			},
+			Config:   providerConfig,
 		}
 		switch platform.Key {
 		case "linux", "macos", "windows":

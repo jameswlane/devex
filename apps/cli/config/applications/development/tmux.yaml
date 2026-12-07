@@ -42,5 +42,3 @@ install:
     official: true
     brew:
       packages: [tmux]
-      options:
-        uninstall_command: tmux

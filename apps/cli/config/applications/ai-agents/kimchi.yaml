@@ -31,9 +31,8 @@ install:
     official: true
     brew:
       packages: [getkimchi/tap/kimchi]
-      options:
-        tap: getkimchi/tap
-        uninstall_command: getkimchi/tap/kimchi
+      tap:
+        name: getkimchi/tap
   - provider: mise
     platforms: [macos]
     depends_on:

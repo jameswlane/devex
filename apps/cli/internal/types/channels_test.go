@@ -120,7 +120,7 @@ var _ = Describe("Application install channels", func() {
 					Platforms: []string{"macos"},
 					Config: map[string]any{
 						"packages": []string{"codex"},
-						"options":  map[string]any{"flags": []string{"--cask"}},
+						"cask":     true,
 					},
 				},
 			},
@@ -243,14 +243,14 @@ var _ = Describe("Application install channels", func() {
 						Platforms: []string{"macos"},
 						Config: map[string]any{
 							"packages": []string{"codex"},
-							"options":  map[string]any{"flags": []string{"--cask"}},
+							"cask":     true,
 						},
 					},
 				},
 			}
 			selectedBrew, err := macApp.WithChannel("brew")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(selectedBrew.SelectedOption().Flags()).To(ContainElement("--cask"))
+			Expect(selectedBrew.SelectedOption().Config).To(HaveKeyWithValue("cask", true))
 		})
 	})
 })

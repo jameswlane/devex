@@ -140,9 +140,6 @@ var _ = Describe("Catalog package arguments", func() {
 				Expect(err).NotTo(HaveOccurred(), "%s: %s uninstall_command", path, opt.OptionID())
 				Expect(packages).NotTo(BeEmpty(), "%s: %s uninstall_command", path, opt.OptionID())
 				for _, pkg := range packages {
-					if method == "brew" && pkg == "--cask" {
-						continue // Homebrew's cask selector is forwarded intentionally.
-					}
 					Expect(strings.HasPrefix(pkg, "-")).To(BeFalse(), path)
 				}
 				checked++

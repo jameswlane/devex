@@ -196,8 +196,8 @@ type missingPackagesReporter interface {
 // partially installed multi-package app is never mistaken for absent.
 // For other providers, when only some packages are missing, it narrows app's
 // removal command to the packages still present.
-func probeUninstallTarget(app *types.AppConfig, installer types.BaseInstaller, out io.Writer) (bool, error) {
-	if app.InstallMethod == "apt" && len(app.ProviderConfig) > 0 {
+func probeUninstallTarget(ctx context.Context, app *types.AppConfig, installer types.BaseInstaller, out io.Writer) (bool, error) {
+	if installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
 		if _, ok := installer.(providerItemRemover); ok {
 			return true, nil
 		}
@@ -581,6 +581,10 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				continue
 			}
 			command := strings.TrimSpace(app.WithKindSelector(app.UninstallCommand))
+			if command == "" && len(app.Packages) > 0 && installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
+				// The plugin removes the catalog item itself; name what it removes.
+				command = "remove " + strings.Join(app.Packages, " ")
+			}
 			if command == "" {
 				command = strings.TrimSpace(app.PackageQueryCommand())
 			}
@@ -650,7 +654,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		installed := true
 		var err error
 		if app.InstallMethod != "curlpipe" {
-			installed, err = probeUninstallTarget(&app, installer, out)
+			installed, err = probeUninstallTarget(ctx, &app, installer, out)
 		}
 		if err != nil {
 			fmt.Printf("  %s Failed to check installation status: %v\n", red("❌"), err)

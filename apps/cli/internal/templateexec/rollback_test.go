@@ -2,21 +2,46 @@ package templateexec_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
 )
+
+type schemaAdvertisingPluginExecutor struct {
+	recordingPluginExecutor
+	store      *pluginschema.Store
+	installed  map[string]sdk.PluginMetadata
+	schemaJSON json.RawMessage
+}
+
+func (s *schemaAdvertisingPluginExecutor) Schemas() *pluginschema.Store { return s.store }
+
+func (s *schemaAdvertisingPluginExecutor) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
+	return s.installed
+}
+
+func (s *schemaAdvertisingPluginExecutor) RunInstalledPlugin(_ context.Context, _ string, req sdk.Request, _ sdk.PluginRunOptions) (sdk.Response, error) {
+	if req.Command == sdk.CommandSchema {
+		return sdk.Response{
+			Results: []sdk.Result{{Item: "schema", Status: sdk.StatusInstalled, Data: s.schemaJSON}},
+		}, nil
+	}
+	return sdk.Response{}, nil
+}
 
 type reversibleFake struct {
 	calls    []string
@@ -241,6 +266,97 @@ var _ = Describe("Lifecycle compensation", func() {
 		})).To(Succeed())
 		Expect(recorder.calls).To(HaveLen(3))
 		Expect(string(recorder.calls[2].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
+		// It removes exactly the probed package and nothing else from the app.
+		Expect(string(recorder.calls[2].req.Items[0])).To(ContainSubstring(`"packages":["code"]`))
+		Expect(string(recorder.calls[2].req.Items[0])).NotTo(ContainSubstring(`vscode`))
+	})
+
+	It("forwards catalog tapped cask provider section (cask and tap) across lifecycle commands", func() {
+		recorder := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		orca := &types.AppConfig{
+			BaseConfig:    types.BaseConfig{Name: "Orca"},
+			InstallMethod: "brew",
+			Packages:      []string{"stablyai/orca/orca"},
+			ProviderConfig: map[string]any{
+				"packages": []string{"stablyai/orca/orca"},
+				"cask":     true,
+				"tap":      map[string]any{"name": "stablyai/orca"},
+			},
+		}
+
+		commands := []string{"install", "ensure-installed", "is-installed", "upgrade", "uninstall"}
+		for i, cmd := range commands {
+			step := templates.PlannedStep{
+				ID:      "app-orca-" + cmd,
+				Type:    templates.StepTypeApp,
+				Request: templates.ExecutionRequest{Plugin: "package-manager-brew", Command: cmd, Args: []string{"stablyai/orca/orca"}},
+				App:     orca,
+			}
+			_, err := executor.ExecuteStep(context.Background(), step)
+			Expect(err).NotTo(HaveOccurred(), "command %s", cmd)
+			Expect(recorder.calls).To(HaveLen(i + 1))
+			Expect(recorder.calls[i].req.Items).To(HaveLen(1))
+			raw := string(recorder.calls[i].req.Items[0])
+			Expect(raw).To(ContainSubstring(`"id":"Orca"`), "command %s", cmd)
+			Expect(raw).To(ContainSubstring(`"cask":true`), "command %s", cmd)
+			Expect(raw).To(ContainSubstring(`"stablyai/orca"`), "command %s", cmd)
+			Expect(raw).To(ContainSubstring(`"stablyai/orca/orca"`), "command %s", cmd)
+		}
+
+		// Positional overrides are rejected before dispatch.
+		badStep := templates.PlannedStep{
+			ID:      "app-orca-bad",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-brew", Command: "install", Args: []string{"other-cask"}},
+			App:     orca,
+		}
+		_, err := executor.ExecuteStep(context.Background(), badStep)
+		Expect(err).To(MatchError("step app-orca-bad: args cannot override the packages of catalog app Orca"))
+		Expect(recorder.calls).To(HaveLen(len(commands)))
+
+		// PrepareCompensation marks tapped cask steps manual.
+		comp, err := executor.PrepareCompensation(context.Background(), templates.PlannedStep{
+			ID:      "app-orca-install",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-brew", Command: "install", Args: []string{"stablyai/orca/orca"}},
+			App:     orca,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+	})
+
+	It("dispatches structured items for any provider advertising an item schema without provider-name literals", func() {
+		schemaRecorder := &schemaAdvertisingPluginExecutor{
+			installed: map[string]sdk.PluginMetadata{
+				"package-manager-custompkg": {
+					PluginInfo: sdk.PluginInfo{
+						Name:    "package-manager-custompkg",
+						Version: "1.0.0",
+						Schemas: []string{"item"},
+					},
+					Path: "/fake/devex-plugin-package-manager-custompkg",
+				},
+			},
+			schemaJSON: json.RawMessage(`{"type":"object","properties":{"item":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"},"packages":{"type":"array","items":{"type":"string"}}}}}}`),
+		}
+		schemaRecorder.store = pluginschema.NewStore(GinkgoT().TempDir(), schemaRecorder)
+		executor := templateexec.PluginStepExecutor{PluginExecutor: schemaRecorder}
+		app := &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "Custom Tool"},
+			InstallMethod:  "custompkg",
+			Packages:       []string{"custom-tool"},
+			ProviderConfig: map[string]any{"packages": []string{"custom-tool"}},
+		}
+		_, err := executor.ExecuteStep(context.Background(), templates.PlannedStep{
+			ID:      "app-custom",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-custompkg", Command: "install", Args: []string{"custom-tool"}},
+			App:     app,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(schemaRecorder.calls).To(HaveLen(1))
+		Expect(string(schemaRecorder.calls[0].req.Items[0])).To(ContainSubstring(`"id":"Custom Tool"`))
 	})
 
 	It("marks compensation manual when provider section has sources or debconf, or plugin settings carry sources", func() {

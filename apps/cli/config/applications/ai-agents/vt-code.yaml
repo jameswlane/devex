@@ -35,9 +35,8 @@ install:
     official: true
     brew:
       packages: [vinhnx/tap/vtcode]
-      options:
-        tap: vinhnx/tap
-        uninstall_command: vinhnx/tap/vtcode
+      tap:
+        name: vinhnx/tap
   - provider: mise
     platforms: [linux, macos]
     depends_on:
