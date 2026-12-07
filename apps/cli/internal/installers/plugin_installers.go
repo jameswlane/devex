@@ -379,7 +379,7 @@ func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]strin
 // name and its selected option's provider section (opt.Config) without reading
 // any provider-specific field.
 func BuildProviderItem(appName string, providerConfig map[string]any) (json.RawMessage, error) {
-	item := make(map[string]any, len(providerConfig)+1)
+	item := make(map[string]any, len(providerConfig))
 	for k, v := range providerConfig {
 		item[k] = v
 	}
