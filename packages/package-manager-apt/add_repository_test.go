@@ -42,33 +42,70 @@ func armoredKeyring(entities ...*openpgp.Entity) []byte {
 	return buf.Bytes()
 }
 
-// fakeIndexFile is where the suite's fake apt-get indextargets says the
-// Packages index of uri/suite lives in listsDir.
-func fakeIndexFile(listsDir, uri, suite string) string {
+// fakeSuitePrefix is the lists-dir prefix the suite's fake apt-get
+// indextargets uses for uri/suite.
+func fakeSuitePrefix(listsDir, uri, suite string) string {
 	name := strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
 			return r
 		}
-		return '_'
-	}, uri+"_"+suite)
-	return filepath.Join(listsDir, name+"_Packages")
+		return '-'
+	}, uri+"-"+suite)
+	return filepath.Join(listsDir, name)
+}
+
+// fakeMetaKey is the MetaKey of the amd64 Packages index of a component, or of
+// a flat repository's index when component is empty.
+func fakeMetaKey(component string) string {
+	if component == "" {
+		return "Packages"
+	}
+	return component + "/binary-amd64/Packages"
+}
+
+// fakeIndexFile is where the fake indextargets says the Packages index of
+// uri/suite/component lives: apt's naming, the MetaKey's '/' turned into '_'.
+func fakeIndexFile(listsDir, uri, suite, component string) string {
+	return fakeSuitePrefix(listsDir, uri, suite) + "_" + strings.ReplaceAll(fakeMetaKey(component), "/", "_")
+}
+
+// fakeComponent is the component the fake lookup uses for a suite: none for a
+// flat repository, "main" otherwise.
+func fakeComponent(suite string) string {
+	if strings.HasSuffix(suite, "/") {
+		return ""
+	}
+	return "main"
+}
+
+// writeFakeRelease writes the suite's InRelease file publishing the Packages
+// index of each component.
+func writeFakeRelease(listsDir, uri, suite string, components ...string) {
+	var b strings.Builder
+	b.WriteString("Suite: " + suite + "\nSHA256:\n")
+	for _, component := range components {
+		fmt.Fprintf(&b, " %064d 100 %s\n %064d 50 %s.gz\n", 0, fakeMetaKey(component), 0, fakeMetaKey(component))
+	}
+	Expect(os.WriteFile(fakeSuitePrefix(listsDir, uri, suite)+"_InRelease", []byte(b.String()), 0o644)).To(Succeed())
 }
 
 // writeFakeReleaseIndex stands in for a successful apt-get update of uri/suite:
-// it writes the Packages index the fake indextargets lookup lists.
+// it writes the suite's InRelease file and its Packages index.
 func writeFakeReleaseIndex(listsDir, uri, suite string) {
-	Expect(os.WriteFile(fakeIndexFile(listsDir, uri, suite), []byte("Package: test\n"), 0o644)).To(Succeed())
+	component := fakeComponent(suite)
+	writeFakeRelease(listsDir, uri, suite, component)
+	Expect(os.WriteFile(fakeIndexFile(listsDir, uri, suite, component), []byte("Package: test\n"), 0o644)).To(Succeed())
 }
 
-// fakeIndexTargets lists one Packages target per URI and suite of a deb822
-// sources file, the way apt-get indextargets would once the Release file is
-// present. Every spec in the suite uses it instead of the real apt.
+// fakeIndexTargets lists one amd64 Packages target per URI, suite and
+// component of a deb822 sources file, the way apt-get indextargets would.
+// Every spec in the suite uses it instead of the real apt.
 func fakeIndexTargets(_ context.Context, sourceFile, listsDir string) ([]main.APTIndexTarget, error) {
 	data, err := os.ReadFile(sourceFile)
 	if err != nil {
 		return nil, nil
 	}
-	var uris, suites []string
+	var uris, suites, components []string
 	for _, line := range strings.Split(string(data), "\n") {
 		if v, ok := strings.CutPrefix(line, "URIs: "); ok {
 			uris = strings.Fields(v)
@@ -76,11 +113,23 @@ func fakeIndexTargets(_ context.Context, sourceFile, listsDir string) ([]main.AP
 		if v, ok := strings.CutPrefix(line, "Suites: "); ok {
 			suites = strings.Fields(v)
 		}
+		if v, ok := strings.CutPrefix(line, "Components: "); ok {
+			components = strings.Fields(v)
+		}
 	}
 	var targets []main.APTIndexTarget
 	for _, uri := range uris {
 		for _, suite := range suites {
-			targets = append(targets, main.APTIndexTarget{Release: suite, Component: "main", Filename: fakeIndexFile(listsDir, uri, suite)})
+			suiteComponents := components
+			if len(suiteComponents) == 0 || strings.HasSuffix(suite, "/") {
+				suiteComponents = []string{fakeComponent(suite)}
+			}
+			for _, component := range suiteComponents {
+				targets = append(targets, main.APTIndexTarget{
+					Release: suite, Component: component, MetaKey: fakeMetaKey(component),
+					Filename: fakeIndexFile(listsDir, uri, suite, component),
+				})
+			}
 		}
 	}
 	return targets, nil

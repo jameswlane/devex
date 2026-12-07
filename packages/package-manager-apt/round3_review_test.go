@@ -157,13 +157,13 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 
 	Context("Item B: post-refresh release index verification for DevEx-owned sources", func() {
 		It("parses apt-get indextargets output (captured from apt 3.3.3)", func() {
-			output := "stable\tmain\t/var/lib/apt/lists/deb.gierens.de_dists_stable_main_binary-amd64_Packages\n" +
-				"./\t\t/var/lib/apt/lists/typora.io_linux_._Packages\n" +
+			output := "stable\tmain\tmain/binary-amd64/Packages\t/var/lib/apt/lists/deb.gierens.de_dists_stable_main_binary-amd64_Packages\n" +
+				"./\t$(COMPONENT)\tPackages\t/var/lib/apt/lists/typora.io_linux_._Packages\n" +
 				"\n" +
 				"garbage line\n"
 			Expect(main.ParseAPTIndexTargets(output)).To(Equal([]main.APTIndexTarget{
-				{Release: "stable", Component: "main", Filename: "/var/lib/apt/lists/deb.gierens.de_dists_stable_main_binary-amd64_Packages"},
-				{Release: "./", Component: "", Filename: "/var/lib/apt/lists/typora.io_linux_._Packages"},
+				{Release: "stable", Component: "main", MetaKey: "main/binary-amd64/Packages", Filename: "/var/lib/apt/lists/deb.gierens.de_dists_stable_main_binary-amd64_Packages"},
+				{Release: "./", Component: "", MetaKey: "Packages", Filename: "/var/lib/apt/lists/typora.io_linux_._Packages"},
 			}))
 		})
 

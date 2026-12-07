@@ -589,23 +589,27 @@ func deb822ContentReferencesKey(content, cleanedKey string) bool {
 }
 
 // APTIndexTarget is one package index that apt-get indextargets lists for a
-// sources file: the suite as configured, its component, and the absolute list
-// file path apt stores it under.
+// sources file: the suite as configured, its component (empty for a flat
+// repository), its path relative to the suite's dists directory (MetaKey, as
+// the Release file names it), and the absolute list file path apt stores it
+// under.
 type APTIndexTarget struct {
 	Release   string
 	Component string
+	MetaKey   string
 	Filename  string
 }
 
 // listAPTIndexTargets asks apt which Packages indexes one sources file
-// configures. apt lists a suite's targets only once its Release file is
-// present, and computes the list file names itself. Tests replace it.
+// configures. apt computes the list file names itself. --no-release-info lists
+// every configured target, downloaded or not; without it apt lists only the
+// files it already has. Tests replace it.
 var listAPTIndexTargets = func(ctx context.Context, sourceFile, listsDir string) ([]APTIndexTarget, error) {
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "apt-get", "indextargets",
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "apt-get", "indextargets", "--no-release-info",
 		"-o", "Dir::Etc::SourceList="+sourceFile,
 		"-o", "Dir::Etc::SourceParts=/nonexistent",
 		"-o", "Dir::State::Lists="+listsDir,
-		"--format", "$(RELEASE)\t$(COMPONENT)\t$(FILENAME)",
+		"--format", "$(RELEASE)\t$(COMPONENT)\t$(METAKEY)\t$(FILENAME)",
 		"Created-By: Packages")
 	if err != nil {
 		return nil, fmt.Errorf("apt-get indextargets: %w", err)
@@ -622,15 +626,20 @@ func SetIndexTargetsForTesting(fn func(ctx context.Context, sourceFile, listsDir
 }
 
 // ParseAPTIndexTargets parses `apt-get indextargets --format
-// '$(RELEASE)\t$(COMPONENT)\t$(FILENAME)'` output.
+// '$(RELEASE)\t$(COMPONENT)\t$(METAKEY)\t$(FILENAME)'` output. apt prints an
+// unset field (a flat repository's component) as its literal placeholder.
 func ParseAPTIndexTargets(output string) []APTIndexTarget {
 	var targets []APTIndexTarget
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Split(strings.TrimRight(line, "\r"), "\t")
-		if len(fields) != 3 || strings.TrimSpace(fields[2]) == "" {
+		if len(fields) != 4 || strings.TrimSpace(fields[2]) == "" || strings.TrimSpace(fields[3]) == "" {
 			continue
 		}
-		targets = append(targets, APTIndexTarget{Release: fields[0], Component: fields[1], Filename: fields[2]})
+		component := fields[1]
+		if component == "$(COMPONENT)" {
+			component = ""
+		}
+		targets = append(targets, APTIndexTarget{Release: fields[0], Component: component, MetaKey: fields[2], Filename: fields[3]})
 	}
 	return targets
 }
@@ -648,25 +657,117 @@ func aptIndexFileExists(filename string) bool {
 	return false
 }
 
-// verifySourceIndexes confirms through apt that every suite of a DevEx
-// source has at least one downloaded Packages index. A suite without one
-// (no Release file, or a Release file whose package index failed to
-// download) fails, so its packages never install from another origin.
+// aptReleaseFiles returns the InRelease and Release list paths of the suite a
+// target belongs to. apt names a list file after its URI with '/' turned into
+// '_' and '_' itself quoted, so dropping the MetaKey's segments from the
+// target's file name leaves the suite's dists prefix.
+func aptReleaseFiles(target APTIndexTarget) []string {
+	dir, base := filepath.Split(target.Filename)
+	segments := strings.Split(base, "_")
+	drop := strings.Count(target.MetaKey, "/") + 1
+	if len(segments) <= drop {
+		return nil
+	}
+	prefix := filepath.Join(dir, strings.Join(segments[:len(segments)-drop], "_"))
+	return []string{prefix + "_InRelease", prefix + "_Release"}
+}
+
+// aptPublishedIndex is how a Release file lists one index: empty is true when
+// its uncompressed size is 0, which apt doesn't store as a list file.
+type aptPublishedIndex struct {
+	empty bool
+}
+
+// readAPTReleaseIndexes returns the index paths a downloaded Release or
+// InRelease file publishes, without compression suffixes, or false when the
+// suite has no Release file.
+func readAPTReleaseIndexes(target APTIndexTarget) (map[string]aptPublishedIndex, bool) {
+	for _, path := range aptReleaseFiles(target) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		published := make(map[string]aptPublishedIndex)
+		for _, line := range strings.Split(string(data), "\n") {
+			// Checksum lines: " <hash> <size> <path>".
+			if !strings.HasPrefix(line, " ") {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) != 3 {
+				continue
+			}
+			name := fields[2]
+			compressed := false
+			for _, suffix := range aptIndexCompressionSuffixes[1:] {
+				if trimmed, ok := strings.CutSuffix(name, suffix); ok {
+					name, compressed = trimmed, true
+				}
+			}
+			entry := published[name]
+			if !compressed && fields[1] == "0" {
+				entry.empty = true
+			}
+			published[name] = entry
+		}
+		return published, true
+	}
+	return nil, false
+}
+
+// verifySourceIndexes confirms through apt that every suite and component of a
+// DevEx source has its package indexes. Each suite needs its Release file, and
+// every non-empty Packages index that Release file publishes for a configured
+// architecture must be downloaded. A component the repository does not
+// publish, or an index that failed to download, fails the source, so its
+// packages never install from another origin.
 func (a *APTInstaller) verifySourceIndexes(ctx context.Context, src APTSource) error {
 	targets, err := listAPTIndexTargets(ctx, a.sourceFilePath(src.Name), a.listsPath())
 	if err != nil {
 		return fmt.Errorf("check the APT package index for %s: %w", src.URI, err)
 	}
-	for _, suite := range src.Suites {
-		found := false
-		for _, target := range targets {
-			if target.Release == suite && aptIndexFileExists(target.Filename) {
-				found = true
-				break
-			}
+	missing := func(suite, component string) error {
+		where := suite
+		if component != "" {
+			where += " " + component
 		}
-		if !found {
-			return fmt.Errorf("APT has no package index for %s %s; check the repository or your network", src.URI, suite)
+		return fmt.Errorf("APT has no package index for %s %s; check the repository or your network", src.URI, where)
+	}
+	for _, suite := range src.Suites {
+		byComponent := make(map[string][]APTIndexTarget)
+		var components []string
+		for _, target := range targets {
+			if target.Release != suite {
+				continue
+			}
+			if _, seen := byComponent[target.Component]; !seen {
+				components = append(components, target.Component)
+			}
+			byComponent[target.Component] = append(byComponent[target.Component], target)
+		}
+		if len(components) == 0 {
+			return missing(suite, "")
+		}
+		published, ok := readAPTReleaseIndexes(byComponent[components[0]][0])
+		if !ok {
+			return missing(suite, "")
+		}
+		for _, component := range components {
+			expected := 0
+			for _, target := range byComponent[component] {
+				index, ok := published[target.MetaKey]
+				if !ok {
+					// The repository doesn't publish this architecture.
+					continue
+				}
+				expected++
+				if !index.empty && !aptIndexFileExists(target.Filename) {
+					return missing(suite, component)
+				}
+			}
+			if expected == 0 {
+				return missing(suite, component)
+			}
 		}
 	}
 	return nil

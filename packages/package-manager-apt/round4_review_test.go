@@ -211,28 +211,83 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 			}
 		})
 
-		It("fails when apt lists the suite (its Release file is present) but the Packages index is missing", func() {
+		It("fails when the Release file is present but the Packages index is missing", func() {
 			// The Codex reproduction: InRelease kept, Packages gone; apt would
 			// then take the package from the distribution.
-			listed := filepath.Join(listsDir, "vendor.example_apt_dists_stable_main_binary-amd64_Packages")
-			DeferCleanup(main.SetIndexTargetsForTesting(func(context.Context, string, string) ([]main.APTIndexTarget, error) {
-				return []main.APTIndexTarget{{Release: "stable", Component: "main", Filename: listed}}, nil
-			}))
+			writeFakeRelease(listsDir, src.URI, "stable", "main")
 			resp, err := install(src)
 			Expect(err).To(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
-			Expect(resp.Results[0].Error).To(ContainSubstring("APT has no package index for https://vendor.example/apt stable"))
+			Expect(resp.Results[0].Error).To(ContainSubstring("APT has no package index for https://vendor.example/apt stable main"))
 			for _, call := range recorder.Calls("apt-get") {
 				Expect(call.Args).NotTo(ContainElement("vendor-pkg"))
 			}
 		})
 
-		It("accepts a Packages index that apt keeps compressed", func() {
-			listed := filepath.Join(listsDir, "vendor.example_apt_dists_stable_main_binary-amd64_Packages")
-			Expect(os.WriteFile(listed+".lz4", []byte("lz4"), 0o644)).To(Succeed())
-			DeferCleanup(main.SetIndexTargetsForTesting(func(context.Context, string, string) ([]main.APTIndexTarget, error) {
-				return []main.APTIndexTarget{{Release: "stable", Component: "main", Filename: listed}}, nil
+		It("fails when a Packages index survives but the Release file is gone", func() {
+			Expect(os.WriteFile(fakeIndexFile(listsDir, src.URI, "stable", "main"), []byte("Package: x\n"), 0o644)).To(Succeed())
+			resp, err := install(src)
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results[0].Error).To(ContainSubstring("APT has no package index for https://vendor.example/apt stable;"))
+		})
+
+		It("forces a refresh with skip_update when the Release file is gone", func() {
+			// The first call writes the source; the second sees it unchanged,
+			// so only the missing Release file can force the refresh.
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
+			_, _ = install(src)
+			Expect(os.Remove(fakeSuitePrefix(listsDir, src.URI, "stable") + "_InRelease")).To(Succeed())
+			updates := func() int {
+				n := 0
+				for _, call := range recorder.Calls("apt-get") {
+					if len(call.Args) == 1 && call.Args[0] == "update" {
+						n++
+					}
+				}
+				return n
+			}
+			before := updates()
+			_, _ = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "VendorApp", Packages: []string{"vendor-pkg"}}, Sources: []main.APTSource{src}}).
+				Settings(main.APTSettings{SkipUpdate: true}).
+				Unattended(true).Build())
+			Expect(updates()).To(Equal(before + 1))
+		})
+
+		It("fails when one configured component's Packages index is missing", func() {
+			src.Components = []string{"main", "extras"}
+			writeFakeRelease(listsDir, src.URI, "stable", "main", "extras")
+			Expect(os.WriteFile(fakeIndexFile(listsDir, src.URI, "stable", "main"), []byte("Package: x\n"), 0o644)).To(Succeed())
+			resp, err := install(src)
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results[0].Error).To(ContainSubstring("APT has no package index for https://vendor.example/apt stable extras"))
+		})
+
+		It("fails when the repository does not publish a configured component", func() {
+			src.Components = []string{"main", "extras"}
+			writeFakeRelease(listsDir, src.URI, "stable", "main")
+			Expect(os.WriteFile(fakeIndexFile(listsDir, src.URI, "stable", "main"), []byte("Package: x\n"), 0o644)).To(Succeed())
+			resp, err := install(src)
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results[0].Error).To(ContainSubstring("APT has no package index for https://vendor.example/apt stable extras"))
+		})
+
+		It("ignores an architecture the Release file does not publish", func() {
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
+			DeferCleanup(main.SetIndexTargetsForTesting(func(ctx context.Context, sourceFile, lists string) ([]main.APTIndexTarget, error) {
+				targets, err := fakeIndexTargets(ctx, sourceFile, lists)
+				return append(targets, main.APTIndexTarget{
+					Release: "stable", Component: "main", MetaKey: "main/binary-arm64/Packages",
+					Filename: fakeSuitePrefix(lists, src.URI, "stable") + "_main_binary-arm64_Packages",
+				}), err
 			}))
+			_, _ = install(src)
+			Expect(recorder.Calls("apt-get")).To(ContainElement(sdktest.Call{Args: []string{"install", "-y", "vendor-pkg"}, ElevationRequested: true}))
+		})
+
+		It("accepts a Packages index that apt keeps compressed", func() {
+			writeFakeRelease(listsDir, src.URI, "stable", "main")
+			Expect(os.WriteFile(fakeIndexFile(listsDir, src.URI, "stable", "main")+".lz4", []byte("lz4"), 0o644)).To(Succeed())
 			_, _ = install(src)
 			Expect(recorder.Calls("apt-get")).To(ContainElement(sdktest.Call{Args: []string{"install", "-y", "vendor-pkg"}, ElevationRequested: true}))
 		})
