@@ -137,6 +137,46 @@ var _ = Describe("Automated setup package batching", func() {
 		Expect(results).To(Equal(map[string]tui.AppOutcome{"GitHub CLI": tui.OutcomeFailed, "bat": tui.OutcomeInstalled}))
 	})
 
+	DescribeTable("never installs a dependent whose in-run prerequisite failed",
+		func(prepFails bool) {
+			sdktest.NewRecorder(GinkgoT())
+			prereqErr := errors.New("prerequisite failed")
+			preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+				if prepFails {
+					return tui.PackageBatch{BatchErrors: map[string]error{"prereq": prereqErr}}, nil
+				}
+				return tui.PackageBatch{}, nil
+			}
+			original := installAutomatedApp
+			DeferCleanup(func() { installAutomatedApp = original })
+			var ran []string
+			installAutomatedApp = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+				ran = append(ran, app.Name)
+				if app.Name == "prereq" {
+					return prereqErr
+				}
+				return nil
+			}
+			dependent := aptApp("dependent", "dep-pkg")
+			dependent.DependsOn = []string{"prereq"}
+
+			outcomes := tui.NewOutcomeRecorder()
+			failures, err := installAutomatedApps(context.Background(), []types.CrossPlatformApp{aptApp("prereq", "prereq-pkg"), dependent, aptApp("bat", "bat")}, nil, outcomes, config.CrossPlatformSettings{}, mocks.NewMockRepository())
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ran).NotTo(ContainElement("dependent"))
+			Expect(ran).To(ContainElement("bat"))
+			Expect(failures).To(ContainElement("failed to install dependent: dependency prereq failed"))
+			results := map[string]tui.AppOutcome{}
+			for _, result := range outcomes.Results() {
+				results[result.Name] = result.Outcome
+			}
+			Expect(results).To(Equal(map[string]tui.AppOutcome{"prereq": tui.OutcomeFailed, "dependent": tui.OutcomeFailed, "bat": tui.OutcomeInstalled}))
+		},
+		Entry("when the prerequisite fails in preparation", true),
+		Entry("when the prerequisite's own install fails", false),
+	)
+
 	It("prepares sources via add-repository before installing an app behind a scheduling barrier", func() {
 		sdktest.NewRecorder(GinkgoT())
 		var calls []sdk.Request

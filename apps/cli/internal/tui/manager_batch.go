@@ -57,6 +57,13 @@ func hasSchedulingBarrier(apps []types.CrossPlatformApp) bool {
 }
 
 // inRunDependencyMap resolves each app's in-run dependencies (app-level and
+// InRunDependencies maps each app to the apps in the run it depends on (app
+// or option level, matched by name or install command).
+func InRunDependencies(allApps []types.CrossPlatformApp) map[string][]string {
+	_, inRunDeps := inRunDependencyMap(allApps)
+	return inRunDeps
+}
+
 // selected-option-level) to canonical app names in allApps.
 func inRunDependencyMap(allApps []types.CrossPlatformApp) (runNames map[string]string, inRunDeps map[string][]string) {
 	runNames = make(map[string]string, len(allApps)*2)
