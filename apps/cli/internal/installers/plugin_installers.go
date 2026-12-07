@@ -556,7 +556,10 @@ func ValidateProviderRequest(ctx context.Context, executor any, pluginName strin
 			msg := fmt.Sprintf("%s publishes no settings schema and cannot accept configured settings; run 'devex plugin update %s'", pluginDesc, pluginName)
 			return failAll(msg)
 		}
-		if issues := pluginschema.ValidateShape(doc.Settings, effectiveSettings); len(issues) > 0 {
+		// Flags such as --update=false arrive as strings; the SDK decodes them
+		// as booleans, so validate them the same way.
+		normalized := sdk.NormalizeBooleanSettings(doc.Settings, effectiveSettings)
+		if issues := pluginschema.ValidateShape(doc.Settings, normalized); len(issues) > 0 {
 			return failAll(formatProviderSchemaError(pluginName, pluginDesc, issues))
 		}
 	}

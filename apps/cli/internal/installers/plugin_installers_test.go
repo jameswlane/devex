@@ -575,6 +575,50 @@ var _ = Describe("Structured provider item schema validation before dispatch (It
 		Expect(exec.runCalls).To(BeEmpty())
 	})
 
+	It("accepts string booleans from inline flags such as --update=false, as the SDK decodes them (round 4 item 9)", func() {
+		aptSchema := json.RawMessage(`{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"id": {"type": "string"},
+						"packages": {"type": "array", "items": {"type": "string"}}
+					}
+				},
+				"settings": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"update": {"type": "boolean"}
+					}
+				}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.3.0", aptSchema, nil)
+
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandInstall)
+		req.Items = []json.RawMessage{jqItem}
+		req.Settings = json.RawMessage(`{"update":"false"}`)
+
+		_, err = dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exec.runCalls).To(HaveLen(1))
+
+		// A string that is not a boolean is still rejected before dispatch.
+		bad := sdk.NewRequest(sdk.CommandInstall)
+		bad.Items = []json.RawMessage{jqItem}
+		bad.Settings = json.RawMessage(`{"update":"maybe"}`)
+		_, err = dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", bad, false)
+		Expect(err).To(HaveOccurred())
+		Expect(exec.runCalls).To(HaveLen(1))
+	})
+
 	It("keeps schema failures but reports no results for valid items when the plugin call for them returns nothing (round 4 item 4)", func() {
 		oldSchema := json.RawMessage(`{
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
