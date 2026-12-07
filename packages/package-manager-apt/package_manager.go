@@ -351,10 +351,11 @@ func aptMirrorWarning(elapsed time.Duration) string {
 }
 
 // ensureListsFresh runs apt-get update once when lists are stale, unpopulated,
-// sources changed, or settings.Update is true.
-func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandContext, settings APTSettings, getOpts []string, maxAge time.Duration, sourcesChanged bool) error {
+// sources changed, or settings.Update is true. It returns one of "skipped",
+// "fresh", "refreshed", or "failed".
+func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandContext, settings APTSettings, getOpts []string, maxAge time.Duration, sourcesChanged bool) (string, error) {
 	if settings.SkipUpdate {
-		return nil
+		return "skipped", nil
 	}
 	path := a.listsPath()
 	fresh := false
@@ -367,7 +368,7 @@ func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandCont
 	if fresh {
 		cc.Progress("", "Package lists are fresh; skipping apt-get update", 25)
 		a.getLogger().Println("Package lists are fresh; skipping apt-get update")
-		return nil
+		return "fresh", nil
 	}
 	cc.Progress("", "Updating package lists...", 20)
 	a.getLogger().Println("Updating package lists...")
@@ -379,9 +380,9 @@ func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandCont
 		cc.Progress("", "Warning: "+warning, 30)
 	}
 	if err != nil {
-		return fmt.Errorf("failed to update package lists: %w", err)
+		return "failed", fmt.Errorf("failed to update package lists: %w", err)
 	}
-	return nil
+	return "refreshed", nil
 }
 
 func (a *APTInstaller) applyDebconf(ctx context.Context, cc *sdk.CommandContext, lines []string) error {
@@ -482,6 +483,8 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	}
 	sourcesChanged := false
 	itemSourceChanges := make([][]sdk.Change, len(items))
+	var configuredSettingsSources []APTSource
+	configuredItemSources := make([][]APTSource, len(items))
 	if hasAnySources {
 		unlock, lockErr := a.lockOwnership()
 		if lockErr != nil {
@@ -505,12 +508,15 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 
 		stateDirty := false
 		for _, src := range settings.Sources {
-			_, mod, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
+			_, mod, configured, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
 			if dirty {
 				stateDirty = true
 			}
 			if mod {
 				sourcesChanged = true
+			}
+			if configured {
+				configuredSettingsSources = append(configuredSettingsSources, src)
 			}
 			if applyErr != nil {
 				if stateDirty {
@@ -527,12 +533,15 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 			}
 			id := item.itemID()
 			for _, src := range item.Sources {
-				ch, mod, dirty, applyErr := a.applySource(ctx, cc, id, src, st)
+				ch, mod, configured, dirty, applyErr := a.applySource(ctx, cc, id, src, st)
 				if dirty {
 					stateDirty = true
 				}
 				if mod {
 					sourcesChanged = true
+				}
+				if configured {
+					configuredItemSources[i] = append(configuredItemSources[i], src)
 				}
 				itemSourceChanges[i] = append(itemSourceChanges[i], ch...)
 				if applyErr != nil {
@@ -552,6 +561,86 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 
 	// Pre-check which packages are already installed via dpkg-query.
 	installedMap := a.queryInstalledPackages(packages)
+
+	needsAnyInstall := false
+	for i, item := range items {
+		if itemSourceErr[i] != nil {
+			continue
+		}
+		for _, pkg := range item.effectivePackages() {
+			if !installedMap[pkg] {
+				needsAnyInstall = true
+				break
+			}
+		}
+		if needsAnyInstall {
+			break
+		}
+	}
+
+	// Step (b): run apt-get update once when a source changed or lists are stale/unpopulated.
+	// Safety rule: ignore skip_update when this install call itself created or updated a
+	// source, keyring, or pin file so package lists are never older than a source write.
+	if needsAnyInstall || sourcesChanged || settings.Update {
+		refreshSettings := settings
+		if sourcesChanged {
+			refreshSettings.SkipUpdate = false
+		}
+		listsStatus, refreshErr := a.ensureListsFresh(ctx, cc, refreshSettings, getOpts, maxAge, sourcesChanged)
+		if refreshErr != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			results := make([]sdk.Result, 0, len(items))
+			for i, item := range items {
+				msg := refreshErr.Error()
+				if itemSourceErr[i] != nil {
+					msg = itemSourceErr[i].Error()
+				}
+				results = append(results, sdk.Result{
+					Item:    item.itemID(),
+					Status:  sdk.StatusFailed,
+					Changes: itemSourceChanges[i],
+					Error:   msg,
+				})
+			}
+			return results, nil
+		}
+
+		// Verify release indexes for every DevEx-configured source after refresh so a
+		// silently failed repository never causes a package to install from the distro.
+		if listsStatus == "refreshed" || listsStatus == "fresh" {
+			for _, src := range configuredSettingsSources {
+				if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+					results := make([]sdk.Result, 0, len(items))
+					for i, item := range items {
+						msg := idxErr.Error()
+						if itemSourceErr[i] != nil {
+							msg = itemSourceErr[i].Error()
+						}
+						results = append(results, sdk.Result{
+							Item:    item.itemID(),
+							Status:  sdk.StatusFailed,
+							Changes: itemSourceChanges[i],
+							Error:   msg,
+						})
+					}
+					return results, nil
+				}
+			}
+			for i := range items {
+				if itemSourceErr[i] != nil {
+					continue
+				}
+				for _, src := range configuredItemSources[i] {
+					if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+						itemSourceErr[i] = idxErr
+						break
+					}
+				}
+			}
+		}
+	}
 
 	var installIndices []int
 	var packagesToInstall []string
@@ -577,34 +666,11 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		}
 	}
 
-	// Step (b): debconf preseeds before package installation.
+	// Step (c): debconf preseeds before package installation.
 	if len(debconfLines) > 0 {
 		cc.Progress("", "Applying debconf preseeds...", 15)
 		if err := a.applyDebconf(ctx, cc, debconfLines); err != nil {
 			return nil, fmt.Errorf("apply debconf preseeds: %w", err)
-		}
-	}
-
-	// Step (c): run apt-get update once when a source changed or lists are stale/unpopulated.
-	if len(packagesToInstall) > 0 || sourcesChanged || settings.Update {
-		if err := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged); err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			results := make([]sdk.Result, 0, len(items))
-			for i, item := range items {
-				msg := err.Error()
-				if itemSourceErr[i] != nil {
-					msg = itemSourceErr[i].Error()
-				}
-				results = append(results, sdk.Result{
-					Item:    item.itemID(),
-					Status:  sdk.StatusFailed,
-					Changes: itemSourceChanges[i],
-					Error:   msg,
-				})
-			}
-			return results, nil
 		}
 	}
 
@@ -1360,18 +1426,6 @@ func (a *APTInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 		})
 		return desc, nil
 	case "add-repository":
-		if len(settings.Sources) == 0 {
-			hasItemSources := false
-			for _, item := range items {
-				if len(item.Sources) > 0 {
-					hasItemSources = true
-					break
-				}
-			}
-			if !hasItemSources {
-				return sdk.Description{}, fmt.Errorf("add-repository requires at least one source")
-			}
-		}
 		if err := addSourceDescriptions(settings.Sources); err != nil {
 			return sdk.Description{}, err
 		}
@@ -1380,6 +1434,12 @@ func (a *APTInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 				return sdk.Description{}, err
 			}
 		}
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionRepository,
+			Target: "apt",
+			Scope:  sdk.ScopeSystem,
+			Detail: "Refresh APT package lists if needed",
+		})
 		return desc, nil
 	case "remove-repository":
 		var allSources []APTSource

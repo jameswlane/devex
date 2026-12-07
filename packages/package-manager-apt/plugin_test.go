@@ -242,10 +242,15 @@ var _ = Describe("APT Package Manager", func() {
 		})
 
 		Context("add-repository command", func() {
-			It("should reject insufficient arguments", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").Build())
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("add-repository requires"))
+			It("allows no sources and applies the refresh rule", func() {
+				sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
+				listsDir := GinkgoT().TempDir()
+				plugin.SetListsDir(listsDir)
+				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").Unattended(true).Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(string(resp.Results[0].Data)).To(Equal(`{"lists":"refreshed"}`))
 			})
 
 			It("should reject incomplete source fields", func() {

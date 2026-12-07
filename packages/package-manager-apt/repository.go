@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -390,8 +391,51 @@ func (a *APTInstaller) checkDuplicateDevExSources(settingsSources []APTSource, i
 	return itemErrs, nil
 }
 
+// splitBracketOptions splits the contents of a one-line .list `[...]` option
+// block on whitespace while keeping quoted segments intact.
+func splitBracketOptions(opts string) []string {
+	var tokens []string
+	var cur strings.Builder
+	var quote rune
+	flush := func() {
+		if cur.Len() > 0 {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range opts {
+		switch {
+		case quote != 0:
+			cur.WriteRune(r)
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+			cur.WriteRune(r)
+		case r == ' ' || r == '\t':
+			flush()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	flush()
+	return tokens
+}
+
+func stripMatchingQuotes(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 {
+		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
+			return s[1 : len(s)-1]
+		}
+	}
+	return s
+}
+
 // listContentReferencesKey parses signed-by= options in one-line .list syntax
-// and checks whether any cleaned absolute path matches cleanedKey.
+// (with optional single/double quotes and comma-separated multiple paths) and
+// checks whether any cleaned absolute path matches cleanedKey.
 func listContentReferencesKey(content, cleanedKey string) bool {
 	for _, rawLine := range strings.Split(content, "\n") {
 		line := strings.TrimSpace(rawLine)
@@ -414,13 +458,14 @@ func listContentReferencesKey(content, cleanedKey string) bool {
 			continue
 		}
 		opts := rest[1:end]
-		for _, token := range strings.Fields(opts) {
+		for _, token := range splitBracketOptions(opts) {
 			k, v, ok := strings.Cut(token, "=")
 			if !ok || !strings.EqualFold(k, "signed-by") {
 				continue
 			}
+			v = stripMatchingQuotes(v)
 			for _, part := range strings.Split(v, ",") {
-				part = strings.TrimSpace(part)
+				part = stripMatchingQuotes(part)
 				if filepath.IsAbs(part) && filepath.Clean(part) == cleanedKey {
 					return true
 				}
@@ -442,12 +487,83 @@ func deb822ContentReferencesKey(content, cleanedKey string) bool {
 		for _, field := range strings.FieldsFunc(signedBy, func(r rune) bool {
 			return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ','
 		}) {
+			field = stripMatchingQuotes(field)
 			if filepath.IsAbs(field) && filepath.Clean(field) == cleanedKey {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// quoteAPTListName encodes a scheme-stripped repository URL path the same way
+// APT's URItoFileName encodes list filenames under /var/lib/apt/lists.
+func quoteAPTListName(relPath string) string {
+	var b strings.Builder
+	b.Grow(len(relPath))
+	for i := 0; i < len(relPath); i++ {
+		c := relPath[i]
+		switch {
+		case c == '/':
+			b.WriteByte('_')
+		case c <= 0x20 || c >= 0x7f || strings.ContainsRune(`\|{}[]<>"^~_=!@#$%^&*`, rune(c)):
+			fmt.Fprintf(&b, "%%%02x", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// APTReleaseFileNames returns the InRelease and Release list filenames that APT
+// writes under /var/lib/apt/lists for rawURI and suite (exported for testing).
+func APTReleaseFileNames(rawURI, suite string) []string {
+	return aptReleaseFileNames(rawURI, suite)
+}
+
+func aptReleaseFileNames(rawURI, suite string) []string {
+	rest := strings.TrimSpace(rawURI)
+	if idx := strings.Index(rest, "://"); idx >= 0 {
+		rest = rest[idx+3:]
+	}
+	base := strings.TrimRight(rest, "/")
+	var relPath string
+	switch {
+	case suite == "/":
+		relPath = base + "/"
+	case strings.HasSuffix(suite, "/"):
+		relPath = base + "/" + suite
+	default:
+		relPath = base + "/dists/" + strings.TrimLeft(suite, "/") + "/"
+	}
+	prefix := quoteAPTListName(relPath)
+	return []string{prefix + "InRelease", prefix + "Release"}
+}
+
+// verifySourceIndexes confirms that APT has downloaded a Release or InRelease
+// file in listsDir for every suite declared by src.
+func verifySourceIndexes(listsDir string, src APTSource) error {
+	for _, suite := range src.Suites {
+		found := false
+		for _, candidate := range aptReleaseFileNames(src.URI, suite) {
+			info, err := os.Stat(filepath.Join(listsDir, candidate))
+			if err == nil && !info.IsDir() {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("APT could not download the index for %s %s; check the repository or your network", src.URI, suite)
+		}
+	}
+	return nil
+}
+
+func listsStateData(state string) json.RawMessage {
+	data, _ := json.Marshal(struct {
+		Lists string `json:"lists"`
+	}{Lists: state})
+	return data
 }
 
 // anyRemainingSourceReferencesKey reports whether sources.list or any remaining
@@ -532,7 +648,10 @@ func (a *APTInstaller) removeSystemFile(ctx context.Context, destPath string) er
 // applySource installs a single APTSource (keyring, deb822 .sources, optional pin)
 // idempotently while respecting pre-existing user files (#705), preserving user
 // edits, refusing conflicting multi-owner definitions, and recording ownership.
-func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, owner string, src APTSource, st *ownershipState) (changes []sdk.Change, modified bool, stateDirty bool, err error) {
+// configured reports whether this source is actively managed by DevEx (written
+// or already present and DevEx-owned) and therefore subject to post-refresh
+// release-index verification.
+func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, owner string, src APTSource, st *ownershipState) (changes []sdk.Change, modified bool, configured bool, stateDirty bool, err error) {
 	sourcePath := a.sourceFilePath(src.Name)
 	keyPath := a.keyringFilePath(src.Name)
 
@@ -544,7 +663,7 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 			Action: "skipped",
 			Name:   sourcePath,
 			Detail: map[string]any{"reason": "pre-existing", "existing_path": existingPath},
-		}}, false, false, nil
+		}}, false, false, false, nil
 	}
 
 	// #705: if target .sources already exists and DevEx does not own it, leave it alone.
@@ -555,55 +674,61 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 			Action: "skipped",
 			Name:   sourcePath,
 			Detail: map[string]any{"reason": "pre-existing"},
-		}}, false, false, nil
+		}}, false, false, false, nil
 	}
 
-	// Pre-render source and pin so multi-owner conflicts fail before any file is written.
+	// Pre-render source and pin and check shared ownership definitions before
+	// writing any file. Multi-owner definitions are checked against the recorded
+	// digest/fingerprint even when the file on disk is missing or user-modified.
 	renderedSource := renderDeb822Source(src, keyPath, defaultHostArch(cc))
 	sourceBytes := []byte(renderedSource)
+	sourceDigest := sha256Hex(sourceBytes)
 	sourceOwned := st.isOwned(sourcePath)
 	if sourceOwned {
-		existing, readErr := os.ReadFile(sourcePath)
-		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-			return nil, false, false, fmt.Errorf("read apt-source %s: %w", sourcePath, readErr)
-		}
-		if readErr == nil && string(existing) != renderedSource {
+		if others := st.otherOwners(sourcePath, owner); len(others) > 0 {
 			entry := st.entryFor(sourcePath)
-			userModified := entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256
-			if !userModified {
-				if others := st.otherOwners(sourcePath, owner); len(others) > 0 {
-					return nil, false, false, fmt.Errorf("source %q at %s conflicts with existing DevEx-owned source owned by %s", src.Name, sourcePath, strings.Join(others, ", "))
+			if entry != nil && entry.SHA256 != "" {
+				if sourceDigest != entry.SHA256 {
+					return nil, false, false, false, fmt.Errorf("source %q at %s conflicts with existing DevEx-owned source owned by %s", src.Name, sourcePath, strings.Join(others, ", "))
 				}
-			}
-		} else if errors.Is(readErr, os.ErrNotExist) {
-			entry := st.entryFor(sourcePath)
-			if entry != nil && entry.SHA256 != "" && sha256Hex(sourceBytes) != entry.SHA256 {
-				if others := st.otherOwners(sourcePath, owner); len(others) > 0 {
-					return nil, false, false, fmt.Errorf("source %q at %s conflicts with existing DevEx-owned source owned by %s", src.Name, sourcePath, strings.Join(others, ", "))
-				}
+			} else if existing, readErr := os.ReadFile(sourcePath); readErr == nil && string(existing) != renderedSource {
+				return nil, false, false, false, fmt.Errorf("source %q at %s conflicts with existing DevEx-owned source owned by %s", src.Name, sourcePath, strings.Join(others, ", "))
+			} else if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+				return nil, false, false, false, fmt.Errorf("read apt-source %s: %w", sourcePath, readErr)
 			}
 		}
 	}
 
-	var pinPath, renderedPin string
+	var pinPath, renderedPin, pinDigest string
 	var pinBytes []byte
 	if src.Pin != nil {
 		pinPath = a.pinFilePath(src.Name)
 		renderedPin = renderAPTPin(*src.Pin)
 		pinBytes = []byte(renderedPin)
+		pinDigest = sha256Hex(pinBytes)
 		if st.isOwned(pinPath) {
-			existing, readErr := os.ReadFile(pinPath)
-			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-				return nil, false, false, fmt.Errorf("read apt-pin %s: %w", pinPath, readErr)
-			}
-			if readErr == nil && string(existing) != renderedPin {
+			if others := st.otherOwners(pinPath, owner); len(others) > 0 {
 				entry := st.entryFor(pinPath)
-				userModified := entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256
-				if !userModified {
-					if others := st.otherOwners(pinPath, owner); len(others) > 0 {
-						return nil, false, false, fmt.Errorf("pin %q at %s conflicts with existing DevEx-owned pin owned by %s", src.Name, pinPath, strings.Join(others, ", "))
+				if entry != nil && entry.SHA256 != "" {
+					if pinDigest != entry.SHA256 {
+						return nil, false, false, false, fmt.Errorf("pin %q at %s conflicts with existing DevEx-owned pin owned by %s", src.Name, pinPath, strings.Join(others, ", "))
 					}
+				} else if existing, readErr := os.ReadFile(pinPath); readErr == nil && string(existing) != renderedPin {
+					return nil, false, false, false, fmt.Errorf("pin %q at %s conflicts with existing DevEx-owned pin owned by %s", src.Name, pinPath, strings.Join(others, ", "))
+				} else if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+					return nil, false, false, false, fmt.Errorf("read apt-pin %s: %w", pinPath, readErr)
 				}
+			}
+		}
+	}
+
+	wantFingerprint := normalizeFingerprint(src.KeyFingerprint)
+	keyOwned := st.isOwned(keyPath)
+	if keyOwned {
+		if others := st.otherOwners(keyPath, owner); len(others) > 0 {
+			entry := st.entryFor(keyPath)
+			if entry != nil && entry.Fingerprint != "" && entry.Fingerprint != wantFingerprint {
+				return nil, false, false, false, fmt.Errorf("keyring %q at %s conflicts with existing DevEx-owned keyring owned by %s", src.Name, keyPath, strings.Join(others, ", "))
 			}
 		}
 	}
@@ -615,14 +740,13 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 	}()
 	keyExists := keyStatErr == nil
 	keyAbsent := errors.Is(keyStatErr, os.ErrNotExist)
-	keyOwned := st.isOwned(keyPath)
 
 	switch {
 	case keyExists && !keyOwned:
 		// Pre-existing keyring not owned by DevEx: keep untouched and never take ownership,
 		// but verify it matches the pinned fingerprint before writing a source that trusts it.
 		if !keyringMatchesFingerprint(keyPath, src.KeyFingerprint) {
-			return changes, modified, stateDirty, fmt.Errorf("pre-existing APT keyring %s does not match pinned fingerprint %s", keyPath, normalizeFingerprint(src.KeyFingerprint))
+			return changes, modified, false, stateDirty, fmt.Errorf("pre-existing APT keyring %s does not match pinned fingerprint %s", keyPath, wantFingerprint)
 		}
 		a.getLogger().Printf("Leaving pre-existing APT keyring %s unchanged\n", keyPath)
 		changes = append(changes, sdk.Change{
@@ -631,19 +755,15 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 			Name:   keyPath,
 			Detail: map[string]any{"reason": "pre-existing"},
 		})
-	case keyExists && keyOwned && keyringMatchesFingerprint(keyPath, src.KeyFingerprint):
-		// Already present, DevEx-owned, and matches the pinned key.
-		if st.record(keyPath, owner, "") {
-			stateDirty = true
+	case keyExists && keyOwned:
+		existingKey, readErr := os.ReadFile(keyPath)
+		if readErr != nil {
+			return changes, modified, false, stateDirty, fmt.Errorf("read apt-keyring %s: %w", keyPath, readErr)
 		}
-	default:
-		if keyExists && keyOwned {
-			existingKey, readErr := os.ReadFile(keyPath)
-			if readErr != nil {
-				return changes, modified, stateDirty, fmt.Errorf("read apt-keyring %s: %w", keyPath, readErr)
-			}
-			entry := st.entryFor(keyPath)
-			if entry != nil && entry.SHA256 != "" && sha256Hex(existingKey) != entry.SHA256 {
+		entry := st.entryFor(keyPath)
+		keyModified := entry != nil && entry.SHA256 != "" && sha256Hex(existingKey) != entry.SHA256
+		if keyringMatchesFingerprint(keyPath, src.KeyFingerprint) {
+			if keyModified {
 				a.getLogger().Warning("Leaving apt-keyring %s unchanged because its contents were modified", keyPath)
 				changes = append(changes, sdk.Change{
 					Kind:   "apt-keyring",
@@ -651,30 +771,67 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 					Name:   keyPath,
 					Detail: map[string]any{"reason": "modified"},
 				})
-				return changes, modified, stateDirty, fmt.Errorf("modified APT keyring %s does not match pinned fingerprint %s", keyPath, normalizeFingerprint(src.KeyFingerprint))
+			} else if st.recordWithFingerprint(keyPath, owner, "", wantFingerprint) {
+				stateDirty = true
+			}
+		} else {
+			if keyModified {
+				a.getLogger().Warning("Leaving apt-keyring %s unchanged because its contents were modified", keyPath)
+				changes = append(changes, sdk.Change{
+					Kind:   "apt-keyring",
+					Action: "skipped",
+					Name:   keyPath,
+					Detail: map[string]any{"reason": "modified"},
+				})
+				return changes, modified, false, stateDirty, fmt.Errorf("modified APT keyring %s does not match pinned fingerprint %s", keyPath, wantFingerprint)
 			}
 			if others := st.otherOwners(keyPath, owner); len(others) > 0 {
-				return changes, modified, stateDirty, fmt.Errorf("keyring %q at %s conflicts with existing DevEx-owned keyring owned by %s", src.Name, keyPath, strings.Join(others, ", "))
+				return changes, modified, false, stateDirty, fmt.Errorf("keyring %q at %s conflicts with existing DevEx-owned keyring owned by %s", src.Name, keyPath, strings.Join(others, ", "))
 			}
+			rawKey, dlErr := a.downloadAptKey(ctx, src.KeyURL)
+			if dlErr != nil {
+				return changes, modified, false, stateDirty, dlErr
+			}
+			pinnedBytes, pinErr := pinnedAptKey(rawKey, src.KeyFingerprint)
+			if pinErr != nil {
+				return changes, modified, false, stateDirty, fmt.Errorf("%s: %w", src.KeyURL, pinErr)
+			}
+			if installErr := a.installSystemFile(ctx, keyPath, pinnedBytes); installErr != nil {
+				return changes, modified, false, stateDirty, installErr
+			}
+			if st.recordWithFingerprint(keyPath, owner, sha256Hex(pinnedBytes), wantFingerprint) {
+				stateDirty = true
+			}
+			changes = append(changes, sdk.Change{Kind: "apt-keyring", Action: "updated", Name: keyPath})
+			modified = true
 		}
+	default:
 		rawKey, dlErr := a.downloadAptKey(ctx, src.KeyURL)
 		if dlErr != nil {
-			return changes, modified, stateDirty, dlErr
+			return changes, modified, false, stateDirty, dlErr
 		}
 		pinnedBytes, pinErr := pinnedAptKey(rawKey, src.KeyFingerprint)
 		if pinErr != nil {
-			return changes, modified, stateDirty, fmt.Errorf("%s: %w", src.KeyURL, pinErr)
-		}
-		if installErr := a.installSystemFile(ctx, keyPath, pinnedBytes); installErr != nil {
-			return changes, modified, stateDirty, installErr
+			return changes, modified, false, stateDirty, fmt.Errorf("%s: %w", src.KeyURL, pinErr)
 		}
 		digest := sha256Hex(pinnedBytes)
+		if keyOwned {
+			if others := st.otherOwners(keyPath, owner); len(others) > 0 {
+				entry := st.entryFor(keyPath)
+				if entry != nil && entry.Fingerprint == "" && entry.SHA256 != "" && digest != entry.SHA256 {
+					return changes, modified, false, stateDirty, fmt.Errorf("keyring %q at %s conflicts with existing DevEx-owned keyring owned by %s", src.Name, keyPath, strings.Join(others, ", "))
+				}
+			}
+		}
+		if installErr := a.installSystemFile(ctx, keyPath, pinnedBytes); installErr != nil {
+			return changes, modified, false, stateDirty, installErr
+		}
 		action := "created"
 		if !keyAbsent && keyOwned {
 			action = "updated"
 		}
 		if keyAbsent || keyOwned {
-			if st.record(keyPath, owner, digest) {
+			if st.recordWithFingerprint(keyPath, owner, digest, wantFingerprint) {
 				stateDirty = true
 			}
 		}
@@ -685,52 +842,45 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 	// 2. Deb822 .sources file.
 	if sourceOwned {
 		existing, readErr := os.ReadFile(sourcePath)
+		entry := st.entryFor(sourcePath)
+		userModified := readErr == nil && entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256
 		switch {
+		case userModified:
+			a.getLogger().Warning("Leaving apt-source %s unchanged because its contents were modified", sourcePath)
+			changes = append(changes, sdk.Change{
+				Kind:   "apt-source",
+				Action: "skipped",
+				Name:   sourcePath,
+				Detail: map[string]any{"reason": "modified"},
+			})
 		case readErr == nil && string(existing) == renderedSource:
-			if st.record(sourcePath, owner, sha256Hex(sourceBytes)) {
+			if st.record(sourcePath, owner, sourceDigest) {
 				stateDirty = true
 			}
-		case readErr == nil:
-			entry := st.entryFor(sourcePath)
-			if entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256 {
-				a.getLogger().Warning("Leaving apt-source %s unchanged because its contents were modified", sourcePath)
-				changes = append(changes, sdk.Change{
-					Kind:   "apt-source",
-					Action: "skipped",
-					Name:   sourcePath,
-					Detail: map[string]any{"reason": "modified"},
-				})
-			} else {
-				if installErr := a.installSystemFile(ctx, sourcePath, sourceBytes); installErr != nil {
-					return changes, modified, stateDirty, installErr
-				}
-				if st.record(sourcePath, owner, sha256Hex(sourceBytes)) {
-					stateDirty = true
-				}
-				changes = append(changes, sdk.Change{Kind: "apt-source", Action: "updated", Name: sourcePath})
-				modified = true
-			}
-		case errors.Is(readErr, os.ErrNotExist):
+			configured = true
+		case readErr == nil, errors.Is(readErr, os.ErrNotExist):
 			if installErr := a.installSystemFile(ctx, sourcePath, sourceBytes); installErr != nil {
-				return changes, modified, stateDirty, installErr
+				return changes, modified, configured, stateDirty, installErr
 			}
-			if st.record(sourcePath, owner, sha256Hex(sourceBytes)) {
+			if st.record(sourcePath, owner, sourceDigest) {
 				stateDirty = true
 			}
 			changes = append(changes, sdk.Change{Kind: "apt-source", Action: "updated", Name: sourcePath})
 			modified = true
+			configured = true
 		default:
-			return changes, modified, stateDirty, fmt.Errorf("read apt-source %s: %w", sourcePath, readErr)
+			return changes, modified, configured, stateDirty, fmt.Errorf("read apt-source %s: %w", sourcePath, readErr)
 		}
 	} else {
 		if installErr := a.installSystemFile(ctx, sourcePath, sourceBytes); installErr != nil {
-			return changes, modified, stateDirty, installErr
+			return changes, modified, configured, stateDirty, installErr
 		}
-		if st.record(sourcePath, owner, sha256Hex(sourceBytes)) {
+		if st.record(sourcePath, owner, sourceDigest) {
 			stateDirty = true
 		}
 		changes = append(changes, sdk.Change{Kind: "apt-source", Action: "created", Name: sourcePath})
 		modified = true
+		configured = true
 	}
 
 	// 3. Optional APT preferences pin.
@@ -749,39 +899,38 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 			})
 		case pinExists && pinOwned:
 			existing, readErr := os.ReadFile(pinPath)
+			entry := st.entryFor(pinPath)
+			userModified := readErr == nil && entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256
 			switch {
+			case userModified:
+				a.getLogger().Warning("Leaving apt-pin %s unchanged because its contents were modified", pinPath)
+				changes = append(changes, sdk.Change{
+					Kind:   "apt-pin",
+					Action: "skipped",
+					Name:   pinPath,
+					Detail: map[string]any{"reason": "modified"},
+				})
 			case readErr == nil && string(existing) == renderedPin:
-				if st.record(pinPath, owner, sha256Hex(pinBytes)) {
+				if st.record(pinPath, owner, pinDigest) {
 					stateDirty = true
 				}
 			case readErr == nil:
-				entry := st.entryFor(pinPath)
-				if entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256 {
-					a.getLogger().Warning("Leaving apt-pin %s unchanged because its contents were modified", pinPath)
-					changes = append(changes, sdk.Change{
-						Kind:   "apt-pin",
-						Action: "skipped",
-						Name:   pinPath,
-						Detail: map[string]any{"reason": "modified"},
-					})
-				} else {
-					if installErr := a.installSystemFile(ctx, pinPath, pinBytes); installErr != nil {
-						return changes, modified, stateDirty, installErr
-					}
-					if st.record(pinPath, owner, sha256Hex(pinBytes)) {
-						stateDirty = true
-					}
-					changes = append(changes, sdk.Change{Kind: "apt-pin", Action: "updated", Name: pinPath})
-					modified = true
+				if installErr := a.installSystemFile(ctx, pinPath, pinBytes); installErr != nil {
+					return changes, modified, configured, stateDirty, installErr
 				}
+				if st.record(pinPath, owner, pinDigest) {
+					stateDirty = true
+				}
+				changes = append(changes, sdk.Change{Kind: "apt-pin", Action: "updated", Name: pinPath})
+				modified = true
 			default:
-				return changes, modified, stateDirty, fmt.Errorf("read apt-pin %s: %w", pinPath, readErr)
+				return changes, modified, configured, stateDirty, fmt.Errorf("read apt-pin %s: %w", pinPath, readErr)
 			}
 		default:
 			if installErr := a.installSystemFile(ctx, pinPath, pinBytes); installErr != nil {
-				return changes, modified, stateDirty, installErr
+				return changes, modified, configured, stateDirty, installErr
 			}
-			if st.record(pinPath, owner, sha256Hex(pinBytes)) {
+			if st.record(pinPath, owner, pinDigest) {
 				stateDirty = true
 			}
 			changes = append(changes, sdk.Change{Kind: "apt-pin", Action: "created", Name: pinPath})
@@ -789,7 +938,7 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 		}
 	}
 
-	return changes, modified, stateDirty, nil
+	return changes, modified, configured, stateDirty, nil
 }
 
 // removeOwnedSourceFile removes path only when no other owners remain and the
@@ -846,7 +995,8 @@ func (a *APTInstaller) removeOwnedSourceFile(ctx context.Context, path, kind, ow
 }
 
 // removeSourcesForItem drops ownership and removes unshared, unchanged DevEx-owned
-// source, pin, and keyring files for item.
+// source, pin, and keyring files for item. When removing the .sources file fails,
+// the keyring and its owner entry are left untouched so a retry can finish.
 func (a *APTInstaller) removeSourcesForItem(ctx context.Context, owner string, sources []APTSource, st *ownershipState) (changes []sdk.Change, stateDirty bool, err error) {
 	var errs []error
 	for _, src := range sources {
@@ -854,8 +1004,10 @@ func (a *APTInstaller) removeSourcesForItem(ctx context.Context, owner string, s
 			errs = append(errs, err)
 			continue
 		}
+		sourceRemovedOK := true
 		sourcePath := a.sourceFilePath(src.Name)
 		if ch, dirty, rmErr := a.removeOwnedSourceFile(ctx, sourcePath, "apt-source", owner, st, false); rmErr != nil {
+			sourceRemovedOK = false
 			errs = append(errs, rmErr)
 		} else {
 			if dirty {
@@ -880,6 +1032,9 @@ func (a *APTInstaller) removeSourcesForItem(ctx context.Context, owner string, s
 			}
 		}
 
+		if !sourceRemovedOK {
+			continue
+		}
 		keyPath := a.keyringFilePath(src.Name)
 		if ch, dirty, rmErr := a.removeOwnedSourceFile(ctx, keyPath, "apt-keyring", owner, st, true); rmErr != nil {
 			errs = append(errs, rmErr)
@@ -918,7 +1073,10 @@ func hasRemovedChange(changes []sdk.Change) bool {
 	return false
 }
 
-// handleAddRepository applies item and settings deb822 sources and runs apt-get update once when needed.
+// handleAddRepository applies item and settings deb822 sources, validates item
+// debconf lines, applies the list freshness rule once, and verifies release
+// indexes for configured DevEx-owned sources. Calling add-repository with no
+// sources is allowed and applies the list freshness rule.
 func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -931,7 +1089,6 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 	if err != nil {
 		return nil, err
 	}
-	totalSources := len(settings.Sources)
 	for _, src := range settings.Sources {
 		if err := a.validateAPTSource(src); err != nil {
 			return nil, fmt.Errorf("repository validation failed: %w", err)
@@ -939,27 +1096,35 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 	}
 	itemErrs := make([]error, len(items))
 	for i, item := range items {
-		totalSources += len(item.Sources)
 		for _, src := range item.Sources {
 			if err := a.validateAPTSource(src); err != nil {
 				itemErrs[i] = fmt.Errorf("repository validation failed: %w", err)
 				break
 			}
 		}
-	}
-	if totalSources == 0 {
-		return nil, fmt.Errorf("add-repository requires at least one source in items or settings.sources")
+		if itemErrs[i] != nil {
+			continue
+		}
+		for _, line := range item.Debconf {
+			if err := validateDebconfLine(line); err != nil {
+				itemErrs[i] = fmt.Errorf("invalid debconf preseed for %s: %w", item.itemID(), err)
+				break
+			}
+		}
 	}
 
 	if cc.Options.DryRun {
 		var results []sdk.Result
-		if len(settings.Sources) > 0 && len(items) == 0 {
-			results = append(results, sdk.Result{
-				Item:    settingsSourceOwner,
-				Status:  sdk.StatusPlanned,
-				Changes: a.plannedSourceChanges(settings.Sources, "create"),
-			})
-			return results, nil
+		if len(items) == 0 {
+			if len(settings.Sources) > 0 {
+				results = append(results, sdk.Result{
+					Item:    settingsSourceOwner,
+					Status:  sdk.StatusPlanned,
+					Changes: a.plannedSourceChanges(settings.Sources, "create"),
+				})
+				return results, nil
+			}
+			return []sdk.Result{{Item: "apt", Status: sdk.StatusPlanned}}, nil
 		}
 		for i, item := range items {
 			if itemErrs[i] != nil {
@@ -983,134 +1148,218 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 		return nil, err
 	}
 
-	unlock, err := a.lockOwnership()
-	if err != nil {
-		return nil, err
-	}
-	st, err := a.loadOwnership()
-	if err != nil {
-		unlock()
-		return nil, err
-	}
-
-	itemDupErrs, settingsDupErr := a.checkDuplicateDevExSources(settings.Sources, items, itemErrs, st)
-	if settingsDupErr != nil {
-		unlock()
-		return nil, settingsDupErr
-	}
-	for i, dupErr := range itemDupErrs {
-		if dupErr != nil && itemErrs[i] == nil {
-			itemErrs[i] = dupErr
+	hasAnySources := len(settings.Sources) > 0
+	for i, item := range items {
+		if itemErrs[i] == nil && len(item.Sources) > 0 {
+			hasAnySources = true
+			break
 		}
 	}
 
 	sourcesChanged := false
-	stateDirty := false
 	var settingsChanges []sdk.Change
-	for _, src := range settings.Sources {
-		ch, mod, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
-		if dirty {
-			stateDirty = true
-		}
-		if mod {
-			sourcesChanged = true
-		}
-		settingsChanges = append(settingsChanges, ch...)
-		if applyErr != nil {
-			if stateDirty {
-				_ = a.saveOwnership(st)
-			}
-			unlock()
-			return nil, fmt.Errorf("apply settings source %s: %w", src.Name, applyErr)
-		}
-	}
-
+	var configuredSettingsSources []APTSource
+	configuredItemSources := make([][]APTSource, len(items))
 	results := make([]sdk.Result, 0, max(len(items), 1))
-	anySucceeded := len(settings.Sources) > 0
-	for i, item := range items {
-		id := item.itemID()
-		if itemErrs[i] != nil {
-			results = append(results, sdk.Result{
-				Item:   id,
-				Status: sdk.StatusFailed,
-				Error:  itemErrs[i].Error(),
-			})
-			continue
+	anySucceeded := len(settings.Sources) > 0 || len(items) == 0
+
+	if hasAnySources {
+		unlock, lockErr := a.lockOwnership()
+		if lockErr != nil {
+			return nil, lockErr
 		}
-		var itemChanges []sdk.Change
-		var itemErr error
-		allSkipped := len(item.Sources) > 0
-		for _, src := range item.Sources {
-			ch, mod, dirty, applyErr := a.applySource(ctx, cc, id, src, st)
+		st, loadErr := a.loadOwnership()
+		if loadErr != nil {
+			unlock()
+			return nil, loadErr
+		}
+
+		itemDupErrs, settingsDupErr := a.checkDuplicateDevExSources(settings.Sources, items, itemErrs, st)
+		if settingsDupErr != nil {
+			unlock()
+			return nil, settingsDupErr
+		}
+		for i, dupErr := range itemDupErrs {
+			if dupErr != nil && itemErrs[i] == nil {
+				itemErrs[i] = dupErr
+			}
+		}
+
+		stateDirty := false
+		for _, src := range settings.Sources {
+			ch, mod, configured, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
 			if dirty {
 				stateDirty = true
 			}
 			if mod {
 				sourcesChanged = true
 			}
-			itemChanges = append(itemChanges, ch...)
-			for _, c := range ch {
-				if c.Action != "skipped" {
-					allSkipped = false
+			if configured {
+				configuredSettingsSources = append(configuredSettingsSources, src)
+			}
+			settingsChanges = append(settingsChanges, ch...)
+			if applyErr != nil {
+				if stateDirty {
+					_ = a.saveOwnership(st)
+				}
+				unlock()
+				return nil, fmt.Errorf("apply settings source %s: %w", src.Name, applyErr)
+			}
+		}
+
+		for i, item := range items {
+			id := item.itemID()
+			if itemErrs[i] != nil {
+				results = append(results, sdk.Result{
+					Item:   id,
+					Status: sdk.StatusFailed,
+					Error:  itemErrs[i].Error(),
+				})
+				continue
+			}
+			var itemChanges []sdk.Change
+			var itemErr error
+			allSkipped := len(item.Sources) > 0
+			for _, src := range item.Sources {
+				ch, mod, configured, dirty, applyErr := a.applySource(ctx, cc, id, src, st)
+				if dirty {
+					stateDirty = true
+				}
+				if mod {
+					sourcesChanged = true
+				}
+				if configured {
+					configuredItemSources[i] = append(configuredItemSources[i], src)
+				}
+				itemChanges = append(itemChanges, ch...)
+				for _, c := range ch {
+					if c.Action != "skipped" {
+						allSkipped = false
+					}
+				}
+				if applyErr != nil {
+					itemErr = fmt.Errorf("apply source %s: %w", src.Name, applyErr)
+					break
 				}
 			}
-			if applyErr != nil {
-				itemErr = fmt.Errorf("apply source %s: %w", src.Name, applyErr)
-				break
+			if itemErr != nil {
+				results = append(results, sdk.Result{
+					Item:    id,
+					Status:  sdk.StatusFailed,
+					Changes: itemChanges,
+					Error:   itemErr.Error(),
+				})
+				continue
 			}
-		}
-		if itemErr != nil {
+			anySucceeded = true
+			status := sdk.StatusInstalled
+			if allSkipped && len(itemChanges) > 0 {
+				status = sdk.StatusSkipped
+			}
 			results = append(results, sdk.Result{
 				Item:    id,
-				Status:  sdk.StatusFailed,
+				Status:  status,
 				Changes: itemChanges,
-				Error:   itemErr.Error(),
 			})
-			continue
 		}
-		anySucceeded = true
-		status := sdk.StatusInstalled
-		if allSkipped && len(itemChanges) > 0 {
-			status = sdk.StatusSkipped
+
+		if stateDirty {
+			if saveErr := a.saveOwnership(st); saveErr != nil {
+				unlock()
+				return results, saveErr
+			}
 		}
-		results = append(results, sdk.Result{
-			Item:    id,
-			Status:  status,
-			Changes: itemChanges,
-		})
+		unlock()
+	} else {
+		for i, item := range items {
+			id := item.itemID()
+			if itemErrs[i] != nil {
+				results = append(results, sdk.Result{
+					Item:   id,
+					Status: sdk.StatusFailed,
+					Error:  itemErrs[i].Error(),
+				})
+				continue
+			}
+			anySucceeded = true
+			results = append(results, sdk.Result{
+				Item:   id,
+				Status: sdk.StatusInstalled,
+			})
+		}
 	}
 
-	if stateDirty {
-		if err := a.saveOwnership(st); err != nil {
-			unlock()
-			return results, err
+	if len(items) == 0 {
+		if len(settings.Sources) > 0 {
+			results = append(results, sdk.Result{
+				Item:    settingsSourceOwner,
+				Status:  sdk.StatusInstalled,
+				Changes: settingsChanges,
+			})
+		} else {
+			results = append(results, sdk.Result{
+				Item:   "apt",
+				Status: sdk.StatusInstalled,
+			})
 		}
 	}
-	unlock()
 
-	if len(items) == 0 && len(settings.Sources) > 0 {
-		results = append(results, sdk.Result{
-			Item:    settingsSourceOwner,
-			Status:  sdk.StatusInstalled,
-			Changes: settingsChanges,
-		})
-	}
-
+	listsStatus := "skipped"
 	if anySucceeded {
-		if err := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged); err != nil {
+		status, refreshErr := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged)
+		if refreshErr != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+			failedData := listsStateData("failed")
 			for i := range results {
 				if results[i].Status != sdk.StatusFailed {
 					results[i].Status = sdk.StatusFailed
-					results[i].Error = err.Error()
+					results[i].Error = refreshErr.Error()
 				}
+				results[i].Data = failedData
 			}
 			return results, nil
 		}
+		listsStatus = status
+
+		if listsStatus == "refreshed" || listsStatus == "fresh" {
+			var settingsIdxErr error
+			for _, src := range configuredSettingsSources {
+				if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+					settingsIdxErr = idxErr
+					break
+				}
+			}
+			if settingsIdxErr != nil {
+				listsStatus = "failed"
+				for i := range results {
+					if results[i].Status != sdk.StatusFailed {
+						results[i].Status = sdk.StatusFailed
+						results[i].Error = settingsIdxErr.Error()
+					}
+				}
+			} else if len(items) > 0 {
+				for i := range items {
+					if results[i].Status == sdk.StatusFailed {
+						continue
+					}
+					for _, src := range configuredItemSources[i] {
+						if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+							results[i].Status = sdk.StatusFailed
+							results[i].Error = idxErr.Error()
+							break
+						}
+					}
+				}
+			}
+		}
 	}
 
+	data := listsStateData(listsStatus)
+	for i := range results {
+		results[i].Data = data
+	}
 	return results, nil
 }
 

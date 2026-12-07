@@ -42,6 +42,12 @@ func armoredKeyring(entities ...*openpgp.Entity) []byte {
 	return buf.Bytes()
 }
 
+func writeFakeReleaseIndex(listsDir, uri, suite string) {
+	candidates := main.APTReleaseFileNames(uri, suite)
+	Expect(candidates).NotTo(BeEmpty())
+	Expect(os.WriteFile(filepath.Join(listsDir, candidates[0]), []byte("Origin: test\n"), 0o644)).To(Succeed())
+}
+
 // simulateInstallAndRm intercepts `install -D -m 0644 <src> <dst>` and `rm -f -- <dst>`
 // so temp-dir filesystem assertions see real writes/removals while sdktest still records calls.
 func simulateInstallAndRm() {
@@ -112,6 +118,7 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 			KeyFingerprint: fingerprintOf(pinned),
 			Pin:            &main.APTPin{Origin: "cli.github.com", Priority: 1000},
 		}
+		writeFakeReleaseIndex(listsDir, src.URI, "stable")
 
 		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 			Item(main.APTItem{
@@ -182,6 +189,7 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 			KeyURL:         server.URL + "/typora.asc",
 			KeyFingerprint: fingerprintOf(pinned),
 		}
+		writeFakeReleaseIndex(listsDir, src.URI, "./")
 
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 			Environment(sdk.Environment{OS: "linux", Arch: "arm64"}).

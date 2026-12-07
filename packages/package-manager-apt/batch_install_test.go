@@ -81,6 +81,8 @@ var _ = Describe("APT batch install, freshness, debconf, get_options, and owners
 			KeyURL:         server.URL + "/key-b.asc",
 			KeyFingerprint: fingerprintOf(keyB),
 		}
+		writeFakeReleaseIndex(listsDir, ghSrc.URI, "stable")
+		writeFakeReleaseIndex(listsDir, cursorSrc.URI, "stable")
 
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Items(
@@ -310,6 +312,7 @@ var _ = Describe("APT batch install, freshness, debconf, get_options, and owners
 			KeyURL:         server.URL + "/key-a.asc",
 			KeyFingerprint: fingerprintOf(keyA),
 		}
+		writeFakeReleaseIndex(listsDir, extraSrc.URI, "stable")
 
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
 			Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "git", Packages: []string{"git"}}}).
@@ -331,6 +334,7 @@ var _ = Describe("APT batch install, freshness, debconf, get_options, and owners
 			KeyFingerprint: fingerprintOf(keyA),
 			Pin:            &main.APTPin{Origin: "shared.example", Priority: 900},
 		}
+		writeFakeReleaseIndex(listsDir, sharedSrc.URI, "stable")
 
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "pkg-a"}, sdktest.Response{Stdout: "install ok installed\t1.0\n"})
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "pkg-b"}, sdktest.Response{Stdout: "install ok installed\t1.0\n"})
@@ -394,6 +398,7 @@ var _ = Describe("APT batch install, freshness, debconf, get_options, and owners
 			KeyURL:         server.URL + "/key-a.asc",
 			KeyFingerprint: fingerprintOf(keyA),
 		}
+		writeFakeReleaseIndex(listsDir, src.URI, "stable")
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "custom-pkg"}, sdktest.Response{Stdout: "install ok installed\t1.0\n"})
 
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).

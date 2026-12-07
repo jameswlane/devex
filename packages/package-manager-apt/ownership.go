@@ -19,8 +19,9 @@ import (
 const ownershipStateVersion = 1
 
 type ownedFile struct {
-	Owners []string `json:"owners"`
-	SHA256 string   `json:"sha256"`
+	Owners      []string `json:"owners"`
+	SHA256      string   `json:"sha256"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
 }
 
 type ownershipState struct {
@@ -91,6 +92,10 @@ func (s *ownershipState) hasOwner(path, owner string) (isOwner bool, remainingIf
 }
 
 func (s *ownershipState) record(path, owner, digest string) bool {
+	return s.recordWithFingerprint(path, owner, digest, "")
+}
+
+func (s *ownershipState) recordWithFingerprint(path, owner, digest, fingerprint string) bool {
 	cleaned := filepath.Clean(path)
 	normOwner := normalizeOwner(owner)
 	if normOwner == "" {
@@ -102,12 +107,16 @@ func (s *ownershipState) record(path, owner, digest string) bool {
 	changed := false
 	entry := s.Files[cleaned]
 	if entry == nil {
-		entry = &ownedFile{SHA256: digest}
+		entry = &ownedFile{SHA256: digest, Fingerprint: fingerprint}
 		s.Files[cleaned] = entry
 		changed = true
 	}
 	if digest != "" && entry.SHA256 != digest {
 		entry.SHA256 = digest
+		changed = true
+	}
+	if fingerprint != "" && entry.Fingerprint != fingerprint {
+		entry.Fingerprint = fingerprint
 		changed = true
 	}
 	if !slices.Contains(entry.Owners, normOwner) {

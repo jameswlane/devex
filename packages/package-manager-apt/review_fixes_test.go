@@ -105,6 +105,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, srcA.URI, "stable")
 			srcB := main.APTSource{
 				Name:           "vendor-b",
 				URI:            "https://PACKAGES.VENDOR.EXAMPLE/apt",
@@ -354,6 +355,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 				KeyURL:         server.URL + "/pks/lookup?op=get&search=0x6ADA59DE",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, ulauncherSrc.URI, "noble")
 			badSrc := main.APTSource{
 				Name:           "broken",
 				URI:            "ftp://bad.example/apt",
