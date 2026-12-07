@@ -235,11 +235,37 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 		return err
 	}
 
-	// Single preparation call carrying every apt candidate in the run
-	// (batch-eligible and per-app, with or without sources).
+	si.batch.mu.Lock()
+	preinstalledSnapshot := copySet(si.batch.preinstalled)
+	si.batch.mu.Unlock()
+	batchApps, perAppApps := providerBatchEligibility(allApps, candidates, preinstalledSnapshot)
+
+	// When every candidate can join the combined install, that install is the
+	// run's only plugin call: the plugin writes the sources, refreshes the
+	// lists at most once and installs. Otherwise one preparation call writes
+	// every candidate's sources first, so per-app installs can skip the refresh.
+	listsUsable := false
+	if len(perAppApps) > 0 {
+		usable, done, prepErr := si.prepareProviderSources(ctx, provider, candidates)
+		if prepErr != nil || done {
+			return prepErr
+		}
+		listsUsable = usable
+	}
+	if len(batchApps) == 0 {
+		return nil
+	}
+	return si.installProviderBatch(ctx, allApps, batchApps, provider, listsUsable)
+}
+
+// prepareProviderSources sends one add-repository call carrying every
+// candidate, records per-app failures, and reports whether the package lists
+// are usable for installs that skip the refresh. done is true when nothing
+// else should run in the batch (the call returned nothing or the refresh failed).
+func (si *StreamingInstaller) prepareProviderSources(ctx context.Context, provider string, candidates []types.CrossPlatformApp) (listsUsable, done bool, err error) {
 	prepReq, err := installers.BuildProviderRequest("add-repository", candidates)
 	if err != nil {
-		return err
+		return false, true, err
 	}
 	candidateTargets := make([]string, len(candidates))
 	for i, app := range candidates {
@@ -252,20 +278,20 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 		return callErr
 	})
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return false, true, ctx.Err()
 	}
 	if providerReturnedNothing(prepResp, prepErr) {
 		// Keep the CLI's own schema failures for their apps; the others
 		// install one at a time and refresh lists themselves.
 		si.recordFailedResults(prepResp, provider, "failed to prepare %s sources for %s")
 		si.sendLog("WARN", fmt.Sprintf("Failed to prepare %s repositories; installing apps one at a time: %v", provider, prepErr))
-		return nil
+		return false, true, nil
 	}
 
 	si.recordFailedResults(prepResp, provider, "failed to prepare %s sources for %s")
 
 	listsState := prepListsState(prepResp)
-	listsUsable := listsState == "refreshed" || listsState == "fresh"
+	listsUsable = listsState == "refreshed" || listsState == "fresh"
 	if listsState == "failed" {
 		fallbackErr := prepErr
 		if fallbackErr == nil {
@@ -276,21 +302,18 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 				si.batch.setError(app.Name, fallbackErr)
 			}
 		}
-		return nil
+		return false, true, nil
 	}
 	if listsUsable {
 		si.batch.mark(&si.batch.refreshedProviders, provider)
 	}
+	return listsUsable, false, nil
+}
 
-	si.batch.mu.Lock()
-	preinstalledSnapshot := copySet(si.batch.preinstalled)
-	si.batch.mu.Unlock()
-
-	batchApps, _ := providerBatchEligibility(allApps, candidates, preinstalledSnapshot)
-	if len(batchApps) == 0 {
-		return nil
-	}
-
+// installProviderBatch installs the batch-eligible apps in one combined
+// install call, skipping the refresh when a preparation call already made the
+// lists usable, and records per-app results.
+func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps, batchApps []types.CrossPlatformApp, provider string, listsUsable bool) error {
 	// Exclude batch apps whose in-run dependencies failed during preparation.
 	_, inRunDeps := inRunDependencyMap(allApps)
 	for {

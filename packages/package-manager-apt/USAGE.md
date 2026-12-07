@@ -95,7 +95,9 @@ plugins:
 
 ## Batching and Package List Freshness
 
-Before installing APT apps in a run, DevEx sends one `add-repository` preparation call carrying every APT app in the run (batch-eligible and per-app, with or without sources). The plugin merges `settings.sources`, writes effective sources/keys/pins, applies the list freshness rule once, verifies release indexes for DevEx-configured sources, and reports explicit list state (`{"lists":"refreshed"|"fresh"|"failed"}`) in each result's `data` payload.
+When every APT app in a run can join the combined install (no pre-install hooks, no conflicts with apps in the run, and all in-run dependencies installed or also batched), that `install` request is the run's only APT plugin call: the plugin writes the sources, keys and pins, applies the freshness rule once, verifies the indexes and installs, with no `skip_update`. If it fails without results, each app installs on its own.
+
+When the run also has APT apps that must install on their own, DevEx first sends one `add-repository` preparation call carrying every APT app in the run (batch-eligible and per-app, with or without sources). The plugin merges `settings.sources`, writes effective sources/keys/pins, applies the list freshness rule once, verifies release indexes for DevEx-configured sources, and reports explicit list state (`{"lists":"refreshed"|"fresh"|"skipped"|"failed"}`) in each result's `data` payload.
 
 After a successful preparation, every APT `install` request in the run (the combined batch and any per-app installs) sends `skip_update: true`. As a safety guard for all callers, `install` and `add-repository` ignore `skip_update: true` (whether sent in the request or configured under `plugins.package-manager-apt`) whenever that call itself creates or updates a source, keyring, or pin file, or a DevEx-configured source has no release file yet, so package lists are never older than a source write.
 
@@ -140,7 +142,7 @@ devex plugin run package-manager-apt autoremove
 devex plugin run package-manager-apt validate-repository
 ```
 
-`add-repository`, `remove-repository`, and `validate-repository` accept structured v2 items carrying `sources` (and/or `settings.sources`), sharing the same validation, deb822 rendering, key pinning, index verification, and ownership logic as `install` and `uninstall`. `add-repository` validates each item's `sources` and `debconf` lines before writing any file for that item, and also accepts requests with no sources at all (applying the normal list freshness rule once and returning `{"lists":"refreshed"|"fresh"|"failed"}` in result `data`).
+`add-repository`, `remove-repository`, and `validate-repository` accept structured v2 items carrying `sources` (and/or `settings.sources`), sharing the same validation, deb822 rendering, key pinning, index verification, and ownership logic as `install` and `uninstall`. `add-repository` validates each item's `sources` and `debconf` lines before writing any file for that item, and also accepts requests with no sources at all (applying the normal list freshness rule once and returning `{"lists":"refreshed"|"fresh"|"skipped"|"failed"}` in result `data`).
 
 ## Troubleshooting
 

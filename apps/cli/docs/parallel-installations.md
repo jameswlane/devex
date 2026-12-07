@@ -27,7 +27,10 @@ outside the selected application set remain the installer's responsibility.
 Invalid template graphs (unknown dependencies, duplicate IDs, cycles) fail before
 step execution. Hooks, conflicts, config files and themes create serial barriers in the
 scheduler; non-package-manager template operations also create barriers to
-preserve implicit ordering. APT preparation and batching complete before concurrent app work: DevEx first
+preserve implicit ordering. APT preparation and batching complete before concurrent app work. When every
+APT app in the run can join the combined install, that install is the run's only
+APT plugin call: the plugin writes sources, refreshes at most once and installs,
+with no `skip_update`. Otherwise DevEx first
 sends one `add-repository` call carrying every APT app in the run (batch-eligible
 and per-app, with or without sources) so the plugin merges `settings.sources`,
 writes all effective sources/keys/pins, applies the refresh rule once, and

@@ -98,7 +98,7 @@ var _ = Describe("Plain install package batching", func() {
 		return &calls
 	}
 
-	It("sends one prep add-repository request and one batched install request to the apt provider, then runs each app's own lifecycle", func() {
+	It("sends one batched install request to the apt provider when every app can batch, then runs each app's own lifecycle", func() {
 		calls := setupBatch(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
 			if req.Command == sdk.CommandIsInstalled {
 				return sdk.Response{Results: []sdk.Result{
@@ -136,16 +136,13 @@ var _ = Describe("Plain install package batching", func() {
 		apps := []types.CrossPlatformApp{aptApp("bat", "bat"), aptApp("fzf", "fzf"), aptApp("GitHub CLI", "gh"), aptApp("databases", "sqlite3 libsqlite3-0")}
 		Expect(runPlainInstall(context.Background(), &output, apps, repo, config.CrossPlatformSettings{}, nil)).To(Succeed())
 
-		Expect(*calls).To(HaveLen(3))
+		Expect(*calls).To(HaveLen(2))
 		Expect((*calls)[0].provider).To(Equal("apt"))
 		Expect((*calls)[0].req.Command).To(Equal(sdk.CommandIsInstalled))
 		Expect((*calls)[1].provider).To(Equal("apt"))
-		Expect((*calls)[1].req.Command).To(Equal("add-repository"))
+		Expect((*calls)[1].req.Command).To(Equal(sdk.CommandInstall))
 		Expect(itemIDs((*calls)[1].req)).To(Equal([]string{"bat", "fzf", "databases"}))
-		Expect((*calls)[2].provider).To(Equal("apt"))
-		Expect((*calls)[2].req.Command).To(Equal(sdk.CommandInstall))
-		Expect(itemIDs((*calls)[2].req)).To(Equal([]string{"bat", "fzf", "databases"}))
-		Expect(string((*calls)[2].req.Settings)).To(ContainSubstring(`"skip_update":true`))
+		Expect(string((*calls)[1].req.Settings)).NotTo(ContainSubstring("skip_update"))
 		Expect(batched).To(Equal(map[string]bool{"bat": true, "fzf": true, "databases": true}))
 		Expect(output.String()).To(Equal("installing bat...\ninstalled bat\ninstalling fzf...\ninstalled fzf\nskipped GitHub CLI (already installed)\ninstalling databases...\ninstalled databases\ninstalled 3 of 4 applications\n"))
 	})
@@ -158,15 +155,11 @@ var _ = Describe("Plain install package batching", func() {
 					{Item: "other", Status: sdk.StatusNotInstalled},
 				}}, nil
 			}
-			if req.Command == "add-repository" {
-				return sdk.Response{Results: []sdk.Result{
-					{Item: "GitHub CLI", Status: sdk.StatusFailed, Error: "failed to add GPG key: HTTP 404", Data: json.RawMessage(`{"lists":"refreshed"}`)},
-					{Item: "other", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
-				}}, errors.New("GitHub CLI failed")
-			}
+			// The single combined install fails GitHub CLI's source and installs other.
 			return sdk.Response{Results: []sdk.Result{
+				{Item: "GitHub CLI", Status: sdk.StatusFailed, Error: "failed to add GPG key: HTTP 404"},
 				{Item: "other", Status: sdk.StatusInstalled},
-			}}, nil
+			}}, errors.New("GitHub CLI failed")
 		})
 		gh := providerSourceApp("GitHub CLI", "gh", "github-cli", "https://cli.github.com/packages")
 		other := providerSourceApp("other", "other", "other", "https://example.test")

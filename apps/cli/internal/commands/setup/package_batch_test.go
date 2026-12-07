@@ -97,13 +97,11 @@ var _ = Describe("Automated setup package batching", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(failures).To(BeEmpty())
 
-		Expect(calls).To(HaveLen(3))
+		Expect(calls).To(HaveLen(2))
 		Expect(calls[0].Command).To(Equal(sdk.CommandIsInstalled))
-		Expect(calls[1].Command).To(Equal("add-repository"))
+		Expect(calls[1].Command).To(Equal(sdk.CommandInstall))
 		Expect(itemIDs(calls[1])).To(Equal([]string{"bat", "fzf", "databases"}))
-		Expect(calls[2].Command).To(Equal(sdk.CommandInstall))
-		Expect(itemIDs(calls[2])).To(Equal([]string{"bat", "fzf", "databases"}))
-		Expect(string(calls[2].Settings)).To(ContainSubstring(`"skip_update":true`))
+		Expect(string(calls[1].Settings)).NotTo(ContainSubstring("skip_update"))
 		Expect(batched).To(Equal(map[string]bool{"bat": true, "fzf": true, "databases": true}))
 		results := map[string]tui.AppOutcome{}
 		for _, result := range outcomes.Results() {

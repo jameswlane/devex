@@ -62,15 +62,14 @@ var _ = Describe("Confirmation execution contract", func() {
 		installer := tui.NewStreamingInstallerWithExecutor(nil, mocks.NewMockRepository(), context.Background(), tui.NewDefaultCommandExecutor(), model.settings)
 		Expect(installer.InstallApps(context.Background(), apps, model.settings)).To(Succeed())
 
-		Expect(calls).To(HaveLen(3))
+		// One plugin call installs the batch: no preparation call is needed
+		// when every apt app can join it.
+		Expect(calls).To(HaveLen(2))
 		Expect(calls[0].Command).To(Equal(sdk.CommandIsInstalled))
-		Expect(calls[1].Command).To(Equal("add-repository"))
+		Expect(calls[1].Command).To(Equal(sdk.CommandInstall))
 		Expect(calls[1].Items).To(HaveLen(1))
 		Expect(string(calls[1].Items[0])).To(ContainSubstring(`"id":"editor"`))
-		Expect(calls[2].Command).To(Equal(sdk.CommandInstall))
-		Expect(calls[2].Items).To(HaveLen(1))
-		Expect(string(calls[2].Items[0])).To(ContainSubstring(`"id":"editor"`))
-		Expect(string(calls[2].Items[0])).NotTo(ContainSubstring(`"bat"`))
-		Expect(string(calls[2].Settings)).To(ContainSubstring(`"skip_update":true`))
+		Expect(string(calls[1].Items[0])).NotTo(ContainSubstring(`"bat"`))
+		Expect(string(calls[1].Settings)).NotTo(ContainSubstring("skip_update"))
 	})
 })
