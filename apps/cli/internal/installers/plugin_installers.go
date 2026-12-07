@@ -805,6 +805,13 @@ func RunProviderRequest(ctx context.Context, provider string, req sdk.Request) (
 // metadata, when providerConfig carries top-level provider-owned fields beyond
 // "packages" and "options", or for apt (which always sends structured items).
 func UsesStructuredProviderItem(ctx context.Context, provider string, providerConfig map[string]any) bool {
+	return UsesStructuredProviderItemForExecutor(ctx, pluginBootstrap, provider, providerConfig)
+}
+
+// UsesStructuredProviderItemForExecutor checks whether providerConfig should be
+// dispatched as a structured protocol v2 item, also inspecting executor for
+// installed plugin schema metadata when available.
+func UsesStructuredProviderItemForExecutor(ctx context.Context, executor any, provider string, providerConfig map[string]any) bool {
 	if len(providerConfig) == 0 || provider == "" {
 		return false
 	}
@@ -817,9 +824,15 @@ func UsesStructuredProviderItem(ctx context.Context, provider string, providerCo
 	if types.HasStructuredProviderFields(providerConfig) {
 		return true
 	}
-	if pluginBootstrap != nil {
-		meta, ok := pluginBootstrap.InstalledPlugins(ctx)["package-manager-"+provider]
-		if ok && slices.Contains(meta.Schemas, "item") {
+	if schemaSrc, ok := executor.(pluginSchemaSource); ok && schemaSrc != nil {
+		meta, installed := schemaSrc.InstalledPlugins(ctx)["package-manager-"+provider]
+		if installed && slices.Contains(meta.Schemas, "item") {
+			return true
+		}
+	}
+	if pluginBootstrap != nil && executor != any(pluginBootstrap) {
+		meta, installed := pluginBootstrap.InstalledPlugins(ctx)["package-manager-"+provider]
+		if installed && slices.Contains(meta.Schemas, "item") {
 			return true
 		}
 	}
@@ -829,19 +842,7 @@ func UsesStructuredProviderItem(ctx context.Context, provider string, providerCo
 // UsesStructuredItem reports whether this installer should dispatch
 // providerConfig as a raw protocol v2 item.
 func (p *PluginBasedInstaller) UsesStructuredItem(ctx context.Context, providerConfig map[string]any) bool {
-	if UsesStructuredProviderItem(ctx, p.method, providerConfig) {
-		return true
-	}
-	if len(providerConfig) == 0 || p.pluginBootstrap == nil {
-		return false
-	}
-	if schemaSrc, ok := p.pluginBootstrap.(pluginSchemaSource); ok && schemaSrc != nil {
-		meta, installed := schemaSrc.InstalledPlugins(ctx)["package-manager-"+p.method]
-		if installed && slices.Contains(meta.Schemas, "item") {
-			return true
-		}
-	}
-	return false
+	return UsesStructuredProviderItemForExecutor(ctx, p.pluginBootstrap, p.method, providerConfig)
 }
 
 // InstallItem sends a single provider-section item to the plugin's install command.

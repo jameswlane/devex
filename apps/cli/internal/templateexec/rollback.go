@@ -25,14 +25,15 @@ import (
 // Compensation is persisted before execution. Unknown prior state must never be
 // guessed: such steps are explicitly manual, rather than destructively undone.
 type Compensation struct {
-	Parents []string                   `json:"parents,omitempty"`
-	AppName string                     `json:"app_name,omitempty"`
-	Kind    string                     `json:"kind"`
-	Target  string                     `json:"target,omitempty"`
-	Backup  string                     `json:"backup,omitempty"`
-	Mode    uint32                     `json:"mode,omitempty"`
-	Request templates.ExecutionRequest `json:"request,omitempty"`
-	Manual  string                     `json:"manual,omitempty"`
+	Parents        []string                   `json:"parents,omitempty"`
+	AppName        string                     `json:"app_name,omitempty"`
+	ProviderConfig map[string]any             `json:"provider_config,omitempty"`
+	Kind           string                     `json:"kind"`
+	Target         string                     `json:"target,omitempty"`
+	Backup         string                     `json:"backup,omitempty"`
+	Mode           uint32                     `json:"mode,omitempty"`
+	Request        templates.ExecutionRequest `json:"request,omitempty"`
+	Manual         string                     `json:"manual,omitempty"`
 }
 
 // CompensatingExecutor lets executors capture prior state without coupling the
@@ -306,7 +307,7 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 	if types.MapHasSources(e.effectivePluginSettings(step.Request.Plugin)) {
 		return manual, nil
 	}
-	if step.App != nil && (len(step.App.PreInstall) > 0 || len(step.App.PostInstall) > 0 || step.App.HasProviderSources() || types.MapHasNonEmptyKey(step.App.ProviderConfig, "debconf") || len(step.App.ConfigFiles) > 0 || len(step.App.Themes) > 0 || len(step.App.CleanupFiles) > 0 || len(step.App.Dependencies) > 0 || len(step.App.ShellUpdates) > 0 || len(step.App.Options) > 0 || len(step.App.Packages) > 1 || (len(step.App.Packages) == 1 && step.App.Packages[0] != step.Request.Args[0])) {
+	if step.App != nil && (len(step.App.PreInstall) > 0 || len(step.App.PostInstall) > 0 || step.App.HasProviderSources() || types.MapHasNonEmptyKey(step.App.ProviderConfig, "debconf") || types.HasStructuredProviderFields(step.App.ProviderConfig) || len(step.App.ConfigFiles) > 0 || len(step.App.Themes) > 0 || len(step.App.CleanupFiles) > 0 || len(step.App.Dependencies) > 0 || len(step.App.ShellUpdates) > 0 || len(step.App.Options) > 0 || len(step.App.Packages) > 1 || (len(step.App.Packages) == 1 && step.App.Packages[0] != step.Request.Args[0])) {
 		return manual, nil
 	}
 
@@ -326,17 +327,21 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 		return Compensation{}, ctx.Err()
 	}
 	appName := ""
+	var providerConfig map[string]any
 	if step.App != nil {
 		appName = step.App.Name
+		if len(step.App.ProviderConfig) > 0 {
+			providerConfig = maps.Clone(step.App.ProviderConfig)
+		}
 	}
-	return Compensation{Kind: "apt-remove", AppName: appName, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "uninstall", Args: append([]string(nil), step.Request.Args...)}}, nil
+	return Compensation{Kind: "apt-remove", AppName: appName, ProviderConfig: providerConfig, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "uninstall", Args: append([]string(nil), step.Request.Args...)}}, nil
 }
 
 func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) error {
 	if c.Kind == "noop" {
 		return nil
 	}
-	if c.Kind != "apt-remove" {
+	if c.Kind != "apt-remove" && c.Kind != "plugin-remove" {
 		return fmt.Errorf("unsupported plugin compensation %q", c.Kind)
 	}
 	if e.PluginExecutor == nil {
@@ -344,13 +349,31 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 	}
 	var req sdk.Request
 	var err error
-	if c.AppName != "" && c.Request.Plugin == "package-manager-apt" {
-		raw, buildErr := installers.BuildProviderItem(c.AppName, map[string]any{"packages": c.Request.Args})
+	provider := ""
+	if strings.HasPrefix(c.Request.Plugin, "package-manager-") {
+		provider = strings.TrimPrefix(c.Request.Plugin, "package-manager-")
+	}
+	providerConfig := c.ProviderConfig
+	if len(providerConfig) == 0 && len(c.Request.Args) > 0 {
+		providerConfig = map[string]any{"packages": c.Request.Args}
+	}
+	if c.AppName != "" && provider != "" && installers.UsesStructuredProviderItemForExecutor(ctx, e.PluginExecutor, provider, providerConfig) {
+		raw, buildErr := installers.BuildProviderItem(c.AppName, providerConfig)
 		if buildErr != nil {
 			return buildErr
 		}
 		req = sdk.NewRequest(c.Request.Command)
 		req.Items = []json.RawMessage{raw}
+		validReq, _, failed, valErr := installers.ValidateProviderRequest(ctx, e.PluginExecutor, c.Request.Plugin, req)
+		if valErr != nil {
+			return valErr
+		}
+		if len(failed) > 0 {
+			for _, res := range failed {
+				return errors.New(res.Error)
+			}
+		}
+		req = validReq
 	} else {
 		req, err = sdk.RequestFromArgs(c.Request.Command, c.Request.Args)
 		if err != nil {

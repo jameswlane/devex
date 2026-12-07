@@ -470,18 +470,54 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 	return result, nil
 }
 
-// IsStructuredCatalogAptStep reports whether step dispatches a structured
-// catalog-backed apt item whose packages and sources come from step.App.
-func IsStructuredCatalogAptStep(step PlannedStep) bool {
-	if step.App == nil || step.Request.Plugin != "package-manager-apt" || len(step.App.ProviderConfig) == 0 {
-		return false
+// StepProvider returns the package-manager provider name for step when it
+// dispatches a package-manager-* plugin, or "" otherwise.
+func StepProvider(step PlannedStep) string {
+	if !strings.HasPrefix(step.Request.Plugin, "package-manager-") {
+		return ""
 	}
-	switch step.Request.Command {
-	case sdk.CommandInstall, sdk.CommandUninstall, sdk.CommandIsInstalled, sdk.CommandEnsureInstalled, "add-repository", "remove-repository":
+	return strings.TrimPrefix(step.Request.Plugin, "package-manager-")
+}
+
+// IsStructuredCatalogCommand reports whether command dispatches per-item
+// payloads for a catalog-backed structured provider step.
+func IsStructuredCatalogCommand(command string) bool {
+	switch command {
+	case sdk.CommandInstall,
+		sdk.CommandUninstall,
+		sdk.CommandIsInstalled,
+		sdk.CommandEnsureInstalled,
+		sdk.CommandUpgrade,
+		"add-repository",
+		"remove-repository":
 		return true
 	default:
 		return false
 	}
+}
+
+// IsStructuredCatalogStep reports whether step dispatches a structured
+// catalog-backed provider item whose payload comes from step.App.ProviderConfig.
+// Callers with access to installed plugin metadata (such as templateexec)
+// combine StepProvider and IsStructuredCatalogCommand with
+// installers.UsesStructuredProviderItemForExecutor so providers advertising an
+// "item" schema also take the structured path when ProviderConfig carries only
+// "packages".
+func IsStructuredCatalogStep(step PlannedStep) bool {
+	if step.App == nil || len(step.App.ProviderConfig) == 0 || !IsStructuredCatalogCommand(step.Request.Command) {
+		return false
+	}
+	provider := StepProvider(step)
+	if provider == "" {
+		return false
+	}
+	switch provider {
+	case "curlpipe", "deb", "appimage", "script", types.InstallMethodPlugin, "docker":
+		return false
+	case "apt":
+		return true
+	}
+	return types.HasStructuredProviderFields(step.App.ProviderConfig)
 }
 
 func catalogAppPackages(app *types.AppConfig) []string {
@@ -517,10 +553,19 @@ func catalogAppPackages(app *types.AppConfig) []string {
 }
 
 // ValidateStructuredStepArgs rejects explicit positional args on a structured
-// catalog-backed apt step when they differ from the packages declared by the
-// catalog app, keeping planning and execution in agreement.
+// catalog-backed provider step when they differ from the packages declared by
+// the catalog app, keeping planning and execution in agreement.
 func ValidateStructuredStepArgs(step PlannedStep) error {
-	if !IsStructuredCatalogAptStep(step) {
+	if !IsStructuredCatalogStep(step) {
+		return nil
+	}
+	return ValidateStructuredCatalogStepArgs(step)
+}
+
+// ValidateStructuredCatalogStepArgs validates explicit positional args for a
+// step already determined to dispatch a structured catalog provider item.
+func ValidateStructuredCatalogStepArgs(step PlannedStep) error {
+	if step.App == nil {
 		return nil
 	}
 	_, positional, _ := sdk.ParseFlagArgs(step.Request.Args)

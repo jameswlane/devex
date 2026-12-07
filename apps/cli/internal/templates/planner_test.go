@@ -814,6 +814,42 @@ var _ = Describe("Template Runtime Planner", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stepRequest(plan, "install-gh").Args).To(Equal([]string{"--yes", "gh"}))
 	})
+
+	It("rejects explicit positional args that override packages of a structured tapped cask catalog app during planning", func() {
+		orcaApp := &types.AppConfig{
+			BaseConfig:    types.BaseConfig{Name: "Orca"},
+			InstallMethod: "brew",
+			Packages:      []string{"stablyai/orca/orca"},
+			ProviderConfig: map[string]any{
+				"packages": []string{"stablyai/orca/orca"},
+				"cask":     true,
+				"tap":      map[string]any{"name": "stablyai/orca"},
+			},
+		}
+		for _, command := range []string{"install", "upgrade"} {
+			badSpec := templates.TemplateSpec{
+				SchemaVersion: templates.TemplateSchemaVersion,
+				ID:            "brew-override-args-" + command,
+				Name:          "Brew Override Args",
+				Version:       "1.0.0",
+				Lifecycle: map[templates.LifecycleAction][]templates.TemplateStepSpec{
+					templates.LifecycleInstall: {{
+						ID: "orca-" + command,
+						App: &templates.TemplateAppAction{
+							App:     orcaApp,
+							Command: command,
+							Args:    []string{"other-cask"},
+						},
+					}},
+				},
+			}
+			badPath := writeSpec(tempDir, badSpec)
+			planner := templates.TemplatePlanner{Manager: manager}
+
+			_, err := planner.Plan(context.Background(), badPath, templates.PlanOptions{Action: templates.LifecycleInstall})
+			Expect(err).To(MatchError(ContainSubstring("step orca-" + command + ": args cannot override the packages of catalog app Orca")))
+		}
+	})
 })
 
 func writeSpec(tempDir string, spec templates.TemplateSpec) string {
