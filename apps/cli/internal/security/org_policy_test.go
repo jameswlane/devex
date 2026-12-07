@@ -191,5 +191,36 @@ var _ = Describe("Organization policy", func() {
 				},
 			})).To(MatchError(ContainSubstring("sources.deny")))
 		})
+
+		It("keeps the closing bracket of an IPv6 host when trimming URL tokens (round 4 item 7)", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://[2001:db8::1]"}}}
+			appWith := func(values map[string]any) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "apt", Config: values}}}
+			}
+
+			for _, value := range []string{
+				"https://[2001:db8::1]",
+				"https://[2001:db8::1]/repo",
+				"https://[2001:db8::1]:8443/repo",
+				`"https://[2001:db8::1]"`,
+				"[https://[2001:db8::1]]",
+				"(https://[2001:db8::1]),",
+				"deb [arch=amd64] https://[2001:db8::1] stable main",
+			} {
+				err := policy.CheckApp(appWith(map[string]any{"sources": []any{map[string]any{"uri": value}}}))
+				Expect(err).To(MatchError(ContainSubstring("sources.deny")), value)
+				Expect(err).To(MatchError(ContainSubstring("https://[2001:db8::1]")), value)
+			}
+
+			Expect(policy.CheckPluginSettings(map[string]any{
+				"sources": []any{map[string]any{"uri": "https://[2001:db8::1]"}},
+			})).To(MatchError(ContainSubstring("sources.deny")))
+
+			// Other hosts and a trailing bracket after a non-IPv6 URL still behave.
+			Expect(policy.CheckApp(appWith(map[string]any{"uri": "https://[2001:db8::2]"}))).To(Succeed())
+			allow := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://packages.example/apt"}}}
+			Expect(allow.CheckApp(appWith(map[string]any{"uri": "[https://packages.example/apt]"}))).To(Succeed())
+			Expect(allow.CheckApp(appWith(map[string]any{"uri": "https://[2001:db8::1]]"}))).To(MatchError(ContainSubstring("https://[2001:db8::1]")))
+		})
 	})
 })

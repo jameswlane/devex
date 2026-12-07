@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path"
@@ -456,12 +457,55 @@ func isHTTPURLToken(token string) bool {
 func extractHTTPURLTokens(value string) []string {
 	var sources []string
 	for _, token := range strings.Fields(value) {
-		token = strings.Trim(token, `"'[]`)
+		token = trimURLToken(token)
 		if isHTTPURLToken(token) {
 			sources = append(sources, normalizePolicyURL(token))
 		}
 	}
 	return sources
+}
+
+// trimURLToken strips delimiters that surround a URL inside a larger string
+// (quotes, commas, parentheses, brackets) while keeping the closing bracket
+// of a bracketed IPv6 host such as https://[2001:db8::1].
+func trimURLToken(token string) string {
+	token = strings.TrimLeft(token, `"'(,[`)
+	for token != "" {
+		last := token[len(token)-1]
+		switch last {
+		case '"', '\'', ',', ')':
+		case ']':
+			if endsWithBracketedHost(token) {
+				return token
+			}
+		default:
+			return token
+		}
+		token = token[:len(token)-1]
+	}
+	return token
+}
+
+// endsWithBracketedHost reports whether token is a URL whose authority runs to
+// the end of the token and is a valid bracketed IP literal, so its final ']'
+// belongs to the host rather than to surrounding text.
+func endsWithBracketedHost(token string) bool {
+	_, rest, ok := strings.Cut(token, "://")
+	if !ok || strings.ContainsAny(rest, "/?#") {
+		return false
+	}
+	if at := strings.LastIndex(rest, "@"); at >= 0 {
+		rest = rest[at+1:]
+	}
+	if !strings.HasPrefix(rest, "[") || !strings.HasSuffix(rest, "]") {
+		return false
+	}
+	literal := rest[1 : len(rest)-1]
+	if zone := strings.IndexByte(literal, '%'); zone >= 0 {
+		literal = literal[:zone]
+	}
+	ip := net.ParseIP(literal)
+	return ip != nil && strings.Contains(literal, ":")
 }
 
 func extractSourceURLs(v any) []string {
