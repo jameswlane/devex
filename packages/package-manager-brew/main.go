@@ -413,7 +413,7 @@ func (p *BrewPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, 
 	for _, group := range groupBySelector(resolved) {
 		cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(group.packages, ", ")), 50)
 		fmt.Printf("Installing packages: %s\n", strings.Join(group.packages, ", "))
-		if err := p.runBrew(ctx, settings, group.selector == "--cask", selectionArgs("install", group.selector, group.packages)...); err != nil {
+		if err := p.runBrew(ctx, settings, group.selector != "--formula", selectionArgs("install", group.selector, group.packages)...); err != nil {
 			return nil, err
 		}
 	}
@@ -588,7 +588,7 @@ func (p *BrewPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 	for _, group := range groupBySelector(toRemove) {
 		cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(group.packages, ", ")), 50)
 		fmt.Printf("Removing packages: %s\n", strings.Join(group.packages, ", "))
-		if err := p.runBrew(ctx, settings, group.selector == "--cask", selectionArgs("uninstall", group.selector, group.packages)...); err != nil {
+		if err := p.runBrew(ctx, settings, group.selector != "--formula", selectionArgs("uninstall", group.selector, group.packages)...); err != nil {
 			return nil, err
 		}
 	}
@@ -679,7 +679,7 @@ func (p *BrewPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		if err := p.ensureBrew(); err != nil {
 			return nil, err
 		}
-		if err := p.runBrew(ctx, settings, selector == "--cask", selectionArgs("upgrade", selector, nil)...); err != nil {
+		if err := p.runBrew(ctx, settings, selector != "--formula", selectionArgs("upgrade", selector, nil)...); err != nil {
 			return nil, err
 		}
 		return []sdk.Result{{Item: "brew", Status: sdk.StatusUpgraded}}, nil
@@ -705,7 +705,7 @@ func (p *BrewPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 	}
 
 	for _, group := range groupBySelector(resolved) {
-		if err := p.runBrew(ctx, settings, group.selector == "--cask", selectionArgs("upgrade", group.selector, group.packages)...); err != nil {
+		if err := p.runBrew(ctx, settings, group.selector != "--formula", selectionArgs("upgrade", group.selector, group.packages)...); err != nil {
 			return nil, err
 		}
 	}

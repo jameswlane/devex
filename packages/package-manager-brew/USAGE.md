@@ -77,7 +77,7 @@ Settings reference:
 - `taps`: list of `{name, url}` tap objects (same validation and `x-devex-source` annotations as item `tap`). Tapped before the first install on every `install` and `ensure-installed` call. Taps listed here are never untapped when individual applications are removed.
 - `analytics`: when `false`, runs Homebrew commands with `HOMEBREW_NO_ANALYTICS=1`. The plugin never runs `brew analytics off` or mutates Homebrew's global configuration.
 - `no_auto_update`: when `true`, runs Homebrew commands with `HOMEBREW_NO_AUTO_UPDATE=1`.
-- `cask_options`: list of allowlisted Cask options passed via `HOMEBREW_CASK_OPTS` on Cask operations (`install`, `uninstall`, `upgrade` with `--cask`). Allowed flags:
+- `cask_options`: list of allowlisted Cask options passed via `HOMEBREW_CASK_OPTS` on every operation that can act on Casks (`install`, `ensure-installed` installs, `uninstall`, and `upgrade` for any selector except `--formula`). Allowed flags:
   - Directory options (`--<x>dir=PATH` with no whitespace, shell characters, or `..` traversal): `--appdir=`, `--colorpickerdir=`, `--prefpanedir=`, `--qlplugindir=`, `--mdimporterdir=`, `--dictionarydir=`, `--fontdir=`, `--servicedir=`, `--input-methoddir=`/`--input_methoddir=`, `--internet-plugindir=`/`--internet_plugindir=`, `--audio-unit-plugindir=`/`--audio_unit_plugindir=`, `--vst-plugindir=`/`--vst_plugindir=`, `--vst3-plugindir=`/`--vst3_plugindir=`, `--screen-saverdir=`/`--screen_saverdir=`, `--keyboard-layoutdir=`/`--keyboard_layoutdir=`, `--binarydir=`.
   - `--language=LANGS` (comma-separated language tags).
   - `--require-sha`, `--no-binaries`, `--binaries`.

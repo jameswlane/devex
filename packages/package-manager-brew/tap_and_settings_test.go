@@ -642,32 +642,116 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 			Expect(calls[0].CaskOpts).To(BeEmpty())
 		})
 
-		It("passes allowlisted cask_options via HOMEBREW_CASK_OPTS for cask operations only", func() {
-			req := sdktest.NewRequest(sdk.CommandInstall).
-				Settings(map[string]any{
-					"cask_options": []string{"--appdir=/Applications", "--fontdir=~/Library/Fonts", "--language=en", "--require-sha", "--no-binaries"},
-				}).
+		It("forwards allowlisted cask_options via HOMEBREW_CASK_OPTS on every operation that can act on casks (all except --formula)", func() {
+			caskOpts := []string{"--appdir=/Applications", "--fontdir=~/Library/Fonts", "--language=en", "--require-sha", "--no-binaries"}
+			expectedEnv := "--appdir=/Applications --fontdir=~/Library/Fonts --language=en --require-sha --no-binaries"
+
+			// install: formula omits HOMEBREW_CASK_OPTS; unqualified and --cask receive it.
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Settings(map[string]any{"cask_options": caskOpts}).
 				Items(
-					map[string]any{
-						"id":       "git",
-						"packages": []string{"git"},
-					},
-					map[string]any{
-						"id":       "ghostty",
-						"packages": []string{"ghostty"},
-						"cask":     true,
-					},
+					map[string]any{"id": "git", "packages": []string{"git"}, "formula": true},
+					map[string]any{"id": "firefox", "packages": []string{"firefox"}},
+					map[string]any{"id": "ghostty", "packages": []string{"ghostty"}, "cask": true},
 				).
-				Build()
-			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Build())
 			Expect(err).NotTo(HaveOccurred())
 
 			calls := harness.calls()
-			Expect(calls).To(HaveLen(2))
-			Expect(calls[0].Args).To(Equal([]string{"install", "git"}))
+			Expect(calls).To(HaveLen(3))
+			Expect(calls[0].Args).To(Equal([]string{"install", "--formula", "git"}))
 			Expect(calls[0].CaskOpts).To(BeEmpty())
-			Expect(calls[1].Args).To(Equal([]string{"install", "--cask", "ghostty"}))
-			Expect(calls[1].CaskOpts).To(Equal("--appdir=/Applications --fontdir=~/Library/Fonts --language=en --require-sha --no-binaries"))
+			Expect(calls[1].Args).To(Equal([]string{"install", "firefox"}))
+			Expect(calls[1].CaskOpts).To(Equal(expectedEnv))
+			Expect(calls[2].Args).To(Equal([]string{"install", "--cask", "ghostty"}))
+			Expect(calls[2].CaskOpts).To(Equal(expectedEnv))
+
+			// ensure-installed install: unqualified and --cask receive HOMEBREW_CASK_OPTS; --formula does not.
+			harness.resetLog()
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).
+				Settings(map[string]any{"cask_options": caskOpts}).
+				Items(
+					map[string]any{"id": "ripgrep", "packages": []string{"ripgrep"}, "formula": true},
+					map[string]any{"id": "zed", "packages": []string{"zed"}},
+				).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			var ensureInstallCalls []fakeBrewCall
+			for _, c := range harness.calls() {
+				if len(c.Args) > 0 && c.Args[0] == "install" {
+					ensureInstallCalls = append(ensureInstallCalls, c)
+				}
+			}
+			Expect(ensureInstallCalls).To(HaveLen(2))
+			Expect(ensureInstallCalls[0].Args).To(Equal([]string{"install", "--formula", "ripgrep"}))
+			Expect(ensureInstallCalls[0].CaskOpts).To(BeEmpty())
+			Expect(ensureInstallCalls[1].Args).To(Equal([]string{"install", "zed"}))
+			Expect(ensureInstallCalls[1].CaskOpts).To(Equal(expectedEnv))
+
+			// uninstall: --formula omits it; unqualified and --cask receive it.
+			harness.resetLog()
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).
+				Settings(map[string]any{"cask_options": caskOpts}).
+				Items(
+					map[string]any{"id": "git", "packages": []string{"git"}, "formula": true},
+					map[string]any{"id": "firefox", "packages": []string{"firefox"}},
+					map[string]any{"id": "ghostty", "packages": []string{"ghostty"}, "cask": true},
+				).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			var uninstallCalls []fakeBrewCall
+			for _, c := range harness.calls() {
+				if len(c.Args) > 0 && c.Args[0] == "uninstall" {
+					uninstallCalls = append(uninstallCalls, c)
+				}
+			}
+			Expect(uninstallCalls).To(HaveLen(3))
+			Expect(uninstallCalls[0].Args).To(Equal([]string{"uninstall", "--formula", "git"}))
+			Expect(uninstallCalls[0].CaskOpts).To(BeEmpty())
+			Expect(uninstallCalls[1].Args).To(Equal([]string{"uninstall", "firefox"}))
+			Expect(uninstallCalls[1].CaskOpts).To(Equal(expectedEnv))
+			Expect(uninstallCalls[2].Args).To(Equal([]string{"uninstall", "--cask", "ghostty"}))
+			Expect(uninstallCalls[2].CaskOpts).To(Equal(expectedEnv))
+
+			// upgrade (all packages, unqualified): receives HOMEBREW_CASK_OPTS.
+			harness.resetLog()
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).
+				Settings(map[string]any{"cask_options": caskOpts}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(harness.calls()).To(HaveLen(1))
+			Expect(harness.calls()[0].Args).To(Equal([]string{"upgrade"}))
+			Expect(harness.calls()[0].CaskOpts).To(Equal(expectedEnv))
+
+			// upgrade (all packages, --formula): omits HOMEBREW_CASK_OPTS.
+			harness.resetLog()
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).
+				Settings(map[string]any{"cask_options": caskOpts, "formula": true}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(harness.calls()).To(HaveLen(1))
+			Expect(harness.calls()[0].Args).To(Equal([]string{"upgrade", "--formula"}))
+			Expect(harness.calls()[0].CaskOpts).To(BeEmpty())
+
+			// upgrade (items): --formula omits it; unqualified and --cask receive it.
+			harness.resetLog()
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).
+				Settings(map[string]any{"cask_options": caskOpts}).
+				Items(
+					map[string]any{"id": "ripgrep", "packages": []string{"ripgrep"}, "formula": true},
+					map[string]any{"id": "zed", "packages": []string{"zed"}},
+					map[string]any{"id": "ghostty", "packages": []string{"ghostty"}, "cask": true},
+				).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			calls = harness.calls()
+			Expect(calls).To(HaveLen(3))
+			Expect(calls[0].Args).To(Equal([]string{"upgrade", "--formula", "ripgrep"}))
+			Expect(calls[0].CaskOpts).To(BeEmpty())
+			Expect(calls[1].Args).To(Equal([]string{"upgrade", "zed"}))
+			Expect(calls[1].CaskOpts).To(Equal(expectedEnv))
+			Expect(calls[2].Args).To(Equal([]string{"upgrade", "--cask", "ghostty"}))
+			Expect(calls[2].CaskOpts).To(Equal(expectedEnv))
 		})
 
 		DescribeTable("rejects disallowed cask_options without running brew",

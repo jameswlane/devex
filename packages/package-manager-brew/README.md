@@ -83,7 +83,7 @@ plugins:
 - `taps`: added before the first install on every `install` and `ensure-installed` call, and preserved on item uninstall.
 - `analytics`: when `false`, runs Homebrew with `HOMEBREW_NO_ANALYTICS=1` (never modifies global Homebrew analytics config).
 - `no_auto_update`: when `true`, runs Homebrew with `HOMEBREW_NO_AUTO_UPDATE=1`.
-- `cask_options`: forwarded via `HOMEBREW_CASK_OPTS` on Cask operations; each entry is validated against an allowlist of Homebrew directory flags (`--appdir=`, `--fontdir=`, and the other `--<x>dir=PATH` options), `--language=LANGS`, `--require-sha`, `--no-binaries`, and `--binaries`.
+- `cask_options`: forwarded via `HOMEBREW_CASK_OPTS` on every operation that can act on Casks (`install`, `ensure-installed` installs, `uninstall`, and `upgrade` for any selector except `--formula`); each entry is validated against an allowlist of Homebrew directory flags (`--appdir=`, `--fontdir=`, and the other `--<x>dir=PATH` options), `--language=LANGS`, `--require-sha`, `--no-binaries`, and `--binaries`.
 
 `tap.name` and `taps[*].name` are annotated `x-devex-source: tap`, and `tap.url` and `taps[*].url` are annotated `x-devex-source: url`.
 
