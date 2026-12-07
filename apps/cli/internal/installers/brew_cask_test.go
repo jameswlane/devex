@@ -94,8 +94,10 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{
 			{Args: []string{"install", "--cask", "ghostty"}},
 			{Args: []string{"list", "--versions", "--cask", "ghostty"}},
+			{Args: []string{"list", "--versions", "--cask", "ghostty"}},
 			{Args: []string{"uninstall", "--cask", "ghostty"}},
 			{Args: []string{"install", "--cask", "docker"}},
+			{Args: []string{"list", "--versions", "--cask", "docker"}},
 			{Args: []string{"list", "--versions", "--cask", "docker"}},
 			{Args: []string{"uninstall", "--cask", "docker"}},
 		}))
@@ -120,10 +122,41 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 			{Args: []string{"tap"}},
 			{Args: []string{"tap", "anomalyco/tap"}},
 			{Args: []string{"install", "anomalyco/tap/opencode"}},
+			{Args: []string{"list", "--versions", "--formula", "anomalyco/tap/opencode"}},
 			{Args: []string{"uninstall", "anomalyco/tap/opencode"}},
 			{Args: []string{"list", "--full-name"}},
 			{Args: []string{"tap"}},
 			{Args: []string{"untap", "anomalyco/tap"}},
+		}))
+
+		// Shipped tapped cask (Orca) queries bare cask token while keeping the tap-qualified name for install/uninstall.
+		recorder.Reset()
+		orcaData, err := os.ReadFile(filepath.Join("../../config/applications/ai-agents/orca.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		var orca types.CrossPlatformApp
+		Expect(yaml.Unmarshal(orcaData, &orca)).To(Succeed())
+		orcaOpt := orca.SelectedOption()
+		Expect(orcaOpt.Provider).To(Equal("brew"))
+		Expect(installer.UsesStructuredItem(context.Background(), orcaOpt.Config)).To(BeTrue())
+
+		Expect(installer.InstallItem(context.Background(), orca.Name, orcaOpt.Config)).To(Succeed())
+		installed, err := installer.IsInstalledItem(orca.Name, orcaOpt.Config)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installed).To(BeTrue())
+		recorder.Script("brew", []string{"tap"}, sdktest.Response{Stdout: "stablyai/orca\n"})
+		_, err = installer.UninstallItem(context.Background(), orca.Name, orcaOpt.Config)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{
+			{Args: []string{"tap"}},
+			{Args: []string{"tap", "stablyai/orca"}},
+			{Args: []string{"install", "--cask", "stablyai/orca/orca"}},
+			{Args: []string{"list", "--versions", "--cask", "orca"}},
+			{Args: []string{"list", "--versions", "--cask", "orca"}},
+			{Args: []string{"uninstall", "--cask", "stablyai/orca/orca"}},
+			{Args: []string{"list", "--full-name"}},
+			{Args: []string{"tap"}},
+			{Args: []string{"untap", "stablyai/orca"}},
 		}))
 	})
 
