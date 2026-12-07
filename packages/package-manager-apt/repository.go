@@ -710,6 +710,7 @@ func (info aptReleaseInfo) requiresArchAllPackages(explicitAll bool) bool {
 // splitAPTList splits a Release field value like apt's VectorizeString(value,
 // ' '); an empty value is no list.
 func splitAPTList(value string) []string {
+	value = strings.TrimSpace(value)
 	if value == "" {
 		return nil
 	}
@@ -758,7 +759,7 @@ func parseAPTRelease(content string) aptReleaseInfo {
 				addEntry(line)
 			}
 			if _, ok := listValues[field]; ok {
-				listValues[field] = strings.TrimSpace(listValues[field] + "\n" + line)
+				listValues[field] += "\n" + line
 			}
 			continue
 		}
@@ -768,12 +769,15 @@ func parseAPTRelease(content string) aptReleaseInfo {
 			continue
 		}
 		field = strings.ToLower(strings.TrimSpace(name))
+		rawValue := value
 		value = strings.TrimSpace(value)
 		switch {
 		case aptReleaseChecksumFields[field] && value != "":
 			addEntry(value)
 		case field == "no-support-for-architecture-all" || field == "architectures":
-			listValues[field] = value
+			// apt keeps interior whitespace, including a trailing space
+			// before a fold; splitAPTList trims the finished value once.
+			listValues[field] = strings.TrimLeft(rawValue, " \t")
 		}
 	}
 	info.architectures = splitAPTList(listValues["architectures"])

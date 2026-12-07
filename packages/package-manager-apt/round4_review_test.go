@@ -345,6 +345,8 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 			Entry("required for a tab-separated list, which apt doesn't split", "No-Support-for-Architecture-all: Packages\tTranslations\n", nil, true),
 			Entry("required when the source lists arch all explicitly", "No-Support-for-Architecture-all: Packages\n", []string{"amd64", "all"}, true),
 			Entry("required without either field", "", nil, true),
+			Entry("skipped when a fold keeps a space after Packages, which apt splits off", "No-Support-for-Architecture-all: Packages \n Translations\n", nil, false),
+			Entry("required when a fold keeps a space after all, which apt splits off", "Architectures: amd64 all \n arm64\n", nil, true),
 		)
 
 		It("matches the root flat suite, which apt reports as an empty RELEASE", func() {
