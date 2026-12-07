@@ -318,7 +318,8 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 		})
 
 		DescribeTable("requires the binary-all index exactly when apt downloads it",
-			func(releaseHeader string, required bool) {
+			func(releaseHeader string, arch []string, required bool) {
+				src.Arch = arch
 				writeRelease("Suite: stable\n" + releaseHeader + "SHA256:\n " +
 					strings.Repeat("a", 64) + " 100 main/binary-amd64/Packages\n " +
 					strings.Repeat("b", 64) + " 100 main/binary-all/Packages\n")
@@ -333,12 +334,17 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 				_, _ = install(src)
 				Expect(installed()).To(Equal(!required))
 			},
-			Entry("skipped for No-Support-for-Architecture-all: Packages", "No-Support-for-Architecture-all: Packages\n", false),
-			Entry("skipped when the list also names Translations", "No-Support-for-Architecture-all: Packages Translations\n", false),
-			Entry("skipped when Architectures doesn't list all", "Architectures: amd64 arm64\n", false),
-			Entry("required when Architectures lists all", "Architectures: amd64 all\n", true),
-			Entry("required for a lowercase packages entry, which apt ignores", "No-Support-for-Architecture-all: packages\n", true),
-			Entry("required without either field", "", true),
+			Entry("skipped for No-Support-for-Architecture-all: Packages", "No-Support-for-Architecture-all: Packages\n", nil, false),
+			Entry("skipped when the list also names Translations", "No-Support-for-Architecture-all: Packages Translations\n", nil, false),
+			Entry("skipped when Architectures doesn't list all", "Architectures: amd64 arm64\n", nil, false),
+			Entry("skipped when folded Architectures doesn't list all", "Architectures: amd64\n arm64\n", nil, false),
+			Entry("required when Architectures lists all", "Architectures: amd64 all\n", nil, true),
+			Entry("required when folded Architectures lists all", "Architectures: amd64\n all\n", nil, true),
+			Entry("required for an empty Architectures field", "Architectures:\n", nil, true),
+			Entry("required for a lowercase packages entry, which apt ignores", "No-Support-for-Architecture-all: packages\n", nil, true),
+			Entry("required for a tab-separated list, which apt doesn't split", "No-Support-for-Architecture-all: Packages\tTranslations\n", nil, true),
+			Entry("required when the source lists arch all explicitly", "No-Support-for-Architecture-all: Packages\n", []string{"amd64", "all"}, true),
+			Entry("required without either field", "", nil, true),
 		)
 
 		It("matches the root flat suite, which apt reports as an empty RELEASE", func() {

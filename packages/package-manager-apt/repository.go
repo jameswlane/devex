@@ -685,10 +685,35 @@ type aptReleaseInfo struct {
 	// published maps each index path, without compression suffix, to how the
 	// Release file lists it.
 	published map[string]aptPublishedIndex
-	// skipArchAll is set when apt skips the binary-all Packages index: the
-	// "No-Support-for-Architecture-all" field lists Packages, or an
-	// "Architectures" field doesn't list all.
-	skipArchAll bool
+	// architectures and noSupportForAll are the Release file's
+	// "Architectures" and "No-Support-for-Architecture-all" lists, split the
+	// way apt splits them (on single spaces only).
+	architectures   []string
+	noSupportForAll []string
+}
+
+// requiresArchAllPackages mirrors apt's debReleaseIndex::
+// IsArchitectureAllSupportedFor for the Packages target: an explicit "all"
+// in the source's architectures forces the binary-all index; otherwise apt
+// fetches it when the Release supports architecture all and doesn't list
+// Packages under No-Support-for-Architecture-all.
+func (info aptReleaseInfo) requiresArchAllPackages(explicitAll bool) bool {
+	if explicitAll {
+		return true
+	}
+	if len(info.architectures) > 0 && !slices.Contains(info.architectures, "all") {
+		return false
+	}
+	return !slices.Contains(info.noSupportForAll, "Packages")
+}
+
+// splitAPTList splits a Release field value like apt's VectorizeString(value,
+// ' '); an empty value is no list.
+func splitAPTList(value string) []string {
+	if value == "" {
+		return nil
+	}
+	return strings.Split(value, " ")
 }
 
 var aptReleaseChecksumFields = map[string]bool{"md5sum": true, "sha1": true, "sha256": true, "sha512": true}
@@ -720,7 +745,8 @@ func parseAPTRelease(content string) aptReleaseInfo {
 		}
 		info.published[name] = published
 	}
-	noArchAll, archAllListed, architecturesDeclared := false, false, false
+	// apt reads a folded field as its lines joined by newlines.
+	listValues := map[string]string{}
 	field := ""
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimRight(line, "\r")
@@ -730,6 +756,9 @@ func parseAPTRelease(content string) aptReleaseInfo {
 		if line != "" && (line[0] == ' ' || line[0] == '\t') {
 			if aptReleaseChecksumFields[field] {
 				addEntry(line)
+			}
+			if _, ok := listValues[field]; ok {
+				listValues[field] = strings.TrimSpace(listValues[field] + "\n" + line)
 			}
 			continue
 		}
@@ -743,15 +772,12 @@ func parseAPTRelease(content string) aptReleaseInfo {
 		switch {
 		case aptReleaseChecksumFields[field] && value != "":
 			addEntry(value)
-		case field == "no-support-for-architecture-all":
-			// apt matches the list entry "Packages" case-sensitively.
-			noArchAll = slices.Contains(strings.Fields(value), "Packages")
-		case field == "architectures":
-			architecturesDeclared = true
-			archAllListed = slices.Contains(strings.Fields(value), "all")
+		case field == "no-support-for-architecture-all" || field == "architectures":
+			listValues[field] = value
 		}
 	}
-	info.skipArchAll = noArchAll || (architecturesDeclared && !archAllListed)
+	info.architectures = splitAPTList(listValues["architectures"])
+	info.noSupportForAll = splitAPTList(listValues["no-support-for-architecture-all"])
 	return info
 }
 
@@ -814,7 +840,7 @@ func (a *APTInstaller) verifySourceIndexes(ctx context.Context, src APTSource) e
 			expected := 0
 			for _, target := range byComponent[component] {
 				index, ok := releaseInfo.published[target.MetaKey]
-				if !ok || (releaseInfo.skipArchAll && strings.Contains("/"+target.MetaKey, "/binary-all/")) {
+				if !ok || (strings.Contains("/"+target.MetaKey, "/binary-all/") && !releaseInfo.requiresArchAllPackages(slices.Contains(src.Arch, "all"))) {
 					// The repository doesn't publish this architecture, or
 					// tells apt to skip its binary-all index.
 					continue
