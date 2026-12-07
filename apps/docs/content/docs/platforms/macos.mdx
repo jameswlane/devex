@@ -45,7 +45,17 @@ plugins:
 DevEx taps each missing tap once per run, tracks only taps DevEx added, and
 leaves pre-existing user taps untouched on uninstall. `analytics: false` passes
 `HOMEBREW_NO_ANALYTICS=1` per command instead of mutating Homebrew's global
-settings. See [plugin settings](/configuration/plugins) and the
+settings.
+
+Settings `taps` only adds the tap repositories; DevEx never trusts a whole tap
+for you. Under Homebrew's
+[tap trust](https://github.com/Homebrew/brew/blob/main/docs/Tap-Trust.md) model,
+catalog and custom apps from a third-party tap should name the package
+tap-qualified (`user/tap/package`) with a matching item `tap`, which is what
+trusts that package on install. To use short names from a tap you trust, run
+`brew trust <user>/<tap>` yourself.
+
+See [plugin settings](/configuration/plugins) and the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-brew)
 for full details.
 

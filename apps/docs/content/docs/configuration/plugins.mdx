@@ -37,6 +37,14 @@ DevEx knows none of these fields. Each plugin owns its own configuration, and
 publishes a JSON Schema describing it. DevEx reads that schema, validates your
 block against it, and sends the block to the plugin in every request.
 
+For Homebrew, settings `taps` only adds the tap repositories (`brew tap`); DevEx
+never trusts a whole tap for you. Under Homebrew's
+[tap trust](https://github.com/Homebrew/brew/blob/main/docs/Tap-Trust.md) model,
+catalog and custom apps from a third-party tap should name the package
+tap-qualified (`user/tap/package`) with a matching item `tap`, which is what
+trusts that package on install. To use short names from a tap you trust, run
+`brew trust <user>/<tap>` yourself.
+
 ## Reading a plugin's schema
 
 ```bash

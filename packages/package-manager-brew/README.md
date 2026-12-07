@@ -87,6 +87,8 @@ plugins:
 
 `tap.name` and `taps[*].name` are annotated `x-devex-source: tap`, and `tap.url` and `taps[*].url` are annotated `x-devex-source: url`.
 
+**Homebrew tap trust:** `taps` only adds the tap repositories (`brew tap`); DevEx never trusts a whole tap for you. Under Homebrew's [tap trust](https://github.com/Homebrew/brew/blob/main/docs/Tap-Trust.md) model, untrusted taps are ignored when referenced by short name. Catalog and custom apps from a third-party tap should name the package tap-qualified (`user/tap/package`) with a matching item `tap`, which is what trusts that package on install. To use short names from a tap you trust, run `brew trust <user>/<tap>` yourself.
+
 ## Commands
 
 | Command | Native call |

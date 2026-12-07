@@ -74,7 +74,7 @@ plugins:
 
 Settings reference:
 
-- `taps`: list of `{name, url}` tap objects (same validation and `x-devex-source` annotations as item `tap`). Tapped before the first install on every `install` and `ensure-installed` call. Taps listed here are never untapped when individual applications are removed.
+- `taps`: list of `{name, url}` tap objects (same validation and `x-devex-source` annotations as item `tap`). Tapped before the first install on every `install` and `ensure-installed` call (adds the repository only; see [Tap Lifecycle and Ownership](#tap-lifecycle-and-ownership)). Taps listed here are never untapped when individual applications are removed.
 - `analytics`: when `false`, runs Homebrew commands with `HOMEBREW_NO_ANALYTICS=1`. The plugin never runs `brew analytics off` or mutates Homebrew's global configuration.
 - `no_auto_update`: when `true`, runs Homebrew commands with `HOMEBREW_NO_AUTO_UPDATE=1`.
 - `cask_options`: list of allowlisted Cask options passed via `HOMEBREW_CASK_OPTS` on every operation that can act on Casks (`install`, `ensure-installed` installs, `uninstall`, and `upgrade` for any selector except `--formula`). Allowed flags:
@@ -89,6 +89,7 @@ Settings are validated against the plugin's `settings` schema during `devex conf
 ## Tap Lifecycle and Ownership
 
 - **Single tap check per call**: On `install` and `ensure-installed`, the plugin collects all unique taps from `settings.taps` and all items (deduplicated case-insensitively), runs `brew tap` once to inspect already-present taps, and runs `brew tap <name> [url]` once per missing tap with `NONINTERACTIVE=1`.
+- **Tap trust**: `settings.taps` only adds the tap repositories; DevEx never trusts a whole tap for you. Under Homebrew's [tap trust](https://github.com/Homebrew/brew/blob/main/docs/Tap-Trust.md) model, Homebrew ignores formulae, Casks, and commands from an untrusted tap when referenced by short name. Catalog and custom apps from a third-party tap should name the package tap-qualified (`user/tap/package`) with a matching item `tap`, which is what trusts that package on install. To use short names from a tap you trust, run `brew trust <user>/<tap>` yourself.
 - **Ownership state**: Only taps newly added by DevEx are recorded in `<data-dir>/package-manager-brew/ownership.json` (normally `~/.local/share/devex/package-manager-brew/ownership.json`), protected by an exclusive file lock (`ownership.json.lock`) and atomic rename writes. Pre-existing taps are never recorded.
 - **Dry-run and describe**: `dry_run: true` and `describe` report planned `repository` tap actions and `package` actions without invoking Homebrew.
 - **Safe uninstall cleanup**: Before calling `brew uninstall`, the plugin probes each package with `brew list --versions` (querying the bare Cask token for tap-qualified Casks) and skips packages already absent on the host. For each DevEx-owned tap referenced by the uninstalled items, the plugin untaps it (`brew untap <name>`, never `--force`) only when:
