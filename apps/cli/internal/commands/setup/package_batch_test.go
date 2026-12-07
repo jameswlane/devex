@@ -174,12 +174,14 @@ var _ = Describe("Automated setup package batching", func() {
 			}},
 		}
 		var sawAddRepo bool
-		installAutomatedApp = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
+		var sawRefreshed bool
+		installAutomatedApp = func(ctx context.Context, _ types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
 			for _, call := range calls {
 				if call.Command == "add-repository" {
 					sawAddRepo = true
 				}
 			}
+			sawRefreshed = installers.ProviderListsRefreshed(ctx, "apt")
 			return nil
 		}
 
@@ -189,5 +191,6 @@ var _ = Describe("Automated setup package batching", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(failures).To(BeEmpty())
 		Expect(sawAddRepo).To(BeTrue())
+		Expect(sawRefreshed).To(BeTrue())
 	})
 })

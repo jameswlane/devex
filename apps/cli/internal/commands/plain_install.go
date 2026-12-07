@@ -170,6 +170,9 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		if batch.BatchInstalled[app.Name] {
 			appCtx = installers.WithPackagesInstalled(appCtx, app.Name)
 		}
+		for provider := range batch.RefreshedProviders {
+			appCtx = installers.WithProviderListsRefreshed(appCtx, provider)
+		}
 		// The batch just installed these packages, so a native check would wrongly skip the lifecycle.
 		if bootstrapErr == nil && ctx.Err() == nil && !state.IsResuming(ctx) && !batch.BatchInstalled[app.Name] {
 			// An unfinished DevEx lifecycle is retried even though the app is tracked.

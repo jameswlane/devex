@@ -10,6 +10,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -375,6 +376,7 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 	}
 	aliases := dependencyAliases(append(s.GetAllApps(), apps...))
 	visited := map[string]bool{}
+	checkedPluginSettings := map[string]bool{}
 	var visit func(types.CrossPlatformApp) error
 	visit = func(app types.CrossPlatformApp) error {
 		if err := ctx.Err(); err != nil {
@@ -389,6 +391,14 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 			violations = append(violations, err.Error())
 		}
 		opt := app.SelectedOption()
+		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
+		effectivePluginSettings := effectiveSettingsForPlugin(s.Plugins, pluginName)
+		if pluginName != "" && !checkedPluginSettings[pluginName] {
+			checkedPluginSettings[pluginName] = true
+			if err := orgPolicy.CheckPluginSettings(effectivePluginSettings); err != nil {
+				violations = append(violations, err.Error())
+			}
+		}
 		deps := append([]string{}, opt.DependsOn...)
 		for _, dep := range deps {
 			if dependency, ok := byName[aliases[normalizeInstallLookup(dep)]]; ok {
@@ -413,7 +423,7 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 		if len(opt.CleanupFiles()) > 0 {
 			effects = append(effects, "cleanup_files")
 		}
-		if opt.HasProviderSources() || opt.BrewTap() != "" {
+		if opt.HasProviderSources() || opt.BrewTap() != "" || types.MapHasSources(effectivePluginSettings) {
 			effects = append(effects, "package_sources")
 		}
 		for i, dep := range deps {
@@ -426,7 +436,7 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 			Method:         opt.Provider,
 			Channel:        app.SelectedChannel(),
 			Channels:       availablePlanChannels(app),
-			Plugin:         types.InstallPluginName(opt.Provider, opt.InstallCommand()),
+			Plugin:         pluginName,
 			Dependencies:   deps,
 			Effects:        effects,
 			Privileges:     "unknown",
@@ -485,4 +495,15 @@ func Effective(ctx context.Context, s config.CrossPlatformSettings) (EffectiveCo
 		result.Applications = append(result.Applications, EffectiveApp{Name: app.Name, Method: opt.Provider, Default: app.Default})
 	}
 	return result, nil
+}
+
+func effectiveSettingsForPlugin(plugins map[string]map[string]any, pluginName string) map[string]any {
+	if pluginName == "" || len(plugins) == 0 {
+		return nil
+	}
+	block := plugins[pluginName]
+	if pluginschema.Disabled(block) {
+		return nil
+	}
+	return pluginschema.ProviderSettings(block)
 }

@@ -30,6 +30,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -582,6 +583,34 @@ func (e pluginBootstrapExecutor) RunPlugin(ctx context.Context, pluginName strin
 		Env: sortedEnvSlice(opts.Env),
 		Dir: opts.WorkingDir,
 	})
+}
+
+func (e pluginBootstrapExecutor) PluginSettings(pluginName string) map[string]any {
+	if e.bootstrap == nil {
+		return nil
+	}
+	return e.bootstrap.PluginSettings(pluginName)
+}
+
+func (e pluginBootstrapExecutor) Schemas() *pluginschema.Store {
+	if e.bootstrap == nil {
+		return nil
+	}
+	return e.bootstrap.Schemas()
+}
+
+func (e pluginBootstrapExecutor) InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata {
+	if e.bootstrap == nil {
+		return nil
+	}
+	return e.bootstrap.InstalledPlugins(ctx)
+}
+
+func (e pluginBootstrapExecutor) EnsurePluginWithContext(ctx context.Context, pluginName string) (sdk.PluginMetadata, error) {
+	if e.bootstrap == nil {
+		return sdk.PluginMetadata{}, fmt.Errorf("plugin bootstrap is required")
+	}
+	return e.bootstrap.EnsurePluginWithContext(ctx, pluginName)
 }
 
 func sortedEnvSlice(env map[string]string) []string {

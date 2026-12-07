@@ -2,6 +2,7 @@ package templateexec
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 
@@ -411,6 +413,19 @@ func (r *ExecutionRuntime) hostname() string {
 type PluginStepExecutor struct {
 	Repository     types.Repository
 	PluginExecutor PluginExecutor
+	PluginSettings map[string]map[string]any
+}
+
+func isStructuredProviderStep(step templates.PlannedStep) bool {
+	if step.App == nil || step.Request.Plugin != "package-manager-apt" || len(step.App.ProviderConfig) == 0 {
+		return false
+	}
+	switch step.Request.Command {
+	case sdk.CommandInstall, sdk.CommandUninstall, sdk.CommandIsInstalled, sdk.CommandEnsureInstalled, "add-repository", "remove-repository":
+		return true
+	default:
+		return false
+	}
 }
 
 func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
@@ -431,6 +446,23 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 	// changing anything would be recorded as done and run its hooks.
 	if req.Options.DryRun {
 		return nil, fmt.Errorf("step %q: --dry-run is not allowed in step args; dry-run the whole command instead", step.ID)
+	}
+	if isStructuredProviderStep(step) {
+		raw, buildErr := installers.BuildProviderItem(step.App.Name, step.App.ProviderConfig)
+		if buildErr != nil {
+			return nil, fmt.Errorf("build %s request item for %s: %w", step.Request.Command, step.App.Name, buildErr)
+		}
+		req.Items = []json.RawMessage{raw}
+		validReq, _, failed, valErr := installers.ValidateProviderRequest(ctx, e.PluginExecutor, step.Request.Plugin, req)
+		if valErr != nil {
+			return nil, valErr
+		}
+		if len(failed) > 0 {
+			for _, res := range failed {
+				return nil, errors.New(res.Error)
+			}
+		}
+		req = validReq
 	}
 	if step.App != nil && step.Request.Command == "install" {
 		if err := executeAppHooks(ctx, step.App.PreInstall); err != nil {

@@ -2,7 +2,10 @@ package bootstrap
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -116,5 +119,57 @@ var _ = Describe("Configured plugin settings", func() {
 		req := sdk.NewRequest(sdk.CommandSchema)
 		Expect(b.applyPluginSettings("package-manager-brew", &req)).To(Succeed())
 		Expect(req.Settings).To(BeEmpty())
+	})
+
+	It("refuses plugin-level sources denied by organization policy", func() {
+		homeDir := GinkgoT().TempDir()
+		teamDir := filepath.Join(homeDir, "team")
+		Expect(os.MkdirAll(teamDir, 0o755)).To(Succeed())
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", teamDir)
+		prevSystem := security.SystemOrgPolicyPath
+		security.SystemOrgPolicyPath = filepath.Join(homeDir, "missing-system-policy.yaml")
+		security.ResetOrgPolicyCache()
+		DeferCleanup(func() {
+			security.SystemOrgPolicyPath = prevSystem
+			security.ResetOrgPolicyCache()
+		})
+
+		policyYAML := "version: '1'\nname: acme\nsources:\n  allow:\n    - https://packages.corp.example/\n"
+		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte(policyYAML), 0o600)).To(Succeed())
+
+		b := &PluginBootstrap{
+			homeDir: homeDir,
+			pluginSettings: map[string]map[string]any{
+				"package-manager-apt": {
+					"sources": []map[string]any{{
+						"name":            "untrusted",
+						"uri":             "https://evil.example/apt",
+						"suites":          []string{"stable"},
+						"components":      []string{"main"},
+						"key_url":         "https://evil.example/key.gpg",
+						"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+					}},
+				},
+			},
+		}
+		req := sdk.NewRequest(sdk.CommandInstall)
+		err := b.applyPluginSettings("package-manager-apt", &req)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("sources.allow"))
+		Expect(err.Error()).To(ContainSubstring("https://evil.example/"))
+
+		// Allowed URLs pass.
+		b.pluginSettings["package-manager-apt"] = map[string]any{
+			"sources": []map[string]any{{
+				"name":            "corp",
+				"uri":             "https://packages.corp.example/apt",
+				"suites":          []string{"stable"},
+				"components":      []string{"main"},
+				"key_url":         "https://packages.corp.example/key.gpg",
+				"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+			}},
+		}
+		reqAllowed := sdk.NewRequest(sdk.CommandInstall)
+		Expect(b.applyPluginSettings("package-manager-apt", &reqAllowed)).To(Succeed())
 	})
 })

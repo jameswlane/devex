@@ -461,24 +461,49 @@ func (opt InstallOption) InstalledBinary() string {
 // HasProviderSources reports whether this option's provider section carries a
 // non-empty top-level "sources" list without reading provider-specific fields.
 func (opt InstallOption) HasProviderSources() bool {
-	return hasProviderSources(opt.Config)
+	return MapHasSources(opt.Config)
 }
 
-func hasProviderSources(config map[string]any) bool {
+// MapHasSources reports whether config carries a non-empty top-level "sources"
+// list or map (case-insensitive key match).
+func MapHasSources(config map[string]any) bool {
+	return MapHasNonEmptyKey(config, "sources")
+}
+
+// MapHasNonEmptyKey reports whether config carries a non-empty top-level value
+// for key (case-insensitive match) for slices, arrays, maps, or non-blank strings.
+func MapHasNonEmptyKey(config map[string]any, key string) bool {
 	if len(config) == 0 {
 		return false
 	}
-	raw, ok := config["sources"]
-	if !ok || raw == nil {
+	var raw any
+	var found bool
+	if val, ok := config[key]; ok {
+		raw, found = val, true
+	} else {
+		for k, val := range config {
+			if strings.EqualFold(k, key) {
+				raw, found = val, true
+				break
+			}
+		}
+	}
+	if !found || raw == nil {
 		return false
 	}
 	v := reflect.ValueOf(raw)
 	switch v.Kind() {
 	case reflect.Slice, reflect.Array, reflect.Map:
 		return v.Len() > 0
+	case reflect.String:
+		return strings.TrimSpace(v.String()) != ""
 	default:
 		return false
 	}
+}
+
+func hasProviderSources(config map[string]any) bool {
+	return MapHasSources(config)
 }
 
 // Verification returns options.verification from the provider section.

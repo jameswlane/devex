@@ -183,12 +183,6 @@ var (
 	removeDockerDataFiles  = cleanupDockerData
 )
 
-// providerItemProber is implemented by plugin installers that probe an app
-// using its raw provider section without the CLI inspecting any fields.
-type providerItemProber interface {
-	IsInstalledItem(appName string, providerConfig map[string]any) (bool, error)
-}
-
 // missingPackagesReporter is implemented by installers that can name which of
 // an app's packages are absent and drop them from a removal command.
 type missingPackagesReporter interface {
@@ -197,13 +191,15 @@ type missingPackagesReporter interface {
 }
 
 // probeUninstallTarget reports whether any of app's packages is installed.
-// When only some are missing, it narrows app's removal command to the packages
-// still present, so a partial install is still removed rather than skipped
-// and forgotten.
+// For structured apt apps it delegates directly to the plugin's uninstall
+// command (which skips absent packages and cleans owned sources), so a
+// partially installed multi-package app is never mistaken for absent.
+// For other providers, when only some packages are missing, it narrows app's
+// removal command to the packages still present.
 func probeUninstallTarget(app *types.AppConfig, installer types.BaseInstaller, out io.Writer) (bool, error) {
 	if app.InstallMethod == "apt" && len(app.ProviderConfig) > 0 {
-		if prober, ok := installer.(providerItemProber); ok {
-			return prober.IsInstalledItem(app.Name, app.ProviderConfig)
+		if _, ok := installer.(providerItemRemover); ok {
+			return true, nil
 		}
 	}
 	reporter, ok := installer.(missingPackagesReporter)
@@ -687,12 +683,16 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 		}
 
+		var uninstallResp sdk.Response
 		if err := func() error {
 			if !installed && !app.HasProviderSources() {
 				return nil
 			}
-			return uninstallConfiguredApplication(ctx, app, installer, repo, keepData)
+			var rmErr error
+			uninstallResp, rmErr = uninstallConfiguredApplication(ctx, app, installer, repo, keepData)
+			return rmErr
 		}(); err != nil {
+			printUninstallChanges(out, uninstallResp)
 			var manual *sdk.ManualRemovalRequiredError
 			if errors.As(err, &manual) {
 				fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
@@ -701,6 +701,18 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 			continue
+		}
+		printUninstallChanges(out, uninstallResp)
+		if installed && uninstallResponseAllAbsent(uninstallResp) {
+			installed = false
+			if keepConfig && keepData {
+				fmt.Printf("  %s Not installed (skipping)\n", yellow("⚠️"))
+				skipped++
+				if err := clearUninstallRecords(repo, app.Name); err != nil {
+					failures = append(failures, fmt.Errorf("%s: failed to clear stale installation records: %w", app.Name, err))
+				}
+				continue
+			}
 		}
 
 		if installed && removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {

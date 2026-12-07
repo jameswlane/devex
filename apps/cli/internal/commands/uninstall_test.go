@@ -1249,6 +1249,7 @@ type recordingProviderItemInstaller struct {
 	removedName    string
 	removedConfig  map[string]any
 	uninstallCalls int
+	uninstallResp  sdk.Response
 }
 
 func (r *recordingProviderItemInstaller) Install(string, types.Repository) error { return nil }
@@ -1263,15 +1264,18 @@ func (r *recordingProviderItemInstaller) IsInstalledItem(appName string, provide
 	r.probedConfig = providerConfig
 	return r.installed, nil
 }
-func (r *recordingProviderItemInstaller) UninstallItem(_ context.Context, appName string, providerConfig map[string]any) error {
+func (r *recordingProviderItemInstaller) UninstallItem(_ context.Context, appName string, providerConfig map[string]any) (sdk.Response, error) {
 	r.uninstallCalls++
 	r.removedName = appName
 	r.removedConfig = providerConfig
-	return nil
+	if len(r.uninstallResp.Results) > 0 {
+		return r.uninstallResp, nil
+	}
+	return sdk.Response{Results: []sdk.Result{{Item: appName, Status: sdk.StatusRemoved}}}, nil
 }
 
 var _ = Describe("APT uninstall delegation to provider plugin", func() {
-	It("forwards the raw apt provider section to UninstallItem even when packages are already absent", func() {
+	It("delegates structured apt apps directly to UninstallItem without pre-probing and prints non-package removed/skipped changes", func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		homeDir := GinkgoT().TempDir()
@@ -1287,7 +1291,7 @@ var _ = Describe("APT uninstall delegation to provider plugin", func() {
 			Install: []types.InstallOption{{
 				Provider: "apt",
 				Config: map[string]any{
-					"packages": []string{"gh"},
+					"packages": []string{"gh", "gh-extra"},
 					"sources": []map[string]any{{
 						"name":            "github-cli",
 						"uri":             "https://cli.github.com/packages",
@@ -1304,7 +1308,20 @@ var _ = Describe("APT uninstall delegation to provider plugin", func() {
 			ApplicationOverrides: []types.CrossPlatformApp{gh},
 		}
 
-		recorder := &recordingProviderItemInstaller{installed: false}
+		// Simulate a partially installed 2-package app where IsInstalled would have returned false;
+		// the CLI must NOT probe or skip it, and must print non-package removed/skipped changes verbatim.
+		recorder := &recordingProviderItemInstaller{
+			installed: false,
+			uninstallResp: sdk.Response{Results: []sdk.Result{{
+				Item:   "GitHub CLI",
+				Status: sdk.StatusRemoved,
+				Changes: []sdk.Change{
+					{Kind: "package", Action: "removed", Name: "gh"},
+					{Kind: "apt-source", Action: "removed", Name: "/etc/apt/sources.list.d/github-cli.sources"},
+					{Kind: "apt-keyring", Action: "skipped", Name: "/etc/apt/keyrings/github-cli.gpg", Detail: map[string]any{"reason": "referenced"}},
+				},
+			}}},
+		}
 		DeferCleanup(commands.SetUninstallInstallerForTest(func(_ context.Context, method string) types.BaseInstaller {
 			if method == "apt" {
 				return recorder
@@ -1316,14 +1333,20 @@ var _ = Describe("APT uninstall delegation to provider plugin", func() {
 		cmd := commands.NewUninstallCmd(repo, settings)
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
-		cmd.SetArgs([]string{"--app", "GitHub CLI", "--force", "--backup=false"})
+		cmd.SetArgs([]string{"--app", "GitHub CLI", "--force", "--backup=false", "--keep-config", "--keep-data"})
 		Expect(cmd.Execute()).To(Succeed())
 
-		Expect(recorder.probedName).To(Equal("GitHub CLI"))
-		Expect(recorder.probedConfig).To(HaveKey("sources"))
+		// CLI never ran IsInstalledItem to pre-judge absence.
+		Expect(recorder.probedName).To(BeEmpty())
 		Expect(recorder.uninstallCalls).To(Equal(1))
 		Expect(recorder.removedName).To(Equal("GitHub CLI"))
 		Expect(recorder.removedConfig).To(HaveKey("sources"))
+
+		// Non-package removed and skipped changes are printed without interpreting apt kinds.
+		Expect(out.String()).To(ContainSubstring("Removed apt-source: /etc/apt/sources.list.d/github-cli.sources"))
+		Expect(out.String()).To(ContainSubstring("Skipped apt-keyring: /etc/apt/keyrings/github-cli.gpg (referenced)"))
+		Expect(out.String()).NotTo(ContainSubstring("Removed package:"))
+
 		_, getErr := repo.GetApp("GitHub CLI")
 		Expect(getErr).To(HaveOccurred())
 	})

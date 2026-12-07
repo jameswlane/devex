@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -25,15 +26,17 @@ func validateCurlpipeRemoval(app types.AppConfig) error {
 // providerItemRemover is implemented by plugin installers that uninstall an app
 // using its raw provider section without the CLI inspecting any fields.
 type providerItemRemover interface {
-	UninstallItem(ctx context.Context, appName string, providerConfig map[string]any) error
+	UninstallItem(ctx context.Context, appName string, providerConfig map[string]any) (sdk.Response, error)
 }
 
 // uninstallConfiguredApplication removes app. keepData is exported to curlpipe
 // uninstall shells as DEVEX_UNINSTALL_KEEP_DATA=1 so they can keep user data
 // (for example Ollama's model store) when --keep-data is set.
-func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, installer types.BaseInstaller, repo types.Repository, keepData bool) error {
+// For structured provider removals it returns the plugin's sdk.Response so
+// callers can report non-package changes and installed state.
+func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, installer types.BaseInstaller, repo types.Repository, keepData bool) (sdk.Response, error) {
 	if err := validateCurlpipeRemoval(app); err != nil {
-		return err
+		return sdk.Response{}, err
 	}
 	if app.InstallMethod == "curlpipe" {
 		// Set or clear it explicitly so a value inherited from the caller's
@@ -49,23 +52,63 @@ func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, in
 			// User-scope installs live in the invoking user's home; run removal
 			// as that user (with their HOME) even when DevEx is elevated.
 			if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "sh", "-c", app.UninstallCommand); err != nil {
-				return fmt.Errorf("uninstall command for %s failed: %w", app.Name, err)
+				return sdk.Response{}, fmt.Errorf("uninstall command for %s failed: %w", app.Name, err)
 			}
-			return nil
+			return sdk.Response{}, nil
 		}
 		cmd := exec.CommandContext(ctx, "sh", "-c", app.UninstallCommand)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("uninstall command for %s failed: %w", app.Name, err)
+			return sdk.Response{}, fmt.Errorf("uninstall command for %s failed: %w", app.Name, err)
 		}
-		return nil
+		return sdk.Response{}, nil
 	}
 	if app.InstallMethod == "apt" && len(app.ProviderConfig) > 0 {
 		if remover, ok := installer.(providerItemRemover); ok {
 			return remover.UninstallItem(ctx, app.Name, app.ProviderConfig)
 		}
 	}
-	return installer.Uninstall(packageRemovalCommand(app), repo)
+	return sdk.Response{}, installer.Uninstall(packageRemovalCommand(app), repo)
+}
+
+// printUninstallChanges writes each non-package change with action "removed" or
+// "skipped" reported by a plugin uninstall response without interpreting
+// provider-specific change kinds.
+func printUninstallChanges(out io.Writer, resp sdk.Response) {
+	if out == nil {
+		return
+	}
+	for _, res := range resp.Results {
+		for _, ch := range res.Changes {
+			if ch.Kind == "package" {
+				continue
+			}
+			switch ch.Action {
+			case "removed":
+				fmt.Fprintf(out, "  Removed %s: %s\n", ch.Kind, ch.Name)
+			case "skipped":
+				if reason, _ := ch.Detail["reason"].(string); reason != "" {
+					fmt.Fprintf(out, "  Skipped %s: %s (%s)\n", ch.Kind, ch.Name, reason)
+				} else {
+					fmt.Fprintf(out, "  Skipped %s: %s\n", ch.Kind, ch.Name)
+				}
+			}
+		}
+	}
+}
+
+// uninstallResponseAllAbsent reports whether a structured plugin response
+// returned at least one result and every result reported StatusNotInstalled.
+func uninstallResponseAllAbsent(resp sdk.Response) bool {
+	if len(resp.Results) == 0 {
+		return false
+	}
+	for _, res := range resp.Results {
+		if res.Status != sdk.StatusNotInstalled {
+			return false
+		}
+	}
+	return true
 }
 
 // packageRemovalCommand is the command a package-manager installer removes app

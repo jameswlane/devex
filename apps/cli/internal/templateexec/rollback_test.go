@@ -11,6 +11,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -184,4 +185,103 @@ var _ = Describe("Lifecycle compensation", func() {
 		Expect(string(data)).To(Equal("keep"))
 	})
 
+	It("forwards catalog apt provider section (sources and debconf) with app name as id on install and uninstall", func() {
+		recorder := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		app := &types.AppConfig{
+			BaseConfig:    types.BaseConfig{Name: "Visual Studio Code"},
+			InstallMethod: "apt",
+			Packages:      []string{"code"},
+			ProviderConfig: map[string]any{
+				"packages": []string{"code"},
+				"sources": []map[string]any{{
+					"name":            "vscode",
+					"uri":             "https://packages.microsoft.com/repos/code",
+					"suites":          []string{"stable"},
+					"components":      []string{"main"},
+					"key_url":         "https://packages.microsoft.com/keys/microsoft.asc",
+					"key_fingerprint": "BC528686B50D79E339D3721CEB3E94ADBE1229CF",
+				}},
+				"debconf": []string{"code code/add-microsoft-repo boolean false"},
+			},
+		}
+
+		installStep := templates.PlannedStep{
+			ID:      "app-vscode",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"code"}},
+			App:     app,
+		}
+		_, err := executor.ExecuteStep(context.Background(), installStep)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.calls).To(HaveLen(1))
+		Expect(recorder.calls[0].req.Items).To(HaveLen(1))
+		Expect(string(recorder.calls[0].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
+		Expect(string(recorder.calls[0].req.Items[0])).To(ContainSubstring(`"https://packages.microsoft.com/repos/code"`))
+		Expect(string(recorder.calls[0].req.Items[0])).To(ContainSubstring(`"code code/add-microsoft-repo boolean false"`))
+
+		uninstallStep := templates.PlannedStep{
+			ID:      "app-vscode-remove",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "uninstall", Args: []string{"code"}},
+			App:     app,
+		}
+		_, err = executor.ExecuteStep(context.Background(), uninstallStep)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.calls).To(HaveLen(2))
+		Expect(string(recorder.calls[1].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
+		Expect(string(recorder.calls[1].req.Items[0])).To(ContainSubstring(`"vscode"`))
+
+		// Compensation also uses the app name as item id when removing.
+		Expect(executor.Compensate(context.Background(), templateexec.Compensation{
+			Kind:    "apt-remove",
+			AppName: "Visual Studio Code",
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "uninstall", Args: []string{"code"}},
+		})).To(Succeed())
+		Expect(recorder.calls).To(HaveLen(3))
+		Expect(string(recorder.calls[2].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
+	})
+
+	It("marks compensation manual when provider section has sources or debconf, or plugin settings carry sources", func() {
+		if goruntime.GOOS == "windows" {
+			Skip("APT dpkg-query compensation requires Linux")
+		}
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/bin/sh\nexit 1\n"), 0o700)).To(Succeed())
+		GinkgoT().Setenv("PATH", dir)
+
+		baseStep := templates.PlannedStep{
+			ID:      "app-step",
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"code"}},
+		}
+
+		withSources := baseStep
+		withSources.App = &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "Visual Studio Code"},
+			ProviderConfig: map[string]any{"packages": []string{"code"}, "sources": []map[string]any{{"name": "vscode"}}},
+		}
+		comp, err := (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), withSources)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+
+		withDebconf := baseStep
+		withDebconf.App = &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "Visual Studio Code"},
+			ProviderConfig: map[string]any{"packages": []string{"code"}, "debconf": []string{"code code/add-microsoft-repo boolean false"}},
+		}
+		comp, err = (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), withDebconf)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+
+		withPluginSources := templateexec.PluginStepExecutor{
+			PluginSettings: map[string]map[string]any{
+				"package-manager-apt": {
+					"sources": []map[string]any{{"name": "corp"}},
+				},
+			},
+		}
+		comp, err = withPluginSources.PrepareCompensation(context.Background(), baseStep)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+	})
 })

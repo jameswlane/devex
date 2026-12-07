@@ -310,7 +310,10 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		}
 		appCtx := ctx
 		if batch.BatchInstalled[app.Name] {
-			appCtx = installers.WithPackagesInstalled(ctx, app.Name)
+			appCtx = installers.WithPackagesInstalled(appCtx, app.Name)
+		}
+		for provider := range batch.RefreshedProviders {
+			appCtx = installers.WithProviderListsRefreshed(appCtx, provider)
 		}
 		if err := tui.RecordLifecycle(repo, app.Name, false); err != nil {
 			log.Warn("Could not record install state", "app", app.Name, "error", err)

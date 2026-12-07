@@ -368,21 +368,69 @@ var _ = Describe("Plain install package batching", func() {
 		Expect(output.String()).To(Equal("installing jq...\nfailed jq: required plugin package-manager-apt is unavailable\ninstalled 0 of 1 applications\n"))
 	})
 
-	It("batches nothing when an app without its plugin has a pre-install hook", func() {
+	It("keeps an apt app out of the batch when it depends on an app whose plugin is unavailable, while still batching independent apt apps", func() {
+		sdktest.NewRecorder(GinkgoT())
 		var calls []recordedCall
 		restoreRunner := installers.SetProviderRequestRunnerForTesting(func(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
 			calls = append(calls, recordedCall{provider: provider, req: req})
-			return sdk.Response{}, nil
+			results := make([]sdk.Result, 0, len(req.Items))
+			for _, raw := range req.Items {
+				var env struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal(raw, &env)
+				status := sdk.StatusInstalled
+				if req.Command == sdk.CommandIsInstalled {
+					status = sdk.StatusNotInstalled
+				}
+				results = append(results, sdk.Result{Item: env.ID, Status: status})
+			}
+			return sdk.Response{Results: results}, nil
 		})
 		DeferCleanup(restoreRunner)
 		preparePackageBatch = tui.PreparePackageBatch
 		// Test mode reports apt, but not mise, as available.
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)
+
 		tool := types.CrossPlatformApp{Name: "tool", Description: "tool test app", Category: "Development", Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"node"}}, Hooks: types.Hooks{PreInstall: []types.InstallCommand{{Shell: "true"}}}}}}
-		batch, err := preparePackageBatch(context.Background(), []types.CrossPlatformApp{tool, aptApp("bat", "bat")}, mocks.NewMockRepository(), config.CrossPlatformSettings{})
+		dependent := aptApp("bat", "bat")
+		dependent.DependsOn = []string{"tool"}
+		independent := aptApp("fzf", "fzf")
+
+		batch, err := preparePackageBatch(context.Background(), []types.CrossPlatformApp{tool, dependent, independent}, mocks.NewMockRepository(), config.CrossPlatformSettings{})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(batch.BatchInstalled).To(BeEmpty())
-		Expect(calls).To(BeEmpty())
+		Expect(batch.BatchInstalled).NotTo(HaveKey("bat"))
+		Expect(batch.BatchInstalled).To(HaveKey("fzf"))
+		Expect(batch.RefreshedProviders).To(HaveKey("apt"))
+	})
+
+	It("marks refreshed providers on the app context and still installs surviving apps when one app fails source prep", func() {
+		sourceErr := errors.New("bad key fingerprint")
+		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			return tui.PackageBatch{
+				BatchErrors:        map[string]error{"bad-app": sourceErr},
+				RefreshedProviders: map[string]bool{"apt": true},
+			}, nil
+		}
+		oldPrepare, oldInstall := prepareApplicationInstallers, installApplication
+		DeferCleanup(func() { prepareApplicationInstallers, installApplication = oldPrepare, oldInstall })
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+
+		var installed []string
+		var sawRefreshed bool
+		installApplication = func(ctx context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			installed = append(installed, app.Name)
+			sawRefreshed = installers.ProviderListsRefreshed(ctx, "apt")
+			return nil
+		}
+
+		var output bytes.Buffer
+		err := runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{aptApp("bad-app", "bad"), aptApp("good-app", "good")}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)
+		Expect(err).To(HaveOccurred())
+		Expect(installed).To(Equal([]string{"good-app"}))
+		Expect(sawRefreshed).To(BeTrue())
+		Expect(output.String()).To(ContainSubstring("failed bad-app: bad key fingerprint"))
+		Expect(output.String()).To(ContainSubstring("installed good-app"))
 	})
 })

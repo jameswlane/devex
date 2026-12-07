@@ -23,7 +23,9 @@ var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, 
 	if installer == nil && opt.Provider != "curlpipe" {
 		return fmt.Errorf("install method %q is not supported on this platform", opt.Provider)
 	}
-	return uninstallConfiguredApplication(cmd.Context(), legacy, installer, repo, false)
+	resp, err := uninstallConfiguredApplication(cmd.Context(), legacy, installer, repo, false)
+	printUninstallChanges(cmd.OutOrStdout(), resp)
+	return err
 }
 
 func removeInstalledApplication(cmd *cobra.Command, name string, settings config.CrossPlatformSettings, repo types.Repository, force, dryRun bool, provider pluginBootstrapProvider) (bool, error) {

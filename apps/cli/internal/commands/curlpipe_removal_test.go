@@ -31,7 +31,7 @@ var _ = Describe("Inline curlpipe removal", func() {
 	It("never re-runs a plugin step's install command as its removal (#757)", func() {
 		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "mise"}, InstallMethod: types.InstallMethodPlugin, InstallCommand: "package-manager-mise ensure-installed"}
 		installer := &recordingUninstaller{}
-		err := uninstallConfiguredApplication(context.Background(), app, installer, nil, false)
+		_, err := uninstallConfiguredApplication(context.Background(), app, installer, nil, false)
 		var manual *sdk.ManualRemovalRequiredError
 		Expect(errors.As(err, &manual)).To(BeTrue())
 		Expect(manual.Applications).To(Equal([]string{"mise"}))
@@ -85,7 +85,8 @@ var _ = Describe("Inline curlpipe removal", func() {
 		}{{true, "", "1"}, {false, "1", "unset"}} {
 			// An inherited value must neither stand in for --keep-data nor leak into a full uninstall.
 			GinkgoT().Setenv("DEVEX_UNINSTALL_KEEP_DATA", tc.inherited)
-			Expect(uninstallConfiguredApplication(context.Background(), app, nil, nil, tc.keep)).To(Succeed())
+			_, err := uninstallConfiguredApplication(context.Background(), app, nil, nil, tc.keep)
+			Expect(err).NotTo(HaveOccurred())
 			contents, err := os.ReadFile(marker)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(contents)).To(Equal(tc.want), "keepData=%v", tc.keep)

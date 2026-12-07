@@ -297,6 +297,20 @@ func (p *OrgPolicy) CheckPlugin(name string) error {
 	return p.checkRules(p.Plugins, "plugins", name)
 }
 
+// CheckPluginSettings rejects any http(s) URL token in the effective settings
+// block sent to a provider plugin when denied by organization source policy.
+func (p *OrgPolicy) CheckPluginSettings(settings any) error {
+	if p == nil || settings == nil {
+		return nil
+	}
+	for _, source := range extractSourceURLs(settings) {
+		if err := p.checkSource(source); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CheckHook rejects denied shell text and privilege exceeding max_scope.
 func (p *OrgPolicy) CheckHook(shell string, scope sdk.OperationScope) error {
 	if p == nil {
@@ -400,6 +414,19 @@ func (p *OrgPolicy) checkOption(opt types.InstallOption) error {
 	return nil
 }
 
+func extractSourceURLs(v any) []string {
+	var sources []string
+	collectConfigStrings(v, func(value string) {
+		for _, token := range strings.Fields(value) {
+			token = strings.Trim(token, `"'[]`)
+			if strings.HasPrefix(token, "http://") || strings.HasPrefix(token, "https://") {
+				sources = append(sources, token)
+			}
+		}
+	})
+	return sources
+}
+
 func appSources(opt types.InstallOption) []string {
 	var sources []string
 	// Fields may hold more than a URL, so check every http(s) token across the
@@ -416,7 +443,7 @@ func appSources(opt types.InstallOption) []string {
 	}
 	verif := opt.Verification()
 	add(opt.InstallCommand(), opt.DownloadURL(), opt.BrewTap(), verif.SignatureURL, verif.PublicKeyPath)
-	collectConfigStrings(opt.Config, func(s string) { add(s) })
+	sources = append(sources, extractSourceURLs(opt.Config)...)
 	for _, file := range opt.ConfigFiles {
 		add(file.Source)
 	}

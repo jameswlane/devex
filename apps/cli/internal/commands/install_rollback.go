@@ -33,7 +33,7 @@ func (e batchStepExecutor) ExecuteStep(ctx context.Context, step templates.Plann
 	return nil, err
 }
 func (e batchStepExecutor) PrepareCompensation(ctx context.Context, step templates.PlannedStep) (templateexec.Compensation, error) {
-	return (templateexec.PluginStepExecutor{}).PrepareCompensation(ctx, step)
+	return (templateexec.PluginStepExecutor{PluginSettings: e.settings.Plugins}).PrepareCompensation(ctx, step)
 }
 
 var getBatchRollbackInstaller = installers.GetInstaller

@@ -725,7 +725,7 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 		if err != nil {
 			return err
 		}
-		return si.preparePackageRun(ctx, allowed, settings.HomeDir)
+		return si.preparePackageRun(ctx, apps, allowed, settings.HomeDir)
 	}
 	return si.installationResult(runInstallLanes(ctx, apps, prepare, func(ctx context.Context, i int, app types.CrossPlatformApp) error {
 		if si.batch.has(si.batch.preinstalled, app.Name) {
@@ -1084,6 +1084,13 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 			req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
 			if err != nil {
 				return err
+			}
+			if si.batch.has(si.batch.refreshedProviders, opt.Provider) {
+				settingsRaw, marshalErr := marshalRequestSettings(map[string]any{"skip_update": true})
+				if marshalErr != nil {
+					return marshalErr
+				}
+				req.Settings = settingsRaw
 			}
 			_, err = runProviderRequest(ctx, opt.Provider, req)
 			return err

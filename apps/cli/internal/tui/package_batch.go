@@ -12,10 +12,11 @@ import (
 // batchRunState is shared by all apps in one installation run so batched
 // provider work is not repeated per app.
 type batchRunState struct {
-	mu             sync.Mutex
-	preinstalled   map[string]bool
-	batchInstalled map[string]bool
-	batchErrors    map[string]error
+	mu                 sync.Mutex
+	preinstalled       map[string]bool
+	batchInstalled     map[string]bool
+	batchErrors        map[string]error
+	refreshedProviders map[string]bool
 }
 
 func (s *batchRunState) mark(set *map[string]bool, key string) {
@@ -60,6 +61,9 @@ type PackageBatch struct {
 	BatchInstalled map[string]bool
 	// BatchErrors holds per-app errors reported by a batched provider operation.
 	BatchErrors map[string]error
+	// RefreshedProviders holds providers whose package lists were already
+	// refreshed up front in this run so per-app installs pass skip_update: true.
+	RefreshedProviders map[string]bool
 }
 
 // PreparePackageBatch runs the TUI's package batch planner without a TUI, so
@@ -73,11 +77,6 @@ func PreparePackageBatch(ctx context.Context, apps []types.CrossPlatformApp, rep
 		switch method := app.SelectedOption().Provider; method {
 		case "apt", "mise", "flatpak":
 			if !installers.IsInstallerSupported(ctx, method) {
-				opt := app.SelectedOption()
-				// Its hooks or dependencies still order the run, so batch nothing.
-				if len(opt.DependsOn)+len(app.Conflicts)+len(opt.Hooks.PreInstall)+len(opt.ConfigFiles)+len(opt.Themes) > 0 {
-					return PackageBatch{}, nil
-				}
 				continue
 			}
 		}
@@ -89,7 +88,7 @@ func PreparePackageBatch(ctx context.Context, apps []types.CrossPlatformApp, rep
 	}
 	si := NewStreamingInstaller(nil, repo, ctx, settings)
 	defer si.cancel()
-	err = si.preparePackageRun(ctx, available, settings.HomeDir)
+	err = si.preparePackageRun(ctx, apps, available, settings.HomeDir)
 	si.batch.mu.Lock()
 	defer si.batch.mu.Unlock()
 	batchErrors := make(map[string]error, len(si.batch.batchErrors))
@@ -97,9 +96,10 @@ func PreparePackageBatch(ctx context.Context, apps []types.CrossPlatformApp, rep
 		batchErrors[name] = batchErr
 	}
 	return PackageBatch{
-		Preinstalled:   copySet(si.batch.preinstalled),
-		BatchInstalled: copySet(si.batch.batchInstalled),
-		BatchErrors:    batchErrors,
+		Preinstalled:       copySet(si.batch.preinstalled),
+		BatchInstalled:     copySet(si.batch.batchInstalled),
+		BatchErrors:        batchErrors,
+		RefreshedProviders: copySet(si.batch.refreshedProviders),
 	}, err
 }
 
