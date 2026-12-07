@@ -11,12 +11,20 @@ after the transaction, once per app. Simple mise requests share `mise use --glob
 Batch failure falls back to individual app installs so unrelated apps can finish.
 Requests with options retain their individual installation behavior.
 
-Dependency graphs, pre-install hooks, conflicts, config files and themes retain
-ordered execution rather than eager batching. When such a barrier is present,
-declared APT sources are prepared once via the APT plugin's `add-repository`
-command before per-app installs run. APT list refresh is attempted at most once
-in a run. Populated lists less than 15 minutes old are reused unless sources
-were written or changed. Override the age under `plugins.package-manager-apt` in
+APT batch eligibility is evaluated per app: an APT app joins the combined
+install transaction when it has no pre-install hooks, no conflicts with apps in
+the run, and every transitive in-run dependency is already installed or also in
+the batch. Config files, themes, and post-install hooks do not block APT
+batching; they run in each app's own lifecycle after the batch. Ineligible APT
+apps keep per-app scheduling, while their declared sources and the single
+`apt-get update` refresh still run up front (via `add-repository`, or `update`
+when no app declares sources) and every later per-app APT install sends
+`skip_update: true`. Mise and Flatpak batching keep the run-wide barrier check
+for dependencies, pre-install hooks, conflicts, config files, and themes.
+APT list refresh is attempted at most once in a run, even when
+`lists_max_age: "0"` or `update: true` is configured. Populated lists less than
+15 minutes old are reused unless sources were written or changed. Override the
+age under `plugins.package-manager-apt` in
 `~/.config/devex/config/plugins.yaml` using `lists_max_age: 30m` (`0` always
 refreshes). Extra `apt-get` options such as `get_options: ["-o", "Acquire::ForceIPv4=true"]`
 can also be configured in the same plugin block. An update exceeding 20 seconds

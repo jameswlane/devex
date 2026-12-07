@@ -84,12 +84,12 @@ install:
           arch: [amd64, arm64] # optional; defaults to the host dpkg architecture
           key_url: https://downloads.cursor.com/keys/anysphere.asc
           key_fingerprint: 380FF4BCDC34A4BD92A3565342A1772E62E492D6
-          # pin: { origin: downloads.cursor.com, priority: 1000 } # optional /etc/apt/preferences.d/<name>
+          # pin: { origin: downloads.cursor.com, priority: 1000 } # optional /etc/apt/preferences.d/<name>.pref
       debconf:
         - "cursor cursor/add-cursor-repo boolean false"
 ```
 
-The plugin downloads `key_url` over HTTPS, keeps only the key whose primary OpenPGP fingerprint matches `key_fingerprint`, writes a binary keyring to `/etc/apt/keyrings/<name>.gpg` (`0644`), and writes a deb822 source file to `/etc/apt/sources.list.d/<name>.sources`. If an unmanaged source entry for the same `uri` already exists under `/etc/apt/sources.list` or `/etc/apt/sources.list.d/`, the plugin leaves it untouched and skips writing a conflicting file.
+The plugin downloads `key_url` over HTTPS, keeps only the key whose primary OpenPGP fingerprint matches `key_fingerprint`, writes a binary keyring to `/etc/apt/keyrings/<name>.gpg` (`0644`), writes a deb822 source file to `/etc/apt/sources.list.d/<name>.sources`, and writes any optional `pin` to `/etc/apt/preferences.d/<name>.pref`. Non-flat repositories must specify `components`; flat repositories whose suites end in `/` (such as `./`) must leave `components` empty. Catalog entries whose packages would otherwise add or remove their own repository in maintainer scripts (such as Cursor and Visual Studio Code, which preseed `cursor/add-cursor-repo=false` and `code/add-microsoft-repo=false`) disable that behavior via `apt.debconf` so DevEx remains the sole owner of the source and keyring. If an unmanaged source entry for the same `uri` already exists under `/etc/apt/sources.list` or `/etc/apt/sources.list.d/`, the plugin leaves it untouched and skips writing a conflicting file.
 
 ## Install Channels
 
@@ -161,7 +161,7 @@ The `AI Code Editors` category (`applications/ai-agents/{antigravity,cursor,kiro
 
 All five editors declare `desktop_environments: [graphical]`. On headless Linux hosts (no `DISPLAY`, `WAYLAND_DISPLAY`, or `XDG_CURRENT_DESKTOP` session and no installed `.desktop` entries in `/usr/share/xsessions` or `/usr/share/wayland-sessions`), DevEx skips them with a notice instead of installing unused GUI binaries. Workstations accessed over SSH with an installed X11 or Wayland session still match.
 
-Uninstalling an APT-backed editor removes the package, and `package-manager-apt` removes any DevEx-owned deb822 source file under `/etc/apt/sources.list.d/` (only when unshared and unchanged), any DevEx-owned pin under `/etc/apt/preferences.d/`, and its keyring under `/etc/apt/keyrings/` (only when unchanged and no remaining source file references it).
+Uninstalling an APT-backed editor removes the package, and `package-manager-apt` removes any DevEx-owned deb822 source file under `/etc/apt/sources.list.d/` (only when unshared and unchanged), any DevEx-owned `.pref` pin under `/etc/apt/preferences.d/`, and its keyring under `/etc/apt/keyrings/` (only when unchanged and no remaining source file references it).
 
 | Editor | Linux | Notes | Uninstall removes |
 | --- | --- | --- | --- |

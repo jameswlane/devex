@@ -55,14 +55,14 @@ install:
 
 Field rules:
 
-- `sources[*].name`: required plain file-name token (no `/`, no `..`). Writes `/etc/apt/sources.list.d/<name>.sources`, `/etc/apt/keyrings/<name>.gpg`, and (when `pin` is set) `/etc/apt/preferences.d/<name>`.
+- `sources[*].name`: required plain file-name token (no `/`, no `..`). Writes `/etc/apt/sources.list.d/<name>.sources`, `/etc/apt/keyrings/<name>.gpg`, and (when `pin` is set) `/etc/apt/preferences.d/<name>.pref`.
 - `sources[*].uri`: required repository URL (`x-devex-source: repository`).
-- `sources[*].suites`: required non-empty list of suites (flat repositories use `["./"]` and omit `components`).
-- `sources[*].components`: optional list of components (e.g. `[main]`).
+- `sources[*].suites`: required non-empty list of suites (flat repositories end every suite in `/`, such as `["./"]`, and must leave `components` empty; cannot mix flat and non-flat suites).
+- `sources[*].components`: required list of components (e.g. `[main]`) for non-flat suites; must be empty when suites specify a flat repository ending in `/`.
 - `sources[*].arch`: optional list of dpkg architectures; when omitted, defaults to the host's `dpkg --print-architecture`.
-- `sources[*].key_url`: required `https://` signing key URL (`x-devex-source: key`).
+- `sources[*].key_url`: required `https://` signing key URL without userinfo, control characters, or whitespace (`x-devex-source: key`; query strings such as keyserver `op=get&search=...` are accepted).
 - `sources[*].key_fingerprint`: required 40-hex-char primary OpenPGP fingerprint. Downloaded keys (armored or binary, up to 1 MiB) are filtered so only the key matching `key_fingerprint` is written as a binary keyring (`0644`).
-- `sources[*].pin`: optional `{ origin, priority }` or `{ package, pin, priority }` object written to `/etc/apt/preferences.d/<name>`.
+- `sources[*].pin`: optional `{ origin, priority }` or `{ package, release, priority }` object written to `/etc/apt/preferences.d/<name>.pref`.
 - `debconf`: optional list of `owner question type value` lines applied with `debconf-set-selections` before installation.
 
 ## Plugin Settings
@@ -106,13 +106,13 @@ When `install` receives multiple items in a single request:
 
 ## Repository Management and Ownership
 
-- **Pre-existing source protection**: Before creating a repository file, the plugin scans `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.{list,sources}` (ignoring `Enabled: no` stanzas). If an unmanaged source already configures the same URI, the plugin skips writing the source and keyring rather than creating a conflicting `Signed-By` entry.
-- **Ownership state**: Files created by DevEx are recorded per item ID with their SHA-256 hash in `<data-dir>/package-manager-apt/ownership.json` (normally `~/.local/share/devex/package-manager-apt/ownership.json`). Multiple items can share ownership of the same repository file.
-- **Safe removal**: On `uninstall` or `remove-repository`, the plugin drops the item from each file's owner set and deletes a file only when:
-  - the owner set becomes empty,
+- **Pre-existing source and keyring protection**: Before creating a repository file, the plugin scans `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.{list,sources}` (ignoring `Enabled: no` stanzas). If an unmanaged source already configures the same URI, the plugin skips writing the source and keyring rather than creating a conflicting `Signed-By` entry. Pre-existing unmanaged keyrings are left untouched and unowned, but still verified against `key_fingerprint` before writing a source that trusts them. Duplicate DevEx-owned sources sharing the same normalized URI and an overlapping suite under different `name`s fail that item before writing.
+- **Ownership state and locking**: Files created by DevEx are recorded per item ID with their SHA-256 hash in `<data-dir>/package-manager-apt/ownership.json` (normally `~/.local/share/devex/package-manager-apt/ownership.json`), serialized across concurrent runs with an exclusive `flock` on `ownership.json.lock`. Multiple items can share ownership of the same repository file with identical content; differing content under the same `name` fails instead of overwriting another owner's definition, and user-edited files are left untouched with a `skipped` (`modified`) change.
+- **Safe removal**: On `uninstall` or `remove-repository`, the plugin deletes a file only when:
+  - no other owner remains,
   - the file on disk still matches its recorded SHA-256 hash, and
-  - for keyrings, no remaining APT source file references that keyring path.
-  Pre-existing or user-modified files are never deleted.
+  - for keyrings, no remaining `.list` (`signed-by=`) or `.sources` (`Signed-By:`) file references its cleaned path (inline armored PGP key blocks are ignored).
+  If reading or removing fails, the owner stays recorded so a retry can finish. Pre-existing or user-modified files are never deleted.
 
 ## Commands
 

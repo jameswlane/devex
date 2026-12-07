@@ -25,10 +25,18 @@ Selected application `dependencies` and template `depends_on` edges run in
 prerequisite order, even when the source lists a consumer first. Dependencies
 outside the selected application set remain the installer's responsibility.
 Invalid template graphs (unknown dependencies, duplicate IDs, cycles) fail before
-step execution. Hooks, conflicts, config files and themes create serial barriers;
-non-package-manager template operations also create barriers to preserve implicit ordering.
-APT batching completes before concurrent app work and is disabled when any app
-has hooks or dependency/conflict declarations.
+step execution. Hooks, conflicts, config files and themes create serial barriers in the
+scheduler; non-package-manager template operations also create barriers to
+preserve implicit ordering. APT batching completes before concurrent app work
+using per-app eligibility: an APT app joins the combined package install when it
+has no pre-install hooks, no conflicts with apps in the run, and every
+transitive in-run dependency is already installed or also in the batch (config
+files, themes and post-install hooks still run in each app's own lifecycle
+afterward). When barriers disable the combined package install for some or all
+APT apps, source preparation and the single `apt-get update` refresh still run
+before scheduling, and later per-app APT installs send `skip_update: true`.
+Mise and Flatpak batching remain disabled when any app in the run has hooks,
+dependencies, conflicts, config files, or themes.
 
 Each manager has one resource lock per scheduler invocation. APT and dpkg share
 a lock; DNF, RPM and yum share another. Pacman, Zypper, Snap and Flatpak each have

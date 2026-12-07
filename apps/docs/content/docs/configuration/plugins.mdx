@@ -88,6 +88,20 @@ together, so neither has to carry every setting the plugin requires. What each
 must get right is the names and the types; the plugin itself reports a setting
 that is missing altogether.
 
+Before dispatching a structured provider request (such as an `apt:` catalog
+section), DevEx also validates each item against the installed plugin's
+published `item` schema. If an older cached plugin does not publish an `item`
+schema or does not recognize a configured field, DevEx fails those items before
+calling the plugin with an actionable update prompt (for example,
+`package-manager-apt <version> does not understand "sources"; run 'devex plugin update package-manager-apt'`).
+
+When an organization policy is active, DevEx scans every HTTP(S) URL in the
+effective settings block sent to a provider plugin (such as
+`plugins.package-manager-apt.sources`) against `sources.allow` / `sources.deny`
+during planning and before dispatch, refusing disallowed URLs. Non-empty
+plugin-level `sources` also report the `package_sources` effect in dry-run JSON
+plans.
+
 ## Annotations DevEx acts on
 
 Two annotations in a plugin's schema mean something to DevEx itself, whatever

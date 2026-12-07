@@ -8,10 +8,10 @@ Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb
 ## Features
 
 - **Batched package installation**: Installs multiple items in one `apt-get update` (when needed) and one `apt-get install -y`, falling back to per-item retries without re-updating if the combined transaction fails.
-- **Deb822 sources and pinned keyrings**: Writes `/etc/apt/sources.list.d/<name>.sources` (`Types: deb`, `URIs`, `Suites`, `Components`, `Architectures`, `Signed-By`), binary keyrings to `/etc/apt/keyrings/<name>.gpg` (`0644`) verified against a required 40-hex-char primary OpenPGP fingerprint, and optional `/etc/apt/preferences.d/<name>` pins.
-- **Pre-existing source protection**: Scans `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.{list,sources}` before writing and skips unmanaged repositories for the same URI to avoid APT `Signed-By` conflicts.
+- **Deb822 sources and pinned keyrings**: Writes `/etc/apt/sources.list.d/<name>.sources` (`Types: deb`, `URIs`, `Suites`, `Components`, `Architectures`, `Signed-By`), binary keyrings to `/etc/apt/keyrings/<name>.gpg` (`0644`) verified against a required 40-hex-char primary OpenPGP fingerprint, and optional `/etc/apt/preferences.d/<name>.pref` pins.
+- **Pre-existing source and keyring protection**: Scans `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.{list,sources}` before writing, skips unmanaged repositories for the same URI, verifies pre-existing unmanaged keyrings against `key_fingerprint` before trusting them, and rejects duplicate DevEx-owned URI+suite entries under different `name`s.
 - **Debconf preseeding**: Applies item `debconf` lines through `debconf-set-selections` before installing packages.
-- **Ownership-aware cleanup**: Tracks files created by DevEx (per item ID and SHA-256 content hash) under the user data directory; `uninstall` and `remove-repository` delete only unchanged DevEx-owned files once no other tracked item owns them (and for keyrings, once no remaining source file references them).
+- **Ownership-aware cleanup**: Tracks files created by DevEx (per item ID and SHA-256 content hash, serialized with an exclusive `flock` on `ownership.json.lock`) under the user data directory; preserves user-modified files (`skipped`/`modified`), rejects conflicting multi-owner definitions under the same `name`, and on `uninstall`/`remove-repository` deletes only unchanged DevEx-owned files once no other tracked item owns them (and for keyrings, once no remaining source file references them).
 
 ## Supported Operations
 
@@ -50,7 +50,7 @@ install:
           # arch: [amd64, arm64] # optional; defaults to host dpkg architecture
           key_url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
           key_fingerprint: 7F38BBB59D064DBCB3D84D725612B36462313325
-          # pin: { origin: cli.github.com, priority: 1000 } # optional /etc/apt/preferences.d/<name>
+          # pin: { origin: cli.github.com, priority: 1000 } # optional /etc/apt/preferences.d/<name>.pref
       debconf:
         - "cursor cursor/add-cursor-repo boolean false"
 ```
