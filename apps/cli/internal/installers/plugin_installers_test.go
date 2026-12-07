@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -397,6 +398,8 @@ type schemaValidatingExecutor struct {
 	runCalls       []sdk.Request
 	runResp        sdk.Response
 	runErr         error
+	// runBinary, when set, runs requests through the real SDK transport.
+	runBinary string
 }
 
 func (e *schemaValidatingExecutor) PluginSettings(pluginName string) map[string]any {
@@ -437,8 +440,11 @@ func (e *schemaValidatingExecutor) RunInstalledPlugin(_ context.Context, _ strin
 	return sdk.Response{}, nil
 }
 
-func (e *schemaValidatingExecutor) RunPlugin(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+func (e *schemaValidatingExecutor) RunPlugin(ctx context.Context, _ string, req sdk.Request) (sdk.Response, error) {
 	e.runCalls = append(e.runCalls, req)
+	if e.runBinary != "" {
+		return sdk.RunBinary(ctx, e.runBinary, req, nil, sdk.PluginRunOptions{})
+	}
 	return e.runResp, e.runErr
 }
 
@@ -662,6 +668,50 @@ var _ = Describe("Structured provider item schema validation before dispatch (It
 		_, ok = resp.ResultFor("jq")
 		Expect(ok).To(BeFalse())
 		Expect(resp.Results).To(HaveLen(1))
+	})
+
+	It("keeps valid items retryable when the real plugin process crashes before reporting results (round 5)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX shell plugin fixture")
+		}
+		oldSchema := json.RawMessage(`{
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {"id": {"type": "string"}, "packages": {"type": "array", "items": {"type": "string"}}}
+				}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.2.0", oldSchema, nil)
+		crash := filepath.Join(GinkgoT().TempDir(), "crash.sh")
+		Expect(os.WriteFile(crash, []byte("#!/bin/sh\necho 'panic: boom' >&2\nexit 2\n"), 0o700)).To(Succeed())
+		exec.runBinary = crash
+
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		ghItem, err := BuildProviderItem("GitHub CLI", map[string]any{
+			"packages": []string{"gh"},
+			"sources":  []map[string]any{{"name": "github-cli"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		// Mixed: the schema failure stays, the crashed valid item gets no result.
+		req := sdk.NewRequest("add-repository")
+		req.Items = []json.RawMessage{jqItem, ghItem}
+		resp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).To(MatchError(ErrProviderNoResults))
+		Expect(resp.Results).To(HaveLen(1))
+		_, ok := resp.ResultFor("jq")
+		Expect(ok).To(BeFalse())
+
+		// All valid: the SDK's synthesized failures are kept, but the error is marked.
+		only := sdk.NewRequest(sdk.CommandInstall)
+		only.Items = []json.RawMessage{jqItem}
+		_, err = dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", only, false)
+		Expect(err).To(MatchError(ErrProviderNoResults))
 	})
 
 	It("marks a plugin call that fails without results when every item passes the schema gate (round 4 item 4)", func() {

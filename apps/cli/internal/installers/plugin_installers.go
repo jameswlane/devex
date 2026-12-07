@@ -660,6 +660,16 @@ func (e *providerNoResultsError) Unwrap() []error {
 	return []error{ErrProviderNoResults, e.err}
 }
 
+// pluginReturnedNothing reports whether a plugin call failed before the
+// plugin itself reported any result. The SDK fills in failed results for a
+// plugin that crashed, and marks that error with sdk.ErrNoPluginResults.
+func pluginReturnedNothing(resp sdk.Response, err error) bool {
+	if err == nil {
+		return false
+	}
+	return len(resp.Results) == 0 || errors.Is(err, sdk.ErrNoPluginResults)
+}
+
 func markProviderNoResults(err error) error {
 	if err == nil || errors.Is(err, ErrProviderNoResults) {
 		return err
@@ -680,7 +690,7 @@ func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecut
 		} else {
 			resp, runErr = executor.RunPlugin(ctx, pluginName, req)
 		}
-		if runErr != nil && len(resp.Results) == 0 {
+		if pluginReturnedNothing(resp, runErr) {
 			runErr = markProviderNoResults(runErr)
 		}
 		return resp, runErr
@@ -706,7 +716,7 @@ func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecut
 		pluginResp, runErr = executor.RunPlugin(ctx, pluginName, validReq)
 	}
 
-	if runErr != nil && len(pluginResp.Results) == 0 {
+	if pluginReturnedNothing(pluginResp, runErr) {
 		// The plugin produced nothing for the items that passed the schema
 		// gate. Report only the gate's own failures and mark the error so
 		// callers can retry the valid items instead of failing them all.

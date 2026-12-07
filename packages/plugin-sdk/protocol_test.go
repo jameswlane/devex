@@ -511,6 +511,13 @@ var _ = Describe("Plugin protocol v2", func() {
 			Expect(failResp.Results[0].Item).To(Equal("git"))
 			Expect(failResp.Results[0].Status).To(Equal(sdk.StatusFailed))
 			Expect(failResp.Results[0].Error).To(ContainSubstring("fatal apt lock error"))
+			Expect(failErr).To(MatchError(sdk.ErrNoPluginResults))
+
+			// 2a. A non-zero exit after reporting a result is not marked as "no results"
+			partialBin := makePlugin("partial", `printf '%s\n' '{"type":"result","item":"git","status":"failed","error":"boom"}' >> "$RESP"; exit 1`)
+			_, partialErr := sdk.RunBinary(context.Background(), partialBin, sdk.Request{Command: sdk.CommandInstall, Items: []json.RawMessage{item}}, nil, sdk.PluginRunOptions{})
+			Expect(partialErr).To(HaveOccurred())
+			Expect(errors.Is(partialErr, sdk.ErrNoPluginResults)).To(BeFalse())
 			entries, err = os.ReadDir(tmpRoot)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(entries).To(BeEmpty())
