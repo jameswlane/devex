@@ -34,7 +34,11 @@ var _ = Describe("Confirmation execution contract", func() {
 					ID string `json:"id"`
 				}
 				Expect(json.Unmarshal(raw, &env)).To(Succeed())
-				results = append(results, sdk.Result{Item: env.ID, Status: status})
+				res := sdk.Result{Item: env.ID, Status: status}
+				if req.Command == "add-repository" {
+					res.Data = json.RawMessage(`{"lists":"refreshed"}`)
+				}
+				results = append(results, res)
 			}
 			return sdk.Response{Results: results}, nil
 		})
@@ -58,11 +62,15 @@ var _ = Describe("Confirmation execution contract", func() {
 		installer := tui.NewStreamingInstallerWithExecutor(nil, mocks.NewMockRepository(), context.Background(), tui.NewDefaultCommandExecutor(), model.settings)
 		Expect(installer.InstallApps(context.Background(), apps, model.settings)).To(Succeed())
 
-		Expect(calls).To(HaveLen(2))
+		Expect(calls).To(HaveLen(3))
 		Expect(calls[0].Command).To(Equal(sdk.CommandIsInstalled))
-		Expect(calls[1].Command).To(Equal(sdk.CommandInstall))
+		Expect(calls[1].Command).To(Equal("add-repository"))
 		Expect(calls[1].Items).To(HaveLen(1))
 		Expect(string(calls[1].Items[0])).To(ContainSubstring(`"id":"editor"`))
-		Expect(string(calls[1].Items[0])).NotTo(ContainSubstring(`"bat"`))
+		Expect(calls[2].Command).To(Equal(sdk.CommandInstall))
+		Expect(calls[2].Items).To(HaveLen(1))
+		Expect(string(calls[2].Items[0])).To(ContainSubstring(`"id":"editor"`))
+		Expect(string(calls[2].Items[0])).NotTo(ContainSubstring(`"bat"`))
+		Expect(string(calls[2].Settings)).To(ContainSubstring(`"skip_update":true`))
 	})
 })

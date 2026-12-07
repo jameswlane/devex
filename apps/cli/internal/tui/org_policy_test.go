@@ -48,7 +48,11 @@ var _ = Describe("Organization policy interactive installation", func() {
 				if req.Command == sdk.CommandIsInstalled {
 					status = sdk.StatusNotInstalled
 				}
-				results = append(results, sdk.Result{Item: env.ID, Status: status})
+				res := sdk.Result{Item: env.ID, Status: status}
+				if req.Command == "add-repository" {
+					res.Data = json.RawMessage(`{"lists":"refreshed"}`)
+				}
+				results = append(results, res)
 			}
 			return sdk.Response{Results: results}, nil
 		}
