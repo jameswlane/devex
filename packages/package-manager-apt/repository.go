@@ -15,7 +15,7 @@ import (
 
 const settingsSourceOwner = "_settings"
 
-// APTPin configures an APT preferences pin in /etc/apt/preferences.d/<name>.
+// APTPin configures an APT preferences pin in /etc/apt/preferences.d/<name>.pref.
 type APTPin struct {
 	Package  string `json:"package,omitempty" devex:"description=Package pattern to pin (defaults to *)"`
 	Origin   string `json:"origin,omitempty" devex:"description=Repository origin hostname to pin"`
@@ -67,7 +67,7 @@ func (a *APTInstaller) keyringFilePath(name string) string {
 }
 
 func (a *APTInstaller) pinFilePath(name string) string {
-	return filepath.Join(a.preferencesDir(), name)
+	return filepath.Join(a.preferencesDir(), name+".pref")
 }
 
 func dpkgArch(arch string) string {
@@ -276,19 +276,196 @@ func (a *APTInstaller) findPreExistingSourceForURI(targetURI string, st *ownersh
 	return "", false
 }
 
+type devexSourceClaim struct {
+	name   string
+	path   string
+	uri    string
+	suites []string
+}
+
+func suitesOverlap(a, b []string) bool {
+	for _, sa := range a {
+		for _, sb := range b {
+			if sa == sb {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *APTInstaller) existingDevExSourceClaims(st *ownershipState) []devexSourceClaim {
+	if st == nil {
+		return nil
+	}
+	entries, err := os.ReadDir(a.sourcesDir())
+	if err != nil {
+		return nil
+	}
+	var claims []devexSourceClaim
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sources") {
+			continue
+		}
+		fullPath := filepath.Join(a.sourcesDir(), entry.Name())
+		if !st.isOwned(fullPath) {
+			continue
+		}
+		data, readErr := os.ReadFile(fullPath)
+		if readErr != nil {
+			continue
+		}
+		sourceName := strings.TrimSuffix(entry.Name(), ".sources")
+		for _, stanza := range splitDeb822Stanzas(string(data)) {
+			if strings.EqualFold(strings.TrimSpace(stanza["enabled"]), "no") {
+				continue
+			}
+			suites := strings.Fields(stanza["suites"])
+			for _, u := range strings.Fields(stanza["uris"]) {
+				claims = append(claims, devexSourceClaim{
+					name:   sourceName,
+					path:   fullPath,
+					uri:    normalizeRepoURI(u),
+					suites: suites,
+				})
+			}
+		}
+	}
+	return claims
+}
+
+func findDuplicateClaim(src APTSource, claims []devexSourceClaim) (devexSourceClaim, bool) {
+	wantURI := normalizeRepoURI(src.URI)
+	for _, claim := range claims {
+		if claim.name != src.Name && claim.uri == wantURI && suitesOverlap(claim.suites, src.Suites) {
+			return claim, true
+		}
+	}
+	return devexSourceClaim{}, false
+}
+
+// checkDuplicateDevExSources checks settings sources, all valid item sources in
+// this request, and every DevEx-owned .sources file on disk before anything is
+// written. The same normalized URI and an overlapping suite under a different
+// source name would give apt two different Signed-By keyrings and break apt.
+func (a *APTInstaller) checkDuplicateDevExSources(settingsSources []APTSource, items []APTItem, itemSkip []error, st *ownershipState) ([]error, error) {
+	claims := a.existingDevExSourceClaims(st)
+	for _, src := range settingsSources {
+		if dup, found := findDuplicateClaim(src, claims); found {
+			return nil, fmt.Errorf("source %q duplicates DevEx source %q at %s; use the same name", src.Name, dup.name, dup.path)
+		}
+		claims = append(claims, devexSourceClaim{
+			name:   src.Name,
+			path:   a.sourceFilePath(src.Name),
+			uri:    normalizeRepoURI(src.URI),
+			suites: src.Suites,
+		})
+	}
+	itemErrs := make([]error, len(items))
+	for i, item := range items {
+		if itemSkip != nil && itemSkip[i] != nil {
+			continue
+		}
+		var itemClaims []devexSourceClaim
+		for _, src := range item.Sources {
+			if dup, found := findDuplicateClaim(src, claims); found {
+				itemErrs[i] = fmt.Errorf("source %q duplicates DevEx source %q at %s; use the same name", src.Name, dup.name, dup.path)
+				break
+			}
+			if dup, found := findDuplicateClaim(src, itemClaims); found {
+				itemErrs[i] = fmt.Errorf("source %q duplicates DevEx source %q at %s; use the same name", src.Name, dup.name, dup.path)
+				break
+			}
+			itemClaims = append(itemClaims, devexSourceClaim{
+				name:   src.Name,
+				path:   a.sourceFilePath(src.Name),
+				uri:    normalizeRepoURI(src.URI),
+				suites: src.Suites,
+			})
+		}
+		if itemErrs[i] == nil {
+			claims = append(claims, itemClaims...)
+		}
+	}
+	return itemErrs, nil
+}
+
+// listContentReferencesKey parses signed-by= options in one-line .list syntax
+// and checks whether any cleaned absolute path matches cleanedKey.
+func listContentReferencesKey(content, cleanedKey string) bool {
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if hashIdx := strings.Index(line, "#"); hashIdx >= 0 {
+			line = strings.TrimSpace(line[:hashIdx])
+		}
+		if !strings.HasPrefix(line, "deb ") && !strings.HasPrefix(line, "deb\t") &&
+			!strings.HasPrefix(line, "deb-src ") && !strings.HasPrefix(line, "deb-src\t") {
+			continue
+		}
+		rest := strings.TrimSpace(line[strings.IndexAny(line, " \t"):])
+		if !strings.HasPrefix(rest, "[") {
+			continue
+		}
+		end := strings.Index(rest, "]")
+		if end < 0 {
+			continue
+		}
+		opts := rest[1:end]
+		for _, token := range strings.Fields(opts) {
+			k, v, ok := strings.Cut(token, "=")
+			if !ok || !strings.EqualFold(k, "signed-by") {
+				continue
+			}
+			for _, part := range strings.Split(v, ",") {
+				part = strings.TrimSpace(part)
+				if filepath.IsAbs(part) && filepath.Clean(part) == cleanedKey {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// deb822ContentReferencesKey parses Signed-By fields in deb822 .sources stanzas
+// and checks whether any cleaned absolute path matches cleanedKey. Inline
+// armored PGP key blocks are ignored.
+func deb822ContentReferencesKey(content, cleanedKey string) bool {
+	for _, stanza := range splitDeb822Stanzas(content) {
+		signedBy := strings.TrimSpace(stanza["signed-by"])
+		if signedBy == "" || strings.Contains(signedBy, armorBeginPublicKey) {
+			continue
+		}
+		for _, field := range strings.FieldsFunc(signedBy, func(r rune) bool {
+			return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ','
+		}) {
+			if filepath.IsAbs(field) && filepath.Clean(field) == cleanedKey {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // anyRemainingSourceReferencesKey reports whether sources.list or any remaining
 // .list or .sources file in sources.list.d references keyPath. An unreadable
 // file conservatively counts as a reference so the keyring is kept.
 func (a *APTInstaller) anyRemainingSourceReferencesKey(keyPath string) bool {
 	cleanedKey := filepath.Clean(keyPath)
-	references := func(path string) bool {
+	references := func(path string, deb822 bool) bool {
 		content, err := os.ReadFile(path)
 		if err != nil {
 			return !errors.Is(err, os.ErrNotExist)
 		}
-		return strings.Contains(string(content), cleanedKey)
+		if deb822 {
+			return deb822ContentReferencesKey(string(content), cleanedKey)
+		}
+		return listContentReferencesKey(string(content), cleanedKey)
 	}
-	if references(a.sourcesListPath()) {
+	if references(a.sourcesListPath(), false) {
 		return true
 	}
 	entries, err := os.ReadDir(a.sourcesDir())
@@ -300,11 +477,16 @@ func (a *APTInstaller) anyRemainingSourceReferencesKey(keyPath string) bool {
 			continue
 		}
 		name := entry.Name()
-		if !strings.HasSuffix(name, ".list") && !strings.HasSuffix(name, ".sources") {
-			continue
-		}
-		if references(filepath.Join(a.sourcesDir(), name)) {
-			return true
+		fullPath := filepath.Join(a.sourcesDir(), name)
+		switch {
+		case strings.HasSuffix(name, ".list"):
+			if references(fullPath, false) {
+				return true
+			}
+		case strings.HasSuffix(name, ".sources"):
+			if references(fullPath, true) {
+				return true
+			}
 		}
 	}
 	return false
@@ -348,7 +530,8 @@ func (a *APTInstaller) removeSystemFile(ctx context.Context, destPath string) er
 }
 
 // applySource installs a single APTSource (keyring, deb822 .sources, optional pin)
-// idempotently while respecting pre-existing user files (#705) and recording ownership.
+// idempotently while respecting pre-existing user files (#705), preserving user
+// edits, refusing conflicting multi-owner definitions, and recording ownership.
 func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, owner string, src APTSource, st *ownershipState) (changes []sdk.Change, modified bool, stateDirty bool, err error) {
 	sourcePath := a.sourceFilePath(src.Name)
 	keyPath := a.keyringFilePath(src.Name)
@@ -375,6 +558,56 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 		}}, false, false, nil
 	}
 
+	// Pre-render source and pin so multi-owner conflicts fail before any file is written.
+	renderedSource := renderDeb822Source(src, keyPath, defaultHostArch(cc))
+	sourceBytes := []byte(renderedSource)
+	sourceOwned := st.isOwned(sourcePath)
+	if sourceOwned {
+		existing, readErr := os.ReadFile(sourcePath)
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			return nil, false, false, fmt.Errorf("read apt-source %s: %w", sourcePath, readErr)
+		}
+		if readErr == nil && string(existing) != renderedSource {
+			entry := st.entryFor(sourcePath)
+			userModified := entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256
+			if !userModified {
+				if others := st.otherOwners(sourcePath, owner); len(others) > 0 {
+					return nil, false, false, fmt.Errorf("source %q at %s conflicts with existing DevEx-owned source owned by %s", src.Name, sourcePath, strings.Join(others, ", "))
+				}
+			}
+		} else if errors.Is(readErr, os.ErrNotExist) {
+			entry := st.entryFor(sourcePath)
+			if entry != nil && entry.SHA256 != "" && sha256Hex(sourceBytes) != entry.SHA256 {
+				if others := st.otherOwners(sourcePath, owner); len(others) > 0 {
+					return nil, false, false, fmt.Errorf("source %q at %s conflicts with existing DevEx-owned source owned by %s", src.Name, sourcePath, strings.Join(others, ", "))
+				}
+			}
+		}
+	}
+
+	var pinPath, renderedPin string
+	var pinBytes []byte
+	if src.Pin != nil {
+		pinPath = a.pinFilePath(src.Name)
+		renderedPin = renderAPTPin(*src.Pin)
+		pinBytes = []byte(renderedPin)
+		if st.isOwned(pinPath) {
+			existing, readErr := os.ReadFile(pinPath)
+			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+				return nil, false, false, fmt.Errorf("read apt-pin %s: %w", pinPath, readErr)
+			}
+			if readErr == nil && string(existing) != renderedPin {
+				entry := st.entryFor(pinPath)
+				userModified := entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256
+				if !userModified {
+					if others := st.otherOwners(pinPath, owner); len(others) > 0 {
+						return nil, false, false, fmt.Errorf("pin %q at %s conflicts with existing DevEx-owned pin owned by %s", src.Name, pinPath, strings.Join(others, ", "))
+					}
+				}
+			}
+		}
+	}
+
 	// 1. Keyring.
 	keyStatErr := func() error {
 		_, e := os.Lstat(keyPath)
@@ -386,7 +619,11 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 
 	switch {
 	case keyExists && !keyOwned:
-		// Pre-existing keyring not owned by DevEx: leave it alone and never record ownership.
+		// Pre-existing keyring not owned by DevEx: keep untouched and never take ownership,
+		// but verify it matches the pinned fingerprint before writing a source that trusts it.
+		if !keyringMatchesFingerprint(keyPath, src.KeyFingerprint) {
+			return changes, modified, stateDirty, fmt.Errorf("pre-existing APT keyring %s does not match pinned fingerprint %s", keyPath, normalizeFingerprint(src.KeyFingerprint))
+		}
 		a.getLogger().Printf("Leaving pre-existing APT keyring %s unchanged\n", keyPath)
 		changes = append(changes, sdk.Change{
 			Kind:   "apt-keyring",
@@ -400,6 +637,26 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 			stateDirty = true
 		}
 	default:
+		if keyExists && keyOwned {
+			existingKey, readErr := os.ReadFile(keyPath)
+			if readErr != nil {
+				return changes, modified, stateDirty, fmt.Errorf("read apt-keyring %s: %w", keyPath, readErr)
+			}
+			entry := st.entryFor(keyPath)
+			if entry != nil && entry.SHA256 != "" && sha256Hex(existingKey) != entry.SHA256 {
+				a.getLogger().Warning("Leaving apt-keyring %s unchanged because its contents were modified", keyPath)
+				changes = append(changes, sdk.Change{
+					Kind:   "apt-keyring",
+					Action: "skipped",
+					Name:   keyPath,
+					Detail: map[string]any{"reason": "modified"},
+				})
+				return changes, modified, stateDirty, fmt.Errorf("modified APT keyring %s does not match pinned fingerprint %s", keyPath, normalizeFingerprint(src.KeyFingerprint))
+			}
+			if others := st.otherOwners(keyPath, owner); len(others) > 0 {
+				return changes, modified, stateDirty, fmt.Errorf("keyring %q at %s conflicts with existing DevEx-owned keyring owned by %s", src.Name, keyPath, strings.Join(others, ", "))
+			}
+		}
 		rawKey, dlErr := a.downloadAptKey(ctx, src.KeyURL)
 		if dlErr != nil {
 			return changes, modified, stateDirty, dlErr
@@ -426,16 +683,34 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 	}
 
 	// 2. Deb822 .sources file.
-	renderedSource := renderDeb822Source(src, keyPath, defaultHostArch(cc))
-	sourceBytes := []byte(renderedSource)
-	sourceOwned := st.isOwned(sourcePath)
 	if sourceOwned {
 		existing, readErr := os.ReadFile(sourcePath)
-		if readErr == nil && string(existing) == renderedSource {
+		switch {
+		case readErr == nil && string(existing) == renderedSource:
 			if st.record(sourcePath, owner, sha256Hex(sourceBytes)) {
 				stateDirty = true
 			}
-		} else {
+		case readErr == nil:
+			entry := st.entryFor(sourcePath)
+			if entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256 {
+				a.getLogger().Warning("Leaving apt-source %s unchanged because its contents were modified", sourcePath)
+				changes = append(changes, sdk.Change{
+					Kind:   "apt-source",
+					Action: "skipped",
+					Name:   sourcePath,
+					Detail: map[string]any{"reason": "modified"},
+				})
+			} else {
+				if installErr := a.installSystemFile(ctx, sourcePath, sourceBytes); installErr != nil {
+					return changes, modified, stateDirty, installErr
+				}
+				if st.record(sourcePath, owner, sha256Hex(sourceBytes)) {
+					stateDirty = true
+				}
+				changes = append(changes, sdk.Change{Kind: "apt-source", Action: "updated", Name: sourcePath})
+				modified = true
+			}
+		case errors.Is(readErr, os.ErrNotExist):
 			if installErr := a.installSystemFile(ctx, sourcePath, sourceBytes); installErr != nil {
 				return changes, modified, stateDirty, installErr
 			}
@@ -444,6 +719,8 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 			}
 			changes = append(changes, sdk.Change{Kind: "apt-source", Action: "updated", Name: sourcePath})
 			modified = true
+		default:
+			return changes, modified, stateDirty, fmt.Errorf("read apt-source %s: %w", sourcePath, readErr)
 		}
 	} else {
 		if installErr := a.installSystemFile(ctx, sourcePath, sourceBytes); installErr != nil {
@@ -458,9 +735,6 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 
 	// 3. Optional APT preferences pin.
 	if src.Pin != nil {
-		pinPath := a.pinFilePath(src.Name)
-		renderedPin := renderAPTPin(*src.Pin)
-		pinBytes := []byte(renderedPin)
 		_, pinStatErr := os.Lstat(pinPath)
 		pinExists := pinStatErr == nil
 		pinOwned := st.isOwned(pinPath)
@@ -475,19 +749,33 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 			})
 		case pinExists && pinOwned:
 			existing, readErr := os.ReadFile(pinPath)
-			if readErr == nil && string(existing) == renderedPin {
+			switch {
+			case readErr == nil && string(existing) == renderedPin:
 				if st.record(pinPath, owner, sha256Hex(pinBytes)) {
 					stateDirty = true
 				}
-			} else {
-				if installErr := a.installSystemFile(ctx, pinPath, pinBytes); installErr != nil {
-					return changes, modified, stateDirty, installErr
+			case readErr == nil:
+				entry := st.entryFor(pinPath)
+				if entry != nil && entry.SHA256 != "" && sha256Hex(existing) != entry.SHA256 {
+					a.getLogger().Warning("Leaving apt-pin %s unchanged because its contents were modified", pinPath)
+					changes = append(changes, sdk.Change{
+						Kind:   "apt-pin",
+						Action: "skipped",
+						Name:   pinPath,
+						Detail: map[string]any{"reason": "modified"},
+					})
+				} else {
+					if installErr := a.installSystemFile(ctx, pinPath, pinBytes); installErr != nil {
+						return changes, modified, stateDirty, installErr
+					}
+					if st.record(pinPath, owner, sha256Hex(pinBytes)) {
+						stateDirty = true
+					}
+					changes = append(changes, sdk.Change{Kind: "apt-pin", Action: "updated", Name: pinPath})
+					modified = true
 				}
-				if st.record(pinPath, owner, sha256Hex(pinBytes)) {
-					stateDirty = true
-				}
-				changes = append(changes, sdk.Change{Kind: "apt-pin", Action: "updated", Name: pinPath})
-				modified = true
+			default:
+				return changes, modified, stateDirty, fmt.Errorf("read apt-pin %s: %w", pinPath, readErr)
 			}
 		default:
 			if installErr := a.installSystemFile(ctx, pinPath, pinBytes); installErr != nil {
@@ -504,37 +792,57 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 	return changes, modified, stateDirty, nil
 }
 
-// removeOwnedSourceFile drops owner from path in st and removes path only when
-// no owners remain and the file's content hash still matches the recorded hash.
+// removeOwnedSourceFile removes path only when no other owners remain and the
+// file's content hash still matches the recorded hash. When reading or removal
+// fails, the owner stays recorded so a retry can finish.
 func (a *APTInstaller) removeOwnedSourceFile(ctx context.Context, path, kind, owner string, st *ownershipState, checkKeyRefs bool) (change *sdk.Change, stateDirty bool, err error) {
-	wasOwner, remaining, entry := st.dropOwner(path, owner)
-	if !wasOwner {
+	isOwner, remaining, entry := st.hasOwner(path, owner)
+	if !isOwner {
 		return nil, false, nil
 	}
-	stateDirty = true
 	if remaining > 0 {
+		st.dropOwner(path, owner)
 		a.getLogger().Printf("Keeping shared %s %s (%d remaining owner(s))\n", kind, path, remaining)
-		return nil, stateDirty, nil
+		return &sdk.Change{
+			Kind:   kind,
+			Action: "skipped",
+			Name:   path,
+			Detail: map[string]any{"reason": "shared"},
+		}, true, nil
 	}
 	if checkKeyRefs && a.anyRemainingSourceReferencesKey(path) {
+		st.dropOwner(path, owner)
 		a.getLogger().Printf("Keeping %s %s: still referenced by a remaining APT source file\n", kind, path)
-		return nil, stateDirty, nil
+		return &sdk.Change{
+			Kind:   kind,
+			Action: "skipped",
+			Name:   path,
+			Detail: map[string]any{"reason": "referenced"},
+		}, true, nil
 	}
 	content, readErr := os.ReadFile(path)
 	if errors.Is(readErr, os.ErrNotExist) {
-		return nil, stateDirty, nil
+		st.dropOwner(path, owner)
+		return nil, true, nil
 	}
 	if readErr != nil {
-		return nil, stateDirty, fmt.Errorf("read %s %s: %w", kind, path, readErr)
+		return nil, false, fmt.Errorf("read %s %s: %w", kind, path, readErr)
 	}
-	if entry.SHA256 != "" && sha256Hex(content) != entry.SHA256 {
+	if entry != nil && entry.SHA256 != "" && sha256Hex(content) != entry.SHA256 {
+		st.dropOwner(path, owner)
 		a.getLogger().Warning("Leaving %s %s unchanged because its contents were modified", kind, path)
-		return nil, stateDirty, nil
+		return &sdk.Change{
+			Kind:   kind,
+			Action: "skipped",
+			Name:   path,
+			Detail: map[string]any{"reason": "modified"},
+		}, true, nil
 	}
 	if rmErr := a.removeSystemFile(ctx, path); rmErr != nil {
-		return nil, stateDirty, rmErr
+		return nil, false, rmErr
 	}
-	return &sdk.Change{Kind: kind, Action: "removed", Name: path}, stateDirty, nil
+	st.dropOwner(path, owner)
+	return &sdk.Change{Kind: kind, Action: "removed", Name: path}, true, nil
 }
 
 // removeSourcesForItem drops ownership and removes unshared, unchanged DevEx-owned
@@ -601,6 +909,15 @@ func (a *APTInstaller) plannedSourceChanges(sources []APTSource, action string) 
 	return changes
 }
 
+func hasRemovedChange(changes []sdk.Change) bool {
+	for _, ch := range changes {
+		if ch.Action == "removed" {
+			return true
+		}
+	}
+	return false
+}
+
 // handleAddRepository applies item and settings deb822 sources and runs apt-get update once when needed.
 func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -620,11 +937,13 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 			return nil, fmt.Errorf("repository validation failed: %w", err)
 		}
 	}
-	for _, item := range items {
+	itemErrs := make([]error, len(items))
+	for i, item := range items {
 		totalSources += len(item.Sources)
 		for _, src := range item.Sources {
 			if err := a.validateAPTSource(src); err != nil {
-				return nil, fmt.Errorf("repository validation failed: %w", err)
+				itemErrs[i] = fmt.Errorf("repository validation failed: %w", err)
+				break
 			}
 		}
 	}
@@ -642,7 +961,15 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 			})
 			return results, nil
 		}
-		for _, item := range items {
+		for i, item := range items {
+			if itemErrs[i] != nil {
+				results = append(results, sdk.Result{
+					Item:   item.itemID(),
+					Status: sdk.StatusFailed,
+					Error:  itemErrs[i].Error(),
+				})
+				continue
+			}
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
@@ -656,9 +983,25 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 		return nil, err
 	}
 
-	st, err := a.loadOwnership()
+	unlock, err := a.lockOwnership()
 	if err != nil {
 		return nil, err
+	}
+	st, err := a.loadOwnership()
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+
+	itemDupErrs, settingsDupErr := a.checkDuplicateDevExSources(settings.Sources, items, itemErrs, st)
+	if settingsDupErr != nil {
+		unlock()
+		return nil, settingsDupErr
+	}
+	for i, dupErr := range itemDupErrs {
+		if dupErr != nil && itemErrs[i] == nil {
+			itemErrs[i] = dupErr
+		}
 	}
 
 	sourcesChanged := false
@@ -677,13 +1020,23 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 			if stateDirty {
 				_ = a.saveOwnership(st)
 			}
+			unlock()
 			return nil, fmt.Errorf("apply settings source %s: %w", src.Name, applyErr)
 		}
 	}
 
 	results := make([]sdk.Result, 0, max(len(items), 1))
-	for _, item := range items {
+	anySucceeded := len(settings.Sources) > 0
+	for i, item := range items {
 		id := item.itemID()
+		if itemErrs[i] != nil {
+			results = append(results, sdk.Result{
+				Item:   id,
+				Status: sdk.StatusFailed,
+				Error:  itemErrs[i].Error(),
+			})
+			continue
+		}
 		var itemChanges []sdk.Change
 		var itemErr error
 		allSkipped := len(item.Sources) > 0
@@ -715,6 +1068,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 			})
 			continue
 		}
+		anySucceeded = true
 		status := sdk.StatusInstalled
 		if allSkipped && len(itemChanges) > 0 {
 			status = sdk.StatusSkipped
@@ -728,9 +1082,11 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 
 	if stateDirty {
 		if err := a.saveOwnership(st); err != nil {
+			unlock()
 			return results, err
 		}
 	}
+	unlock()
 
 	if len(items) == 0 && len(settings.Sources) > 0 {
 		results = append(results, sdk.Result{
@@ -740,8 +1096,19 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 		})
 	}
 
-	if err := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged); err != nil {
-		return results, err
+	if anySucceeded {
+		if err := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			for i := range results {
+				if results[i].Status != sdk.StatusFailed {
+					results[i].Status = sdk.StatusFailed
+					results[i].Error = err.Error()
+				}
+			}
+			return results, nil
+		}
 	}
 
 	return results, nil
@@ -762,11 +1129,13 @@ func (a *APTInstaller) handleRemoveRepository(ctx context.Context, cc *sdk.Comma
 			return nil, fmt.Errorf("repository validation failed: %w", err)
 		}
 	}
-	for _, item := range items {
+	itemErrs := make([]error, len(items))
+	for i, item := range items {
 		totalSources += len(item.Sources)
 		for _, src := range item.Sources {
 			if err := validateSourceName(src.Name); err != nil {
-				return nil, fmt.Errorf("repository validation failed: %w", err)
+				itemErrs[i] = fmt.Errorf("repository validation failed: %w", err)
+				break
 			}
 		}
 	}
@@ -784,7 +1153,15 @@ func (a *APTInstaller) handleRemoveRepository(ctx context.Context, cc *sdk.Comma
 			})
 			return results, nil
 		}
-		for _, item := range items {
+		for i, item := range items {
+			if itemErrs[i] != nil {
+				results = append(results, sdk.Result{
+					Item:   item.itemID(),
+					Status: sdk.StatusFailed,
+					Error:  itemErrs[i].Error(),
+				})
+				continue
+			}
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
@@ -798,8 +1175,13 @@ func (a *APTInstaller) handleRemoveRepository(ctx context.Context, cc *sdk.Comma
 		return nil, err
 	}
 
+	unlock, err := a.lockOwnership()
+	if err != nil {
+		return nil, err
+	}
 	st, err := a.loadOwnership()
 	if err != nil {
+		unlock()
 		return nil, err
 	}
 
@@ -812,32 +1194,42 @@ func (a *APTInstaller) handleRemoveRepository(ctx context.Context, cc *sdk.Comma
 		if dirty {
 			stateDirty = true
 		}
-		if len(ch) > 0 {
+		removed := hasRemovedChange(ch)
+		if removed {
 			anyRemoved = true
 		}
 		res := sdk.Result{Item: settingsSourceOwner, Status: sdk.StatusRemoved, Changes: ch}
 		if rmErr != nil {
 			res.Status = sdk.StatusFailed
 			res.Error = rmErr.Error()
-		} else if len(ch) == 0 {
+		} else if !removed {
 			res.Status = sdk.StatusNotInstalled
 		}
 		results = append(results, res)
 	} else {
-		for _, item := range items {
+		for i, item := range items {
 			id := item.itemID()
+			if itemErrs[i] != nil {
+				results = append(results, sdk.Result{
+					Item:   id,
+					Status: sdk.StatusFailed,
+					Error:  itemErrs[i].Error(),
+				})
+				continue
+			}
 			ch, dirty, rmErr := a.removeSourcesForItem(ctx, id, item.Sources, st)
 			if dirty {
 				stateDirty = true
 			}
-			if len(ch) > 0 {
+			removed := hasRemovedChange(ch)
+			if removed {
 				anyRemoved = true
 			}
 			res := sdk.Result{Item: id, Status: sdk.StatusRemoved, Changes: ch}
 			if rmErr != nil {
 				res.Status = sdk.StatusFailed
 				res.Error = rmErr.Error()
-			} else if len(ch) == 0 {
+			} else if !removed {
 				res.Status = sdk.StatusNotInstalled
 			}
 			results = append(results, res)
@@ -846,9 +1238,12 @@ func (a *APTInstaller) handleRemoveRepository(ctx context.Context, cc *sdk.Comma
 
 	if stateDirty {
 		if err := a.saveOwnership(st); err != nil {
+			unlock()
 			return results, err
 		}
 	}
+	unlock()
+
 	if anyRemoved && !settings.SkipUpdate {
 		updateArgs := append(append([]string{}, getOpts...), "update")
 		if err := a.execMutation(ctx, cc, "update", updateArgs...); err != nil {

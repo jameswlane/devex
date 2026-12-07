@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -50,6 +51,44 @@ func (s *ownershipState) isOwned(path string) bool {
 	}
 	entry, ok := s.Files[filepath.Clean(path)]
 	return ok && entry != nil && len(entry.Owners) > 0
+}
+
+func (s *ownershipState) entryFor(path string) *ownedFile {
+	if s == nil {
+		return nil
+	}
+	return s.Files[filepath.Clean(path)]
+}
+
+// otherOwners returns every recorded owner of path other than owner.
+func (s *ownershipState) otherOwners(path, owner string) []string {
+	entry := s.entryFor(path)
+	if entry == nil || len(entry.Owners) == 0 {
+		return nil
+	}
+	normOwner := normalizeOwner(owner)
+	var others []string
+	for _, existing := range entry.Owners {
+		if existing != normOwner {
+			others = append(others, existing)
+		}
+	}
+	return others
+}
+
+// hasOwner inspects path without modifying ownership state, reporting whether
+// owner is recorded, how many owners would remain if owner were dropped, and
+// the stored entry.
+func (s *ownershipState) hasOwner(path, owner string) (isOwner bool, remainingIfDropped int, entry *ownedFile) {
+	entry = s.entryFor(path)
+	if entry == nil || len(entry.Owners) == 0 {
+		return false, 0, nil
+	}
+	normOwner := normalizeOwner(owner)
+	if !slices.Contains(entry.Owners, normOwner) {
+		return false, len(entry.Owners), entry
+	}
+	return true, len(entry.Owners) - 1, entry
 }
 
 func (s *ownershipState) record(path, owner, digest string) bool {
@@ -113,6 +152,39 @@ func (a *APTInstaller) resolveOwnershipPath() (string, error) {
 		return "", fmt.Errorf("resolve ownership state path: %w", err)
 	}
 	return filepath.Join(paths.Data, "package-manager-apt", "ownership.json"), nil
+}
+
+// lockOwnership acquires an exclusive flock on a sibling .lock file so
+// concurrent devex runs serialize read -> mutate -> save of ownership.json.
+func (a *APTInstaller) lockOwnership() (func(), error) {
+	path, err := a.resolveOwnershipPath()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create ownership lock directory %s: %w", dir, err)
+	}
+	lockPath := path + ".lock"
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open ownership lock %s: %w", lockPath, err)
+	}
+	for {
+		err = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		_ = lockFile.Close()
+		return nil, fmt.Errorf("acquire ownership lock %s: %w", lockPath, err)
+	}
+	return func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = lockFile.Close()
+	}, nil
 }
 
 func (a *APTInstaller) loadOwnership() (*ownershipState, error) {

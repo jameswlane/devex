@@ -427,22 +427,36 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 			return nil, fmt.Errorf("invalid settings source: %w", err)
 		}
 	}
-	for _, item := range items {
+	itemSourceErr := make([]error, len(items))
+	for i, item := range items {
 		for _, src := range item.Sources {
 			if err := a.validateAPTSource(src); err != nil {
-				return nil, fmt.Errorf("invalid source for %s: %w", item.itemID(), err)
+				itemSourceErr[i] = fmt.Errorf("invalid source for %s: %w", item.itemID(), err)
+				break
 			}
+		}
+		if itemSourceErr[i] != nil {
+			continue
 		}
 		for _, line := range item.Debconf {
 			if err := validateDebconfLine(line); err != nil {
-				return nil, fmt.Errorf("invalid debconf preseed for %s: %w", item.itemID(), err)
+				itemSourceErr[i] = fmt.Errorf("invalid debconf preseed for %s: %w", item.itemID(), err)
+				break
 			}
 		}
 	}
 
 	if cc.Options.DryRun {
 		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
+		for i, item := range items {
+			if itemSourceErr[i] != nil {
+				results = append(results, sdk.Result{
+					Item:   item.itemID(),
+					Status: sdk.StatusFailed,
+					Error:  itemSourceErr[i].Error(),
+				})
+				continue
+			}
 			changes := a.plannedSourceChanges(item.Sources, "create")
 			changes = append(changes, packageChanges(item.effectivePackages(), "install")...)
 			results = append(results, sdk.Result{
@@ -458,63 +472,82 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		return nil, err
 	}
 
-	// Step (a): apply settings sources and every item's sources + keys + pins.
+	// Step (a): apply settings sources and every valid item's sources + keys + pins.
 	hasAnySources := len(settings.Sources) > 0
-	for _, item := range items {
-		if len(item.Sources) > 0 {
+	for i, item := range items {
+		if itemSourceErr[i] == nil && len(item.Sources) > 0 {
 			hasAnySources = true
 			break
 		}
 	}
-	var st *ownershipState
-	if hasAnySources {
-		st, err = a.loadOwnership()
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	sourcesChanged := false
-	stateDirty := false
-	for _, src := range settings.Sources {
-		_, mod, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
-		if dirty {
-			stateDirty = true
-		}
-		if mod {
-			sourcesChanged = true
-		}
-		if applyErr != nil {
-			if stateDirty {
-				_ = a.saveOwnership(st)
-			}
-			return nil, fmt.Errorf("apply settings source %s: %w", src.Name, applyErr)
-		}
-	}
-
 	itemSourceChanges := make([][]sdk.Change, len(items))
-	itemSourceErr := make([]error, len(items))
-	for i, item := range items {
-		id := item.itemID()
-		for _, src := range item.Sources {
-			ch, mod, dirty, applyErr := a.applySource(ctx, cc, id, src, st)
+	if hasAnySources {
+		unlock, lockErr := a.lockOwnership()
+		if lockErr != nil {
+			return nil, lockErr
+		}
+		st, loadErr := a.loadOwnership()
+		if loadErr != nil {
+			unlock()
+			return nil, loadErr
+		}
+		itemDupErrs, settingsDupErr := a.checkDuplicateDevExSources(settings.Sources, items, itemSourceErr, st)
+		if settingsDupErr != nil {
+			unlock()
+			return nil, settingsDupErr
+		}
+		for i, dupErr := range itemDupErrs {
+			if dupErr != nil && itemSourceErr[i] == nil {
+				itemSourceErr[i] = dupErr
+			}
+		}
+
+		stateDirty := false
+		for _, src := range settings.Sources {
+			_, mod, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
 			if dirty {
 				stateDirty = true
 			}
 			if mod {
 				sourcesChanged = true
 			}
-			itemSourceChanges[i] = append(itemSourceChanges[i], ch...)
 			if applyErr != nil {
-				itemSourceErr[i] = fmt.Errorf("prepare APT source %s: %w", src.Name, applyErr)
-				break
+				if stateDirty {
+					_ = a.saveOwnership(st)
+				}
+				unlock()
+				return nil, fmt.Errorf("apply settings source %s: %w", src.Name, applyErr)
 			}
 		}
-	}
-	if stateDirty {
-		if err := a.saveOwnership(st); err != nil {
-			return nil, err
+
+		for i, item := range items {
+			if itemSourceErr[i] != nil {
+				continue
+			}
+			id := item.itemID()
+			for _, src := range item.Sources {
+				ch, mod, dirty, applyErr := a.applySource(ctx, cc, id, src, st)
+				if dirty {
+					stateDirty = true
+				}
+				if mod {
+					sourcesChanged = true
+				}
+				itemSourceChanges[i] = append(itemSourceChanges[i], ch...)
+				if applyErr != nil {
+					itemSourceErr[i] = fmt.Errorf("prepare APT source %s: %w", src.Name, applyErr)
+					break
+				}
+			}
 		}
+		if stateDirty {
+			if saveErr := a.saveOwnership(st); saveErr != nil {
+				unlock()
+				return nil, saveErr
+			}
+		}
+		unlock()
 	}
 
 	// Pre-check which packages are already installed via dpkg-query.
@@ -555,7 +588,23 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	// Step (c): run apt-get update once when a source changed or lists are stale/unpopulated.
 	if len(packagesToInstall) > 0 || sourcesChanged || settings.Update {
 		if err := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged); err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			results := make([]sdk.Result, 0, len(items))
+			for i, item := range items {
+				msg := err.Error()
+				if itemSourceErr[i] != nil {
+					msg = itemSourceErr[i].Error()
+				}
+				results = append(results, sdk.Result{
+					Item:    item.itemID(),
+					Status:  sdk.StatusFailed,
+					Changes: itemSourceChanges[i],
+					Error:   msg,
+				})
+			}
+			return results, nil
 		}
 	}
 
@@ -753,17 +802,27 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range items {
+	itemValidationErr := make([]error, len(items))
+	for i, item := range items {
 		for _, src := range item.Sources {
 			if err := validateSourceName(src.Name); err != nil {
-				return nil, fmt.Errorf("invalid source for %s: %w", item.itemID(), err)
+				itemValidationErr[i] = fmt.Errorf("invalid source for %s: %w", item.itemID(), err)
+				break
 			}
 		}
 	}
 
 	if cc.Options.DryRun {
 		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
+		for i, item := range items {
+			if itemValidationErr[i] != nil {
+				results = append(results, sdk.Result{
+					Item:   item.itemID(),
+					Status: sdk.StatusFailed,
+					Error:  itemValidationErr[i].Error(),
+				})
+				continue
+			}
 			changes := packageChanges(item.effectivePackages(), "remove")
 			changes = append(changes, a.plannedSourceChanges(item.Sources, "remove")...)
 			results = append(results, sdk.Result{
@@ -782,6 +841,9 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	seen := make(map[string]bool)
 	itemHasInstalled := make([]bool, len(items))
 	for i, item := range items {
+		if itemValidationErr[i] != nil {
+			continue
+		}
 		for _, pkg := range item.effectivePackages() {
 			installed, err := a.isPackageInstalled(pkg)
 			if err != nil {
@@ -820,16 +882,23 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	}
 
 	hasSources := false
-	for _, item := range items {
-		if len(item.Sources) > 0 {
+	for i, item := range items {
+		if itemValidationErr[i] == nil && len(item.Sources) > 0 {
 			hasSources = true
 			break
 		}
 	}
 	var st *ownershipState
+	var unlock func()
 	if hasSources {
+		var lockErr error
+		unlock, lockErr = a.lockOwnership()
+		if lockErr != nil {
+			return nil, lockErr
+		}
 		st, err = a.loadOwnership()
 		if err != nil {
+			unlock()
 			return nil, err
 		}
 	}
@@ -838,6 +907,14 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	results := make([]sdk.Result, 0, len(items))
 	for i, item := range items {
 		id := item.itemID()
+		if itemValidationErr[i] != nil {
+			results = append(results, sdk.Result{
+				Item:   id,
+				Status: sdk.StatusFailed,
+				Error:  itemValidationErr[i].Error(),
+			})
+			continue
+		}
 		var changes []sdk.Change
 		if itemHasInstalled[i] {
 			changes = append(changes, packageChanges(item.effectivePackages(), "removed")...)
@@ -860,10 +937,11 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 			})
 			continue
 		}
-		if !itemHasInstalled[i] && len(changes) == 0 {
+		if !itemHasInstalled[i] && !hasRemovedChange(changes) {
 			results = append(results, sdk.Result{
-				Item:   id,
-				Status: sdk.StatusNotInstalled,
+				Item:    id,
+				Status:  sdk.StatusNotInstalled,
+				Changes: changes,
 			})
 			continue
 		}
@@ -876,8 +954,14 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 
 	if stateDirty {
 		if err := a.saveOwnership(st); err != nil {
+			if unlock != nil {
+				unlock()
+			}
 			return results, err
 		}
+	}
+	if unlock != nil {
+		unlock()
 	}
 
 	if len(packagesToRemove) > 0 {

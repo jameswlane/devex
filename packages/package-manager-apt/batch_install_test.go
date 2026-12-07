@@ -347,7 +347,7 @@ var _ = Describe("APT batch install, freshness, debconf, get_options, and owners
 
 		sourcePath := filepath.Join(etcDir, "sources.list.d", "shared-repo.sources")
 		keyPath := filepath.Join(etcDir, "keyrings", "shared-repo.gpg")
-		pinPath := filepath.Join(etcDir, "preferences.d", "shared-repo")
+		pinPath := filepath.Join(etcDir, "preferences.d", "shared-repo.pref")
 		Expect(sourcePath).To(BeAnExistingFile())
 		Expect(keyPath).To(BeAnExistingFile())
 		Expect(pinPath).To(BeAnExistingFile())
@@ -360,6 +360,9 @@ var _ = Describe("APT batch install, freshness, debconf, get_options, and owners
 		Expect(err).NotTo(HaveOccurred())
 		Expect(unA.Results[0].Changes).To(Equal([]sdk.Change{
 			{Kind: "package", Action: "removed", Name: "pkg-a"},
+			{Kind: "apt-source", Action: "skipped", Name: sourcePath, Detail: map[string]any{"reason": "shared"}},
+			{Kind: "apt-pin", Action: "skipped", Name: pinPath, Detail: map[string]any{"reason": "shared"}},
+			{Kind: "apt-keyring", Action: "skipped", Name: keyPath, Detail: map[string]any{"reason": "shared"}},
 		}))
 		Expect(sourcePath).To(BeAnExistingFile())
 		Expect(keyPath).To(BeAnExistingFile())
@@ -414,6 +417,8 @@ var _ = Describe("APT batch install, freshness, debconf, get_options, and owners
 		Expect(err).NotTo(HaveOccurred())
 		Expect(unResp.Results[0].Changes).To(Equal([]sdk.Change{
 			{Kind: "package", Action: "removed", Name: "custom-pkg"},
+			{Kind: "apt-source", Action: "skipped", Name: sourcePath, Detail: map[string]any{"reason": "modified"}},
+			{Kind: "apt-keyring", Action: "skipped", Name: keyPath, Detail: map[string]any{"reason": "referenced"}},
 		}))
 		Expect(sourcePath).To(BeAnExistingFile())
 		Expect(keyPath).To(BeAnExistingFile())

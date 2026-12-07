@@ -127,7 +127,7 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 
 		keyPath := filepath.Join(etcDir, "keyrings", "github-cli.gpg")
 		sourcePath := filepath.Join(etcDir, "sources.list.d", "github-cli.sources")
-		pinPath := filepath.Join(etcDir, "preferences.d", "github-cli")
+		pinPath := filepath.Join(etcDir, "preferences.d", "github-cli.pref")
 
 		Expect(resp.Results[0].Changes).To(Equal([]sdk.Change{
 			{Kind: "apt-keyring", Action: "created", Name: keyPath},
@@ -293,11 +293,13 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 	})
 
-	It("leaves a pre-existing unowned keyring untouched and never deletes it on remove-repository", func() {
+	It("leaves a verified pre-existing unowned keyring untouched and never deletes it on remove-repository", func() {
 		keyringsDir := filepath.Join(etcDir, "keyrings")
 		Expect(os.MkdirAll(keyringsDir, 0o755)).To(Succeed())
 		keyPath := filepath.Join(keyringsDir, "vendor.gpg")
-		userKeyBytes := []byte("user-managed-keyring-bytes")
+		var userKeyBuf bytes.Buffer
+		Expect(pinned.Serialize(&userKeyBuf)).To(Succeed())
+		userKeyBytes := userKeyBuf.Bytes()
 		Expect(os.WriteFile(keyPath, userKeyBytes, 0o644)).To(Succeed())
 
 		src := main.APTSource{

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -99,10 +100,26 @@ func (a *APTInstaller) validateAPTSource(src APTSource) error {
 	if len(src.Suites) == 0 {
 		return fmt.Errorf("source %q: suites cannot be empty", src.Name)
 	}
+	hasFlatSuite := false
+	hasNonFlatSuite := false
 	for _, suite := range src.Suites {
 		if err := validateDeb822Token("suite", suite, true); err != nil {
 			return fmt.Errorf("source %q: %w", src.Name, err)
 		}
+		if strings.HasSuffix(suite, "/") {
+			hasFlatSuite = true
+		} else {
+			hasNonFlatSuite = true
+		}
+	}
+	if hasFlatSuite && hasNonFlatSuite {
+		return fmt.Errorf("source %q: cannot mix flat suites ending in '/' with non-flat suites", src.Name)
+	}
+	if hasFlatSuite && len(src.Components) > 0 {
+		return fmt.Errorf("source %q: components must be empty for flat repositories whose suites end in '/'", src.Name)
+	}
+	if !hasFlatSuite && len(src.Components) == 0 {
+		return fmt.Errorf("source %q: components cannot be empty unless every suite ends in '/'", src.Name)
 	}
 	for _, comp := range src.Components {
 		if err := validateDeb822Token("component", comp, false); err != nil {
@@ -303,9 +320,8 @@ func (a *APTInstaller) validateKeyURL(keyURL string) error {
 	if hasForbiddenControlOrLineBreak(keyURL) {
 		return fmt.Errorf("key URL contains invalid characters")
 	}
-	dangerousChars := []string{";", "&", "|", "$", "`", "(", ")", "{", "}", "<", ">", "~", "\\n", "\\r", " ", "\t"}
-	for _, char := range dangerousChars {
-		if strings.Contains(keyURL, char) {
+	for _, r := range keyURL {
+		if unicode.IsSpace(r) {
 			return fmt.Errorf("key URL contains invalid characters")
 		}
 	}
@@ -316,8 +332,17 @@ func (a *APTInstaller) validateKeyURL(keyURL string) error {
 	if parsedURL.Scheme != "https" {
 		return fmt.Errorf("key URL %q must use HTTPS", keyURL)
 	}
-	if parsedURL.Host == "" || strings.Contains(parsedURL.Host, "..") {
+	if parsedURL.User != nil {
+		return fmt.Errorf("key URL cannot contain userinfo")
+	}
+	if parsedURL.Host == "" || parsedURL.Hostname() == "" || strings.Contains(parsedURL.Host, "..") {
 		return fmt.Errorf("URL must have a valid hostname")
+	}
+	if port := parsedURL.Port(); port != "" {
+		portNum, portErr := strconv.Atoi(port)
+		if portErr != nil || portNum < 1 || portNum > 65535 {
+			return fmt.Errorf("key URL has invalid port %q", port)
+		}
 	}
 	blockedDomains := []string{
 		"nonexistent.invalid",

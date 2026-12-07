@@ -259,11 +259,11 @@ var _ = Describe("APT Error Scenarios", func() {
 			It("should handle source validation failures", func() {
 				const fp = "7F38BBB59D064DBCB3D84D725612B36462313325"
 				sources := []main.APTSource{
-					{Name: "valid1", URI: "https://valid.com/repo", Suites: []string{"main"}, KeyURL: "https://valid.com/key.gpg", KeyFingerprint: fp},
-					{Name: "bad-uri", URI: "invalid repo string", Suites: []string{"main"}, KeyURL: "https://valid.com/key.gpg", KeyFingerprint: fp},
-					{Name: "valid2", URI: "https://valid2.com/repo", Suites: []string{"stable"}, KeyURL: "https://valid2.com/key.gpg", KeyFingerprint: fp},
+					{Name: "valid1", URI: "https://valid.com/repo", Suites: []string{"main"}, Components: []string{"main"}, KeyURL: "https://valid.com/key.gpg", KeyFingerprint: fp},
+					{Name: "bad-uri", URI: "invalid repo string", Suites: []string{"main"}, Components: []string{"main"}, KeyURL: "https://valid.com/key.gpg", KeyFingerprint: fp},
+					{Name: "valid2", URI: "https://valid2.com/repo", Suites: []string{"stable"}, Components: []string{"main"}, KeyURL: "https://valid2.com/key.gpg", KeyFingerprint: fp},
 					{},
-					{Name: "valid3", URI: "https://valid3.com/repo", Suites: []string{"focal"}, KeyURL: "https://valid3.com/key.gpg", KeyFingerprint: fp},
+					{Name: "valid3", URI: "https://valid3.com/repo", Suites: []string{"./"}, KeyURL: "https://valid3.com/key.gpg", KeyFingerprint: fp},
 				}
 
 				validCount := 0
