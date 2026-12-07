@@ -6,10 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -332,5 +335,403 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(executor.name).To(Equal("package-manager-apk"))
 		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
 		Expect(itemIDs(executor.req)).To(Equal([]string{"git"}))
+	})
+
+	It("forwards raw provider sections untouched for install, is-installed, and uninstall", func() {
+		executor := &recordingPluginExecutor{
+			resp: sdk.Response{Results: []sdk.Result{{Item: "GitHub CLI", Status: sdk.StatusInstalled}}},
+		}
+		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
+
+		providerSection := map[string]any{
+			"packages": []string{"gh"},
+			"sources": []map[string]any{{
+				"name":            "github-cli",
+				"uri":             "https://cli.github.com/packages",
+				"suites":          []string{"stable"},
+				"components":      []string{"main"},
+				"key_url":         "https://cli.github.com/packages/githubcli-archive-keyring.gpg",
+				"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+			}},
+			"debconf":      []string{"gh gh/example boolean false"},
+			"opaque_field": map[string]any{"nested": "kept-verbatim"},
+		}
+
+		Expect(installer.InstallItem(context.Background(), "GitHub CLI", providerSection)).To(Succeed())
+		Expect(executor.name).To(Equal("package-manager-apt"))
+		Expect(executor.req.Command).To(Equal(sdk.CommandInstall))
+		Expect(executor.req.Items).To(HaveLen(1))
+		var decoded map[string]any
+		Expect(json.Unmarshal(executor.req.Items[0], &decoded)).To(Succeed())
+		Expect(decoded["id"]).To(Equal("GitHub CLI"))
+		Expect(decoded["packages"]).To(Equal([]any{"gh"}))
+		Expect(decoded["debconf"]).To(Equal([]any{"gh gh/example boolean false"}))
+		Expect(decoded["opaque_field"]).To(Equal(map[string]any{"nested": "kept-verbatim"}))
+		Expect(decoded["sources"]).To(HaveLen(1))
+
+		installed, err := installer.IsInstalledItem("GitHub CLI", providerSection)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installed).To(BeTrue())
+		Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+
+		_, err = installer.UninstallItem(context.Background(), "GitHub CLI", providerSection)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
+		Expect(string(executor.req.Items[0])).To(ContainSubstring(`"key_fingerprint":"7F38BBB59D064DBCB3D84D725612B36462313325"`))
+
+		req, err := BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{{
+			Name:    "GitHub CLI",
+			Install: []types.InstallOption{{Provider: "apt", Config: providerSection}},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Items).To(HaveLen(1))
+		Expect(string(req.Items[0])).To(ContainSubstring(`"opaque_field":{"nested":"kept-verbatim"}`))
+	})
+})
+
+type schemaValidatingExecutor struct {
+	version        string
+	schemaJSON     json.RawMessage
+	schemaErr      error
+	store          *pluginschema.Store
+	pluginSettings map[string]map[string]any
+	runCalls       []sdk.Request
+	runResp        sdk.Response
+	runErr         error
+	// runBinary, when set, runs requests through the real SDK transport.
+	runBinary string
+}
+
+func (e *schemaValidatingExecutor) PluginSettings(pluginName string) map[string]any {
+	if e.pluginSettings == nil {
+		return nil
+	}
+	return e.pluginSettings[pluginName]
+}
+
+func newSchemaValidatingExecutor(homeDir, pluginName, version string, schemaJSON json.RawMessage, schemaErr error) *schemaValidatingExecutor {
+	e := &schemaValidatingExecutor{
+		version:    version,
+		schemaJSON: schemaJSON,
+		schemaErr:  schemaErr,
+	}
+	e.store = pluginschema.NewStore(homeDir, e)
+	return e
+}
+
+func (e *schemaValidatingExecutor) Schemas() *pluginschema.Store { return e.store }
+
+func (e *schemaValidatingExecutor) InstalledPlugins(_ context.Context) map[string]sdk.PluginMetadata {
+	return map[string]sdk.PluginMetadata{
+		"package-manager-apt": {
+			PluginInfo: sdk.PluginInfo{Name: "package-manager-apt", Version: e.version},
+			Path:       "/fake/devex-plugin-package-manager-apt",
+		},
+	}
+}
+
+func (e *schemaValidatingExecutor) RunInstalledPlugin(_ context.Context, _ string, req sdk.Request, _ sdk.PluginRunOptions) (sdk.Response, error) {
+	if req.Command == sdk.CommandSchema {
+		if e.schemaErr != nil {
+			return sdk.Response{}, e.schemaErr
+		}
+		return sdk.Response{Results: []sdk.Result{{Item: "schema", Status: sdk.StatusInstalled, Data: e.schemaJSON}}}, nil
+	}
+	return sdk.Response{}, nil
+}
+
+func (e *schemaValidatingExecutor) RunPlugin(ctx context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+	e.runCalls = append(e.runCalls, req)
+	if e.runBinary != "" {
+		return sdk.RunBinary(ctx, e.runBinary, req, nil, sdk.PluginRunOptions{})
+	}
+	return e.runResp, e.runErr
+}
+
+var _ = Describe("Structured provider item schema validation before dispatch (Item 1)", func() {
+	It("fails items with unknown fields against an old cached plugin schema without dispatching them", func() {
+		// Simulate an older package-manager-apt that only knows id, packages, and options.
+		oldSchema := json.RawMessage(`{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"id": {"type": "string"},
+						"packages": {"type": "array", "items": {"type": "string"}},
+						"options": {"type": "object"}
+					}
+				}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.2.0", oldSchema, nil)
+		exec.runResp = sdk.Response{Results: []sdk.Result{{Item: "jq", Status: sdk.StatusInstalled}}}
+
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		ghItem, err := BuildProviderItem("GitHub CLI", map[string]any{
+			"packages": []string{"gh"},
+			"sources":  []map[string]any{{"name": "github-cli"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		req := sdk.NewRequest(sdk.CommandInstall)
+		req.Items = []json.RawMessage{jqItem, ghItem}
+
+		resp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(`package-manager-apt 0.2.0 does not understand "sources"`))
+		Expect(err.Error()).To(ContainSubstring("devex plugin update package-manager-apt"))
+
+		// Only jq was dispatched to the old plugin; GitHub CLI was never sent.
+		Expect(exec.runCalls).To(HaveLen(1))
+		Expect(exec.runCalls[0].Items).To(HaveLen(1))
+		Expect(string(exec.runCalls[0].Items[0])).To(ContainSubstring(`"id":"jq"`))
+
+		jqRes, ok := resp.ResultFor("jq")
+		Expect(ok).To(BeTrue())
+		Expect(jqRes.Status).To(Equal(sdk.StatusInstalled))
+		ghRes, ok := resp.ResultFor("GitHub CLI")
+		Expect(ok).To(BeTrue())
+		Expect(ghRes.Status).To(Equal(sdk.StatusFailed))
+		Expect(ghRes.Error).To(ContainSubstring("devex plugin update package-manager-apt"))
+	})
+
+	It("fails all items without dispatching when the installed plugin publishes no item schema", func() {
+		settingsOnlySchema := json.RawMessage(`{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type": "object",
+			"properties": {
+				"settings": {"type": "object", "properties": {"yes": {"type": "boolean"}}}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.1.0", settingsOnlySchema, nil)
+		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: exec, ctx: context.Background()}
+
+		err := installer.InstallItem(context.Background(), "GitHub CLI", map[string]any{
+			"packages": []string{"gh"},
+			"sources":  []map[string]any{{"name": "github-cli"}},
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("package-manager-apt 0.1.0"))
+		Expect(err.Error()).To(ContainSubstring("publishes no item schema"))
+		Expect(err.Error()).To(ContainSubstring("devex plugin update package-manager-apt"))
+		Expect(exec.runCalls).To(BeEmpty())
+	})
+
+	It("rejects configured plugins.package-manager-apt.sources against an old plugin whose settings schema omits sources", func() {
+		oldAptSchema := json.RawMessage(`{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"id": {"type": "string"},
+						"packages": {"type": "array", "items": {"type": "string"}}
+					}
+				},
+				"settings": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"yes": {"type": "boolean"},
+						"update": {"type": "boolean"},
+						"skip_update": {"type": "boolean"}
+					}
+				}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.2.0", oldAptSchema, nil)
+		exec.pluginSettings = map[string]map[string]any{
+			"package-manager-apt": {
+				"sources": []map[string]any{{
+					"name": "corp",
+					"uri":  "https://packages.corp.example/apt",
+				}},
+			},
+		}
+
+		// With items (e.g., regular apt install): fails with update-the-plugin error and never dispatches.
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandInstall)
+		req.Items = []json.RawMessage{jqItem}
+
+		resp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(`package-manager-apt 0.2.0 does not understand "sources"`))
+		Expect(err.Error()).To(ContainSubstring("devex plugin update package-manager-apt"))
+		Expect(exec.runCalls).To(BeEmpty())
+		jqRes, ok := resp.ResultFor("jq")
+		Expect(ok).To(BeTrue())
+		Expect(jqRes.Status).To(Equal(sdk.StatusFailed))
+
+		// With zero items (e.g., settings-only add-repository): also fails without dispatching.
+		emptyReq := sdk.NewRequest("add-repository")
+		_, err = dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", emptyReq, false)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(`package-manager-apt 0.2.0 does not understand "sources"`))
+		Expect(err.Error()).To(ContainSubstring("devex plugin update package-manager-apt"))
+		Expect(exec.runCalls).To(BeEmpty())
+	})
+
+	It("accepts string booleans from inline flags such as --update=false, as the SDK decodes them (round 4 item 9)", func() {
+		aptSchema := json.RawMessage(`{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"id": {"type": "string"},
+						"packages": {"type": "array", "items": {"type": "string"}}
+					}
+				},
+				"settings": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"update": {"type": "boolean"}
+					}
+				}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.3.0", aptSchema, nil)
+
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandInstall)
+		req.Items = []json.RawMessage{jqItem}
+		req.Settings = json.RawMessage(`{"update":"false"}`)
+
+		_, err = dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exec.runCalls).To(HaveLen(1))
+
+		// A string that is not a boolean is still rejected before dispatch.
+		bad := sdk.NewRequest(sdk.CommandInstall)
+		bad.Items = []json.RawMessage{jqItem}
+		bad.Settings = json.RawMessage(`{"update":"maybe"}`)
+		_, err = dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", bad, false)
+		Expect(err).To(HaveOccurred())
+		Expect(exec.runCalls).To(HaveLen(1))
+	})
+
+	It("keeps schema failures but reports no results for valid items when the plugin call for them returns nothing (round 4 item 4)", func() {
+		oldSchema := json.RawMessage(`{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"id": {"type": "string"},
+						"packages": {"type": "array", "items": {"type": "string"}}
+					}
+				}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.2.0", oldSchema, nil)
+		exec.runErr = errors.New("plugin crashed: signal: killed")
+
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		ghItem, err := BuildProviderItem("GitHub CLI", map[string]any{
+			"packages": []string{"gh"},
+			"sources":  []map[string]any{{"name": "github-cli"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest("add-repository")
+		req.Items = []json.RawMessage{jqItem, ghItem}
+
+		resp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).To(MatchError(ErrProviderNoResults))
+		Expect(err.Error()).To(Equal("plugin crashed: signal: killed"))
+		Expect(exec.runCalls).To(HaveLen(1))
+
+		// The schema failure stays; jq, which the plugin never answered for,
+		// gets no synthesized failure so the caller can retry it on its own.
+		ghRes, ok := resp.ResultFor("GitHub CLI")
+		Expect(ok).To(BeTrue())
+		Expect(ghRes.Status).To(Equal(sdk.StatusFailed))
+		Expect(ghRes.Error).To(ContainSubstring(`does not understand "sources"`))
+		_, ok = resp.ResultFor("jq")
+		Expect(ok).To(BeFalse())
+		Expect(resp.Results).To(HaveLen(1))
+	})
+
+	It("keeps valid items retryable when the real plugin process crashes before reporting results (round 5)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX shell plugin fixture")
+		}
+		oldSchema := json.RawMessage(`{
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {"id": {"type": "string"}, "packages": {"type": "array", "items": {"type": "string"}}}
+				}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.2.0", oldSchema, nil)
+		crash := filepath.Join(GinkgoT().TempDir(), "crash.sh")
+		Expect(os.WriteFile(crash, []byte("#!/bin/sh\necho 'panic: boom' >&2\nexit 2\n"), 0o700)).To(Succeed())
+		exec.runBinary = crash
+
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		ghItem, err := BuildProviderItem("GitHub CLI", map[string]any{
+			"packages": []string{"gh"},
+			"sources":  []map[string]any{{"name": "github-cli"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		// Mixed: the schema failure stays, the crashed valid item gets no result.
+		req := sdk.NewRequest("add-repository")
+		req.Items = []json.RawMessage{jqItem, ghItem}
+		resp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).To(MatchError(ErrProviderNoResults))
+		Expect(resp.Results).To(HaveLen(1))
+		_, ok := resp.ResultFor("jq")
+		Expect(ok).To(BeFalse())
+
+		// All valid: the SDK's synthesized failures are dropped and the error is
+		// marked, so a batch caller retries jq on its own instead of failing it.
+		only := sdk.NewRequest(sdk.CommandInstall)
+		only.Items = []json.RawMessage{jqItem}
+		onlyResp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", only, false)
+		Expect(err).To(MatchError(ErrProviderNoResults))
+		Expect(err).To(MatchError(ContainSubstring("panic: boom")))
+		Expect(onlyResp.Results).To(BeEmpty())
+	})
+
+	It("marks a plugin call that fails without results when every item passes the schema gate (round 4 item 4)", func() {
+		schema := json.RawMessage(`{
+			"type": "object",
+			"properties": {"item": {"type": "object", "properties": {"id": {"type": "string"}, "packages": {"type": "array"}}}}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.3.0", schema, nil)
+		exec.runErr = errors.New("exec: plugin not found")
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandInstall)
+		req.Items = []json.RawMessage{jqItem}
+
+		resp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).To(MatchError(ErrProviderNoResults))
+		Expect(err).To(MatchError(ContainSubstring("exec: plugin not found")))
+		Expect(resp.Results).To(BeEmpty())
 	})
 })

@@ -72,7 +72,7 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 			opt, ok := app.SelectedOptionForPlatform("linux", detected)
 			Expect(ok).To(BeTrue(), detected.Distribution)
 			Expect(opt.Provider).To(Equal("snap"), detected.Distribution)
-			Expect(opt.AptSources()).To(BeEmpty(), detected.Distribution)
+			Expect(opt.HasProviderSources()).To(BeFalse(), detected.Distribution)
 		}
 	})
 

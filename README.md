@@ -188,6 +188,11 @@ per plugin:
 
 ```yaml
 plugins:
+  package-manager-apt:
+    lists_max_age: 15m
+    get_options:
+      - "-o"
+      - "Acquire::ForceIPv4=true"
   package-manager-brew:
     cask: true
   package-manager-mise:

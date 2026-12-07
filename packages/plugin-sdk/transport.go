@@ -149,6 +149,11 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 	if runErr != nil {
 		decoded := decodeExecutionError(diagnostic.String(), runErr)
 		tail := strings.TrimSpace(diagnostic.String())
+		if len(resp.Results) == 0 {
+			// Every result below is synthesized; let callers tell a plugin
+			// that never answered from one that failed its items.
+			decoded = &noPluginResultsError{err: decoded}
+		}
 		synthesizeMissingFailures(&resp, req, decoded, tail)
 
 		var authErr *AuthorizationError
@@ -280,6 +285,20 @@ func ParseEvents(r io.Reader, onProgress func(ProgressEvent)) (Response, error) 
 		return resp, fmt.Errorf("scan plugin events: %w", err)
 	}
 	return resp, nil
+}
+
+// ErrNoPluginResults marks a RunBinary error where the plugin process failed
+// before reporting any result. Results in the response are then synthesized
+// by the SDK, so a caller can retry the items another way instead of treating
+// them as failed by the plugin.
+var ErrNoPluginResults = errors.New("plugin reported no results")
+
+type noPluginResultsError struct{ err error }
+
+func (e *noPluginResultsError) Error() string { return e.err.Error() }
+
+func (e *noPluginResultsError) Unwrap() []error {
+	return []error{ErrNoPluginResults, e.err}
 }
 
 func synthesizeMissingFailures(resp *Response, req Request, runErr error, stderrTail string) {

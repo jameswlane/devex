@@ -101,10 +101,8 @@ var _ = Describe("APT Package Manager", func() {
 		})
 
 		It("installs several batched items in a single apt-get transaction", func() {
-			recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "apt-cache", "dpkg-query")
-			recorder.Script("apt-cache", []string{"policy", "git"}, sdktest.Response{Stdout: "Candidate: 2.43\n"})
-			recorder.Script("apt-cache", []string{"policy", "curl"}, sdktest.Response{Stdout: "Candidate: 8.5\n"})
-			recorder.Script("apt-cache", []string{"policy", "jq"}, sdktest.Response{Stdout: "Candidate: 1.7\n"})
+			recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "dpkg-query")
+			plugin.SetListsDir(GinkgoT().TempDir())
 			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "git"}, sdktest.Response{Stdout: "install ok installed\t1:2.43.0-1\n"})
 			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "curl"}, sdktest.Response{Stdout: "install ok installed\t8.5.0-2\n"})
 			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "jq"}, sdktest.Response{Stdout: "install ok installed\t1.7.1-3\n"})
@@ -244,29 +242,40 @@ var _ = Describe("APT Package Manager", func() {
 		})
 
 		Context("add-repository command", func() {
-			It("should reject insufficient arguments", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").Build())
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("add-repository requires"))
+			It("allows no sources and applies the refresh rule", func() {
+				sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
+				listsDir := GinkgoT().TempDir()
+				plugin.SetListsDir(listsDir)
+				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").Unattended(true).Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(string(resp.Results[0].Data)).To(Equal(`{"lists":"refreshed"}`))
 			})
 
-			It("should reject incomplete fields", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
-					Item(main.APTItem{KeyURL: "https://example.com/key.gpg", KeyPath: "/tmp/test.gpg"}).Build())
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("add-repository requires"))
-			})
-
-			It("should validate repository strings with malicious content", func() {
+			It("should reject incomplete source fields", func() {
 				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 					Item(main.APTItem{
-						KeyURL:     "https://example.com/key.gpg",
-						KeyPath:    "/tmp/test.gpg",
-						SourceLine: "deb https://example.com/repo; rm -rf / main",
-						SourceFile: "/tmp/test.list",
+						Sources: []main.APTSource{{Name: "test", KeyURL: "https://example.com/key.gpg"}},
 					}).Build())
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("suspicious characters"))
+				Expect(err.Error()).To(ContainSubstring("repository validation failed"))
+			})
+
+			It("should validate source URIs with malicious content", func() {
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+					Item(main.APTItem{
+						Sources: []main.APTSource{{
+							Name:           "test",
+							URI:            "https://example.com/repo; rm -rf /",
+							Suites:         []string{"stable"},
+							Components:     []string{"main"},
+							KeyURL:         "https://example.com/key.gpg",
+							KeyFingerprint: "7F38BBB59D064DBCB3D84D725612B36462313325",
+						}},
+					}).Build())
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("invalid characters"))
 			})
 		})
 
@@ -277,11 +286,13 @@ var _ = Describe("APT Package Manager", func() {
 				Expect(err.Error()).To(ContainSubstring("remove-repository requires"))
 			})
 
-			It("should reject incomplete fields", func() {
+			It("should reject invalid source names", func() {
 				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remove-repository").
-					Item(main.APTItem{SourceFile: "/tmp/test.list"}).Build())
+					Item(main.APTItem{
+						Sources: []main.APTSource{{Name: "../etc/passwd"}},
+					}).Build())
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("remove-repository requires"))
+				Expect(err.Error()).To(ContainSubstring("plain file-name token"))
 			})
 		})
 	})
@@ -318,41 +329,49 @@ var _ = Describe("APT Package Manager", func() {
 			}
 		})
 
-		Context("Repository String Validation", func() {
-			maliciousRepoStrings := []string{
-				"deb https://example.com/repo; rm -rf / main",
-				"deb https://example.com/repo | evil_command main",
-				"deb https://example.com/repo && malicious_command main",
-				"deb https://example.com/repo $(whoami) main",
-				"deb https://example.com/repo `whoami` main",
+		Context("Deb822 Source Validation", func() {
+			maliciousURIs := []string{
+				"https://example.com/repo; rm -rf /",
+				"https://example.com/repo | evil_command",
+				"https://example.com/repo && malicious_command",
+				"https://example.com/repo $(whoami)",
+				"https://example.com/repo `whoami`",
+				"https://example.com/repo\nTypes: deb-src",
 			}
 
-			for _, malicious := range maliciousRepoStrings {
-				func(repo string) {
-					It("should reject repository string with injection attempt: "+repo, func() {
+			for _, malicious := range maliciousURIs {
+				func(uri string) {
+					It("should reject source URI with injection attempt: "+uri, func() {
 						_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 							Item(main.APTItem{
-								KeyURL:     "https://example.com/key.gpg",
-								KeyPath:    "/tmp/test.gpg",
-								SourceLine: repo,
-								SourceFile: "/tmp/test.list",
+								Sources: []main.APTSource{{
+									Name:           "test",
+									URI:            uri,
+									Suites:         []string{"stable"},
+									Components:     []string{"main"},
+									KeyURL:         "https://example.com/key.gpg",
+									KeyFingerprint: "7F38BBB59D064DBCB3D84D725612B36462313325",
+								}},
 							}).Build())
 						Expect(err).To(HaveOccurred())
-						Expect(err.Error()).To(ContainSubstring("suspicious characters"))
+						Expect(err.Error()).To(ContainSubstring("invalid characters"))
 					})
 				}(malicious)
 			}
 
-			It("should reject repository strings without required keywords", func() {
+			It("should reject source URI with unsupported scheme", func() {
 				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 					Item(main.APTItem{
-						KeyURL:     "https://example.com/key.gpg",
-						KeyPath:    "/tmp/test.gpg",
-						SourceLine: "invalid-url main",
-						SourceFile: "/tmp/test.list",
+						Sources: []main.APTSource{{
+							Name:           "test",
+							URI:            "ftp://example.com/repo",
+							Suites:         []string{"stable"},
+							KeyURL:         "https://example.com/key.gpg",
+							KeyFingerprint: "7F38BBB59D064DBCB3D84D725612B36462313325",
+						}},
 					}).Build())
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("missing required keywords"))
+				Expect(err.Error()).To(ContainSubstring("must use http or https"))
 			})
 		})
 	})

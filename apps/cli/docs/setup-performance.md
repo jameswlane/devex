@@ -11,13 +11,33 @@ after the transaction, once per app. Simple mise requests share `mise use --glob
 Batch failure falls back to individual app installs so unrelated apps can finish.
 Requests with options retain their individual installation behavior.
 
-Dependency graphs, pre-install hooks, conflicts, config files and themes retain
-ordered execution rather than eager batching. APT list refresh is attempted at
-most once in a run. Populated lists less than 15 minutes old are reused unless
-sources were written by the batch preparation. Override the age using
-`--apt-lists-max-age 30m`, `DEVEX_APT_LISTS_MAX_AGE=30m`, or
-`apt-lists-max-age: 30m` in configuration; `0` always refreshes.
-An update exceeding 20 seconds logs mirror and `Acquire::ForceIPv4` guidance.
+When every APT app in a run can join the combined install, that `install`
+request is the run's only APT plugin call: the plugin writes sources, refreshes
+at most once, verifies the indexes and installs, with no `skip_update`. A run
+that also has APT apps that must install on their own (including apps whose
+in-run prerequisites aren't installed yet), starts with a single
+`add-repository` preparation call carrying every APT app in the run
+(batch-eligible and per-app, with or without sources). The plugin merges
+`plugins.package-manager-apt.sources`, writes all effective sources, keys, and
+pins, runs `apt-get update` at most once according to the freshness rule,
+verifies package indexes for DevEx-configured sources, and reports explicit list
+state (`refreshed`, `fresh`, or `failed`). After a successful preparation, both
+the combined install of eligible APT apps (no pre-install hooks, no conflicts
+with apps in the run, and every in-run dependency already installed) and every per-app APT install send `skip_update: true`
+(the plugin still ignores `skip_update`, including a configured one, if an
+`install` or `add-repository` call itself writes a source/key/pin file). If preparation fails without results, DevEx omits
+`skip_update` and each app installs individually. Config files, themes, and
+post-install hooks do not block APT batching; they run in each app's own
+lifecycle after the batch. Mise and Flatpak batching keep the run-wide barrier
+check for dependencies, pre-install hooks, conflicts, config files, and themes.
+APT list refresh is attempted at most once in a run, even when
+`lists_max_age: "0"` or `update: true` is configured. Populated lists less than
+15 minutes old are reused unless sources were written or changed. Override the
+age under `plugins.package-manager-apt` in
+`~/.config/devex/config/plugins.yaml` using `lists_max_age: 30m` (`0` always
+refreshes). Extra `apt-get` options such as `get_options: ["-o", "Acquire::ForceIPv4=true"]`
+can also be configured in the same plugin block. An update exceeding 20 seconds
+logs mirror and `Acquire::ForceIPv4` guidance.
 
 Installation concurrency remains 1 by default. Use `--install-concurrency 2` to
 allow independent scheduled apps to overlap; package-manager locks and hook
@@ -58,7 +78,9 @@ CLI's non-interactive mode:
   `internal/commands/install.go`.
 - Interactive selection calls `tui.StartInstallation`; its worker calls
   `StreamingInstaller.InstallApps`, which invokes `preparePackageRun` and then
-  `prepareAptRun` (`internal/tui/manager_batch.go` and `apt_batch.go`).
+  `prepareProviderBatch` (`internal/tui/manager_batch.go`), delegating batched
+  APT source setup, list refresh, and package installation to
+  `package-manager-apt`.
 - By contrast, `install --non-interactive` selects `runPlainInstall`, and
   `setup --non-interactive` loops over `installers.InstallCrossPlatformApp` in
   `internal/commands/setup/automation.go`. Neither exercises the batched TUI

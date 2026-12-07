@@ -270,6 +270,16 @@ var initializeAutomatedPlugins = func(ctx context.Context, model *SetupModel) er
 	return err
 }
 
+// firstFailed returns the first of deps that failed, or "".
+func firstFailed(deps []string, failed map[string]bool) string {
+	for _, dep := range deps {
+		if failed[dep] {
+			return dep
+		}
+	}
+	return ""
+}
+
 // installAutomatedApp installs one app after the batch; tests replace it.
 var installAutomatedApp = installers.InstallCrossPlatformApp
 
@@ -295,14 +305,26 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		log.Warn("Batch package preparation failed; installing apps one at a time", "error", batchErr)
 	}
 	var failures []string
+	// Apps run in plan order (prerequisites first); an app whose in-run
+	// prerequisite failed is not installed.
+	inRunDeps := tui.InRunDependencies(apps)
+	failed := make(map[string]bool)
+	fail := func(name string, err error, format string) {
+		failed[name] = true
+		outcomes.Record(name, tui.OutcomeFailed, err)
+		failures = append(failures, fmt.Sprintf(format, name, err))
+	}
 	for _, app := range apps {
 		if alreadyInstalled[app.Name] || batch.Preinstalled[app.Name] {
 			outcomes.Record(app.Name, tui.OutcomeSkipped, nil)
 			continue
 		}
-		if err := batch.SourceErrors[app.Name]; err != nil {
-			outcomes.Record(app.Name, tui.OutcomeFailed, err)
-			failures = append(failures, fmt.Sprintf("failed to install %s: %v", app.Name, err))
+		if err := batch.BatchErrors[app.Name]; err != nil {
+			fail(app.Name, err, "failed to install %s: %v")
+			continue
+		}
+		if dep := firstFailed(inRunDeps[app.Name], failed); dep != "" {
+			fail(app.Name, fmt.Errorf("dependency %s failed", dep), "failed to install %s: %v")
 			continue
 		}
 		if err := tui.AuthorizeInstallation(ctx, []types.CrossPlatformApp{app}, false); err != nil {
@@ -310,14 +332,10 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		}
 		appCtx := ctx
 		if batch.BatchInstalled[app.Name] {
-			appCtx = installers.WithPackagesInstalled(ctx, app.Name)
-		} else if err := prepareAptSources(ctx, app, repo, settings); err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			outcomes.Record(app.Name, tui.OutcomeFailed, err)
-			failures = append(failures, fmt.Sprintf("failed to install %s: %v", app.Name, err))
-			continue
+			appCtx = installers.WithPackagesInstalled(appCtx, app.Name)
+		}
+		for provider := range batch.RefreshedProviders {
+			appCtx = installers.WithProviderListsRefreshed(appCtx, provider)
 		}
 		if err := tui.RecordLifecycle(repo, app.Name, false); err != nil {
 			log.Warn("Could not record install state", "app", app.Name, "error", err)
@@ -326,15 +344,13 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			if authErr := tui.AuthorizeInstallation(ctx, []types.CrossPlatformApp{app}, false); authErr != nil {
 				return nil, authErr
 			}
-			outcomes.Record(app.Name, tui.OutcomeFailed, err)
-			failures = append(failures, fmt.Sprintf("failed to install %s: %v", app.Name, err))
+			fail(app.Name, err, "failed to install %s: %v")
 			continue
 		}
 		if err := inventory.RegisterInstalled(appCtx, repo, app, func(recErr error) {
 			log.Warn("Could not record the installed version", "app", app.Name, "error", recErr)
 		}); err != nil {
-			outcomes.Record(app.Name, tui.OutcomeFailed, err)
-			failures = append(failures, fmt.Sprintf("failed to register %s: %v", app.Name, err))
+			fail(app.Name, err, "failed to register %s: %v")
 			continue
 		}
 		if err := tui.RecordLifecycle(repo, app.Name, true); err != nil {

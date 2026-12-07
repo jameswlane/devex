@@ -12,166 +12,124 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 const (
-	// GPGKeyDownloadTimeout defines the timeout for GPG key download operations
-	GPGKeyDownloadTimeout = 30 * time.Second
+	// GPGKeyDownloadTimeout defines the timeout for GPG key download operations.
+	GPGKeyDownloadTimeout = 60 * time.Second
+
+	// maxAptKeySize bounds a downloaded APT key; real keyrings are a few KiB.
+	maxAptKeySize = 1 << 20
+
+	armorBeginPublicKey = "-----BEGIN PGP PUBLIC KEY BLOCK-----"
+	armorEndPublicKey   = "-----END PGP PUBLIC KEY BLOCK-----"
 )
 
-// downloadAndInstallGPGKey downloads a GPG key and installs it to the system
-// Based on the original robust implementation with plugin SDK integration
-func (a *APTInstaller) downloadAndInstallGPGKey(ctx context.Context, source APTSource) error {
-	a.getLogger().Printf("Downloading GPG key from %s\n", source.KeyURL)
+// NormalizeFingerprint drops spaces and "0x" so pins compare in one uppercase form.
+func NormalizeFingerprint(fingerprint string) string {
+	return normalizeFingerprint(fingerprint)
+}
 
-	// Validate key path first - must fail for security issues
-	if err := a.validateFilePath(source.KeyPath); err != nil {
-		return fmt.Errorf("invalid GPG key destination path: %w", err)
+func normalizeFingerprint(fingerprint string) string {
+	fp := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(fingerprint), " ", ""))
+	return strings.TrimPrefix(fp, "0X")
+}
+
+// PinnedAPTKey parses an armored or binary keyring and returns only the key
+// whose primary fingerprint matches the pin, in binary form, so the keyring
+// that APT trusts contains nothing else from the download.
+func PinnedAPTKey(data []byte, fingerprint string) ([]byte, error) {
+	return pinnedAptKey(data, fingerprint)
+}
+
+func pinnedAptKey(data []byte, fingerprint string) ([]byte, error) {
+	want := normalizeFingerprint(fingerprint)
+	var entities openpgp.EntityList
+	var err error
+	if bytes.Contains(data, []byte(armorBeginPublicKey)) {
+		var keyring []byte
+		keyring, err = DearmorPublicKey(data)
+		if err == nil {
+			entities, err = openpgp.ReadKeyRing(bytes.NewReader(keyring))
+		}
+	} else {
+		entities, err = openpgp.ReadKeyRing(bytes.NewReader(data))
 	}
-
-	// Validate the key URL for security
-	if err := a.validateKeyURL(source.KeyURL); err != nil {
-		return fmt.Errorf("invalid GPG key URL: %w", err)
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse the downloaded GPG key: %w", err)
 	}
-
-	// Check if the GPG key file already exists
-	if _, err := os.Stat(source.KeyPath); err == nil {
-		a.getLogger().Printf("GPG key already exists at %s, skipping download\n", source.KeyPath)
-		return nil
+	found := make([]string, 0, len(entities))
+	for _, entity := range entities {
+		got := fmt.Sprintf("%X", entity.PrimaryKey.Fingerprint)
+		if got == want {
+			var out bytes.Buffer
+			if err := entity.Serialize(&out); err != nil {
+				return nil, fmt.Errorf("cannot write the pinned GPG key %s: %w", want, err)
+			}
+			return out.Bytes(), nil
+		}
+		found = append(found, got)
 	}
+	return nil, fmt.Errorf("GPG key fingerprint mismatch: expected %s, the download has %s; the catalog's key_fingerprint is out of date or the key was tampered with",
+		want, strings.Join(found, ", "))
+}
 
-	// Download the key using HTTP client
+// downloadAptKey fetches an APT key over HTTPS with a size limit.
+func (a *APTInstaller) downloadAptKey(ctx context.Context, keyURL string) ([]byte, error) {
+	if err := a.validateKeyURL(keyURL); err != nil {
+		return nil, err
+	}
 	downloadCtx, cancel := context.WithTimeout(ctx, GPGKeyDownloadTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(downloadCtx, "GET", source.KeyURL, nil)
+	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, keyURL, nil)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("create GPG key request %s: %w", keyURL, err)
 	}
-
-	client := &http.Client{Timeout: GPGKeyDownloadTimeout}
+	client := a.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: GPGKeyDownloadTimeout}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to download GPG key: %w", err)
+		return nil, fmt.Errorf("download GPG key %s: %w", keyURL, err)
 	}
 	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			a.getLogger().Warning("Failed to close response body: %v", err)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			a.getLogger().Warning("Failed to close response body: %v", closeErr)
 		}
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to download GPG key from '%s': HTTP %d", source.KeyURL, resp.StatusCode)
+		return nil, fmt.Errorf("download GPG key %s: HTTP %d", keyURL, resp.StatusCode)
 	}
 
-	// Download key into a user-writable temporary file before installing via sudo
-	downloadFile, err := os.CreateTemp("", "repo_key_*.tmp")
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAptKeySize+1))
 	if err != nil {
-		return fmt.Errorf("failed to create temporary key file: %w", err)
+		return nil, fmt.Errorf("download GPG key %s: %w", keyURL, err)
 	}
-	downloadPath := downloadFile.Name()
-	defer func() {
-		if err := os.Remove(downloadPath); err != nil && !os.IsNotExist(err) {
-			a.getLogger().Warning("Failed to remove temporary file: %v", err)
-		}
-	}()
-
-	bytesWritten, copyErr := io.Copy(downloadFile, resp.Body)
-	closeErr := downloadFile.Close()
-	if copyErr != nil {
-		if closeErr != nil {
-			a.getLogger().Warning("Failed to close temporary file after copy error: %v", closeErr)
-		}
-		return fmt.Errorf("failed to stream GPG key to temporary file: %w", copyErr)
+	if len(data) == 0 {
+		return nil, fmt.Errorf("received empty response for GPG key from %q", keyURL)
 	}
-	if closeErr != nil {
-		return fmt.Errorf("failed to close temporary key file: %w", closeErr)
+	if len(data) > maxAptKeySize {
+		return nil, fmt.Errorf("download GPG key %s: larger than %d bytes", keyURL, maxAptKeySize)
 	}
-
-	// Validate that we actually received some data
-	if bytesWritten == 0 {
-		return fmt.Errorf("received empty response for GPG key from '%s'", source.KeyURL)
-	}
-
-	// Process the key based on dearmor requirement
-	installSource := downloadPath
-	if source.RequireDearmor {
-		a.getLogger().Debug("Converting ASCII-armored key to binary format")
-
-		// Dearmor in-process so hosts without gnupg (e.g. Debian cloud images) work
-		armored, err := os.ReadFile(downloadPath)
-		if err != nil {
-			return fmt.Errorf("failed to read temporary key file: %w", err)
-		}
-		keyring, err := DearmorPublicKey(armored)
-		if err != nil {
-			return fmt.Errorf("downloaded content from '%s' is not a valid ASCII-armored GPG public key: %w", source.KeyURL, err)
-		}
-
-		dearmoredFile, err := os.CreateTemp("", "repo_key_*.gpg")
-		if err != nil {
-			return fmt.Errorf("failed to create temporary dearmored key file: %w", err)
-		}
-		dearmoredPath := dearmoredFile.Name()
-		defer func() {
-			if err := os.Remove(dearmoredPath); err != nil && !os.IsNotExist(err) {
-				a.getLogger().Warning("Failed to remove temporary file: %v", err)
-			}
-		}()
-		_, writeErr := dearmoredFile.Write(keyring)
-		if closeErr := dearmoredFile.Close(); writeErr == nil {
-			writeErr = closeErr
-		}
-		if writeErr != nil {
-			return fmt.Errorf("failed to write temporary dearmored key file: %w", writeErr)
-		}
-		installSource = dearmoredPath
-	}
-
-	// Install the key to its final destination (-D creates parent directories),
-	// through sudo when it lives in a root-owned APT directory
-	if err := sdk.ExecCommandWithContext(ctx, NeedsElevation(source.KeyPath), "install", "-D", "-m", "0644", installSource, source.KeyPath); err != nil {
-		return fmt.Errorf("failed to install GPG key to '%s': %w", source.KeyPath, err)
-	}
-
-	// Verify the key was written correctly
-	if _, err := os.Stat(source.KeyPath); err != nil {
-		return fmt.Errorf("GPG key not found after installation: %w", err)
-	}
-
-	a.getLogger().Success("GPG key installed to %s", source.KeyPath)
-	return nil
+	return data, nil
 }
 
-// validateGPGKeyFormat validates that a GPG key file is in the expected format
-func (a *APTInstaller) validateGPGKeyFormat(keyPath string, requireDearmor bool) error {
-	if _, err := os.Stat(keyPath); err != nil {
-		return fmt.Errorf("GPG key file not found: %s", keyPath)
+// keyringMatchesFingerprint reports whether keyPath is a binary keyring
+// containing exactly the single primary key matching fingerprint.
+func keyringMatchesFingerprint(keyPath, fingerprint string) bool {
+	data, err := os.ReadFile(keyPath)
+	if err != nil || len(data) == 0 {
+		return false
 	}
-
-	// Validate key path before file operations
-	if err := a.validateFilePath(keyPath); err != nil {
-		return fmt.Errorf("invalid GPG key path: %w", err)
+	entities, err := openpgp.ReadKeyRing(bytes.NewReader(data))
+	if err != nil || len(entities) != 1 {
+		return false
 	}
-
-	if requireDearmor {
-		keyring, err := os.ReadFile(keyPath)
-		if err != nil {
-			return fmt.Errorf("failed to read key file: %w", err)
-		}
-		if _, err := openpgp.ReadKeyRing(bytes.NewReader(keyring)); err != nil {
-			return fmt.Errorf("key file does not appear to be a valid GPG keyring: %s: %w", keyPath, err)
-		}
-	}
-
-	return nil
+	return fmt.Sprintf("%X", entities[0].PrimaryKey.Fingerprint) == normalizeFingerprint(fingerprint)
 }
-
-const (
-	armorBeginPublicKey = "-----BEGIN PGP PUBLIC KEY BLOCK-----"
-	armorEndPublicKey   = "-----END PGP PUBLIC KEY BLOCK-----"
-)
 
 // DearmorPublicKey converts ASCII-armored public keys into the binary keyring
 // format that `gpg --dearmor` produces and APT's signed-by option reads. Like

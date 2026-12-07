@@ -1,0 +1,500 @@
+//go:build !windows
+
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+)
+
+func providerApp(name, provider string, packages ...string) types.CrossPlatformApp {
+	return types.CrossPlatformApp{
+		Name: name,
+		Install: []types.InstallOption{{
+			Provider: provider,
+			Config:   map[string]any{"packages": packages},
+		}},
+	}
+}
+
+func providerAppWithSources(name, provider string, packages []string, sources []map[string]any) types.CrossPlatformApp {
+	return types.CrossPlatformApp{
+		Name: name,
+		Install: []types.InstallOption{{
+			Provider: provider,
+			Config: map[string]any{
+				"packages": packages,
+				"sources":  sources,
+			},
+		}},
+	}
+}
+
+func reqItemIDs(req sdk.Request) []string {
+	ids := make([]string, 0, len(req.Items))
+	for _, raw := range req.Items {
+		var env struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(raw, &env)
+		ids = append(ids, env.ID)
+	}
+	return ids
+}
+
+var _ = Describe("Provider-agnostic batching and installed queries", func() {
+	var (
+		recorded []struct {
+			provider string
+			req      sdk.Request
+		}
+		handler func(context.Context, string, sdk.Request) (sdk.Response, error)
+	)
+
+	BeforeEach(func() {
+		sdktest.NewRecorder(GinkgoT())
+		recorded = nil
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			results := make([]sdk.Result, 0, len(req.Items))
+			for _, raw := range req.Items {
+				var env struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal(raw, &env)
+				status := sdk.StatusInstalled
+				if req.Command == sdk.CommandIsInstalled {
+					status = sdk.StatusNotInstalled
+				}
+				res := sdk.Result{Item: env.ID, Status: status}
+				if req.Command == "add-repository" {
+					res.Data = json.RawMessage(`{"lists":"refreshed"}`)
+				}
+				results = append(results, res)
+			}
+			return sdk.Response{Results: results}, nil
+		}
+		orig := runProviderRequest
+		runProviderRequest = func(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			recorded = append(recorded, struct {
+				provider string
+				req      sdk.Request
+			}{provider: provider, req: req})
+			return handler(ctx, provider, req)
+		}
+		DeferCleanup(func() { runProviderRequest = orig })
+
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+	})
+
+	It("installs a run whose apt apps can all batch in one plugin call without a preparation call, and maps per-item outcomes", func() {
+		apps := []types.CrossPlatformApp{
+			providerAppWithSources("GitHub CLI", "apt", []string{"gh"}, []map[string]any{
+				{"name": "github-cli", "uri": "https://cli.github.com/packages"},
+			}),
+			providerApp("jq", "apt", "jq"),
+			providerApp("ripgrep", "apt", "ripgrep"),
+		}
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			switch req.Command {
+			case sdk.CommandIsInstalled:
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "GitHub CLI", Status: sdk.StatusNotInstalled},
+					{Item: "jq", Status: sdk.StatusInstalled},
+					{Item: "ripgrep", Status: sdk.StatusNotInstalled},
+				}}, nil
+			case "add-repository":
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "GitHub CLI", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
+					{Item: "ripgrep", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
+				}}, nil
+			default:
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "GitHub CLI", Status: sdk.StatusInstalled},
+					{Item: "ripgrep", Status: sdk.StatusFailed, Error: "unable to locate package"},
+				}}, errors.New("ripgrep failed")
+			}
+		}
+
+		batch, err := PreparePackageBatch(context.Background(), apps, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.Preinstalled).To(HaveKey("jq"))
+		Expect(batch.BatchInstalled).To(HaveKey("GitHub CLI"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("ripgrep"))
+		Expect(batch.BatchErrors["ripgrep"]).To(MatchError(ContainSubstring("unable to locate package")))
+
+		// Call sequence: is-installed, then one combined install that writes the
+		// sources and refreshes itself (no add-repository, no skip_update).
+		Expect(recorded).To(HaveLen(2))
+		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(recorded[0].req.Items).To(HaveLen(3))
+		Expect(recorded[1].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(reqItemIDs(recorded[1].req)).To(Equal([]string{"GitHub CLI", "ripgrep"}))
+		Expect(string(recorded[1].req.Settings)).NotTo(ContainSubstring("skip_update"))
+		// Provider section (including sources) was forwarded verbatim without CLI inspection.
+		Expect(string(recorded[1].req.Items[0])).To(ContainSubstring(`"id":"GitHub CLI"`))
+		Expect(string(recorded[1].req.Items[0])).To(ContainSubstring(`"https://cli.github.com/packages"`))
+	})
+
+	It("batches apps with config files, themes, or post-install hooks and keeps an unfinished dependency chain per app", func() {
+		apps := []types.CrossPlatformApp{
+			providerAppWithSources("GitHub CLI", "apt", []string{"gh"}, []map[string]any{
+				{"name": "github-cli", "uri": "https://cli.github.com/packages"},
+			}),
+			providerApp("jq", "apt", "jq"),
+			providerApp("curl", "apt", "curl"),
+		}
+		apps[0].DependsOn = []string{"jq"}
+		apps[0].Install[0].ConfigFiles = []types.ConfigFile{{Source: "a", Destination: "b"}}
+		apps[0].Install[0].Hooks.PostInstall = []types.InstallCommand{{Shell: "echo post"}}
+		apps[1].DependsOn = []string{"curl"}
+		apps[2].Install[0].Themes = []types.Theme{{Name: "dark"}}
+
+		batch, err := PreparePackageBatch(context.Background(), apps, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		// curl has no prerequisite and batches; GitHub CLI and jq wait for
+		// theirs on the scheduler path.
+		Expect(batch.BatchInstalled).To(HaveKey("curl"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("jq"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("GitHub CLI"))
+
+		Expect(recorded).To(HaveLen(3))
+		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(recorded[1].req.Command).To(Equal("add-repository"))
+		Expect(recorded[2].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(reqItemIDs(recorded[2].req)).To(Equal([]string{"curl"}))
+		Expect(string(recorded[2].req.Settings)).To(ContainSubstring(`"skip_update":true`))
+	})
+
+	It("performs exactly one prep call carrying all apt apps and one combined install in a mixed run", func() {
+		eza := providerAppWithSources("eza", "apt", []string{"eza"}, []map[string]any{{"name": "gierens"}})
+		gh := providerAppWithSources("github-cli", "apt", []string{"gh"}, []map[string]any{{"name": "github-cli"}})
+		gh.Install[0].ConfigFiles = []types.ConfigFile{{Source: "s", Destination: "d"}}
+
+		hooked := providerAppWithSources("hooked", "apt", []string{"hooked"}, []map[string]any{{"name": "hooked-src"}})
+		hooked.Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "echo pre"}}
+
+		dependent := providerApp("dependent", "apt", "dep-pkg")
+		dependent.DependsOn = []string{"hooked"}
+
+		conflictA := providerApp("conflict-a", "apt", "pkg-a")
+		conflictA.Conflicts = []string{"conflict-b"}
+		conflictB := providerApp("conflict-b", "apt", "pkg-b")
+
+		apps := []types.CrossPlatformApp{eza, gh, hooked, dependent, conflictA, conflictB}
+		batch, err := PreparePackageBatch(context.Background(), apps, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(batch.BatchInstalled).To(HaveKey("eza"))
+		Expect(batch.BatchInstalled).To(HaveKey("github-cli"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("hooked"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("dependent"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("conflict-a"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("conflict-b"))
+		Expect(batch.RefreshedProviders).To(HaveKey("apt"))
+
+		// Call sequence: is-installed, one add-repository for ALL 6 apt apps (no skip_update),
+		// and one combined install for eza + github-cli with skip_update:true.
+		Expect(recorded).To(HaveLen(3))
+		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(recorded[1].req.Command).To(Equal("add-repository"))
+		Expect(reqItemIDs(recorded[1].req)).To(Equal([]string{"eza", "github-cli", "hooked", "dependent", "conflict-a", "conflict-b"}))
+		Expect(string(recorded[1].req.Settings)).NotTo(ContainSubstring("skip_update"))
+		Expect(recorded[2].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(reqItemIDs(recorded[2].req)).To(Equal([]string{"eza", "github-cli"}))
+		Expect(string(recorded[2].req.Settings)).To(ContainSubstring(`"skip_update":true`))
+	})
+
+	It("sends one add-repository prep call when all apps are per-app with no item sources (settings-only sources case) and passes skip_update to per-app installs", func() {
+		appA := providerApp("app-a", "apt", "pkg-a")
+		appA.Conflicts = []string{"app-b"}
+		appB := providerApp("app-b", "apt", "pkg-b")
+
+		si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+		defer si.cancel()
+		err := si.InstallApps(context.Background(), []types.CrossPlatformApp{appA, appB}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+
+		// Calls: is-installed, one add-repository carrying both per-app items (so plugin merges
+		// settings.sources and refreshes once), then two per-app installs each with skip_update:true.
+		Expect(recorded).To(HaveLen(4))
+		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(recorded[1].req.Command).To(Equal("add-repository"))
+		Expect(reqItemIDs(recorded[1].req)).To(Equal([]string{"app-a", "app-b"}))
+		Expect(recorded[2].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(string(recorded[2].req.Settings)).To(ContainSubstring(`"skip_update":true`))
+		Expect(recorded[3].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(string(recorded[3].req.Settings)).To(ContainSubstring(`"skip_update":true`))
+	})
+
+	It("keeps a dependent out of the combined install so a failed prerequisite never leaves it installed alone", func() {
+		prereq := providerAppWithSources("prereq", "apt", []string{"prereq-pkg"}, []map[string]any{{"name": "prereq-src"}})
+		dependent := providerApp("dependent", "apt", "dep-pkg")
+		dependent.DependsOn = []string{"prereq"}
+		independent := providerApp("independent", "apt", "ind-pkg")
+		// The dependent's unfinished prerequisite keeps it per app, so the
+		// run needs the preparation call.
+
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			switch req.Command {
+			case sdk.CommandIsInstalled:
+				return sdk.Response{}, nil
+			case "add-repository":
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "prereq", Status: sdk.StatusFailed, Error: "bad key fingerprint", Data: json.RawMessage(`{"lists":"refreshed"}`)},
+					{Item: "dependent", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
+					{Item: "independent", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
+				}}, errors.New("prereq failed")
+			default:
+				results := make([]sdk.Result, 0, len(req.Items))
+				for _, id := range reqItemIDs(req) {
+					results = append(results, sdk.Result{Item: id, Status: sdk.StatusInstalled})
+				}
+				return sdk.Response{Results: results}, nil
+			}
+		}
+
+		batch, err := PreparePackageBatch(context.Background(), []types.CrossPlatformApp{prereq, dependent, independent}, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.RefreshedProviders).To(HaveKey("apt"))
+		Expect(batch.BatchInstalled).To(HaveKey("independent"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("prereq"))
+		Expect(batch.BatchInstalled).NotTo(HaveKey("dependent"))
+		Expect(batch.BatchErrors["prereq"]).To(MatchError(ContainSubstring("bad key fingerprint")))
+
+		// Combined install carried only independent (with skip_update:true);
+		// the dependent waits for its prerequisite on the scheduler path.
+		Expect(recorded).To(HaveLen(3))
+		Expect(recorded[2].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(reqItemIDs(recorded[2].req)).To(Equal([]string{"independent"}))
+		Expect(string(recorded[2].req.Settings)).To(ContainSubstring(`"skip_update":true`))
+	})
+
+	It("never sends a dependent in the combined install with its prerequisite, so a failed per-item retry can't install it alone", func() {
+		prereq := providerApp("prereq", "apt", "prereq-pkg")
+		dependent := providerApp("dependent", "apt", "dep-pkg")
+		dependent.DependsOn = []string{"prereq"}
+
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			results := make([]sdk.Result, 0, len(req.Items))
+			for _, id := range reqItemIDs(req) {
+				if req.Command == sdk.CommandInstall && id == "prereq" {
+					results = append(results, sdk.Result{Item: id, Status: sdk.StatusFailed, Error: "dpkg failed"})
+					continue
+				}
+				results = append(results, sdk.Result{Item: id, Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)})
+			}
+			return sdk.Response{Results: results}, nil
+		}
+
+		batch, err := PreparePackageBatch(context.Background(), []types.CrossPlatformApp{prereq, dependent}, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.BatchInstalled).NotTo(HaveKey("dependent"))
+		for _, call := range recorded {
+			if call.req.Command == sdk.CommandInstall {
+				Expect(reqItemIDs(call.req)).NotTo(ContainElement("dependent"))
+			}
+		}
+	})
+
+	It("sends no skip_update anywhere and installs each app on its own when the prep call fails without results", func() {
+		appA := providerAppWithSources("GitHub CLI", "apt", []string{"gh"}, []map[string]any{
+			{"name": "github-cli", "uri": "https://cli.github.com/packages"},
+		})
+		appB := providerApp("jq", "apt", "jq")
+		// A conflict keeps both apps out of the batch, so the run needs the
+		// preparation call.
+		appB.Conflicts = []string{"GitHub CLI"}
+
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			switch req.Command {
+			case sdk.CommandIsInstalled:
+				return sdk.Response{}, nil
+			case "add-repository":
+				return sdk.Response{}, errors.New("plugin crashed")
+			default:
+				results := make([]sdk.Result, 0, len(req.Items))
+				for _, id := range reqItemIDs(req) {
+					results = append(results, sdk.Result{Item: id, Status: sdk.StatusInstalled})
+				}
+				return sdk.Response{Results: results}, nil
+			}
+		}
+
+		si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+		defer si.cancel()
+		err := si.InstallApps(context.Background(), []types.CrossPlatformApp{appA, appB}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+
+		// Calls: is-installed, failed add-repository (no results), then two individual installs with NO skip_update.
+		Expect(recorded).To(HaveLen(4))
+		Expect(recorded[1].req.Command).To(Equal("add-repository"))
+		Expect(recorded[2].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(string(recorded[2].req.Settings)).NotTo(ContainSubstring("skip_update"))
+		Expect(recorded[3].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(string(recorded[3].req.Settings)).NotTo(ContainSubstring("skip_update"))
+	})
+
+	It("fails all apps without marking refreshed when add-repository reports lists failed", func() {
+		ripgrep := providerApp("ripgrep", "apt", "ripgrep")
+		ripgrep.Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "true"}}
+		apps := []types.CrossPlatformApp{providerApp("jq", "apt", "jq"), ripgrep}
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			if req.Command == "add-repository" {
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "jq", Status: sdk.StatusFailed, Error: "mirror unreachable", Data: json.RawMessage(`{"lists":"failed"}`)},
+					{Item: "ripgrep", Status: sdk.StatusFailed, Error: "mirror unreachable", Data: json.RawMessage(`{"lists":"failed"}`)},
+				}}, errors.New("mirror unreachable")
+			}
+			return sdk.Response{}, nil
+		}
+
+		batch, err := PreparePackageBatch(context.Background(), apps, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.RefreshedProviders).NotTo(HaveKey("apt"))
+		Expect(batch.BatchErrors["jq"]).To(MatchError(ContainSubstring("mirror unreachable")))
+		Expect(batch.BatchErrors["ripgrep"]).To(MatchError(ContainSubstring("mirror unreachable")))
+		// No combined install was attempted.
+		Expect(recorded).To(HaveLen(2))
+	})
+
+	It("fails only the app whose source failed in TUI and still schedules and installs the other app with skip_update", func() {
+		badApp := providerAppWithSources("bad-app", "apt", []string{"bad"}, []map[string]any{{"name": "bad-src"}})
+		badApp.Conflicts = []string{"good-app"}
+		goodApp := providerAppWithSources("good-app", "apt", []string{"good"}, []map[string]any{{"name": "good-src"}})
+
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			switch req.Command {
+			case sdk.CommandIsInstalled:
+				return sdk.Response{}, nil
+			case "add-repository":
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "bad-app", Status: sdk.StatusFailed, Error: "bad key fingerprint", Data: json.RawMessage(`{"lists":"refreshed"}`)},
+					{Item: "good-app", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
+				}}, errors.New("bad-app failed")
+			default:
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "good-app", Status: sdk.StatusInstalled},
+				}}, nil
+			}
+		}
+
+		repo := &MockRepository{}
+		si := NewStreamingInstaller(nil, repo, context.Background(), config.CrossPlatformSettings{})
+		defer si.cancel()
+
+		err := si.InstallApps(context.Background(), []types.CrossPlatformApp{badApp, goodApp}, config.CrossPlatformSettings{})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("bad key fingerprint"))
+
+		var installIDs []string
+		for _, call := range recorded {
+			if call.req.Command == sdk.CommandInstall {
+				Expect(string(call.req.Settings)).To(ContainSubstring(`"skip_update":true`))
+				installIDs = append(installIDs, reqItemIDs(call.req)...)
+			}
+		}
+		Expect(installIDs).To(Equal([]string{"good-app"}))
+		_, goodErr := repo.GetApp("good-app")
+		Expect(goodErr).NotTo(HaveOccurred())
+		_, badErr := repo.GetApp("bad-app")
+		Expect(badErr).To(HaveOccurred())
+	})
+
+	It("keeps a schema failure and installs the valid apps one at a time without skip_update when the combined install returns no results (round 4 item 4)", func() {
+		stale := providerAppWithSources("stale-app", "apt", []string{"stale"}, []map[string]any{{"name": "stale-src"}})
+		jq := providerApp("jq", "apt", "jq")
+		rg := providerApp("ripgrep", "apt", "ripgrep")
+
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			switch req.Command {
+			case sdk.CommandIsInstalled:
+				return sdk.Response{}, nil
+			case sdk.CommandInstall:
+				if len(req.Items) == 1 {
+					return sdk.Response{Results: []sdk.Result{{Item: reqItemIDs(req)[0], Status: sdk.StatusInstalled}}}, nil
+				}
+				// What the dispatcher returns when one item fails the schema gate
+				// and the plugin crashes for the rest: only the gate's failure,
+				// plus an error marked as "no results".
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "stale-app", Status: sdk.StatusFailed, Error: `package-manager-apt 0.2.0 does not understand "sources"`},
+				}}, fmt.Errorf("%w: plugin crashed", installers.ErrProviderNoResults)
+			default:
+				results := make([]sdk.Result, 0, len(req.Items))
+				for _, id := range reqItemIDs(req) {
+					results = append(results, sdk.Result{Item: id, Status: sdk.StatusInstalled})
+				}
+				return sdk.Response{Results: results}, nil
+			}
+		}
+
+		batch, err := PreparePackageBatch(context.Background(), []types.CrossPlatformApp{stale, jq, rg}, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.BatchErrors["stale-app"]).To(MatchError(ContainSubstring(`does not understand "sources"`)))
+		Expect(batch.BatchErrors).NotTo(HaveKey("jq"))
+		Expect(batch.BatchErrors).NotTo(HaveKey("ripgrep"))
+		Expect(batch.RefreshedProviders).NotTo(HaveKey("apt"))
+		Expect(batch.BatchInstalled).To(BeEmpty())
+		// is-installed and the failed combined install only.
+		Expect(recorded).To(HaveLen(2))
+
+		recorded = nil
+		repo := &MockRepository{}
+		si := NewStreamingInstaller(nil, repo, context.Background(), config.CrossPlatformSettings{})
+		defer si.cancel()
+		err = si.InstallApps(context.Background(), []types.CrossPlatformApp{stale, jq, rg}, config.CrossPlatformSettings{})
+		Expect(err).To(MatchError(ContainSubstring(`does not understand "sources"`)))
+
+		// The combined install crashes; jq and ripgrep then install on their own.
+		var installCalls []sdk.Request
+		for _, call := range recorded {
+			if call.req.Command == sdk.CommandInstall {
+				Expect(string(call.req.Settings)).NotTo(ContainSubstring("skip_update"))
+				installCalls = append(installCalls, call.req)
+			}
+		}
+		Expect(installCalls).To(HaveLen(3))
+		Expect(installCalls[0].Items).To(HaveLen(3))
+		singleIDs := make([]string, 0, len(installCalls)-1)
+		for _, req := range installCalls[1:] {
+			Expect(req.Items).To(HaveLen(1))
+			singleIDs = append(singleIDs, reqItemIDs(req)...)
+		}
+		Expect(singleIDs).To(ConsistOf("jq", "ripgrep"))
+		_, jqErr := repo.GetApp("jq")
+		Expect(jqErr).NotTo(HaveOccurred())
+		_, staleErr := repo.GetApp("stale-app")
+		Expect(staleErr).To(HaveOccurred())
+	})
+
+	It("queries installed apt apps through one plugin is-installed call", func() {
+		apps := []types.CrossPlatformApp{
+			providerApp("git", "apt", "git"),
+			providerApp("curl", "apt", "curl"),
+		}
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			return sdk.Response{Results: []sdk.Result{
+				{Item: "git", Status: sdk.StatusInstalled},
+				{Item: "curl", Status: sdk.StatusNotInstalled},
+			}}, nil
+		}
+
+		got := InstalledApps(context.Background(), apps)
+		Expect(got).To(Equal(map[string]bool{"git": true}))
+		Expect(recorded).To(HaveLen(1))
+		Expect(recorded[0].provider).To(Equal("apt"))
+		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
+	})
+})

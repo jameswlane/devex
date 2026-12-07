@@ -108,67 +108,69 @@ var _ = Describe("Rollback application batches", func() {
 		Expect(runs[0].Error).To(Equal("tracking failure"))
 	})
 
-	It("prepares APT sources before installing each application in a rollback batch", func() {
-		oldPrepare, oldAptSources, oldInstall := prepareApplicationInstallers, prepareAptSources, installApplication
+	It("marks an APT app with provider sources for manual rollback when a later app fails", func() {
+		oldPrepare, oldInstall := prepareApplicationInstallers, installApplication
 		oldPath := viper.Get(state.DBPathConfigKey)
 		DeferCleanup(func() {
-			prepareApplicationInstallers, prepareAptSources, installApplication = oldPrepare, oldAptSources, oldInstall
+			prepareApplicationInstallers, installApplication = oldPrepare, oldInstall
 			viper.Set(state.DBPathConfigKey, oldPath)
 		})
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		viper.Set(state.DBPathConfigKey, filepath.Join(GinkgoT().TempDir(), "state.db"))
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
 
+		secondErr := errors.New("second install failed")
 		var events []string
-		prepareAptSources = func(_ context.Context, app types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings) error {
-			events = append(events, "apt-sources:"+app.Name)
-			return nil
-		}
 		installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
 			events = append(events, "install:"+app.Name)
+			if app.Name == "second" {
+				return secondErr
+			}
 			return nil
 		}
 
-		apps := []types.CrossPlatformApp{{
-			Name: "Cursor",
-			Install: []types.InstallOption{{
-				Provider: "apt",
-				Config: map[string]any{
-					"packages": []string{"cursor"},
-					"options": map[string]any{
-						"apt_sources": []types.AptSource{{
-							KeyName:    "/etc/apt/keyrings/cursor.gpg",
-							SourceName: "/etc/apt/sources.list.d/cursor.list",
-							SourceRepo: "deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/cursor.gpg] https://downloads.cursor.com/aptrepo stable main",
+		apps := []types.CrossPlatformApp{
+			{
+				Name: "Cursor",
+				Install: []types.InstallOption{{
+					Provider: "apt",
+					Config: map[string]any{
+						"packages": []string{"cursor"},
+						"sources": []map[string]any{{
+							"name":            "cursor",
+							"uri":             "https://downloads.cursor.com/aptrepo",
+							"suites":          []string{"stable"},
+							"components":      []string{"main"},
+							"key_url":         "https://downloads.cursor.com/keys/anysphere.asc",
+							"key_fingerprint": "380FF4BCDC34A4BD92A3565342A1772E62E492D6",
 						}},
 					},
-				},
-			}},
-		}}
+				}},
+			},
+			{
+				Name: "second",
+				Install: []types.InstallOption{{
+					Provider: "docker",
+					Config:   map[string]any{"packages": []string{"second-img"}},
+				}},
+			},
+		}
 		var output bytes.Buffer
 		repo := mocks.NewMockRepository()
-		Expect(runRollbackBatch(context.Background(), &output, apps, repo, config.CrossPlatformSettings{ApplicationOverrides: apps}, nil)).To(Succeed())
-		Expect(events).To(Equal([]string{"apt-sources:Cursor", "install:Cursor"}))
-
-		// A source preparation failure aborts before installApplication runs.
-		events = nil
-		sourceErr := errors.New("prepare APT sources failed")
-		prepareAptSources = func(context.Context, types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) error {
-			events = append(events, "apt-sources:fail")
-			return sourceErr
-		}
 		err := runRollbackBatch(context.Background(), &output, apps, repo, config.CrossPlatformSettings{ApplicationOverrides: apps}, nil)
-		Expect(errors.Is(err, sourceErr)).To(BeTrue())
-		Expect(events).To(Equal([]string{"apt-sources:fail"}))
+		Expect(errors.Is(err, secondErr)).To(BeTrue())
+		Expect(events).To(Equal([]string{"install:Cursor", "install:second"}))
+		Expect(output.String()).To(ContainSubstring("rollback app-0: manual"))
 	})
 
 	It("rolls back a succeeded structured APT install when a later app in the batch fails", func() {
 		if runtime.GOOS == "windows" {
 			Skip("uses POSIX dpkg-query stub")
 		}
-		oldPrepare, oldAptSources, oldInstall, oldRollbackInstaller := prepareApplicationInstallers, prepareAptSources, installApplication, getBatchRollbackInstaller
+		oldPrepare, oldInstall, oldRollbackInstaller := prepareApplicationInstallers, installApplication, getBatchRollbackInstaller
 		oldPath := viper.Get(state.DBPathConfigKey)
 		DeferCleanup(func() {
-			prepareApplicationInstallers, prepareAptSources, installApplication, getBatchRollbackInstaller = oldPrepare, oldAptSources, oldInstall, oldRollbackInstaller
+			prepareApplicationInstallers, installApplication, getBatchRollbackInstaller = oldPrepare, oldInstall, oldRollbackInstaller
 			viper.Set(state.DBPathConfigKey, oldPath)
 		})
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
@@ -180,9 +182,6 @@ var _ = Describe("Rollback application batches", func() {
 		GinkgoT().Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
-		prepareAptSources = func(context.Context, types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) error {
-			return nil
-		}
 		recorder := &recordingRollbackInstaller{}
 		getBatchRollbackInstaller = func(_ context.Context, method string) types.BaseInstaller {
 			if method == "apt" {

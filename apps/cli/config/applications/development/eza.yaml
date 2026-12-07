@@ -13,13 +13,14 @@ install:
       - gpg
     apt:
       packages: [eza]
+      sources:
+        - name: gierens
+          uri: http://deb.gierens.de
+          suites: [stable]
+          components: [main]
+          key_url: https://raw.githubusercontent.com/eza-community/eza/main/deb.asc
+          key_fingerprint: 1548BC8A4B4D2688F9B0DAF7EC29E2090CE3FD43
       options:
-        apt_sources:
-          - key_source: https://raw.githubusercontent.com/eza-community/eza/main/deb.asc
-            key_name: /etc/apt/keyrings/gierens.gpg
-            source_repo: deb [signed-by=/etc/apt/keyrings/gierens.gpg] http://deb.gierens.de stable main
-            source_name: /etc/apt/sources.list.d/gierens.list
-            require_dearmor: true
         uninstall_command: eza
   - provider: pacman
     platforms: [arch]

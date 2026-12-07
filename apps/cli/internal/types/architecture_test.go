@@ -3,7 +3,6 @@ package types_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -11,42 +10,6 @@ import (
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 )
-
-var _ = Describe("APT source architecture placeholder", func() {
-	source := "deb [arch=%ARCHITECTURE% signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main"
-	app := func() types.CrossPlatformApp {
-		return types.CrossPlatformApp{Install: []types.InstallOption{{
-			Provider: "apt",
-			Config: map[string]any{
-				"packages": []string{"gh"},
-				"options": map[string]any{
-					"apt_sources": []types.AptSource{{SourceRepo: source, SourceName: "/etc/apt/sources.list.d/github-cli.list"}},
-				},
-			},
-		}}}
-	}
-
-	DescribeTable("writes the dpkg architecture into the source line",
-		func(goarch, dpkg string) {
-			defer types.PinCatalogArchForTesting(goarch)()
-			a := app()
-			Expect(a.SelectedOption().AptSources()[0].SourceRepo).To(Equal(
-				"deb [arch=" + dpkg + " signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main"))
-		},
-		Entry("amd64", "amd64", "amd64"),
-		Entry("arm64", "arm64", "arm64"),
-		Entry("arm", "arm", "armhf"),
-		Entry("386", "386", "i386"),
-	)
-
-	It("does not modify the stored configuration", func() {
-		defer types.PinCatalogArchForTesting("arm64")()
-		a := app()
-		Expect(a.SelectedOption().AptSources()[0].SourceRepo).To(ContainSubstring("arch=arm64"))
-		stored := a.Install[0].Config["options"].(map[string]any)["apt_sources"].([]types.AptSource)
-		Expect(stored[0].SourceRepo).To(Equal(source))
-	})
-})
 
 var _ = Describe("Shipped catalog architecture values", func() {
 	load := func(name string) types.CrossPlatformApp {
@@ -123,26 +86,19 @@ var _ = Describe("Shipped catalog architecture values", func() {
 		Expect(opt.Provider).To(Equal("apt"))
 	})
 
-	It("uses the placeholder only in APT source lines, where it is replaced", func() {
-		files, err := filepath.Glob("../../config/applications/*/*.yaml")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(files).NotTo(BeEmpty())
-		for _, file := range files {
-			data, err := os.ReadFile(file)
-			Expect(err).NotTo(HaveOccurred())
-			for _, line := range strings.Split(string(data), "\n") {
-				if strings.Contains(line, types.ArchitecturePlaceholder) {
-					Expect(strings.TrimSpace(line)).To(HavePrefix("source_repo:"), file)
-				}
-			}
-		}
-	})
-
-	It("points the GitHub CLI source at the host architecture", func() {
+	It("declares GitHub CLI's APT source in the provider section without architecture placeholders", func() {
 		defer types.PinCatalogOSForTesting("linux")()
 		defer types.PinCatalogArchForTesting("amd64")()
 		defer types.PinCatalogPlatformForTesting(platform.DetectionResult{Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64"})()
 		app := load("github-cli")
-		Expect(app.SelectedOption().AptSources()[0].SourceRepo).To(HavePrefix("deb [arch=amd64 signed-by="))
+		opt := app.SelectedOption()
+		Expect(opt.HasProviderSources()).To(BeTrue())
+		rawSources, ok := opt.Config["sources"].([]any)
+		Expect(ok).To(BeTrue())
+		Expect(rawSources).To(HaveLen(1))
+		src := rawSources[0].(map[string]any)
+		Expect(src["name"]).To(Equal("github-cli"))
+		Expect(src["uri"]).To(Equal("https://cli.github.com/packages"))
+		Expect(src["arch"]).To(BeNil())
 	})
 })

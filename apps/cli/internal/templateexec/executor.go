@@ -2,6 +2,7 @@ package templateexec
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 
@@ -102,13 +104,21 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	}
 	if plan.Action == templates.LifecycleInstall || plan.Action == templates.LifecycleMaintain {
 		// Template plans cannot carry an approval, so a policy that requires
-		// one refuses them before any step runs.
+		// one refuses them before any step runs. Catalog-backed app steps are
+		// also checked against organization policy before any step executes.
 		orgPolicy, err := security.LoadOrgPolicy("")
 		if err != nil {
 			return nil, err
 		}
 		if err := orgPolicy.CheckApproval(ctx); err != nil {
 			return nil, err
+		}
+		for _, step := range plan.Steps {
+			if step.App != nil {
+				if err := orgPolicy.CheckAppConfig(*step.App); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	fingerprint, err := PlanFingerprint(plan)
@@ -411,6 +421,7 @@ func (r *ExecutionRuntime) hostname() string {
 type PluginStepExecutor struct {
 	Repository     types.Repository
 	PluginExecutor PluginExecutor
+	PluginSettings map[string]map[string]any
 }
 
 func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
@@ -423,6 +434,9 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 	if step.Request.Command == "" {
 		return nil, fmt.Errorf("step %q is missing a command", step.ID)
 	}
+	if err := templates.ValidateStructuredStepArgs(step); err != nil {
+		return nil, err
+	}
 	req, err := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
 	if err != nil {
 		return nil, err
@@ -431,6 +445,32 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 	// changing anything would be recorded as done and run its hooks.
 	if req.Options.DryRun {
 		return nil, fmt.Errorf("step %q: --dry-run is not allowed in step args; dry-run the whole command instead", step.ID)
+	}
+	if step.App != nil && step.Request.Command != sdk.CommandUninstall && step.Request.Command != "remove" && step.Request.Command != sdk.CommandIsInstalled && step.Request.Command != "remove-repository" {
+		orgPolicy, policyErr := security.LoadOrgPolicy("")
+		if policyErr != nil {
+			return nil, policyErr
+		}
+		if err := orgPolicy.CheckAppConfig(*step.App); err != nil {
+			return nil, err
+		}
+	}
+	if templates.IsStructuredCatalogAptStep(step) {
+		raw, buildErr := installers.BuildProviderItem(step.App.Name, step.App.ProviderConfig)
+		if buildErr != nil {
+			return nil, fmt.Errorf("build %s request item for %s: %w", step.Request.Command, step.App.Name, buildErr)
+		}
+		req.Items = []json.RawMessage{raw}
+		validReq, _, failed, valErr := installers.ValidateProviderRequest(ctx, e.PluginExecutor, step.Request.Plugin, req)
+		if valErr != nil {
+			return nil, valErr
+		}
+		if len(failed) > 0 {
+			for _, res := range failed {
+				return nil, errors.New(res.Error)
+			}
+		}
+		req = validReq
 	}
 	if step.App != nil && step.Request.Command == "install" {
 		if err := executeAppHooks(ctx, step.App.PreInstall); err != nil {

@@ -4,19 +4,21 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/spf13/viper"
 )
 
 // Setup specs must not run real package managers unless they opt in.
@@ -26,11 +28,6 @@ var _ = BeforeEach(func() {
 		return tui.PackageBatch{}, nil
 	}
 	DeferCleanup(func() { preparePackageBatch = original })
-	originalSources := prepareAptSources
-	prepareAptSources = func(context.Context, types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) error {
-		return nil
-	}
-	DeferCleanup(func() { prepareAptSources = originalSources })
 })
 
 var _ = Describe("Automated setup package batching", func() {
@@ -41,17 +38,48 @@ var _ = Describe("Automated setup package batching", func() {
 				Provider: "apt",
 				Config: map[string]any{
 					"packages": strings.Fields(packages),
-					"options":  map[string]any{"uninstall_command": packages},
 				},
 			}},
 		}
 	}
 
-	It("runs one apt-get update and one batched install, then each app's own lifecycle", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query")
-		recorder.Fallback("dpkg-query", sdktest.Response{Stdout: "gh\tinstall ok installed\n"})
-		viper.Set("apt-lists-max-age", "0s")
-		DeferCleanup(func() { viper.Set("apt-lists-max-age", nil) })
+	itemIDs := func(req sdk.Request) []string {
+		ids := make([]string, 0, len(req.Items))
+		for _, raw := range req.Items {
+			var env struct {
+				ID string `json:"id"`
+			}
+			Expect(json.Unmarshal(raw, &env)).To(Succeed())
+			ids = append(ids, env.ID)
+		}
+		return ids
+	}
+
+	It("sends one batched install request to the apt provider, then runs each app's own lifecycle", func() {
+		sdktest.NewRecorder(GinkgoT())
+		var calls []sdk.Request
+		restore := installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			calls = append(calls, req)
+			if req.Command == sdk.CommandIsInstalled {
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "bat", Status: sdk.StatusNotInstalled},
+					{Item: "fzf", Status: sdk.StatusNotInstalled},
+					{Item: "GitHub CLI", Status: sdk.StatusInstalled},
+					{Item: "databases", Status: sdk.StatusNotInstalled},
+				}}, nil
+			}
+			ids := itemIDs(req)
+			results := make([]sdk.Result, 0, len(ids))
+			for _, id := range ids {
+				res := sdk.Result{Item: id, Status: sdk.StatusInstalled}
+				if req.Command == "add-repository" {
+					res.Data = json.RawMessage(`{"lists":"refreshed"}`)
+				}
+				results = append(results, res)
+			}
+			return sdk.Response{Results: results}, nil
+		})
+		DeferCleanup(restore)
 		preparePackageBatch = tui.PreparePackageBatch
 		// Test mode reports the apt installer plugin as available.
 		installers.EnableTestMode()
@@ -70,18 +98,11 @@ var _ = Describe("Automated setup package batching", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(failures).To(BeEmpty())
 
-		var updates, installs []sdktest.Call
-		for _, call := range recorder.Calls("apt-get") {
-			switch call.Args[0] {
-			case "update":
-				updates = append(updates, call)
-			case "install":
-				installs = append(installs, call)
-			}
-		}
-		Expect(updates).To(HaveLen(1))
-		Expect(installs).To(HaveLen(1))
-		Expect(installs[0].Args).To(Equal([]string{"install", "-y", "bat", "fzf", "sqlite3", "libsqlite3-0"}))
+		Expect(calls).To(HaveLen(2))
+		Expect(calls[0].Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(calls[1].Command).To(Equal(sdk.CommandInstall))
+		Expect(itemIDs(calls[1])).To(Equal([]string{"bat", "fzf", "databases"}))
+		Expect(string(calls[1].Settings)).NotTo(ContainSubstring("skip_update"))
 		Expect(batched).To(Equal(map[string]bool{"bat": true, "fzf": true, "databases": true}))
 		results := map[string]tui.AppOutcome{}
 		for _, result := range outcomes.Results() {
@@ -90,12 +111,11 @@ var _ = Describe("Automated setup package batching", func() {
 		Expect(results).To(Equal(map[string]tui.AppOutcome{"bat": tui.OutcomeInstalled, "fzf": tui.OutcomeInstalled, "GitHub CLI": tui.OutcomeSkipped, "jq": tui.OutcomeSkipped, "databases": tui.OutcomeInstalled}))
 	})
 
-	It("fails an app whose APT sources could not be prepared instead of installing it without them", func() {
-		// The fake sudo keeps authorization checks off the host.
-		sdktest.NewRecorder(GinkgoT(), "apt-get")
-		sourceErr := errors.New("prepare APT sources for GitHub CLI: failed to add GPG key")
+	It("fails an app whose batched provider step failed instead of installing it without sources", func() {
+		sdktest.NewRecorder(GinkgoT())
+		sourceErr := errors.New("failed to add GPG key")
 		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
-			return tui.PackageBatch{SourceErrors: map[string]error{"GitHub CLI": sourceErr}}, sourceErr
+			return tui.PackageBatch{BatchErrors: map[string]error{"GitHub CLI": sourceErr}}, nil
 		}
 		original := installAutomatedApp
 		DeferCleanup(func() { installAutomatedApp = original })
@@ -117,39 +137,129 @@ var _ = Describe("Automated setup package batching", func() {
 		}
 		Expect(results).To(Equal(map[string]tui.AppOutcome{"GitHub CLI": tui.OutcomeFailed, "bat": tui.OutcomeInstalled}))
 	})
-	It("writes the APT sources of an app the batch left out before it installs", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query", "bash")
-		viper.Set("apt-lists-max-age", "0s")
-		DeferCleanup(func() { viper.Set("apt-lists-max-age", nil) })
+
+	It("orders a prerequisite named by its install command first and never installs the dependent after it fails", func() {
+		sdktest.NewRecorder(GinkgoT())
+		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			return tui.PackageBatch{}, nil
+		}
+		original := installAutomatedApp
+		DeferCleanup(func() { installAutomatedApp = original })
+		var ran []string
+		installAutomatedApp = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			ran = append(ran, app.Name)
+			if app.Name == "GitHub CLI" {
+				return errors.New("dpkg failed")
+			}
+			return nil
+		}
+		dependent := aptApp("gh-extension", "gh-ext")
+		dependent.DependsOn = []string{"gh"}
+		model := &SetupModel{system: SystemInfo{detectedPlatform: platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}}}
+
+		ordered := planApps(model.orderByDependencies([]planItem{{app: dependent}, {app: aptApp("GitHub CLI", "gh")}}))
+		Expect(ordered[0].Name).To(Equal("GitHub CLI"))
+
+		failures, err := installAutomatedApps(context.Background(), ordered, nil, tui.NewOutcomeRecorder(), config.CrossPlatformSettings{}, mocks.NewMockRepository())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ran).To(Equal([]string{"GitHub CLI"}))
+		Expect(failures).To(ContainElement("failed to install gh-extension: dependency GitHub CLI failed"))
+	})
+
+	DescribeTable("never installs a dependent whose in-run prerequisite failed",
+		func(prepFails bool) {
+			sdktest.NewRecorder(GinkgoT())
+			prereqErr := errors.New("prerequisite failed")
+			preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+				if prepFails {
+					return tui.PackageBatch{BatchErrors: map[string]error{"prereq": prereqErr}}, nil
+				}
+				return tui.PackageBatch{}, nil
+			}
+			original := installAutomatedApp
+			DeferCleanup(func() { installAutomatedApp = original })
+			var ran []string
+			installAutomatedApp = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+				ran = append(ran, app.Name)
+				if app.Name == "prereq" {
+					return prereqErr
+				}
+				return nil
+			}
+			dependent := aptApp("dependent", "dep-pkg")
+			dependent.DependsOn = []string{"prereq"}
+
+			outcomes := tui.NewOutcomeRecorder()
+			failures, err := installAutomatedApps(context.Background(), []types.CrossPlatformApp{aptApp("prereq", "prereq-pkg"), dependent, aptApp("bat", "bat")}, nil, outcomes, config.CrossPlatformSettings{}, mocks.NewMockRepository())
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ran).NotTo(ContainElement("dependent"))
+			Expect(ran).To(ContainElement("bat"))
+			Expect(failures).To(ContainElement("failed to install dependent: dependency prereq failed"))
+			results := map[string]tui.AppOutcome{}
+			for _, result := range outcomes.Results() {
+				results[result.Name] = result.Outcome
+			}
+			Expect(results).To(Equal(map[string]tui.AppOutcome{"prereq": tui.OutcomeFailed, "dependent": tui.OutcomeFailed, "bat": tui.OutcomeInstalled}))
+		},
+		Entry("when the prerequisite fails in preparation", true),
+		Entry("when the prerequisite's own install fails", false),
+	)
+
+	It("prepares sources via add-repository before installing an app behind a scheduling barrier", func() {
+		sdktest.NewRecorder(GinkgoT())
+		var calls []sdk.Request
+		restore := installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			calls = append(calls, req)
+			status := sdk.StatusInstalled
+			if req.Command == sdk.CommandIsInstalled {
+				status = sdk.StatusNotInstalled
+			}
+			ids := itemIDs(req)
+			results := make([]sdk.Result, 0, len(ids))
+			for _, id := range ids {
+				res := sdk.Result{Item: id, Status: status}
+				if req.Command == "add-repository" {
+					res.Data = json.RawMessage(`{"lists":"refreshed"}`)
+				}
+				results = append(results, res)
+			}
+			return sdk.Response{Results: results}, nil
+		})
+		DeferCleanup(restore)
 		preparePackageBatch = tui.PreparePackageBatch
-		prepareAptSources = tui.PrepareAptSources
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)
 		original := installAutomatedApp
 		DeferCleanup(func() { installAutomatedApp = original })
-		dir := GinkgoT().TempDir()
-		source := filepath.Join(dir, "github-cli.list")
-		// Options keep the app out of the batch, so the batch never writes its sources.
+
 		gh := types.CrossPlatformApp{
 			Name: "GitHub CLI", Description: "GitHub CLI test app", Category: "Development",
 			Install: []types.InstallOption{{
 				Provider: "apt",
+				Hooks:    types.Hooks{PreInstall: []types.InstallCommand{{Shell: "true"}}},
 				Config: map[string]any{
 					"packages": []string{"gh"},
-					"options": map[string]any{
-						"flags":       []string{"--no-install-recommends"},
-						"apt_sources": []types.AptSource{{SourceName: source, SourceRepo: "deb https://cli.github.com/packages stable main"}},
-					},
+					"sources": []map[string]any{{
+						"name":            "github-cli",
+						"uri":             "https://cli.github.com/packages",
+						"suites":          []string{"stable"},
+						"components":      []string{"main"},
+						"key_url":         "https://cli.github.com/packages/githubcli-archive-keyring.gpg",
+						"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+					}},
 				},
 			}},
 		}
-		var written bool
-		installAutomatedApp = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
-			for _, call := range recorder.Calls("bash") {
-				if strings.Contains(call.Args[1], "tee "+source) {
-					written = true
+		var sawAddRepo bool
+		var sawRefreshed bool
+		installAutomatedApp = func(ctx context.Context, _ types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			for _, call := range calls {
+				if call.Command == "add-repository" {
+					sawAddRepo = true
 				}
 			}
+			sawRefreshed = installers.ProviderListsRefreshed(ctx, "apt")
 			return nil
 		}
 
@@ -158,6 +268,7 @@ var _ = Describe("Automated setup package batching", func() {
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(failures).To(BeEmpty())
-		Expect(written).To(BeTrue())
+		Expect(sawAddRepo).To(BeTrue())
+		Expect(sawRefreshed).To(BeTrue())
 	})
 })

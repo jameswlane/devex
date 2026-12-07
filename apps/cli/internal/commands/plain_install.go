@@ -38,9 +38,6 @@ var (
 // preparePackageBatch shares the TUI's batched package transactions; tests replace it.
 var preparePackageBatch = tui.PreparePackageBatch
 
-// prepareAptSources writes the APT sources of an app the batch did not install; tests replace it.
-var prepareAptSources = tui.PrepareAptSources
-
 // nativeInstaller resolves the installer for native state queries; tests replace it.
 var nativeInstaller = installers.GetInstaller
 
@@ -53,6 +50,11 @@ var nativeApplicationInstalled = func(ctx context.Context, app types.CrossPlatfo
 	installer := nativeInstaller(ctx, opt.Provider)
 	if installer == nil {
 		return false, fmt.Errorf("no installer for %s", opt.Provider)
+	}
+	if opt.Provider == "apt" && len(opt.Config) > 0 {
+		if plugin, ok := installer.(*installers.PluginBasedInstaller); ok {
+			return plugin.IsInstalledItem(app.Name, opt.Config)
+		}
 	}
 	// Query what status queries: structured packages and the selected kind.
 	return installer.IsInstalled(app.ToLegacyAppConfig().PackageQueryCommand())
@@ -168,6 +170,9 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		if batch.BatchInstalled[app.Name] {
 			appCtx = installers.WithPackagesInstalled(appCtx, app.Name)
 		}
+		for provider := range batch.RefreshedProviders {
+			appCtx = installers.WithProviderListsRefreshed(appCtx, provider)
+		}
 		// The batch just installed these packages, so a native check would wrongly skip the lifecycle.
 		if bootstrapErr == nil && ctx.Err() == nil && !state.IsResuming(ctx) && !batch.BatchInstalled[app.Name] {
 			// An unfinished DevEx lifecycle is retried even though the app is tracked.
@@ -197,10 +202,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			err = ctx.Err()
 		}
 		if err == nil {
-			err = batch.SourceErrors[app.Name]
-		}
-		if err == nil && !batch.BatchInstalled[app.Name] {
-			err = prepareAptSources(appCtx, app, repo, settings)
+			err = batch.BatchErrors[app.Name]
 		}
 		if err == nil {
 			// Until registration finishes, a rerun must not skip this app as installed.

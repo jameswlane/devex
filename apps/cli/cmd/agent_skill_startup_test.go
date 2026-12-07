@@ -54,7 +54,7 @@ var _ = Describe("Agent skill startup", func() {
 		Expect(startupSnapshot(home)).To(Equal(before))
 
 		// Value-taking global flags before the command keep the same early path.
-		flagged := exec.CommandContext(boundedCtx, binary, "--install-concurrency", "4", "--apt-lists-max-age", "15m", "agent", "install-skill", "--agent", "claude", "--scope", "user", "--dry-run")
+		flagged := exec.CommandContext(boundedCtx, binary, "--install-concurrency", "4", "--log-level", "warn", "agent", "install-skill", "--agent", "claude", "--scope", "user", "--dry-run")
 		flagged.Env = runEnv
 		output, err = flagged.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))

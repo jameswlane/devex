@@ -19,7 +19,7 @@ func NewAPTPlugin() *APTInstaller {
 		Provides:    []string{"apt"},
 		Roles:       []string{"package-manager"},
 		Requires:    []string{},
-		Schemas:     []string{},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,
@@ -29,17 +29,17 @@ func NewAPTPlugin() *APTInstaller {
 			{
 				Name:        sdk.CommandInstall,
 				Description: "Install packages using APT",
-				Usage:       "Install one or more packages with automatic dependency resolution",
+				Usage:       "Configure declared sources and debconf preseeds, refresh stale lists once, and install packages",
 				Flags: map[string]string{
 					"yes":        "Automatically answer yes to prompts",
-					"update":     "Update package lists before installing",
+					"update":     "Force package list refresh before installing",
 					"fix-broken": "Attempt to fix broken dependencies",
 				},
 			},
 			{
 				Name:        sdk.CommandUninstall,
-				Description: "Uninstall packages using APT",
-				Usage:       "Remove one or more packages from the system",
+				Description: "Uninstall packages and DevEx-owned APT sources",
+				Usage:       "Remove packages and clean up DevEx-owned repository sources, pins, and unused keyrings",
 				Flags: map[string]string{
 					"purge":      "Remove packages and their configuration files",
 					"autoremove": "Remove automatically installed dependencies that are no longer needed",
@@ -82,29 +82,28 @@ func NewAPTPlugin() *APTInstaller {
 			},
 			{
 				Name:        "add-repository",
-				Description: "Add a new APT repository with GPG key",
-				Usage:       "Add repository with automatic GPG key handling and validation",
-				Flags: map[string]string{
-					"key-url":         "URL to download the GPG key",
-					"key-path":        "Local path to store the GPG key",
-					"source-line":     "APT source line to add",
-					"source-file":     "File to store the source line",
-					"require-dearmor": "Convert ASCII-armored key to binary format",
-				},
+				Description: "Configure deb822 APT sources, pinned GPG keyrings, and preferences pins",
+				Usage:       "Apply item and settings sources with fingerprint-pinned keys and refresh lists once",
 			},
 			{
 				Name:        "remove-repository",
-				Description: "Remove an APT repository and its GPG key",
-				Usage:       "Remove repository source file and associated GPG key",
-				Flags: map[string]string{
-					"source-file": "Source file to remove",
-					"key-path":    "GPG key file to remove",
-				},
+				Description: "Remove DevEx-owned APT sources, pins, and unused keyrings",
+				Usage:       "Drop item ownership and delete unchanged DevEx-owned repository files",
 			},
 			{
 				Name:        "validate-repository",
 				Description: "Validate repository configuration and GPG keys",
-				Usage:       "Check that repository sources and keys are properly configured",
+				Usage:       "Validate declared deb822 sources and verify host APT repository configuration",
+			},
+			{
+				Name:        sdk.CommandDescribe,
+				Description: "Describe planned actions without mutating system state",
+				Usage:       "Return planned actions for install, uninstall, upgrade, and repository commands",
+			},
+			{
+				Name:        sdk.CommandSchema,
+				Description: "Emit JSON Schemas for APT items and settings",
+				Usage:       "Emit item and settings schemas",
 			},
 		},
 	}

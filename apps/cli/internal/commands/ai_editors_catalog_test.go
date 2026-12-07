@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strings"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -122,14 +121,19 @@ var _ = Describe("AI Code Editors catalog", func() {
 
 			switch primary.Provider {
 			case "apt":
-				Expect(primary.AptSources()).NotTo(BeEmpty(), "%s apt editor must declare apt_sources", name)
-				for _, src := range primary.AptSources() {
-					Expect(src.KeySource).To(HavePrefix("https://"), name)
-					Expect(hexFingerprint40.MatchString(src.KeyFingerprint)).To(BeTrue(), "%s fingerprint %q must be 40 hex chars", name, src.KeyFingerprint)
-					Expect(src.RequireDearmor).To(BeTrue(), "%s armored key must set require_dearmor: true", name)
-					Expect(src.SourceRepo).To(ContainSubstring("signed-by="+src.KeyName), "%s source_repo must reference key_name", name)
-					Expect(src.SourceName).To(HavePrefix("/etc/apt/sources.list.d/"), name)
-					Expect(src.KeyName).To(HavePrefix("/etc/apt/keyrings/"), name)
+				Expect(primary.HasProviderSources()).To(BeTrue(), "%s apt editor must declare apt sources", name)
+				rawSources, ok := primary.Config["sources"].([]any)
+				Expect(ok).To(BeTrue(), "%s apt.sources must be a list", name)
+				Expect(rawSources).NotTo(BeEmpty(), name)
+				for _, entry := range rawSources {
+					src, ok := entry.(map[string]any)
+					Expect(ok).To(BeTrue(), "%s source entry must be a map", name)
+					Expect(src["name"]).NotTo(BeEmpty(), name)
+					Expect(src["uri"]).To(HavePrefix("https://"), name)
+					Expect(src["key_url"]).To(HavePrefix("https://"), name)
+					fp, _ := src["key_fingerprint"].(string)
+					Expect(hexFingerprint40.MatchString(fp)).To(BeTrue(), "%s fingerprint %q must be 40 hex chars", name, fp)
+					Expect(src["suites"]).NotTo(BeEmpty(), name)
 				}
 			case "curlpipe":
 				Expect(primary.InstalledBinary()).NotTo(BeEmpty(), name)
@@ -242,7 +246,7 @@ var _ = Describe("AI Code Editors catalog", func() {
 		Entry("Antigravity", "Antigravity", "curlpipe", "", "antigravity-ide", "", false, ""),
 	)
 
-	It("preseeds cursor/add-cursor-repo=false in Cursor's resolved Ubuntu pre_install hook", func() {
+	It("preseeds cursor/add-cursor-repo=false in Cursor's resolved apt debconf section", func() {
 		cursor, ok := editors["Cursor"]
 		Expect(ok).To(BeTrue())
 		ubuntu := platform.DetectionResult{
@@ -254,17 +258,8 @@ var _ = Describe("AI Code Editors catalog", func() {
 		}
 		resolved, hasOpt := cursor.SelectedOptionForPlatform("linux", ubuntu)
 		Expect(hasOpt).To(BeTrue())
-		Expect(resolved.Hooks.PreInstall).NotTo(BeEmpty())
-		found := false
-		for _, hook := range resolved.Hooks.PreInstall {
-			if hook.Scope == "system" &&
-				strings.Contains(hook.Shell, "cursor cursor/add-cursor-repo boolean false") &&
-				strings.Contains(hook.Shell, "debconf-set-selections") {
-				found = true
-				break
-			}
-		}
-		Expect(found).To(BeTrue(), "expected Cursor pre_install system hook to preseed cursor/add-cursor-repo=false, got: %+v", resolved.Hooks.PreInstall)
+		Expect(resolved.Hooks.PreInstall).To(BeEmpty())
+		Expect(resolved.Config["debconf"]).To(ContainElement("cursor cursor/add-cursor-repo boolean false"))
 	})
 
 	It("emits deterministic JSON plan warnings and digest when editors are skipped on headless hosts", func() {

@@ -25,12 +25,11 @@ const PlanChangedMessage = "the installation plan changed after it was confirmed
 // ExecutionPolicy is the effective configuration that changes what an
 // install does besides the applications themselves.
 type ExecutionPolicy struct {
-	RollbackOnFailure  bool   `json:"rollback_on_failure"`
-	InstallConcurrency int    `json:"install_concurrency"`
-	Offline            bool   `json:"offline"`
-	NoCache            bool   `json:"no_cache"`
-	SkipPluginDownload bool   `json:"skip_plugin_download"`
-	AptListsMaxAge     string `json:"apt_lists_max_age"`
+	RollbackOnFailure  bool `json:"rollback_on_failure"`
+	InstallConcurrency int  `json:"install_concurrency"`
+	Offline            bool `json:"offline"`
+	NoCache            bool `json:"no_cache"`
+	SkipPluginDownload bool `json:"skip_plugin_download"`
 }
 
 // ExecutionTrust is the effective plugin trust configuration of an install.

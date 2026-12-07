@@ -1241,3 +1241,113 @@ var _ = Describe("Rollback Command", func() {
 		})
 	})
 })
+
+type recordingProviderItemInstaller struct {
+	installed      bool
+	probedName     string
+	probedConfig   map[string]any
+	removedName    string
+	removedConfig  map[string]any
+	uninstallCalls int
+	uninstallResp  sdk.Response
+}
+
+func (r *recordingProviderItemInstaller) Install(string, types.Repository) error { return nil }
+func (r *recordingProviderItemInstaller) Uninstall(string, types.Repository) error {
+	return nil
+}
+func (r *recordingProviderItemInstaller) IsInstalled(string) (bool, error) {
+	return r.installed, nil
+}
+func (r *recordingProviderItemInstaller) IsInstalledItem(appName string, providerConfig map[string]any) (bool, error) {
+	r.probedName = appName
+	r.probedConfig = providerConfig
+	return r.installed, nil
+}
+func (r *recordingProviderItemInstaller) UninstallItem(_ context.Context, appName string, providerConfig map[string]any) (sdk.Response, error) {
+	r.uninstallCalls++
+	r.removedName = appName
+	r.removedConfig = providerConfig
+	if len(r.uninstallResp.Results) > 0 {
+		return r.uninstallResp, nil
+	}
+	return sdk.Response{Results: []sdk.Result{{Item: appName, Status: sdk.StatusRemoved}}}, nil
+}
+
+var _ = Describe("APT uninstall delegation to provider plugin", func() {
+	It("delegates structured apt apps directly to UninstallItem without pre-probing and prints non-package removed/skipped changes", func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		homeDir := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), homeDir)
+
+		repo := mocks.NewMockRepository()
+		Expect(repo.AddApp("GitHub CLI")).To(Succeed())
+
+		gh := types.CrossPlatformApp{
+			Name:        "GitHub CLI",
+			Description: "GitHub CLI",
+			Category:    "Development",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"gh", "gh-extra"},
+					"sources": []map[string]any{{
+						"name":            "github-cli",
+						"uri":             "https://cli.github.com/packages",
+						"suites":          []string{"stable"},
+						"components":      []string{"main"},
+						"key_url":         "https://cli.github.com/packages/githubcli-archive-keyring.gpg",
+						"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+					}},
+				},
+			}},
+		}
+		settings := config.CrossPlatformSettings{
+			HomeDir:              homeDir,
+			ApplicationOverrides: []types.CrossPlatformApp{gh},
+		}
+
+		// Simulate a partially installed 2-package app where IsInstalled would have returned false;
+		// the CLI must NOT probe or skip it, and must print non-package removed/skipped changes verbatim.
+		recorder := &recordingProviderItemInstaller{
+			installed: false,
+			uninstallResp: sdk.Response{Results: []sdk.Result{{
+				Item:   "GitHub CLI",
+				Status: sdk.StatusRemoved,
+				Changes: []sdk.Change{
+					{Kind: "package", Action: "removed", Name: "gh"},
+					{Kind: "apt-source", Action: "removed", Name: "/etc/apt/sources.list.d/github-cli.sources"},
+					{Kind: "apt-keyring", Action: "skipped", Name: "/etc/apt/keyrings/github-cli.gpg", Detail: map[string]any{"reason": "referenced"}},
+				},
+			}}},
+		}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(_ context.Context, method string) types.BaseInstaller {
+			if method == "apt" {
+				return recorder
+			}
+			return nil
+		}))
+
+		var out bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, settings)
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"--app", "GitHub CLI", "--force", "--backup=false", "--keep-config", "--keep-data"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		// CLI never ran IsInstalledItem to pre-judge absence.
+		Expect(recorder.probedName).To(BeEmpty())
+		Expect(recorder.uninstallCalls).To(Equal(1))
+		Expect(recorder.removedName).To(Equal("GitHub CLI"))
+		Expect(recorder.removedConfig).To(HaveKey("sources"))
+
+		// Non-package removed and skipped changes are printed without interpreting apt kinds.
+		Expect(out.String()).To(ContainSubstring("Removed apt-source: /etc/apt/sources.list.d/github-cli.sources"))
+		Expect(out.String()).To(ContainSubstring("Skipped apt-keyring: /etc/apt/keyrings/github-cli.gpg (referenced)"))
+		Expect(out.String()).NotTo(ContainSubstring("Removed package:"))
+
+		_, getErr := repo.GetApp("GitHub CLI")
+		Expect(getErr).To(HaveOccurred())
+	})
+})

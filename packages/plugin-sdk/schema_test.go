@@ -156,4 +156,33 @@ var _ = Describe("Config schemas", func() {
 			Expect(doc.Properties.Settings).To(HaveKey("properties"))
 		})
 	})
+
+	Describe("NormalizeBooleanSettings", func() {
+		It("coerces string true and false for boolean schema properties while leaving other strings intact", func() {
+			schema := map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"update":      map[string]any{"type": "boolean"},
+					"skip_update": map[string]any{"type": "boolean"},
+					"query":       map[string]any{"type": "string"},
+				},
+			}
+			normalized := sdk.NormalizeBooleanSettings(schema, map[string]any{
+				"update":      "false",
+				"SKIP_UPDATE": "true",
+				"query":       "false",
+				"other":       "true",
+			})
+			Expect(normalized["update"]).To(Equal(false))
+			Expect(normalized["SKIP_UPDATE"]).To(Equal(true))
+			Expect(normalized["query"]).To(Equal("false"))
+			Expect(normalized["other"]).To(Equal("true"))
+
+			// Non-boolean strings for boolean fields are left unconverted so schema validation rejects them.
+			invalid := sdk.NormalizeBooleanSettings(schema, map[string]any{
+				"update": "maybe",
+			})
+			Expect(invalid["update"]).To(Equal("maybe"))
+		})
+	})
 })

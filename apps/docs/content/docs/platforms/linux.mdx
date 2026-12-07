@@ -27,6 +27,75 @@ Optional Flatpak and Snap integrations are experimental and require suitable
 host tools and repositories. They are not automatically authorized by choosing
 APT.
 
+### APT repositories, keys and batching
+
+The `package-manager-apt` plugin owns third-party APT repository configuration,
+OpenPGP key pinning, debconf preseeding, and multi-app batching:
+
+- **Deb822 sources and pinned keys:** Catalog options declare `apt.sources` with
+  `name`, `uri`, `suites`, `components` (required unless every suite ends in
+  `/` for a flat repository, in which case `components` must be empty),
+  optional `arch` (defaults to host dpkg architecture), `key_url`,
+  `key_fingerprint`, and optional `pin`. The plugin downloads the key over
+  HTTPS, verifies its primary fingerprint, writes a binary keyring to
+  `/etc/apt/keyrings/<name>.gpg`, writes a deb822
+  `/etc/apt/sources.list.d/<name>.sources` file, and (when `pin` is set) writes
+  `/etc/apt/preferences.d/<name>.pref`.
+- **Pre-existing source and keyring protection:** Before writing a repository,
+  the plugin scans `/etc/apt/sources.list` and
+  `/etc/apt/sources.list.d/*.{list,sources}`. If an unmanaged entry for the
+  same URI already exists, it leaves the host configuration alone instead of
+  causing an APT `Signed-By` conflict. A pre-existing unmanaged keyring at the
+  target path is left untouched and unowned, but its fingerprint is still
+  verified before writing a source that trusts it. Duplicate DevEx-owned
+  sources sharing a normalized URI and overlapping suite under different
+  `name`s are rejected before writing.
+- **One plugin call and batching:** When every APT app in a run can join the
+  combined install (no pre-install hooks, no conflicts, and in-run dependencies
+  already installed), that `install` request is the run's only APT
+  plugin call: the plugin writes sources, refreshes at most once, verifies the
+  indexes and installs. When the run also has APT apps that must install on
+  their own (including apps whose in-run prerequisites aren't installed yet;
+  they install only after their prerequisites succeed), DevEx first sends one `add-repository` preparation call carrying every
+  APT app in the run (batch-eligible and per-app, with or without sources;
+  `add-repository` with no sources applies the refresh rule). The plugin merges
+  `plugins.package-manager-apt.sources`, writes effective sources/keys/pins,
+  runs `apt-get update` at most once when a source changed or lists are older
+  than `lists_max_age`, checks through `apt-get indextargets` that each
+  DevEx-configured source has its `Release` file and every non-empty package
+  index it publishes, for every suite and component
+  (failing only that item, so its package is never installed from the
+  distribution instead; a missing index also forces the refresh), and reports explicit list state
+  (`refreshed`/`fresh`/`failed`). After successful preparation, both the
+  combined install of eligible surviving APT apps (no pre-install hooks, no
+  conflicts, and every in-run dependency already installed) and every per-app APT install
+  send `skip_update: true`. As a safety guard, the plugin ignores `skip_update`,
+  including a configured one, if an `install` or `add-repository` call itself
+  writes or updates a source, keyring, or pin file, or a DevEx source has no
+  package index yet.
+  If preparation fails without results, DevEx omits `skip_update` and each app
+  installs individually.
+- **Plugin schema check:** Before dispatching a structured provider request,
+  the CLI validates both the effective merged plugin settings
+  (`plugins.<name>` plus request settings) against the installed plugin's
+  `settings` schema and each item against its `item` schema. An outdated cached
+  plugin that lacks a schema or does not recognize a configured field (such as
+  `sources`) fails before dispatch with an error pointing to
+  `devex plugin update package-manager-apt`.
+- **Plugin settings and policy:** Configure `lists_max_age` (default `15m`, `0`
+  always refreshes), `get_options` (allowlisted `-o Key=Value` pairs such as
+  `["-o", "Acquire::ForceIPv4=true"]`), and extra standalone `sources` under
+  `plugins.package-manager-apt` in `~/.config/devex/config/plugins.yaml`.
+  Organization `sources` policy checks every HTTP(S) URL in effective plugin
+  settings before dispatch and during planning, and non-empty plugin `sources`
+  report the `package_sources` plan effect.
+- **Ownership-aware uninstall:** On `devex uninstall`, DevEx delegates
+  structured APT apps directly to the plugin (including partially installed
+  multi-package apps), prints each non-package `removed` or `skipped` change,
+  and removes only DevEx-owned files whose content hash is unchanged once no
+  other tracked item owns them (and for keyrings, once no remaining source file
+  references them).
+
 ### Databases and Docker
 
 Choosing a database in `devex setup` adds Docker as a dependency, because each

@@ -2,13 +2,55 @@ package tui
 
 import (
 	"context"
-	"fmt"
+	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
-	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
+
+// batchRunState is shared by all apps in one installation run so batched
+// provider work is not repeated per app.
+type batchRunState struct {
+	mu                 sync.Mutex
+	preinstalled       map[string]bool
+	batchInstalled     map[string]bool
+	batchErrors        map[string]error
+	refreshedProviders map[string]bool
+}
+
+func (s *batchRunState) mark(set *map[string]bool, key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if *set == nil {
+		*set = make(map[string]bool)
+	}
+	(*set)[key] = true
+}
+
+func (s *batchRunState) has(set map[string]bool, key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return set[key]
+}
+
+func (s *batchRunState) setError(key string, err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.batchErrors == nil {
+		s.batchErrors = make(map[string]error)
+	}
+	s.batchErrors[key] = err
+}
+
+func (s *batchRunState) errorFor(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.batchErrors[key]
+}
 
 // PackageBatch reports what PreparePackageBatch did for each app.
 type PackageBatch struct {
@@ -17,29 +59,24 @@ type PackageBatch struct {
 	// BatchInstalled holds apps whose packages the shared transaction installed.
 	// Their own install step is skipped; config files and hooks still run.
 	BatchInstalled map[string]bool
-	// SourceErrors holds apps whose APT sources or keys could not be prepared.
-	// Installing them on their own would use the distribution's package, so
-	// they fail with this error instead.
-	SourceErrors map[string]error
+	// BatchErrors holds per-app errors reported by a batched provider operation.
+	BatchErrors map[string]error
+	// RefreshedProviders holds providers whose package lists were already
+	// refreshed up front in this run so per-app installs pass skip_update: true.
+	RefreshedProviders map[string]bool
 }
 
 // PreparePackageBatch runs the TUI's package batch planner without a TUI, so
-// unattended installs get the same single apt-get update, single batched
-// apt-get install, and batched mise/Flatpak installs. A failed batch leaves
-// BatchInstalled empty and each app installs on its own. Apps whose installer
-// plugin is unavailable stay out of the batch so they fail on their own, as
-// before.
+// unattended installs get the same batched provider transactions and batched
+// mise/Flatpak installs. A failed transport call leaves BatchInstalled empty
+// so each app installs on its own. Apps whose installer plugin is unavailable
+// stay out of the batch so they fail on their own, as before.
 func PreparePackageBatch(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings) (PackageBatch, error) {
 	available := make([]types.CrossPlatformApp, 0, len(apps))
 	for _, app := range apps {
 		switch method := app.SelectedOption().Provider; method {
 		case "apt", "mise", "flatpak":
 			if !installers.IsInstallerSupported(ctx, method) {
-				opt := app.SelectedOption()
-				// Its hooks or dependencies still order the run, so batch nothing.
-				if len(opt.DependsOn)+len(app.Conflicts)+len(opt.Hooks.PreInstall)+len(opt.ConfigFiles)+len(opt.Themes) > 0 {
-					return PackageBatch{}, nil
-				}
 				continue
 			}
 		}
@@ -51,14 +88,19 @@ func PreparePackageBatch(ctx context.Context, apps []types.CrossPlatformApp, rep
 	}
 	si := NewStreamingInstaller(nil, repo, ctx, settings)
 	defer si.cancel()
-	err = si.preparePackageRun(ctx, available, settings.HomeDir)
-	si.apt.mu.Lock()
-	defer si.apt.mu.Unlock()
-	sourceErrors := make(map[string]error, len(si.apt.sourceErrors))
-	for name, sourceErr := range si.apt.sourceErrors {
-		sourceErrors[name] = sourceErr
+	err = si.preparePackageRun(ctx, apps, available, settings.HomeDir)
+	si.batch.mu.Lock()
+	defer si.batch.mu.Unlock()
+	batchErrors := make(map[string]error, len(si.batch.batchErrors))
+	for name, batchErr := range si.batch.batchErrors {
+		batchErrors[name] = batchErr
 	}
-	return PackageBatch{Preinstalled: copySet(si.apt.preinstalled), BatchInstalled: copySet(si.apt.batchInstalled), SourceErrors: sourceErrors}, err
+	return PackageBatch{
+		Preinstalled:       copySet(si.batch.preinstalled),
+		BatchInstalled:     copySet(si.batch.batchInstalled),
+		BatchErrors:        batchErrors,
+		RefreshedProviders: copySet(si.batch.refreshedProviders),
+	}, err
 }
 
 func copySet(set map[string]bool) map[string]bool {
@@ -67,33 +109,4 @@ func copySet(set map[string]bool) map[string]bool {
 		result[key] = value
 	}
 	return result
-}
-
-// PrepareAptSources writes an apt app's APT sources and keys and refreshes the
-// package lists, for an app about to install on its own outside the TUI. The
-// batch only prepares sources for apps it considers, so an app it skipped (an
-// install command that is not plain package names, or a batch that failed
-// early) would otherwise install the distribution's package. Sources already
-// on disk are not written again, and fresh lists are not updated again.
-// Apps the organization policy denies are left to their own install to refuse.
-func PrepareAptSources(ctx context.Context, app types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings) error {
-	opt := app.SelectedOption()
-	if opt.Provider != "apt" || len(opt.AptSources()) == 0 {
-		return nil
-	}
-	// The app's own install refuses an app the organization policy denies.
-	if allowed, err := policyBatchable(ctx, []types.CrossPlatformApp{app}, settings.HomeDir); err != nil || len(allowed) == 0 {
-		return nil
-	}
-	si := NewStreamingInstaller(nil, repo, ctx, settings)
-	defer si.cancel()
-	if err := state.AuditStep(ctx, "apt-sources", true, func() error {
-		if err := si.addAptSources(ctx, app.Name, opt); err != nil {
-			return err
-		}
-		return si.ensureAptLists(ctx)
-	}); err != nil {
-		return fmt.Errorf("prepare APT sources for %s: %w", app.Name, err)
-	}
-	return nil
 }

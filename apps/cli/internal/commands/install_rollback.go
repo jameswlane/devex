@@ -29,14 +29,11 @@ type batchStepExecutor struct {
 
 func (e batchStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
 	app := e.apps[step.ID]
-	if err := prepareAptSources(ctx, app, e.repo, e.settings); err != nil {
-		return nil, err
-	}
 	err := installApplication(ctx, app, e.settings, e.repo)
 	return nil, err
 }
 func (e batchStepExecutor) PrepareCompensation(ctx context.Context, step templates.PlannedStep) (templateexec.Compensation, error) {
-	return (templateexec.PluginStepExecutor{}).PrepareCompensation(ctx, step)
+	return (templateexec.PluginStepExecutor{PluginSettings: e.settings.Plugins}).PrepareCompensation(ctx, step)
 }
 
 var getBatchRollbackInstaller = installers.GetInstaller

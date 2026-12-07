@@ -375,10 +375,14 @@ install:
     platforms: [debian, ubuntu]
     apt:
       packages: [docker-ce]
-      options:
-        apt_sources:
-          - key_source: "https://download.docker.com/linux/ubuntu/gpg"
-            source_repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu jammy stable"
+      sources:
+        - name: docker
+          uri: https://download.docker.com/linux/ubuntu
+          suites: [noble]
+          components: [stable]
+          arch: [amd64]
+          key_url: https://download.docker.com/linux/ubuntu/gpg
+          key_fingerprint: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 ```
 
 ### Environment Configuration

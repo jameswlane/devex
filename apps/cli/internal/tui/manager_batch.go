@@ -2,10 +2,15 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -34,24 +39,386 @@ func policyBatchable(ctx context.Context, apps []types.CrossPlatformApp, homeDir
 	return allowed, nil
 }
 
-// preparePackageRun batches simple native requests without crossing dependency
-// or pre-install barriers. The normal lifecycle still runs each app's hooks.
-func (si *StreamingInstaller) preparePackageRun(ctx context.Context, apps []types.CrossPlatformApp, homeDir string) error {
-	if err := si.prepareAptRun(ctx, apps); err != nil {
-		return err
-	}
+// lifecycleUnfinished reads the app's lifecycle marker under the repository lock.
+func (si *StreamingInstaller) lifecycleUnfinished(name string) bool {
+	si.repoMutex.Lock()
+	defer si.repoMutex.Unlock()
+	return LifecycleUnfinished(si.repo, name)
+}
+
+func hasSchedulingBarrier(apps []types.CrossPlatformApp) bool {
 	for _, app := range apps {
 		opt := app.SelectedOption()
 		if len(opt.DependsOn)+len(app.Conflicts)+len(opt.Hooks.PreInstall)+len(opt.ConfigFiles)+len(opt.Themes) > 0 {
-			return nil
+			return true
 		}
+	}
+	return false
+}
+
+// InRunDependencies maps each app to the apps in the run it depends on (app
+// or option level, matched by name or install command).
+func InRunDependencies(allApps []types.CrossPlatformApp) map[string][]string {
+	_, inRunDeps := inRunDependencyMap(allApps)
+	return inRunDeps
+}
+
+// inRunDependencyMap resolves each app's in-run dependencies (app-level and
+// selected-option-level) to canonical app names in allApps.
+func inRunDependencyMap(allApps []types.CrossPlatformApp) (runNames map[string]string, inRunDeps map[string][]string) {
+	runNames = make(map[string]string, len(allApps)*2)
+	for _, app := range allApps {
+		if norm := strings.ToLower(strings.TrimSpace(app.Name)); norm != "" {
+			runNames[norm] = app.Name
+		}
+	}
+	for _, app := range allApps {
+		cmd := strings.ToLower(strings.TrimSpace(app.SelectedOption().InstallCommand()))
+		if cmd != "" {
+			if _, taken := runNames[cmd]; !taken {
+				runNames[cmd] = app.Name
+			}
+		}
+	}
+	inRunDeps = make(map[string][]string, len(allApps))
+	for _, app := range allApps {
+		opt := app.SelectedOption()
+		seenDep := make(map[string]bool)
+		addDeps := func(deps []string) {
+			for _, dep := range deps {
+				if target, ok := runNames[strings.ToLower(strings.TrimSpace(dep))]; ok && target != app.Name && !seenDep[target] {
+					seenDep[target] = true
+					inRunDeps[app.Name] = append(inRunDeps[app.Name], target)
+				}
+			}
+		}
+		addDeps(app.DependsOn)
+		addDeps(opt.DependsOn)
+	}
+	return runNames, inRunDeps
+}
+
+// providerBatchEligibility partitions provider candidates into apps eligible
+// for a combined batch install and apps that must keep per-app scheduling.
+//
+// An app joins the combined batch when:
+//   - it has no pre-install hooks (app or option level) and no conflicts with any
+//     app in the run; and
+//   - every app it depends on (app or option level) that is in this run is
+//     already installed.
+//
+// An app with an unfinished in-run prerequisite keeps per-app scheduling, so
+// it installs only after its prerequisite succeeds: a combined transaction
+// that fails falls back to per-item installs, which could otherwise install
+// the dependent without its prerequisite.
+//
+// Config files, themes, and post-install hooks do not block batching; they
+// still run in each app's own lifecycle after the batch.
+func providerBatchEligibility(allApps, candidates []types.CrossPlatformApp, preinstalled map[string]bool) (batchApps, perAppApps []types.CrossPlatformApp) {
+	runNames, inRunDeps := inRunDependencyMap(allApps)
+
+	hasRunConflict := make(map[string]bool)
+	for _, app := range allApps {
+		for _, conflict := range app.Conflicts {
+			if target, ok := runNames[strings.ToLower(strings.TrimSpace(conflict))]; ok && target != app.Name {
+				hasRunConflict[app.Name] = true
+				hasRunConflict[target] = true
+			}
+		}
+	}
+
+	eligible := make(map[string]bool, len(candidates))
+	for _, app := range candidates {
+		opt := app.SelectedOption()
+		if len(app.Hooks.PreInstall) > 0 || len(opt.Hooks.PreInstall) > 0 || hasRunConflict[app.Name] {
+			continue
+		}
+		eligible[app.Name] = true
+	}
+
+	for name := range eligible {
+		for _, dep := range inRunDeps[name] {
+			if !preinstalled[dep] {
+				delete(eligible, name)
+				break
+			}
+		}
+	}
+
+	for _, app := range candidates {
+		if eligible[app.Name] {
+			batchApps = append(batchApps, app)
+		} else {
+			perAppApps = append(perAppApps, app)
+		}
+	}
+	return batchApps, perAppApps
+}
+
+func marshalRequestSettings(settings map[string]any) ([]byte, error) {
+	return sdk.MarshalSettings(settings)
+}
+
+type prepListsData struct {
+	Lists string `json:"lists"`
+}
+
+// prepListsState reads the explicit lists status reported by the provider's
+// add-repository preparation response ("refreshed", "fresh", "failed", or "").
+func prepListsState(resp sdk.Response) string {
+	state := ""
+	for _, res := range resp.Results {
+		if len(res.Data) == 0 {
+			continue
+		}
+		var payload prepListsData
+		if err := json.Unmarshal(res.Data, &payload); err != nil {
+			continue
+		}
+		switch payload.Lists {
+		case "failed":
+			return "failed"
+		case "refreshed", "fresh":
+			state = payload.Lists
+		}
+	}
+	return state
+}
+
+// providerReturnedNothing reports whether a provider call failed without the
+// plugin producing any results. Results that are present then come only from
+// the CLI's schema gate, so the remaining apps should fall back to per-app
+// installs rather than being failed by the transport error.
+func providerReturnedNothing(resp sdk.Response, err error) bool {
+	if err == nil {
+		return false
+	}
+	return len(resp.Results) == 0 || errors.Is(err, installers.ErrProviderNoResults)
+}
+
+// recordFailedResults records each failed result as that app's batch error.
+// fallbackFormat receives the provider and item name when the plugin gave no
+// error text.
+func (si *StreamingInstaller) recordFailedResults(resp sdk.Response, provider, fallbackFormat string) {
+	for _, res := range resp.Results {
+		if res.Status != sdk.StatusFailed {
+			continue
+		}
+		msg := strings.TrimSpace(res.Error)
+		if msg == "" {
+			msg = fmt.Sprintf(fallbackFormat, provider, res.Item)
+		}
+		si.batch.setError(res.Item, errors.New(msg))
+	}
+}
+
+// prepareProviderBatch installs the provider's apps with as few plugin calls as
+// possible. When every candidate can join the combined install, that install
+// is the only call. Otherwise one add-repository call first writes every
+// candidate's sources and applies the list freshness rule once, per-app prep
+// errors are recorded, and the combined install sends skip_update: true when
+// the lists are usable.
+func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps, allowedApps []types.CrossPlatformApp, provider string) error {
+	var candidates []types.CrossPlatformApp
+	for _, app := range allowedApps {
+		opt := app.SelectedOption()
+		if opt.Provider != provider || si.batch.has(si.batch.preinstalled, app.Name) {
+			continue
+		}
+		if app.Validate() != nil || len(opt.Config) == 0 {
+			continue
+		}
+		if err := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
+			continue
+		}
+		candidates = append(candidates, app)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	if err := AuthorizeInstallation(ctx, candidates, false); err != nil {
+		return err
+	}
+
+	si.batch.mu.Lock()
+	preinstalledSnapshot := copySet(si.batch.preinstalled)
+	si.batch.mu.Unlock()
+	batchApps, perAppApps := providerBatchEligibility(allApps, candidates, preinstalledSnapshot)
+
+	// When every candidate can join the combined install, that install is the
+	// run's only plugin call: the plugin writes the sources, refreshes the
+	// lists at most once and installs. Otherwise one preparation call writes
+	// every candidate's sources first, so per-app installs can skip the
+	// refresh.
+	listsUsable := false
+	if len(perAppApps) > 0 {
+		usable, done, prepErr := si.prepareProviderSources(ctx, provider, candidates)
+		if prepErr != nil || done {
+			return prepErr
+		}
+		listsUsable = usable
+	}
+	if len(batchApps) == 0 {
+		return nil
+	}
+	return si.installProviderBatch(ctx, allApps, batchApps, provider, listsUsable)
+}
+
+// prepareProviderSources sends one add-repository call carrying every
+// candidate, records per-app failures, and reports whether the package lists
+// are usable for installs that skip the refresh. done is true when nothing
+// else should run in the batch (the call returned nothing or the refresh failed).
+func (si *StreamingInstaller) prepareProviderSources(ctx context.Context, provider string, candidates []types.CrossPlatformApp) (listsUsable, done bool, err error) {
+	prepReq, err := installers.BuildProviderRequest("add-repository", candidates)
+	if err != nil {
+		return false, true, err
+	}
+	candidateTargets := make([]string, len(candidates))
+	for i, app := range candidates {
+		candidateTargets[i] = app.Name
+	}
+	var prepResp sdk.Response
+	prepErr := state.AuditTargetsStep(ctx, candidateTargets, "provider-sources", func() error {
+		var callErr error
+		prepResp, callErr = runProviderRequest(ctx, provider, prepReq)
+		return callErr
+	})
+	if ctx.Err() != nil {
+		return false, true, ctx.Err()
+	}
+	if providerReturnedNothing(prepResp, prepErr) {
+		// Keep the CLI's own schema failures for their apps; the others
+		// install one at a time and refresh lists themselves.
+		si.recordFailedResults(prepResp, provider, "failed to prepare %s sources for %s")
+		si.sendLog("WARN", fmt.Sprintf("Failed to prepare %s repositories; installing apps one at a time: %v", provider, prepErr))
+		return false, true, nil
+	}
+
+	si.recordFailedResults(prepResp, provider, "failed to prepare %s sources for %s")
+
+	listsState := prepListsState(prepResp)
+	listsUsable = listsState == "refreshed" || listsState == "fresh"
+	if listsState == "failed" {
+		fallbackErr := prepErr
+		if fallbackErr == nil {
+			fallbackErr = fmt.Errorf("failed to refresh %s package lists", provider)
+		}
+		for _, app := range candidates {
+			if si.batch.errorFor(app.Name) == nil {
+				si.batch.setError(app.Name, fallbackErr)
+			}
+		}
+		return false, true, nil
+	}
+	if listsUsable {
+		si.batch.mark(&si.batch.refreshedProviders, provider)
+	}
+	return listsUsable, false, nil
+}
+
+// installProviderBatch installs the batch-eligible apps in one combined
+// install call, skipping the refresh when a preparation call already made the
+// lists usable, and records per-app results.
+func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps, batchApps []types.CrossPlatformApp, provider string, listsUsable bool) error {
+	runnableBatch := make([]types.CrossPlatformApp, 0, len(batchApps))
+	for _, app := range batchApps {
+		if si.batch.errorFor(app.Name) == nil {
+			runnableBatch = append(runnableBatch, app)
+		}
+	}
+	if len(runnableBatch) == 0 {
+		return nil
+	}
+
+	targets := make([]string, 0, len(runnableBatch))
+	wasUnfinished := make(map[string]bool, len(runnableBatch))
+	for _, app := range runnableBatch {
+		targets = append(targets, app.Name)
+		wasUnfinished[app.Name] = si.lifecycleUnfinished(app.Name)
+	}
+	if si.program != nil {
+		for i, app := range allApps {
+			for _, batched := range runnableBatch {
+				if app.Name == batched.Name {
+					si.program.Send(AppStartedMsg{AppName: app.Name, AppIndex: i})
+					break
+				}
+			}
+		}
+	}
+	for _, name := range targets {
+		si.recordLifecycle(name, false)
+	}
+
+	req, err := installers.BuildProviderRequest(sdk.CommandInstall, runnableBatch)
+	if err != nil {
+		return err
+	}
+	if listsUsable {
+		settingsRaw, marshalErr := marshalRequestSettings(map[string]any{"skip_update": true})
+		if marshalErr != nil {
+			return marshalErr
+		}
+		req.Settings = settingsRaw
+	}
+	si.sendLog("INFO", fmt.Sprintf("Installing %d %s applications in one transaction...", len(runnableBatch), provider))
+	var resp sdk.Response
+	runErr := state.AuditTargetsStep(ctx, targets, "install-batch", func() error {
+		var callErr error
+		resp, callErr = runProviderRequest(ctx, provider, req)
+		return callErr
+	})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if providerReturnedNothing(resp, runErr) {
+		si.recordFailedResults(resp, provider, "batch %s install failed for %s")
+		si.sendLog("WARN", fmt.Sprintf("Batch %s install failed; installing apps one at a time: %v", provider, runErr))
+		return nil
+	}
+	for _, res := range resp.Results {
+		switch res.Status {
+		case sdk.StatusInstalled:
+			si.batch.mark(&si.batch.batchInstalled, res.Item)
+		case sdk.StatusAlreadyInstalled:
+			if wasUnfinished[res.Item] {
+				si.batch.mark(&si.batch.batchInstalled, res.Item)
+			} else {
+				si.recordLifecycle(res.Item, true)
+				si.batch.mark(&si.batch.preinstalled, res.Item)
+			}
+		case sdk.StatusFailed:
+			msg := strings.TrimSpace(res.Error)
+			if msg == "" {
+				msg = fmt.Sprintf("batch %s install failed for %s", provider, res.Item)
+			}
+			si.batch.setError(res.Item, errors.New(msg))
+		}
+	}
+	return nil
+}
+
+// preparePackageRun batches provider requests using per-app eligibility for apt
+// and the existing scheduling barrier check for mise/flatpak. The normal
+// lifecycle still runs each app's config files, themes, and post-install hooks.
+func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, allowedApps []types.CrossPlatformApp, homeDir string) error {
+	for name := range InstalledApps(ctx, allowedApps) {
+		if !si.lifecycleUnfinished(name) {
+			si.batch.mark(&si.batch.preinstalled, name)
+		}
+	}
+	if err := si.prepareProviderBatch(ctx, allApps, allowedApps, "apt"); err != nil {
+		return err
+	}
+	if hasSchedulingBarrier(allApps) {
+		return nil
 	}
 	for _, manager := range []string{"mise", "flatpak"} {
 		var group []types.CrossPlatformApp
 		var packages, targets []string
-		for _, app := range apps {
+		for _, app := range allowedApps {
 			opt := app.SelectedOption()
-			if opt.Provider != manager || si.apt.has(si.apt.preinstalled, app.Name) {
+			if opt.Provider != manager || si.batch.has(si.batch.preinstalled, app.Name) {
 				continue
 			}
 			request, err := opt.ResolvePackages()
@@ -105,7 +472,7 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, apps []type
 			continue
 		}
 		for _, app := range group {
-			si.apt.mark(&si.apt.batchInstalled, app.Name)
+			si.batch.mark(&si.batch.batchInstalled, app.Name)
 		}
 	}
 	return nil

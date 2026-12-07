@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -340,5 +341,43 @@ plugins:
 			"tap":  "homebrew/core",
 			"cask": true,
 		}))
+	})
+})
+
+var _ = Describe("Shipped APT catalog debconf preseeds", func() {
+	It("disables vendor postinst repo management for VS Code and every APT app with DevEx-managed sources", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		Expect(config.WriteDefaultConfig(filepath.Join(homeDir, ".local/share/devex/config"))).To(Succeed())
+
+		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+
+		foundVSCode := false
+		for _, app := range settings.GetAllApps() {
+			for _, opt := range app.Install {
+				if opt.Provider != "apt" || !opt.HasProviderSources() {
+					continue
+				}
+				rawDebconf, ok := opt.Config["debconf"]
+				if !ok {
+					continue
+				}
+				lines, ok := rawDebconf.([]any)
+				Expect(ok).To(BeTrue(), "app %s debconf should be a list", app.Name)
+				for _, entry := range lines {
+					line, _ := entry.(string)
+					if strings.Contains(line, "-repo boolean") {
+						Expect(strings.HasSuffix(strings.TrimSpace(line), "false")).To(BeTrue(),
+							"app %s manages its APT source via DevEx and must disable postinst repo creation: %q", app.Name, line)
+					}
+					if app.Name == "Visual Studio Code" && line == "code code/add-microsoft-repo boolean false" {
+						foundVSCode = true
+					}
+				}
+			}
+		}
+		Expect(foundVSCode).To(BeTrue(), "expected Visual Studio Code to preseed code/add-microsoft-repo=false")
 	})
 })

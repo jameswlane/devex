@@ -2,9 +2,8 @@ package config
 
 // Centralized default values for configuration settings
 const (
-	DefaultAptSourcesDir = "/etc/apt/sources.list.d"
-	DefaultInstallDir    = "/usr/local/bin"
-	DefaultShellTimeout  = 30 // seconds
+	DefaultInstallDir   = "/usr/local/bin"
+	DefaultShellTimeout = 30 // seconds
 )
 
 // ConfigDirectories defines the processing order for configuration directories

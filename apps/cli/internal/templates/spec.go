@@ -646,7 +646,7 @@ func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error
 			PostInstall:        opt.Hooks.PostInstall,
 			ConfigFiles:        opt.ConfigFiles,
 			Themes:             opt.Themes,
-			AptSources:         opt.AptSources(),
+			ProviderConfig:     opt.Config,
 			CleanupFiles:       opt.CleanupFiles(),
 			Conflicts:          cross.Conflicts,
 			DownloadURL:        opt.DownloadURL(),

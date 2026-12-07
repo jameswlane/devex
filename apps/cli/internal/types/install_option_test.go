@@ -273,13 +273,17 @@ install:
 	})
 
 	Describe("typed accessors", func() {
-		It("reads all provider-section fields cleanly and replaces %ARCHITECTURE% without mutating config", func() {
-			DeferCleanup(types.PinCatalogArchForTesting("arm64"))
+		It("reads all provider-section fields cleanly without mutating config", func() {
 			raw := `name: sample
 install:
   - provider: curlpipe
     curlpipe:
       packages: [sample]
+      sources:
+        - name: sample
+          uri: https://example.invalid
+          suites: [stable]
+          components: [main]
       options:
         flags: [--user]
         uninstall_command: sample-rm
@@ -290,11 +294,6 @@ install:
         cleanup_files: [/tmp/sample.tar.gz]
         verification:
           sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        apt_sources:
-          - key_source: https://example.invalid/key.gpg
-            key_name: /etc/apt/keyrings/sample.gpg
-            source_repo: "deb [arch=%ARCHITECTURE%] https://example.invalid stable main"
-            source_name: /etc/apt/sources.list.d/sample.list
 `
 			var app types.CrossPlatformApp
 			Expect(yaml.Unmarshal([]byte(raw), &app)).To(Succeed())
@@ -308,14 +307,7 @@ install:
 			Expect(opt.Destination()).To(Equal("/tmp/sample.tar.gz"))
 			Expect(opt.CleanupFiles()).To(Equal([]string{"/tmp/sample.tar.gz"}))
 			Expect(opt.Verification().SHA256).To(Equal("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
-
-			sources := opt.AptSources()
-			Expect(sources).To(HaveLen(1))
-			Expect(sources[0].SourceRepo).To(Equal("deb [arch=arm64] https://example.invalid stable main"))
-
-			// Stored map still holds the original placeholder.
-			rawSources := opt.Config["options"].(map[string]any)["apt_sources"].([]any)
-			Expect(rawSources[0].(map[string]any)["source_repo"]).To(Equal("deb [arch=%ARCHITECTURE%] https://example.invalid stable main"))
+			Expect(opt.HasProviderSources()).To(BeTrue())
 
 			// SetDestination returns a copy without mutating the original.
 			updated := opt.SetDestination("/var/tmp/other.tar.gz")

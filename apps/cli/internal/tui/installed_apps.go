@@ -5,15 +5,57 @@ import (
 	"os/exec"
 	"sync"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
+// runProviderRequest dispatches a structured protocol v2 request to a provider
+// plugin; tests replace it.
+var runProviderRequest = installers.RunProviderRequest
+
+// installedProviderApps checks installed state for all apps targeting provider
+// in a single plugin is-installed request. Failed or unavailable probes are
+// conservatively left out of the returned map.
+func installedProviderApps(ctx context.Context, provider string, apps []types.CrossPlatformApp) map[string]bool {
+	result := make(map[string]bool)
+	var targets []types.CrossPlatformApp
+	for _, app := range apps {
+		opt := app.SelectedOption()
+		if opt.Provider != provider || opt.Verify.Binary != "" || app.Validate() != nil {
+			continue
+		}
+		if len(opt.Config) == 0 {
+			continue
+		}
+		targets = append(targets, app)
+	}
+	if len(targets) == 0 {
+		return result
+	}
+	req, err := installers.BuildProviderRequest(sdk.CommandIsInstalled, targets)
+	if err != nil {
+		return result
+	}
+	resp, err := runProviderRequest(ctx, provider, req)
+	if err != nil && len(resp.Results) == 0 {
+		return result
+	}
+	for _, res := range resp.Results {
+		if res.Status == sdk.StatusInstalled && res.Item != "" {
+			result[res.Item] = true
+		}
+	}
+	return result
+}
+
 // InstalledApps checks native package state before setup confirmation and execution.
-// APT uses one query; other supported managers use at most four concurrent probes.
-// Unknown managers and failed probes are conservatively left in the install plan.
+// Provider-backed package managers use one plugin query; other supported managers
+// use at most four concurrent probes. Unknown managers and failed probes are
+// conservatively left in the install plan.
 func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[string]bool {
-	result := InstalledAptApps(ctx, apps)
+	result := installedProviderApps(ctx, "apt", apps)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)

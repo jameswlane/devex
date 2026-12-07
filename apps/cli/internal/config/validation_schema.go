@@ -28,7 +28,6 @@ var removedAppTopKeys = map[string]bool{
 	"official_support":      true,
 	"install_scope":         true,
 	"download_url":          true,
-	"apt_sources":           true,
 	"brew_tap":              true,
 	"brew_cask":             true,
 	"dependencies":          true,

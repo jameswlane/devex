@@ -110,7 +110,6 @@ var _ = Describe("System Paths Configuration", func() {
 			paths := utilities.GetSystemPaths()
 
 			Expect(paths.YumReposDir).To(Equal("/etc/yum.repos.d"))
-			Expect(paths.AptSourcesDir).To(Equal("/etc/apt/sources.list.d"))
 		})
 	})
 
@@ -119,12 +118,6 @@ var _ = Describe("System Paths Configuration", func() {
 			paths := utilities.GetSystemPaths()
 			dnfPath := paths.GetRepositoryFilePath("dnf", "test-repo")
 			Expect(dnfPath).To(Equal("/etc/yum.repos.d/test-repo.repo"))
-		})
-
-		It("should generate correct APT repository file path", func() {
-			paths := utilities.GetSystemPaths()
-			aptPath := paths.GetRepositoryFilePath("apt", "test-repo")
-			Expect(aptPath).To(Equal("/etc/apt/sources.list.d/test-repo.list"))
 		})
 	})
 })

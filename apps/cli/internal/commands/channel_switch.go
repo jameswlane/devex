@@ -155,7 +155,7 @@ func switchUninstallOldChannel(ctx context.Context, oldCfg types.AppConfig, repo
 			return fmt.Errorf("no uninstall handler is available for install method %q", oldCfg.InstallMethod)
 		}
 	}
-	if err := uninstallConfiguredApplication(ctx, oldCfg, installer, repo, false); err != nil {
+	if _, err := uninstallConfiguredApplication(ctx, oldCfg, installer, repo, false); err != nil {
 		return err
 	}
 	return clearUninstallRecords(repo, oldCfg.Name)

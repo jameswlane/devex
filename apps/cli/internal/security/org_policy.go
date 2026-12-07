@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -296,6 +299,20 @@ func (p *OrgPolicy) CheckPlugin(name string) error {
 	return p.checkRules(p.Plugins, "plugins", name)
 }
 
+// CheckPluginSettings rejects any http(s) URL token in the effective settings
+// block sent to a provider plugin when denied by organization source policy.
+func (p *OrgPolicy) CheckPluginSettings(settings any) error {
+	if p == nil || settings == nil {
+		return nil
+	}
+	for _, source := range extractSourceURLs(settings) {
+		if err := p.checkSource(source); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CheckHook rejects denied shell text and privilege exceeding max_scope.
 func (p *OrgPolicy) CheckHook(shell string, scope sdk.OperationScope) error {
 	if p == nil {
@@ -331,31 +348,34 @@ func (p *OrgPolicy) CheckAppConfig(app types.AppConfig) error {
 	if p == nil {
 		return nil
 	}
-	opts := map[string]any{}
-	if len(app.Options) > 0 {
-		opts["flags"] = app.Options
-	}
-	if app.UninstallCommand != "" {
-		opts["uninstall_command"] = app.UninstallCommand
-	}
-	if app.DownloadURL != "" {
-		opts["url"] = app.DownloadURL
-	}
-	if len(app.AptSources) > 0 {
-		opts["apt_sources"] = app.AptSources
-	}
-	if len(app.CleanupFiles) > 0 {
-		opts["cleanup_files"] = app.CleanupFiles
-	}
-	if app.InstallDir != "" {
-		opts["destination"] = app.InstallDir
-	}
-	if app.Verification != (sdk.ArtifactVerification{}) {
-		opts["verification"] = app.Verification
-	}
-	pkgs := app.Packages
-	if len(pkgs) == 0 && app.InstallCommand != "" {
-		pkgs = strings.Fields(app.InstallCommand)
+	var cfg map[string]any
+	if len(app.ProviderConfig) > 0 {
+		cfg = app.ProviderConfig
+	} else {
+		opts := map[string]any{}
+		if len(app.Options) > 0 {
+			opts["flags"] = app.Options
+		}
+		if app.UninstallCommand != "" {
+			opts["uninstall_command"] = app.UninstallCommand
+		}
+		if app.DownloadURL != "" {
+			opts["url"] = app.DownloadURL
+		}
+		if len(app.CleanupFiles) > 0 {
+			opts["cleanup_files"] = app.CleanupFiles
+		}
+		if app.InstallDir != "" {
+			opts["destination"] = app.InstallDir
+		}
+		if app.Verification != (sdk.ArtifactVerification{}) {
+			opts["verification"] = app.Verification
+		}
+		pkgs := app.Packages
+		if len(pkgs) == 0 && app.InstallCommand != "" {
+			pkgs = strings.Fields(app.InstallCommand)
+		}
+		cfg = types.ProviderConfig(pkgs, opts)
 	}
 	return p.CheckApp(types.CrossPlatformApp{
 		Name:        app.Name,
@@ -369,7 +389,7 @@ func (p *OrgPolicy) CheckAppConfig(app types.AppConfig) error {
 			Provider:     app.InstallMethod,
 			Scope:        app.InstallScope,
 			SelfUpdating: app.SelfUpdating,
-			Config:       types.ProviderConfig(pkgs, opts),
+			Config:       cfg,
 		}},
 	})
 }
@@ -396,25 +416,118 @@ func (p *OrgPolicy) checkOption(opt types.InstallOption) error {
 	return nil
 }
 
+// normalizePolicyURL lowercases the scheme and host of an http(s) URL so policy
+// prefix matching is case-insensitive for scheme and host regardless of input casing.
+func normalizePolicyURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if parsed, err := url.Parse(trimmed); err == nil {
+		scheme := strings.ToLower(parsed.Scheme)
+		if scheme == "http" || scheme == "https" {
+			parsed.Scheme = scheme
+			if parsed.Host != "" {
+				parsed.Host = strings.ToLower(parsed.Host)
+			}
+			return parsed.String()
+		}
+	}
+	lower := strings.ToLower(trimmed)
+	for _, prefix := range []string{"http://", "https://"} {
+		if strings.HasPrefix(lower, prefix) {
+			rest := trimmed[len(prefix):]
+			if idx := strings.IndexAny(rest, "/?#"); idx >= 0 {
+				return prefix + strings.ToLower(rest[:idx]) + rest[idx:]
+			}
+			return prefix + strings.ToLower(rest)
+		}
+	}
+	return trimmed
+}
+
+func isHTTPURLToken(token string) bool {
+	if parsed, err := url.Parse(token); err == nil {
+		scheme := strings.ToLower(parsed.Scheme)
+		if (scheme == "http" || scheme == "https") && parsed.Host != "" {
+			return true
+		}
+	}
+	lower := strings.ToLower(token)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+func extractHTTPURLTokens(value string) []string {
+	var sources []string
+	for _, token := range strings.Fields(value) {
+		token = trimURLToken(token)
+		if isHTTPURLToken(token) {
+			sources = append(sources, normalizePolicyURL(token))
+		}
+	}
+	return sources
+}
+
+// trimURLToken strips delimiters that surround a URL inside a larger string
+// (quotes, commas, parentheses, brackets) while keeping the closing bracket
+// of a bracketed IPv6 host such as https://[2001:db8::1].
+func trimURLToken(token string) string {
+	token = strings.TrimLeft(token, `"'(,[`)
+	for token != "" {
+		last := token[len(token)-1]
+		switch last {
+		case '"', '\'', ',', ')':
+		case ']':
+			if endsWithBracketedHost(token) {
+				return token
+			}
+		default:
+			return token
+		}
+		token = token[:len(token)-1]
+	}
+	return token
+}
+
+// endsWithBracketedHost reports whether token is a URL whose authority runs to
+// the end of the token and is a valid bracketed IP literal, so its final ']'
+// belongs to the host rather than to surrounding text.
+func endsWithBracketedHost(token string) bool {
+	_, rest, ok := strings.Cut(token, "://")
+	if !ok || strings.ContainsAny(rest, "/?#") {
+		return false
+	}
+	if at := strings.LastIndex(rest, "@"); at >= 0 {
+		rest = rest[at+1:]
+	}
+	if !strings.HasPrefix(rest, "[") || !strings.HasSuffix(rest, "]") {
+		return false
+	}
+	literal := rest[1 : len(rest)-1]
+	if zone := strings.IndexByte(literal, '%'); zone >= 0 {
+		literal = literal[:zone]
+	}
+	ip := net.ParseIP(literal)
+	return ip != nil && strings.Contains(literal, ":")
+}
+
+func extractSourceURLs(v any) []string {
+	var sources []string
+	collectConfigStrings(v, func(value string) {
+		sources = append(sources, extractHTTPURLTokens(value)...)
+	})
+	return sources
+}
+
 func appSources(opt types.InstallOption) []string {
 	var sources []string
-	// Fields may hold more than a URL, such as an APT source line
-	// "deb [signed-by=...] https://repo suite main", so check every token.
+	// Fields may hold more than a URL, so check every http(s) token across the
+	// provider section without knowing provider-specific field names.
 	add := func(values ...string) {
 		for _, value := range values {
-			for _, token := range strings.Fields(value) {
-				token = strings.Trim(token, `"'[]`)
-				if strings.HasPrefix(token, "http://") || strings.HasPrefix(token, "https://") {
-					sources = append(sources, token)
-				}
-			}
+			sources = append(sources, extractHTTPURLTokens(value)...)
 		}
 	}
 	verif := opt.Verification()
 	add(opt.InstallCommand(), opt.DownloadURL(), opt.BrewTap(), verif.SignatureURL, verif.PublicKeyPath)
-	for _, source := range opt.AptSources() {
-		add(source.KeySource, source.SourceRepo)
-	}
+	sources = append(sources, extractSourceURLs(opt.Config)...)
 	for _, file := range opt.ConfigFiles {
 		add(file.Source)
 	}
@@ -431,19 +544,65 @@ func appSources(opt types.InstallOption) []string {
 	return sources
 }
 
+func collectConfigStrings(v any, emit func(string)) {
+	if v == nil {
+		return
+	}
+	switch typed := v.(type) {
+	case string:
+		emit(typed)
+	case []string:
+		for _, s := range typed {
+			emit(s)
+		}
+	case []any:
+		for _, elem := range typed {
+			collectConfigStrings(elem, emit)
+		}
+	case map[string]any:
+		for _, val := range typed {
+			collectConfigStrings(val, emit)
+		}
+	default:
+		rv := reflect.ValueOf(v)
+		switch rv.Kind() {
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < rv.Len(); i++ {
+				collectConfigStrings(rv.Index(i).Interface(), emit)
+			}
+		case reflect.Map:
+			iter := rv.MapRange()
+			for iter.Next() {
+				collectConfigStrings(iter.Value().Interface(), emit)
+			}
+		case reflect.Struct:
+			for i := 0; i < rv.NumField(); i++ {
+				if rv.Type().Field(i).IsExported() {
+					collectConfigStrings(rv.Field(i).Interface(), emit)
+				}
+			}
+		case reflect.Pointer:
+			if !rv.IsNil() {
+				collectConfigStrings(rv.Elem().Interface(), emit)
+			}
+		}
+	}
+}
+
 func (p *OrgPolicy) checkSource(source string) error {
+	normalized := normalizePolicyURL(source)
 	for _, prefix := range p.Sources.Deny {
-		if strings.HasPrefix(source, prefix) {
-			return p.violation("sources.deny", source)
+		if strings.HasPrefix(normalized, normalizePolicyURL(prefix)) {
+			return p.violation("sources.deny", normalized)
 		}
 	}
 	if len(p.Sources.Allow) == 0 {
 		return nil
 	}
 	for _, prefix := range p.Sources.Allow {
-		if strings.HasPrefix(source, prefix) {
+		if strings.HasPrefix(normalized, normalizePolicyURL(prefix)) {
 			return nil
 		}
 	}
-	return p.violation("sources.allow", source)
+	return p.violation("sources.allow", normalized)
 }

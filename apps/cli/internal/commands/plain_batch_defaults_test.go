@@ -16,9 +16,4 @@ var _ = BeforeEach(func() {
 		return tui.PackageBatch{}, nil
 	}
 	DeferCleanup(func() { preparePackageBatch = original })
-	originalSources := prepareAptSources
-	prepareAptSources = func(context.Context, types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) error {
-		return nil
-	}
-	DeferCleanup(func() { prepareAptSources = originalSources })
 })

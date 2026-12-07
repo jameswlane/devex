@@ -98,4 +98,33 @@ var _ = Describe("Organization policy installation plans", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(second.Digest).NotTo(Equal(first.Digest))
 	})
+
+	It("reports package_sources effect and enforces org policy for plugin-level sources", func() {
+		settingsWithPluginSources := settings
+		settingsWithPluginSources.Plugins = map[string]map[string]any{
+			"package-manager-apt": {
+				"sources": []map[string]any{{
+					"name":            "corp",
+					"uri":             "https://packages.corp.example/apt",
+					"suites":          []string{"stable"},
+					"components":      []string{"main"},
+					"key_url":         "https://packages.corp.example/key.gpg",
+					"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+				}},
+			},
+		}
+
+		plan, err := agentapi.PlanInstall(context.Background(), settingsWithPluginSources, agentapi.PlanRequest{Names: []string{"app"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Apps).To(HaveLen(2))
+		for _, planned := range plan.Apps {
+			Expect(planned.Effects).To(ContainElement("package_sources"))
+		}
+
+		writePolicy("version: '1'\nname: acme\nsources:\n  allow:\n    - https://approved.example/\n")
+		_, err = agentapi.PlanInstall(context.Background(), settingsWithPluginSources, agentapi.PlanRequest{Names: []string{"app"}})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("sources.allow"))
+		Expect(err.Error()).To(ContainSubstring("https://packages.corp.example/"))
+	})
 })

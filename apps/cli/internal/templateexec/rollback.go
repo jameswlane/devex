@@ -14,8 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -274,9 +277,36 @@ func (FileStepExecutor) Compensate(_ context.Context, c Compensation) error {
 
 var aptPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+(:[a-z0-9]+)?$`)
 
+type pluginSettingsProvider interface {
+	PluginSettings(pluginName string) map[string]any
+}
+
+func (e PluginStepExecutor) effectivePluginSettings(pluginName string) map[string]any {
+	if e.PluginSettings != nil {
+		block := e.PluginSettings[pluginName]
+		if !pluginschema.Disabled(block) {
+			if cfg := pluginschema.ProviderSettings(block); len(cfg) > 0 {
+				return cfg
+			}
+		}
+	}
+	if provider, ok := e.PluginExecutor.(pluginSettingsProvider); ok {
+		if cfg := provider.PluginSettings(pluginName); len(cfg) > 0 {
+			return cfg
+		}
+	}
+	return installers.EffectivePluginSettings(pluginName)
+}
+
 func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templates.PlannedStep) (Compensation, error) {
 	manual := Compensation{Kind: "manual", Manual: "Inspect changes from " + step.ID + "; package dependencies, hooks and external effects require manual recovery"}
 	if step.Request.Plugin != "package-manager-apt" || step.Request.Command != "install" || len(step.Request.Args) != 1 || !aptPackageName.MatchString(step.Request.Args[0]) {
+		return manual, nil
+	}
+	if types.MapHasSources(e.effectivePluginSettings(step.Request.Plugin)) {
+		return manual, nil
+	}
+	if step.App != nil && (len(step.App.PreInstall) > 0 || len(step.App.PostInstall) > 0 || step.App.HasProviderSources() || types.MapHasNonEmptyKey(step.App.ProviderConfig, "debconf") || len(step.App.ConfigFiles) > 0 || len(step.App.Themes) > 0 || len(step.App.CleanupFiles) > 0 || len(step.App.Dependencies) > 0 || len(step.App.ShellUpdates) > 0 || len(step.App.Options) > 0 || len(step.App.Packages) > 1 || (len(step.App.Packages) == 1 && step.App.Packages[0] != step.Request.Args[0])) {
 		return manual, nil
 	}
 
@@ -284,9 +314,6 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 	output, err := exec.CommandContext(ctx, "dpkg-query", "-W", "-f=${Status}", step.Request.Args[0]).CombinedOutput()
 	if err == nil && strings.TrimSpace(string(output)) == "install ok installed" {
 		return Compensation{Kind: "noop"}, nil
-	}
-	if step.App != nil && (len(step.App.PreInstall) > 0 || len(step.App.PostInstall) > 0 || len(step.App.AptSources) > 0 || len(step.App.ConfigFiles) > 0 || len(step.App.Themes) > 0 || len(step.App.CleanupFiles) > 0 || len(step.App.Dependencies) > 0 || len(step.App.ShellUpdates) > 0 || len(step.App.Options) > 0 || len(step.App.Packages) > 1 || (len(step.App.Packages) == 1 && step.App.Packages[0] != step.Request.Args[0])) {
-		return manual, nil
 	}
 	if err == nil {
 		return manual, nil
@@ -315,9 +342,20 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 	if e.PluginExecutor == nil {
 		return fmt.Errorf("plugin executor is required")
 	}
-	req, err := sdk.RequestFromArgs(c.Request.Command, c.Request.Args)
-	if err != nil {
-		return err
+	var req sdk.Request
+	var err error
+	if c.AppName != "" && c.Request.Plugin == "package-manager-apt" {
+		raw, buildErr := installers.BuildProviderItem(c.AppName, map[string]any{"packages": c.Request.Args})
+		if buildErr != nil {
+			return buildErr
+		}
+		req = sdk.NewRequest(c.Request.Command)
+		req.Items = []json.RawMessage{raw}
+	} else {
+		req, err = sdk.RequestFromArgs(c.Request.Command, c.Request.Args)
+		if err != nil {
+			return err
+		}
 	}
 	opts := PluginExecOptions{
 		Env:        maps.Clone(c.Request.Env),

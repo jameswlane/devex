@@ -5,11 +5,17 @@ package commands
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
@@ -18,11 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
-	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/spf13/viper"
 )
 
 var _ = Describe("Plain install package batching", func() {
@@ -33,19 +35,58 @@ var _ = Describe("Plain install package batching", func() {
 				Provider: "apt",
 				Config: map[string]any{
 					"packages": strings.Fields(packages),
-					"options":  map[string]any{"uninstall_command": packages},
 				},
 			}},
 		}
 	}
 
-	It("runs one apt-get update and one batched install, then each app's own lifecycle", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query")
-		recorder.Fallback("dpkg-query", sdktest.Response{Stdout: "gh\tinstall ok installed\n"})
-		viper.Set("apt-lists-max-age", "0s")
-		DeferCleanup(func() { viper.Set("apt-lists-max-age", nil) })
+	providerSourceApp := func(name, pkg, sourceName, uri string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{
+			Name: name, Description: name + " test app", Category: "Development",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{pkg},
+					"sources": []map[string]any{{
+						"name":            sourceName,
+						"uri":             uri,
+						"suites":          []string{"stable"},
+						"components":      []string{"main"},
+						"key_url":         uri + "/key.gpg",
+						"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+					}},
+				},
+			}},
+		}
+	}
+
+	itemIDs := func(req sdk.Request) []string {
+		ids := make([]string, 0, len(req.Items))
+		for _, raw := range req.Items {
+			var env struct {
+				ID string `json:"id"`
+			}
+			Expect(json.Unmarshal(raw, &env)).To(Succeed())
+			ids = append(ids, env.ID)
+		}
+		return ids
+	}
+
+	type recordedCall struct {
+		provider string
+		req      sdk.Request
+	}
+
+	setupBatch := func(handler func(context.Context, string, sdk.Request) (sdk.Response, error)) *[]recordedCall {
+		// Stub sudo on PATH so AuthorizeInstallation succeeds without host sudo.
+		sdktest.NewRecorder(GinkgoT())
+		var calls []recordedCall
+		restoreRunner := installers.SetProviderRequestRunnerForTesting(func(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			calls = append(calls, recordedCall{provider: provider, req: req})
+			return handler(ctx, provider, req)
+		})
+		DeferCleanup(restoreRunner)
 		preparePackageBatch = tui.PreparePackageBatch
-		// Test mode reports the apt installer plugin as available.
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)
 		oldPrepare, oldInstall, oldQuery := prepareApplicationInstallers, installApplication, nativeApplicationInstalled
@@ -53,8 +94,32 @@ var _ = Describe("Plain install package batching", func() {
 			prepareApplicationInstallers, installApplication, nativeApplicationInstalled = oldPrepare, oldInstall, oldQuery
 		})
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
-		// After the batch, native state reports every package as present.
 		nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { return true, nil }
+		return &calls
+	}
+
+	It("sends one batched install request to the apt provider when every app can batch, then runs each app's own lifecycle", func() {
+		calls := setupBatch(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			if req.Command == sdk.CommandIsInstalled {
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "bat", Status: sdk.StatusNotInstalled},
+					{Item: "fzf", Status: sdk.StatusNotInstalled},
+					{Item: "GitHub CLI", Status: sdk.StatusInstalled},
+					{Item: "databases", Status: sdk.StatusNotInstalled},
+				}}, nil
+			}
+			ids := itemIDs(req)
+			results := make([]sdk.Result, 0, len(ids))
+			for _, id := range ids {
+				res := sdk.Result{Item: id, Status: sdk.StatusInstalled}
+				if req.Command == "add-repository" {
+					res.Data = json.RawMessage(`{"lists":"refreshed"}`)
+				}
+				results = append(results, res)
+			}
+			return sdk.Response{Results: results}, nil
+		})
+
 		var mu sync.Mutex
 		batched := map[string]bool{}
 		installApplication = func(ctx context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
@@ -71,58 +136,33 @@ var _ = Describe("Plain install package batching", func() {
 		apps := []types.CrossPlatformApp{aptApp("bat", "bat"), aptApp("fzf", "fzf"), aptApp("GitHub CLI", "gh"), aptApp("databases", "sqlite3 libsqlite3-0")}
 		Expect(runPlainInstall(context.Background(), &output, apps, repo, config.CrossPlatformSettings{}, nil)).To(Succeed())
 
-		var updates, installs []sdktest.Call
-		for _, call := range recorder.Calls("apt-get") {
-			switch call.Args[0] {
-			case "update":
-				updates = append(updates, call)
-			case "install":
-				installs = append(installs, call)
-			}
-		}
-		Expect(updates).To(HaveLen(1))
-		Expect(installs).To(HaveLen(1))
-		Expect(installs[0].Args).To(Equal([]string{"install", "-y", "bat", "fzf", "sqlite3", "libsqlite3-0"}))
+		Expect(*calls).To(HaveLen(2))
+		Expect((*calls)[0].provider).To(Equal("apt"))
+		Expect((*calls)[0].req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect((*calls)[1].provider).To(Equal("apt"))
+		Expect((*calls)[1].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(itemIDs((*calls)[1].req)).To(Equal([]string{"bat", "fzf", "databases"}))
+		Expect(string((*calls)[1].req.Settings)).NotTo(ContainSubstring("skip_update"))
 		Expect(batched).To(Equal(map[string]bool{"bat": true, "fzf": true, "databases": true}))
 		Expect(output.String()).To(Equal("installing bat...\ninstalled bat\ninstalling fzf...\ninstalled fzf\nskipped GitHub CLI (already installed)\ninstalling databases...\ninstalled databases\ninstalled 3 of 4 applications\n"))
 	})
 
-	usePlainBatch := func(installed string, commands ...string) *sdktest.Recorder {
-		recorder := sdktest.NewRecorder(GinkgoT(), append([]string{"apt-get", "dpkg-query"}, commands...)...)
-		recorder.Fallback("dpkg-query", sdktest.Response{Stdout: installed})
-		viper.Set("apt-lists-max-age", "0s")
-		DeferCleanup(func() { viper.Set("apt-lists-max-age", nil) })
-		preparePackageBatch = tui.PreparePackageBatch
-		prepareAptSources = tui.PrepareAptSources
-		installers.EnableTestMode()
-		DeferCleanup(installers.DisableTestMode)
-		oldPrepare, oldInstall, oldQuery := prepareApplicationInstallers, installApplication, nativeApplicationInstalled
-		DeferCleanup(func() {
-			prepareApplicationInstallers, installApplication, nativeApplicationInstalled = oldPrepare, oldInstall, oldQuery
+	It("fails an app whose provider batch item failed instead of running its lifecycle", func() {
+		setupBatch(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			if req.Command == sdk.CommandIsInstalled {
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "GitHub CLI", Status: sdk.StatusNotInstalled},
+					{Item: "other", Status: sdk.StatusNotInstalled},
+				}}, nil
+			}
+			// The single combined install fails GitHub CLI's source and installs other.
+			return sdk.Response{Results: []sdk.Result{
+				{Item: "GitHub CLI", Status: sdk.StatusFailed, Error: "failed to add GPG key: HTTP 404"},
+				{Item: "other", Status: sdk.StatusInstalled},
+			}}, errors.New("GitHub CLI failed")
 		})
-		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
-		nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { return true, nil }
-		return recorder
-	}
-
-	It("fails an app whose APT key download failed instead of installing the distribution's package", func() {
-		// Shell steps run through bash; only the key download fails.
-		recorder := usePlainBatch("", "bash")
-		dir := GinkgoT().TempDir()
-		keyURL := "https://cli.github.com/packages/githubcli-archive-keyring.gpg"
-		keyName := filepath.Join(dir, "githubcli-archive-keyring.gpg")
-		recorder.Script("bash", []string{"-c", utils.NonInteractiveSudoShell("curl -fsSL " + keyURL + " | sudo -n gpg --dearmor -o " + keyName)}, sdktest.Response{ExitCode: 22, Stderr: "curl: (22) The requested URL returned error: 404\n"})
-		gh := aptApp("GitHub CLI", "gh")
-		gh.Install[0].Config["options"].(map[string]any)["apt_sources"] = []types.AptSource{{
-			KeySource:      keyURL,
-			KeyName:        keyName,
-			RequireDearmor: true,
-			SourceName:     filepath.Join(dir, "github-cli.list"),
-			SourceRepo:     "deb https://cli.github.com/packages stable main",
-		}}
-		// A later app's source is still written although an earlier one failed.
-		other := aptApp("other", "other")
-		other.Install[0].Config["options"].(map[string]any)["apt_sources"] = []types.AptSource{{SourceName: filepath.Join(dir, "other.list"), SourceRepo: "deb https://example.test stable main"}}
+		gh := providerSourceApp("GitHub CLI", "gh", "github-cli", "https://cli.github.com/packages")
+		other := providerSourceApp("other", "other", "other", "https://example.test")
 		var ran []string
 		installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
 			ran = append(ran, app.Name)
@@ -134,69 +174,55 @@ var _ = Describe("Plain install package batching", func() {
 
 		Expect(err).To(MatchError(ContainSubstring("GitHub CLI")))
 		Expect(ran).To(Equal([]string{"other"}))
-		Expect(output.String()).To(ContainSubstring("failed GitHub CLI: prepare APT sources for GitHub CLI: failed to add GPG key"))
+		Expect(output.String()).To(ContainSubstring("failed GitHub CLI: failed to add GPG key: HTTP 404"))
 		Expect(output.String()).To(ContainSubstring("installed 1 of 2 applications"))
-		calls := recorder.Calls("bash")
-		shell := make([]string, 0, len(calls))
-		for _, call := range calls {
-			shell = append(shell, call.Args[1])
-		}
-		Expect(shell).NotTo(ContainElement(ContainSubstring("github-cli.list")))
-		Expect(shell).To(ContainElement(ContainSubstring("tee " + filepath.Join(dir, "other.list"))))
 	})
 
-	// An app with options never enters the batch, so the batch never writes its sources.
-	unbatchedSourceApp := func(dir string) types.CrossPlatformApp {
-		return types.CrossPlatformApp{
-			Name: "GitHub CLI", Description: "GitHub CLI test app", Category: "Development",
-			Install: []types.InstallOption{{
-				Provider: "apt",
-				Config: map[string]any{
-					"packages": []string{"gh"},
-					"options": map[string]any{
-						"flags":       []string{"--no-install-recommends"},
-						"apt_sources": []types.AptSource{{SourceName: filepath.Join(dir, "github-cli.list"), SourceRepo: "deb https://cli.github.com/packages stable main"}},
-					},
-				},
-			}},
-		}
-	}
-	shellCommands := func(recorder *sdktest.Recorder) []string {
-		calls := recorder.Calls("bash")
-		shell := make([]string, 0, len(calls))
-		for _, call := range calls {
-			shell = append(shell, call.Args[1])
-		}
-		return shell
-	}
-
-	It("writes the APT sources of an app the batch left out before it installs", func() {
-		recorder := usePlainBatch("", "bash")
-		dir := GinkgoT().TempDir()
-		var shellBeforeInstall []string
-		var updatesBeforeInstall int
-		installApplication = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
-			shellBeforeInstall = shellCommands(recorder)
-			for _, call := range recorder.Calls("apt-get") {
-				if call.Args[0] == "update" {
-					updatesBeforeInstall++
-				}
+	It("prepares sources via one add-repository request when a scheduling barrier keeps apps out of the install batch", func() {
+		var callsBeforeInstall []recordedCall
+		calls := setupBatch(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			if req.Command == sdk.CommandIsInstalled {
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "GitHub CLI", Status: sdk.StatusNotInstalled},
+				}}, nil
 			}
+			return sdk.Response{Results: []sdk.Result{
+				{Item: "GitHub CLI", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
+			}}, nil
+		})
+
+		gh := providerSourceApp("GitHub CLI", "gh", "github-cli", "https://cli.github.com/packages")
+		gh.Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "true"}}
+
+		installApplication = func(ctx context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			Expect(installers.PackagesInstalled(ctx, app.Name)).To(BeFalse())
+			callsBeforeInstall = append([]recordedCall(nil), (*calls)...)
 			return nil
 		}
 
 		var output bytes.Buffer
-		Expect(runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{unbatchedSourceApp(dir)}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)).To(Succeed())
+		Expect(runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{gh}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)).To(Succeed())
 
-		Expect(shellBeforeInstall).To(ContainElement(ContainSubstring("tee " + filepath.Join(dir, "github-cli.list"))))
-		Expect(updatesBeforeInstall).To(Equal(1))
+		Expect(callsBeforeInstall).To(HaveLen(2))
+		Expect(callsBeforeInstall[1].req.Command).To(Equal("add-repository"))
+		Expect(itemIDs(callsBeforeInstall[1].req)).To(Equal([]string{"GitHub CLI"}))
 		Expect(output.String()).To(ContainSubstring("installed GitHub CLI"))
 	})
 
-	It("fails an app the batch left out when its APT sources cannot be written", func() {
-		recorder := usePlainBatch("", "bash")
-		dir := GinkgoT().TempDir()
-		recorder.Fallback("bash", sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
+	It("fails an app behind a scheduling barrier when add-repository reports a failure", func() {
+		setupBatch(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			if req.Command == sdk.CommandIsInstalled {
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "GitHub CLI", Status: sdk.StatusNotInstalled},
+				}}, nil
+			}
+			return sdk.Response{Results: []sdk.Result{
+				{Item: "GitHub CLI", Status: sdk.StatusFailed, Error: "failed to add APT source"},
+			}}, errors.New("add-repository failed")
+		})
+		gh := providerSourceApp("GitHub CLI", "gh", "github-cli", "https://cli.github.com/packages")
+		gh.Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "true"}}
+
 		var ran []string
 		installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
 			ran = append(ran, app.Name)
@@ -204,15 +230,17 @@ var _ = Describe("Plain install package batching", func() {
 		}
 
 		var output bytes.Buffer
-		err := runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{unbatchedSourceApp(dir)}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)
+		err := runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{gh}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)
 
 		Expect(err).To(MatchError(ContainSubstring("GitHub CLI")))
 		Expect(ran).To(BeEmpty())
-		Expect(output.String()).To(ContainSubstring("failed GitHub CLI: prepare APT sources for GitHub CLI: failed to add APT source"))
+		Expect(output.String()).To(ContainSubstring("failed GitHub CLI: failed to add APT source"))
 	})
 
-	It("writes no APT sources for an app the organization policy denies", func() {
-		recorder := usePlainBatch("", "bash")
+	It("sends no provider requests for an app the organization policy denies", func() {
+		calls := setupBatch(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			return sdk.Response{}, nil
+		})
 		home := GinkgoT().TempDir()
 		teamDir := filepath.Join(home, "team")
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", teamDir)
@@ -225,17 +253,30 @@ var _ = Describe("Plain install package batching", func() {
 			return policyErr
 		}
 
+		gh := providerSourceApp("GitHub CLI", "gh", "github-cli", "https://cli.github.com/packages")
 		var output bytes.Buffer
-		err := runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{unbatchedSourceApp(GinkgoT().TempDir())}, mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, nil)
+		err := runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{gh}, mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, nil)
 
 		Expect(err).To(MatchError(ContainSubstring("GitHub CLI")))
 		Expect(output.String()).To(ContainSubstring("failed GitHub CLI: " + policyErr.Error()))
-		Expect(shellCommands(recorder)).To(BeEmpty())
-		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		Expect(*calls).To(BeEmpty())
 	})
 
 	It("retries an installed app whose DevEx lifecycle did not finish", func() {
-		usePlainBatch("gh\tinstall ok installed\nbat\tinstall ok installed\n")
+		setupBatch(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			if req.Command == sdk.CommandIsInstalled {
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "GitHub CLI", Status: sdk.StatusInstalled},
+					{Item: "bat", Status: sdk.StatusInstalled},
+				}}, nil
+			}
+			ids := itemIDs(req)
+			results := make([]sdk.Result, 0, len(ids))
+			for _, id := range ids {
+				results = append(results, sdk.Result{Item: id, Status: sdk.StatusAlreadyInstalled})
+			}
+			return sdk.Response{Results: results}, nil
+		})
 		var ran []string
 		hookErr := errors.New("post-install hook failed")
 		installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
@@ -270,7 +311,18 @@ var _ = Describe("Plain install package batching", func() {
 	It("records the shared batch steps in each app's audit", func() {
 		viper.Set(state.DBPathConfigKey, filepath.Join(GinkgoT().TempDir(), "state.db"))
 		DeferCleanup(func() { viper.Set(state.DBPathConfigKey, nil) })
-		usePlainBatch("")
+		setupBatch(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			status := sdk.StatusInstalled
+			if req.Command == sdk.CommandIsInstalled {
+				status = sdk.StatusNotInstalled
+			}
+			ids := itemIDs(req)
+			results := make([]sdk.Result, 0, len(ids))
+			for _, id := range ids {
+				results = append(results, sdk.Result{Item: id, Status: status})
+			}
+			return sdk.Response{Results: results}, nil
+		})
 		installApplication = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
 			return nil
 		}
@@ -293,13 +345,18 @@ var _ = Describe("Plain install package batching", func() {
 			runs[event.RunID] = true
 		}
 		for _, app := range []string{"bat", "fzf"} {
-			Expect(steps[app]).To(ContainElements("apt-update", "install-batch", "registration", "application"), app)
+			Expect(steps[app]).To(ContainElements("install-batch", "registration", "application"), app)
 		}
 		Expect(runs).To(HaveLen(1))
 	})
 
 	It("leaves apps whose installer plugin is unavailable to fail on their own", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query")
+		var calls []recordedCall
+		restoreRunner := installers.SetProviderRequestRunnerForTesting(func(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			calls = append(calls, recordedCall{provider: provider, req: req})
+			return sdk.Response{}, nil
+		})
+		DeferCleanup(restoreRunner)
 		preparePackageBatch = tui.PreparePackageBatch
 		oldPrepare, oldInstall := prepareApplicationInstallers, installApplication
 		DeferCleanup(func() { prepareApplicationInstallers, installApplication = oldPrepare, oldInstall })
@@ -313,20 +370,77 @@ var _ = Describe("Plain install package batching", func() {
 		err := runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{aptApp("jq", "jq")}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)
 
 		Expect(err).To(HaveOccurred())
-		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		Expect(calls).To(BeEmpty())
 		Expect(output.String()).To(Equal("installing jq...\nfailed jq: required plugin package-manager-apt is unavailable\ninstalled 0 of 1 applications\n"))
 	})
 
-	It("batches nothing when an app without its plugin has a pre-install hook", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query")
+	It("keeps an apt app out of the batch when it depends on an app whose plugin is unavailable, while still batching independent apt apps", func() {
+		sdktest.NewRecorder(GinkgoT())
+		var calls []recordedCall
+		restoreRunner := installers.SetProviderRequestRunnerForTesting(func(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			calls = append(calls, recordedCall{provider: provider, req: req})
+			results := make([]sdk.Result, 0, len(req.Items))
+			for _, raw := range req.Items {
+				var env struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal(raw, &env)
+				status := sdk.StatusInstalled
+				if req.Command == sdk.CommandIsInstalled {
+					status = sdk.StatusNotInstalled
+				}
+				res := sdk.Result{Item: env.ID, Status: status}
+				if req.Command == "add-repository" {
+					res.Data = json.RawMessage(`{"lists":"refreshed"}`)
+				}
+				results = append(results, res)
+			}
+			return sdk.Response{Results: results}, nil
+		})
+		DeferCleanup(restoreRunner)
 		preparePackageBatch = tui.PreparePackageBatch
 		// Test mode reports apt, but not mise, as available.
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)
+
 		tool := types.CrossPlatformApp{Name: "tool", Description: "tool test app", Category: "Development", Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"node"}}, Hooks: types.Hooks{PreInstall: []types.InstallCommand{{Shell: "true"}}}}}}
-		batch, err := preparePackageBatch(context.Background(), []types.CrossPlatformApp{tool, aptApp("bat", "bat")}, mocks.NewMockRepository(), config.CrossPlatformSettings{})
+		dependent := aptApp("bat", "bat")
+		dependent.DependsOn = []string{"tool"}
+		independent := aptApp("fzf", "fzf")
+
+		batch, err := preparePackageBatch(context.Background(), []types.CrossPlatformApp{tool, dependent, independent}, mocks.NewMockRepository(), config.CrossPlatformSettings{})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(batch.BatchInstalled).To(BeEmpty())
-		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		Expect(batch.BatchInstalled).NotTo(HaveKey("bat"))
+		Expect(batch.BatchInstalled).To(HaveKey("fzf"))
+		Expect(batch.RefreshedProviders).To(HaveKey("apt"))
+	})
+
+	It("marks refreshed providers on the app context and still installs surviving apps when one app fails source prep", func() {
+		sourceErr := errors.New("bad key fingerprint")
+		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			return tui.PackageBatch{
+				BatchErrors:        map[string]error{"bad-app": sourceErr},
+				RefreshedProviders: map[string]bool{"apt": true},
+			}, nil
+		}
+		oldPrepare, oldInstall := prepareApplicationInstallers, installApplication
+		DeferCleanup(func() { prepareApplicationInstallers, installApplication = oldPrepare, oldInstall })
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+
+		var installed []string
+		var sawRefreshed bool
+		installApplication = func(ctx context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			installed = append(installed, app.Name)
+			sawRefreshed = installers.ProviderListsRefreshed(ctx, "apt")
+			return nil
+		}
+
+		var output bytes.Buffer
+		err := runPlainInstall(context.Background(), &output, []types.CrossPlatformApp{aptApp("bad-app", "bad"), aptApp("good-app", "good")}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)
+		Expect(err).To(HaveOccurred())
+		Expect(installed).To(Equal([]string{"good-app"}))
+		Expect(sawRefreshed).To(BeTrue())
+		Expect(output.String()).To(ContainSubstring("failed bad-app: bad key fingerprint"))
+		Expect(output.String()).To(ContainSubstring("installed good-app"))
 	})
 })

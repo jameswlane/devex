@@ -559,6 +559,19 @@ func (b *PluginBootstrap) SetPluginSettings(settings map[string]map[string]any) 
 	b.pluginSettings = settings
 }
 
+// PluginSettings returns the effective provider-forwarded settings block for
+// pluginName from the user's configuration (nil when disabled or unconfigured).
+func (b *PluginBootstrap) PluginSettings(pluginName string) map[string]any {
+	if b == nil {
+		return nil
+	}
+	block := b.pluginSettings[pluginName]
+	if pluginschema.Disabled(block) {
+		return nil
+	}
+	return pluginschema.ProviderSettings(block)
+}
+
 // InstalledPlugins lists the plugins installed on this machine.
 func (b *PluginBootstrap) InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata {
 	if b == nil || b.manager == nil {
@@ -595,7 +608,10 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 	if len(configured) == 0 {
 		// A flag may still name a setting the CLI consumes; no provider
 		// receives one, so it is dropped here too.
-		return pluginschema.DropCLIOwned(req)
+		if err := pluginschema.DropCLIOwned(req); err != nil {
+			return err
+		}
+		return b.checkOrgPolicySettings(req.Settings)
 	}
 	// Merge as encoded JSON so a request value reaches the plugin exactly as
 	// it arrived, without a round trip through float64.
@@ -612,7 +628,7 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 		if err := json.Unmarshal(req.Settings, &fromRequest); err != nil {
 			// The request carries settings of a shape this plugin defines
 			// itself; configured keys cannot be merged into it.
-			return nil
+			return b.checkOrgPolicySettings(req.Settings)
 		}
 		for key, value := range fromRequest {
 			// The plugin's decoder matches a field name without regard to
@@ -636,7 +652,28 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 		return err
 	}
 	req.Settings = raw
-	return nil
+	return b.checkOrgPolicySettings(req.Settings)
+}
+
+// checkOrgPolicySettings enforces organization source policy against every
+// http(s) URL token in the effective settings payload sent to a plugin.
+func (b *PluginBootstrap) checkOrgPolicySettings(raw json.RawMessage) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	policy, err := security.LoadOrgPolicyCached(b.homeDir)
+	if err != nil {
+		return err
+	}
+	if policy == nil {
+		return nil
+	}
+	var effective any
+	if err := json.Unmarshal(raw, &effective); err != nil {
+		// Fall back to scanning the raw text so non-JSON payloads cannot bypass policy.
+		return policy.CheckPluginSettings(string(raw))
+	}
+	return policy.CheckPluginSettings(effective)
 }
 
 // DescribePlugin asks an installed plugin what req would change, without

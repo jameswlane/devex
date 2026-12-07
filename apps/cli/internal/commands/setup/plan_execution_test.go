@@ -4,30 +4,46 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/spf13/viper"
 )
 
 var _ = Describe("Confirmation execution contract", func() {
-	It("runs only the displayed apt packages and one displayed list refresh", func() {
-		// Fresh host package lists would skip the update; always refresh here.
-		previous, wasSet := viper.Get("apt-lists-max-age"), viper.IsSet("apt-lists-max-age")
-		viper.Set("apt-lists-max-age", "0")
-		DeferCleanup(func() {
-			if wasSet {
-				viper.Set("apt-lists-max-age", previous)
-			} else {
-				viper.Set("apt-lists-max-age", nil)
+	It("sends only the displayed apt packages in one provider install request", func() {
+		sdktest.NewRecorder(GinkgoT())
+		var calls []sdk.Request
+		restore := installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			calls = append(calls, req)
+			status := sdk.StatusInstalled
+			if req.Command == sdk.CommandIsInstalled {
+				status = sdk.StatusNotInstalled
 			}
+			results := make([]sdk.Result, 0, len(req.Items))
+			for _, raw := range req.Items {
+				var env struct {
+					ID string `json:"id"`
+				}
+				Expect(json.Unmarshal(raw, &env)).To(Succeed())
+				res := sdk.Result{Item: env.ID, Status: status}
+				if req.Command == "add-repository" {
+					res.Data = json.RawMessage(`{"lists":"refreshed"}`)
+				}
+				results = append(results, res)
+			}
+			return sdk.Response{Results: results}, nil
 		})
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query")
+		DeferCleanup(restore)
+
 		model := &SetupModel{step: StepConfirmation,
 			system:     SystemInfo{hasDesktop: true, shells: []string{"bash"}, desktopAppDetails: []types.CrossPlatformApp{{Name: "editor", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"editor"}}}}}}},
 			selections: UISelections{selectedDesktopApps: map[string]bool{"editor": true}, excludedDefaults: map[string]bool{"bat": true}},
@@ -45,9 +61,15 @@ var _ = Describe("Confirmation execution contract", func() {
 		apps := model.buildAppList()
 		installer := tui.NewStreamingInstallerWithExecutor(nil, mocks.NewMockRepository(), context.Background(), tui.NewDefaultCommandExecutor(), model.settings)
 		Expect(installer.InstallApps(context.Background(), apps, model.settings)).To(Succeed())
-		calls := recorder.Calls("apt-get")
+
+		// One plugin call installs the batch: no preparation call is needed
+		// when every apt app can join it.
 		Expect(calls).To(HaveLen(2))
-		Expect(calls[0].Args).To(Equal([]string{"update"}))
-		Expect(calls[1].Args).To(Equal([]string{"install", "-y", "editor"}))
+		Expect(calls[0].Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(calls[1].Command).To(Equal(sdk.CommandInstall))
+		Expect(calls[1].Items).To(HaveLen(1))
+		Expect(string(calls[1].Items[0])).To(ContainSubstring(`"id":"editor"`))
+		Expect(string(calls[1].Items[0])).NotTo(ContainSubstring(`"bat"`))
+		Expect(string(calls[1].Settings)).NotTo(ContainSubstring("skip_update"))
 	})
 })

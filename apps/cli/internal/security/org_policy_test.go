@@ -108,20 +108,29 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "LazyGit", Install: []types.InstallOption{{Provider: "apt"}}})).To(MatchError(ContainSubstring("applications.deny")))
 		})
 
-		It("checks the repository URL inside an APT source line", func() {
+		It("checks every http(s) URL inside a provider section recursively", func() {
 			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://keys.example/"}}}
-			for _, line := range []string{
-				"deb https://repo.untrusted/apt stable main",
-				"deb [arch=amd64 signed-by=/etc/apt/keyrings/x.gpg] https://repo.untrusted/apt stable main",
-			} {
-				app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
-					Provider: "apt",
-					Config: map[string]any{"options": map[string]any{
-						"apt_sources": []types.AptSource{{KeySource: "https://keys.example/x.gpg", SourceRepo: line}},
-					}},
-				}}}
-				Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("https://repo.untrusted/apt")), line)
-			}
+			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"tool"},
+					"sources": []any{
+						map[string]any{
+							"name":            "tool",
+							"uri":             "https://repo.untrusted/apt",
+							"suites":          []string{"stable"},
+							"components":      []string{"main"},
+							"key_url":         "https://keys.example/x.gpg",
+							"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
+						},
+					},
+				},
+			}}}
+			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("https://repo.untrusted/apt")))
+
+			// Disallowed key_url is also caught without knowing apt field names.
+			policyRepoOnly := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://repo.untrusted/"}}}
+			Expect(policyRepoOnly.CheckApp(app)).To(MatchError(ContainSubstring("https://keys.example/x.gpg")))
 		})
 
 		It("checks only the selected configuration, not unused options", func() {
@@ -149,6 +158,69 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.allow")))
 			Expect(policy.CheckHook("echo forbidden", sdk.ScopeUser)).To(MatchError(ContainSubstring("security.deny_commands")))
 			Expect(policy.CheckHook("echo ok", sdk.ScopeSystem)).To(MatchError(ContainSubstring("privilege.max_scope")))
+		})
+
+		It("matches URL schemes and hosts case-insensitively in both app sources and plugin settings", func() {
+			policy := &OrgPolicy{
+				Version: "1",
+				Sources: PolicyRules{Deny: []string{"https://evil.example"}},
+			}
+			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []string{"tool"},
+					"sources": []any{
+						map[string]any{
+							"name":    "tool",
+							"uri":     "HTTPS://EVIL.EXAMPLE/apt",
+							"key_url": "HTTPS://evil.example/key",
+						},
+					},
+				},
+			}}}
+			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.deny")))
+
+			// Same case-insensitive check for plugin settings (plugins.package-manager-apt.sources).
+			Expect(policy.CheckPluginSettings(map[string]any{
+				"sources": []any{
+					map[string]any{
+						"name":    "corp",
+						"uri":     "https://ok.example/apt",
+						"key_url": "HTTPS://evil.example/key",
+					},
+				},
+			})).To(MatchError(ContainSubstring("sources.deny")))
+		})
+
+		It("keeps the closing bracket of an IPv6 host when trimming URL tokens (round 4 item 7)", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://[2001:db8::1]"}}}
+			appWith := func(values map[string]any) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "apt", Config: values}}}
+			}
+
+			for _, value := range []string{
+				"https://[2001:db8::1]",
+				"https://[2001:db8::1]/repo",
+				"https://[2001:db8::1]:8443/repo",
+				`"https://[2001:db8::1]"`,
+				"[https://[2001:db8::1]]",
+				"(https://[2001:db8::1]),",
+				"deb [arch=amd64] https://[2001:db8::1] stable main",
+			} {
+				err := policy.CheckApp(appWith(map[string]any{"sources": []any{map[string]any{"uri": value}}}))
+				Expect(err).To(MatchError(ContainSubstring("sources.deny")), value)
+				Expect(err).To(MatchError(ContainSubstring("https://[2001:db8::1]")), value)
+			}
+
+			Expect(policy.CheckPluginSettings(map[string]any{
+				"sources": []any{map[string]any{"uri": "https://[2001:db8::1]"}},
+			})).To(MatchError(ContainSubstring("sources.deny")))
+
+			// Other hosts and a trailing bracket after a non-IPv6 URL still behave.
+			Expect(policy.CheckApp(appWith(map[string]any{"uri": "https://[2001:db8::2]"}))).To(Succeed())
+			allow := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://packages.example/apt"}}}
+			Expect(allow.CheckApp(appWith(map[string]any{"uri": "[https://packages.example/apt]"}))).To(Succeed())
+			Expect(allow.CheckApp(appWith(map[string]any{"uri": "https://[2001:db8::1]]"}))).To(MatchError(ContainSubstring("https://[2001:db8::1]")))
 		})
 	})
 })

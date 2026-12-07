@@ -58,13 +58,15 @@ install:
     platforms: [debian, ubuntu]
     apt:
       packages: [package-name]
-      options:
-        apt_sources:
-          - key_source: "https://example.com/key.gpg"
-            key_name: "/etc/apt/keyrings/app-keyring.gpg"
-            source_repo: "deb [signed-by=/etc/apt/keyrings/app-keyring.gpg] https://repo.example.com stable main"
-            source_name: "/etc/apt/sources.list.d/app.list"
-            require_dearmor: true
+      sources:
+        - name: app
+          uri: https://repo.example.com
+          suites: [stable]
+          components: [main]
+          key_url: https://example.com/key.gpg
+          key_fingerprint: 0123456789ABCDEF0123456789ABCDEF01234567
+      debconf:
+        - "package-name package-name/add-repo boolean false"
   - provider: brew
     platforms: [macos]
     brew:

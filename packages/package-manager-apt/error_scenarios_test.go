@@ -53,11 +53,14 @@ var _ = Describe("APT Error Scenarios", func() {
 			})
 
 			It("should validate repository URLs even when unreachable", func() {
-				// Validate repository string with unreachable host
-				unreachableRepo := "deb https://192.0.2.1/ubuntu focal main"
-				err := plugin.ValidateAptRepo(unreachableRepo)
-
-				// Validation should pass for a properly formatted repo string
+				err := plugin.ValidateAPTSource(main.APTSource{
+					Name:           "unreachable",
+					URI:            "https://192.0.2.1/ubuntu",
+					Suites:         []string{"focal"},
+					Components:     []string{"main"},
+					KeyURL:         "https://192.0.2.1/key.gpg",
+					KeyFingerprint: "7F38BBB59D064DBCB3D84D725612B36462313325",
+				})
 				Expect(err).To(Not(HaveOccurred()))
 			})
 
@@ -124,20 +127,14 @@ var _ = Describe("APT Error Scenarios", func() {
 		})
 
 		Context("when network is intermittent", func() {
-			It("should handle partial data transfers", func() {
-				// Simulate partial repository string validation
-				partialRepos := []string{
-					"deb https://example.com/repo",        // Missing distribution
-					"deb https://example.com/repo ",       // Trailing space
-					"deb  https://example.com/repo  main", // Extra spaces
+			It("should reject incomplete source definitions", func() {
+				partialSources := []main.APTSource{
+					{Name: "missing-suites", URI: "https://example.com/repo", KeyURL: "https://example.com/key.gpg", KeyFingerprint: "7F38BBB59D064DBCB3D84D725612B36462313325"},
+					{Name: "missing-fp", URI: "https://example.com/repo", Suites: []string{"stable"}, KeyURL: "https://example.com/key.gpg"},
 				}
 
-				for _, repo := range partialRepos {
-					err := plugin.ValidateAptRepo(repo)
-					// Some may pass, some may fail - test handles both gracefully
-					if err != nil {
-						Expect(err.Error()).To(Not(BeEmpty()))
-					}
+				for _, src := range partialSources {
+					Expect(plugin.ValidateAPTSource(src)).To(HaveOccurred())
 				}
 			})
 
@@ -259,19 +256,19 @@ var _ = Describe("APT Error Scenarios", func() {
 				Expect(validCount).To(Equal(3))
 			})
 
-			It("should handle repository string validation failures", func() {
-				repos := []string{
-					"deb https://valid.com/repo main",
-					"invalid repo string",
-					"deb https://valid2.com/repo stable",
-					"", // Empty
-					"deb https://valid3.com/repo focal",
+			It("should handle source validation failures", func() {
+				const fp = "7F38BBB59D064DBCB3D84D725612B36462313325"
+				sources := []main.APTSource{
+					{Name: "valid1", URI: "https://valid.com/repo", Suites: []string{"main"}, Components: []string{"main"}, KeyURL: "https://valid.com/key.gpg", KeyFingerprint: fp},
+					{Name: "bad-uri", URI: "invalid repo string", Suites: []string{"main"}, Components: []string{"main"}, KeyURL: "https://valid.com/key.gpg", KeyFingerprint: fp},
+					{Name: "valid2", URI: "https://valid2.com/repo", Suites: []string{"stable"}, Components: []string{"main"}, KeyURL: "https://valid2.com/key.gpg", KeyFingerprint: fp},
+					{},
+					{Name: "valid3", URI: "https://valid3.com/repo", Suites: []string{"./"}, KeyURL: "https://valid3.com/key.gpg", KeyFingerprint: fp},
 				}
 
 				validCount := 0
-				for _, repo := range repos {
-					err := plugin.ValidateAptRepo(repo)
-					if err == nil {
+				for _, src := range sources {
+					if plugin.ValidateAPTSource(src) == nil {
 						validCount++
 					}
 				}
@@ -335,22 +332,17 @@ var _ = Describe("APT Error Scenarios", func() {
 				}
 			})
 
-			It("should handle deeply nested repository strings", func() {
-				// Test complex repository strings
-				complexRepos := []string{
-					"deb [arch=amd64,i386 signed-by=/usr/share/keyrings/key.gpg] https://example.com/repo focal main restricted universe multiverse",
-					"deb-src [trusted=yes] https://example.com/repo focal main",
-					"deb [allow-insecure=yes] https://example.com/repo focal main",
+			It("should handle multi-component deb822 sources", func() {
+				src := main.APTSource{
+					Name:           "multi",
+					URI:            "https://example.com/repo",
+					Suites:         []string{"focal"},
+					Components:     []string{"main", "restricted", "universe", "multiverse"},
+					Arch:           []string{"amd64", "i386"},
+					KeyURL:         "https://example.com/key.gpg",
+					KeyFingerprint: "7F38BBB59D064DBCB3D84D725612B36462313325",
 				}
-
-				for _, repo := range complexRepos {
-					err := plugin.ValidateAptRepo(repo)
-					// Complex repos might fail validation but shouldn't cause panics
-					if err != nil {
-						Expect(err.Error()).To(Not(ContainSubstring("panic")))
-						Expect(err.Error()).To(Not(ContainSubstring("runtime error")))
-					}
-				}
+				Expect(plugin.ValidateAPTSource(src)).To(Succeed())
 			})
 		})
 
@@ -440,7 +432,15 @@ var _ = Describe("APT Error Scenarios", func() {
 				// Simulate resource pressure with many operations
 				operations := []func() error{
 					func() error { return plugin.ValidatePackageName("test1") },
-					func() error { return plugin.ValidateAptRepo("deb https://example.com/repo main") },
+					func() error {
+						return plugin.ValidateAPTSource(main.APTSource{
+							Name:           "example",
+							URI:            "https://example.com/repo",
+							Suites:         []string{"main"},
+							KeyURL:         "https://example.com/key.gpg",
+							KeyFingerprint: "7F38BBB59D064DBCB3D84D725612B36462313325",
+						})
+					},
 					func() error { return plugin.ValidateFilePath("/tmp/test.gpg") },
 					func() error { return plugin.ValidateKeyURL("https://example.com/key.gpg") },
 				}

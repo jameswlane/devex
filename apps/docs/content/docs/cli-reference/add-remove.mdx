@@ -515,6 +515,8 @@ Category names match case-insensitively against resolved application definitions
 
 Currently, `--cascade` allows noncritical dependency conflicts but does not add dependent applications to the removal list. Select dependents explicitly with `--apps` when removing them. `--remove-orphans` runs the package manager's orphan cleanup after at least one successful removal.
 
+For structured APT-backed applications, `devex uninstall` delegates removal and cleanup directly to `package-manager-apt` (so partially installed multi-package applications still remove remaining packages and clean up owned files) and prints each non-package `removed` or `skipped` change reported by the plugin. The plugin removes a DevEx-owned `/etc/apt/sources.list.d/<name>.sources` file, `/etc/apt/preferences.d/<name>.pref` pin, and `/etc/apt/keyrings/<name>.gpg` keyring only when no other tracked item owns the file, its content hash still matches what DevEx wrote, and (for keyrings) no remaining APT source file references it. Pre-existing files that DevEx did not create are never deleted.
+
 ### Clear a stuck uninstall record
 
 If you remove an application outside DevEx, `devex uninstall --app <app>`

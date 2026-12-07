@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -184,4 +186,212 @@ var _ = Describe("Lifecycle compensation", func() {
 		Expect(string(data)).To(Equal("keep"))
 	})
 
+	It("forwards catalog apt provider section (sources and debconf) with app name as id on install and uninstall", func() {
+		recorder := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		app := &types.AppConfig{
+			BaseConfig:    types.BaseConfig{Name: "Visual Studio Code"},
+			InstallMethod: "apt",
+			Packages:      []string{"code"},
+			ProviderConfig: map[string]any{
+				"packages": []string{"code"},
+				"sources": []map[string]any{{
+					"name":            "vscode",
+					"uri":             "https://packages.microsoft.com/repos/code",
+					"suites":          []string{"stable"},
+					"components":      []string{"main"},
+					"key_url":         "https://packages.microsoft.com/keys/microsoft.asc",
+					"key_fingerprint": "BC528686B50D79E339D3721CEB3E94ADBE1229CF",
+				}},
+				"debconf": []string{"code code/add-microsoft-repo boolean false"},
+			},
+		}
+
+		installStep := templates.PlannedStep{
+			ID:      "app-vscode",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"code"}},
+			App:     app,
+		}
+		_, err := executor.ExecuteStep(context.Background(), installStep)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.calls).To(HaveLen(1))
+		Expect(recorder.calls[0].req.Items).To(HaveLen(1))
+		Expect(string(recorder.calls[0].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
+		Expect(string(recorder.calls[0].req.Items[0])).To(ContainSubstring(`"https://packages.microsoft.com/repos/code"`))
+		Expect(string(recorder.calls[0].req.Items[0])).To(ContainSubstring(`"code code/add-microsoft-repo boolean false"`))
+
+		uninstallStep := templates.PlannedStep{
+			ID:      "app-vscode-remove",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "uninstall", Args: []string{"code"}},
+			App:     app,
+		}
+		_, err = executor.ExecuteStep(context.Background(), uninstallStep)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.calls).To(HaveLen(2))
+		Expect(string(recorder.calls[1].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
+		Expect(string(recorder.calls[1].req.Items[0])).To(ContainSubstring(`"vscode"`))
+
+		// Compensation also uses the app name as item id when removing.
+		Expect(executor.Compensate(context.Background(), templateexec.Compensation{
+			Kind:    "apt-remove",
+			AppName: "Visual Studio Code",
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "uninstall", Args: []string{"code"}},
+		})).To(Succeed())
+		Expect(recorder.calls).To(HaveLen(3))
+		Expect(string(recorder.calls[2].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
+	})
+
+	It("marks compensation manual when provider section has sources or debconf, or plugin settings carry sources", func() {
+		if goruntime.GOOS == "windows" {
+			Skip("APT dpkg-query compensation requires Linux")
+		}
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/bin/sh\nexit 1\n"), 0o700)).To(Succeed())
+		GinkgoT().Setenv("PATH", dir)
+
+		baseStep := templates.PlannedStep{
+			ID:      "app-step",
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"code"}},
+		}
+
+		withSources := baseStep
+		withSources.App = &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "Visual Studio Code"},
+			ProviderConfig: map[string]any{"packages": []string{"code"}, "sources": []map[string]any{{"name": "vscode"}}},
+		}
+		comp, err := (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), withSources)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+
+		withDebconf := baseStep
+		withDebconf.App = &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "Visual Studio Code"},
+			ProviderConfig: map[string]any{"packages": []string{"code"}, "debconf": []string{"code code/add-microsoft-repo boolean false"}},
+		}
+		comp, err = (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), withDebconf)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+
+		withPluginSources := templateexec.PluginStepExecutor{
+			PluginSettings: map[string]map[string]any{
+				"package-manager-apt": {
+					"sources": []map[string]any{{"name": "corp"}},
+				},
+			},
+		}
+		comp, err = withPluginSources.PrepareCompensation(context.Background(), baseStep)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+	})
+
+	It("returns manual rather than noop when package is already installed but step has provider sources or debconf", func() {
+		if goruntime.GOOS == "windows" {
+			Skip("APT dpkg-query compensation requires Linux")
+		}
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/bin/sh\necho 'install ok installed'\n"), 0o700)).To(Succeed())
+		GinkgoT().Setenv("PATH", dir)
+
+		baseStep := templates.PlannedStep{
+			ID:      "app-step",
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"code"}},
+		}
+
+		withSources := baseStep
+		withSources.App = &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "Visual Studio Code"},
+			ProviderConfig: map[string]any{"packages": []string{"code"}, "sources": []map[string]any{{"name": "vscode"}}},
+		}
+		comp, err := (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), withSources)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+
+		withDebconf := baseStep
+		withDebconf.App = &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "Visual Studio Code"},
+			ProviderConfig: map[string]any{"packages": []string{"code"}, "debconf": []string{"code code/add-microsoft-repo boolean false"}},
+		}
+		comp, err = (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), withDebconf)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+	})
+
+	It("rejects explicit positional args that override packages on a structured catalog apt step", func() {
+		recorder := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		app := &types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "GitHub CLI"},
+			InstallMethod:  "apt",
+			Packages:       []string{"gh"},
+			ProviderConfig: map[string]any{"packages": []string{"gh"}},
+		}
+		step := templates.PlannedStep{
+			ID:      "install-gh",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"other-pkg"}},
+			App:     app,
+		}
+		_, err := executor.ExecuteStep(context.Background(), step)
+		Expect(err).To(MatchError("step install-gh: args cannot override the packages of catalog app GitHub CLI"))
+		Expect(recorder.calls).To(BeEmpty())
+
+		// Flags-only args are permitted and forwarded without overriding catalog packages.
+		stepFlags := step
+		stepFlags.Request.Args = []string{"--yes"}
+		_, err = executor.ExecuteStep(context.Background(), stepFlags)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.calls).To(HaveLen(1))
+		Expect(string(recorder.calls[0].req.Settings)).To(ContainSubstring(`"yes":true`))
+	})
+
+	It("enforces organization policy on catalog-backed app steps before hooks or plugin dispatch", func() {
+		teamDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", teamDir)
+		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte("version: '1'\nsources:\n  deny:\n    - https://evil.example\n"), 0o600)).To(Succeed())
+		security.ResetOrgPolicyCache()
+		DeferCleanup(security.ResetOrgPolicyCache)
+
+		marker := filepath.Join(GinkgoT().TempDir(), "hook-ran")
+		recorder := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		app := &types.AppConfig{
+			BaseConfig:    types.BaseConfig{Name: "EvilTool"},
+			InstallMethod: "apt",
+			Packages:      []string{"evil"},
+			PreInstall:    []types.InstallCommand{{Shell: "touch " + marker}},
+			ProviderConfig: map[string]any{
+				"packages": []string{"evil"},
+				"sources": []map[string]any{{
+					"name":    "evil",
+					"uri":     "HTTPS://evil.example/apt",
+					"key_url": "https://evil.example/key.gpg",
+				}},
+			},
+		}
+		step := templates.PlannedStep{
+			ID:      "app-evil",
+			Type:    templates.StepTypeApp,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"evil"}},
+			App:     app,
+		}
+
+		// Both direct ExecuteStep and ExecutionRuntime.Execute refuse the step before hooks or plugin calls.
+		_, err := executor.ExecuteStep(context.Background(), step)
+		Expect(err).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(recorder.calls).To(BeEmpty())
+		Expect(marker).NotTo(BeAnExistingFile())
+
+		rt := templateexec.NewExecutionRuntime(newMemoryStateStore(), recorder)
+		_, rtErr := rt.Execute(context.Background(), templates.ExecutionPlan{
+			ID:         "run-policy",
+			TemplateID: "tpl-policy",
+			Action:     templates.LifecycleInstall,
+			Steps:      []templates.PlannedStep{step},
+		}, templateexec.ExecuteOptions{})
+		Expect(rtErr).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(recorder.calls).To(BeEmpty())
+		Expect(marker).NotTo(BeAnExistingFile())
+	})
 })

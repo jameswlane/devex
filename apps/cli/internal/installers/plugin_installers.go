@@ -375,6 +375,489 @@ func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]strin
 	return packages, options, nil
 }
 
+// BuildProviderItem marshals a protocol v2 request item from an application's
+// name and its selected option's provider section (opt.Config) without reading
+// any provider-specific field.
+func BuildProviderItem(appName string, providerConfig map[string]any) (json.RawMessage, error) {
+	item := make(map[string]any, len(providerConfig))
+	for k, v := range providerConfig {
+		item[k] = v
+	}
+	item["id"] = appName
+	return sdk.MarshalItem(item)
+}
+
+// BuildProviderRequest builds a protocol v2 Request carrying one item per app,
+// marshalling each app's selected option's provider section as-is.
+func BuildProviderRequest(command string, apps []types.CrossPlatformApp) (sdk.Request, error) {
+	req := sdk.NewRequest(command)
+	for _, app := range apps {
+		raw, err := BuildProviderItem(app.Name, app.SelectedOption().Config)
+		if err != nil {
+			return sdk.Request{}, fmt.Errorf("build %s request item for %s: %w", command, app.Name, err)
+		}
+		req.Items = append(req.Items, raw)
+	}
+	return req, nil
+}
+
+var providerRequestRunnerForTesting func(context.Context, string, sdk.Request) (sdk.Response, error)
+
+// SetProviderRequestRunnerForTesting replaces RunProviderRequest for tests
+// across packages and returns a restore function.
+func SetProviderRequestRunnerForTesting(fn func(context.Context, string, sdk.Request) (sdk.Response, error)) func() {
+	prev := providerRequestRunnerForTesting
+	providerRequestRunnerForTesting = fn
+	return func() { providerRequestRunnerForTesting = prev }
+}
+
+type pluginSchemaSource interface {
+	Schemas() *pluginschema.Store
+	InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata
+}
+
+type pluginSettingsSource interface {
+	PluginSettings(pluginName string) map[string]any
+}
+
+type pluginEnsurer interface {
+	EnsurePluginWithContext(ctx context.Context, pluginName string) (sdk.PluginMetadata, error)
+}
+
+// EffectivePluginSettings returns the configured provider-forwarded settings
+// block for pluginName from the active plugin bootstrap, if initialized.
+func EffectivePluginSettings(pluginName string) map[string]any {
+	if pluginBootstrap == nil {
+		return nil
+	}
+	return pluginBootstrap.PluginSettings(pluginName)
+}
+
+// effectiveRequestSettings merges the configured plugins.<name> block (via
+// executor.PluginSettings, if supported) with reqSettings using the same
+// request-wins case-insensitive override and CLI-owned key stripping as
+// bootstrap.applyPluginSettings.
+func effectiveRequestSettings(executor any, pluginName string, rawReqSettings json.RawMessage) (map[string]any, error) {
+	merged := make(map[string]any)
+	if provider, ok := executor.(pluginSettingsSource); ok && provider != nil {
+		for k, v := range provider.PluginSettings(pluginName) {
+			if pluginschema.CLIOwned(k) {
+				continue
+			}
+			// Round-trip through JSON so slice/struct types match schema validation
+			// expectations ([]any / map[string]any), just like applyPluginSettings.
+			raw, err := json.Marshal(v)
+			if err != nil {
+				return nil, fmt.Errorf("encode configured setting %s for plugin %s: %w", k, pluginName, err)
+			}
+			var decoded any
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				return nil, fmt.Errorf("decode configured setting %s for plugin %s: %w", k, pluginName, err)
+			}
+			merged[k] = decoded
+		}
+	}
+	if len(rawReqSettings) > 0 && string(rawReqSettings) != "null" {
+		var fromRequest map[string]any
+		if err := json.Unmarshal(rawReqSettings, &fromRequest); err == nil {
+			for key, val := range fromRequest {
+				if pluginschema.CLIOwned(key) {
+					continue
+				}
+				for configured := range merged {
+					if configured != key && strings.EqualFold(configured, key) {
+						delete(merged, configured)
+					}
+				}
+				merged[key] = val
+			}
+		}
+	}
+	return merged, nil
+}
+
+// ValidateProviderRequest validates the effective merged plugin settings
+// (plugins.<name> + request settings) and every item in a structured provider
+// request against the installed plugin's published schema before dispatch.
+// Items that fail validation (or every item when the plugin's schema rejects
+// the settings or publishes no schema) are returned in failedResults and
+// excluded from validReq.
+func ValidateProviderRequest(ctx context.Context, executor any, pluginName string, req sdk.Request) (validReq sdk.Request, validIndices []int, failedResults map[int]sdk.Result, err error) {
+	effectiveSettings, err := effectiveRequestSettings(executor, pluginName, req.Settings)
+	if err != nil {
+		return sdk.Request{}, nil, nil, err
+	}
+	if len(req.Items) == 0 && len(effectiveSettings) == 0 {
+		return req, nil, nil, nil
+	}
+	schemaSrc, ok := executor.(pluginSchemaSource)
+	if !ok || schemaSrc == nil {
+		indices := make([]int, len(req.Items))
+		for i := range req.Items {
+			indices[i] = i
+		}
+		return req, indices, nil, nil
+	}
+
+	installed := schemaSrc.InstalledPlugins(ctx)
+	meta, isInstalled := installed[pluginName]
+	if !isInstalled {
+		if ensurer, canEnsure := executor.(pluginEnsurer); canEnsure {
+			ensured, ensureErr := ensurer.EnsurePluginWithContext(ctx, pluginName)
+			if ensureErr != nil {
+				return sdk.Request{}, nil, nil, ensureErr
+			}
+			meta = ensured
+		}
+	}
+
+	pluginDesc := pluginName
+	if strings.TrimSpace(meta.Version) != "" {
+		pluginDesc = pluginName + " " + strings.TrimSpace(meta.Version)
+	}
+
+	store := schemaSrc.Schemas()
+	var doc *pluginschema.Doc
+	var loadErr error
+	if store == nil {
+		loadErr = pluginschema.ErrUnavailable
+	} else {
+		doc, loadErr = store.Load(ctx, pluginName)
+	}
+	if loadErr != nil && (errors.Is(loadErr, context.Canceled) || errors.Is(loadErr, context.DeadlineExceeded)) {
+		return sdk.Request{}, nil, nil, loadErr
+	}
+	if doc != nil && strings.TrimSpace(doc.Version) != "" {
+		pluginDesc = pluginName + " " + strings.TrimSpace(doc.Version)
+	}
+
+	failAll := func(msg string) (sdk.Request, []int, map[int]sdk.Result, error) {
+		if len(req.Items) == 0 {
+			return sdk.Request{}, nil, nil, errors.New(msg)
+		}
+		failed := make(map[int]sdk.Result, len(req.Items))
+		for i, raw := range req.Items {
+			failed[i] = sdk.Result{
+				Item:   rawItemID(raw),
+				Status: sdk.StatusFailed,
+				Error:  msg,
+			}
+		}
+		cleared := req
+		cleared.Items = nil
+		return cleared, nil, failed, nil
+	}
+
+	// Gate effective merged plugin settings against the plugin's settings schema
+	// before dispatching, so an older plugin never silently ignores settings such
+	// as plugins.package-manager-apt.sources.
+	if len(effectiveSettings) > 0 {
+		if loadErr != nil || doc == nil || doc.Settings == nil {
+			msg := fmt.Sprintf("%s publishes no settings schema and cannot accept configured settings; run 'devex plugin update %s'", pluginDesc, pluginName)
+			return failAll(msg)
+		}
+		// Flags such as --update=false arrive as strings; the SDK decodes them
+		// as booleans, so validate them the same way.
+		normalized := sdk.NormalizeBooleanSettings(doc.Settings, effectiveSettings)
+		if issues := pluginschema.ValidateShape(doc.Settings, normalized); len(issues) > 0 {
+			return failAll(formatProviderSchemaError(pluginName, pluginDesc, issues))
+		}
+	}
+
+	if len(req.Items) == 0 {
+		return req, nil, nil, nil
+	}
+
+	if loadErr != nil || doc == nil || doc.Item == nil {
+		msg := fmt.Sprintf("%s publishes no item schema and cannot accept structured configuration; run 'devex plugin update %s'", pluginDesc, pluginName)
+		return failAll(msg)
+	}
+
+	validReq = req
+	validReq.Items = make([]json.RawMessage, 0, len(req.Items))
+	validIndices = make([]int, 0, len(req.Items))
+	failed := make(map[int]sdk.Result)
+
+	for i, raw := range req.Items {
+		var decoded map[string]any
+		if decErr := json.Unmarshal(raw, &decoded); decErr != nil {
+			failed[i] = sdk.Result{
+				Item:   rawItemID(raw),
+				Status: sdk.StatusFailed,
+				Error:  fmt.Sprintf("invalid item payload for %s: %v", pluginDesc, decErr),
+			}
+			continue
+		}
+		issues := pluginschema.ValidateShape(doc.Item, decoded)
+		if len(issues) > 0 {
+			failed[i] = sdk.Result{
+				Item:   rawItemID(raw),
+				Status: sdk.StatusFailed,
+				Error:  formatProviderSchemaError(pluginName, pluginDesc, issues),
+			}
+			continue
+		}
+		validReq.Items = append(validReq.Items, raw)
+		validIndices = append(validIndices, i)
+	}
+	return validReq, validIndices, failed, nil
+}
+
+func rawItemID(raw json.RawMessage) string {
+	var env struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(raw, &env)
+	return env.ID
+}
+
+func formatProviderSchemaError(pluginName, pluginDesc string, issues []pluginschema.Issue) string {
+	var unknownFields []string
+	seenUnknown := make(map[string]bool)
+	for _, issue := range issues {
+		if strings.HasPrefix(issue.Message, "unknown field") {
+			field := strings.TrimPrefix(issue.Pointer, "/")
+			if slash := strings.IndexByte(field, '/'); slash >= 0 {
+				field = field[:slash]
+			}
+			if field != "" && !seenUnknown[field] {
+				seenUnknown[field] = true
+				unknownFields = append(unknownFields, field)
+			}
+		}
+	}
+	if len(unknownFields) == 1 {
+		return fmt.Sprintf("%s does not understand %q; run 'devex plugin update %s'", pluginDesc, unknownFields[0], pluginName)
+	}
+	if len(unknownFields) > 1 {
+		quoted := make([]string, len(unknownFields))
+		for i, f := range unknownFields {
+			quoted[i] = fmt.Sprintf("%q", f)
+		}
+		return fmt.Sprintf("%s does not understand %s; run 'devex plugin update %s'", pluginDesc, strings.Join(quoted, ", "), pluginName)
+	}
+	details := make([]string, len(issues))
+	for i, issue := range issues {
+		details[i] = issue.String()
+	}
+	return fmt.Sprintf("%s rejected item configuration (%s); run 'devex plugin update %s' or fix the configuration", pluginDesc, strings.Join(details, "; "), pluginName)
+}
+
+// ErrProviderNoResults marks a provider request error where the plugin itself
+// returned no results (it crashed, could not be started, or is missing).
+// Results in the accompanying response, if any, come only from the CLI's own
+// schema gate; callers check it with errors.Is to fall back to per-item work
+// for the items that passed the gate.
+var ErrProviderNoResults = errors.New("provider plugin returned no results")
+
+// providerNoResultsError keeps the transport error's message while also
+// matching ErrProviderNoResults.
+type providerNoResultsError struct{ err error }
+
+func (e *providerNoResultsError) Error() string { return e.err.Error() }
+
+func (e *providerNoResultsError) Unwrap() []error {
+	return []error{ErrProviderNoResults, e.err}
+}
+
+// pluginReturnedNothing reports whether a plugin call failed before the
+// plugin itself reported any result. The SDK fills in failed results for a
+// plugin that crashed, and marks that error with sdk.ErrNoPluginResults.
+func pluginReturnedNothing(resp sdk.Response, err error) bool {
+	if err == nil {
+		return false
+	}
+	return len(resp.Results) == 0 || errors.Is(err, sdk.ErrNoPluginResults)
+}
+
+func markProviderNoResults(err error) error {
+	if err == nil || errors.Is(err, ErrProviderNoResults) {
+		return err
+	}
+	return &providerNoResultsError{err: err}
+}
+
+func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecutor, pluginName string, req sdk.Request, quiet bool) (sdk.Response, error) {
+	validReq, validIndices, failed, err := ValidateProviderRequest(ctx, executor, pluginName, req)
+	if err != nil {
+		return sdk.Response{}, markProviderNoResults(err)
+	}
+	if len(failed) == 0 {
+		var resp sdk.Response
+		var runErr error
+		if ioExec, ok := executor.(pluginIOExecutor); ok && quiet {
+			resp, runErr = ioExec.RunPluginWithIO(ctx, pluginName, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
+		} else {
+			resp, runErr = executor.RunPlugin(ctx, pluginName, req)
+		}
+		if pluginReturnedNothing(resp, runErr) {
+			// Every result was synthesized by the SDK for a plugin that never
+			// answered; drop them so callers retry the items instead of
+			// recording them as failed by the plugin.
+			resp.Results = nil
+			return resp, markProviderNoResults(runErr)
+		}
+		return resp, runErr
+	}
+	if len(validReq.Items) == 0 {
+		results := make([]sdk.Result, 0, len(req.Items))
+		for i := range req.Items {
+			results = append(results, failed[i])
+		}
+		resp := sdk.Response{Results: results}
+		return resp, resp.Err()
+	}
+
+	var pluginResp sdk.Response
+	var runErr error
+	if quiet {
+		if ioExec, ok := executor.(pluginIOExecutor); ok {
+			pluginResp, runErr = ioExec.RunPluginWithIO(ctx, pluginName, validReq, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
+		} else {
+			pluginResp, runErr = executor.RunPlugin(ctx, pluginName, validReq)
+		}
+	} else {
+		pluginResp, runErr = executor.RunPlugin(ctx, pluginName, validReq)
+	}
+
+	if pluginReturnedNothing(pluginResp, runErr) {
+		// The plugin produced nothing for the items that passed the schema
+		// gate. Report only the gate's own failures and mark the error so
+		// callers can retry the valid items instead of failing them all.
+		schemaOnly := make([]sdk.Result, 0, len(failed))
+		for i := range req.Items {
+			if failRes, isFailed := failed[i]; isFailed {
+				schemaOnly = append(schemaOnly, failRes)
+			}
+		}
+		pluginResp.Results = schemaOnly
+		return pluginResp, markProviderNoResults(runErr)
+	}
+
+	byID := make(map[string]sdk.Result, len(pluginResp.Results))
+	for _, res := range pluginResp.Results {
+		byID[res.Item] = res
+	}
+	validPos := make(map[int]int, len(validIndices))
+	for pos, origIdx := range validIndices {
+		validPos[origIdx] = pos
+	}
+
+	merged := make([]sdk.Result, 0, len(req.Items))
+	for i, raw := range req.Items {
+		if failRes, isFailed := failed[i]; isFailed {
+			merged = append(merged, failRes)
+			continue
+		}
+		id := rawItemID(raw)
+		if res, ok := byID[id]; ok {
+			merged = append(merged, res)
+		} else if pos, ok := validPos[i]; ok && pos < len(pluginResp.Results) {
+			merged = append(merged, pluginResp.Results[pos])
+		} else if runErr != nil {
+			merged = append(merged, sdk.Result{Item: id, Status: sdk.StatusFailed, Error: runErr.Error()})
+		}
+	}
+	pluginResp.Results = merged
+	if runErr != nil {
+		return pluginResp, runErr
+	}
+	return pluginResp, pluginResp.Err()
+}
+
+// RunProviderRequest executes a protocol v2 request against the package-manager
+// plugin for provider, using the initialized plugin bootstrap. Read-only
+// queries (is-installed) mirror output to stderr so machine-readable commands
+// keep stdout clean.
+func RunProviderRequest(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+	if providerRequestRunnerForTesting != nil {
+		return providerRequestRunnerForTesting(ctx, provider, req)
+	}
+	if testMode {
+		results := make([]sdk.Result, 0, len(req.Items))
+		status := sdk.StatusInstalled
+		switch req.Command {
+		case sdk.CommandIsInstalled:
+			status = sdk.StatusNotInstalled
+		case sdk.CommandUninstall:
+			status = sdk.StatusRemoved
+		}
+		for _, raw := range req.Items {
+			results = append(results, sdk.Result{Item: rawItemID(raw), Status: status})
+		}
+		return sdk.Response{Results: results}, nil
+	}
+	if pluginBootstrap == nil {
+		return sdk.Response{}, fmt.Errorf("plugin bootstrap not initialized")
+	}
+	if !interaction.IsInteractiveMode() {
+		ctx = sdk.WithUnattended(ctx)
+	}
+	pluginName := "package-manager-" + provider
+	return dispatchValidatedProviderRequest(ctx, pluginBootstrap, pluginName, req, req.Command == sdk.CommandIsInstalled)
+}
+
+// InstallItem sends a single provider-section item to the plugin's install command.
+func (p *PluginBasedInstaller) InstallItem(ctx context.Context, appName string, providerConfig map[string]any) error {
+	if p.pluginBootstrap == nil {
+		return fmt.Errorf("plugin bootstrap not initialized")
+	}
+	raw, err := BuildProviderItem(appName, providerConfig)
+	if err != nil {
+		return err
+	}
+	req := sdk.NewRequest(sdk.CommandInstall)
+	req.Items = []json.RawMessage{raw}
+	if ProviderListsRefreshed(ctx, p.method) {
+		settingsRaw, marshalErr := sdk.MarshalSettings(map[string]any{"skip_update": true})
+		if marshalErr != nil {
+			return marshalErr
+		}
+		req.Settings = settingsRaw
+	}
+	if !interaction.IsInteractiveMode() {
+		ctx = sdk.WithUnattended(ctx)
+	}
+	_, err = dispatchValidatedProviderRequest(ctx, p.pluginBootstrap, "package-manager-"+p.method, req, false)
+	return err
+}
+
+// UninstallItem sends a single provider-section item to the plugin's uninstall command
+// and returns the plugin's response so callers can report non-package changes.
+func (p *PluginBasedInstaller) UninstallItem(ctx context.Context, appName string, providerConfig map[string]any) (sdk.Response, error) {
+	if p.pluginBootstrap == nil {
+		return sdk.Response{}, fmt.Errorf("plugin bootstrap not initialized")
+	}
+	raw, err := BuildProviderItem(appName, providerConfig)
+	if err != nil {
+		return sdk.Response{}, err
+	}
+	req := sdk.NewRequest(sdk.CommandUninstall)
+	req.Items = []json.RawMessage{raw}
+	if !interaction.IsInteractiveMode() {
+		ctx = sdk.WithUnattended(ctx)
+	}
+	return dispatchValidatedProviderRequest(ctx, p.pluginBootstrap, "package-manager-"+p.method, req, false)
+}
+
+// IsInstalledItem sends a single provider-section item to the plugin's is-installed command.
+func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig map[string]any) (bool, error) {
+	if p.pluginBootstrap == nil {
+		return false, fmt.Errorf("plugin bootstrap not initialized")
+	}
+	raw, err := BuildProviderItem(appName, providerConfig)
+	if err != nil {
+		return false, err
+	}
+	req := sdk.NewRequest(sdk.CommandIsInstalled)
+	req.Items = []json.RawMessage{raw}
+	resp, err := dispatchValidatedProviderRequest(p.context(), p.pluginBootstrap, "package-manager-"+p.method, req, true)
+	if err != nil {
+		return false, fmt.Errorf("plugin package-manager-%s installation check failed: %w", p.method, err)
+	}
+	return len(resp.MissingItems()) == 0, nil
+}
+
 // buildPackageRequest constructs a single v2 Request carrying one PackagesItem per package.
 func buildPackageRequest(command string, packages, options []string) (sdk.Request, error) {
 	req := sdk.NewRequest(command)
@@ -550,8 +1033,13 @@ func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.
 		return InstallArtifact(ctx, app)
 	}
 
-	if plugin, ok := installer.(*PluginBasedInstaller); ok && (len(app.Packages) > 0 || len(app.Options) > 0) {
-		return plugin.InstallPackages(ctx, app.InstallCommand, app.Packages, app.Options)
+	if plugin, ok := installer.(*PluginBasedInstaller); ok {
+		if app.InstallMethod == "apt" && len(app.ProviderConfig) > 0 {
+			return plugin.InstallItem(ctx, app.Name, app.ProviderConfig)
+		}
+		if len(app.Packages) > 0 || len(app.Options) > 0 {
+			return plugin.InstallPackages(ctx, app.InstallCommand, app.Packages, app.Options)
+		}
 	}
 	return installer.Install(app.InstallCommand, repo)
 }
@@ -568,6 +1056,27 @@ func WithPackagesInstalled(ctx context.Context, appName string) context.Context 
 func PackagesInstalled(ctx context.Context, appName string) bool {
 	name, ok := ctx.Value(packagesInstalledKey{}).(string)
 	return ok && name == appName
+}
+
+type providerListsRefreshedKey struct{}
+
+// WithProviderListsRefreshed marks providers whose package lists were already
+// refreshed up front in this run, so subsequent per-app installs pass
+// skip_update: true and never refresh a second time.
+func WithProviderListsRefreshed(ctx context.Context, provider string) context.Context {
+	prev, _ := ctx.Value(providerListsRefreshedKey{}).(map[string]bool)
+	next := make(map[string]bool, len(prev)+1)
+	for k, v := range prev {
+		next[k] = v
+	}
+	next[provider] = true
+	return context.WithValue(ctx, providerListsRefreshedKey{}, next)
+}
+
+// ProviderListsRefreshed reports whether provider's lists were refreshed up front in ctx.
+func ProviderListsRefreshed(ctx context.Context, provider string) bool {
+	refreshed, _ := ctx.Value(providerListsRefreshedKey{}).(map[string]bool)
+	return refreshed[provider]
 }
 
 // InstallCrossPlatformApp installs a cross-platform application using the appropriate OS-specific configuration
