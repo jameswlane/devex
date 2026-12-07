@@ -640,18 +640,47 @@ func formatProviderSchemaError(pluginName, pluginDesc string, issues []pluginsch
 	return fmt.Sprintf("%s rejected item configuration (%s); run 'devex plugin update %s' or fix the configuration", pluginDesc, strings.Join(details, "; "), pluginName)
 }
 
+// ErrProviderNoResults marks a provider request error where the plugin itself
+// returned no results (it crashed, could not be started, or is missing).
+// Results in the accompanying response, if any, come only from the CLI's own
+// schema gate; callers check it with errors.Is to fall back to per-item work
+// for the items that passed the gate.
+var ErrProviderNoResults = errors.New("provider plugin returned no results")
+
+// providerNoResultsError keeps the transport error's message while also
+// matching ErrProviderNoResults.
+type providerNoResultsError struct{ err error }
+
+func (e *providerNoResultsError) Error() string { return e.err.Error() }
+
+func (e *providerNoResultsError) Unwrap() []error {
+	return []error{ErrProviderNoResults, e.err}
+}
+
+func markProviderNoResults(err error) error {
+	if err == nil || errors.Is(err, ErrProviderNoResults) {
+		return err
+	}
+	return &providerNoResultsError{err: err}
+}
+
 func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecutor, pluginName string, req sdk.Request, quiet bool) (sdk.Response, error) {
 	validReq, validIndices, failed, err := ValidateProviderRequest(ctx, executor, pluginName, req)
 	if err != nil {
-		return sdk.Response{}, err
+		return sdk.Response{}, markProviderNoResults(err)
 	}
 	if len(failed) == 0 {
-		if quiet {
-			if ioExec, ok := executor.(pluginIOExecutor); ok {
-				return ioExec.RunPluginWithIO(ctx, pluginName, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
-			}
+		var resp sdk.Response
+		var runErr error
+		if ioExec, ok := executor.(pluginIOExecutor); ok && quiet {
+			resp, runErr = ioExec.RunPluginWithIO(ctx, pluginName, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
+		} else {
+			resp, runErr = executor.RunPlugin(ctx, pluginName, req)
 		}
-		return executor.RunPlugin(ctx, pluginName, req)
+		if runErr != nil && len(resp.Results) == 0 {
+			runErr = markProviderNoResults(runErr)
+		}
+		return resp, runErr
 	}
 	if len(validReq.Items) == 0 {
 		results := make([]sdk.Result, 0, len(req.Items))
@@ -672,6 +701,20 @@ func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecut
 		}
 	} else {
 		pluginResp, runErr = executor.RunPlugin(ctx, pluginName, validReq)
+	}
+
+	if runErr != nil && len(pluginResp.Results) == 0 {
+		// The plugin produced nothing for the items that passed the schema
+		// gate. Report only the gate's own failures and mark the error so
+		// callers can retry the valid items instead of failing them all.
+		schemaOnly := make([]sdk.Result, 0, len(failed))
+		for i := range req.Items {
+			if failRes, isFailed := failed[i]; isFailed {
+				schemaOnly = append(schemaOnly, failRes)
+			}
+		}
+		pluginResp.Results = schemaOnly
+		return pluginResp, markProviderNoResults(runErr)
 	}
 
 	byID := make(map[string]sdk.Result, len(pluginResp.Results))

@@ -574,4 +574,67 @@ var _ = Describe("Structured provider item schema validation before dispatch (It
 		Expect(err.Error()).To(ContainSubstring("devex plugin update package-manager-apt"))
 		Expect(exec.runCalls).To(BeEmpty())
 	})
+
+	It("keeps schema failures but reports no results for valid items when the plugin call for them returns nothing (round 4 item 4)", func() {
+		oldSchema := json.RawMessage(`{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"id": {"type": "string"},
+						"packages": {"type": "array", "items": {"type": "string"}}
+					}
+				}
+			}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.2.0", oldSchema, nil)
+		exec.runErr = errors.New("plugin crashed: signal: killed")
+
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		ghItem, err := BuildProviderItem("GitHub CLI", map[string]any{
+			"packages": []string{"gh"},
+			"sources":  []map[string]any{{"name": "github-cli"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest("add-repository")
+		req.Items = []json.RawMessage{jqItem, ghItem}
+
+		resp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).To(MatchError(ErrProviderNoResults))
+		Expect(err.Error()).To(Equal("plugin crashed: signal: killed"))
+		Expect(exec.runCalls).To(HaveLen(1))
+
+		// The schema failure stays; jq, which the plugin never answered for,
+		// gets no synthesized failure so the caller can retry it on its own.
+		ghRes, ok := resp.ResultFor("GitHub CLI")
+		Expect(ok).To(BeTrue())
+		Expect(ghRes.Status).To(Equal(sdk.StatusFailed))
+		Expect(ghRes.Error).To(ContainSubstring(`does not understand "sources"`))
+		_, ok = resp.ResultFor("jq")
+		Expect(ok).To(BeFalse())
+		Expect(resp.Results).To(HaveLen(1))
+	})
+
+	It("marks a plugin call that fails without results when every item passes the schema gate (round 4 item 4)", func() {
+		schema := json.RawMessage(`{
+			"type": "object",
+			"properties": {"item": {"type": "object", "properties": {"id": {"type": "string"}, "packages": {"type": "array"}}}}
+		}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), "package-manager-apt", "0.3.0", schema, nil)
+		exec.runErr = errors.New("exec: plugin not found")
+		jqItem, err := BuildProviderItem("jq", map[string]any{"packages": []string{"jq"}})
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandInstall)
+		req.Items = []json.RawMessage{jqItem}
+
+		resp, err := dispatchValidatedProviderRequest(context.Background(), exec, "package-manager-apt", req, false)
+		Expect(err).To(MatchError(ErrProviderNoResults))
+		Expect(err).To(MatchError(ContainSubstring("exec: plugin not found")))
+		Expect(resp.Results).To(BeEmpty())
+	})
 })

@@ -182,6 +182,33 @@ func prepListsState(resp sdk.Response) string {
 	return state
 }
 
+// providerReturnedNothing reports whether a provider call failed without the
+// plugin producing any results. Results that are present then come only from
+// the CLI's schema gate, so the remaining apps should fall back to per-app
+// installs rather than being failed by the transport error.
+func providerReturnedNothing(resp sdk.Response, err error) bool {
+	if err == nil {
+		return false
+	}
+	return len(resp.Results) == 0 || errors.Is(err, installers.ErrProviderNoResults)
+}
+
+// recordFailedResults records each failed result as that app's batch error.
+// fallbackFormat receives the provider and item name when the plugin gave no
+// error text.
+func (si *StreamingInstaller) recordFailedResults(resp sdk.Response, provider, fallbackFormat string) {
+	for _, res := range resp.Results {
+		if res.Status != sdk.StatusFailed {
+			continue
+		}
+		msg := strings.TrimSpace(res.Error)
+		if msg == "" {
+			msg = fmt.Sprintf(fallbackFormat, provider, res.Item)
+		}
+		si.batch.setError(res.Item, errors.New(msg))
+	}
+}
+
 // prepareProviderBatch prepares all provider apps in one add-repository call
 // (writing item + settings sources and applying the list freshness rule once),
 // records per-app prep errors, and installs batch-eligible surviving apps in
@@ -227,20 +254,15 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if len(prepResp.Results) == 0 && prepErr != nil {
+	if providerReturnedNothing(prepResp, prepErr) {
+		// Keep the CLI's own schema failures for their apps; the others
+		// install one at a time and refresh lists themselves.
+		si.recordFailedResults(prepResp, provider, "failed to prepare %s sources for %s")
 		si.sendLog("WARN", fmt.Sprintf("Failed to prepare %s repositories; installing apps one at a time: %v", provider, prepErr))
 		return nil
 	}
 
-	for _, res := range prepResp.Results {
-		if res.Status == sdk.StatusFailed {
-			itemErr := errors.New(res.Error)
-			if strings.TrimSpace(res.Error) == "" {
-				itemErr = fmt.Errorf("failed to prepare %s sources for %s", provider, res.Item)
-			}
-			si.batch.setError(res.Item, itemErr)
-		}
-	}
+	si.recordFailedResults(prepResp, provider, "failed to prepare %s sources for %s")
 
 	listsState := prepListsState(prepResp)
 	listsUsable := listsState == "refreshed" || listsState == "fresh"
@@ -341,7 +363,8 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if len(resp.Results) == 0 && runErr != nil {
+	if providerReturnedNothing(resp, runErr) {
+		si.recordFailedResults(resp, provider, "batch %s install failed for %s")
 		si.sendLog("WARN", fmt.Sprintf("Batch %s install failed; installing apps one at a time: %v", provider, runErr))
 		return nil
 	}

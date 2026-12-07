@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -377,6 +378,63 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(goodErr).NotTo(HaveOccurred())
 		_, badErr := repo.GetApp("bad-app")
 		Expect(badErr).To(HaveOccurred())
+	})
+
+	It("keeps a schema failure and installs the valid apps one at a time without skip_update when the prep plugin returns no results (round 4 item 4)", func() {
+		stale := providerAppWithSources("stale-app", "apt", []string{"stale"}, []map[string]any{{"name": "stale-src"}})
+		jq := providerApp("jq", "apt", "jq")
+		rg := providerApp("ripgrep", "apt", "ripgrep")
+
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			switch req.Command {
+			case sdk.CommandIsInstalled:
+				return sdk.Response{}, nil
+			case "add-repository":
+				// What the dispatcher returns when one item fails the schema gate
+				// and the plugin crashes for the rest: only the gate's failure,
+				// plus an error marked as "no results".
+				return sdk.Response{Results: []sdk.Result{
+					{Item: "stale-app", Status: sdk.StatusFailed, Error: `package-manager-apt 0.2.0 does not understand "sources"`},
+				}}, fmt.Errorf("%w: plugin crashed", installers.ErrProviderNoResults)
+			default:
+				results := make([]sdk.Result, 0, len(req.Items))
+				for _, id := range reqItemIDs(req) {
+					results = append(results, sdk.Result{Item: id, Status: sdk.StatusInstalled})
+				}
+				return sdk.Response{Results: results}, nil
+			}
+		}
+
+		batch, err := PreparePackageBatch(context.Background(), []types.CrossPlatformApp{stale, jq, rg}, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.BatchErrors["stale-app"]).To(MatchError(ContainSubstring(`does not understand "sources"`)))
+		Expect(batch.BatchErrors).NotTo(HaveKey("jq"))
+		Expect(batch.BatchErrors).NotTo(HaveKey("ripgrep"))
+		Expect(batch.RefreshedProviders).NotTo(HaveKey("apt"))
+		Expect(batch.BatchInstalled).To(BeEmpty())
+		// No combined install: is-installed and the failed prep only.
+		Expect(recorded).To(HaveLen(2))
+
+		recorded = nil
+		repo := &MockRepository{}
+		si := NewStreamingInstaller(nil, repo, context.Background(), config.CrossPlatformSettings{})
+		defer si.cancel()
+		err = si.InstallApps(context.Background(), []types.CrossPlatformApp{stale, jq, rg}, config.CrossPlatformSettings{})
+		Expect(err).To(MatchError(ContainSubstring(`does not understand "sources"`)))
+
+		var installIDs []string
+		for _, call := range recorded {
+			if call.req.Command == sdk.CommandInstall {
+				Expect(call.req.Items).To(HaveLen(1))
+				Expect(string(call.req.Settings)).NotTo(ContainSubstring("skip_update"))
+				installIDs = append(installIDs, reqItemIDs(call.req)...)
+			}
+		}
+		Expect(installIDs).To(ConsistOf("jq", "ripgrep"))
+		_, jqErr := repo.GetApp("jq")
+		Expect(jqErr).NotTo(HaveOccurred())
+		_, staleErr := repo.GetApp("stale-app")
+		Expect(staleErr).To(HaveOccurred())
 	})
 
 	It("queries installed apt apps through one plugin is-installed call", func() {
