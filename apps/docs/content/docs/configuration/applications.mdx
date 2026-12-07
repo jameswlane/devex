@@ -205,9 +205,9 @@ Desktop GUI harnesses (`Orca`, `Superset`, `Conductor`, `cmux`) declare `desktop
 | Paseo | `mise node@24 npm:@getpaseo/cli@latest` (depends on `Node.js`) | `brew --cask paseo` | `winget Paseo.Paseo` | Local daemon binds `127.0.0.1:6767` by default; start with `paseo` or `paseo daemon start` |
 | amux | User-scope Rust build from a pinned `mixpeek/amux` commit + disabled `amux-server.service` (`127.0.0.1:8824`) | User-scope Rust build from `mixpeek/amux` | Unsupported | Requires `git`, `tmux`, and `Rust`; uninstall keeps `~/.amux` |
 
-### Homebrew formulae and Casks
+### Homebrew formulae, Casks, and taps
 
-On macOS, `provider: brew` installs a formula unless you select a Cask. Select GUI apps with `options.flags: [--cask]`. DevEx uses the selection for installation, `devex status` checks and removal. `--cask` and `--formula` are the only Homebrew flags accepted.
+On macOS and Linux, `provider: brew` installs a formula by default. Select a Cask with `cask: true` (or force a formula with `formula: true` when a formula and Cask share a name). DevEx forwards the item section directly to `package-manager-brew` for installation, `devex status` checks, and removal, so no `uninstall_command` is needed.
 
 ```yaml
 install:
@@ -215,11 +215,26 @@ install:
     platforms: [macos]
     brew:
       packages: [ghostty]
-      options:
-        flags: [--cask]
+      cask: true
 ```
 
-Homebrew runs as your user, never as root. When DevEx is started with `sudo`, it switches back to the invoking user. If `brew` isn't on `PATH`, DevEx looks in `/opt/homebrew/bin` (Apple Silicon) and `/usr/local/bin` (Intel).
+Third-party taps are declared in `tap` (`name` in `user/repo` form with `homebrew-` stripped, plus an optional `https://` `url`). Any tap-qualified package (`user/repo/name`) must declare a matching `tap` so every tap stays visible to DevEx organization policy instead of relying on Homebrew's silent auto-tapping:
+
+```yaml
+install:
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [stablyai/orca/orca]
+      cask: true
+      tap:
+        name: stablyai/orca
+        # url: https://github.com/stablyai/homebrew-orca.git # optional custom https:// URL
+```
+
+The plugin adds each missing tap once per run and records only taps DevEx added. On `devex uninstall`, DevEx removes a DevEx-owned tap only if it is not listed under `plugins.package-manager-brew.taps` and no installed formula or Cask still comes from it. Pre-existing user taps are never touched.
+
+Homebrew runs as your user, never as root. When DevEx is started with `sudo`, it switches back to the invoking user. If `brew` isn't on `PATH`, DevEx looks in `/opt/homebrew/bin` (Apple Silicon), `/usr/local/bin` (Intel), and `/home/linuxbrew/.linuxbrew/bin` (Linux).
 
 ### Zypper packages and patterns
 

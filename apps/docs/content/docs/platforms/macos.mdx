@@ -11,6 +11,44 @@ checks do not validate native macOS behavior.
 
 ## Homebrew: experimental
 
+The `package-manager-brew` plugin manages Homebrew formulae, Casks, and taps on
+macOS and Linux. Application entries declare `packages`, optional `cask: true`
+or `formula: true`, and an optional `tap` (`{ name, url }`). Tap-qualified
+packages (`user/repo/name`) must declare a matching `tap`:
+
+```yaml
+install:
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [anomalyco/tap/opencode]
+      tap:
+        name: anomalyco/tap
+```
+
+Configure plugin-wide defaults under `plugins.package-manager-brew` in
+`~/.config/devex/config/plugins.yaml`:
+
+```yaml
+plugins:
+  package-manager-brew:
+    taps:
+      - name: corp/tools
+        url: https://git.corp.example/homebrew-tools.git
+    analytics: false
+    no_auto_update: true
+    cask_options:
+      - "--appdir=/Applications"
+      - "--require-sha"
+```
+
+DevEx taps each missing tap once per run, tracks only taps DevEx added, and
+leaves pre-existing user taps untouched on uninstall. `analytics: false` passes
+`HOMEBREW_NO_ANALYTICS=1` per command instead of mutating Homebrew's global
+settings. See [plugin settings](/configuration/plugins) and the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-brew)
+for full details.
+
 See [Homebrew user execution and Cask selections #109](https://github.com/jameswlane/devex/issues/109)
 for remaining integration work. Do not assume DevEx automatically provisions
 Xcode Command Line Tools, Homebrew, Rosetta, or system preferences. Review and

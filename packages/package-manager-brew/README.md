@@ -1,45 +1,31 @@
 # DevEx Homebrew Package Manager Plugin
 
-[![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
 [![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
 [![Homebrew](https://img.shields.io/badge/Homebrew-Package%20Manager-FBB040?logo=homebrew)](https://brew.sh/)
 
-Homebrew package manager plugin for DevEx. Cross-platform package management for macOS and Linux with extensive formula and cask support.
+Homebrew package manager plugin for DevEx. Manages Homebrew formulae, Casks, third-party taps, tap ownership, and plugin-wide Homebrew settings on macOS and Linux.
 
-## 🚀 Features
+## Features
 
-- **📦 Formula Management**: Command-line tools and libraries
-- **🍺 Cask Support**: macOS applications and GUI tools  
-- **🔄 Tap Management**: Third-party repository integration
-- **🚀 Performance**: Optimized installs with bottle binaries
-- **🛡️ Security**: Package verification and signing
-- **📊 Dependency Resolution**: Automatic dependency handling
+- **Formula and Cask selection**: Typed `cask: true` and `formula: true` item fields select `--cask` or `--formula` consistently across install, status checks, upgrades, and uninstall.
+- **Explicit tap management**: Declares third-party taps in `tap` (per item) or `taps` (plugin-wide), taps each missing tap once per call with `NONINTERACTIVE=1`, and rejects tap-qualified packages (`user/repo/name`) without a matching `tap` so every tap is visible to DevEx organization policy.
+- **Tap ownership tracking**: Records only taps added by DevEx in `<data-dir>/package-manager-brew/ownership.json` (serialized with an exclusive lock and atomic writes). Pre-existing taps are never recorded or removed; on uninstall, DevEx-owned taps are untapped (without `--force`) only when not listed in `settings.taps` and no installed formula or Cask still comes from them.
+- **Plugin-wide settings**: Configure default `taps`, `analytics: false` (`HOMEBREW_NO_ANALYTICS=1`, never global `brew analytics off`), `no_auto_update: true` (`HOMEBREW_NO_AUTO_UPDATE=1`), and allowlisted `cask_options` (`HOMEBREW_CASK_OPTS`).
+- **User-scoped execution**: Runs Homebrew as the invoking user (never as root), switching back to `SUDO_USER` when DevEx itself is elevated.
 
-## 🚀 Quick Start
+## Configuration
+
+This plugin owns both its `item` schema (used under `brew:` in catalog YAML) and its `settings` schema (used under `plugins.package-manager-brew` in `~/.config/devex/config/plugins.yaml`). Inspect the live JSON Schema with:
 
 ```bash
-# Search packages
-devex package-manager brew search editor
+devex plugin schema package-manager-brew
+# or directly from the binary:
+./devex-plugin-package-manager-brew --schema
 ```
 
-## Commands
+### Catalog `brew:` section (`item` schema)
 
-| Command | Native call |
-| --- | --- |
-| `install [--cask\|--formula] PACKAGE...` | `brew install [--cask\|--formula] PACKAGE...` |
-| `uninstall [--cask\|--formula] PACKAGE...` | `brew uninstall [--cask\|--formula] PACKAGE...` |
-| `is-installed [--cask\|--formula] PACKAGE...` | `brew list --versions --formula\|--cask PACKAGE`, one package at a time |
-| `update` | `brew update` (refresh Homebrew and its definitions) |
-| `upgrade [--cask\|--formula] [PACKAGE...]` | `brew upgrade ...`; no packages upgrades everything outdated |
-| `search TERM` / `list` | `brew search TERM` / `brew list` |
-
-`--cask` and `--formula` are the only options accepted; any other flag is rejected before Homebrew runs. Package names may be tap-qualified (`user/tap/name`) or versioned (`python@3.12`).
-
-`is-installed` without a selector counts a package as installed when it is either a formula or a Cask, the same way `brew install NAME` resolves names. A silent exit 1 from Homebrew produces a per-item `not_installed` result (nonzero via `devex plugin run`); any other failure is reported as a failed query.
-
-## Formula versus Cask configuration
-
-Formulae (command-line tools) need no selector:
+Formulae need only `packages`:
 
 ```yaml
 install:
@@ -49,7 +35,7 @@ install:
       packages: [git]
 ```
 
-Casks (GUI apps) select `--cask` via `brew.options.flags`:
+Casks set `cask: true` (use `formula: true` to disambiguate a formula that shares a name with a Cask):
 
 ```yaml
 install:
@@ -57,33 +43,83 @@ install:
     platforms: [macos]
     brew:
       packages: [ghostty]
-      options:
-        flags: [--cask]
+      cask: true
 ```
 
-DevEx applies the same selector to installation, the installed check and removal. Use `--formula` when a formula and a Cask share a name and you want the formula.
+Third-party taps declare `tap` (`name` in `user/repo` form with `homebrew-` stripped, optional `https://` `url`). Any tap-qualified package (`user/repo/name`) must declare a matching `tap`:
+
+```yaml
+install:
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [stablyai/orca/orca]
+      cask: true
+      tap:
+        name: stablyai/orca
+        # url: https://github.com/stablyai/homebrew-orca.git # optional https:// custom URL
+```
+
+Uninstall uses `packages` and the item's `cask`/`formula` selector directly; `options` accepts no unknown keys and no `uninstall_command` is needed.
+
+### Plugin settings (`settings` schema)
+
+Configure persistent Homebrew defaults under `plugins.package-manager-brew` in `~/.config/devex/config/plugins.yaml`:
+
+```yaml
+plugins:
+  package-manager-brew:
+    taps:
+      - name: corp/tools
+        url: https://git.corp.example/homebrew-tools.git
+    analytics: false
+    no_auto_update: true
+    cask_options:
+      - "--appdir=/Applications"
+      - "--fontdir=~/Library/Fonts"
+      - "--require-sha"
+```
+
+- `taps`: added before the first install on every `install` and `ensure-installed` call, and preserved on item uninstall.
+- `analytics`: when `false`, runs Homebrew with `HOMEBREW_NO_ANALYTICS=1` (never modifies global Homebrew analytics config).
+- `no_auto_update`: when `true`, runs Homebrew with `HOMEBREW_NO_AUTO_UPDATE=1`.
+- `cask_options`: forwarded via `HOMEBREW_CASK_OPTS` on Cask operations; each entry is validated against an allowlist of Homebrew directory flags (`--appdir=`, `--fontdir=`, and the other `--<x>dir=PATH` options), `--language=LANGS`, `--require-sha`, `--no-binaries`, and `--binaries`.
+
+`tap.name` and `taps[*].name` are annotated `x-devex-source: tap`, and `tap.url` and `taps[*].url` are annotated `x-devex-source: url`.
+
+## Commands
+
+| Command | Native call |
+| --- | --- |
+| `install` | `brew tap` (once when needed) + `brew tap NAME [URL]` + `brew install [--cask\|--formula] PACKAGE...` |
+| `ensure-installed` | `brew list --versions`, then `install` for missing items (ensuring `settings.taps`) |
+| `uninstall` | `brew uninstall [--cask\|--formula] PACKAGE...`, then `brew untap NAME` for unused DevEx-owned item taps |
+| `is-installed` | `brew list --versions --formula\|--cask PACKAGE`, one package at a time |
+| `update` | `brew update` |
+| `upgrade` | `brew upgrade [--cask\|--formula] [PACKAGE...]` |
+| `search` / `list` | `brew search TERM` / `brew list` |
+| `describe` / `schema` | Plan repository/package actions without running Homebrew; emit item and settings JSON Schemas |
 
 ## Identity and executable discovery
 
-Homebrew refuses to run as root, so every operation runs as the invoking user. When DevEx itself runs under `sudo`, the plugin switches back to `SUDO_USER`; without one it stops with an authorization error instead of running Homebrew as root.
+Homebrew refuses to run as root, so every operation runs as the invoking user. When DevEx itself runs under `sudo`, the plugin switches back to `SUDO_USER`; without one it stops with an authorization error.
 
-The plugin uses `brew` from `PATH`, then the standard prefixes `/opt/homebrew/bin/brew` (Apple Silicon), `/usr/local/bin/brew` (Intel) and `/home/linuxbrew/.linuxbrew/bin/brew` (Linux). If none exists it fails with a pointer to https://brew.sh.
+The plugin looks for `brew` on `PATH`, then in `/opt/homebrew/bin/brew` (Apple Silicon), `/usr/local/bin/brew` (Intel macOS), and `/home/linuxbrew/.linuxbrew/bin/brew` (Linux). If none exists, it fails with a pointer to https://brew.sh.
 
-## macOS smoke test
+## Testing
 
 ```bash
-cd packages/package-manager-brew && go build -o ~/.devex/plugins/devex-plugin-package-manager-brew .
-devex plugin run package-manager-brew is-installed git; echo "exit=$?"          # 0 when installed
-devex plugin run package-manager-brew is-installed --cask devex-nope; echo $?   # nonzero: not installed
-devex plugin run package-manager-brew install --cask --appdir=/tmp x            # rejected, Homebrew not run
-PATH=/usr/bin:/bin devex plugin run package-manager-brew is-installed git       # finds brew in its prefix
+go test ./...
+golangci-lint run ./...
 ```
 
-## 🚀 Platform Support
+See [USAGE.md](./USAGE.md) for detailed configuration rules, tap ownership semantics, and troubleshooting.
 
-- **macOS**: 10.15+, 11+, 12+, 13+, 14+
-- **Linux**: Ubuntu, Debian, Fedora, CentOS
+## Platform Support
 
-## 📄 License
+- **macOS**: 10.15+ (Apple Silicon and Intel)
+- **Linux**: Homebrew on Linux (`amd64` and `arm64`)
+
+## License
 
 Licensed under the [Apache-2.0 License](../../../LICENSE).

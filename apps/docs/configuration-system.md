@@ -82,8 +82,6 @@ install:
     official: true
     brew:
       packages: [gh]
-      options:
-        uninstall_command: gh
   - provider: winget
     platforms: [windows]
     official: true
