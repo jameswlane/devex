@@ -211,6 +211,50 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(string(recorded[2].req.Settings)).To(ContainSubstring(`"update":true`))
 	})
 
+	It("refreshes once before per-app installs when the combined install call fails without results", func() {
+		apps := []types.CrossPlatformApp{
+			providerAppWithSources("GitHub CLI", "apt", []string{"gh"}, []map[string]any{
+				{"name": "github-cli", "uri": "https://cli.github.com/packages"},
+			}),
+			providerApp("jq", "apt", "jq"),
+		}
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			switch req.Command {
+			case sdk.CommandIsInstalled:
+				return sdk.Response{}, nil
+			case sdk.CommandInstall:
+				return sdk.Response{}, errors.New("plugin crashed")
+			}
+			return sdk.Response{}, nil
+		}
+
+		batch, err := PreparePackageBatch(context.Background(), apps, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.BatchInstalled).To(BeEmpty())
+		Expect(batch.BatchErrors).To(BeEmpty())
+		Expect(recorded).To(HaveLen(3))
+		Expect(recorded[1].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(recorded[2].req.Command).To(Equal("update"))
+	})
+
+	It("fails the apps that would install one at a time when that fallback refresh fails", func() {
+		apps := []types.CrossPlatformApp{providerApp("jq", "apt", "jq"), providerApp("ripgrep", "apt", "ripgrep")}
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			switch req.Command {
+			case sdk.CommandInstall:
+				return sdk.Response{}, errors.New("plugin crashed")
+			case "update":
+				return sdk.Response{}, errors.New("mirror unreachable")
+			}
+			return sdk.Response{}, nil
+		}
+
+		batch, err := PreparePackageBatch(context.Background(), apps, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.BatchErrors["jq"]).To(MatchError(ContainSubstring("mirror unreachable")))
+		Expect(batch.BatchErrors["ripgrep"]).To(MatchError(ContainSubstring("mirror unreachable")))
+	})
+
 	It("runs one up-front update when all apt apps are ineligible and none has sources, then sends skip_update on per-app installs", func() {
 		appA := providerApp("app-a", "apt", "pkg-a")
 		appA.Conflicts = []string{"app-b"}

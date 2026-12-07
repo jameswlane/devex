@@ -12,7 +12,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -170,19 +169,12 @@ func (a *APTInstaller) lockOwnership() (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("open ownership lock %s: %w", lockPath, err)
 	}
-	for {
-		err = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX)
-		if err == nil {
-			break
-		}
-		if errors.Is(err, syscall.EINTR) {
-			continue
-		}
+	if err := lockFileExclusive(lockFile); err != nil {
 		_ = lockFile.Close()
 		return nil, fmt.Errorf("acquire ownership lock %s: %w", lockPath, err)
 	}
 	return func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		unlockFile(lockFile)
 		_ = lockFile.Close()
 	}, nil
 }

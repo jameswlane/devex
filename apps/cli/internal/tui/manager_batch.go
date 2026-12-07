@@ -376,16 +376,17 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 	}
 	if len(resp.Results) == 0 && runErr != nil {
 		si.sendLog("WARN", fmt.Sprintf("Batch %s install failed; installing apps one at a time: %v", provider, runErr))
+		// The call may have written sources before it failed, and the per-app
+		// sources above were written without a refresh, so the apps that now
+		// install one at a time need the run's single refresh first.
+		si.refreshProviderOnce(ctx, provider, append(append([]types.CrossPlatformApp{}, batchApps...), perAppApps...))
 		return nil
 	}
-	anyBatchSucceeded := false
 	for _, res := range resp.Results {
 		switch res.Status {
 		case sdk.StatusInstalled:
-			anyBatchSucceeded = true
 			si.batch.mark(&si.batch.batchInstalled, res.Item)
 		case sdk.StatusAlreadyInstalled:
-			anyBatchSucceeded = true
 			if wasUnfinished[res.Item] {
 				si.batch.mark(&si.batch.batchInstalled, res.Item)
 			} else {
@@ -400,16 +401,48 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 			si.batch.setError(res.Item, errors.New(msg))
 		}
 	}
-	if anyBatchSucceeded {
-		si.batch.mark(&si.batch.refreshedProviders, provider)
-	} else if refreshErr := sharedRefreshError(resp); refreshErr != nil {
+	// The batch reached apt-get install (or found everything installed), so the
+	// lists are current unless the shared refresh itself failed.
+	if refreshErr := sharedRefreshError(resp); refreshErr != nil {
 		for _, app := range perAppApps {
 			if si.batch.errorFor(app.Name) == nil {
 				si.batch.setError(app.Name, refreshErr)
 			}
 		}
+	} else {
+		si.batch.mark(&si.batch.refreshedProviders, provider)
 	}
 	return nil
+}
+
+// refreshProviderOnce runs the provider's update command once for apps that
+// will install one at a time, and marks the provider refreshed so their own
+// installs skip the update. A failed refresh fails every app that has no
+// error yet, because installing from stale lists could ignore their sources.
+func (si *StreamingInstaller) refreshProviderOnce(ctx context.Context, provider string, apps []types.CrossPlatformApp) {
+	var targets []string
+	for _, app := range apps {
+		if si.batch.errorFor(app.Name) == nil {
+			targets = append(targets, app.Name)
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	updateErr := state.AuditTargetsStep(ctx, targets, "provider-update", func() error {
+		_, callErr := runProviderRequest(ctx, provider, sdk.NewRequest("update"))
+		return callErr
+	})
+	if ctx.Err() != nil {
+		return
+	}
+	if updateErr != nil {
+		for _, name := range targets {
+			si.batch.setError(name, updateErr)
+		}
+		return
+	}
+	si.batch.mark(&si.batch.refreshedProviders, provider)
 }
 
 // preparePackageRun batches provider requests using per-app eligibility for apt
