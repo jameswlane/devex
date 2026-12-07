@@ -244,6 +244,20 @@ func validateAPTPin(pin APTPin) error {
 	return nil
 }
 
+// validDebconfTypes lists the question types and flags accepted by
+// debconf-set-selections (@knowntypes and @knownflags).
+var validDebconfTypes = map[string]bool{
+	"string":      true,
+	"boolean":     true,
+	"select":      true,
+	"multiselect": true,
+	"note":        true,
+	"text":        true,
+	"password":    true,
+	"title":       true,
+	"seen":        true,
+}
+
 // ValidateDebconfLine validates a debconf-set-selections preseed line (exported for testing).
 func ValidateDebconfLine(line string) error {
 	return validateDebconfLine(line)
@@ -259,6 +273,15 @@ func validateDebconfLine(line string) error {
 	fields := strings.Fields(line)
 	if len(fields) < 3 {
 		return fmt.Errorf("debconf preseed line %q must specify <owner> <question> <type> [value]", line)
+	}
+	qType := fields[2]
+	if !validDebconfTypes[qType] {
+		return fmt.Errorf("debconf preseed line %q has unsupported type %q (accepted: string, boolean, select, multiselect, note, text, password, title, seen)", line, qType)
+	}
+	if qType == "boolean" || qType == "seen" {
+		if len(fields) != 4 || (fields[3] != "true" && fields[3] != "false") {
+			return fmt.Errorf("debconf preseed line %q with type %q requires value \"true\" or \"false\"", line, qType)
+		}
 	}
 	return nil
 }

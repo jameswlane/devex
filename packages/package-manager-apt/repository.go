@@ -345,11 +345,56 @@ func findDuplicateClaim(src APTSource, claims []devexSourceClaim) (devexSourceCl
 	return devexSourceClaim{}, false
 }
 
+func (a *APTInstaller) sourcesEquivalent(first, second APTSource, defaultArch string) bool {
+	keyPath := a.keyringFilePath(first.Name)
+	if renderDeb822Source(first, keyPath, defaultArch) != renderDeb822Source(second, keyPath, defaultArch) {
+		return false
+	}
+	if normalizeFingerprint(first.KeyFingerprint) != normalizeFingerprint(second.KeyFingerprint) {
+		return false
+	}
+	if strings.TrimSpace(first.KeyURL) != strings.TrimSpace(second.KeyURL) {
+		return false
+	}
+	if (first.Pin == nil) != (second.Pin == nil) {
+		return false
+	}
+	if first.Pin != nil && renderAPTPin(*first.Pin) != renderAPTPin(*second.Pin) {
+		return false
+	}
+	return true
+}
+
+// validateAndDedupeSources validates each APTSource, rejects conflicting
+// definitions sharing a name within one owner before anything is written, and
+// deduplicates identical repeats.
+func (a *APTInstaller) validateAndDedupeSources(sources []APTSource, defaultArch string) ([]APTSource, error) {
+	if len(sources) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]APTSource, len(sources))
+	deduped := make([]APTSource, 0, len(sources))
+	for _, src := range sources {
+		if err := a.validateAPTSource(src); err != nil {
+			return nil, err
+		}
+		if existing, ok := seen[src.Name]; ok {
+			if !a.sourcesEquivalent(existing, src, defaultArch) {
+				return nil, fmt.Errorf("conflicting definitions for source %q", src.Name)
+			}
+			continue
+		}
+		seen[src.Name] = src
+		deduped = append(deduped, src)
+	}
+	return deduped, nil
+}
+
 // checkDuplicateDevExSources checks settings sources, all valid item sources in
 // this request, and every DevEx-owned .sources file on disk before anything is
 // written. The same normalized URI and an overlapping suite under a different
 // source name would give apt two different Signed-By keyrings and break apt.
-func (a *APTInstaller) checkDuplicateDevExSources(settingsSources []APTSource, items []APTItem, itemSkip []error, st *ownershipState) ([]error, error) {
+func (a *APTInstaller) checkDuplicateDevExSources(settingsSources []APTSource, itemSources [][]APTSource, itemSkip []error, st *ownershipState) ([]error, error) {
 	claims := a.existingDevExSourceClaims(st)
 	for _, src := range settingsSources {
 		if dup, found := findDuplicateClaim(src, claims); found {
@@ -362,13 +407,13 @@ func (a *APTInstaller) checkDuplicateDevExSources(settingsSources []APTSource, i
 			suites: src.Suites,
 		})
 	}
-	itemErrs := make([]error, len(items))
-	for i, item := range items {
+	itemErrs := make([]error, len(itemSources))
+	for i, sources := range itemSources {
 		if itemSkip != nil && itemSkip[i] != nil {
 			continue
 		}
 		var itemClaims []devexSourceClaim
-		for _, src := range item.Sources {
+		for _, src := range sources {
 			if dup, found := findDuplicateClaim(src, claims); found {
 				itemErrs[i] = fmt.Errorf("source %q duplicates DevEx source %q at %s; use the same name", src.Name, dup.name, dup.path)
 				break
@@ -433,6 +478,55 @@ func stripMatchingQuotes(s string) string {
 	return s
 }
 
+// splitCommaRespectingQuotes splits s on commas outside matching single or
+// double quotes, keeping each segment's own quotes intact.
+func splitCommaRespectingQuotes(s string) []string {
+	var parts []string
+	var cur strings.Builder
+	var quote rune
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			cur.WriteRune(r)
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+			cur.WriteRune(r)
+		case r == ',':
+			parts = append(parts, cur.String())
+			cur.Reset()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	parts = append(parts, cur.String())
+	return parts
+}
+
+func splitSignedByPaths(v string) []string {
+	rawParts := splitCommaRespectingQuotes(strings.TrimSpace(v))
+	paths := make([]string, 0, len(rawParts))
+	for _, part := range rawParts {
+		trimmed := strings.TrimSpace(part)
+		stripped := stripMatchingQuotes(trimmed)
+		if stripped != "" {
+			paths = append(paths, stripped)
+		}
+		// Also accept a single outer-quoted comma-separated list like
+		// signed-by="/a.gpg,/b.gpg" alongside signed-by="/a.gpg","/b.gpg".
+		if len(rawParts) == 1 && stripped != trimmed && strings.Contains(stripped, ",") {
+			for _, sub := range strings.Split(stripped, ",") {
+				if cleaned := stripMatchingQuotes(sub); cleaned != "" {
+					paths = append(paths, cleaned)
+				}
+			}
+		}
+	}
+	return paths
+}
+
 // listContentReferencesKey parses signed-by= options in one-line .list syntax
 // (with optional single/double quotes and comma-separated multiple paths) and
 // checks whether any cleaned absolute path matches cleanedKey.
@@ -463,9 +557,7 @@ func listContentReferencesKey(content, cleanedKey string) bool {
 			if !ok || !strings.EqualFold(k, "signed-by") {
 				continue
 			}
-			v = stripMatchingQuotes(v)
-			for _, part := range strings.Split(v, ",") {
-				part = stripMatchingQuotes(part)
+			for _, part := range splitSignedByPaths(v) {
 				if filepath.IsAbs(part) && filepath.Clean(part) == cleanedKey {
 					return true
 				}
@@ -521,20 +613,46 @@ func APTReleaseFileNames(rawURI, suite string) []string {
 	return aptReleaseFileNames(rawURI, suite)
 }
 
-func aptReleaseFileNames(rawURI, suite string) []string {
+// aptURIWithoutSchemeOrCreds mirrors APT's URI::NoUserPassword and scheme
+// stripping in apt-pkg/contrib/strutl.cc (URItoFileName): strip the scheme,
+// remove user[:pass]@ credentials, drop square brackets around IPv6 hosts,
+// keep ports and literal path slashes (including trailing //).
+func aptURIWithoutSchemeOrCreds(rawURI string) string {
 	rest := strings.TrimSpace(rawURI)
 	if idx := strings.Index(rest, "://"); idx >= 0 {
 		rest = rest[idx+3:]
 	}
-	base := strings.TrimRight(rest, "/")
+	var authority, path string
+	if idx := strings.IndexAny(rest, "/?#"); idx >= 0 {
+		authority = rest[:idx]
+		path = rest[idx:]
+	} else {
+		authority = rest
+	}
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		authority = authority[at+1:]
+	}
+	if strings.HasPrefix(authority, "[") {
+		if end := strings.Index(authority, "]"); end > 0 {
+			authority = authority[1:end] + authority[end+1:]
+		}
+	}
+	return authority + path
+}
+
+func aptReleaseFileNames(rawURI, suite string) []string {
+	base := aptURIWithoutSchemeOrCreds(rawURI)
+	if !strings.HasSuffix(base, "/") {
+		base += "/"
+	}
 	var relPath string
 	switch {
 	case suite == "/":
-		relPath = base + "/"
+		relPath = base
 	case strings.HasSuffix(suite, "/"):
-		relPath = base + "/" + suite
+		relPath = base + suite
 	default:
-		relPath = base + "/dists/" + strings.TrimLeft(suite, "/") + "/"
+		relPath = base + "dists/" + suite + "/"
 	}
 	prefix := quoteAPTListName(relPath)
 	return []string{prefix + "InRelease", prefix + "Release"}
@@ -557,6 +675,161 @@ func verifySourceIndexes(listsDir string, src APTSource) error {
 		}
 	}
 	return nil
+}
+
+// normalizeAPTErrorURI normalizes a repository URI for matching apt-get update
+// error lines: strips userinfo, lowercases scheme and host, collapses repeated
+// path slashes, and removes trailing slashes.
+func normalizeAPTErrorURI(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return strings.TrimRight(strings.ToLower(trimmed), "/")
+	}
+	parsed.User = nil
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = strings.ToLower(parsed.Host)
+	for strings.Contains(parsed.Path, "//") {
+		parsed.Path = strings.ReplaceAll(parsed.Path, "//", "/")
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	return parsed.String()
+}
+
+func isAPTReleaseTargetToken(tok string) bool {
+	switch tok {
+	case "InRelease", "Release", "Release.gpg", "Packages":
+		return true
+	default:
+		return false
+	}
+}
+
+func matchesAPTSuiteField(fields []string, suite string) bool {
+	if len(fields) == 0 {
+		return false
+	}
+	token := strings.TrimRight(fields[0], ":")
+	if suite == "/" {
+		if token == "/" {
+			return true
+		}
+		// For flat root suite "/", apt prints two spaces and omits the suite token,
+		// e.g. "Err:2 https://example.com/repo  InRelease".
+		return len(fields) == 1 && isAPTReleaseTargetToken(token)
+	}
+	return token == suite
+}
+
+func matchesFailedFetchURL(fetchedURL, normSourceURI, suite string) bool {
+	normFetched := normalizeAPTErrorURI(fetchedURL)
+	if normFetched == "" {
+		return false
+	}
+	switch {
+	case suite == "/":
+		prefix := normSourceURI + "/"
+		if !strings.HasPrefix(normFetched, prefix) {
+			return false
+		}
+		rest := strings.TrimPrefix(normFetched, prefix)
+		return rest != "" && !strings.Contains(rest, "/")
+	case strings.HasSuffix(suite, "/"):
+		prefix := normSourceURI + "/" + strings.TrimLeft(suite, "/")
+		return strings.HasPrefix(normFetched, prefix)
+	default:
+		prefix := normSourceURI + "/dists/" + strings.TrimLeft(suite, "/") + "/"
+		return strings.HasPrefix(normFetched, prefix)
+	}
+}
+
+func matchAPTUpdateFailureLine(line, normSourceURI, suite string) bool {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return false
+	}
+	// 1. "Err:3 https://example.com/repo stable InRelease"
+	if strings.HasPrefix(line, "Err:") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && normalizeAPTErrorURI(fields[1]) == normSourceURI {
+			return matchesAPTSuiteField(fields[2:], suite)
+		}
+		return false
+	}
+	if !strings.HasPrefix(line, "W:") && !strings.HasPrefix(line, "E:") {
+		return false
+	}
+	// 2. "W: Failed to fetch https://example.com/repo/dists/stable/InRelease ..."
+	if idx := strings.Index(line, "Failed to fetch "); idx >= 0 {
+		rest := strings.TrimSpace(line[idx+len("Failed to fetch "):])
+		if fields := strings.Fields(rest); len(fields) > 0 {
+			if matchesFailedFetchURL(fields[0], normSourceURI, suite) {
+				return true
+			}
+		}
+	}
+	// 3. "E: The repository 'https://example.com/repo stable InRelease' is not signed."
+	if idx := strings.Index(line, "The repository '"); idx >= 0 {
+		rest := line[idx+len("The repository '"):]
+		if end := strings.IndexByte(rest, '\''); end > 0 {
+			fields := strings.Fields(rest[:end])
+			if len(fields) >= 2 && normalizeAPTErrorURI(fields[0]) == normSourceURI {
+				if matchesAPTSuiteField(fields[1:], suite) {
+					return true
+				}
+			}
+		}
+	}
+	// 4. "W: GPG error: https://example.com/repo stable InRelease: ..."
+	//    "E: Signature verification failed: https://example.com/repo stable Release: ..."
+	for _, marker := range []string{"GPG error: ", "Signature verification failed: "} {
+		if idx := strings.Index(line, marker); idx >= 0 {
+			rest := strings.TrimSpace(line[idx+len(marker):])
+			if colon := strings.Index(rest, ": "); colon > 0 {
+				rest = rest[:colon]
+			}
+			fields := strings.Fields(rest)
+			if len(fields) >= 2 && normalizeAPTErrorURI(fields[0]) == normSourceURI {
+				if matchesAPTSuiteField(fields[1:], suite) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// checkUpdateOutputForSource reports an error when apt-get update output
+// contains a fetch or signature verification failure matching src's normalized
+// URI and any of its suites.
+func checkUpdateOutputForSource(updateOutput string, src APTSource) error {
+	if strings.TrimSpace(updateOutput) == "" {
+		return nil
+	}
+	normURI := normalizeAPTErrorURI(src.URI)
+	normalizedOut := strings.ReplaceAll(updateOutput, "\r", "\n")
+	for _, rawLine := range strings.Split(normalizedOut, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		for _, suite := range src.Suites {
+			if matchAPTUpdateFailureLine(line, normURI, suite) {
+				return fmt.Errorf("APT failed to refresh %s %s: %s", src.URI, suite, line)
+			}
+		}
+	}
+	return nil
+}
+
+// verifySourceIndexesWithOutput verifies that apt-get update reported no fetch
+// or verification failure for src and that listsDir contains a Release or
+// InRelease file for every suite declared by src.
+func verifySourceIndexesWithOutput(listsDir, updateOutput string, src APTSource) error {
+	if err := checkUpdateOutputForSource(updateOutput, src); err != nil {
+		return err
+	}
+	return verifySourceIndexes(listsDir, src)
 }
 
 func listsStateData(state string) json.RawMessage {
@@ -679,14 +952,19 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 
 	// Pre-render source and pin and check shared ownership definitions before
 	// writing any file. Multi-owner definitions are checked against the recorded
-	// digest/fingerprint even when the file on disk is missing or user-modified.
+	// digest/fingerprint even when the file on disk is missing or user-modified
+	// or when the keyring is pre-existing and not DevEx-owned.
 	renderedSource := renderDeb822Source(src, keyPath, defaultHostArch(cc))
 	sourceBytes := []byte(renderedSource)
 	sourceDigest := sha256Hex(sourceBytes)
+	wantFingerprint := normalizeFingerprint(src.KeyFingerprint)
 	sourceOwned := st.isOwned(sourcePath)
 	if sourceOwned {
 		if others := st.otherOwners(sourcePath, owner); len(others) > 0 {
 			entry := st.entryFor(sourcePath)
+			if entry != nil && entry.Fingerprint != "" && entry.Fingerprint != wantFingerprint {
+				return nil, false, false, false, fmt.Errorf("source %q at %s conflicts with existing DevEx-owned source owned by %s (different key fingerprint)", src.Name, sourcePath, strings.Join(others, ", "))
+			}
 			if entry != nil && entry.SHA256 != "" {
 				if sourceDigest != entry.SHA256 {
 					return nil, false, false, false, fmt.Errorf("source %q at %s conflicts with existing DevEx-owned source owned by %s", src.Name, sourcePath, strings.Join(others, ", "))
@@ -722,7 +1000,6 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 		}
 	}
 
-	wantFingerprint := normalizeFingerprint(src.KeyFingerprint)
 	keyOwned := st.isOwned(keyPath)
 	if keyOwned {
 		if others := st.otherOwners(keyPath, owner); len(others) > 0 {
@@ -854,7 +1131,7 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 				Detail: map[string]any{"reason": "modified"},
 			})
 		case readErr == nil && string(existing) == renderedSource:
-			if st.record(sourcePath, owner, sourceDigest) {
+			if st.recordWithFingerprint(sourcePath, owner, sourceDigest, wantFingerprint) {
 				stateDirty = true
 			}
 			configured = true
@@ -862,7 +1139,7 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 			if installErr := a.installSystemFile(ctx, sourcePath, sourceBytes); installErr != nil {
 				return changes, modified, configured, stateDirty, installErr
 			}
-			if st.record(sourcePath, owner, sourceDigest) {
+			if st.recordWithFingerprint(sourcePath, owner, sourceDigest, wantFingerprint) {
 				stateDirty = true
 			}
 			changes = append(changes, sdk.Change{Kind: "apt-source", Action: "updated", Name: sourcePath})
@@ -875,7 +1152,7 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 		if installErr := a.installSystemFile(ctx, sourcePath, sourceBytes); installErr != nil {
 			return changes, modified, configured, stateDirty, installErr
 		}
-		if st.record(sourcePath, owner, sourceDigest) {
+		if st.recordWithFingerprint(sourcePath, owner, sourceDigest, wantFingerprint) {
 			stateDirty = true
 		}
 		changes = append(changes, sdk.Change{Kind: "apt-source", Action: "created", Name: sourcePath})
@@ -1089,22 +1366,20 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 	if err != nil {
 		return nil, err
 	}
-	for _, src := range settings.Sources {
-		if err := a.validateAPTSource(src); err != nil {
-			return nil, fmt.Errorf("repository validation failed: %w", err)
-		}
+	defaultArch := defaultHostArch(cc)
+	settingsSources, err := a.validateAndDedupeSources(settings.Sources, defaultArch)
+	if err != nil {
+		return nil, fmt.Errorf("repository validation failed: %w", err)
 	}
 	itemErrs := make([]error, len(items))
+	itemSources := make([][]APTSource, len(items))
 	for i, item := range items {
-		for _, src := range item.Sources {
-			if err := a.validateAPTSource(src); err != nil {
-				itemErrs[i] = fmt.Errorf("repository validation failed: %w", err)
-				break
-			}
-		}
-		if itemErrs[i] != nil {
+		deduped, srcErr := a.validateAndDedupeSources(item.Sources, defaultArch)
+		if srcErr != nil {
+			itemErrs[i] = fmt.Errorf("repository validation failed: %w", srcErr)
 			continue
 		}
+		itemSources[i] = deduped
 		for _, line := range item.Debconf {
 			if err := validateDebconfLine(line); err != nil {
 				itemErrs[i] = fmt.Errorf("invalid debconf preseed for %s: %w", item.itemID(), err)
@@ -1116,11 +1391,11 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 	if cc.Options.DryRun {
 		var results []sdk.Result
 		if len(items) == 0 {
-			if len(settings.Sources) > 0 {
+			if len(settingsSources) > 0 {
 				results = append(results, sdk.Result{
 					Item:    settingsSourceOwner,
 					Status:  sdk.StatusPlanned,
-					Changes: a.plannedSourceChanges(settings.Sources, "create"),
+					Changes: a.plannedSourceChanges(settingsSources, "create"),
 				})
 				return results, nil
 			}
@@ -1138,7 +1413,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
-				Changes: a.plannedSourceChanges(item.Sources, "create"),
+				Changes: a.plannedSourceChanges(itemSources[i], "create"),
 			})
 		}
 		return results, nil
@@ -1148,9 +1423,9 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 		return nil, err
 	}
 
-	hasAnySources := len(settings.Sources) > 0
-	for i, item := range items {
-		if itemErrs[i] == nil && len(item.Sources) > 0 {
+	hasAnySources := len(settingsSources) > 0
+	for i := range items {
+		if itemErrs[i] == nil && len(itemSources[i]) > 0 {
 			hasAnySources = true
 			break
 		}
@@ -1161,7 +1436,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 	var configuredSettingsSources []APTSource
 	configuredItemSources := make([][]APTSource, len(items))
 	results := make([]sdk.Result, 0, max(len(items), 1))
-	anySucceeded := len(settings.Sources) > 0 || len(items) == 0
+	anySucceeded := len(settingsSources) > 0 || len(items) == 0
 
 	if hasAnySources {
 		unlock, lockErr := a.lockOwnership()
@@ -1174,7 +1449,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 			return nil, loadErr
 		}
 
-		itemDupErrs, settingsDupErr := a.checkDuplicateDevExSources(settings.Sources, items, itemErrs, st)
+		itemDupErrs, settingsDupErr := a.checkDuplicateDevExSources(settingsSources, itemSources, itemErrs, st)
 		if settingsDupErr != nil {
 			unlock()
 			return nil, settingsDupErr
@@ -1186,7 +1461,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 		}
 
 		stateDirty := false
-		for _, src := range settings.Sources {
+		for _, src := range settingsSources {
 			ch, mod, configured, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
 			if dirty {
 				stateDirty = true
@@ -1219,8 +1494,8 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 			}
 			var itemChanges []sdk.Change
 			var itemErr error
-			allSkipped := len(item.Sources) > 0
-			for _, src := range item.Sources {
+			allSkipped := len(itemSources[i]) > 0
+			for _, src := range itemSources[i] {
 				ch, mod, configured, dirty, applyErr := a.applySource(ctx, cc, id, src, st)
 				if dirty {
 					stateDirty = true
@@ -1290,7 +1565,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 	}
 
 	if len(items) == 0 {
-		if len(settings.Sources) > 0 {
+		if len(settingsSources) > 0 {
 			results = append(results, sdk.Result{
 				Item:    settingsSourceOwner,
 				Status:  sdk.StatusInstalled,
@@ -1306,7 +1581,13 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 
 	listsStatus := "skipped"
 	if anySucceeded {
-		status, refreshErr := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged)
+		allConfigured := append([]APTSource(nil), configuredSettingsSources...)
+		for i := range items {
+			if results[i].Status != sdk.StatusFailed {
+				allConfigured = append(allConfigured, configuredItemSources[i]...)
+			}
+		}
+		status, updateOut, refreshErr := a.ensureListsFresh(ctx, cc, settings, getOpts, maxAge, sourcesChanged, allConfigured)
 		if refreshErr != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -1326,7 +1607,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 		if listsStatus == "refreshed" || listsStatus == "fresh" {
 			var settingsIdxErr error
 			for _, src := range configuredSettingsSources {
-				if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+				if idxErr := verifySourceIndexesWithOutput(a.listsPath(), updateOut, src); idxErr != nil {
 					settingsIdxErr = idxErr
 					break
 				}
@@ -1345,7 +1626,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 						continue
 					}
 					for _, src := range configuredItemSources[i] {
-						if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+						if idxErr := verifySourceIndexesWithOutput(a.listsPath(), updateOut, src); idxErr != nil {
 							results[i].Status = sdk.StatusFailed
 							results[i].Error = idxErr.Error()
 							break
@@ -1503,20 +1784,17 @@ func (a *APTInstaller) handleRemoveRepository(ctx context.Context, cc *sdk.Comma
 }
 
 // handleValidateRepository validates declared deb822 sources (if supplied) and host APT configuration.
-func (a *APTInstaller) handleValidateRepository(ctx context.Context, _ *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
+func (a *APTInstaller) handleValidateRepository(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	for _, src := range settings.Sources {
-		if err := a.validateAPTSource(src); err != nil {
-			return nil, fmt.Errorf("repository validation failed: %w", err)
-		}
+	defaultArch := defaultHostArch(cc)
+	if _, err := a.validateAndDedupeSources(settings.Sources, defaultArch); err != nil {
+		return nil, fmt.Errorf("repository validation failed: %w", err)
 	}
 	for _, item := range items {
-		for _, src := range item.Sources {
-			if err := a.validateAPTSource(src); err != nil {
-				return nil, fmt.Errorf("repository validation failed: %w", err)
-			}
+		if _, err := a.validateAndDedupeSources(item.Sources, defaultArch); err != nil {
+			return nil, fmt.Errorf("repository validation failed: %w", err)
 		}
 	}
 	if err := a.checkAvailable(); err != nil {

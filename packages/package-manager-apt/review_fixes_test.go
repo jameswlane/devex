@@ -194,6 +194,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, srcV1.URI, "stable")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "ToolApp"}, Sources: []main.APTSource{srcV1}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -232,6 +233,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, srcA.URI, "stable")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "AppA"}, Sources: []main.APTSource{srcA}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -266,6 +268,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, sharedSrc.URI, "stable")
 
 			var wg sync.WaitGroup
 			apps := []string{"App1", "App2", "App3", "App4"}
@@ -421,6 +424,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "RetryApp"}, Sources: []main.APTSource{src}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -468,6 +472,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "VendorApp"}, Sources: []main.APTSource{src}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -511,6 +516,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 			src2 := src
 			src2.Name = "vendor2"
 			src2.URI = "https://vendor2.example/apt"
+			writeFakeReleaseIndex(listsDir, src2.URI, "stable")
 			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "Vendor2"}, Sources: []main.APTSource{src2}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -552,6 +558,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 				KeyFingerprint: fingerprintOf(keyA),
 				Pin:            &main.APTPin{Origin: "vendor.example", Priority: 1000},
 			}
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
 			addResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "VendorApp"}, Sources: []main.APTSource{src}}).
 				Settings(main.APTSettings{SkipUpdate: true}).

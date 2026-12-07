@@ -255,6 +255,7 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "VendorApp"}, Sources: []main.APTSource{src}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -283,18 +284,48 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 			Expect(sourcePath).NotTo(BeAnExistingFile())
 			Expect(keyPath).To(BeAnExistingFile())
 
-			// Also verify single-quoted .list and multi-path deb822 Signed-By.
-			Expect(os.Remove(userList)).To(Succeed())
-			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
-				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "VendorApp"}, Sources: []main.APTSource{src}}).
-				Settings(main.APTSettings{SkipUpdate: true}).
-				Unattended(true).
-				Build())
-			Expect(err).NotTo(HaveOccurred())
+			// Also verify individually double-quoted `"a","b"` and single-quoted `'a','b'` forms.
+			for _, form := range []struct {
+				appID string
+				line  string
+			}{
+				{
+					appID: "VendorDoubleQuotedComma",
+					line:  `deb [arch=amd64 signed-by="` + keyPath + `","/etc/apt/keyrings/other.gpg"] https://other.example/apt stable main` + "\n",
+				},
+				{
+					appID: "VendorSingleQuotedComma",
+					line:  `deb [arch=amd64 signed-by='/etc/apt/keyrings/other.gpg','` + keyPath + `'] https://other.example/apt stable main` + "\n",
+				},
+			} {
+				Expect(os.Remove(userList)).To(Succeed())
+				Expect(os.Remove(keyPath)).To(Succeed())
+				_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
+					Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: form.appID}, Sources: []main.APTSource{src}}).
+					Settings(main.APTSettings{SkipUpdate: true}).
+					Unattended(true).
+					Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.WriteFile(userList, []byte(form.line), 0o644)).To(Succeed())
 
-			// Re-establish ownership by writing fresh key and source with single-quoted user list.
+				rmFormResp, rmErr := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).
+					Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: form.appID, Packages: []string{"vendor-pkg"}}, Sources: []main.APTSource{src}}).
+					Unattended(true).
+					Build())
+				Expect(rmErr).NotTo(HaveOccurred())
+				Expect(rmFormResp.Results[0].Changes).To(ContainElement(sdk.Change{
+					Kind:   "apt-keyring",
+					Action: "skipped",
+					Name:   keyPath,
+					Detail: map[string]any{"reason": "referenced"},
+				}))
+				Expect(sourcePath).NotTo(BeAnExistingFile())
+				Expect(keyPath).To(BeAnExistingFile())
+			}
+
+			// Also verify multi-path deb822 Signed-By.
+			Expect(os.Remove(userList)).To(Succeed())
 			Expect(os.Remove(keyPath)).To(Succeed())
-			Expect(os.Remove(sourcePath)).To(Succeed())
 			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "VendorApp2"}, Sources: []main.APTSource{src}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -329,6 +360,7 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "RetryApp"}, Sources: []main.APTSource{src}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -379,6 +411,7 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, srcV1.URI, "stable")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "AdoptApp"}, Sources: []main.APTSource{srcV1}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -434,6 +467,7 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 				KeyURL:         server.URL + "/key-a.asc",
 				KeyFingerprint: fingerprintOf(keyA),
 			}
+			writeFakeReleaseIndex(listsDir, srcA.URI, "stable")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "AppA"}, Sources: []main.APTSource{srcA}}).
 				Settings(main.APTSettings{SkipUpdate: true}).
@@ -469,7 +503,7 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 				Build())
 			Expect(err).To(HaveOccurred())
 			Expect(respBadKey.Results[0].Status).To(Equal(sdk.StatusFailed))
-			Expect(respBadKey.Results[0].Error).To(ContainSubstring("conflicts with existing DevEx-owned keyring"))
+			Expect(respBadKey.Results[0].Error).To(ContainSubstring("conflicts with existing DevEx-owned"))
 			Expect(keyPath).NotTo(BeAnExistingFile())
 
 			// Case 3: AppC with the SAME recorded fingerprint recreates the missing shared keyring.
@@ -485,10 +519,26 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 	})
 
 	Context("Item H: add-repository validates debconf before writing any file", func() {
-		It("writes no source or keyring for an item with an invalid debconf line while valid items succeed", func() {
+		It("writes no source or keyring for an item with an invalid or unknown-type debconf line while valid items succeed", func() {
 			badItemSrc := main.APTSource{
 				Name:           "bad-debconf",
 				URI:            "https://bad-debconf.example/apt",
+				Suites:         []string{"stable"},
+				Components:     []string{"main"},
+				KeyURL:         server.URL + "/key-a.asc",
+				KeyFingerprint: fingerprintOf(keyA),
+			}
+			unknownTypeSrc := main.APTSource{
+				Name:           "unknown-type-debconf",
+				URI:            "https://unknown-type.example/apt",
+				Suites:         []string{"stable"},
+				Components:     []string{"main"},
+				KeyURL:         server.URL + "/key-a.asc",
+				KeyFingerprint: fingerprintOf(keyA),
+			}
+			badBoolSrc := main.APTSource{
+				Name:           "bad-bool-debconf",
+				URI:            "https://bad-bool.example/apt",
 				Suites:         []string{"stable"},
 				Components:     []string{"main"},
 				KeyURL:         server.URL + "/key-a.asc",
@@ -512,6 +562,16 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 						Debconf:      []string{"incomplete-line"},
 					},
 					main.APTItem{
+						PackagesItem: sdk.PackagesItem{ID: "UnknownTypeApp", Packages: []string{"unk"}},
+						Sources:      []main.APTSource{unknownTypeSrc},
+						Debconf:      []string{"pkg pkg/question invalid value"},
+					},
+					main.APTItem{
+						PackagesItem: sdk.PackagesItem{ID: "BadBoolApp", Packages: []string{"badbool"}},
+						Sources:      []main.APTSource{badBoolSrc},
+						Debconf:      []string{"pkg pkg/flag boolean yes"},
+					},
+					main.APTItem{
 						PackagesItem: sdk.PackagesItem{ID: "GoodDebconfApp", Packages: []string{"good"}},
 						Sources:      []main.APTSource{goodItemSrc},
 						Debconf:      []string{"good good/opt boolean false"},
@@ -520,13 +580,25 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 				Unattended(true).
 				Build())
 			Expect(err).To(HaveOccurred())
-			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results).To(HaveLen(4))
 
 			badRes, _ := resp.ResultFor("BadDebconfApp")
 			Expect(badRes.Status).To(Equal(sdk.StatusFailed))
 			Expect(badRes.Error).To(ContainSubstring("invalid debconf preseed"))
 			Expect(filepath.Join(etcDir, "sources.list.d", "bad-debconf.sources")).NotTo(BeAnExistingFile())
 			Expect(filepath.Join(etcDir, "keyrings", "bad-debconf.gpg")).NotTo(BeAnExistingFile())
+
+			unkRes, _ := resp.ResultFor("UnknownTypeApp")
+			Expect(unkRes.Status).To(Equal(sdk.StatusFailed))
+			Expect(unkRes.Error).To(ContainSubstring(`unsupported type "invalid"`))
+			Expect(filepath.Join(etcDir, "sources.list.d", "unknown-type-debconf.sources")).NotTo(BeAnExistingFile())
+			Expect(filepath.Join(etcDir, "keyrings", "unknown-type-debconf.gpg")).NotTo(BeAnExistingFile())
+
+			boolRes, _ := resp.ResultFor("BadBoolApp")
+			Expect(boolRes.Status).To(Equal(sdk.StatusFailed))
+			Expect(boolRes.Error).To(ContainSubstring(`requires value "true" or "false"`))
+			Expect(filepath.Join(etcDir, "sources.list.d", "bad-bool-debconf.sources")).NotTo(BeAnExistingFile())
+			Expect(filepath.Join(etcDir, "keyrings", "bad-bool-debconf.gpg")).NotTo(BeAnExistingFile())
 
 			goodRes, _ := resp.ResultFor("GoodDebconfApp")
 			Expect(goodRes.Status).To(Equal(sdk.StatusInstalled))

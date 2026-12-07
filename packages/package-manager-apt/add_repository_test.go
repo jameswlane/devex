@@ -289,6 +289,7 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 		}
 
 		// Disabled stanza does not block writing.
+		writeFakeReleaseIndex(listsDir, src.URI, "stable")
 		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 			Item(main.APTItem{
 				PackagesItem: sdk.PackagesItem{ID: "GitHub CLI"},
@@ -318,6 +319,7 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 			KeyURL:         server.URL + "/vendor.asc",
 			KeyFingerprint: fingerprintOf(pinned),
 		}
+		writeFakeReleaseIndex(listsDir, src.URI, "stable")
 
 		addResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 			Item(main.APTItem{
