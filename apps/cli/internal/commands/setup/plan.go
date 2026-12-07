@@ -95,9 +95,11 @@ func (m *SetupModel) installPlan() []planItem {
 
 // orderByDependencies places each item after the planned items its
 // dependencies name: it visits items in plan order and each item's
-// dependencies in the order they are declared. Automated setup installs in
-// this order.
+// dependencies in the order they are declared. Dependencies resolve by app
+// name or install command, as batching and automated setup's failure check
+// resolve them. Automated setup installs in this order.
 func (m *SetupModel) orderByDependencies(plan []planItem) []planItem {
+	inRunDeps := tui.InRunDependencies(planApps(plan))
 	index := make(map[string]int, len(plan))
 	for i, item := range plan {
 		if _, seen := index[dependencyKey(item.app.Name)]; !seen {
@@ -112,7 +114,7 @@ func (m *SetupModel) orderByDependencies(plan []planItem) []planItem {
 			return
 		}
 		state[i] = 1
-		for _, dependency := range m.platformOption(plan[i].app).DependsOn {
+		for _, dependency := range append(append([]string{}, m.platformOption(plan[i].app).DependsOn...), inRunDeps[plan[i].app.Name]...) {
 			if j, ok := index[dependencyKey(dependency)]; ok && j != i {
 				visit(j)
 			}

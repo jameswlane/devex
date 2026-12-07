@@ -15,6 +15,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -135,6 +136,34 @@ var _ = Describe("Automated setup package batching", func() {
 			results[result.Name] = result.Outcome
 		}
 		Expect(results).To(Equal(map[string]tui.AppOutcome{"GitHub CLI": tui.OutcomeFailed, "bat": tui.OutcomeInstalled}))
+	})
+
+	It("orders a prerequisite named by its install command first and never installs the dependent after it fails", func() {
+		sdktest.NewRecorder(GinkgoT())
+		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			return tui.PackageBatch{}, nil
+		}
+		original := installAutomatedApp
+		DeferCleanup(func() { installAutomatedApp = original })
+		var ran []string
+		installAutomatedApp = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			ran = append(ran, app.Name)
+			if app.Name == "GitHub CLI" {
+				return errors.New("dpkg failed")
+			}
+			return nil
+		}
+		dependent := aptApp("gh-extension", "gh-ext")
+		dependent.DependsOn = []string{"gh"}
+		model := &SetupModel{system: SystemInfo{detectedPlatform: platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}}}
+
+		ordered := planApps(model.orderByDependencies([]planItem{{app: dependent}, {app: aptApp("GitHub CLI", "gh")}}))
+		Expect(ordered[0].Name).To(Equal("GitHub CLI"))
+
+		failures, err := installAutomatedApps(context.Background(), ordered, nil, tui.NewOutcomeRecorder(), config.CrossPlatformSettings{}, mocks.NewMockRepository())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ran).To(Equal([]string{"GitHub CLI"}))
+		Expect(failures).To(ContainElement("failed to install gh-extension: dependency GitHub CLI failed"))
 	})
 
 	DescribeTable("never installs a dependent whose in-run prerequisite failed",
