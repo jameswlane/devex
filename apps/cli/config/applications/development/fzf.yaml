@@ -85,8 +85,6 @@ install:
             fish: 'fzf --fish | source'
     brew:
       packages: [fzf]
-      options:
-        uninstall_command: fzf
   - provider: macports
     platforms: [macos]
     official: true

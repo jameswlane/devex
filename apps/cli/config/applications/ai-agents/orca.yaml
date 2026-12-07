@@ -42,10 +42,9 @@ install:
     self_updating: true
     brew:
       packages: [stablyai/orca/orca]
-      options:
-        flags: [--cask]
-        tap: stablyai/orca
-        uninstall_command: stablyai/orca/orca
+      cask: true
+      tap:
+        name: stablyai/orca
   - provider: winget
     platforms: [windows]
     official: true

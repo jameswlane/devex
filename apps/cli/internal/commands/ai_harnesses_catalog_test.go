@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
@@ -251,7 +250,7 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 			macOpt, hasMac := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
 			Expect(hasMac).To(BeTrue())
 			Expect(macOpt.Provider).To(Equal("brew"))
-			Expect(slices.Contains(macOpt.Flags(), "--cask")).To(BeTrue())
+			Expect(macOpt.Config).To(HaveKeyWithValue("cask", true))
 			Expect(macOpt.Official).To(BeTrue())
 
 			wantSkip := agentapi.UnsupportedOSSkipMessage(name, "linux", []string{"macOS"})

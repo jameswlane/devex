@@ -76,9 +76,7 @@ install:
     official: true
     brew:
       packages: [docker]
-      options:
-        flags: [--cask]
-        uninstall_command: --cask docker
+      cask: true
   - provider: winget
     platforms: [windows]
     official: true

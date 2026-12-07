@@ -51,5 +51,3 @@ install:
     platforms: [macos]
     brew:
       packages: [httpie]
-      options:
-        uninstall_command: httpie

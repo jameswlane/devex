@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -761,7 +760,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Expect(hasMac).To(BeTrue())
 		Expect(macOpt.Provider).To(Equal("brew"))
 		Expect(macOpt.InstallCommand()).To(Equal("ollama-app"))
-		Expect(slices.Contains(macOpt.Flags(), "--cask")).To(BeTrue())
+		Expect(macOpt.Config).To(HaveKeyWithValue("cask", true))
 		winOpt, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
 		Expect(hasWin).To(BeTrue())
 		Expect(winOpt.Provider).To(Equal("winget"))
@@ -812,7 +811,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Expect(hasMac).To(BeTrue())
 		Expect(macOpt.Provider).To(Equal("brew"))
 		Expect(macOpt.InstallCommand()).To(Equal("lm-studio"))
-		Expect(slices.Contains(macOpt.Flags(), "--cask")).To(BeTrue())
+		Expect(macOpt.Config).To(HaveKeyWithValue("cask", true))
 		winOpt, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
 		Expect(hasWin).To(BeTrue())
 		Expect(winOpt.Provider).To(Equal("winget"))

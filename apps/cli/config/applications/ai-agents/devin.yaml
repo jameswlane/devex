@@ -47,6 +47,4 @@ install:
     platforms: [macos]
     brew:
       packages: [devin-cli]
-      options:
-        flags: [--cask]
-        uninstall_command: devin-cli
+      cask: true

@@ -61,5 +61,3 @@ install:
     platforms: [macos]
     brew:
       packages: [plocate]
-      options:
-        uninstall_command: plocate

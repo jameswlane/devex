@@ -369,7 +369,7 @@ func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]strin
 		}
 	}
 	var options []string
-	if p.method == "brew" || p.method == "zypper" || p.method == "winget" {
+	if p.method == "zypper" || p.method == "winget" {
 		options = request.Options
 	}
 	return packages, options, nil
@@ -797,6 +797,53 @@ func RunProviderRequest(ctx context.Context, provider string, req sdk.Request) (
 	return dispatchValidatedProviderRequest(ctx, pluginBootstrap, pluginName, req, req.Command == sdk.CommandIsInstalled)
 }
 
+// UsesStructuredProviderItem reports whether a catalog option for provider
+// should be dispatched as a raw protocol v2 item (InstallItem / UninstallItem /
+// IsInstalledItem / BuildProviderRequest) rather than legacy string adapters.
+//
+// A provider qualifies when its installed plugin advertises an "item" schema in
+// metadata, when providerConfig carries top-level provider-owned fields beyond
+// "packages" and "options", or for apt (which always sends structured items).
+func UsesStructuredProviderItem(ctx context.Context, provider string, providerConfig map[string]any) bool {
+	if len(providerConfig) == 0 || provider == "" {
+		return false
+	}
+	switch provider {
+	case "curlpipe", "deb", "appimage", "script", types.InstallMethodPlugin, "docker":
+		return false
+	case "apt":
+		return true
+	}
+	if types.HasStructuredProviderFields(providerConfig) {
+		return true
+	}
+	if pluginBootstrap != nil {
+		meta, ok := pluginBootstrap.InstalledPlugins(ctx)["package-manager-"+provider]
+		if ok && slices.Contains(meta.Schemas, "item") {
+			return true
+		}
+	}
+	return false
+}
+
+// UsesStructuredItem reports whether this installer should dispatch
+// providerConfig as a raw protocol v2 item.
+func (p *PluginBasedInstaller) UsesStructuredItem(ctx context.Context, providerConfig map[string]any) bool {
+	if UsesStructuredProviderItem(ctx, p.method, providerConfig) {
+		return true
+	}
+	if len(providerConfig) == 0 || p.pluginBootstrap == nil {
+		return false
+	}
+	if schemaSrc, ok := p.pluginBootstrap.(pluginSchemaSource); ok && schemaSrc != nil {
+		meta, installed := schemaSrc.InstalledPlugins(ctx)["package-manager-"+p.method]
+		if installed && slices.Contains(meta.Schemas, "item") {
+			return true
+		}
+	}
+	return false
+}
+
 // InstallItem sends a single provider-section item to the plugin's install command.
 func (p *PluginBasedInstaller) InstallItem(ctx context.Context, appName string, providerConfig map[string]any) error {
 	if p.pluginBootstrap == nil {
@@ -922,9 +969,9 @@ func (p *PluginBasedInstaller) executeQuietly(pluginName string, req sdk.Request
 }
 
 // catalogPackageArguments returns identifiers for removal and discovery; only
-// Homebrew's namespace selector, Zypper's --type selection and winget's --scope
-// are meaningful outside installation. A machine-scope winget package is then
-// checked and removed at the same system scope that installed it.
+// Zypper's --type selection and winget's --scope are meaningful outside
+// installation. A machine-scope winget package is then checked and removed at
+// the same system scope that installed it.
 func catalogPackageArguments(method, command string) ([]string, error) {
 	if method == "script" || method == "curlpipe" {
 		parts := strings.Fields(command)
@@ -940,7 +987,7 @@ func catalogPackageArguments(method, command string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if method == "brew" || method == "zypper" || method == "winget" {
+	if method == "zypper" || method == "winget" {
 		return append(request.Options, request.Packages...), nil
 	}
 	return request.Packages, nil
@@ -1034,7 +1081,7 @@ func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.
 	}
 
 	if plugin, ok := installer.(*PluginBasedInstaller); ok {
-		if app.InstallMethod == "apt" && len(app.ProviderConfig) > 0 {
+		if plugin.UsesStructuredItem(ctx, app.ProviderConfig) {
 			return plugin.InstallItem(ctx, app.Name, app.ProviderConfig)
 		}
 		if len(app.Packages) > 0 || len(app.Options) > 0 {

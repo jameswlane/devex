@@ -327,8 +327,6 @@ install:
         - sqlite
         - mysql-client
         - postgresql
-      options:
-        uninstall_command: autoconf bison clang pkg-config openssl readline zlib libyaml ncurses libffi gdbm jemalloc vips imagemagick mupdf redis sqlite mysql-client postgresql
   - provider: macports
     platforms: [macos]
     official: true

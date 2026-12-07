@@ -302,7 +302,6 @@ install:
 			Expect(opt.Flags()).To(Equal([]string{"--user"}))
 			Expect(opt.UninstallCommand()).To(Equal("sample-rm"))
 			Expect(opt.DownloadURL()).To(Equal("https://example.invalid/sample.tar.gz"))
-			Expect(opt.BrewTap()).To(Equal("example/tap"))
 			Expect(opt.ExtractPath()).To(Equal("/opt/sample"))
 			Expect(opt.Destination()).To(Equal("/tmp/sample.tar.gz"))
 			Expect(opt.CleanupFiles()).To(Equal([]string{"/tmp/sample.tar.gz"}))

@@ -29,6 +29,5 @@ install:
     official: true
     brew:
       packages: [anomalyco/tap/opencode]
-      options:
-        tap: anomalyco/tap
-        uninstall_command: anomalyco/tap/opencode
+      tap:
+        name: anomalyco/tap

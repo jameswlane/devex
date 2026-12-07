@@ -40,8 +40,6 @@ install:
     official: true
     brew:
       packages: [herdr]
-      options:
-        uninstall_command: herdr
   # Official README documents `mise use -g herdr`; winget only tracks preview builds.
   - provider: mise
     platforms: [windows]

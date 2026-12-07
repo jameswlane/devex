@@ -86,8 +86,6 @@ install:
     official: true
     brew:
       packages: [ripgrep]
-      options:
-        uninstall_command: ripgrep
   - provider: macports
     platforms: [macos]
     official: true

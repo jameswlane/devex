@@ -13,9 +13,8 @@ install:
     official: true
     brew:
       packages: [getsigit/tap/sigit]
-      options:
-        tap: getsigit/tap
-        uninstall_command: getsigit/tap/sigit
+      tap:
+        name: getsigit/tap
   - provider: winget
     platforms: [windows]
     official: true

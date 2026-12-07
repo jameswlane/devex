@@ -95,8 +95,6 @@ install:
     official: true
     brew:
       packages: [fastfetch]
-      options:
-        uninstall_command: fastfetch
   - provider: pkg
     platforms: [freebsd]
     official: true

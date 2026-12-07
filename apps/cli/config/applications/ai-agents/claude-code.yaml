@@ -30,9 +30,7 @@ install:
     official: true
     brew:
       packages: [claude-code]
-      options:
-        flags: [--cask]
-        uninstall_command: claude-code
+      cask: true
   - provider: winget
     platforms: [windows]
     official: true

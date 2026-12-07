@@ -254,7 +254,7 @@ var _ = Describe("Sandbox prerequisite selection expansion", func() {
 				Platforms: []string{"macos"},
 				Config: map[string]any{
 					"packages": []string{"mac-only-harness"},
-					"options":  map[string]any{"flags": []string{"--cask"}, "uninstall_command": "mac-only-harness"},
+					"cask":     true,
 				},
 			}},
 		})

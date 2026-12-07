@@ -27,9 +27,8 @@ install:
     official: true
     brew:
       packages: [autohandai/code/autohand-code]
-      options:
-        tap: autohandai/code
-        uninstall_command: autohandai/code/autohand-code
+      tap:
+        name: autohandai/code
   # Official Windows channels: winget (`Autohand.AutohandCodeCLI`) and npm (`autohand-cli`).
   - provider: winget
     platforms: [windows]

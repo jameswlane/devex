@@ -356,6 +356,45 @@ func (c *Checker) SecretsOf(ctx context.Context, plugin string, block map[string
 	return Redact(doc.Settings, toAny(block))
 }
 
+// HasSources reports whether item or settings carries any value annotated
+// x-devex-source in plugin's schema. checked is false when the plugin's schema
+// cannot be loaded, so callers can fall back to generic heuristics.
+func (c *Checker) HasSources(ctx context.Context, plugin string, item, settings map[string]any) (hasSources, checked bool) {
+	doc, err := c.load(ctx, plugin)
+	if err != nil || doc == nil {
+		return false, false
+	}
+	checkedAny := false
+	if doc.Item != nil {
+		checkedAny = true
+		if len(item) > 0 && len(Sources(doc.Item, normalizeSchemaValue(item))) > 0 {
+			return true, true
+		}
+	}
+	if doc.Settings != nil {
+		checkedAny = true
+		if len(settings) > 0 && len(Sources(doc.Settings, normalizeSchemaValue(settings))) > 0 {
+			return true, true
+		}
+	}
+	return false, checkedAny
+}
+
+func normalizeSchemaValue(block map[string]any) any {
+	if len(block) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(block)
+	if err != nil {
+		return block
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return block
+	}
+	return decoded
+}
+
 func unvalidated(plugin, file, app, field string, err error) Finding {
 	message := fmt.Sprintf("not checked: %s", strings.TrimPrefix(err.Error(), ErrUnavailable.Error()+": "))
 	if !errors.Is(err, ErrUnavailable) {

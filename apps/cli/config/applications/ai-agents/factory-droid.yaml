@@ -33,9 +33,7 @@ install:
     self_updating: true
     brew:
       packages: [droid]
-      options:
-        flags: [--cask]
-        uninstall_command: droid
+      cask: true
   # Factory documents a native PowerShell installer for Windows; DevEx's curlpipe runs scripts with bash, so Windows uses the
   # vendor's npm package through mise.
   - provider: mise

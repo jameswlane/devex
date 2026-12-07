@@ -24,5 +24,3 @@ install:
     official: true
     brew:
       packages: [block-goose-cli]
-      options:
-        uninstall_command: block-goose-cli

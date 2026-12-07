@@ -133,8 +133,6 @@ install:
         - git
     brew:
       packages: [lazygit]
-      options:
-        uninstall_command: lazygit
   - provider: macports
     platforms: [macos]
     official: true

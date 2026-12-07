@@ -222,5 +222,50 @@ var _ = Describe("Organization policy", func() {
 			Expect(allow.CheckApp(appWith(map[string]any{"uri": "[https://packages.example/apt]"}))).To(Succeed())
 			Expect(allow.CheckApp(appWith(map[string]any{"uri": "https://[2001:db8::1]]"}))).To(MatchError(ContainSubstring("https://[2001:db8::1]")))
 		})
+
+		It("blocks disallowed custom tap URLs in brew item config and plugin settings", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://git.corp.example/"}}}
+			deniedApp := types.CrossPlatformApp{
+				Name: "tapped-tool",
+				Install: []types.InstallOption{{
+					Provider: "brew",
+					Config: map[string]any{
+						"packages": []string{"evil/tap/tool"},
+						"tap": map[string]any{
+							"name": "evil/tap",
+							"url":  "https://untrusted.example/homebrew-tap.git",
+						},
+					},
+				}},
+			}
+			Expect(policy.CheckApp(deniedApp)).To(MatchError(And(
+				ContainSubstring("sources.allow"),
+				ContainSubstring("https://untrusted.example/homebrew-tap.git"),
+			)))
+
+			allowedApp := types.CrossPlatformApp{
+				Name: "corp-tool",
+				Install: []types.InstallOption{{
+					Provider: "brew",
+					Config: map[string]any{
+						"packages": []string{"corp/tools/tool"},
+						"tap": map[string]any{
+							"name": "corp/tools",
+							"url":  "https://git.corp.example/homebrew-tools.git",
+						},
+					},
+				}},
+			}
+			Expect(policy.CheckApp(allowedApp)).To(Succeed())
+
+			Expect(policy.CheckPluginSettings(map[string]any{
+				"taps": []any{
+					map[string]any{
+						"name": "evil/tap",
+						"url":  "https://untrusted.example/homebrew-tap.git",
+					},
+				},
+			})).To(MatchError(ContainSubstring("sources.allow")))
+		})
 	})
 })

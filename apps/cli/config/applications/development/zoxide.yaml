@@ -93,8 +93,6 @@ install:
             fish: 'zoxide init fish | source'
     brew:
       packages: [zoxide]
-      options:
-        uninstall_command: zoxide
   - provider: macports
     platforms: [macos]
     official: true

@@ -28,5 +28,3 @@ install:
     platforms: [linux, macos]
     brew:
       packages: [pi-coding-agent]
-      options:
-        uninstall_command: pi-coding-agent

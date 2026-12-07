@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -84,9 +83,9 @@ var _ = Describe("Docker application catalog", func() {
 		macOpt, hasMac := docker.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
 		Expect(hasMac).To(BeTrue())
 		Expect(macOpt.Provider).To(Equal("brew"))
-		Expect(slices.Contains(macOpt.Flags(), "--cask")).To(BeTrue())
+		Expect(macOpt.Config).To(HaveKeyWithValue("cask", true))
 		Expect(macOpt.Packages()).To(Equal([]string{"docker"}))
-		Expect(macOpt.UninstallCommand()).To(Equal("--cask docker"))
+		Expect(macOpt.UninstallCommand()).To(BeEmpty())
 		winOpt, hasWin := docker.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
 		Expect(hasWin).To(BeTrue())
 		Expect(winOpt.UninstallCommand()).To(Equal("Docker.DockerDesktop"))

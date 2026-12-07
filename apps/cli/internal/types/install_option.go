@@ -410,11 +410,6 @@ func (opt InstallOption) DownloadURL() string {
 	return stringValue(opt.optionsMap(), "url")
 }
 
-// BrewTap returns options.tap from the provider section.
-func (opt InstallOption) BrewTap() string {
-	return stringValue(opt.optionsMap(), "tap")
-}
-
 // ExtractPath returns options.extract_path from the provider section.
 func (opt InstallOption) ExtractPath() string {
 	return stringValue(opt.optionsMap(), "extract_path")
@@ -468,6 +463,18 @@ func (opt InstallOption) HasProviderSources() bool {
 // list or map (case-insensitive key match).
 func MapHasSources(config map[string]any) bool {
 	return MapHasNonEmptyKey(config, "sources")
+}
+
+// HasStructuredProviderFields reports whether a provider section carries any
+// provider-owned top-level field beyond the legacy "packages" and "options"
+// keys.
+func HasStructuredProviderFields(config map[string]any) bool {
+	for k := range config {
+		if k != "packages" && k != "options" {
+			return true
+		}
+	}
+	return false
 }
 
 // MapHasNonEmptyKey reports whether config carries a non-empty top-level value

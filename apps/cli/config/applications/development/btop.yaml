@@ -64,5 +64,3 @@ install:
     official: true
     brew:
       packages: [btop]
-      options:
-        uninstall_command: btop

@@ -40,6 +40,4 @@ install:
     self_updating: true
     brew:
       packages: [kiro-cli]
-      options:
-        flags: [--cask]
-        uninstall_command: kiro-cli
+      cask: true
