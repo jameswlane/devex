@@ -48,7 +48,6 @@ var allowlistedCaskDirFlags = map[string]bool{
 	"--screen_saverdir":      true,
 	"--keyboard-layoutdir":   true,
 	"--keyboard_layoutdir":   true,
-	"--binarydir":            true,
 }
 
 // allowlistedCaskBoolFlags are Homebrew's documented boolean HOMEBREW_CASK_OPTS

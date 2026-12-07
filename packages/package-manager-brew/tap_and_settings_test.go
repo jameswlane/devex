@@ -777,6 +777,7 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 			Entry("appdir with spaces", "--appdir=/tmp/my apps"),
 			Entry("appdir path traversal", "--appdir=/tmp/../etc"),
 			Entry("unknown dir option", "--evildir=/tmp"),
+			Entry("unsupported binarydir option", "--binarydir=/usr/local/bin"),
 			Entry("shell injection in language", "--language=en;id"),
 		)
 	})
