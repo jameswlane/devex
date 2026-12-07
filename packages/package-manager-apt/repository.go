@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -678,41 +679,85 @@ type aptPublishedIndex struct {
 	empty bool
 }
 
-// readAPTReleaseIndexes returns the index paths a downloaded Release or
-// InRelease file publishes, without compression suffixes, or false when the
-// suite has no Release file.
-func readAPTReleaseIndexes(target APTIndexTarget) (map[string]aptPublishedIndex, bool) {
+// aptReleaseInfo is what the index check needs from a suite's Release file.
+type aptReleaseInfo struct {
+	// published maps each index path, without compression suffix, to how the
+	// Release file lists it.
+	published map[string]aptPublishedIndex
+	// noArchAllPackages is set by "No-Support-for-Architecture-all: Packages":
+	// apt then skips the binary-all Packages index.
+	noArchAllPackages bool
+}
+
+var aptReleaseChecksumFields = map[string]bool{"md5sum": true, "sha1": true, "sha256": true, "sha512": true}
+
+// parseAPTRelease parses the deb822 fields of a Release or InRelease file.
+// Checksum entries ("<hash> <size> <path>", any whitespace) may start on the
+// field's own line or on continuation lines.
+func parseAPTRelease(content string) aptReleaseInfo {
+	info := aptReleaseInfo{published: make(map[string]aptPublishedIndex)}
+	addEntry := func(entry string) {
+		fields := strings.Fields(entry)
+		if len(fields) != 3 {
+			return
+		}
+		size, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil || size < 0 {
+			return
+		}
+		name := fields[2]
+		compressed := false
+		for _, suffix := range aptIndexCompressionSuffixes[1:] {
+			if trimmed, ok := strings.CutSuffix(name, suffix); ok {
+				name, compressed = trimmed, true
+			}
+		}
+		published := info.published[name]
+		if !compressed && size == 0 {
+			published.empty = true
+		}
+		info.published[name] = published
+	}
+	field := ""
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.HasPrefix(line, "-----BEGIN PGP SIGNATURE-----") {
+			break
+		}
+		if line != "" && (line[0] == ' ' || line[0] == '\t') {
+			if aptReleaseChecksumFields[field] {
+				addEntry(line)
+			}
+			continue
+		}
+		name, value, ok := strings.Cut(line, ":")
+		if !ok {
+			field = ""
+			continue
+		}
+		field = strings.ToLower(strings.TrimSpace(name))
+		value = strings.TrimSpace(value)
+		switch {
+		case aptReleaseChecksumFields[field] && value != "":
+			addEntry(value)
+		case field == "no-support-for-architecture-all":
+			info.noArchAllPackages = strings.EqualFold(value, "Packages")
+		}
+	}
+	return info
+}
+
+// readAPTRelease reads the suite's downloaded InRelease or Release file, or
+// returns false when it has none.
+func readAPTRelease(target APTIndexTarget) (aptReleaseInfo, bool) {
 	for _, path := range aptReleaseFiles(target) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
 		}
-		published := make(map[string]aptPublishedIndex)
-		for _, line := range strings.Split(string(data), "\n") {
-			// Checksum lines: " <hash> <size> <path>".
-			if !strings.HasPrefix(line, " ") {
-				continue
-			}
-			fields := strings.Fields(line)
-			if len(fields) != 3 {
-				continue
-			}
-			name := fields[2]
-			compressed := false
-			for _, suffix := range aptIndexCompressionSuffixes[1:] {
-				if trimmed, ok := strings.CutSuffix(name, suffix); ok {
-					name, compressed = trimmed, true
-				}
-			}
-			entry := published[name]
-			if !compressed && fields[1] == "0" {
-				entry.empty = true
-			}
-			published[name] = entry
-		}
-		return published, true
+		return parseAPTRelease(string(data)), true
 	}
-	return nil, false
+	return aptReleaseInfo{}, false
 }
 
 // verifySourceIndexes confirms through apt that every suite and component of a
@@ -734,10 +779,15 @@ func (a *APTInstaller) verifySourceIndexes(ctx context.Context, src APTSource) e
 		return fmt.Errorf("APT has no package index for %s %s; check the repository or your network", src.URI, where)
 	}
 	for _, suite := range src.Suites {
+		// apt reports the root flat suite "/" as an empty RELEASE.
+		release := suite
+		if release == "/" {
+			release = ""
+		}
 		byComponent := make(map[string][]APTIndexTarget)
 		var components []string
 		for _, target := range targets {
-			if target.Release != suite {
+			if target.Release != release {
 				continue
 			}
 			if _, seen := byComponent[target.Component]; !seen {
@@ -748,16 +798,17 @@ func (a *APTInstaller) verifySourceIndexes(ctx context.Context, src APTSource) e
 		if len(components) == 0 {
 			return missing(suite, "")
 		}
-		published, ok := readAPTReleaseIndexes(byComponent[components[0]][0])
+		releaseInfo, ok := readAPTRelease(byComponent[components[0]][0])
 		if !ok {
 			return missing(suite, "")
 		}
 		for _, component := range components {
 			expected := 0
 			for _, target := range byComponent[component] {
-				index, ok := published[target.MetaKey]
-				if !ok {
-					// The repository doesn't publish this architecture.
+				index, ok := releaseInfo.published[target.MetaKey]
+				if !ok || (releaseInfo.noArchAllPackages && strings.Contains("/"+target.MetaKey, "/binary-all/")) {
+					// The repository doesn't publish this architecture, or
+					// tells apt to skip its binary-all index.
 					continue
 				}
 				expected++

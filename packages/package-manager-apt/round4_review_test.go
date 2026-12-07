@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
@@ -283,6 +285,65 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 			}))
 			_, _ = install(src)
 			Expect(recorder.Calls("apt-get")).To(ContainElement(sdktest.Call{Args: []string{"install", "-y", "vendor-pkg"}, ElevationRequested: true}))
+		})
+
+		writeRelease := func(content string) {
+			Expect(os.WriteFile(fakeSuitePrefix(listsDir, src.URI, "stable")+"_InRelease", []byte(content), 0o644)).To(Succeed())
+		}
+		installed := func() bool {
+			return slices.ContainsFunc(recorder.Calls("apt-get"), func(c sdktest.Call) bool {
+				return slices.Equal(c.Args, []string{"install", "-y", "vendor-pkg"})
+			})
+		}
+
+		It("reads checksum entries separated by tabs and starting on the field's own line", func() {
+			writeRelease("Suite: stable\nSHA256: " + strings.Repeat("a", 64) + "\t100\tmain/binary-amd64/Packages\n")
+			Expect(os.WriteFile(fakeIndexFile(listsDir, src.URI, "stable", "main"), []byte("Package: x\n"), 0o644)).To(Succeed())
+			_, _ = install(src)
+			Expect(installed()).To(BeTrue())
+		})
+
+		It("treats a zero-padded size as an empty index apt doesn't store", func() {
+			writeRelease("Suite: stable\nSHA256:\n " + strings.Repeat("a", 64) + " 0000 main/binary-amd64/Packages\n")
+			_, _ = install(src)
+			Expect(installed()).To(BeTrue())
+		})
+
+		It("ignores index-like continuation lines outside the checksum fields", func() {
+			writeRelease("Suite: stable\nDescription: vendor\n " + strings.Repeat("a", 64) + " 0 main/binary-amd64/Packages\n")
+			resp, err := install(src)
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results[0].Error).To(ContainSubstring("APT has no package index for https://vendor.example/apt stable main"))
+			Expect(installed()).To(BeFalse())
+		})
+
+		It("skips the binary-all index when the Release file tells apt to", func() {
+			writeRelease("Suite: stable\nNo-Support-for-Architecture-all: Packages\nSHA256:\n " +
+				strings.Repeat("a", 64) + " 100 main/binary-amd64/Packages\n " +
+				strings.Repeat("b", 64) + " 100 main/binary-all/Packages\n")
+			Expect(os.WriteFile(fakeIndexFile(listsDir, src.URI, "stable", "main"), []byte("Package: x\n"), 0o644)).To(Succeed())
+			DeferCleanup(main.SetIndexTargetsForTesting(func(ctx context.Context, sourceFile, lists string) ([]main.APTIndexTarget, error) {
+				targets, err := fakeIndexTargets(ctx, sourceFile, lists)
+				return append(targets, main.APTIndexTarget{
+					Release: "stable", Component: "main", MetaKey: "main/binary-all/Packages",
+					Filename: fakeSuitePrefix(lists, src.URI, "stable") + "_main_binary-all_Packages",
+				}), err
+			}))
+			_, _ = install(src)
+			Expect(installed()).To(BeTrue())
+		})
+
+		It("matches the root flat suite, which apt reports as an empty RELEASE", func() {
+			src.Suites = []string{"/"}
+			src.Components = nil
+			prefix := filepath.Join(listsDir, "vendor.example_apt_")
+			Expect(os.WriteFile(prefix+"_InRelease", []byte("SHA256:\n "+strings.Repeat("a", 64)+" 100 Packages\n"), 0o644)).To(Succeed())
+			Expect(os.WriteFile(prefix+"_Packages", []byte("Package: x\n"), 0o644)).To(Succeed())
+			DeferCleanup(main.SetIndexTargetsForTesting(func(context.Context, string, string) ([]main.APTIndexTarget, error) {
+				return []main.APTIndexTarget{{Release: "", Component: "", MetaKey: "Packages", Filename: prefix + "_Packages"}}, nil
+			}))
+			_, _ = install(src)
+			Expect(installed()).To(BeTrue())
 		})
 
 		It("accepts a Packages index that apt keeps compressed", func() {
