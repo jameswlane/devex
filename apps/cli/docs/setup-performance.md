@@ -11,16 +11,22 @@ after the transaction, once per app. Simple mise requests share `mise use --glob
 Batch failure falls back to individual app installs so unrelated apps can finish.
 Requests with options retain their individual installation behavior.
 
-APT batch eligibility is evaluated per app: an APT app joins the combined
-install transaction when it has no pre-install hooks, no conflicts with apps in
-the run, and every transitive in-run dependency is already installed or also in
-the batch. Config files, themes, and post-install hooks do not block APT
-batching; they run in each app's own lifecycle after the batch. Ineligible APT
-apps keep per-app scheduling, while their declared sources and the single
-`apt-get update` refresh still run up front (via `add-repository`, or `update`
-when no app declares sources) and every later per-app APT install sends
-`skip_update: true`. Mise and Flatpak batching keep the run-wide barrier check
-for dependencies, pre-install hooks, conflicts, config files, and themes.
+Every run with at least one APT app to install starts with a single
+`add-repository` preparation call carrying every APT app in the run
+(batch-eligible and per-app, with or without sources). The plugin merges
+`plugins.package-manager-apt.sources`, writes all effective sources, keys, and
+pins, runs `apt-get update` at most once according to the freshness rule,
+verifies release indexes for DevEx-configured sources, and reports explicit list
+state (`refreshed`, `fresh`, or `failed`). After a successful preparation, both
+the combined install of eligible APT apps (no pre-install hooks, no conflicts
+with apps in the run, and all transitive in-run dependencies installed or also
+batched and unfailed) and every per-app APT install send `skip_update: true`
+(the plugin still ignores `skip_update` if an `install` call itself writes a
+source/key/pin file). If preparation fails without results, DevEx omits
+`skip_update` and each app installs individually. Config files, themes, and
+post-install hooks do not block APT batching; they run in each app's own
+lifecycle after the batch. Mise and Flatpak batching keep the run-wide barrier
+check for dependencies, pre-install hooks, conflicts, config files, and themes.
 APT list refresh is attempted at most once in a run, even when
 `lists_max_age: "0"` or `update: true` is configured. Populated lists less than
 15 minutes old are reused unless sources were written or changed. Override the

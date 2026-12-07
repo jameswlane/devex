@@ -434,9 +434,11 @@ under the DevEx configuration directory. Only one file applies, and an unreadabl
 or invalid file stops installation rather than bypassing policy.
 
 Policies can allow or deny application names, installation methods, plugin names,
-and HTTP(S) source URL prefixes (checked across every URL in each install
-option's provider section, including `apt.sources[*].uri` and `key_url`, as well
-as every URL in effective `plugins.<name>` settings such as
+and HTTP(S) source URL prefixes (schemes and hosts are normalized
+case-insensitively before prefix matching, checked across every URL in each
+install option's provider section, including `apt.sources[*].uri` and `key_url`,
+every catalog-backed app step in lifecycle templates before hooks or plugin
+dispatch, and every URL in effective `plugins.<name>` settings such as
 `plugins.package-manager-apt.sources` during planning and before plugin
 dispatch). Deny rules win over allow rules; an empty allow
 list allows everything not denied. Additional rules can limit hooks to user

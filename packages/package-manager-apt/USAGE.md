@@ -95,24 +95,28 @@ plugins:
 
 ## Batching and Package List Freshness
 
+Before installing APT apps in a run, DevEx sends one `add-repository` preparation call carrying every APT app in the run (batch-eligible and per-app, with or without sources). The plugin merges `settings.sources`, writes effective sources/keys/pins, applies the list freshness rule once, verifies release indexes for DevEx-configured sources, and reports explicit list state (`{"lists":"refreshed"|"fresh"|"failed"}`) in each result's `data` payload.
+
+After a successful preparation, every APT `install` request in the run (the combined batch and any per-app installs) sends `skip_update: true`. As a safety guard for all callers, `install` ignores `skip_update: true` whenever that `install` call itself creates or updates a source, keyring, or pin file so package lists are never older than a source write.
+
 When `install` receives multiple items in a single request:
 
 1. Sources, keys, and pins from settings and all items are applied idempotently (matching files are left untouched).
-2. `debconf` preseeds are applied via `debconf-set-selections`.
-3. `apt-get update` runs **at most once**, only if a source changed, `lists_max_age` is `0`, or `/var/lib/apt/lists` is unpopulated or older than `lists_max_age`. Updates exceeding 20 seconds log mirror and `Acquire::ForceIPv4=true` advice.
-4. `dpkg-query` checks all requested packages in one call; only missing packages are installed in a single `apt-get install -y` invocation.
+2. `apt-get update` runs **at most once**, only if a source changed, `lists_max_age` is `0`, or `/var/lib/apt/lists` is unpopulated or older than `lists_max_age`. Updates exceeding 20 seconds log mirror and `Acquire::ForceIPv4=true` advice.
+3. After a refresh in a call that applied sources, the plugin verifies that APT's lists directory contains the `InRelease` or `Release` file for every DevEx-configured source (standard suites and flat suites such as `./`). Because `apt-get update` can exit 0 when one repository is unreachable, a missing release file fails only that item (`APT could not download the index for <uri> <suite>; check the repository or your network`) so its package is never installed from the distribution instead.
+4. `dpkg-query` checks all requested packages in one call; `debconf` preseeds are applied via `debconf-set-selections` for surviving items that need installation, and missing packages are installed in a single `apt-get install -y` invocation.
 5. If the combined `apt-get install` fails, the plugin retries each item individually (without re-running `apt-get update`) so one bad package does not block unrelated items.
 6. Each item returns its own result and `changes` (`apt-keyring`, `apt-source`, `apt-pin`, `package`).
 
 ## Repository Management and Ownership
 
 - **Pre-existing source and keyring protection**: Before creating a repository file, the plugin scans `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.{list,sources}` (ignoring `Enabled: no` stanzas). If an unmanaged source already configures the same URI, the plugin skips writing the source and keyring rather than creating a conflicting `Signed-By` entry. Pre-existing unmanaged keyrings are left untouched and unowned, but still verified against `key_fingerprint` before writing a source that trusts them. Duplicate DevEx-owned sources sharing the same normalized URI and an overlapping suite under different `name`s fail that item before writing.
-- **Ownership state and locking**: Files created by DevEx are recorded per item ID with their SHA-256 hash in `<data-dir>/package-manager-apt/ownership.json` (normally `~/.local/share/devex/package-manager-apt/ownership.json`), serialized across concurrent runs with an exclusive `flock` on `ownership.json.lock`. Multiple items can share ownership of the same repository file with identical content; differing content under the same `name` fails instead of overwriting another owner's definition, and user-edited files are left untouched with a `skipped` (`modified`) change.
+- **Ownership state and locking**: Files created by DevEx are recorded per item ID with their SHA-256 hash (and pinned GPG fingerprint for keyrings) in `<data-dir>/package-manager-apt/ownership.json` (normally `~/.local/share/devex/package-manager-apt/ownership.json`), serialized across concurrent runs with an exclusive `flock` on `ownership.json.lock`. Multiple items can share ownership of the same repository file with identical content; differing source definitions or keyring fingerprints under the same `name` fail even when the file on disk is missing or modified. User-edited files (whose on-disk hash differs from the recorded hash) are never overwritten or adopted and are reported with a `skipped` (`modified`) change.
 - **Safe removal**: On `uninstall` or `remove-repository`, the plugin deletes a file only when:
   - no other owner remains,
   - the file on disk still matches its recorded SHA-256 hash, and
-  - for keyrings, no remaining `.list` (`signed-by=`) or `.sources` (`Signed-By:`) file references its cleaned path (inline armored PGP key blocks are ignored).
-  If reading or removing fails, the owner stays recorded so a retry can finish. Pre-existing or user-modified files are never deleted.
+  - for keyrings, no remaining `.list` (`signed-by=`, including single/double-quoted and comma-separated paths) or `.sources` (`Signed-By:`, including multiple space-separated paths) file references its cleaned path (inline armored PGP key blocks are ignored).
+  If removing a `.sources` file fails, its keyring and owner entry are kept untouched so a retry can remove both. Pre-existing or user-modified files are never deleted.
 
 ## Commands
 
@@ -136,7 +140,7 @@ devex plugin run package-manager-apt autoremove
 devex plugin run package-manager-apt validate-repository
 ```
 
-`add-repository`, `remove-repository`, and `validate-repository` accept structured v2 items carrying `sources` (and/or `settings.sources`), sharing the same validation, deb822 rendering, key pinning, and ownership logic as `install` and `uninstall`.
+`add-repository`, `remove-repository`, and `validate-repository` accept structured v2 items carrying `sources` (and/or `settings.sources`), sharing the same validation, deb822 rendering, key pinning, index verification, and ownership logic as `install` and `uninstall`. `add-repository` validates each item's `sources` and `debconf` lines before writing any file for that item, and also accepts requests with no sources at all (applying the normal list freshness rule once and returning `{"lists":"refreshed"|"fresh"|"failed"}` in result `data`).
 
 ## Troubleshooting
 

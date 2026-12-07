@@ -15,10 +15,10 @@ Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb
 
 ## Supported Operations
 
-- `install` — Apply sources, keys, pins, and debconf preseeds; refresh package lists at most once; batch-install missing packages with per-item retry fallback.
-- `uninstall` — Remove packages and clean up unshared, unchanged DevEx-owned source, pin, and keyring files.
+- `install` — Apply sources, keys, pins, and debconf preseeds; refresh package lists at most once (ignoring `skip_update` if that call created or updated a source/key/pin); verify release indexes for DevEx-configured sources; batch-install missing packages with per-item retry fallback.
+- `uninstall` — Remove packages and clean up unshared, unchanged DevEx-owned source, pin, and keyring files (retaining keyrings if `.sources` removal fails or another source references them).
 - `is-installed` — Check installed status of items via `dpkg-query`.
-- `add-repository` — Apply structured deb822 `sources` from items and plugin settings and refresh package lists if changed.
+- `add-repository` — Validate item sources and debconf lines, apply structured deb822 `sources` from items and plugin settings (or accept zero sources), apply the list freshness rule once, verify release indexes for configured DevEx sources, and report explicit list status (`{"lists":"refreshed"|"fresh"|"failed"}`) in result data.
 - `remove-repository` — Remove unshared, unchanged DevEx-owned sources, pins, and unreferenced keyrings for items.
 - `validate-repository` — Validate structured `sources` definitions and APT configuration.
 - `update`, `upgrade`, `search`, `info`, `list`, `clean`, `autoremove`, `describe`, `schema`.

@@ -27,14 +27,18 @@ outside the selected application set remain the installer's responsibility.
 Invalid template graphs (unknown dependencies, duplicate IDs, cycles) fail before
 step execution. Hooks, conflicts, config files and themes create serial barriers in the
 scheduler; non-package-manager template operations also create barriers to
-preserve implicit ordering. APT batching completes before concurrent app work
-using per-app eligibility: an APT app joins the combined package install when it
-has no pre-install hooks, no conflicts with apps in the run, and every
-transitive in-run dependency is already installed or also in the batch (config
-files, themes and post-install hooks still run in each app's own lifecycle
-afterward). When barriers disable the combined package install for some or all
-APT apps, source preparation and the single `apt-get update` refresh still run
-before scheduling, and later per-app APT installs send `skip_update: true`.
+preserve implicit ordering. APT preparation and batching complete before concurrent app work: DevEx first
+sends one `add-repository` call carrying every APT app in the run (batch-eligible
+and per-app, with or without sources) so the plugin merges `settings.sources`,
+writes all effective sources/keys/pins, applies the refresh rule once, and
+verifies release indexes for DevEx-configured sources. When preparation reports
+usable lists (`refreshed` or `fresh`), both the combined package install (for
+eligible apps with no pre-install hooks, no conflicts with apps in the run, and
+all transitive in-run dependencies installed or also batched and unfailed) and
+every subsequent per-app APT install send `skip_update: true`; config files,
+themes and post-install hooks still run in each app's own lifecycle afterward.
+If the preparation call fails without results, DevEx sends no `skip_update` and
+each APT app installs on its own using the plugin's normal refresh rule.
 Mise and Flatpak batching remain disabled when any app in the run has hooks,
 dependencies, conflicts, config files, or themes.
 

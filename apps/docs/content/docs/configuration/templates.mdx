@@ -243,6 +243,8 @@ Set `min_version` when a step depends on behavior that older plugin releases lac
 
 For Docker-style templates, use explicit inline flags such as `--name=...`, `--port=...`, `--env=...`, `--volume=...`, `--restart=...`, `--detach`, and `--with-volumes` on `uninstall`. Put the container command after a `--` argument, for example `- --` followed by `- mlflow` and `- server`. Arguments after `--` are passed to the container and are not checked as Docker flags.
 
+For structured catalog-backed APT app steps (steps referencing or embedding a catalog `apt:` application), explicit positional `args` cannot override the packages declared by the catalog app: both planning and execution fail with `step <id>: args cannot override the packages of catalog app <name>`. Pass flag-only arguments (such as `--yes`) or omit positional package names to use the catalog definition. Catalog-backed app steps are also checked against the active organization policy before hooks run or plugins are dispatched, and steps that apply provider sources or `debconf` preseeds are never skipped as a `noop` during rollback preparation even when the package is already installed.
+
 ## Shell Steps
 
 A `shell` step runs one executable directly, without a shell:
