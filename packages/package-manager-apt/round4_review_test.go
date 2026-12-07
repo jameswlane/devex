@@ -317,26 +317,35 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 			Expect(installed()).To(BeFalse())
 		})
 
-		It("skips the binary-all index when the Release file tells apt to", func() {
-			writeRelease("Suite: stable\nNo-Support-for-Architecture-all: Packages\nSHA256:\n " +
-				strings.Repeat("a", 64) + " 100 main/binary-amd64/Packages\n " +
-				strings.Repeat("b", 64) + " 100 main/binary-all/Packages\n")
-			Expect(os.WriteFile(fakeIndexFile(listsDir, src.URI, "stable", "main"), []byte("Package: x\n"), 0o644)).To(Succeed())
-			DeferCleanup(main.SetIndexTargetsForTesting(func(ctx context.Context, sourceFile, lists string) ([]main.APTIndexTarget, error) {
-				targets, err := fakeIndexTargets(ctx, sourceFile, lists)
-				return append(targets, main.APTIndexTarget{
-					Release: "stable", Component: "main", MetaKey: "main/binary-all/Packages",
-					Filename: fakeSuitePrefix(lists, src.URI, "stable") + "_main_binary-all_Packages",
-				}), err
-			}))
-			_, _ = install(src)
-			Expect(installed()).To(BeTrue())
-		})
+		DescribeTable("requires the binary-all index exactly when apt downloads it",
+			func(releaseHeader string, required bool) {
+				writeRelease("Suite: stable\n" + releaseHeader + "SHA256:\n " +
+					strings.Repeat("a", 64) + " 100 main/binary-amd64/Packages\n " +
+					strings.Repeat("b", 64) + " 100 main/binary-all/Packages\n")
+				Expect(os.WriteFile(fakeIndexFile(listsDir, src.URI, "stable", "main"), []byte("Package: x\n"), 0o644)).To(Succeed())
+				DeferCleanup(main.SetIndexTargetsForTesting(func(ctx context.Context, sourceFile, lists string) ([]main.APTIndexTarget, error) {
+					targets, err := fakeIndexTargets(ctx, sourceFile, lists)
+					return append(targets, main.APTIndexTarget{
+						Release: "stable", Component: "main", MetaKey: "main/binary-all/Packages",
+						Filename: fakeSuitePrefix(lists, src.URI, "stable") + "_main_binary-all_Packages",
+					}), err
+				}))
+				_, _ = install(src)
+				Expect(installed()).To(Equal(!required))
+			},
+			Entry("skipped for No-Support-for-Architecture-all: Packages", "No-Support-for-Architecture-all: Packages\n", false),
+			Entry("skipped when the list also names Translations", "No-Support-for-Architecture-all: Packages Translations\n", false),
+			Entry("skipped when Architectures doesn't list all", "Architectures: amd64 arm64\n", false),
+			Entry("required when Architectures lists all", "Architectures: amd64 all\n", true),
+			Entry("required for a lowercase packages entry, which apt ignores", "No-Support-for-Architecture-all: packages\n", true),
+			Entry("required without either field", "", true),
+		)
 
 		It("matches the root flat suite, which apt reports as an empty RELEASE", func() {
 			src.Suites = []string{"/"}
 			src.Components = nil
-			prefix := filepath.Join(listsDir, "vendor.example_apt_")
+			// apt's real names for this source: vendor.example_apt_InRelease, vendor.example_apt_Packages.
+			prefix := filepath.Join(listsDir, "vendor.example_apt")
 			Expect(os.WriteFile(prefix+"_InRelease", []byte("SHA256:\n "+strings.Repeat("a", 64)+" 100 Packages\n"), 0o644)).To(Succeed())
 			Expect(os.WriteFile(prefix+"_Packages", []byte("Package: x\n"), 0o644)).To(Succeed())
 			DeferCleanup(main.SetIndexTargetsForTesting(func(context.Context, string, string) ([]main.APTIndexTarget, error) {

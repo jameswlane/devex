@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -684,9 +685,10 @@ type aptReleaseInfo struct {
 	// published maps each index path, without compression suffix, to how the
 	// Release file lists it.
 	published map[string]aptPublishedIndex
-	// noArchAllPackages is set by "No-Support-for-Architecture-all: Packages":
-	// apt then skips the binary-all Packages index.
-	noArchAllPackages bool
+	// skipArchAll is set when apt skips the binary-all Packages index: the
+	// "No-Support-for-Architecture-all" field lists Packages, or an
+	// "Architectures" field doesn't list all.
+	skipArchAll bool
 }
 
 var aptReleaseChecksumFields = map[string]bool{"md5sum": true, "sha1": true, "sha256": true, "sha512": true}
@@ -718,6 +720,7 @@ func parseAPTRelease(content string) aptReleaseInfo {
 		}
 		info.published[name] = published
 	}
+	noArchAll, archAllListed, architecturesDeclared := false, false, false
 	field := ""
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimRight(line, "\r")
@@ -741,9 +744,14 @@ func parseAPTRelease(content string) aptReleaseInfo {
 		case aptReleaseChecksumFields[field] && value != "":
 			addEntry(value)
 		case field == "no-support-for-architecture-all":
-			info.noArchAllPackages = strings.EqualFold(value, "Packages")
+			// apt matches the list entry "Packages" case-sensitively.
+			noArchAll = slices.Contains(strings.Fields(value), "Packages")
+		case field == "architectures":
+			architecturesDeclared = true
+			archAllListed = slices.Contains(strings.Fields(value), "all")
 		}
 	}
+	info.skipArchAll = noArchAll || (architecturesDeclared && !archAllListed)
 	return info
 }
 
@@ -806,7 +814,7 @@ func (a *APTInstaller) verifySourceIndexes(ctx context.Context, src APTSource) e
 			expected := 0
 			for _, target := range byComponent[component] {
 				index, ok := releaseInfo.published[target.MetaKey]
-				if !ok || (releaseInfo.noArchAllPackages && strings.Contains("/"+target.MetaKey, "/binary-all/")) {
+				if !ok || (releaseInfo.skipArchAll && strings.Contains("/"+target.MetaKey, "/binary-all/")) {
 					// The repository doesn't publish this architecture, or
 					// tells apt to skip its binary-all index.
 					continue
