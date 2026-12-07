@@ -68,6 +68,9 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 		path := buildPluginBinary(context.Background(), "../../../../packages/package-manager-brew", "brew-plugin")
 
 		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
+		// An inherited DEVEX_DATA_DIR wins over XDG_DATA_HOME; keep the plugin's
+		// tap ownership file out of the developer's real data directory.
+		GinkgoT().Setenv("DEVEX_DATA_DIR", GinkgoT().TempDir())
 		exec := newRealPluginSchemaExecutor(GinkgoT().TempDir(), "package-manager-brew", path)
 		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: exec, ctx: context.Background()}
 

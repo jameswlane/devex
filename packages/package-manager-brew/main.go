@@ -492,8 +492,16 @@ func (p *BrewPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 
 	if len(missingItems) == 0 {
 		if len(settings.Taps) > 0 {
-			if _, err := p.ensureTaps(ctx, cc, settings, nil); err != nil {
+			added, err := p.ensureTaps(ctx, cc, settings, nil)
+			if err != nil {
 				return nil, err
+			}
+			// Report the taps this call added on the first result, as install does.
+			for _, tap := range settings.Taps {
+				if ch, ok := added[normalizeTapName(tap.Name)]; ok && len(results) > 0 {
+					results[0].Changes = append(results[0].Changes, ch)
+					delete(added, normalizeTapName(tap.Name))
+				}
 			}
 		}
 		return results, nil

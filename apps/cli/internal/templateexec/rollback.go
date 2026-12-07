@@ -25,15 +25,14 @@ import (
 // Compensation is persisted before execution. Unknown prior state must never be
 // guessed: such steps are explicitly manual, rather than destructively undone.
 type Compensation struct {
-	Parents        []string                   `json:"parents,omitempty"`
-	AppName        string                     `json:"app_name,omitempty"`
-	ProviderConfig map[string]any             `json:"provider_config,omitempty"`
-	Kind           string                     `json:"kind"`
-	Target         string                     `json:"target,omitempty"`
-	Backup         string                     `json:"backup,omitempty"`
-	Mode           uint32                     `json:"mode,omitempty"`
-	Request        templates.ExecutionRequest `json:"request,omitempty"`
-	Manual         string                     `json:"manual,omitempty"`
+	Parents []string                   `json:"parents,omitempty"`
+	AppName string                     `json:"app_name,omitempty"`
+	Kind    string                     `json:"kind"`
+	Target  string                     `json:"target,omitempty"`
+	Backup  string                     `json:"backup,omitempty"`
+	Mode    uint32                     `json:"mode,omitempty"`
+	Request templates.ExecutionRequest `json:"request,omitempty"`
+	Manual  string                     `json:"manual,omitempty"`
 }
 
 // CompensatingExecutor lets executors capture prior state without coupling the
@@ -327,21 +326,17 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 		return Compensation{}, ctx.Err()
 	}
 	appName := ""
-	var providerConfig map[string]any
 	if step.App != nil {
 		appName = step.App.Name
-		if len(step.App.ProviderConfig) > 0 {
-			providerConfig = maps.Clone(step.App.ProviderConfig)
-		}
 	}
-	return Compensation{Kind: "apt-remove", AppName: appName, ProviderConfig: providerConfig, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "uninstall", Args: append([]string(nil), step.Request.Args...)}}, nil
+	return Compensation{Kind: "apt-remove", AppName: appName, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "uninstall", Args: append([]string(nil), step.Request.Args...)}}, nil
 }
 
 func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) error {
 	if c.Kind == "noop" {
 		return nil
 	}
-	if c.Kind != "apt-remove" && c.Kind != "plugin-remove" {
+	if c.Kind != "apt-remove" {
 		return fmt.Errorf("unsupported plugin compensation %q", c.Kind)
 	}
 	if e.PluginExecutor == nil {
@@ -353,10 +348,9 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 	if strings.HasPrefix(c.Request.Plugin, "package-manager-") {
 		provider = strings.TrimPrefix(c.Request.Plugin, "package-manager-")
 	}
-	providerConfig := c.ProviderConfig
-	if len(providerConfig) == 0 && len(c.Request.Args) > 0 {
-		providerConfig = map[string]any{"packages": c.Request.Args}
-	}
+	// Remove exactly the packages whose prior state was probed; apps with
+	// structured provider fields never get an automatic compensation.
+	providerConfig := map[string]any{"packages": c.Request.Args}
 	if c.AppName != "" && provider != "" && installers.UsesStructuredProviderItemForExecutor(ctx, e.PluginExecutor, provider, providerConfig) {
 		raw, buildErr := installers.BuildProviderItem(c.AppName, providerConfig)
 		if buildErr != nil {

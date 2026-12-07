@@ -266,6 +266,9 @@ var _ = Describe("Lifecycle compensation", func() {
 		})).To(Succeed())
 		Expect(recorder.calls).To(HaveLen(3))
 		Expect(string(recorder.calls[2].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
+		// It removes exactly the probed package and nothing else from the app.
+		Expect(string(recorder.calls[2].req.Items[0])).To(ContainSubstring(`"packages":["code"]`))
+		Expect(string(recorder.calls[2].req.Items[0])).NotTo(ContainSubstring(`vscode`))
 	})
 
 	It("forwards catalog tapped cask provider section (cask and tap) across lifecycle commands", func() {
@@ -312,7 +315,7 @@ var _ = Describe("Lifecycle compensation", func() {
 		Expect(err).To(MatchError("step app-orca-bad: args cannot override the packages of catalog app Orca"))
 		Expect(recorder.calls).To(HaveLen(len(commands)))
 
-		// PrepareCompensation marks tapped cask steps manual; Compensate preserves structured fields.
+		// PrepareCompensation marks tapped cask steps manual.
 		comp, err := executor.PrepareCompensation(context.Background(), templates.PlannedStep{
 			ID:      "app-orca-install",
 			Type:    templates.StepTypeApp,
@@ -321,18 +324,6 @@ var _ = Describe("Lifecycle compensation", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(comp.Kind).To(Equal("manual"))
-
-		Expect(executor.Compensate(context.Background(), templateexec.Compensation{
-			Kind:           "plugin-remove",
-			AppName:        "Orca",
-			ProviderConfig: orca.ProviderConfig,
-			Request:        templates.ExecutionRequest{Plugin: "package-manager-brew", Command: "uninstall", Args: []string{"stablyai/orca/orca"}},
-		})).To(Succeed())
-		Expect(recorder.calls).To(HaveLen(len(commands) + 1))
-		rawComp := string(recorder.calls[len(commands)].req.Items[0])
-		Expect(rawComp).To(ContainSubstring(`"id":"Orca"`))
-		Expect(rawComp).To(ContainSubstring(`"cask":true`))
-		Expect(rawComp).To(ContainSubstring(`"stablyai/orca"`))
 	})
 
 	It("dispatches structured items for any provider advertising an item schema without provider-name literals", func() {

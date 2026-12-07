@@ -581,6 +581,10 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				continue
 			}
 			command := strings.TrimSpace(app.WithKindSelector(app.UninstallCommand))
+			if command == "" && len(app.Packages) > 0 && installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
+				// The plugin removes the catalog item itself; name what it removes.
+				command = "remove " + strings.Join(app.Packages, " ")
+			}
 			if command == "" {
 				command = strings.TrimSpace(app.PackageQueryCommand())
 			}

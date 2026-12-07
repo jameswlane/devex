@@ -34,6 +34,11 @@ type fakeBrewHarness struct {
 }
 
 func newFakeBrewHarness() *fakeBrewHarness {
+	if sdk.NewPrivilegeResolver().Elevated {
+		// The SDK refuses user-scope brew runs from an elevated process that
+		// cannot drop to a user, before the fake brew would ever run.
+		Skip("the fake brew harness requires a non-elevated process for user-scope operations")
+	}
 	root := GinkgoT().TempDir()
 	binDir := filepath.Join(root, "bin")
 	stateDir := filepath.Join(root, "state")
@@ -184,6 +189,9 @@ esac
 	GinkgoT().Setenv("PATH", binDir+":/usr/bin:/bin")
 	GinkgoT().Setenv("HOME", homeDir)
 	GinkgoT().Setenv("XDG_DATA_HOME", dataHome)
+	// An inherited DEVEX_DATA_DIR wins over XDG_DATA_HOME; keep ownership
+	// writes inside the spec's directory.
+	GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(dataHome, "devex"))
 	GinkgoT().Setenv("NONINTERACTIVE", "")
 	GinkgoT().Setenv("HOMEBREW_NO_ANALYTICS", "")
 	GinkgoT().Setenv("HOMEBREW_NO_AUTO_UPDATE", "")
@@ -468,23 +476,52 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 				Item(map[string]any{
 					"id":       "ripgrep",
 					"packages": []string{"ripgrep"},
+					"formula":  true,
+				}).
+				Item(map[string]any{
+					"id":       "ghostty",
+					"packages": []string{"ghostty"},
+					"cask":     true,
 				}).
 				Build()
 			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 
 			calls := harness.calls()
-			tapIdx, installIdx := -1, -1
+			tapIdx, firstInstallIdx, installs := -1, -1, 0
 			for i, c := range calls {
 				if len(c.Args) == 2 && c.Args[0] == "tap" && c.Args[1] == "corp/tools" {
 					tapIdx = i
 				}
 				if len(c.Args) >= 2 && c.Args[0] == "install" {
-					installIdx = i
+					installs++
+					if firstInstallIdx < 0 {
+						firstInstallIdx = i
+					}
 				}
 			}
+			Expect(installs).To(Equal(2), "one install per selector group")
 			Expect(tapIdx).To(BeNumerically(">=", 0))
-			Expect(installIdx).To(BeNumerically(">", tapIdx))
+			Expect(firstInstallIdx).To(BeNumerically(">", tapIdx))
+		})
+
+		It("reports a settings tap it added when every package was already installed", func() {
+			harness.seedFormulae("ripgrep")
+			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+				Settings(map[string]any{
+					"taps": []map[string]any{{"name": "corp/tools"}},
+				}).
+				Item(map[string]any{
+					"id":       "ripgrep",
+					"packages": []string{"ripgrep"},
+				}).
+				Build()
+			results, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results.Results).To(HaveLen(1))
+			Expect(results.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(results.Results[0].Changes).To(ContainElement(sdk.Change{Kind: "repository", Action: "added", Name: "corp/tools"}))
+			Expect(harness.readOwnedTaps()).To(ConsistOf("corp/tools"))
 		})
 	})
 
