@@ -55,7 +55,7 @@ install:
 
 Field rules:
 
-- `sources[*].name`: required plain file-name token (no `/`, no `..`). Writes `/etc/apt/sources.list.d/<name>.sources`, `/etc/apt/keyrings/<name>.gpg`, and (when `pin` is set) `/etc/apt/preferences.d/<name>.pref`.
+- `sources[*].name`: required plain file-name token (no `/`, no `..`). Within one app's `sources`, or within `settings.sources`, two entries with the same `name` must be identical: identical duplicates are merged, and different definitions under one name fail that app (or, for settings, the whole request) before any file is written. Writes `/etc/apt/sources.list.d/<name>.sources`, `/etc/apt/keyrings/<name>.gpg`, and (when `pin` is set) `/etc/apt/preferences.d/<name>.pref`.
 - `sources[*].uri`: required repository URL (`x-devex-source: repository`).
 - `sources[*].suites`: required non-empty list of suites (flat repositories end every suite in `/`, such as `["./"]`, and must leave `components` empty; cannot mix flat and non-flat suites).
 - `sources[*].components`: required list of components (e.g. `[main]`) for non-flat suites; must be empty when suites specify a flat repository ending in `/`.
@@ -63,7 +63,7 @@ Field rules:
 - `sources[*].key_url`: required `https://` signing key URL without userinfo, control characters, or whitespace (`x-devex-source: key`; query strings such as keyserver `op=get&search=...` are accepted).
 - `sources[*].key_fingerprint`: required 40-hex-char primary OpenPGP fingerprint. Downloaded keys (armored or binary, up to 1 MiB) are filtered so only the key matching `key_fingerprint` is written as a binary keyring (`0644`).
 - `sources[*].pin`: optional `{ origin, priority }` or `{ package, release, priority }` object written to `/etc/apt/preferences.d/<name>.pref`.
-- `debconf`: optional list of `owner question type value` lines applied with `debconf-set-selections` before installation.
+- `debconf`: optional list of `owner question type value` lines applied with `debconf-set-selections` before installation. `type` must be one that `debconf-set-selections` accepts (`string`, `boolean`, `select`, `multiselect`, `note`, `text`, `password`, `title`, or the `seen` flag), and `boolean`/`seen` take exactly `true` or `false`. An invalid line fails that app before any of its sources are written.
 
 ## Plugin Settings
 
@@ -97,13 +97,13 @@ plugins:
 
 Before installing APT apps in a run, DevEx sends one `add-repository` preparation call carrying every APT app in the run (batch-eligible and per-app, with or without sources). The plugin merges `settings.sources`, writes effective sources/keys/pins, applies the list freshness rule once, verifies release indexes for DevEx-configured sources, and reports explicit list state (`{"lists":"refreshed"|"fresh"|"failed"}`) in each result's `data` payload.
 
-After a successful preparation, every APT `install` request in the run (the combined batch and any per-app installs) sends `skip_update: true`. As a safety guard for all callers, `install` ignores `skip_update: true` whenever that `install` call itself creates or updates a source, keyring, or pin file so package lists are never older than a source write.
+After a successful preparation, every APT `install` request in the run (the combined batch and any per-app installs) sends `skip_update: true`. As a safety guard for all callers, `install` and `add-repository` ignore `skip_update: true` (whether sent in the request or configured under `plugins.package-manager-apt`) whenever that call itself creates or updates a source, keyring, or pin file, so package lists are never older than a source write.
 
 When `install` receives multiple items in a single request:
 
 1. Sources, keys, and pins from settings and all items are applied idempotently (matching files are left untouched).
-2. `apt-get update` runs **at most once**, only if a source changed, `lists_max_age` is `0`, or `/var/lib/apt/lists` is unpopulated or older than `lists_max_age`. Updates exceeding 20 seconds log mirror and `Acquire::ForceIPv4=true` advice.
-3. After a refresh in a call that applied sources, the plugin verifies that APT's lists directory contains the `InRelease` or `Release` file for every DevEx-configured source (standard suites and flat suites such as `./`). Because `apt-get update` can exit 0 when one repository is unreachable, a missing release file fails only that item (`APT could not download the index for <uri> <suite>; check the repository or your network`) so its package is never installed from the distribution instead.
+2. `apt-get update` runs **at most once**, only if a source changed, a DevEx-configured source has no `InRelease`/`Release` file in `/var/lib/apt/lists`, `lists_max_age` is `0`, or the lists are unpopulated or older than `lists_max_age`. A missing release file forces the refresh, so re-running DevEx after a mirror recovers fetches it instead of waiting for the lists to age. Updates exceeding 20 seconds log mirror and `Acquire::ForceIPv4=true` advice.
+3. After a refresh in a call that applied sources, the plugin verifies that APT's lists directory contains the `InRelease` or `Release` file for every DevEx-configured source (standard suites and flat suites such as `./`). Because `apt-get update` can exit 0 when one repository is unreachable, a missing release file fails only that item (`APT could not download the index for <uri> <suite>; check the repository or your network`) so its package is never installed from the distribution instead. The plugin also reads the `apt-get update` output: an `Err:`, `Failed to fetch`, `is not signed`, `GPG error` or `Signature verification failed` line for a DevEx-configured source's URI and suite fails that item even when an older release file is still present. Failures for other repositories on the system are tolerated.
 4. `dpkg-query` checks all requested packages in one call; `debconf` preseeds are applied via `debconf-set-selections` for surviving items that need installation, and missing packages are installed in a single `apt-get install -y` invocation.
 5. If the combined `apt-get install` fails, the plugin retries each item individually (without re-running `apt-get update`) so one bad package does not block unrelated items.
 6. Each item returns its own result and `changes` (`apt-keyring`, `apt-source`, `apt-pin`, `package`).

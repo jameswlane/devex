@@ -21,8 +21,8 @@ state (`refreshed`, `fresh`, or `failed`). After a successful preparation, both
 the combined install of eligible APT apps (no pre-install hooks, no conflicts
 with apps in the run, and all transitive in-run dependencies installed or also
 batched and unfailed) and every per-app APT install send `skip_update: true`
-(the plugin still ignores `skip_update` if an `install` call itself writes a
-source/key/pin file). If preparation fails without results, DevEx omits
+(the plugin still ignores `skip_update`, including a configured one, if an
+`install` or `add-repository` call itself writes a source/key/pin file). If preparation fails without results, DevEx omits
 `skip_update` and each app installs individually. Config files, themes, and
 post-install hooks do not block APT batching; they run in each app's own
 lifecycle after the batch. Mise and Flatpak batching keep the run-wide barrier
