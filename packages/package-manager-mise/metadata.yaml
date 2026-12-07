@@ -31,8 +31,11 @@ provides:
   - mise
 roles:
   - package-manager
-requires: []
-schemas: []
+requires:
+  - mise
+schemas:
+  - item
+  - settings
 # Dependencies & Conflicts
 dependencies: []
 conflicts:

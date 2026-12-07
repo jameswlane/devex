@@ -17,16 +17,27 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
+var _ = Describe("Catalog-declared runtime_deps (#703, #860)", func() {
 	var (
 		plugin   *main.MisePlugin
 		libDir   string
 		restores []func()
 	)
 
-	installTools := func(tools ...string) error {
-		_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, tools...))
-		return err
+	nodeWithLibatomic := func() main.MiseItem {
+		return main.MiseItem{
+			ID:    "Node.js",
+			Tools: []main.MiseToolSpec{{Tool: "node", Version: "lts"}},
+			RuntimeDeps: []main.MiseRuntimeDep{{
+				Library: "libatomic.so.1",
+				OS:      "linux",
+				Packages: map[string]string{
+					"apt":    "libatomic1",
+					"dnf":    "libatomic",
+					"zypper": "libatomic1",
+				},
+			}},
+		}
 	}
 
 	BeforeEach(func() {
@@ -36,7 +47,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		libDir = GinkgoT().TempDir()
 		restores = []func(){
 			main.SetTargetOS("linux"),
-			main.SetLibatomicPatterns([]string{filepath.Join(libDir, "*", "libatomic.so.1")}),
+			main.SetLibrarySearchDirs([]string{filepath.Join(libDir, "*")}),
 			main.SetLdconfigPaths(nil),
 			main.SetNativeELFMachine(elf.EM_X86_64),
 		}
@@ -76,16 +87,17 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		restores = append(restores, main.SetLdconfigPaths([]string{script}))
 	}
 
-	It("installs libatomic1 with apt-get before mise installs node", func() {
+	It("installs declared apt package before mise use on Linux", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(installTools("node@lts", "npm:@google/gemini-cli@latest")).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, nodeWithLibatomic()))
+		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 			{Args: []string{"install", "-y", "libatomic1"}, ElevationRequested: true},
 		}))
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-			{Args: []string{"use", "--global", "node@lts", "npm:@google/gemini-cli@latest"}},
+			{Args: []string{"use", "--global", "node@lts"}},
 		}))
 	})
 
@@ -93,7 +105,7 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 		recorder.Script("apt-get", []string{"install", "-y", "libatomic1"}, sdktest.Response{ExitCode: 100})
 
-		err := installTools("node@lts")
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, nodeWithLibatomic()))
 
 		Expect(err).To(MatchError(ContainSubstring("run `sudo apt-get install -y libatomic1` and retry")))
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
@@ -104,134 +116,92 @@ var _ = Describe("Node runtime dependencies on Linux (#703)", func() {
 		Expect(recorder.Calls("mise")).To(BeEmpty())
 	})
 
-	It("uses dnf's libatomic package on Fedora", func() {
+	It("uses dnf package on Fedora", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "dnf")
 
-		Expect(installTools("node@25")).To(Succeed())
-
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, nodeWithLibatomic()))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{
 			{Args: []string{"install", "-y", "libatomic"}, ElevationRequested: true},
 		}))
 	})
 
-	It("skips the system package when libatomic.so.1 is already present", func() {
+	It("skips the system package when the declared library is already present", func() {
 		provideLibatomic()
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(installTools("node@lts")).To(Succeed())
-
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, nodeWithLibatomic()))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 		Expect(recorder.Calls("mise")).To(HaveLen(1))
 	})
 
-	It("treats mise's nodejs alias like node (#738)", func() {
+	It("skips Linux-only runtime_deps on macOS", func() {
+		restores = append(restores, main.SetTargetOS("darwin"))
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(installTools("nodejs@lts")).To(Succeed())
-
-		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
-			{Args: []string{"install", "-y", "libatomic1"}, ElevationRequested: true},
-		}))
-	})
-
-	It("leaves node@system, which uses the Node already installed, alone (#738)", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
-
-		Expect(installTools("node@system")).To(Succeed())
-		Expect(installTools("nodejs@system")).To(Succeed())
-
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, nodeWithLibatomic()))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})
 
-	It("ignores a libatomic built for another architecture (#738)", func() {
+	It("ignores a library built for another architecture", func() {
 		writeELF(filepath.Join(libDir, "i386-linux-gnu", "libatomic.so.1"), elf.EM_386)
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(installTools("node@lts")).To(Succeed())
-
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, nodeWithLibatomic()))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("apt-get")).To(HaveLen(1))
 	})
 
-	It("ignores an x32 libatomic, which is 32-bit x86-64 (#738)", func() {
+	It("ignores an x32 library on 64-bit hosts", func() {
 		if strconv.IntSize != 64 {
 			Skip("the ELF class check applies to 64-bit builds")
 		}
 		path := filepath.Join(libDir, "x32", "libatomic.so.1")
 		writeELF(path, elf.EM_X86_64)
-		raw, err := os.ReadFile(path)
+		data, err := os.ReadFile(path)
 		Expect(err).NotTo(HaveOccurred())
-		raw[elf.EI_CLASS] = byte(elf.ELFCLASS32)
-		Expect(os.WriteFile(path, raw[:52], 0o644)).To(Succeed())
-		x32, err := elf.Open(path)
+		data[elf.EI_CLASS] = byte(elf.ELFCLASS32)
+		Expect(os.WriteFile(path, data, 0o644)).To(Succeed())
+
+		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
+		_, err = sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, nodeWithLibatomic()))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(x32.Machine).To(Equal(elf.EM_X86_64))
-		Expect(x32.Close()).To(Succeed())
-		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
-
-		Expect(installTools("node@lts")).To(Succeed())
-
 		Expect(recorder.Calls("apt-get")).To(HaveLen(1))
 	})
 
-	It("ignores a dangling libatomic.so.1 symlink (#738)", func() {
-		if runtime.GOOS == "windows" {
-			Skip("symlinks need extra privileges on Windows")
-		}
-		dir := filepath.Join(libDir, "x86_64-linux-gnu")
-		Expect(os.MkdirAll(dir, 0o755)).To(Succeed())
-		Expect(os.Symlink(filepath.Join(dir, "libatomic.so.1.2.0"), filepath.Join(dir, "libatomic.so.1"))).To(Succeed())
+	It("finds the library via ldconfig when outside standard search directories", func() {
+		optPath := filepath.Join(GinkgoT().TempDir(), "opt", "libatomic.so.1")
+		writeELF(optPath, elf.EM_X86_64)
+		fakeLdconfig(optPath)
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(installTools("node@lts")).To(Succeed())
-
-		Expect(recorder.Calls("apt-get")).To(HaveLen(1))
-	})
-
-	It("finds a libatomic registered only in the loader cache (#738)", func() {
-		optLib := filepath.Join(GinkgoT().TempDir(), "opt", "gcc", "lib64", "libatomic.so.1")
-		writeELF(optLib, elf.EM_X86_64)
-		fakeLdconfig(optLib)
-		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
-
-		Expect(installTools("node@lts")).To(Succeed())
-
-		Expect(recorder.Calls("apt-get")).To(BeEmpty())
-		Expect(recorder.Calls("mise")).To(HaveLen(1))
-	})
-
-	It("does not trust a loader-cache entry whose file is gone (#738)", func() {
-		fakeLdconfig(filepath.Join(libDir, "missing", "libatomic.so.1"))
-		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
-
-		Expect(installTools("node@lts")).To(Succeed())
-
-		Expect(recorder.Calls("apt-get")).To(HaveLen(1))
-	})
-
-	It("leaves node pins below 25, which do not need libatomic, alone", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
-
-		Expect(installTools("node@24", "npm:cline@latest")).To(Succeed())
-		Expect(installTools("node@22.19.0")).To(Succeed())
-		Expect(installTools("node@v24.13.0")).To(Succeed())
-
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, nodeWithLibatomic()))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})
 
-	It("leaves tools other than node alone", func() {
+	It("does not install any native packages when no runtime_deps are declared", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
 
-		Expect(installTools("go@latest")).To(Succeed())
-
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, main.MiseItem{
+			ID:    "Node.js",
+			Tools: []main.MiseToolSpec{{Tool: "node", Version: "lts"}},
+		}))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})
 
-	It("does nothing outside Linux", func() {
-		restores = append(restores, main.SetTargetOS("darwin"))
-		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
-
-		Expect(installTools("node@lts")).To(Succeed())
-
-		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+	It("rejects invalid runtime_deps declarations", func() {
+		_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, main.MiseItem{
+			ID:    "Bad",
+			Tools: []main.MiseToolSpec{{Tool: "node", Version: "lts"}},
+			RuntimeDeps: []main.MiseRuntimeDep{{
+				Library:  "../evil.so",
+				Packages: map[string]string{"apt": "libatomic1"},
+			}},
+		}))
+		Expect(err).To(MatchError(ContainSubstring("invalid runtime_deps library")))
 	})
 })

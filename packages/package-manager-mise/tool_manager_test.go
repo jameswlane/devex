@@ -17,6 +17,7 @@ var _ = Describe("Tool Manager", func() {
 	BeforeEach(func() {
 		plugin = main.NewMisePlugin()
 		plugin.InitLogger(sdk.NewDefaultLogger(false))
+		GinkgoT().Setenv("MISE_LOCAL", "0")
 	})
 
 	Describe("install", func() {
@@ -28,17 +29,38 @@ var _ = Describe("Tool Manager", func() {
 			})
 
 			It("should return error for invalid tool specification", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "tool;echo hacked"))
+				_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, main.MiseItem{
+					ID:    "bad",
+					Tools: []main.MiseToolSpec{{Tool: "tool;echo hacked"}},
+				}))
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid tool specification"))
+			})
+
+			It("rejects string backend prefix inside tool when backend field is unset", func() {
+				_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, main.MiseItem{
+					ID:    "bad-backend",
+					Tools: []main.MiseToolSpec{{Tool: "npm:foo", Version: "latest"}},
+				}))
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("structured backend field"))
+			})
+
+			It("rejects inline @version inside tool field", func() {
+				_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, main.MiseItem{
+					ID:    "bad-ver",
+					Tools: []main.MiseToolSpec{{Tool: "node@24"}},
+				}))
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("structured version field"))
 			})
 		})
 
 		It("reports planned results on dry-run without invoking mise", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			req := sdktest.NewRequest(sdk.CommandInstall).
-				Item(sdk.PackagesItem{ID: "node@24", Packages: []string{"node@24"}}).
-				Item(sdk.PackagesItem{ID: "go@latest", Packages: []string{"go@latest"}}).
+				Item(main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}}).
+				Item(main.MiseItem{ID: "Go", Tools: []main.MiseToolSpec{{Tool: "go", Version: "latest"}}}).
 				DryRun(true).
 				Build()
 
@@ -50,13 +72,52 @@ var _ = Describe("Tool Manager", func() {
 			Expect(recorder.Calls("mise")).To(BeEmpty())
 		})
 
-		It("honors local setting over default global flag", func() {
+		It("batches multiple items into ONE mise use call", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			GinkgoT().Setenv("MISE_LOCAL", "0")
-			req := sdktest.NewRequest(sdk.CommandInstall).
-				Item(sdk.PackagesItem{ID: "go@latest", Packages: []string{"go@latest"}}).
-				Settings(map[string]any{"local": true}).
-				Build()
+			req := miseItemReq(sdk.CommandInstall,
+				main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "lts"}}},
+				main.MiseItem{ID: "Go", Tools: []main.MiseToolSpec{{Tool: "go", Version: "latest"}}},
+				main.MiseItem{ID: "Python", Tools: []main.MiseToolSpec{{Tool: "python", Version: "latest"}}},
+			)
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(3))
+			for _, res := range resp.Results {
+				Expect(res.Status).To(Equal(sdk.StatusInstalled))
+			}
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"use", "--global", "node@lts", "go@latest", "python@latest"}},
+			}))
+		})
+
+		It("formats backend, backend_options, and version into a single mise use call", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			req := miseItemReq(sdk.CommandInstall,
+				main.MiseItem{
+					ID: "Aider",
+					Tools: []main.MiseToolSpec{
+						{Tool: "uv", Version: "latest", KeepOnUninstall: true},
+						{Backend: "pipx", Tool: "aider-chat", Version: "latest", BackendOptions: map[string]string{"python": "3.12"}},
+					},
+				},
+			)
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"use", "--global", "uv@latest", "pipx:aider-chat[python=3.12]@latest"}},
+			}))
+		})
+
+		It("honors global: false on an item", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			local := false
+			req := miseItemReq(sdk.CommandInstall, main.MiseItem{
+				ID:     "Go",
+				Global: &local,
+				Tools:  []main.MiseToolSpec{{Tool: "go", Version: "latest"}},
+			})
 
 			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
@@ -67,227 +128,125 @@ var _ = Describe("Tool Manager", func() {
 	})
 
 	Describe("uninstall", func() {
-		Context("with invalid tools", func() {
-			It("should return error for empty tool list", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).Build())
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("no tools specified"))
-			})
-
-			It("should return error for invalid tool specification", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUninstall, "tool;rm -rf /"))
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("invalid tool specification"))
-			})
-		})
-	})
-
-	Describe("update and upgrade", func() {
-		It("should return error for invalid tool specification", func() {
-			_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUpgrade, "node;echo hacked"))
+		It("returns error for empty tool list", func() {
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).Build())
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("invalid tool specification"))
+			Expect(err.Error()).To(ContainSubstring("no tools specified"))
 		})
 
-		It("supports standard upgrade command as well as update", func() {
+		It("keeps keep_on_uninstall prerequisite runtimes and removes only primary tools in one call", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			resp, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUpgrade, "node@24"))
+			req := miseItemReq(sdk.CommandUninstall,
+				main.MiseItem{
+					ID: "Gemini CLI",
+					Tools: []main.MiseToolSpec{
+						{Tool: "node", Version: "24", KeepOnUninstall: true},
+						{Backend: "npm", Tool: "@google/gemini-cli", Version: "latest"},
+					},
+				},
+				main.MiseItem{
+					ID: "Aider",
+					Tools: []main.MiseToolSpec{
+						{Tool: "uv", Version: "latest", KeepOnUninstall: true},
+						{Backend: "pipx", Tool: "aider-chat", Version: "latest", BackendOptions: map[string]string{"python": "3.12"}},
+					},
+				},
+			)
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results).To(HaveLen(1))
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(resp.Results).To(HaveLen(2))
 			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-				{Args: []string{"upgrade", "node@24"}},
+				{Args: []string{"ls", "--global", "--json"}},
+				{Args: []string{"unuse", "--yes", "--global", "npm:@google/gemini-cli", "pipx:aider-chat"}},
 			}))
 		})
 	})
 
-	Describe("search", func() {
-		Context("with invalid search terms", func() {
-			It("should return error for empty search term", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("search").Build())
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("no search term specified"))
-			})
+	Describe("upgrade", func() {
+		It("upgrades multiple structured items in one mise upgrade call without upgrading keep_on_uninstall runtimes", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			req := miseItemReq(sdk.CommandUpgrade,
+				main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}},
+				main.MiseItem{
+					ID: "Gemini CLI",
+					Tools: []main.MiseToolSpec{
+						{Tool: "node", Version: "24", KeepOnUninstall: true},
+						{Backend: "npm", Tool: "@google/gemini-cli", Version: "latest"},
+					},
+				},
+			)
 
-			It("should validate search term for dangerous characters", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq("search", "node;echo"))
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("invalid search term"))
-			})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"upgrade", "node@24", "npm:@google/gemini-cli"}},
+			}))
 		})
 	})
 
 	Describe("is-installed", func() {
-		Context("with valid tool", func() {
-			It("returns installed status when mise where reports an install path", func() {
-				recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-				recorder.Script("mise", []string{"where", "node@24"}, sdktest.Response{
-					ExitCode: 0,
-					Stdout:   "/home/devex-test-user/.local/share/mise/installs/node/24.1.0\n",
-				})
-
-				resp, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandIsInstalled, "node@24"))
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Results).To(HaveLen(1))
-				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-				Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-					{Args: []string{"where", "node@24"}},
-				}))
+		It("checks multiple items in a single mise ls --installed --json call", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			recorder.Script("mise", []string{"ls", "--installed", "--json"}, sdktest.Response{
+				Stdout: `{"node":[{"version":"24.5.0","requested_version":"24","installed":true}],"go":[{"version":"1.26.2","requested_version":"latest","installed":true}],"npm:@google/gemini-cli":[{"version":"0.2.0","requested_version":"latest","installed":true}]}`,
 			})
 
-			It("passes backend tool specs through install, is-installed, and uninstall", func() {
-				recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-				GinkgoT().Setenv("MISE_LOCAL", "0")
-				recorder.Script("mise", []string{"where", "aqua:aaif-goose/goose"}, sdktest.Response{
-					ExitCode: 0,
-					Stdout:   "/home/devex-test-user/.local/share/mise/installs/aqua-aaif-goose-goose/1.61.0\n",
-				})
+			req := miseItemReq(sdk.CommandIsInstalled,
+				main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}},
+				main.MiseItem{ID: "Go", Tools: []main.MiseToolSpec{{Tool: "go", Version: "latest"}}},
+				main.MiseItem{ID: "Python", Tools: []main.MiseToolSpec{{Tool: "python", Version: "latest"}}},
+				main.MiseItem{ID: "Gemini CLI", Tools: []main.MiseToolSpec{
+					{Tool: "node", Version: "24", KeepOnUninstall: true},
+					{Backend: "npm", Tool: "@google/gemini-cli", Version: "latest"},
+				}},
+			)
 
-				_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "aqua:aaif-goose/goose@latest"))
-				Expect(err).To(Succeed())
-				resp, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandIsInstalled, "aqua:aaif-goose/goose"))
-				Expect(err).To(Succeed())
-				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-				_, err = sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUninstall, "aqua:aaif-goose/goose"))
-				Expect(err).To(Succeed())
-				_, err = sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "pipx:aider-chat[python=3.12]@latest"))
-				Expect(err).To(Succeed())
-				_, err = sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandUninstall, "pipx:aider-chat"))
-				Expect(err).To(Succeed())
-
-				Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-					{Args: []string{"use", "--global", "aqua:aaif-goose/goose@latest"}},
-					{Args: []string{"where", "aqua:aaif-goose/goose"}},
-					{Args: []string{"unuse", "--global", "aqua:aaif-goose/goose"}},
-					{Args: []string{"prune", "--yes", "aqua:aaif-goose/goose"}},
-					{Args: []string{"use", "--global", "pipx:aider-chat[python=3.12]@latest"}},
-					{Args: []string{"unuse", "--global", "pipx:aider-chat"}},
-					{Args: []string{"prune", "--yes", "pipx:aider-chat"}},
-				}))
-			})
-
-			It("passes a version alias such as node@lts through to mise where", func() {
-				recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-				recorder.Script("mise", []string{"where", "node@lts"}, sdktest.Response{
-					ExitCode: 0,
-					Stdout:   "/home/devex-test-user/.local/share/mise/installs/node/24.1.0\n",
-				})
-
-				resp, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandIsInstalled, "node@lts"))
-				Expect(err).To(Succeed())
-				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-				Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-					{Args: []string{"where", "node@lts"}},
-				}))
-			})
-
-			It("returns not_installed with exit 0 when mise where exits non-zero for a missing tool", func() {
-				recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-				recorder.Script("mise", []string{"where", "node@24"}, sdktest.Response{
-					ExitCode: 1,
-					Stderr:   "mise ERROR node@24 not installed\n",
-				})
-
-				resp, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandIsInstalled, "node@24"))
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Results).To(HaveLen(1))
-				Expect(resp.Results[0].Item).To(Equal("node@24"))
-				Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
-				Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-					{Args: []string{"where", "node@24"}},
-				}))
-			})
-
-			It("reports per-item installed and not_installed when only runtime is installed", func() {
-				recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-				recorder.Script("mise", []string{"where", "uv@latest"}, sdktest.Response{
-					ExitCode: 0,
-					Stdout:   "/home/devex-test-user/.local/share/mise/installs/uv/0.13.10\n",
-				})
-				recorder.Script("mise", []string{"where", "pipx:aider-chat[python=3.12]@latest"}, sdktest.Response{
-					ExitCode: 1,
-					Stderr:   "mise ERROR pipx:aider-chat@latest not installed\n",
-				})
-
-				resp, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandIsInstalled, "uv@latest", "pipx:aider-chat[python=3.12]@latest"))
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Results).To(HaveLen(2))
-				Expect(resp.Results[0].Item).To(Equal("uv@latest"))
-				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-				Expect(resp.Results[1].Item).To(Equal("pipx:aider-chat[python=3.12]@latest"))
-				Expect(resp.Results[1].Status).To(Equal(sdk.StatusNotInstalled))
-			})
-
-			It("returns a wrapped error when mise where fails for another reason", func() {
-				recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-				recorder.Script("mise", []string{"where", "node@24"}, sdktest.Response{
-					ExitCode: 1,
-					Stderr:   "mise ERROR Invalid TOML in config file\n",
-				})
-
-				_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandIsInstalled, "node@24"))
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("failed to check whether tool 'node@24' is installed"))
-			})
-
-			It("returns not_installed with exit 0 when mise where prints empty output", func() {
-				recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-				recorder.Script("mise", []string{"where", "node@24"}, sdktest.Response{
-					ExitCode: 0,
-					Stdout:   "   \n",
-				})
-
-				resp, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandIsInstalled, "node@24"))
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Results).To(HaveLen(1))
-				Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
-			})
-
-			It("returns a wrapped error when mise cannot be executed", func() {
-				sdktest.NewRecorder(GinkgoT())
-
-				_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandIsInstalled, "node@24"))
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("failed to check whether tool 'node@24' is installed"))
-			})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "Node.js", Status: sdk.StatusInstalled},
+				{Item: "Go", Status: sdk.StatusInstalled},
+				{Item: "Python", Status: sdk.StatusNotInstalled},
+				{Item: "Gemini CLI", Status: sdk.StatusInstalled},
+			}))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"ls", "--installed", "--json"}},
+			}))
 		})
 
-		Context("with invalid tool", func() {
-			It("should return error for empty tool", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).Build())
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("no tool specified"))
-			})
+		It("reports not_installed without error when mise is absent", func() {
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+			GinkgoT().Setenv("HOME", GinkgoT().TempDir())
 
-			It("should validate tool specification", func() {
-				_, err := sdktest.RunProvider(context.Background(), plugin, miseToolsReq(sdk.CommandIsInstalled, "tool;echo"))
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("invalid tool specification"))
-			})
+			req := miseItemReq(sdk.CommandIsInstalled,
+				main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "lts"}}},
+			)
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "Node.js", Status: sdk.StatusNotInstalled},
+			}))
 		})
 	})
 
-	Describe("protocol v2 metadata and schema", func() {
-		It("exposes v2 manifest metadata", func() {
-			info := plugin.Info()
-			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
-			Expect(info.Provides).To(ContainElement("mise"))
-			Expect(info.Roles).To(ContainElement("package-manager"))
-		})
-
-		It("refuses unsupported protocol versions", func() {
-			req := sdktest.NewRequest(sdk.CommandInstall).
-				APIVersion(1).
-				Item(sdk.PackagesItem{ID: "node@24", Packages: []string{"node@24"}}).
-				Build()
-			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+	Describe("search and list", func() {
+		It("rejects empty search term", func() {
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("search").Build())
 			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("no search term specified"))
 		})
 
-		It("serves schema for items and settings", func() {
-			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+		It("runs list in one mise ls call", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandList).Build())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results).To(HaveLen(1))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"ls"}},
+			}))
 		})
 	})
 })

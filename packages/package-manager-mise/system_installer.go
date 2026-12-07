@@ -18,10 +18,13 @@ func (m *MisePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := validateMiseSettings(settings); err != nil {
+		return nil, err
+	}
 	if len(items) == 0 {
 		dryRun := cc != nil && cc.Options.DryRun
 		changes := sdk.NewChanges(dryRun)
-		if err := m.ensureInstalled(ctx, changes); err != nil {
+		if err := m.ensureInstalled(ctx, changes, settings); err != nil {
 			return nil, err
 		}
 		if dryRun {
@@ -39,8 +42,13 @@ func (m *MisePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 		return m.handleInstall(ctx, cc, items, settings)
 	}
 
+	resolved, err := m.resolveItems(items, settings)
+	if err != nil {
+		return nil, err
+	}
+
 	if !m.IsAvailable() {
-		if err := m.ensureInstalled(ctx, sdk.NewChanges(false)); err != nil {
+		if err := m.ensureInstalled(ctx, sdk.NewChanges(false), settings); err != nil {
 			return nil, err
 		}
 		addUserBinToPath()
@@ -49,30 +57,25 @@ func (m *MisePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 		}
 	}
 
+	installed, err := m.listInstalledTools(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+
 	var missingItems []MiseItem
-	already := make([]bool, len(items))
-	for idx, item := range items {
-		tools := item.effectiveTools()
-		if len(tools) == 0 {
-			return nil, fmt.Errorf("no tools specified")
-		}
+	already := make([]bool, len(resolved))
+	for idx, item := range resolved {
 		allInstalled := true
-		for _, tool := range tools {
-			if err := m.ValidateToolSpec(tool); err != nil {
-				return nil, fmt.Errorf("invalid tool specification '%s': %w", tool, err)
-			}
-			installed, err := m.isToolInstalled(ctx, tool)
-			if err != nil {
-				return nil, err
-			}
-			if !installed {
+		for _, spec := range item.primary {
+			if !specIsInstalled(installed, spec) {
 				allInstalled = false
+				break
 			}
 		}
 		if allInstalled {
 			already[idx] = true
 		} else {
-			missingItems = append(missingItems, item)
+			missingItems = append(missingItems, items[idx])
 		}
 	}
 
@@ -82,43 +85,102 @@ func (m *MisePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 		}
 	}
 
-	results := make([]sdk.Result, 0, len(items))
-	for idx, item := range items {
+	results := make([]sdk.Result, 0, len(resolved))
+	for idx, item := range resolved {
 		if already[idx] {
-			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusAlreadyInstalled})
+			results = append(results, sdk.Result{Item: item.id, Status: sdk.StatusAlreadyInstalled})
 			continue
 		}
 		results = append(results, sdk.Result{
-			Item:    item.itemID(),
+			Item:    item.id,
 			Status:  sdk.StatusInstalled,
-			Changes: miseChanges(item.effectiveTools(), "installed"),
+			Changes: miseChanges(item.formatted, "installed"),
 		})
 	}
 	return results, nil
 }
 
-// handleDescribe reports what ensure-installed would change, from the same code path it runs.
-func (m *MisePlugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, items []MiseItem, _ MiseSettings) (sdk.Description, error) {
-	if targetCommand != sdk.CommandEnsureInstalled || len(items) > 0 {
-		return sdk.Description{}, sdk.ErrDescribeUnsupported
-	}
-	addUserBinToPath()
-	changes := sdk.NewChanges(true)
-	if err := m.ensureInstalled(ctx, changes); err != nil {
+// handleDescribe reports what ensure-installed or install would change, from
+// the same code path execution runs.
+func (m *MisePlugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, items []MiseItem, settings MiseSettings) (sdk.Description, error) {
+	if err := validateMiseSettings(settings); err != nil {
 		return sdk.Description{}, err
 	}
-	return changes.Description(m.Info().Name, targetCommand, nil), nil
+	switch targetCommand {
+	case sdk.CommandEnsureInstalled:
+		if len(items) > 0 {
+			return sdk.Description{}, sdk.ErrDescribeUnsupported
+		}
+		addUserBinToPath()
+		changes := sdk.NewChanges(true)
+		if err := m.ensureInstalled(ctx, changes, settings); err != nil {
+			return sdk.Description{}, err
+		}
+		return changes.Description(m.Info().Name, targetCommand, nil), nil
+	case sdk.CommandInstall:
+		if len(items) == 0 {
+			return sdk.Description{}, sdk.ErrDescribeUnsupported
+		}
+		resolved, err := m.resolveItems(items, settings)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		addUserBinToPath()
+		changes := sdk.NewChanges(true)
+		if !m.IsAvailable() {
+			if err := m.ensureInstalled(ctx, changes, settings); err != nil {
+				return sdk.Description{}, err
+			}
+		}
+		var allDeps []MiseRuntimeDep
+		for _, item := range resolved {
+			allDeps = append(allDeps, item.runtimeDeps...)
+		}
+		missingDeps, unavailable := missingRuntimeDeps(ctx, allDeps)
+		for _, dep := range missingDeps {
+			_ = changes.Do(sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: dep.pkg,
+				Scope:  sdk.ScopeSystem,
+				Detail: fmt.Sprintf("install native runtime dependency %s with %s", dep.library, dep.manager),
+			}, func() error { return nil })
+		}
+		for _, lib := range unavailable {
+			changes.Note(fmt.Sprintf("%s was not found and no supported package manager is available", lib))
+		}
+		writeTarget := resolveWriteTargetTools(settings)
+		for _, group := range groupFormattedByScope(resolved) {
+			detail := "mise use --global"
+			if !group.global {
+				detail = "mise use"
+			} else if writeTarget != "" {
+				detail = "mise use --path " + writeTarget
+			}
+			_ = changes.Do(sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: strings.Join(group.specs, " "),
+				Scope:  sdk.ScopeUser,
+				Detail: detail,
+			}, func() error { return nil })
+		}
+		return changes.Description(m.Info().Name, targetCommand, nil), nil
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
 }
 
 // ensureInstalled installs Mise when it is missing and configures shell
-// integration, running or only recording each change through changes.
-func (m *MisePlugin) ensureInstalled(ctx context.Context, changes *sdk.Changes) error {
+// integration (unless disabled by settings.shell_activation: false), running
+// or only recording each change through changes.
+func (m *MisePlugin) ensureInstalled(ctx context.Context, changes *sdk.Changes, settings MiseSettings) error {
 	m.logger.Println("Checking if Mise is installed...")
 
 	// Check if mise is already in PATH
 	if err := sdk.ExecCommandWithContext(ctx, false, "which", "mise"); err == nil {
 		m.logger.Success("Mise is already installed")
-		m.configureShell(changes)
+		if shellActivationEnabled(settings) {
+			m.configureShell(changes)
+		}
 		return nil
 	}
 
@@ -142,7 +204,9 @@ func (m *MisePlugin) ensureInstalled(ctx context.Context, changes *sdk.Changes) 
 		return fmt.Errorf("failed to install Mise: %w", err)
 	}
 
-	m.configureShell(changes)
+	if shellActivationEnabled(settings) {
+		m.configureShell(changes)
+	}
 
 	if !changes.Describing() {
 		m.logger.Success("Mise installed successfully")

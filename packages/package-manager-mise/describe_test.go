@@ -13,15 +13,15 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-func miseToolsReq(cmd string, tools ...string) sdk.Request {
+func miseItemReq(cmd string, items ...main.MiseItem) sdk.Request {
 	b := sdktest.NewRequest(cmd)
-	for _, t := range tools {
-		b.Item(sdk.PackagesItem{ID: t, Packages: []string{t}})
+	for _, item := range items {
+		b.Item(item)
 	}
 	return b.Build()
 }
 
-var _ = Describe("describe ensure-installed", func() {
+var _ = Describe("describe ensure-installed and install", func() {
 	var (
 		plugin   *main.MisePlugin
 		recorder *sdktest.Recorder
@@ -56,6 +56,20 @@ var _ = Describe("describe ensure-installed", func() {
 		Expect(recorder.Calls("sh")).To(BeEmpty())
 		Expect(recorder.Calls("curl")).To(BeEmpty())
 		Expect(bashrc).NotTo(BeAnExistingFile())
+	})
+
+	It("omits shell activation when shell_activation is false", func() {
+		recorder.Script("which", []string{"mise"}, sdktest.Response{ExitCode: 1})
+		disabled := false
+		req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+			Settings(main.MiseSettings{ShellActivation: &disabled}).
+			Build()
+
+		description, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
+			{Kind: sdk.ActionShell, Target: "sh <verified mise installer>", Scope: sdk.ScopeUser, Detail: "installs mise to ~/.local/bin/mise"},
+		}))
 	})
 
 	It("shows the MISE_INSTALL_PATH destination the installer will use", func() {
@@ -97,8 +111,42 @@ var _ = Describe("describe ensure-installed", func() {
 		Expect(description.Notes).To(ConsistOf(ContainSubstring("unsupported shell: tcsh")))
 	})
 
-	It("does not describe other commands", func() {
-		_, err := sdktest.DescribeProvider(context.Background(), plugin, miseToolsReq(sdk.CommandInstall, "node@lts"))
+	It("describes install with runtime_deps and batched mise use", func() {
+		DeferCleanup(main.SetTargetOS("linux"))
+		DeferCleanup(main.SetLibrarySearchDirs([]string{GinkgoT().TempDir()}))
+		DeferCleanup(main.SetLdconfigPaths(nil))
+		sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
+		GinkgoT().Setenv("MISE_LOCAL", "0")
+
+		req := miseItemReq(sdk.CommandInstall,
+			main.MiseItem{
+				ID:    "Node.js",
+				Tools: []main.MiseToolSpec{{Tool: "node", Version: "lts"}},
+				RuntimeDeps: []main.MiseRuntimeDep{{
+					Library:  "libatomic.so.1",
+					OS:       "linux",
+					Packages: map[string]string{"apt": "libatomic1"},
+				}},
+			},
+			main.MiseItem{
+				ID:    "Go",
+				Tools: []main.MiseToolSpec{{Tool: "go", Version: "latest"}},
+			},
+		)
+
+		description, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
+			{Kind: sdk.ActionPackage, Target: "libatomic1", Scope: sdk.ScopeSystem, Detail: "install native runtime dependency libatomic.so.1 with apt-get"},
+			{Kind: sdk.ActionPackage, Target: "node@lts go@latest", Scope: sdk.ScopeUser, Detail: "mise use --global"},
+		}))
+	})
+
+	It("does not describe unsupported commands", func() {
+		_, err := sdktest.DescribeProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, main.MiseItem{
+			ID:    "Node.js",
+			Tools: []main.MiseToolSpec{{Tool: "node", Version: "lts"}},
+		}))
 		Expect(err).To(MatchError(sdk.ErrDescribeUnsupported))
 		Expect(recorder.Calls("which")).To(BeEmpty())
 	})
