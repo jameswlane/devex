@@ -52,16 +52,18 @@ OpenPGP key pinning, debconf preseeding, and multi-app batching:
   `name`s are rejected before writing.
 - **One plugin call and batching:** When every APT app in a run can join the
   combined install (no pre-install hooks, no conflicts, and in-run dependencies
-  installed or also batched), that `install` request is the run's only APT
+  already installed), that `install` request is the run's only APT
   plugin call: the plugin writes sources, refreshes at most once, verifies the
   indexes and installs. When the run also has APT apps that must install on
-  their own, DevEx first sends one `add-repository` preparation call carrying every
+  their own, or a batched app depends on another app in the run (so a failed
+  prerequisite source is known before the install), DevEx first sends one `add-repository` preparation call carrying every
   APT app in the run (batch-eligible and per-app, with or without sources;
   `add-repository` with no sources applies the refresh rule). The plugin merges
   `plugins.package-manager-apt.sources`, writes effective sources/keys/pins,
   runs `apt-get update` at most once when a source changed or lists are older
   than `lists_max_age`, checks through `apt-get indextargets` that each
-  DevEx-configured source has a downloaded package index for every suite
+  DevEx-configured source has its `Release` file and every non-empty package
+  index it publishes, for every suite and component
   (failing only that item, so its package is never installed from the
   distribution instead; a missing index also forces the refresh), and reports explicit list state
   (`refreshed`/`fresh`/`failed`). After successful preparation, both the

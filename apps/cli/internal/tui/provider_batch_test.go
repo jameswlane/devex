@@ -167,11 +167,14 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(batch.BatchInstalled).To(HaveKey("jq"))
 		Expect(batch.BatchInstalled).To(HaveKey("curl"))
 
-		Expect(recorded).To(HaveLen(2))
+		// The in-run dependencies keep the preparation call, so a failed
+		// prerequisite source is known before the combined install.
+		Expect(recorded).To(HaveLen(3))
 		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
-		Expect(recorded[1].req.Command).To(Equal(sdk.CommandInstall))
-		Expect(recorded[1].req.Items).To(HaveLen(3))
-		Expect(string(recorded[1].req.Settings)).NotTo(ContainSubstring("skip_update"))
+		Expect(recorded[1].req.Command).To(Equal("add-repository"))
+		Expect(recorded[2].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(recorded[2].req.Items).To(HaveLen(3))
+		Expect(string(recorded[2].req.Settings)).To(ContainSubstring(`"skip_update":true`))
 	})
 
 	It("performs exactly one prep call carrying all apt apps and one combined install in a mixed run", func() {
@@ -240,10 +243,8 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		dependent := providerApp("dependent", "apt", "dep-pkg")
 		dependent.DependsOn = []string{"prereq"}
 		independent := providerApp("independent", "apt", "ind-pkg")
-		// A pre-install hook keeps this app out of the batch, so the run needs
-		// the preparation call.
-		hooked := providerApp("hooked", "apt", "hooked-pkg")
-		hooked.Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "echo pre"}}
+		// Every app can batch; the in-run dependency alone requires the
+		// preparation call.
 
 		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
 			switch req.Command {
@@ -254,7 +255,6 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 					{Item: "prereq", Status: sdk.StatusFailed, Error: "bad key fingerprint", Data: json.RawMessage(`{"lists":"refreshed"}`)},
 					{Item: "dependent", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
 					{Item: "independent", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
-					{Item: "hooked", Status: sdk.StatusInstalled, Data: json.RawMessage(`{"lists":"refreshed"}`)},
 				}}, errors.New("prereq failed")
 			default:
 				results := make([]sdk.Result, 0, len(req.Items))
@@ -265,7 +265,7 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 			}
 		}
 
-		batch, err := PreparePackageBatch(context.Background(), []types.CrossPlatformApp{prereq, dependent, independent, hooked}, &MockRepository{}, config.CrossPlatformSettings{})
+		batch, err := PreparePackageBatch(context.Background(), []types.CrossPlatformApp{prereq, dependent, independent}, &MockRepository{}, config.CrossPlatformSettings{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(batch.RefreshedProviders).To(HaveKey("apt"))
 		Expect(batch.BatchInstalled).To(HaveKey("independent"))

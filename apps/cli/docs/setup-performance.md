@@ -11,10 +11,12 @@ after the transaction, once per app. Simple mise requests share `mise use --glob
 Batch failure falls back to individual app installs so unrelated apps can finish.
 Requests with options retain their individual installation behavior.
 
-When every APT app in a run can join the combined install, that `install`
+When every APT app in a run can join the combined install and none depends on
+another app in the run, that `install`
 request is the run's only APT plugin call: the plugin writes sources, refreshes
 at most once, verifies the indexes and installs, with no `skip_update`. A run
-that also has APT apps that must install on their own starts with a single
+that also has APT apps that must install on their own, or in-run dependencies
+between batched apps, starts with a single
 `add-repository` preparation call carrying every APT app in the run
 (batch-eligible and per-app, with or without sources). The plugin merges
 `plugins.package-manager-apt.sources`, writes all effective sources, keys, and
