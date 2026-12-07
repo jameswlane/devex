@@ -3,6 +3,7 @@ package main_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -167,7 +168,7 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 			retryResp, retryErr := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(item).Settings(skip).Unattended(true).Build())
 			Expect(retryErr).To(HaveOccurred())
-			Expect(retryResp.Results[0].Error).To(ContainSubstring("could not download the index"))
+			Expect(retryResp.Results[0].Error).To(ContainSubstring("has no package index"))
 			Expect(recorder.Calls("apt-get")).To(HaveLen(2))
 
 			installResp, installErr := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
@@ -189,6 +190,79 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 			calls := recorder.Calls("apt-get")
 			Expect(calls).To(HaveLen(4))
 			Expect(calls[3].Args).To(Equal([]string{"install", "-y", "skip-pkg"}))
+		})
+	})
+
+	Context("Round 6: package indexes are checked through apt-get indextargets", func() {
+		var src main.APTSource
+		install := func(source main.APTSource) (sdk.Response, error) {
+			return sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "VendorApp", Packages: []string{"vendor-pkg"}}, Sources: []main.APTSource{source}}).
+				Unattended(true).Build())
+		}
+		BeforeEach(func() {
+			src = main.APTSource{
+				Name:           "vendor",
+				URI:            "https://vendor.example/apt",
+				Suites:         []string{"stable"},
+				Components:     []string{"main"},
+				KeyURL:         server.URL + "/key-a.asc",
+				KeyFingerprint: fingerprintOf(keyA),
+			}
+		})
+
+		It("fails when apt lists the suite (its Release file is present) but the Packages index is missing", func() {
+			// The Codex reproduction: InRelease kept, Packages gone; apt would
+			// then take the package from the distribution.
+			listed := filepath.Join(listsDir, "vendor.example_apt_dists_stable_main_binary-amd64_Packages")
+			DeferCleanup(main.SetIndexTargetsForTesting(func(context.Context, string, string) ([]main.APTIndexTarget, error) {
+				return []main.APTIndexTarget{{Release: "stable", Component: "main", Filename: listed}}, nil
+			}))
+			resp, err := install(src)
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+			Expect(resp.Results[0].Error).To(ContainSubstring("APT has no package index for https://vendor.example/apt stable"))
+			for _, call := range recorder.Calls("apt-get") {
+				Expect(call.Args).NotTo(ContainElement("vendor-pkg"))
+			}
+		})
+
+		It("accepts a Packages index that apt keeps compressed", func() {
+			listed := filepath.Join(listsDir, "vendor.example_apt_dists_stable_main_binary-amd64_Packages")
+			Expect(os.WriteFile(listed+".lz4", []byte("lz4"), 0o644)).To(Succeed())
+			DeferCleanup(main.SetIndexTargetsForTesting(func(context.Context, string, string) ([]main.APTIndexTarget, error) {
+				return []main.APTIndexTarget{{Release: "stable", Component: "main", Filename: listed}}, nil
+			}))
+			_, _ = install(src)
+			Expect(recorder.Calls("apt-get")).To(ContainElement(sdktest.Call{Args: []string{"install", "-y", "vendor-pkg"}, ElevationRequested: true}))
+		})
+
+		It("fails when one of two suites has no package index", func() {
+			src.Suites = []string{"stable", "extra"}
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
+			resp, err := install(src)
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results[0].Error).To(ContainSubstring("APT has no package index for https://vendor.example/apt extra"))
+		})
+
+		It("fails the item when apt-get indextargets itself fails", func() {
+			DeferCleanup(main.SetIndexTargetsForTesting(func(context.Context, string, string) ([]main.APTIndexTarget, error) {
+				return nil, errors.New("apt-get indextargets: exit status 100")
+			}))
+			resp, err := install(src)
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results[0].Error).To(ContainSubstring("check the APT package index for https://vendor.example/apt: apt-get indextargets: exit status 100"))
+		})
+
+		It("asks apt about only DevEx's own sources file and the plugin's lists directory", func() {
+			var gotSource, gotLists string
+			DeferCleanup(main.SetIndexTargetsForTesting(func(_ context.Context, sourceFile, lists string) ([]main.APTIndexTarget, error) {
+				gotSource, gotLists = sourceFile, lists
+				return nil, nil
+			}))
+			_, _ = install(src)
+			Expect(gotSource).To(Equal(filepath.Join(etcDir, "sources.list.d", "vendor.sources")))
+			Expect(gotLists).To(Equal(listsDir))
 		})
 	})
 
@@ -289,109 +363,6 @@ var _ = Describe("APT plugin round-4 review fixes (items 1, 2, 5, 6, 8, 10)", fu
 				{Args: []string{"update"}, ElevationRequested: true},
 			}))
 		})
-	})
-
-	Context("Item 6: APT list filenames mirror apt URItoFileName / URI::NoUserPassword", func() {
-		// Expected values verified directly against `apt-get update --print-uris` (apt 3.3.3ubuntu0.1).
-		DescribeTable("matches real apt-get update --print-uris filenames",
-			func(uri, suite, wantInRelease, wantRelease string) {
-				Expect(main.APTReleaseFileNames(uri, suite)).To(Equal([]string{wantInRelease, wantRelease}))
-			},
-			Entry("ordinary URI",
-				"https://example.com/repo", "stable",
-				"example.com_repo_dists_stable_InRelease",
-				"example.com_repo_dists_stable_Release",
-			),
-			Entry("explicit port",
-				"https://example.com:8443/repo", "stable",
-				"example.com:8443_repo_dists_stable_InRelease",
-				"example.com:8443_repo_dists_stable_Release",
-			),
-			Entry("nested path",
-				"https://example.com/a/b/c", "noble",
-				"example.com_a_b_c_dists_noble_InRelease",
-				"example.com_a_b_c_dists_noble_Release",
-			),
-			Entry("flat ./ suite",
-				"https://typora.io/linux", "./",
-				"typora.io_linux_._InRelease",
-				"typora.io_linux_._Release",
-			),
-			Entry("flat / suite",
-				"https://example.com/root", "/",
-				"example.com_root_InRelease",
-				"example.com_root_Release",
-			),
-			Entry("IPv6 host with port and underscore in path",
-				"https://[2001:db8::1]:8443/my_repo/", "stable",
-				"2001:db8::1:8443_my%5frepo_dists_stable_InRelease",
-				"2001:db8::1:8443_my%5frepo_dists_stable_Release",
-			),
-			Entry("IPv6 host without port",
-				"https://[2001:db8::1]/repo/", "stable",
-				"2001:db8::1_repo_dists_stable_InRelease",
-				"2001:db8::1_repo_dists_stable_Release",
-			),
-			Entry("trailing double slash with standard suite",
-				"https://example.com/repo//", "stable",
-				"example.com_repo__dists_stable_InRelease",
-				"example.com_repo__dists_stable_Release",
-			),
-			Entry("trailing double slash with flat ./ suite",
-				"https://example.com/repo//", "./",
-				"example.com_repo__._InRelease",
-				"example.com_repo__._Release",
-			),
-			Entry("trailing double slash with flat / suite",
-				"https://example.com/repo//", "/",
-				"example.com_repo__InRelease",
-				"example.com_repo__Release",
-			),
-			Entry("user:pass credentials stripped",
-				"https://user:pass@example.com/private", "stable",
-				"example.com_private_dists_stable_InRelease",
-				"example.com_private_dists_stable_Release",
-			),
-			Entry("user:pass credentials stripped with port preserved",
-				"https://user:pass@example.com:8443/private", "stable",
-				"example.com:8443_private_dists_stable_InRelease",
-				"example.com:8443_private_dists_stable_Release",
-			), Entry("port with leading zeros is written as a number",
-				"https://example.invalid:00443/repo", "stable",
-				"example.invalid:443_repo_dists_stable_InRelease",
-				"example.invalid:443_repo_dists_stable_Release",
-			),
-			Entry("empty port is dropped",
-				"https://h3.invalid:/r", "stable",
-				"h3.invalid_r_dists_stable_InRelease",
-				"h3.invalid_r_dists_stable_Release",
-			),
-			Entry("host case is kept",
-				"https://EXAMPLE.invalid:443/Up", "stable",
-				"EXAMPLE.invalid:443_Up_dists_stable_InRelease",
-				"EXAMPLE.invalid:443_Up_dists_stable_Release",
-			),
-			Entry("suite with + is URI-escaped before quoting",
-				"https://example.invalid:00443/repo", "stable+custom",
-				"example.invalid:443_repo_dists_stable%252bcustom_InRelease",
-				"example.invalid:443_repo_dists_stable%252bcustom_Release",
-			),
-			Entry("suite with ~, _, = and % characters",
-				"https://example.invalid/repo2", "st~a_b=c%d",
-				"example.invalid_repo2_dists_st%257ea%5fb%3dc%2525d_InRelease",
-				"example.invalid_repo2_dists_st%257ea%5fb%3dc%2525d_Release",
-			),
-			Entry("flat suite with +",
-				"https://h5.invalid/r", "flat+dir/",
-				"h5.invalid_r_flat%252bdir_InRelease",
-				"h5.invalid_r_flat%252bdir_Release",
-			),
-			Entry("percent-escapes in the path are decoded, + kept and ~ quoted",
-				"https://h1.invalid/r+x~y%41/", "stable",
-				"h1.invalid_r+x%7eyA_dists_stable_InRelease",
-				"h1.invalid_r+x%7eyA_dists_stable_Release",
-			),
-		)
 	})
 
 	Context("Item 8: expected fingerprint stored on the source record enforces multi-owner agreement even with a pre-existing keyring", func() {

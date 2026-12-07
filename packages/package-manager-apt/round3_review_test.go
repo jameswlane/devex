@@ -156,18 +156,14 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 	})
 
 	Context("Item B: post-refresh release index verification for DevEx-owned sources", func() {
-		It("maps standard and flat suites to APT release list filenames", func() {
-			Expect(main.APTReleaseFileNames("https://cli.github.com/packages", "stable")).To(Equal([]string{
-				"cli.github.com_packages_dists_stable_InRelease",
-				"cli.github.com_packages_dists_stable_Release",
-			}))
-			Expect(main.APTReleaseFileNames("https://typora.io/linux", "./")).To(Equal([]string{
-				"typora.io_linux_._InRelease",
-				"typora.io_linux_._Release",
-			}))
-			Expect(main.APTReleaseFileNames("https://example.com/repo", "/")).To(Equal([]string{
-				"example.com_repo_InRelease",
-				"example.com_repo_Release",
+		It("parses apt-get indextargets output (captured from apt 3.3.3)", func() {
+			output := "stable\tmain\t/var/lib/apt/lists/deb.gierens.de_dists_stable_main_binary-amd64_Packages\n" +
+				"./\t\t/var/lib/apt/lists/typora.io_linux_._Packages\n" +
+				"\n" +
+				"garbage line\n"
+			Expect(main.ParseAPTIndexTargets(output)).To(Equal([]main.APTIndexTarget{
+				{Release: "stable", Component: "main", Filename: "/var/lib/apt/lists/deb.gierens.de_dists_stable_main_binary-amd64_Packages"},
+				{Release: "./", Component: "", Filename: "/var/lib/apt/lists/typora.io_linux_._Packages"},
 			}))
 		})
 
@@ -189,7 +185,7 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 				KeyFingerprint: fingerprintOf(keyB),
 			}
 			// Only good-repo has a Release file in the fake lists dir; broken-repo is missing.
-			Expect(os.WriteFile(filepath.Join(listsDir, "good.example_apt_dists_stable_Release"), []byte("Origin: good\n"), 0o644)).To(Succeed())
+			writeFakeReleaseIndex(listsDir, goodSrc.URI, "stable")
 			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "good-pkg"}, sdktest.Response{Stdout: "install ok installed\t1.0\n"})
 
 			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
@@ -207,7 +203,7 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 
 			brokenRes, _ := resp.ResultFor("BrokenApp")
 			Expect(brokenRes.Status).To(Equal(sdk.StatusFailed))
-			Expect(brokenRes.Error).To(ContainSubstring("APT could not download the index for https://broken.example/apt stable; check the repository or your network"))
+			Expect(brokenRes.Error).To(ContainSubstring("APT has no package index for https://broken.example/apt stable; check the repository or your network"))
 
 			// broken-pkg was NEVER passed to apt-get install.
 			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
@@ -232,10 +228,10 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 				Build())
 			Expect(err).To(HaveOccurred())
 			Expect(respFail.Results[0].Status).To(Equal(sdk.StatusFailed))
-			Expect(respFail.Results[0].Error).To(ContainSubstring("APT could not download the index for https://typora.io/linux ./; check the repository or your network"))
+			Expect(respFail.Results[0].Error).To(ContainSubstring("APT has no package index for https://typora.io/linux ./; check the repository or your network"))
 
 			// Once typora.io_linux_._InRelease exists, re-running succeeds (even when source is already DevEx-owned).
-			Expect(os.WriteFile(filepath.Join(listsDir, "typora.io_linux_._InRelease"), []byte("Origin: typora\n"), 0o644)).To(Succeed())
+			writeFakeReleaseIndex(listsDir, typoraSrc.URI, "./")
 			respOK, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").
 				Item(main.APTItem{PackagesItem: sdk.PackagesItem{ID: "Typora"}, Sources: []main.APTSource{typoraSrc}}).
 				Unattended(true).

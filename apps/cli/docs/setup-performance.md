@@ -19,7 +19,7 @@ that also has APT apps that must install on their own starts with a single
 (batch-eligible and per-app, with or without sources). The plugin merges
 `plugins.package-manager-apt.sources`, writes all effective sources, keys, and
 pins, runs `apt-get update` at most once according to the freshness rule,
-verifies release indexes for DevEx-configured sources, and reports explicit list
+verifies package indexes for DevEx-configured sources, and reports explicit list
 state (`refreshed`, `fresh`, or `failed`). After a successful preparation, both
 the combined install of eligible APT apps (no pre-install hooks, no conflicts
 with apps in the run, and all transitive in-run dependencies installed or also

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -589,114 +588,85 @@ func deb822ContentReferencesKey(content, cleanedKey string) bool {
 	return false
 }
 
-// quoteAPTListName encodes a scheme-stripped repository URL path the same way
-// APT's URItoFileName encodes list filenames under /var/lib/apt/lists.
-func quoteAPTListName(relPath string) string {
-	var b strings.Builder
-	b.Grow(len(relPath))
-	for i := 0; i < len(relPath); i++ {
-		c := relPath[i]
-		switch {
-		case c == '/':
-			b.WriteByte('_')
-		case c <= 0x20 || c >= 0x7f || strings.ContainsRune(`\|{}[]<>"^~_=!@#$%^&*`, rune(c)):
-			fmt.Fprintf(&b, "%%%02x", c)
-		default:
-			b.WriteByte(c)
+// APTIndexTarget is one package index that apt-get indextargets lists for a
+// sources file: the suite as configured, its component, and the absolute list
+// file path apt stores it under.
+type APTIndexTarget struct {
+	Release   string
+	Component string
+	Filename  string
+}
+
+// listAPTIndexTargets asks apt which Packages indexes one sources file
+// configures. apt lists a suite's targets only once its Release file is
+// present, and computes the list file names itself. Tests replace it.
+var listAPTIndexTargets = func(ctx context.Context, sourceFile, listsDir string) ([]APTIndexTarget, error) {
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "apt-get", "indextargets",
+		"-o", "Dir::Etc::SourceList="+sourceFile,
+		"-o", "Dir::Etc::SourceParts=/nonexistent",
+		"-o", "Dir::State::Lists="+listsDir,
+		"--format", "$(RELEASE)\t$(COMPONENT)\t$(FILENAME)",
+		"Created-By: Packages")
+	if err != nil {
+		return nil, fmt.Errorf("apt-get indextargets: %w", err)
+	}
+	return ParseAPTIndexTargets(output), nil
+}
+
+// SetIndexTargetsForTesting replaces the apt-get indextargets lookup and
+// returns a function that restores it.
+func SetIndexTargetsForTesting(fn func(ctx context.Context, sourceFile, listsDir string) ([]APTIndexTarget, error)) func() {
+	prev := listAPTIndexTargets
+	listAPTIndexTargets = fn
+	return func() { listAPTIndexTargets = prev }
+}
+
+// ParseAPTIndexTargets parses `apt-get indextargets --format
+// '$(RELEASE)\t$(COMPONENT)\t$(FILENAME)'` output.
+func ParseAPTIndexTargets(output string) []APTIndexTarget {
+	var targets []APTIndexTarget
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Split(strings.TrimRight(line, "\r"), "\t")
+		if len(fields) != 3 || strings.TrimSpace(fields[2]) == "" {
+			continue
+		}
+		targets = append(targets, APTIndexTarget{Release: fields[0], Component: fields[1], Filename: fields[2]})
+	}
+	return targets
+}
+
+// aptIndexCompressionSuffixes are the extensions apt may keep a list file
+// under when it stores indexes compressed.
+var aptIndexCompressionSuffixes = []string{"", ".lz4", ".zst", ".gz", ".xz", ".bz2", ".lzma"}
+
+func aptIndexFileExists(filename string) bool {
+	for _, suffix := range aptIndexCompressionSuffixes {
+		if info, err := os.Stat(filename + suffix); err == nil && !info.IsDir() {
+			return true
 		}
 	}
-	return b.String()
+	return false
 }
 
-// APTReleaseFileNames returns the InRelease and Release list filenames that APT
-// writes under /var/lib/apt/lists for rawURI and suite (exported for testing).
-func APTReleaseFileNames(rawURI, suite string) []string {
-	return aptReleaseFileNames(rawURI, suite)
-}
-
-// aptURIWithoutSchemeOrCreds mirrors APT's URI::NoUserPassword and scheme
-// stripping in apt-pkg/contrib/strutl.cc (URItoFileName): strip the scheme,
-// remove user[:pass]@ credentials, drop square brackets around IPv6 hosts,
-// keep ports and literal path slashes (including trailing //).
-func aptURIWithoutSchemeOrCreds(rawURI string) string {
-	rest := strings.TrimSpace(rawURI)
-	if idx := strings.Index(rest, "://"); idx >= 0 {
-		rest = rest[idx+3:]
+// verifySourceIndexes confirms through apt that every suite of a DevEx
+// source has at least one downloaded Packages index. A suite without one
+// (no Release file, or a Release file whose package index failed to
+// download) fails, so its packages never install from another origin.
+func (a *APTInstaller) verifySourceIndexes(ctx context.Context, src APTSource) error {
+	targets, err := listAPTIndexTargets(ctx, a.sourceFilePath(src.Name), a.listsPath())
+	if err != nil {
+		return fmt.Errorf("check the APT package index for %s: %w", src.URI, err)
 	}
-	var authority, path string
-	if idx := strings.IndexAny(rest, "/?#"); idx >= 0 {
-		authority = rest[:idx]
-		path = rest[idx:]
-	} else {
-		authority = rest
-	}
-	if at := strings.LastIndex(authority, "@"); at >= 0 {
-		authority = authority[at+1:]
-	}
-	// apt drops IPv6 brackets, parses the port as a number (":00443" is
-	// written as ":443") and omits an empty port.
-	host, port := authority, ""
-	if strings.HasPrefix(authority, "[") {
-		if end := strings.Index(authority, "]"); end > 0 {
-			host = authority[1:end]
-			port = strings.TrimPrefix(authority[end+1:], ":")
-		}
-	} else if colon := strings.LastIndex(authority, ":"); colon >= 0 {
-		host, port = authority[:colon], authority[colon+1:]
-	}
-	if port != "" {
-		if n, err := strconv.Atoi(port); err == nil && n >= 0 {
-			host += ":" + strconv.Itoa(n)
-		} else {
-			host += ":" + port
-		}
-	}
-	// apt decodes percent-escapes in the path before building the file name.
-	if decoded, err := url.PathUnescape(path); err == nil {
-		path = decoded
-	}
-	return host + path
-}
-
-// aptEscapeSuite applies the escaping apt uses for a suite inside an index
-// URI: only '%', '+' and '~' are percent-encoded (checked against
-// apt-get update --print-uris).
-func aptEscapeSuite(suite string) string {
-	return strings.NewReplacer("%", "%25", "+", "%2b", "~", "%7e").Replace(suite)
-}
-
-func aptReleaseFileNames(rawURI, suite string) []string {
-	base := aptURIWithoutSchemeOrCreds(rawURI)
-	if !strings.HasSuffix(base, "/") {
-		base += "/"
-	}
-	var relPath string
-	switch {
-	case suite == "/":
-		relPath = base
-	case strings.HasSuffix(suite, "/"):
-		relPath = base + aptEscapeSuite(suite)
-	default:
-		relPath = base + "dists/" + aptEscapeSuite(suite) + "/"
-	}
-	prefix := quoteAPTListName(relPath)
-	return []string{prefix + "InRelease", prefix + "Release"}
-}
-
-// verifySourceIndexes confirms that APT has downloaded a Release or InRelease
-// file in listsDir for every suite declared by src.
-func verifySourceIndexes(listsDir string, src APTSource) error {
 	for _, suite := range src.Suites {
 		found := false
-		for _, candidate := range aptReleaseFileNames(src.URI, suite) {
-			info, err := os.Stat(filepath.Join(listsDir, candidate))
-			if err == nil && !info.IsDir() {
+		for _, target := range targets {
+			if target.Release == suite && aptIndexFileExists(target.Filename) {
 				found = true
 				break
 			}
 		}
 		if !found {
-			return fmt.Errorf("APT could not download the index for %s %s; check the repository or your network", src.URI, suite)
+			return fmt.Errorf("APT has no package index for %s %s; check the repository or your network", src.URI, suite)
 		}
 	}
 	return nil
@@ -1477,7 +1447,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 		if listsStatus == "refreshed" || listsStatus == "fresh" {
 			var settingsIdxErr error
 			for _, src := range configuredSettingsSources {
-				if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+				if idxErr := a.verifySourceIndexes(ctx, src); idxErr != nil {
 					settingsIdxErr = idxErr
 					break
 				}
@@ -1496,7 +1466,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 						continue
 					}
 					for _, src := range configuredItemSources[i] {
-						if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+						if idxErr := a.verifySourceIndexes(ctx, src); idxErr != nil {
 							results[i].Status = sdk.StatusFailed
 							results[i].Error = idxErr.Error()
 							break

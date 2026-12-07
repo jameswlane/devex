@@ -42,11 +42,53 @@ func armoredKeyring(entities ...*openpgp.Entity) []byte {
 	return buf.Bytes()
 }
 
-func writeFakeReleaseIndex(listsDir, uri, suite string) {
-	candidates := main.APTReleaseFileNames(uri, suite)
-	Expect(candidates).NotTo(BeEmpty())
-	Expect(os.WriteFile(filepath.Join(listsDir, candidates[0]), []byte("Origin: test\n"), 0o644)).To(Succeed())
+// fakeIndexFile is where the suite's fake apt-get indextargets says the
+// Packages index of uri/suite lives in listsDir.
+func fakeIndexFile(listsDir, uri, suite string) string {
+	name := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, uri+"_"+suite)
+	return filepath.Join(listsDir, name+"_Packages")
 }
+
+// writeFakeReleaseIndex stands in for a successful apt-get update of uri/suite:
+// it writes the Packages index the fake indextargets lookup lists.
+func writeFakeReleaseIndex(listsDir, uri, suite string) {
+	Expect(os.WriteFile(fakeIndexFile(listsDir, uri, suite), []byte("Package: test\n"), 0o644)).To(Succeed())
+}
+
+// fakeIndexTargets lists one Packages target per URI and suite of a deb822
+// sources file, the way apt-get indextargets would once the Release file is
+// present. Every spec in the suite uses it instead of the real apt.
+func fakeIndexTargets(_ context.Context, sourceFile, listsDir string) ([]main.APTIndexTarget, error) {
+	data, err := os.ReadFile(sourceFile)
+	if err != nil {
+		return nil, nil
+	}
+	var uris, suites []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "URIs: "); ok {
+			uris = strings.Fields(v)
+		}
+		if v, ok := strings.CutPrefix(line, "Suites: "); ok {
+			suites = strings.Fields(v)
+		}
+	}
+	var targets []main.APTIndexTarget
+	for _, uri := range uris {
+		for _, suite := range suites {
+			targets = append(targets, main.APTIndexTarget{Release: suite, Component: "main", Filename: fakeIndexFile(listsDir, uri, suite)})
+		}
+	}
+	return targets, nil
+}
+
+var _ = BeforeEach(func() {
+	DeferCleanup(main.SetIndexTargetsForTesting(fakeIndexTargets))
+})
 
 // simulateInstallAndRm intercepts `install -D -m 0644 <src> <dst>` and `rm -f -- <dst>`
 // so temp-dir filesystem assertions see real writes/removals while sdktest still records calls.

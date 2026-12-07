@@ -361,7 +361,7 @@ func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandCont
 	path := a.listsPath()
 	missingIndex := false
 	for _, src := range configuredSources {
-		if verifySourceIndexes(path, src) != nil {
+		if a.verifySourceIndexes(ctx, src) != nil {
 			missingIndex = true
 			break
 		}
@@ -622,7 +622,7 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		// lets a package install from the distribution instead.
 		if listsStatus == "refreshed" || listsStatus == "fresh" {
 			for _, src := range configuredSettingsSources {
-				if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+				if idxErr := a.verifySourceIndexes(ctx, src); idxErr != nil {
 					results := make([]sdk.Result, 0, len(items))
 					for i, item := range items {
 						msg := idxErr.Error()
@@ -644,7 +644,7 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 					continue
 				}
 				for _, src := range configuredItemSources[i] {
-					if idxErr := verifySourceIndexes(a.listsPath(), src); idxErr != nil {
+					if idxErr := a.verifySourceIndexes(ctx, src); idxErr != nil {
 						itemSourceErr[i] = idxErr
 						break
 					}

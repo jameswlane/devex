@@ -34,7 +34,7 @@ with no `skip_update`. Otherwise DevEx first
 sends one `add-repository` call carrying every APT app in the run (batch-eligible
 and per-app, with or without sources) so the plugin merges `settings.sources`,
 writes all effective sources/keys/pins, applies the refresh rule once, and
-verifies release indexes for DevEx-configured sources. When preparation reports
+verifies package indexes for DevEx-configured sources. When preparation reports
 usable lists (`refreshed` or `fresh`), both the combined package install (for
 eligible apps with no pre-install hooks, no conflicts with apps in the run, and
 all transitive in-run dependencies installed or also batched and unfailed) and

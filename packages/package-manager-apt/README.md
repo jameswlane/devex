@@ -15,10 +15,10 @@ Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb
 
 ## Supported Operations
 
-- `install` — Apply sources, keys, pins, and debconf preseeds; refresh package lists at most once (ignoring `skip_update` if that call created or updated a source/key/pin, or forcing a refresh when a DevEx source has no release file); verify release indexes for DevEx-configured sources; batch-install missing packages with per-item retry fallback.
+- `install` — Apply sources, keys, pins, and debconf preseeds; refresh package lists at most once (ignoring `skip_update` if that call created or updated a source/key/pin, or forcing a refresh when a DevEx source has no package index yet); verify through `apt-get indextargets` that every DevEx-configured source has a downloaded package index; batch-install missing packages with per-item retry fallback.
 - `uninstall` — Remove packages and clean up unshared, unchanged DevEx-owned source, pin, and keyring files (retaining keyrings if `.sources` removal fails or another source references them).
 - `is-installed` — Check installed status of items via `dpkg-query`.
-- `add-repository` — Validate item sources and debconf lines, apply structured deb822 `sources` from items and plugin settings (or accept zero sources), apply the list freshness rule once (ignoring `skip_update` when it wrote a source/key/pin), verify release indexes for configured DevEx sources, and report explicit list status (`{"lists":"refreshed"|"fresh"|"skipped"|"failed"}`) in result data.
+- `add-repository` — Validate item sources and debconf lines, apply structured deb822 `sources` from items and plugin settings (or accept zero sources), apply the list freshness rule once (ignoring `skip_update` when it wrote a source/key/pin), verify package indexes for configured DevEx sources through `apt-get indextargets`, and report explicit list status (`{"lists":"refreshed"|"fresh"|"skipped"|"failed"}`) in result data.
 - `remove-repository` — Remove unshared, unchanged DevEx-owned sources, pins, and unreferenced keyrings for items.
 - `validate-repository` — Validate structured `sources` definitions and APT configuration.
 - `update`, `upgrade`, `search`, `info`, `list`, `clean`, `autoremove`, `describe`, `schema`.
