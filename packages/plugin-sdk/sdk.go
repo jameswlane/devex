@@ -357,8 +357,14 @@ func RequireSudo() bool {
 // Deprecated: use ExecOperationWithContext with explicit scope. False retains
 // historical current-process behavior for plugins that have not migrated.
 func ExecCommandWithContext(ctx context.Context, useSudo bool, name string, args ...string) error {
+	return ExecCommandWithIO(ctx, useSudo, OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}, name, args...)
+}
+
+// ExecCommandWithIO executes a command with caller-provided IO streams,
+// preserving the same elevation behavior as ExecCommandWithContext.
+func ExecCommandWithIO(ctx context.Context, useSudo bool, streams OperationIO, name string, args ...string) error {
 	if useSudo && runtime.GOOS == "windows" {
-		return ExecOperationWithContext(ctx, OperationPrivilege{Scope: ScopeSystem}, name, args...)
+		return RunOperation(ctx, ExecutionRequest{Privilege: OperationPrivilege{Scope: ScopeSystem}, Name: name, Args: args}, streams)
 	}
 	if useSudo && !NewPrivilegeResolver().Elevated {
 		sudo, err := exec.LookPath("sudo")
@@ -373,7 +379,6 @@ func ExecCommandWithContext(ctx context.Context, useSudo bool, name string, args
 		name = sudo
 	}
 	cmd := NewCommandContext(ctx, name, args...)
-	streams := OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	unattended := unattendedContext(ctx)
 	configureOperationCommand(cmd, ExecutionRequest{Unattended: unattended})
 	if unattended {

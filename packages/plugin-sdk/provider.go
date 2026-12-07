@@ -615,6 +615,66 @@ func decodesKey[T any](key string, value json.RawMessage) bool {
 	return err == nil || !strings.Contains(err.Error(), "unknown field")
 }
 
+// CoerceBoolSetting converts the exact CLI flag strings "true" and "false" to
+// booleans. It is the single boolean coercion rule shared between provider
+// settings decoding and CLI pre-dispatch schema validation.
+func CoerceBoolSetting(value string) (bool, bool) {
+	switch value {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+// NormalizeBooleanSettings returns a shallow copy of settings with string
+// "true"/"false" values coerced to booleans wherever schema declares a
+// top-level boolean property (exact or case-insensitive key match, mirroring
+// encoding/json and decodeSettings).
+func NormalizeBooleanSettings(schema map[string]any, settings map[string]any) map[string]any {
+	if len(settings) == 0 {
+		return settings
+	}
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return settings
+	}
+	converted := make(map[string]any, len(settings))
+	for key, value := range settings {
+		converted[key] = value
+		text, isText := value.(string)
+		if !isText {
+			continue
+		}
+		declaration, found := properties[key]
+		if !found {
+			for name, prop := range properties {
+				if strings.EqualFold(name, key) {
+					declaration = prop
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			continue
+		}
+		property, ok := declaration.(map[string]any)
+		if !ok {
+			continue
+		}
+		if want, ok := property["type"].(string); !ok || want != "boolean" {
+			continue
+		}
+		if b, ok := CoerceBoolSetting(text); ok {
+			converted[key] = b
+		}
+	}
+	return converted
+}
+
 // decodeSettings decodes settings, turning the strings "true" and "false"
 // into booleans where encoding/json reports a bool field, so --detach=false
 // from a command line decodes. Any other mismatch is returned as is.
@@ -641,13 +701,17 @@ func decodeSettings(raw json.RawMessage, target any, strict bool) error {
 		}
 		fixed := false
 		for _, key := range keys {
-			switch string(values[key]) {
-			case `"true"`:
-				values[key], fixed = json.RawMessage("true"), true
-			case `"false"`:
-				values[key], fixed = json.RawMessage("false"), true
+			var text string
+			if json.Unmarshal(values[key], &text) != nil {
+				continue
 			}
-			if fixed {
+			if b, ok := CoerceBoolSetting(text); ok {
+				if b {
+					values[key] = json.RawMessage("true")
+				} else {
+					values[key] = json.RawMessage("false")
+				}
+				fixed = true
 				break
 			}
 		}
