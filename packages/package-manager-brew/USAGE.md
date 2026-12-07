@@ -91,7 +91,7 @@ Settings are validated against the plugin's `settings` schema during `devex conf
 - **Single tap check per call**: On `install` and `ensure-installed`, the plugin collects all unique taps from `settings.taps` and all items (deduplicated case-insensitively), runs `brew tap` once to inspect already-present taps, and runs `brew tap <name> [url]` once per missing tap with `NONINTERACTIVE=1`.
 - **Ownership state**: Only taps newly added by DevEx are recorded in `<data-dir>/package-manager-brew/ownership.json` (normally `~/.local/share/devex/package-manager-brew/ownership.json`), protected by an exclusive file lock (`ownership.json.lock`) and atomic rename writes. Pre-existing taps are never recorded.
 - **Dry-run and describe**: `dry_run: true` and `describe` report planned `repository` tap actions and `package` actions without invoking Homebrew.
-- **Safe uninstall cleanup**: After removing an item's packages, for each DevEx-owned tap referenced by the uninstalled items, the plugin untaps it (`brew untap <name>`, never `--force`) only when:
+- **Safe uninstall cleanup**: Before calling `brew uninstall`, the plugin probes each package with `brew list --versions` (querying the bare Cask token for tap-qualified Casks) and skips packages already absent on the host. For each DevEx-owned tap referenced by the uninstalled items, the plugin untaps it (`brew untap <name>`, never `--force`) only when:
   1. the tap is not listed in `settings.taps`, and
   2. no installed formula or Cask still comes from that tap (checked via `brew list --full-name`).
   On success, the tap is removed from `ownership.json`. Taps added by the user outside DevEx are never modified.

@@ -149,9 +149,21 @@ case "$cmd" in
     if [ "${1:-}" = "--versions" ]; then
       kind="${2:-}"
       pkg="${3:-}"
-      target="$FORMULAE"
-      if [ "$kind" = "--cask" ]; then target="$CASKS"; fi
-      if grep -Fxq "$pkg" "$target"; then
+      if [ "$kind" = "--cask" ]; then
+        case "$pkg" in
+          */*) exit 1 ;;
+        esac
+        while IFS= read -r line || [ -n "$line" ]; do
+          [ -n "$line" ] || continue
+          token="${line##*/}"
+          if [ "$token" = "$pkg" ]; then
+            printf '%%s 1.0.0\n' "$pkg"
+            exit 0
+          fi
+        done < "$CASKS"
+        exit 1
+      fi
+      if grep -Fxq "$pkg" "$FORMULAE"; then
         printf '%%s 1.0.0\n' "$pkg"
         exit 0
       fi
@@ -564,6 +576,91 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 				}
 			}
 			Expect(uninstallCalls).To(Equal([][]string{{"uninstall", "ripgrep"}}))
+		})
+	})
+
+	Describe("tap-qualified cask token lookup", func() {
+		It("queries the bare cask token in brew list --versions while keeping the tap-qualified name for install and uninstall", func() {
+			orcaItem := map[string]any{
+				"id":       "Orca",
+				"packages": []string{"stablyai/orca/orca"},
+				"cask":     true,
+				"tap":      map[string]any{"name": "stablyai/orca"},
+			}
+
+			// Install uses the tap-qualified name.
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Item(orcaItem).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			var installArgs [][]string
+			for _, c := range harness.calls() {
+				if len(c.Args) > 0 && c.Args[0] == "install" {
+					installArgs = append(installArgs, c.Args)
+				}
+			}
+			Expect(installArgs).To(Equal([][]string{{"install", "--cask", "stablyai/orca/orca"}}))
+
+			// is-installed with --cask queries bare token "orca" and reports installed.
+			harness.resetLog()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).
+				Item(orcaItem).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Orca", Status: sdk.StatusInstalled}}))
+			Expect(harness.calls()).To(HaveLen(1))
+			Expect(harness.calls()[0].Args).To(Equal([]string{"list", "--versions", "--cask", "orca"}))
+
+			// is-installed without selector queries formula with qualified name, then cask leg with bare token.
+			harness.resetLog()
+			unqualifiedItem := map[string]any{
+				"id":       "Orca",
+				"packages": []string{"stablyai/orca/orca"},
+				"tap":      map[string]any{"name": "stablyai/orca"},
+			}
+			resp, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).
+				Item(unqualifiedItem).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Orca", Status: sdk.StatusInstalled}}))
+			Expect(harness.calls()).To(HaveLen(2))
+			Expect(harness.calls()[0].Args).To(Equal([]string{"list", "--versions", "--formula", "stablyai/orca/orca"}))
+			Expect(harness.calls()[1].Args).To(Equal([]string{"list", "--versions", "--cask", "orca"}))
+
+			// ensure-installed recognizes Orca as already installed without re-installing.
+			harness.resetLog()
+			resp, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).
+				Item(orcaItem).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Orca", Status: sdk.StatusAlreadyInstalled}}))
+			Expect(harness.calls()).To(HaveLen(1))
+			Expect(harness.calls()[0].Args).To(Equal([]string{"list", "--versions", "--cask", "orca"}))
+
+			// uninstall probes bare token, removes using tap-qualified name, and cleans up DevEx-owned tap.
+			harness.resetLog()
+			resp, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).
+				Item(orcaItem).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			var probeArgs, uninstallArgs, untapArgs [][]string
+			for _, c := range harness.calls() {
+				if len(c.Args) >= 2 && c.Args[0] == "list" && c.Args[1] == "--versions" {
+					probeArgs = append(probeArgs, c.Args)
+				}
+				if len(c.Args) > 0 && c.Args[0] == "uninstall" {
+					uninstallArgs = append(uninstallArgs, c.Args)
+				}
+				if len(c.Args) > 0 && c.Args[0] == "untap" {
+					untapArgs = append(untapArgs, c.Args)
+				}
+			}
+			Expect(probeArgs).To(Equal([][]string{{"list", "--versions", "--cask", "orca"}}))
+			Expect(uninstallArgs).To(Equal([][]string{{"uninstall", "--cask", "stablyai/orca/orca"}}))
+			Expect(untapArgs).To(Equal([][]string{{"untap", "stablyai/orca"}}))
+			Expect(harness.readOwnedTaps()).To(BeEmpty())
 		})
 	})
 

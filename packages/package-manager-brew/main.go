@@ -788,12 +788,29 @@ func (p *BrewPlugin) arePackagesInstalled(ctx context.Context, settings BrewSett
 	return true, nil
 }
 
+// caskToken returns the bare cask token (last path segment) for a tap-qualified
+// name (user/tap/token), or pkg unchanged for an unqualified name. Homebrew's
+// `brew list --versions --cask` looks up operands under Caskroom by token, so
+// tap-qualified operands always report absent there.
+func caskToken(pkg string) string {
+	if _, qualified := extractPackageTap(pkg); qualified {
+		if idx := strings.LastIndex(pkg, "/"); idx >= 0 {
+			return pkg[idx+1:]
+		}
+	}
+	return pkg
+}
+
 func (p *BrewPlugin) listed(ctx context.Context, settings BrewSettings, selector, pkg string) (bool, error) {
+	queryPkg := pkg
+	if selector == "--cask" {
+		queryPkg = caskToken(pkg)
+	}
 	var stdout, stderr bytes.Buffer
 	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
 		Privilege: *userScope,
 		Name:      p.brew,
-		Args:      []string{"list", "--versions", selector, pkg},
+		Args:      []string{"list", "--versions", selector, queryPkg},
 		Env:       brewSettingsEnv(settings, false, false),
 	}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
 	if err == nil {
