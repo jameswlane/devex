@@ -660,7 +660,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 			for _, other := range appsToUninstall {
 				if !removed[strings.ToLower(other.Name)] && !strings.EqualFold(other.Name, app.Name) &&
-					containsFoldString(types.ProviderRequirements(other.InstallMethod), app.Name) && !containsFoldString(users, other.Name) {
+					containsFoldString(providerToolRequirements(other.InstallMethod), app.Name) && !containsFoldString(users, other.Name) {
 					users = append(users, other.Name)
 				}
 			}
