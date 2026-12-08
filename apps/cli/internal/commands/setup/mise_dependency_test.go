@@ -228,6 +228,47 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		Expect(plan[0].reason).To(Equal("AI agents: Agent"))
 	})
 
+	It("plans mise for a mise language that lists no dependency, from the provider's requirement (#862)", func() {
+		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest")}, miseCatalogEntry())
+		model.selections.selectedLangs[0] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"mise", "Go"}))
+		Expect(plan[0].reason).To(Equal("languages: Go"))
+
+		DeferCleanup(types.PinProviderRequirementsForTesting(map[string][]string{}))
+		Expect(planNames(model.installPlan())).To(Equal([]string{"Go"}))
+	})
+
+	DescribeTable("plans Docker for a container database however Docker installs on the platform (#790, #862)",
+		func(goos string, detected platform.DetectionResult, docker types.InstallOption) {
+			DeferCleanup(types.PinCatalogOSForTesting(goos))
+			DeferCleanup(types.PinCatalogPlatformForTesting(detected))
+			postgres := types.CrossPlatformApp{Name: "PostgreSQL", Category: "Databases", Install: []types.InstallOption{{
+				Provider: "docker", Config: map[string]any{"packages": []string{"postgres:16"}},
+			}}}
+			dockerApp := types.CrossPlatformApp{Name: "Docker", Category: "Development Tools", Install: []types.InstallOption{docker}}
+			model = newModel(nil, dockerApp, postgres)
+			model.system.detectedPlatform = detected
+			model.system.databases = []string{"PostgreSQL"}
+			model.selections.selectedDBs = map[int]bool{0: true}
+
+			plan := model.installPlan()
+			Expect(planNames(plan)).To(Equal([]string{"Docker", "PostgreSQL"}))
+			Expect(plan[0].group).To(Equal(planDependency))
+			Expect(plan[0].reason).To(Equal("databases: PostgreSQL"))
+		},
+		Entry("Docker Engine through the Docker plugin on Ubuntu", "linux",
+			platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}},
+			types.InstallOption{Provider: types.InstallMethodPlugin, Platforms: []string{"ubuntu"}, Config: map[string]any{"packages": []string{"package-manager-docker", "ensure-installed"}}}),
+		Entry("Docker Desktop through brew on macOS", "darwin",
+			platform.DetectionResult{OS: "darwin", Distribution: "macos"},
+			types.InstallOption{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"docker"}, "cask": true}}),
+		Entry("Docker Desktop through winget on Windows", "windows",
+			platform.DetectionResult{OS: "windows", Distribution: "windows"},
+			types.InstallOption{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"Docker.DockerDesktop"}}}),
+	)
+
 	It("doesn't plan dependencies that aren't plugin-step prerequisites", func() {
 		git := types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}}
 		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"git"},

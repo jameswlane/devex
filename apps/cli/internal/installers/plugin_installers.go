@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
@@ -31,7 +32,39 @@ var testMode bool
 // InitializeWithPluginBootstrap initializes the installer system with plugin bootstrap
 func InitializeWithPluginBootstrap(pb *bootstrap.PluginBootstrap) {
 	pluginBootstrap = pb
+	if pb == nil {
+		types.SetProviderRequirementsLookup(nil)
+	} else {
+		types.SetProviderRequirementsLookup((&installedProviderRequirements{source: pb, cache: map[string][]string{}}).lookup)
+	}
 	log.Debug("Installer system initialized with plugin bootstrap")
+}
+
+// installedProviderRequirements reads `requires` from each installed
+// package-manager-<provider> plugin's manifest, once per provider and run.
+type installedProviderRequirements struct {
+	source interface {
+		InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata
+	}
+	mu    sync.Mutex
+	cache map[string][]string
+}
+
+func (r *installedProviderRequirements) lookup(provider string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if requires, done := r.cache[provider]; done {
+		return requires
+	}
+	// Catalog option resolution has no context; the listing is cached and
+	// bounded by the plugin manager's own probe timeout.
+	meta, installed := r.source.InstalledPlugins(context.Background())["package-manager-"+provider]
+	var requires []string
+	if installed {
+		requires = append(requires, meta.Requires...)
+	}
+	r.cache[provider] = requires
+	return requires
 }
 
 // EnableTestMode enables test mode with mock installers

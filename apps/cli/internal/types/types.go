@@ -442,12 +442,14 @@ const DesktopEnvironmentGraphical = "graphical"
 
 // ResolvedOption folds app-level base fields into opt according to override
 // precedence:
-//   - depends_on unions app.DependsOn and opt.DependsOn (preserving order)
+//   - depends_on is the tools opt's provider requires (ProviderRequirements),
+//     then app.DependsOn and opt.DependsOn (preserving order)
 //   - hooks, verify, system_requirements, config_files, themes, and
 //     sandbox_prerequisites use the option-level value when set, replacing the
 //     app-level value without merging.
 func (app CrossPlatformApp) ResolvedOption(opt InstallOption) InstallOption {
 	opt.DependsOn = unionStrings(app.DependsOn, opt.DependsOn)
+	opt.DependsOn = withProviderRequirements(app.Name, opt)
 	if opt.Hooks.IsEmpty() {
 		opt.Hooks = app.Hooks
 	}

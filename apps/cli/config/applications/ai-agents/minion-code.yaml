@@ -4,8 +4,6 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-depends_on:
-  - mise
 install:
   # Official repo and PyPI package: https://github.com/femto/minion-code and
   # https://pypi.org/project/minion-code/ (requires Python >=3.11; exposes

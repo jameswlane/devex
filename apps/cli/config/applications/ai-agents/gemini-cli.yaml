@@ -18,8 +18,6 @@ install:
     platforms: [linux]
     official: true
     self_updating: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: node
@@ -34,8 +32,6 @@ install:
     platforms: [macos, windows]
     official: true
     self_updating: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: node

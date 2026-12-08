@@ -2,8 +2,6 @@ name: Deno
 description: A modern runtime for JavaScript and TypeScript
 category: Programming Languages
 default: false
-depends_on:
-  - mise
 install:
   - provider: mise
     mise:

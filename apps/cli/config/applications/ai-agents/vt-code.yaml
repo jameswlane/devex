@@ -40,8 +40,6 @@ install:
         name: vinhnx/tap
   - provider: mise
     platforms: [linux, macos]
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: vinhnx/VTCode

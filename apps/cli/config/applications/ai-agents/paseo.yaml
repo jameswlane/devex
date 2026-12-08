@@ -19,8 +19,6 @@ install:
             set -eu
             echo "Paseo CLI and daemon installed via mise (binds to 127.0.0.1:6767 by default; no service was enabled)."
             echo "Start the daemon with: paseo (or 'paseo daemon start' / 'paseo daemon run')."
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: node

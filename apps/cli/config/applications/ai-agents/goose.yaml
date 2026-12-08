@@ -13,8 +13,6 @@ install:
   - provider: mise
     platforms: [linux]
     official: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: aaif-goose/goose

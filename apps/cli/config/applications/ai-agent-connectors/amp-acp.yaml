@@ -6,7 +6,6 @@ default: false
 desktop_environments:
   - all
 depends_on:
-  - mise
   - Amp
 verify:
   binary: amp-acp

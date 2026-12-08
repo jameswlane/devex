@@ -538,6 +538,16 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		return nil
 	}
 
+	var held []error
+	appsToUninstall, held = holdProviderTools(repo, appsToUninstall, force)
+	for _, err := range held {
+		fmt.Fprintf(out, "%s Not removed: %v\n", yellow("⚠️"), err)
+	}
+	failures = append(failures, held...)
+	if len(appsToUninstall) == 0 {
+		return uninstallFailuresError(failures)
+	}
+
 	fmt.Printf("%s Checking for conflicts...\n", cyan("🔍"))
 	conflictDetector := NewConflictDetector(repo)
 	conflicts, err := conflictDetector.DetectConflicts(ctx, appsToUninstall, cascade)
@@ -1102,4 +1112,57 @@ if [ -d /run/systemd/system ]; then
 fi
 rm -rf -- /var/lib/docker /var/lib/containerd`})
 	return err
+}
+
+// holdProviderTools keeps a provider's own tool (mise, Docker) installed
+// while installed applications that are not being removed still install
+// through that provider, and orders the tools it removes after the
+// applications in the same run that use them. --force removes a tool anyway.
+func holdProviderTools(repo types.Repository, apps []types.AppConfig, force bool) ([]types.AppConfig, []error) {
+	if repo == nil || len(apps) == 0 {
+		return apps, nil
+	}
+	installed, err := repo.ListApps()
+	if err != nil {
+		log.Warn("Failed to list installed apps to check provider tools", "error", err)
+		return apps, nil
+	}
+	removing := make(map[string]bool, len(apps))
+	for _, app := range apps {
+		removing[strings.ToLower(app.Name)] = true
+	}
+	requiresTool := func(user types.AppConfig, tool string) bool {
+		if strings.EqualFold(user.Name, tool) {
+			return false
+		}
+		for _, required := range types.ProviderRequirements(user.InstallMethod) {
+			if strings.EqualFold(required, tool) {
+				return true
+			}
+		}
+		return false
+	}
+	var kept, tools []types.AppConfig
+	var held []error
+	for _, app := range apps {
+		var users []string
+		for _, other := range installed {
+			if !removing[strings.ToLower(other.Name)] && requiresTool(other, app.Name) {
+				users = append(users, other.Name)
+			}
+		}
+		usedInRun := false
+		for _, other := range apps {
+			usedInRun = usedInRun || requiresTool(other, app.Name)
+		}
+		switch {
+		case len(users) > 0 && !force:
+			held = append(held, fmt.Errorf("%s is still used to install %s; uninstall them first or in the same command, or pass --force", app.Name, strings.Join(users, ", ")))
+		case len(users) > 0 || usedInRun:
+			tools = append(tools, app)
+		default:
+			kept = append(kept, app)
+		}
+	}
+	return append(kept, tools...), held
 }

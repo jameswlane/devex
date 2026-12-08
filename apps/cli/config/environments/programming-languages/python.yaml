@@ -2,8 +2,6 @@ name: Python
 description: Python programming language
 category: Programming Languages
 default: false
-depends_on:
-  - mise
 install:
   - provider: mise
     mise:

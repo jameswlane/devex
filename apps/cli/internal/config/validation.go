@@ -75,6 +75,38 @@ func (v *ConfigValidator) validateCrossPlatformApp(app types.CrossPlatformApp, f
 		v.validateInstallOption(app, opt, fmt.Sprintf("install[%d]", i), filename)
 	}
 	v.validateOptionIDs(app.Install, filename)
+	v.validateProviderToolDependencies(app, filename)
+}
+
+// validateProviderToolDependencies rejects depends_on entries that name a tool
+// the option's provider already requires (mise for a mise option): DevEx
+// plans that tool by itself. An app-level entry is rejected only when every
+// option's provider requires it.
+func (v *ConfigValidator) validateProviderToolDependencies(app types.CrossPlatformApp, filename string) {
+	providerTool := func(opt types.InstallOption, name string) bool {
+		for _, tool := range types.ProviderRequirements(opt.Provider) {
+			if strings.EqualFold(strings.TrimSpace(tool), strings.TrimSpace(name)) {
+				return true
+			}
+		}
+		return false
+	}
+	for i, name := range app.DependsOn {
+		everyOption := len(app.Install) > 0
+		for _, opt := range app.Install {
+			everyOption = everyOption && providerTool(opt, name)
+		}
+		if everyOption {
+			v.addError(filename, fmt.Sprintf("depends_on[%d]", i), fmt.Sprintf("Remove %q: the %s provider requires it, so DevEx installs it first by itself", name, app.Install[0].Provider), nil)
+		}
+	}
+	for i, opt := range app.Install {
+		for j, name := range opt.DependsOn {
+			if providerTool(opt, name) {
+				v.addError(filename, fmt.Sprintf("install[%d].depends_on[%d]", i, j), fmt.Sprintf("Remove %q: the %s provider requires it, so DevEx installs it first by itself", name, opt.Provider), nil)
+			}
+		}
+	}
 }
 
 // validateInstallOption validates one install option.

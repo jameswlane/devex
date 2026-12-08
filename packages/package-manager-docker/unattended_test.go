@@ -45,6 +45,9 @@ var _ = Describe("Docker protocol v2", func() {
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(ContainElement("docker"))
 		Expect(info.Roles).To(ContainElement("package-manager"))
+		// Containers need Docker, so DevEx plans the Docker catalog entry
+		// before anything this provider installs (#862).
+		Expect(info.Requires).To(Equal([]string{"docker"}))
 
 		// The plugin runs as the invoking user and elevates only the engine
 		// commands that need root, so a sudo prompt can reach the terminal.

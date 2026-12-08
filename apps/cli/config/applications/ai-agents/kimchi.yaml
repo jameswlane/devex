@@ -19,8 +19,6 @@ install:
   - provider: mise
     platforms: [linux]
     official: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: getkimchi/kimchi
@@ -36,8 +34,6 @@ install:
         name: getkimchi/tap
   - provider: mise
     platforms: [macos]
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: getkimchi/kimchi

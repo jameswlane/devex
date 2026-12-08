@@ -195,7 +195,8 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 			apt("Wrapper", "wrapper", "Wrapped Agent"),
 		)
 		onPath("node")
-		Expect(selectNames(nil, "Wrapper")).To(Equal([]string{"Wrapped Agent", "Wrapper"}))
+		// mise comes from the mise provider's requirement, not from node.
+		Expect(selectNames(nil, "Wrapper")).To(Equal([]string{"mise", "Wrapped Agent", "Wrapper"}))
 	})
 
 	It("installs mise, not Node.js, before an agent whose own mise call installs Node", func() {

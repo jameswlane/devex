@@ -4,8 +4,6 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-depends_on:
-  - mise
 install:
   # No windows block: LangChain documents WSL for Windows users.
   # mise's pipx backend runs uv tool install with an isolated mise-managed

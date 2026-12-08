@@ -5,8 +5,6 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-depends_on:
-  - mise
 verify:
   binary: pool
 install:

@@ -15,8 +15,9 @@ install:
   # Docker's apt or dnf repository, or uses Arch's own packages, installs the
   # engine, enables docker.service and, with --add-user, adds the user to the
   # docker group. `devex setup` previews those changes on its Confirmation
-  # screen. Databases list `dependencies: [docker]`, which is what puts this
-  # entry in setup's plan.
+  # screen. The Docker plugin's manifest `requires: [docker]`, so every plan that
+  # runs a container (the databases) installs this entry first, on every
+  # platform: the Docker plugin on Linux, Docker Desktop through brew or winget.
   #
   # @0.1.9 is the first plugin release with --describe, remove-engine and the
   # dnf5-compatible Fedora install. remove-engine needs @0.1.10, the first

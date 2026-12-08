@@ -11,9 +11,9 @@ verify:
 install:
   # The mise plugin owns installing mise: `ensure-installed` runs mise's signed
   # mise.run installer (https://mise.jdx.dev/installing-mise.html) into
-  # ~/.local/bin as the user and sets up bash, zsh and fish activation. Languages
-  # and tools installed through mise list `dependencies: [mise]`, which is what
-  # puts this entry in `devex setup`'s plan. Windows is omitted: mise.run is a
+  # ~/.local/bin as the user and sets up bash, zsh and fish activation. The mise
+  # plugin's manifest `requires: [mise]`, so every plan that installs a tool
+  # through mise installs this entry first. Windows is omitted: mise.run is a
   # POSIX shell script.
   #
   # The channel is named curlpipe because that is the channel earlier DevEx
