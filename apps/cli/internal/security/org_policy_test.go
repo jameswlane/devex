@@ -1,9 +1,13 @@
 package security
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -14,6 +18,7 @@ import (
 
 var _ = Describe("Organization policy", func() {
 	var home, teamDir string
+	ctx := context.Background()
 
 	writePolicy := func(path, contents string) {
 		Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
@@ -96,176 +101,329 @@ var _ = Describe("Organization policy", func() {
 				InstallMethods: PolicyRules{Deny: []string{"curlpipe"}},
 				Plugins:        PolicyRules{Allow: []string{"package-manager-*"}},
 			}
-			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "allowed", Install: []types.InstallOption{{Provider: "apt"}}})).To(Succeed())
-			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "blocked-app", Install: []types.InstallOption{{Provider: "apt"}}})).To(MatchError(And(ContainSubstring("acme 1"), ContainSubstring("applications.deny"), ContainSubstring("devex policy show"))))
-			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "allowed", Install: []types.InstallOption{{Provider: "curlpipe"}}})).To(MatchError(ContainSubstring("install_methods.deny")))
+			Expect(policy.CheckApp(ctx, types.CrossPlatformApp{Name: "allowed", Install: []types.InstallOption{{Provider: "apt"}}})).To(Succeed())
+			Expect(policy.CheckApp(ctx, types.CrossPlatformApp{Name: "blocked-app", Install: []types.InstallOption{{Provider: "apt"}}})).To(MatchError(And(ContainSubstring("acme 1"), ContainSubstring("applications.deny"), ContainSubstring("devex policy show"))))
+			Expect(policy.CheckApp(ctx, types.CrossPlatformApp{Name: "allowed", Install: []types.InstallOption{{Provider: "curlpipe"}}})).To(MatchError(ContainSubstring("install_methods.deny")))
 			Expect(policy.CheckPlugin("package-manager-apt")).To(Succeed())
 			Expect(policy.CheckPlugin("unrelated")).To(MatchError(ContainSubstring("plugins.allow")))
 		})
 
 		It("matches names case-insensitively, like application lookup", func() {
 			policy := &OrgPolicy{Version: "1", Applications: PolicyRules{Deny: []string{"lazygit"}}}
-			Expect(policy.CheckApp(types.CrossPlatformApp{Name: "LazyGit", Install: []types.InstallOption{{Provider: "apt"}}})).To(MatchError(ContainSubstring("applications.deny")))
-		})
-
-		It("checks every http(s) URL inside a provider section recursively", func() {
-			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://keys.example/"}}}
-			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
-				Provider: "apt",
-				Config: map[string]any{
-					"packages": []string{"tool"},
-					"sources": []any{
-						map[string]any{
-							"name":            "tool",
-							"uri":             "https://repo.untrusted/apt",
-							"suites":          []string{"stable"},
-							"components":      []string{"main"},
-							"key_url":         "https://keys.example/x.gpg",
-							"key_fingerprint": "7F38BBB59D064DBCB3D84D725612B36462313325",
-						},
-					},
-				},
-			}}}
-			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("https://repo.untrusted/apt")))
-
-			// Disallowed key_url is also caught without knowing apt field names.
-			policyRepoOnly := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://repo.untrusted/"}}}
-			Expect(policyRepoOnly.CheckApp(app)).To(MatchError(ContainSubstring("https://keys.example/x.gpg")))
+			Expect(policy.CheckApp(ctx, types.CrossPlatformApp{Name: "LazyGit", Install: []types.InstallOption{{Provider: "apt"}}})).To(MatchError(ContainSubstring("applications.deny")))
 		})
 
 		It("checks only the selected configuration, not unused options", func() {
 			policy := &OrgPolicy{Version: "1", InstallMethods: PolicyRules{Allow: []string{"apt"}}}
 			app := types.CrossPlatformApp{Name: "gh", Install: []types.InstallOption{{Provider: "apt"}, {Provider: "dnf"}}}
-			Expect(policy.CheckApp(app)).To(Succeed())
+			Expect(policy.CheckApp(ctx, app)).To(Succeed())
 		})
 
-		It("checks URL prefixes and hook scope and command rules", func() {
+		It("checks hook scope and command rules", func() {
 			policy := &OrgPolicy{
 				Version: "1", Name: "acme",
-				Sources:   PolicyRules{Allow: []string{"https://packages.example/"}, Deny: []string{"https://packages.example/blocked/"}},
 				Privilege: OrgPrivilegePolicy{MaxScope: "user"},
 				Security:  OrgSecurityPolicy{DenyCommands: []string{`forbidden`}},
 			}
-			app := types.CrossPlatformApp{Name: "app", Install: []types.InstallOption{{
-				Provider: "curlpipe",
-				Hooks:    types.Hooks{PreInstall: []types.InstallCommand{{Shell: "echo allowed"}}},
-				Config:   map[string]any{"url": "https://packages.example/app/install.sh"},
-			}}}
-			Expect(policy.CheckApp(app)).To(Succeed())
-			app.Install[0].Config = map[string]any{"url": "https://packages.example/blocked/install.sh"}
-			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.deny")))
-			app.Install[0].Config = map[string]any{"url": "https://evil.example/install.sh"}
-			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.allow")))
 			Expect(policy.CheckHook("echo forbidden", sdk.ScopeUser)).To(MatchError(ContainSubstring("security.deny_commands")))
 			Expect(policy.CheckHook("echo ok", sdk.ScopeSystem)).To(MatchError(ContainSubstring("privilege.max_scope")))
 		})
+	})
 
-		It("matches URL schemes and hosts case-insensitively in both app sources and plugin settings", func() {
-			policy := &OrgPolicy{
-				Version: "1",
-				Sources: PolicyRules{Deny: []string{"https://evil.example"}},
+	Describe("sources a plugin's schema marks", func() {
+		var schemas *fakeSchemas
+
+		str := func(source string) map[string]any {
+			node := map[string]any{"type": "string"}
+			if source != "" {
+				node["x-devex-source"] = source
 			}
-			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+			return node
+		}
+		object := func(properties map[string]any) map[string]any {
+			return map[string]any{"type": "object", "properties": properties}
+		}
+		list := func(items map[string]any) map[string]any {
+			return map[string]any{"type": "array", "items": items}
+		}
+		aptSource := object(map[string]any{"name": str(""), "uri": str("repository"), "key_url": str("key")})
+		brewTap := object(map[string]any{"name": str("tap"), "url": str("url")})
+
+		BeforeEach(func() {
+			schemas = &fakeSchemas{docs: map[string]*pluginschema.Doc{
+				"package-manager-apt": {
+					Item:     object(map[string]any{"packages": list(str("")), "sources": list(aptSource)}),
+					Settings: object(map[string]any{"sources": list(aptSource)}),
+				},
+				"package-manager-brew": {
+					Item:     object(map[string]any{"packages": list(str("")), "tap": brewTap}),
+					Settings: object(map[string]any{"taps": list(brewTap)}),
+				},
+				"package-manager-mise": {
+					Item: object(map[string]any{
+						"tools":   list(object(map[string]any{"tool": str(""), "backend_url": str("url")})),
+						"comment": str(""),
+					}),
+				},
+				"package-manager-curlpipe": {
+					Item: object(map[string]any{"id": str("url"), "packages": list(str("url")), "url": str("url")}),
+				},
+				"package-manager-appimage": {
+					Item:     object(map[string]any{"url": str("url")}),
+					Settings: object(map[string]any{"url": str("url")}),
+				},
+			}}
+			SetSchemaLoader(schemas)
+			DeferCleanup(func() { SetSchemaLoader(nil) })
+		})
+
+		aptApp := func(uri, keyURL string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
 				Provider: "apt",
 				Config: map[string]any{
 					"packages": []string{"tool"},
-					"sources": []any{
-						map[string]any{
-							"name":    "tool",
-							"uri":     "HTTPS://EVIL.EXAMPLE/apt",
-							"key_url": "HTTPS://evil.example/key",
-						},
-					},
+					"sources":  []any{map[string]any{"name": "tool", "uri": uri, "key_url": keyURL}},
 				},
 			}}}
-			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.deny")))
+		}
 
-			// Same case-insensitive check for plugin settings (plugins.package-manager-apt.sources).
-			Expect(policy.CheckPluginSettings(map[string]any{
-				"sources": []any{
-					map[string]any{
-						"name":    "corp",
-						"uri":     "https://ok.example/apt",
-						"key_url": "HTTPS://evil.example/key",
-					},
-				},
-			})).To(MatchError(ContainSubstring("sources.deny")))
+		It("refuses a blocked apt source URI", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://repo.untrusted/"}}}
+			Expect(policy.CheckApp(ctx, aptApp("https://repo.untrusted/apt", "https://keys.example/x.gpg"))).To(MatchError(And(
+				ContainSubstring("sources.deny"), ContainSubstring("https://repo.untrusted/apt"))))
+			Expect(policy.CheckApp(ctx, aptApp("https://repo.example/apt", "https://keys.example/x.gpg"))).To(Succeed())
+
+			// Every annotated kind is checked, the signing key too.
+			keysOnly := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://repo.example/"}}}
+			Expect(keysOnly.CheckApp(ctx, aptApp("https://repo.example/apt", "https://keys.example/x.gpg"))).To(MatchError(And(
+				ContainSubstring("sources.allow"), ContainSubstring("https://keys.example/x.gpg"))))
 		})
 
-		It("keeps the closing bracket of an IPv6 host when trimming URL tokens (round 4 item 7)", func() {
-			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://[2001:db8::1]"}}}
-			appWith := func(values map[string]any) types.CrossPlatformApp {
-				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "apt", Config: values}}}
-			}
+		It("refuses a blocked brew tap in user settings", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"evil/"}}}
+			Expect(policy.CheckPluginSettings(ctx, "package-manager-brew", map[string]any{
+				"taps": []any{map[string]any{"name": "evil/tap"}},
+			})).To(MatchError(And(ContainSubstring("sources.deny"), ContainSubstring("evil/tap"))))
+			Expect(policy.CheckPluginSettings(ctx, "package-manager-brew", map[string]any{
+				"taps": []any{map[string]any{"name": "corp/tools"}},
+			})).To(Succeed())
 
+			// Settings arrive as the encoded request payload, too.
+			Expect(policy.CheckPluginSettings(ctx, "package-manager-brew", json.RawMessage(`{"taps":[{"name":"evil/tap"}]}`))).To(MatchError(ContainSubstring("sources.deny")))
+		})
+
+		It("refuses a blocked brew tap URL in an item", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://git.corp.example/", "corp/"}}}
+			tapped := func(name, url string) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tapped", Install: []types.InstallOption{{
+					Provider: "brew",
+					Config:   map[string]any{"packages": []string{name + "/tool"}, "tap": map[string]any{"name": name, "url": url}},
+				}}}
+			}
+			Expect(policy.CheckApp(ctx, tapped("corp/tools", "https://untrusted.example/homebrew-tap.git"))).To(MatchError(And(
+				ContainSubstring("sources.allow"), ContainSubstring("https://untrusted.example/homebrew-tap.git"))))
+			Expect(policy.CheckApp(ctx, tapped("corp/tools", "https://git.corp.example/homebrew-tools.git"))).To(Succeed())
+		})
+
+		It("refuses a blocked mise backend URL", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "mise",
+				Config: map[string]any{"tools": []any{
+					map[string]any{"tool": "ok"},
+					map[string]any{"tool": "tool", "backend_url": "HTTPS://EVIL.EXAMPLE/releases"},
+				}},
+			}}}
+			Expect(policy.CheckApp(ctx, app)).To(MatchError(And(
+				ContainSubstring("sources.deny"), ContainSubstring("https://evil.example/releases"))))
+		})
+
+		It("checks a download provider's packages and id as URLs, but not package names", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://ok.example/"}}}
+			appWith := func(config map[string]any) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "curlpipe", Config: config}}}
+			}
+			Expect(policy.CheckApp(ctx, appWith(map[string]any{"packages": []string{"https://evil.example/install.sh"}}))).To(MatchError(And(
+				ContainSubstring("sources.allow"), ContainSubstring("https://evil.example/install.sh"))))
+			Expect(policy.CheckApp(ctx, appWith(map[string]any{"url": "https://ok.example/install.sh", "packages": []string{"tool"}}))).To(Succeed())
+
+			// A plugin install method command's operand is the item's id and packages.
+			command := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "plugin",
+				Config:   map[string]any{"packages": []string{"package-manager-curlpipe", "install", "https://evil.example/install.sh"}},
+			}}}
+			Expect(policy.CheckApp(ctx, command)).To(MatchError(ContainSubstring("https://evil.example/install.sh")))
+		})
+
+		It("ignores a field the schema does not mark", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "mise",
+				Config:   map[string]any{"tools": []any{map[string]any{"tool": "tool"}}, "comment": "see https://evil.example/notes"},
+			}}}
+			Expect(policy.CheckApp(ctx, app)).To(Succeed())
+			// An undeclared field is not a source either.
+			app.Install[0].Config["homepage"] = "https://evil.example/"
+			Expect(policy.CheckApp(ctx, app)).To(Succeed())
+		})
+
+		It("refuses a provider section whose schema cannot be read", func() {
+			policy := &OrgPolicy{Version: "1", Name: "acme", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "flatpak",
+				Config:   map[string]any{"packages": []string{"org.example.Tool"}},
+			}}}
+			Expect(policy.CheckApp(ctx, app)).To(MatchError(And(
+				ContainSubstring("acme"),
+				ContainSubstring("package-manager-flatpak item section"),
+				ContainSubstring("devex plugin install package-manager-flatpak"),
+			)))
+			Expect(policy.CheckPluginSettings(ctx, "package-manager-flatpak", map[string]any{"remotes": []any{"flathub"}})).To(MatchError(
+				ContainSubstring("package-manager-flatpak settings section")))
+
+			SetSchemaLoader(nil)
+			Expect(policy.CheckApp(ctx, aptApp("https://repo.example/apt", "https://keys.example/x.gpg"))).To(MatchError(
+				ContainSubstring("no plugin runner is available")))
+		})
+
+		It("refuses a section the plugin's schema does not describe", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			// curlpipe publishes an item schema only, so its settings can't be checked.
+			Expect(policy.CheckPluginSettings(ctx, "package-manager-curlpipe", map[string]any{"url": "https://ok.example/"})).To(MatchError(
+				ContainSubstring("publishes no settings schema")))
+			schemas.docs["package-manager-settings-only"] = &pluginschema.Doc{Settings: object(map[string]any{})}
+			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "plugin",
+				Config:   map[string]any{"packages": []string{"package-manager-settings-only", "install", "tool"}},
+			}}}
+			Expect(policy.CheckApp(ctx, app)).To(MatchError(ContainSubstring("publishes no item schema")))
+		})
+
+		It("checks the flags of a plugin install method command as the plugin's settings", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			appWith := func(url string) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+					Provider: "plugin",
+					Config: map[string]any{
+						"packages": []string{"package-manager-appimage", "install"},
+						"options":  map[string]any{"flags": []string{"--url=" + url}},
+					},
+				}}}
+			}
+			Expect(policy.CheckApp(ctx, appWith("https://evil.example/tool.AppImage"))).To(MatchError(And(
+				ContainSubstring("sources.deny"), ContainSubstring("https://evil.example/tool.AppImage"))))
+			Expect(policy.CheckApp(ctx, appWith("https://ok.example/tool.AppImage"))).To(Succeed())
+		})
+
+		It("checks an itemless plugin command against the settings schema only", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			schemas.docs["package-manager-settings-only"] = &pluginschema.Doc{Settings: object(map[string]any{"url": str("url")})}
+			appWith := func(flag string) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+					Provider: "plugin",
+					Config: map[string]any{
+						"packages": []string{"package-manager-settings-only", "ensure-installed"},
+						"options":  map[string]any{"flags": []string{flag}},
+					},
+				}}}
+			}
+			Expect(policy.CheckApp(ctx, appWith("--url=https://ok.example/"))).To(Succeed())
+			Expect(policy.CheckApp(ctx, appWith("--url=https://evil.example/"))).To(MatchError(ContainSubstring("sources.deny")))
+		})
+
+		It("checks an inline template app's plugin command and plugin identity", func() {
+			policy := &OrgPolicy{
+				Version: "1",
+				Plugins: PolicyRules{Allow: []string{"package-manager-appimage"}},
+				Sources: PolicyRules{Deny: []string{"https://evil.example/"}},
+			}
+			app := types.AppConfig{}
+			app.Name = "tool"
+			app.InstallMethod = "plugin"
+			app.InstallCommand = "package-manager-appimage install --url=https://ok.example/tool.AppImage"
+			Expect(policy.CheckAppConfig(ctx, app)).To(Succeed())
+			app.InstallCommand = "package-manager-appimage install --url=https://evil.example/tool.AppImage"
+			Expect(policy.CheckAppConfig(ctx, app)).To(MatchError(ContainSubstring("sources.deny")))
+			app.InstallCommand = "package-manager-other install"
+			Expect(policy.CheckAppConfig(ctx, app)).To(MatchError(ContainSubstring("plugins.allow")))
+		})
+
+		It("checks an inline template installer step as the request its arguments become", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			schemas.docs["package-manager-settings-only"] = &pluginschema.Doc{Settings: object(map[string]any{"url": str("url")})}
+			app := types.AppConfig{}
+			app.Name = "tool"
+			app.InstallMethod = "settings-only"
+			// Flags only: no item reaches the plugin, so no item schema is needed.
+			app.InstallCommand = "--url=https://ok.example/"
+			Expect(policy.CheckAppConfig(ctx, app)).To(Succeed())
+			app.InstallCommand = "--url=https://evil.example/"
+			Expect(policy.CheckAppConfig(ctx, app)).To(MatchError(ContainSubstring("sources.deny")))
+			// An operand is an item, which this plugin's schema does not describe.
+			app.InstallCommand = "tool --url=https://ok.example/"
+			Expect(policy.CheckAppConfig(ctx, app)).To(MatchError(ContainSubstring("publishes no item schema")))
+		})
+
+		It("reads no schema when the policy has no source rules or the section is empty", func() {
+			SetSchemaLoader(nil)
+			policy := &OrgPolicy{Version: "1", Applications: PolicyRules{Deny: []string{"blocked"}}}
+			Expect(policy.CheckApp(ctx, aptApp("https://repo.untrusted/apt", "https://keys.example/x.gpg"))).To(Succeed())
+			Expect(policy.CheckPluginSettings(ctx, "package-manager-apt", map[string]any{"sources": []any{}})).To(Succeed())
+
+			sourced := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			Expect(sourced.CheckApp(ctx, types.CrossPlatformApp{Name: "bare", Install: []types.InstallOption{{Provider: "apt"}}})).To(Succeed())
+			Expect(sourced.CheckPluginSettings(ctx, "package-manager-apt", nil)).To(Succeed())
+			Expect(sourced.CheckPluginSettings(ctx, "package-manager-apt", map[string]any{})).To(Succeed())
+		})
+
+		It("checks the flat AppConfig shape through its provider section", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			app := types.AppConfig{}
+			app.Name = "tool"
+			app.InstallMethod = "curlpipe"
+			app.ProviderConfig = map[string]any{"url": "https://evil.example/install.sh"}
+			Expect(policy.CheckAppConfig(ctx, app)).To(MatchError(ContainSubstring("sources.deny")))
+			app.ProviderConfig = map[string]any{"url": "https://packages.example/install.sh"}
+			Expect(policy.CheckAppConfig(ctx, app)).To(Succeed())
+		})
+	})
+
+	Describe("sources the CLI owns", func() {
+		It("checks configuration file sources, keeping an IPv6 host's closing bracket", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://[2001:db8::1]"}}}
+			appWith := func(source string) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+					Provider:    "apt",
+					ConfigFiles: []types.ConfigFile{{Source: source, Destination: "~/.toolrc"}},
+				}}}
+			}
 			for _, value := range []string{
 				"https://[2001:db8::1]",
 				"https://[2001:db8::1]/repo",
 				"https://[2001:db8::1]:8443/repo",
 				`"https://[2001:db8::1]"`,
-				"[https://[2001:db8::1]]",
 				"(https://[2001:db8::1]),",
-				"deb [arch=amd64] https://[2001:db8::1] stable main",
 			} {
-				err := policy.CheckApp(appWith(map[string]any{"sources": []any{map[string]any{"uri": value}}}))
+				err := policy.CheckApp(ctx, appWith(value))
 				Expect(err).To(MatchError(ContainSubstring("sources.deny")), value)
 				Expect(err).To(MatchError(ContainSubstring("https://[2001:db8::1]")), value)
 			}
-
-			Expect(policy.CheckPluginSettings(map[string]any{
-				"sources": []any{map[string]any{"uri": "https://[2001:db8::1]"}},
-			})).To(MatchError(ContainSubstring("sources.deny")))
-
-			// Other hosts and a trailing bracket after a non-IPv6 URL still behave.
-			Expect(policy.CheckApp(appWith(map[string]any{"uri": "https://[2001:db8::2]"}))).To(Succeed())
-			allow := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://packages.example/apt"}}}
-			Expect(allow.CheckApp(appWith(map[string]any{"uri": "[https://packages.example/apt]"}))).To(Succeed())
-			Expect(allow.CheckApp(appWith(map[string]any{"uri": "https://[2001:db8::1]]"}))).To(MatchError(ContainSubstring("https://[2001:db8::1]")))
-		})
-
-		It("blocks disallowed custom tap URLs in brew item config and plugin settings", func() {
-			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://git.corp.example/"}}}
-			deniedApp := types.CrossPlatformApp{
-				Name: "tapped-tool",
-				Install: []types.InstallOption{{
-					Provider: "brew",
-					Config: map[string]any{
-						"packages": []string{"evil/tap/tool"},
-						"tap": map[string]any{
-							"name": "evil/tap",
-							"url":  "https://untrusted.example/homebrew-tap.git",
-						},
-					},
-				}},
-			}
-			Expect(policy.CheckApp(deniedApp)).To(MatchError(And(
-				ContainSubstring("sources.allow"),
-				ContainSubstring("https://untrusted.example/homebrew-tap.git"),
-			)))
-
-			allowedApp := types.CrossPlatformApp{
-				Name: "corp-tool",
-				Install: []types.InstallOption{{
-					Provider: "brew",
-					Config: map[string]any{
-						"packages": []string{"corp/tools/tool"},
-						"tap": map[string]any{
-							"name": "corp/tools",
-							"url":  "https://git.corp.example/homebrew-tools.git",
-						},
-					},
-				}},
-			}
-			Expect(policy.CheckApp(allowedApp)).To(Succeed())
-
-			Expect(policy.CheckPluginSettings(map[string]any{
-				"taps": []any{
-					map[string]any{
-						"name": "evil/tap",
-						"url":  "https://untrusted.example/homebrew-tap.git",
-					},
-				},
-			})).To(MatchError(ContainSubstring("sources.allow")))
+			Expect(policy.CheckApp(ctx, appWith("https://[2001:db8::2]"))).To(Succeed())
+			allow := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://packages.example/"}}}
+			Expect(allow.CheckApp(ctx, appWith("HTTPS://PACKAGES.EXAMPLE/toolrc"))).To(Succeed())
+			Expect(allow.CheckApp(ctx, appWith("https://evil.example/toolrc"))).To(MatchError(ContainSubstring("sources.allow")))
 		})
 	})
 })
+
+type fakeSchemas struct {
+	docs map[string]*pluginschema.Doc
+}
+
+func (f *fakeSchemas) Load(_ context.Context, plugin string) (*pluginschema.Doc, error) {
+	doc, ok := f.docs[plugin]
+	if !ok {
+		return nil, fmt.Errorf("%w: plugin %s is not installed", pluginschema.ErrUnavailable, plugin)
+	}
+	return doc, nil
+}

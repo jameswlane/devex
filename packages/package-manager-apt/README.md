@@ -77,7 +77,7 @@ plugins:
     autoremove: true
 ```
 
-`sources[*].uri` is annotated `x-devex-source: repository` and `sources[*].key_url` is annotated `x-devex-source: key` in both the `item` and `settings` schemas, so a configuration's trusted repositories and signing keys can be discovered without CLI knowledge of APT fields.
+`sources[*].uri` is annotated `x-devex-source: repository` and `sources[*].key_url` is annotated `x-devex-source: key` in both the `item` and `settings` schemas, so DevEx lists a configuration's trusted repositories and signing keys, and checks them against organization `sources` policy, without knowing APT fields. Under a policy with source rules, a blocked repository or key refuses the install.
 
 ## Testing
 

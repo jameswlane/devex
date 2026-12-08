@@ -133,13 +133,18 @@ configured field (for example, `sources` in `plugins.package-manager-apt`,
 `taps` in `plugins.package-manager-brew`, or a typo such as `tapss`), DevEx
 fails before calling the plugin with an actionable error.
 
-When an organization policy is active, DevEx scans every HTTP(S) URL in the
-effective settings block sent to a provider plugin (such as
-`plugins.package-manager-apt.sources` or custom tap URLs in
-`plugins.package-manager-brew.taps`) against `sources.allow` / `sources.deny`
-during planning and before dispatch, refusing disallowed URLs. Fields marked
-`x-devex-source` in an item or settings schema also report the
-`package_sources` effect in dry-run JSON plans.
+When an organization policy has `sources` rules, DevEx checks every value the
+plugin's schema marks `x-devex-source`, in each catalog item and in the
+effective settings block sent to the plugin (such as
+`plugins.package-manager-apt.sources` or `plugins.package-manager-brew.taps`),
+against `sources.allow` / `sources.deny` during planning and before dispatch.
+Fields without the annotation are never checked as sources, and a `url` or
+`key` value without a scheme, such as a package name or a local file, names
+nothing remote and is not checked. A section whose
+plugin schema cannot be read is refused while the policy has source rules,
+because DevEx cannot tell which of its values the plugin will trust. Fields
+marked `x-devex-source` also report the `package_sources` effect in dry-run
+JSON plans.
 
 ## Annotations DevEx acts on
 
@@ -148,9 +153,10 @@ the plugin is.
 
 `x-devex-source` marks a value the plugin will trust: a URL, repository, tap,
 remote or signing key. The annotation's value says which kind it is. DevEx
-publishes these so a configuration's trusted sources can be listed without
-knowing any plugin's fields; deciding which of them an organization allows is
-not implemented yet. For example, the APT plugin annotates `sources[*].uri` as a
+reads these so a configuration's trusted sources can be listed, and checked
+against organization policy, without knowing any plugin's fields. A plugin that
+trusts a value it doesn't annotate hides that value from policy, so annotate
+every field that names something the plugin downloads, adds or trusts. For example, the APT plugin annotates `sources[*].uri` as a
 `repository` and `sources[*].key_url` as a `key`, the Homebrew plugin annotates
 `tap.name` / `taps[*].name` as `tap` and `tap.url` / `taps[*].url` as `url`, and
 the curlpipe plugin annotates `url` and `signature_url` as URLs.

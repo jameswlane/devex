@@ -10,7 +10,10 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 // mcpVersion is the DevEx version reported to MCP clients.
@@ -87,6 +90,18 @@ only.`,
 				MutationTimeout: mutationTimeout,
 			}
 			var transport mcp.Transport = &mcp.StdioTransport{}
+			if !allowMutations {
+				// Organization policy reads plugin schemas to find sources. A
+				// read-only server must not run a plugin or write the schema
+				// cache, so it reads only schemas already cached; a section
+				// without one is refused under source rules.
+				home := settings.HomeDir
+				if home == "" {
+					home, _ = devexHomeDir()
+				}
+				dirs := devexpaths.ForHome(home)
+				security.SetSchemaLoader(pluginschema.NewCachedStore(home, dirs.ReadPath(dirs.Plugins())))
+			}
 			if allowMutations {
 				// Installers and plugins may read stdin or write to stdout; keep
 				// both for MCP only, give children the null device as stdin and

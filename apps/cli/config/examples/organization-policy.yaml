@@ -13,9 +13,14 @@ install_methods:
 plugins:
   allow: [] # Empty means all plugins. Package plugins are package-manager-<method>.
   deny: [] # Example: ["package-manager-curlpipe"]
+# Sources are the values a plugin's schema marks x-devex-source (URLs,
+# repositories, taps, images, signing keys), in catalog provider sections and
+# in plugins.<name> settings, plus URLs in config_files, themes and copy hooks.
+# Unmarked fields are not sources. With any source rule set, a provider
+# section whose plugin schema cannot be read is refused.
 sources:
-  allow: [] # URL prefixes; empty means all HTTP(S) sources.
-  deny: [] # Example: ["https://untrusted.example/"]
+  allow: [] # Prefixes; empty means all sources. Examples: ["https://packages.example/", "homebrew/"]
+  deny: [] # Example: ["https://untrusted.example/", "untrusted/tap"]
 privilege:
   max_scope: system # user denies system-scope installation hooks; system is the default.
 security:

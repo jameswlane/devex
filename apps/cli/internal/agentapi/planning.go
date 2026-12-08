@@ -387,7 +387,7 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 			return nil
 		}
 		visited[key] = true
-		if err := orgPolicy.CheckApp(app); err != nil {
+		if err := orgPolicy.CheckApp(ctx, app); err != nil {
 			violations = append(violations, err.Error())
 		}
 		opt := app.SelectedOption()
@@ -395,7 +395,7 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 		effectivePluginSettings := effectiveSettingsForPlugin(s.Plugins, pluginName)
 		if pluginName != "" && !checkedPluginSettings[pluginName] {
 			checkedPluginSettings[pluginName] = true
-			if err := orgPolicy.CheckPluginSettings(effectivePluginSettings); err != nil {
+			if err := orgPolicy.CheckPluginSettings(ctx, pluginName, effectivePluginSettings); err != nil {
 				violations = append(violations, err.Error())
 			}
 		}

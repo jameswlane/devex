@@ -222,7 +222,9 @@ devex install --dry-run
 A field a plugin marks `x-devex-secret` is never printed in a plan, a log or
 `devex config show`. A field marked `x-devex-source` names something the plugin
 will trust — a URL, repository, tap, remote or signing key — so a configuration's
-trusted sources can be listed whatever the plugin is. See
+trusted sources can be listed, and checked against an organization policy's
+`sources` rules, whatever the plugin is. Under a policy with source rules, a
+section whose plugin schema can't be read is refused. See
 [plugin settings](https://docs.devex.sh/configuration/plugins).
 
 ### Formatting

@@ -1,11 +1,13 @@
 package bootstrap
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -152,8 +154,12 @@ var _ = Describe("Configured plugin settings", func() {
 				},
 			},
 		}
+		security.SetSchemaLoader(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+		DeferCleanup(func() { security.SetSchemaLoader(nil) })
+		ctx := context.Background()
 		req := sdk.NewRequest(sdk.CommandInstall)
-		err := b.applyPluginSettings("package-manager-apt", &req)
+		Expect(b.applyPluginSettings("package-manager-apt", &req)).To(Succeed())
+		err := b.checkOrgPolicySettings(ctx, "package-manager-apt", req.Settings)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("sources.allow"))
 		Expect(err.Error()).To(ContainSubstring("https://evil.example/"))
@@ -171,5 +177,10 @@ var _ = Describe("Configured plugin settings", func() {
 		}
 		reqAllowed := sdk.NewRequest(sdk.CommandInstall)
 		Expect(b.applyPluginSettings("package-manager-apt", &reqAllowed)).To(Succeed())
+		Expect(b.checkOrgPolicySettings(ctx, "package-manager-apt", reqAllowed.Settings)).To(Succeed())
+
+		// Settings whose schema cannot be read are refused under source rules.
+		Expect(b.checkOrgPolicySettings(ctx, "package-manager-unknown", reqAllowed.Settings)).To(MatchError(
+			ContainSubstring("package-manager-unknown settings section")))
 	})
 })

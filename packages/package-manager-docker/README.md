@@ -51,8 +51,8 @@ plugins:
       - REGISTRY_TOKEN=…
 ```
 
-`image` is annotated `x-devex-source: image`, so the images a configuration runs can be
-listed whatever the plugin is. `env`, `build_arg` and
+`image` is annotated `x-devex-source: image`, so the images a configuration runs are
+listed and checked against organization `sources` policy whatever the plugin is. `env`, `build_arg` and
 `build_args` are annotated `x-devex-secret`, so DevEx never prints their
 values in a plan, a log or `devex config show`.
 

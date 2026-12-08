@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -78,6 +79,13 @@ var _ = Describe("DEB command contracts", func() {
 		schemaResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(schemaResp.Results).NotTo(BeEmpty())
+		// An item without a url installs its packages or id, which may be URLs.
+		var doc map[string]any
+		Expect(json.Unmarshal(schemaResp.Results[0].Data, &doc)).To(Succeed())
+		item := doc["properties"].(map[string]any)["item"].(map[string]any)["properties"].(map[string]any)
+		for _, field := range []string{"url", "packages", "id"} {
+			Expect(item[field]).To(HaveKeyWithValue("x-devex-source", "url"), field)
+		}
 
 		dryReq := sdktest.NewRequest(sdk.CommandInstall).
 			Items(
@@ -102,9 +110,9 @@ var _ = Describe("DEB command contracts", func() {
 
 	urlItem := func(command, url, digest string) sdk.Request {
 		return sdktest.NewRequest(command).Item(main.DebItem{
-			PackagesItem: sdk.PackagesItem{ID: "tool", Packages: []string{"tool"}},
-			URL:          url,
-			Verification: sdk.ArtifactVerification{SHA256: digest},
+			DownloadItemBase: sdk.DownloadItemBase{ID: "tool", Packages: []string{"tool"}},
+			URL:              url,
+			Verification:     sdk.ArtifactVerification{SHA256: digest},
 		}).Build()
 	}
 	serve := func(body []byte) *int {
@@ -121,13 +129,13 @@ var _ = Describe("DEB command contracts", func() {
 	It("plans a batch mixing a pinned and an unpinned package, since verification is per item", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).Items(
 			main.DebItem{
-				PackagesItem: sdk.PackagesItem{ID: "pinned", Packages: []string{"pinned"}},
-				URL:          "https://example.test/pinned.deb",
-				Verification: sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("x")))},
+				DownloadItemBase: sdk.DownloadItemBase{ID: "pinned", Packages: []string{"pinned"}},
+				URL:              "https://example.test/pinned.deb",
+				Verification:     sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("x")))},
 			},
 			main.DebItem{
-				PackagesItem: sdk.PackagesItem{ID: "unpinned", Packages: []string{"unpinned"}},
-				URL:          "https://example.test/unpinned.deb",
+				DownloadItemBase: sdk.DownloadItemBase{ID: "unpinned", Packages: []string{"unpinned"}},
+				URL:              "https://example.test/unpinned.deb",
 			},
 		).DryRun(true).Build()
 		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
@@ -161,9 +169,9 @@ var _ = Describe("DEB command contracts", func() {
 	It("rejects a package whose signature cannot be verified", func() {
 		serve([]byte("package"))
 		req := sdktest.NewRequest(sdk.CommandInstall).Item(main.DebItem{
-			PackagesItem: sdk.PackagesItem{ID: "tool", Packages: []string{"tool"}},
-			URL:          "https://example.test/tool.deb",
-			Verification: sdk.ArtifactVerification{SignatureURL: "https://example.test/tool.deb.asc"},
+			DownloadItemBase: sdk.DownloadItemBase{ID: "tool", Packages: []string{"tool"}},
+			URL:              "https://example.test/tool.deb",
+			Verification:     sdk.ArtifactVerification{SignatureURL: "https://example.test/tool.deb.asc"},
 		}).Build()
 		_, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).To(MatchError(ContainSubstring("verification failed")))

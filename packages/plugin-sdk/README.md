@@ -196,6 +196,11 @@ settings block in every request.
 Embed `sdk.ItemBase` in your item type for the fields the CLI fills on every
 item (`id`, `packages`, `options`); `sdk.PackagesItem` is that same type under
 its original name, so a simple package manager needs no item type of its own.
+A provider that downloads an item's `packages` or `id` when it has no `url`
+embeds `sdk.DownloadItemBase` instead: the same fields, with `id` and
+`packages` marked `x-devex-source: url`, so organization policy checks them. A
+marked value without a scheme, such as a package name or local file, is not
+checked.
 Embed `sdk.SettingsBase` in your settings type to accept the settings the CLI
 reads itself. The generated settings schema always includes them, whether or
 not your type embeds it, because the CLI consumes them and never forwards them:
@@ -224,7 +229,7 @@ type ExampleSettings struct {
 | Tag part | Effect |
 | --- | --- |
 | `required` | The field is listed in the schema's `required`. Nothing is required unless it says so. The CLI applies it to a complete section; a settings block and a command's flags are partial, so it checks their names and types and leaves a missing required setting to you. |
-| `source` or `source=<kind>` | Emits `x-devex-source: <kind>` (default `url`). The value names something the plugin will trust: a URL, repository, tap, remote or signing key. DevEx publishes them so a configuration's trusted sources can be listed without knowing your fields. |
+| `source` or `source=<kind>` | Emits `x-devex-source: <kind>` (default `url`). The value names something the plugin will trust: a URL, repository, tap, remote or signing key. DevEx lists them and checks them against organization `sources` policy without knowing your fields. A trusted value you leave unannotated is invisible to that policy. |
 | `secret` | Emits `x-devex-secret: true`. The CLI never prints the value in a plan, a log, an error or `devex config show`. |
 | `description=<text>` | Sets the field's `description`. |
 | `enum=a\|b\|c` | Sets the field's `enum`. |

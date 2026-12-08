@@ -45,6 +45,17 @@ type ItemBase struct {
 	Options  map[string]any `json:"options,omitempty" devex:"description=Per-item provider options"`
 }
 
+// DownloadItemBase is ItemBase for providers that download what an item
+// names. An item without its own url is fetched from its packages, or its id,
+// so both are marked as url sources and organization policy checks them; a
+// value that is not a URL, such as a package name, names nothing remote and
+// is not checked.
+type DownloadItemBase struct {
+	ID       string         `json:"id" devex:"source=url,description=Identifier the plugin reports results under; downloaded when the item has no url or packages"`
+	Packages []string       `json:"packages,omitempty" devex:"source=url,description=Package names or URLs this item installs; downloaded when the item has no url"`
+	Options  map[string]any `json:"options,omitempty" devex:"description=Per-item provider options"`
+}
+
 // PackagesItem is the default item type for simple package manager providers,
 // and the shape every provider item decodes: it is ItemBase under its original
 // name.

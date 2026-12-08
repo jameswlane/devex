@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -48,6 +49,14 @@ var _ = Describe("Curlpipe Package Manager", func() {
 			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).NotTo(BeEmpty())
+			// An item without a url is downloaded from its packages or id, so
+			// organization policy must see both as URL sources.
+			var doc map[string]any
+			Expect(json.Unmarshal(resp.Results[0].Data, &doc)).To(Succeed())
+			item := doc["properties"].(map[string]any)["item"].(map[string]any)["properties"].(map[string]any)
+			for _, field := range []string{"url", "packages", "id"} {
+				Expect(item[field]).To(HaveKeyWithValue("x-devex-source", "url"), field)
+			}
 		})
 
 		It("supports dry_run and describe for batched items without invoking curl or bash", func() {

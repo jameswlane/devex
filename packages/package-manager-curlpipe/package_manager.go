@@ -12,7 +12,7 @@ const pluginName = "package-manager-curlpipe"
 
 // CurlpipeItem is the provider section of a curlpipe catalog install option.
 type CurlpipeItem struct {
-	sdk.PackagesItem
+	sdk.DownloadItemBase
 	URL             string                   `json:"url,omitempty" devex:"source=url,description=URL of the install script or release archive"`
 	Verification    sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Checksum or signature the download must match"`
 	InstalledBinary string                   `json:"installed_binary,omitempty" devex:"description=Executable the install provides; is-installed and upgrade look for it"`

@@ -92,11 +92,11 @@ var _ = Describe("curlpipe release archives", func() {
 
 	item := func(url, digest string) CurlpipeItem {
 		return CurlpipeItem{
-			PackagesItem:    sdk.PackagesItem{ID: "fixture-tool"},
-			URL:             url,
-			Verification:    sdk.ArtifactVerification{SHA256: digest},
-			InstalledBinary: "devex-fixture-tool",
-			Destination:     destination,
+			DownloadItemBase: sdk.DownloadItemBase{ID: "fixture-tool"},
+			URL:              url,
+			Verification:     sdk.ArtifactVerification{SHA256: digest},
+			InstalledBinary:  "devex-fixture-tool",
+			Destination:      destination,
 		}
 	}
 	run := func(command string, items ...CurlpipeItem) (sdk.Response, error) {

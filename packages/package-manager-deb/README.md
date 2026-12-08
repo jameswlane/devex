@@ -54,6 +54,13 @@ An installed package can therefore satisfy this preflight even when its version
 or architecture does not satisfy the original dependency. `dpkg -i` enforces the
 original constraints, with the existing repair and error handling described above.
 
+## Organization policy
+
+`url`, and the `packages` and `id` an item without a `url` installs, are
+annotated `x-devex-source: url`, so DevEx checks every `.deb` URL against
+organization `sources` policy. Package names and local `.deb` paths have no
+scheme and are not checked.
+
 ## 🚀 Platform Support
 
 - **Ubuntu**: 18.04+, 20.04+, 22.04+, 24.04+

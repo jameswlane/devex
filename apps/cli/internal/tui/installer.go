@@ -803,7 +803,7 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	if err != nil {
 		return err
 	}
-	if err := orgPolicy.CheckApp(app); err != nil {
+	if err := orgPolicy.CheckApp(ctx, app); err != nil {
 		return err
 	}
 	if err := orgPolicy.CheckApproval(ctx); err != nil {
