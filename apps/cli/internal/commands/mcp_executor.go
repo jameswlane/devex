@@ -302,7 +302,7 @@ func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.Uninsta
 		// orphan removal, service stops, system cleanup or Docker data removal.
 		approvedConfig := resolution.configFiles
 		err = executeUninstall(ctx, []types.AppConfig{resolution.app}, nil, uninstallExecution{
-			keepConfig: !options.RemoveConfig, keepData: !options.RemoveData,
+			keepConfig: !options.RemoveConfig, keepData: !options.RemoveData, settings: settings,
 			cleanupConfig: func(app *types.AppConfig) error {
 				return configfiles.CleanupRecorded(app.Name, approvedConfig)
 			},

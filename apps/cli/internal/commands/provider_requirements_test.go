@@ -212,6 +212,15 @@ var _ = Describe("Provider requirements (#862)", func() {
 			_, err := repo.GetApp("Docker")
 			Expect(err).NotTo(HaveOccurred())
 		})
+
+		It("keeps Docker when a selected container without a tracking row fails to uninstall", func() {
+			Expect(repo.DeleteApp("PostgreSQL")).To(Succeed())
+			installer := &containerFailingInstaller{}
+			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return installer }))
+			Expect(run(false, "--apps", "Docker,PostgreSQL", "--keep-config", "--keep-data")).To(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("Docker is still used to install PostgreSQL"), out.String())
+			Expect(installer.calls).To(HaveLen(1), "only the container removal ran: %v", installer.calls)
+		})
 	})
 })
 

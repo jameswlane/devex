@@ -643,12 +643,22 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 
 	success := 0
 	skipped := 0
+	// removed holds the applications this run uninstalled or found absent.
+	removed := map[string]bool{}
 	for i, app := range appsToUninstall {
 		fmt.Printf("[%d/%d] %s (%s)\n", i+1, len(appsToUninstall), app.Name, app.InstallMethod)
 
 		if providerTools[strings.ToLower(app.Name)] && !force {
-			// An application that used this tool may have failed to uninstall.
-			if users := providerToolUsers(repo, opts.settings, app.Name, nil); len(users) > 0 {
+			// An application that used this tool may have failed to uninstall,
+			// including a selected one that has no tracking row.
+			users := providerToolUsers(repo, opts.settings, app.Name, nil)
+			for _, other := range appsToUninstall {
+				if !removed[strings.ToLower(other.Name)] && !strings.EqualFold(other.Name, app.Name) &&
+					containsFoldString(types.ProviderRequirements(other.InstallMethod), app.Name) && !containsFoldString(users, other.Name) {
+					users = append(users, other.Name)
+				}
+			}
+			if len(users) > 0 {
 				err := providerToolHeld(app.Name, users)
 				fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
 				failures = append(failures, err)
@@ -690,6 +700,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if !installed && keepConfig && keepData && !app.HasProviderSources() {
 			fmt.Printf("  %s Not installed (skipping)\n", yellow("⚠️"))
 			skipped++
+			removed[strings.ToLower(app.Name)] = true
 			if err := clearUninstallRecords(repo, app.Name); err != nil {
 				failures = append(failures, fmt.Errorf("%s: failed to clear stale installation records: %w", app.Name, err))
 			}
@@ -737,6 +748,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			if keepConfig && keepData {
 				fmt.Printf("  %s Not installed (skipping)\n", yellow("⚠️"))
 				skipped++
+				removed[strings.ToLower(app.Name)] = true
 				if err := clearUninstallRecords(repo, app.Name); err != nil {
 					failures = append(failures, fmt.Errorf("%s: failed to clear stale installation records: %w", app.Name, err))
 				}
@@ -751,6 +763,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				failures = append(failures, fmt.Errorf("%s: packages removed but Docker data cleanup failed: %w; retry with sudo rm -rf -- /var/lib/docker /var/lib/containerd", app.Name, err))
 			}
 		}
+		removed[strings.ToLower(app.Name)] = true
 		if installed {
 			success++
 			fmt.Printf("  %s Successfully uninstalled\n", green("✅"))

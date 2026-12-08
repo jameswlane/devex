@@ -162,6 +162,27 @@ var _ = Describe("MCP executor", func() {
 		Expect(names).To(Equal([]string{"PostgreSQL", "Docker"}))
 	})
 
+	It("keeps Docker while a tracked container with only a name row still uses it (#862)", func() {
+		executor.settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "PostgreSQL", Install: []types.InstallOption{{
+			Provider: "docker", Config: map[string]any{"packages": []string{"postgres:16"}, "options": map[string]any{"uninstall_command": "postgres16"}},
+		}}}}
+		track("Docker", types.InstallOption{Provider: types.InstallMethodPlugin, Config: map[string]any{
+			"packages": []string{"package-manager-docker", "ensure-installed"},
+			"options":  map[string]any{"uninstall_command": "package-manager-docker remove-engine"},
+		}})
+		Expect(repo.AddApp("PostgreSQL")).To(Succeed())
+
+		targets, err := executor.PlanUninstall(ctx, []string{"Docker"}, mcpserver.UninstallOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		outcomes, err := executor.Uninstall(ctx, targets, mcpserver.UninstallOptions{})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(outcomes).To(HaveLen(1))
+		Expect(outcomes[0].Status).To(Equal("failed"))
+		Expect(outcomes[0].Error).To(ContainSubstring("Docker is still used to install PostgreSQL"))
+		Expect(calls()).To(BeEmpty())
+	})
+
 	Context("binding uninstall approval to the executed definition", func() {
 		var markerA, markerB, dataA, dataB string
 
