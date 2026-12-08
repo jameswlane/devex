@@ -238,7 +238,21 @@ func (e *mcpExecutor) PlanUninstall(ctx context.Context, names []string, options
 	if len(problems) > 0 {
 		return nil, &agentapi.Error{Category: "not_found", Message: strings.Join(problems, "; ")}
 	}
-	return targets, nil
+	// Targets run one at a time, so a provider's tool (mise, Docker) goes
+	// after the approved applications that install through it.
+	var users, tools []mcpserver.UninstallTarget
+	for _, target := range targets {
+		usedByTarget := false
+		for _, other := range targets {
+			usedByTarget = usedByTarget || (other.Name != target.Name && containsFoldString(types.ProviderRequirements(other.Method), target.Name))
+		}
+		if usedByTarget {
+			tools = append(tools, target)
+		} else {
+			users = append(users, target)
+		}
+	}
+	return append(users, tools...), nil
 }
 
 func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.UninstallTarget, options mcpserver.UninstallOptions) ([]mcpserver.Outcome, error) {

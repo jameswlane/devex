@@ -63,7 +63,7 @@ func NewYayPlugin() *YayPlugin {
 		Tags:        []string{"yay", "aur", "arch", "linux"},
 		Provides:    []string{"yay"},
 		Roles:       []string{"package-manager"},
-		Requires:    []string{"git", "base-devel"},
+		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
 			{

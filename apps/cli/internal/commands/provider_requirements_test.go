@@ -3,6 +3,7 @@ package commands_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,7 +157,7 @@ var _ = Describe("Provider requirements (#862)", func() {
 				declared[provider] = manifest.Requires
 			}
 		}
-		Expect(types.FirstPartyProviderRequirementsForTesting()).To(Equal(declared))
+		Expect(types.ProviderRequirementsForTesting()).To(Equal(declared))
 	})
 
 	Describe("uninstall", func() {
@@ -164,9 +165,9 @@ var _ = Describe("Provider requirements (#862)", func() {
 			repo *mocks.MockRepository
 			out  bytes.Buffer
 		)
-		run := func(args ...string) error {
+		run := func(dryRun bool, args ...string) error {
 			out.Reset()
-			viper.Set("dry-run", true)
+			viper.Set("dry-run", dryRun)
 			cmd := commands.NewUninstallCmd(repo, settings)
 			cmd.SetOut(&out)
 			cmd.SetErr(&out)
@@ -177,27 +178,50 @@ var _ = Describe("Provider requirements (#862)", func() {
 		BeforeEach(func() {
 			pin("linux", ubuntu)
 			repo = mocks.NewMockRepository()
-			Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "mise"}, InstallMethod: "plugin", InstallCommand: "package-manager-mise ensure-installed", UninstallCommand: "package-manager-mise uninstall-mise"})).To(Succeed())
-			Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "Node.js"}, InstallMethod: "mise", InstallCommand: "node@lts", UninstallCommand: "node"})).To(Succeed())
+			// Real tracking rows hold only names; the provider comes from the catalog.
+			for _, name := range []string{"mise", "Node.js", "Docker", "PostgreSQL"} {
+				Expect(repo.AddApp(name)).To(Succeed())
+			}
 		})
 
 		It("keeps mise while Node.js still installs through it", func() {
-			err := run("--app", "mise")
+			err := run(true, "--app", "mise")
 			Expect(err).To(HaveOccurred())
 			Expect(out.String()).To(ContainSubstring("mise is still used to install Node.js"))
 			Expect(out.String()).NotTo(ContainSubstring("Would uninstall mise"))
 		})
 
-		It("removes mise after Node.js when both go in one command", func() {
-			Expect(run("--apps", "mise,Node.js")).To(Succeed(), out.String())
+		It("removes Docker after PostgreSQL when both go in one command", func() {
+			Expect(run(true, "--apps", "Docker,PostgreSQL")).To(Succeed(), out.String())
 			text := out.String()
-			Expect(text).To(ContainSubstring("Would uninstall mise"))
-			Expect(strings.Index(text, "Would uninstall Node.js")).To(BeNumerically("<", strings.Index(text, "Would uninstall mise")), text)
+			Expect(text).To(ContainSubstring("Would uninstall Docker"))
+			Expect(strings.Index(text, "Would uninstall PostgreSQL")).To(BeNumerically("<", strings.Index(text, "Would uninstall Docker")), text)
 		})
 
-		It("removes mise anyway with --force", func() {
-			Expect(run("--app", "mise", "--force")).To(Succeed(), out.String())
-			Expect(out.String()).To(ContainSubstring("Would uninstall mise"))
+		It("removes Docker anyway with --force", func() {
+			Expect(run(true, "--app", "Docker", "--force")).To(Succeed(), out.String())
+			Expect(out.String()).To(ContainSubstring("Would uninstall Docker"))
+		})
+
+		It("keeps Docker when the container that used it fails to uninstall in the same run", func() {
+			installer := &containerFailingInstaller{}
+			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return installer }))
+			Expect(run(false, "--apps", "Docker,PostgreSQL", "--keep-config", "--keep-data")).To(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("Docker is still used to install PostgreSQL"), out.String())
+			Expect(installer.calls).To(HaveLen(1), "only the container removal ran: %v", installer.calls)
+			_, err := repo.GetApp("Docker")
+			Expect(err).NotTo(HaveOccurred())
 		})
 	})
 })
+
+// containerFailingInstaller fails every removal, so the first one (the
+// container) fails and anything after it would be recorded.
+type containerFailingInstaller struct{ calls []string }
+
+func (i *containerFailingInstaller) Install(string, types.Repository) error { return nil }
+func (i *containerFailingInstaller) Uninstall(command string, _ types.Repository) error {
+	i.calls = append(i.calls, command)
+	return errors.New("container removal failed")
+}
+func (i *containerFailingInstaller) IsInstalled(string) (bool, error) { return true, nil }

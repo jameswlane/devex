@@ -539,7 +539,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 	}
 
 	var held []error
-	appsToUninstall, held = holdProviderTools(repo, appsToUninstall, force)
+	var providerTools map[string]bool
+	appsToUninstall, providerTools, held = holdProviderTools(repo, opts.settings, appsToUninstall, force)
 	for _, err := range held {
 		fmt.Fprintf(out, "%s Not removed: %v\n", yellow("⚠️"), err)
 	}
@@ -644,6 +645,16 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 	skipped := 0
 	for i, app := range appsToUninstall {
 		fmt.Printf("[%d/%d] %s (%s)\n", i+1, len(appsToUninstall), app.Name, app.InstallMethod)
+
+		if providerTools[strings.ToLower(app.Name)] && !force {
+			// An application that used this tool may have failed to uninstall.
+			if users := providerToolUsers(repo, opts.settings, app.Name, nil); len(users) > 0 {
+				err := providerToolHeld(app.Name, users)
+				fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
+				failures = append(failures, err)
+				continue
+			}
+		}
 
 		if err := validateCurlpipeRemoval(app); err != nil {
 			fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
@@ -1114,55 +1125,77 @@ rm -rf -- /var/lib/docker /var/lib/containerd`})
 	return err
 }
 
-// holdProviderTools keeps a provider's own tool (mise, Docker) installed
-// while installed applications that are not being removed still install
-// through that provider, and orders the tools it removes after the
-// applications in the same run that use them. --force removes a tool anyway.
-func holdProviderTools(repo types.Repository, apps []types.AppConfig, force bool) ([]types.AppConfig, []error) {
-	if repo == nil || len(apps) == 0 {
-		return apps, nil
-	}
+// providerToolUsers returns the tracked applications, other than the ones in
+// skip, that install through a provider requiring tool (Node.js through mise
+// needs mise). Tracking rows hold only names, so each app's provider comes
+// from its saved definition or the catalog.
+func providerToolUsers(repo types.Repository, settings config.CrossPlatformSettings, tool string, skip map[string]bool) []string {
 	installed, err := repo.ListApps()
 	if err != nil {
 		log.Warn("Failed to list installed apps to check provider tools", "error", err)
-		return apps, nil
+		return nil
+	}
+	var users []string
+	for _, tracked := range installed {
+		if strings.EqualFold(tracked.Name, tool) || skip[strings.ToLower(tracked.Name)] {
+			continue
+		}
+		method := tracked.InstallMethod
+		if resolved, err := resolveUninstallApp(repo, settings, tracked.Name); err == nil {
+			method = resolved.InstallMethod
+		}
+		if containsFoldString(types.ProviderRequirements(method), tool) {
+			users = append(users, tracked.Name)
+		}
+	}
+	return users
+}
+
+func containsFoldString(values []string, value string) bool {
+	for _, existing := range values {
+		if strings.EqualFold(existing, value) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdProviderTools keeps a provider's own tool (mise, Docker) installed
+// while tracked applications outside this run still install through that
+// provider, and orders the tools it removes after the applications in the
+// same run that use them. It returns the names of those tools, which are
+// checked again right before removal in case a user's removal failed.
+// --force removes a tool anyway.
+func holdProviderTools(repo types.Repository, settings config.CrossPlatformSettings, apps []types.AppConfig, force bool) ([]types.AppConfig, map[string]bool, []error) {
+	tools := map[string]bool{}
+	if repo == nil || len(apps) == 0 {
+		return apps, tools, nil
 	}
 	removing := make(map[string]bool, len(apps))
 	for _, app := range apps {
 		removing[strings.ToLower(app.Name)] = true
 	}
-	requiresTool := func(user types.AppConfig, tool string) bool {
-		if strings.EqualFold(user.Name, tool) {
-			return false
-		}
-		for _, required := range types.ProviderRequirements(user.InstallMethod) {
-			if strings.EqualFold(required, tool) {
-				return true
-			}
-		}
-		return false
-	}
-	var kept, tools []types.AppConfig
+	var kept, last []types.AppConfig
 	var held []error
 	for _, app := range apps {
-		var users []string
-		for _, other := range installed {
-			if !removing[strings.ToLower(other.Name)] && requiresTool(other, app.Name) {
-				users = append(users, other.Name)
-			}
-		}
+		users := providerToolUsers(repo, settings, app.Name, removing)
 		usedInRun := false
 		for _, other := range apps {
-			usedInRun = usedInRun || requiresTool(other, app.Name)
+			usedInRun = usedInRun || (!strings.EqualFold(other.Name, app.Name) && containsFoldString(types.ProviderRequirements(other.InstallMethod), app.Name))
 		}
 		switch {
 		case len(users) > 0 && !force:
-			held = append(held, fmt.Errorf("%s is still used to install %s; uninstall them first or in the same command, or pass --force", app.Name, strings.Join(users, ", ")))
+			held = append(held, providerToolHeld(app.Name, users))
 		case len(users) > 0 || usedInRun:
-			tools = append(tools, app)
+			tools[strings.ToLower(app.Name)] = true
+			last = append(last, app)
 		default:
 			kept = append(kept, app)
 		}
 	}
-	return append(kept, tools...), held
+	return append(kept, last...), tools, held
+}
+
+func providerToolHeld(tool string, users []string) error {
+	return fmt.Errorf("%s is still used to install %s; uninstall them first or in the same command, or pass --force", tool, strings.Join(users, ", "))
 }

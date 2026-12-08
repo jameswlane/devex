@@ -5,80 +5,60 @@ import (
 	"sync"
 )
 
-// firstPartyProviderRequirements mirrors the `requires` list in each
-// first-party packages/package-manager-<provider>/metadata.yaml: the catalog
-// apps that install a provider's own tool. A name that is not a catalog app
-// (yay's base-devel) is a native package, and plans leave it out. The mirror
-// lets a plan show the tool on a host where the provider's plugin is not
-// downloaded yet, during a dry run, and offline. A spec keeps it equal to the
-// metadata files.
-var firstPartyProviderRequirements = map[string][]string{
+// providerRequirements mirrors the `requires` list in each first-party
+// packages/package-manager-<provider>/metadata.yaml: the catalog apps that
+// install a provider's own tool. Plans read it from here, not from installed
+// plugins, so they are the same before a provider's plugin is downloaded,
+// during a dry run, offline, and with an installed plugin older than the
+// release that declared `requires`. A spec keeps it equal to the metadata
+// files.
+var providerRequirements = map[string][]string{
 	"docker": {"docker"},
 	"mise":   {"mise"},
-	"yay":    {"git", "base-devel"},
 }
 
-var providerRequirementsSource struct {
-	mu     sync.RWMutex
-	lookup func(provider string) []string
-	pinned map[string][]string
-}
-
-// SetProviderRequirementsLookup installs the function that reads `requires`
-// from an installed provider plugin's manifest. A nil lookup removes it.
-func SetProviderRequirementsLookup(lookup func(provider string) []string) {
-	providerRequirementsSource.mu.Lock()
-	defer providerRequirementsSource.mu.Unlock()
-	providerRequirementsSource.lookup = lookup
+var pinnedProviderRequirements struct {
+	mu           sync.RWMutex
+	requirements map[string][]string
 }
 
 // PinProviderRequirementsForTesting replaces every provider's requirements
 // with requirements until the returned function restores them.
 func PinProviderRequirementsForTesting(requirements map[string][]string) func() {
-	providerRequirementsSource.mu.Lock()
-	defer providerRequirementsSource.mu.Unlock()
-	previous := providerRequirementsSource.pinned
+	pinnedProviderRequirements.mu.Lock()
+	defer pinnedProviderRequirements.mu.Unlock()
+	previous := pinnedProviderRequirements.requirements
 	if requirements == nil {
 		requirements = map[string][]string{}
 	}
-	providerRequirementsSource.pinned = requirements
+	pinnedProviderRequirements.requirements = requirements
 	return func() {
-		providerRequirementsSource.mu.Lock()
-		defer providerRequirementsSource.mu.Unlock()
-		providerRequirementsSource.pinned = previous
+		pinnedProviderRequirements.mu.Lock()
+		defer pinnedProviderRequirements.mu.Unlock()
+		pinnedProviderRequirements.requirements = previous
 	}
 }
 
 // ProviderRequirements returns the catalog apps that provide provider's own
 // tool (mise for the mise provider), which must be installed before anything
-// that provider installs. They come from the provider plugin's manifest
-// `requires`. Providers that run a named plugin or a script have none.
+// that provider installs. Providers that run a named plugin or a script have
+// none.
 func ProviderRequirements(provider string) []string {
 	provider = strings.ToLower(strings.TrimSpace(provider))
-	if provider == "" || provider == InstallMethodPlugin || provider == "script" {
-		return nil
-	}
-	providerRequirementsSource.mu.RLock()
-	pinned, lookup := providerRequirementsSource.pinned, providerRequirementsSource.lookup
-	providerRequirementsSource.mu.RUnlock()
+	pinnedProviderRequirements.mu.RLock()
+	pinned := pinnedProviderRequirements.requirements
+	pinnedProviderRequirements.mu.RUnlock()
 	if pinned != nil {
 		return unionStrings(nil, pinned[provider])
 	}
-	// An installed plugin older than the release that declared `requires`
-	// reports none, so the first-party list is always included.
-	var installed []string
-	if lookup != nil {
-		installed = lookup(provider)
-	}
-	return unionStrings(firstPartyProviderRequirements[provider], installed)
+	return unionStrings(nil, providerRequirements[provider])
 }
 
-// FirstPartyProviderRequirementsForTesting returns the built-in mirror of the
-// first-party plugins' `requires`, so a spec can compare it with their
-// metadata.yaml files.
-func FirstPartyProviderRequirementsForTesting() map[string][]string {
-	out := make(map[string][]string, len(firstPartyProviderRequirements))
-	for provider, tools := range firstPartyProviderRequirements {
+// ProviderRequirementsForTesting returns every provider's requirements, so a
+// spec can compare them with the plugins' metadata.yaml files.
+func ProviderRequirementsForTesting() map[string][]string {
+	out := make(map[string][]string, len(providerRequirements))
+	for provider, tools := range providerRequirements {
 		out[provider] = append([]string(nil), tools...)
 	}
 	return out

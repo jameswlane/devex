@@ -142,6 +142,26 @@ var _ = Describe("MCP executor", func() {
 		writeFile(filepath.Join(home, ".local", "state", "devex", "config-files", fmt.Sprintf("%x.json", sha256.Sum256([]byte(strings.ToLower(app))))), string(data))
 	}
 
+	It("plans a provider's tool after the approved applications that install through it (#862)", func() {
+		track("Docker", types.InstallOption{Provider: types.InstallMethodPlugin, Config: map[string]any{
+			"packages": []string{"package-manager-docker", "ensure-installed"},
+			"options":  map[string]any{"uninstall_command": "package-manager-docker remove-engine"},
+		}})
+		track("PostgreSQL", types.InstallOption{Provider: "docker", Config: map[string]any{
+			"packages": []string{"postgres:16"},
+			"options":  map[string]any{"uninstall_command": "postgres16"},
+		}})
+
+		targets, err := executor.PlanUninstall(ctx, []string{"Docker", "PostgreSQL"}, mcpserver.UninstallOptions{})
+
+		Expect(err).NotTo(HaveOccurred())
+		names := make([]string, 0, len(targets))
+		for _, target := range targets {
+			names = append(names, target.Name)
+		}
+		Expect(names).To(Equal([]string{"PostgreSQL", "Docker"}))
+	})
+
 	Context("binding uninstall approval to the executed definition", func() {
 		var markerA, markerB, dataA, dataB string
 
