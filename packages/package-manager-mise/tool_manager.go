@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -282,8 +283,10 @@ func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 		}
 		return results, nil
 	}
-	if err := m.checkAvailable(); err != nil {
-		return nil, err
+	if slices.ContainsFunc(itemKeys, func(keys []string) bool { return len(keys) > 0 }) {
+		if err := m.checkAvailable(); err != nil {
+			return nil, err
+		}
 	}
 
 	var globalKeys, localKeys []string
@@ -335,9 +338,13 @@ func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 
 	results := make([]sdk.Result, 0, len(resolved))
 	for i, item := range resolved {
+		status := sdk.StatusRemoved
+		if len(itemKeys[i]) == 0 {
+			status = sdk.StatusSkipped
+		}
 		results = append(results, sdk.Result{
 			Item:    item.id,
-			Status:  sdk.StatusRemoved,
+			Status:  status,
 			Changes: miseChanges(itemKeys[i], "removed"),
 		})
 	}
@@ -464,30 +471,28 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		}
 		return results, nil
 	}
-	if len(targets) == 0 {
-		// Every tool is a kept prerequisite runtime: nothing of these items' own
-		// to upgrade, and a bare `mise upgrade` would upgrade everything.
-		results := make([]sdk.Result, 0, len(resolved))
-		for _, item := range resolved {
-			results = append(results, sdk.Result{Item: item.id, Status: sdk.StatusSkipped})
+	// An item whose tools are all kept prerequisite runtimes has nothing of its
+	// own to upgrade, and a bare `mise upgrade` would upgrade everything.
+	if len(targets) > 0 {
+		if err := m.checkAvailable(); err != nil {
+			return nil, err
 		}
-		return results, nil
+		m.logger.Printf("Updating tools with Mise: %s\n", strings.Join(targets, ", "))
+		if err := m.runMise(ctx, settings, append([]string{"upgrade"}, targets...)...); err != nil {
+			return nil, fmt.Errorf("failed to update tools %s: %w", strings.Join(targets, ", "), err)
+		}
+		m.logger.Success("Updated tools: %s", strings.Join(targets, ", "))
 	}
-	if err := m.checkAvailable(); err != nil {
-		return nil, err
-	}
-
-	m.logger.Printf("Updating tools with Mise: %s\n", strings.Join(targets, ", "))
-	if err := m.runMise(ctx, settings, append([]string{"upgrade"}, targets...)...); err != nil {
-		return nil, fmt.Errorf("failed to update tools %s: %w", strings.Join(targets, ", "), err)
-	}
-	m.logger.Success("Updated tools: %s", strings.Join(targets, ", "))
 
 	results := make([]sdk.Result, 0, len(resolved))
 	for i, item := range resolved {
+		status := sdk.StatusUpgraded
+		if len(itemTargets[i]) == 0 {
+			status = sdk.StatusSkipped
+		}
 		results = append(results, sdk.Result{
 			Item:    item.id,
-			Status:  sdk.StatusUpgraded,
+			Status:  status,
 			Changes: miseChanges(itemTargets[i], "upgraded"),
 		})
 	}

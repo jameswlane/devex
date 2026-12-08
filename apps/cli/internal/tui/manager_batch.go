@@ -305,9 +305,13 @@ func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApp
 	// `package-manager-mise ensure-installed`) does not hold the batch back.
 	// Only an allowed bootstrap app with nothing to run before it qualifies.
 	for _, app := range allowedApps {
-		if bootstrapsProvider(app, provider) {
-			preinstalledSnapshot[app.Name] = true
+		if !bootstrapsProvider(app, provider) {
+			continue
 		}
+		if err := system.CheckApplicationRequirements(ctx, app.Name, app.SelectedOption().SystemRequirements, func(string) {}); err != nil {
+			continue
+		}
+		preinstalledSnapshot[app.Name] = true
 	}
 	batchApps, _ := providerBatchEligibility(allApps, candidates, preinstalledSnapshot)
 	if len(batchApps) < 2 {

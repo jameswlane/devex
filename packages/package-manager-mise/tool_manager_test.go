@@ -170,11 +170,32 @@ var _ = Describe("Tool Manager", func() {
 
 			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, item))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Runtime only", Status: sdk.StatusSkipped}}))
 			resp, err = sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUpgrade, item))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Runtime only", Status: sdk.StatusSkipped}}))
 			Expect(recorder.Calls("mise")).To(BeEmpty())
+		})
+
+		It("skips a kept-only item in a mixed upgrade batch and upgrades the rest", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUpgrade,
+				main.MiseItem{ID: "Runtime only", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24", KeepOnUninstall: true}}},
+				main.MiseItem{ID: "Go", Tools: []main.MiseToolSpec{{Tool: "go", Version: "latest"}}},
+			))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{{Args: []string{"upgrade", "go"}}}))
+		})
+
+		It("removes nothing without mise when every item is kept-only", func() {
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+			GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall,
+				main.MiseItem{ID: "Runtime only", Tools: []main.MiseToolSpec{{Tool: "node", KeepOnUninstall: true}}}))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Runtime only", Status: sdk.StatusSkipped}}))
 		})
 
 		It("rejects a catalog item with an empty tools list instead of reading its id as a tool", func() {

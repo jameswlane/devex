@@ -217,6 +217,27 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(si.batch.batchInstalled).To(BeEmpty())
 	})
 
+	It("keeps mise tools per-app when the app that bootstraps mise fails a system requirement", func() {
+		bootstrap := types.CrossPlatformApp{Name: "mise", Install: []types.InstallOption{{
+			Provider:           "plugin",
+			Config:             map[string]any{"packages": []string{"package-manager-mise", sdk.CommandEnsureInstalled}},
+			SystemRequirements: types.SystemRequirements{RequiredCommands: []string{"devex-no-such-command-860"}},
+		}}}
+		tool := func(name, id string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, DependsOn: []string{"mise"}, Install: []types.InstallOption{{
+				Provider: "mise",
+				Config:   map[string]any{"tools": []any{map[string]any{"tool": id}}},
+			}}}
+		}
+		apps := []types.CrossPlatformApp{bootstrap, tool("Go", "go"), tool("Python", "python")}
+
+		ctx := context.Background()
+		si := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
+		defer si.cancel()
+		Expect(si.preparePackageRun(ctx, apps, apps, "")).To(Succeed())
+		Expect(si.batch.batchInstalled).To(BeEmpty())
+	})
+
 	It("batches apps with config files, themes, or post-install hooks and keeps an unfinished dependency chain per app", func() {
 		apps := []types.CrossPlatformApp{
 			providerAppWithSources("GitHub CLI", "apt", []string{"gh"}, []map[string]any{
