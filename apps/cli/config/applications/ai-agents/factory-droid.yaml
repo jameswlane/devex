@@ -1,6 +1,7 @@
 name: Factory Droid
 description: Factory AI's terminal software engineering agent
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

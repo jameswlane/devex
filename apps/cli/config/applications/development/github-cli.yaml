@@ -1,6 +1,7 @@
 name: GitHub CLI
 description: GitHub official command line tool
 category: Development Tools
+role: system-packages
 default: true
 desktop_environments:
   - all

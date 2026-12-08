@@ -71,7 +71,7 @@ func NewMasPlugin() *MasPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"mas", "app-store", "macos"},
 		Provides:    []string{"mas"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"desktop-apps"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

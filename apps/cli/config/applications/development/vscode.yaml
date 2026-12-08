@@ -1,6 +1,7 @@
 name: Visual Studio Code
 description: Source-code editor developed by Microsoft
 category: Development Tools
+role: desktop-apps
 default: false
 desktop_environments:
   - all

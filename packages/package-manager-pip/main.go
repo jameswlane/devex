@@ -25,7 +25,7 @@ func NewPipPlugin() *PipPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "pip", "python", "packages", "virtual-environment"},
 		Provides:    []string{"pip"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"python-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

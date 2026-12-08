@@ -2,6 +2,7 @@
 name: Junie
 description: JetBrains' LLM-agnostic terminal AI coding agent CLI
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

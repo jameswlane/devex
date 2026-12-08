@@ -1,6 +1,7 @@
 name: ripgrep
 description: ripgrep recursively searches directories for a regex pattern while respecting your gitignore
 category: Utilities
+role: system-packages
 default: true
 desktop_environments:
   - all

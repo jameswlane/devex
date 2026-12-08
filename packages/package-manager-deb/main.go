@@ -17,7 +17,7 @@ func NewDebPlugin() *DebInstaller {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "deb", "debian", "ubuntu", "dpkg"},
 		Provides:    []string{"deb"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{

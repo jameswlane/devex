@@ -72,7 +72,7 @@ var _ = Describe("XBPS command contracts", func() {
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Name).To(Equal("package-manager-xbps"))
 		Expect(info.Provides).To(Equal([]string{"xbps"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(Equal([]string{"system-packages"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 	})
 

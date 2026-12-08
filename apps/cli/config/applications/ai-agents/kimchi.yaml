@@ -2,6 +2,7 @@
 name: Kimchi
 description: Multi-model terminal AI coding agent built on the pi-mono SDK
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

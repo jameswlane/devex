@@ -44,7 +44,7 @@ var _ = Describe("Docker protocol v2", func() {
 		info := main.NewDockerPlugin().Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(ContainElement("docker"))
-		Expect(info.Roles).To(ContainElement("package-manager"))
+		Expect(info.Roles).To(BeEmpty())
 		// Containers need Docker, so DevEx plans the Docker catalog entry
 		// before anything this provider installs (#862).
 		Expect(info.Requires).To(Equal([]string{"docker"}))

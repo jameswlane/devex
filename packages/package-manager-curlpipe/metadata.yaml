@@ -31,8 +31,7 @@ api_version: 2
 # Protocol v2 Manifest
 provides:
   - curlpipe
-roles:
-  - package-manager
+roles: []
 requires: []
 schemas:
   - item

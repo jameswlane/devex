@@ -54,7 +54,7 @@ var _ = Describe("APK command contracts", func() {
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Name).To(Equal("package-manager-apk"))
 		Expect(info.Provides).To(Equal([]string{"apk"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(Equal([]string{"system-packages"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 	})
 

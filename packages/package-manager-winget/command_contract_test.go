@@ -145,7 +145,7 @@ var _ = Describe("winget command contracts", func() {
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Name).To(Equal("package-manager-winget"))
 		Expect(info.Provides).To(Equal([]string{"winget"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(Equal([]string{"system-packages", "desktop-apps"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 	})
 

@@ -31,7 +31,7 @@ func NewZypperPlugin() *ZypperPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"zypper", "opensuse", "suse", "linux"},
 		Provides:    []string{"zypper"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

@@ -1,6 +1,7 @@
 name: Docker
 description: Docker Engine on Linux and Docker Desktop on macOS and Windows
 category: Development Tools
+role: system-packages
 default: false
 desktop_environments:
   - all

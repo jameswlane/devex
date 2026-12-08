@@ -68,6 +68,9 @@ func (m *SetupModel) renderInstallPlan() string {
 			if item.reason != "" {
 				line += noteStyle.Render(" (for " + item.reason + ")")
 			}
+			if note := m.stackNote(item); note != "" {
+				line += noteStyle.Render(" (" + note + ")")
+			}
 			if item.channelErr != nil {
 				blocked++
 				line += " — " + errorStyle.Render(item.channelErr.Error())

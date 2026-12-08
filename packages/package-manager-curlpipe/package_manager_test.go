@@ -25,7 +25,7 @@ var _ = Describe("Curlpipe Package Manager", func() {
 			info := plugin.Info()
 			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 			Expect(info.Provides).To(Equal([]string{"curlpipe"}))
-			Expect(info.Roles).To(Equal([]string{"package-manager"}))
+			Expect(info.Roles).To(BeEmpty())
 			Expect(info.SupportsDescribe).To(BeTrue())
 
 			Expect(sdk.PluginOperationPrivilege(info, sdk.Request{Command: sdk.CommandInstall})).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeSystem}))

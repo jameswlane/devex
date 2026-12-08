@@ -1,6 +1,7 @@
 name: socat
 description: Multipurpose relay used by coding agent sandboxes for network proxying
 category: Dependency
+role: system-packages
 default: false
 desktop_environments:
   - all

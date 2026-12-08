@@ -2,6 +2,7 @@
 name: amp-acp
 description: Runs Amp over the Agent Client Protocol (community, tao12345666333)
 category: AI Agent Connectors
+role: system-packages
 default: false
 desktop_environments:
   - all

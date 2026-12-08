@@ -1,6 +1,7 @@
 name: tldr
 description: Simplified and community-driven man pages
 category: Utilities
+role: system-packages
 default: true
 desktop_environments:
   - all

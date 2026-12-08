@@ -2,6 +2,7 @@
 name: Poolside
 description: Poolside's terminal and ACP AI coding agent CLI (pool)
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

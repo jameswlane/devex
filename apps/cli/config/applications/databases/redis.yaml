@@ -1,6 +1,7 @@
 name: Redis
 description: Redis in-memory data structure store
 category: Databases
+role: system-packages
 default: false
 install:
   - provider: docker

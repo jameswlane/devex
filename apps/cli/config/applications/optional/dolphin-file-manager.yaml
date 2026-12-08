@@ -1,6 +1,7 @@
 name: Dolphin File Manager
 description: KDE file manager
 category: Optional Apps
+role: desktop-apps
 desktop_environments:
   - kde
 install:

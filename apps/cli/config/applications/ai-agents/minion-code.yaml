@@ -1,6 +1,7 @@
 name: Minion Code
 description: AI coding assistant built on the Minion agent framework
 category: AI Coding Agents
+role: python-packages
 default: false
 desktop_environments:
   - all

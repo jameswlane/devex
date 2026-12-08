@@ -1,6 +1,7 @@
 name: DeepAgents
 description: LangChain's open-source terminal coding agent (Deep Agents Code)
 category: AI Coding Agents
+role: python-packages
 default: false
 desktop_environments:
   - all

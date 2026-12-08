@@ -1,6 +1,7 @@
 name: Ulauncher
 description: A fast application launcher for Linux
 category: Utilities
+role: desktop-apps
 default: false
 desktop_environments:
   - all

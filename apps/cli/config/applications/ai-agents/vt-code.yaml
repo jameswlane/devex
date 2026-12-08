@@ -2,6 +2,7 @@
 name: VT Code
 description: Open-source Rust terminal coding agent with sandboxed command policy
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

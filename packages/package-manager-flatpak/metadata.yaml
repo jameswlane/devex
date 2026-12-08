@@ -28,7 +28,7 @@ api_version: 2
 provides:
   - flatpak
 roles:
-  - package-manager
+  - desktop-apps
 requires: []
 schemas: []
 # Dependencies & Conflicts

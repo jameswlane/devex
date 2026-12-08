@@ -1,6 +1,7 @@
 name: Claude Code
 description: Anthropic's agentic coding CLI for the terminal
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

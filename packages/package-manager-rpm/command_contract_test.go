@@ -70,7 +70,7 @@ var _ = Describe("RPM command contracts", func() {
 		info := plugin.Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(Equal([]string{"rpm"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(Equal([]string{"system-packages"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 
 		covered := []string{sdk.CommandEnsureInstalled}

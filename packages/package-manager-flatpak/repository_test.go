@@ -158,7 +158,7 @@ var _ = Describe("Flatpak protocol v2", func() {
 		info := main.NewFlatpakPlugin().Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(ContainElement("flatpak"))
-		Expect(info.Roles).To(ContainElement("package-manager"))
+		Expect(info.Roles).To(Equal([]string{"desktop-apps"}))
 
 		// The plugin elevates only its system-wide flatpak calls, so a --user
 		// remote or install stays in the invoking user's installation.

@@ -1,6 +1,7 @@
 name: siGit Code
 description: Local-first on-device LLM coding agent by siGit
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

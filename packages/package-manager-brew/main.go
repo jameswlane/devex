@@ -93,7 +93,7 @@ func NewBrewPlugin() *BrewPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"brew", "homebrew", "macos", "linux"},
 		Provides:    []string{"brew"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages", "desktop-apps"},
 		Requires:    []string{},
 		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{

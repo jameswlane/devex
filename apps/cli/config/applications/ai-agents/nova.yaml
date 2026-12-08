@@ -1,6 +1,7 @@
 name: Nova
 description: Compass AI's terminal-first AI coding assistant
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

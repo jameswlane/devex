@@ -1,6 +1,7 @@
 name: PowerShell
 description: PowerShell 7, the cross-platform shell and scripting language
 category: Development Tools
+role: system-packages
 default: false
 desktop_environments:
   - all

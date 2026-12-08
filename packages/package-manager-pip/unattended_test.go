@@ -55,7 +55,7 @@ var _ = Describe("Pip protocol v2", func() {
 		info := main.NewPipPlugin().Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(ContainElement("pip"))
-		Expect(info.Roles).To(ContainElement("package-manager"))
+		Expect(info.Roles).To(Equal([]string{"python-packages"}))
 
 		// pip elevates its own system-wide calls; --user installs stay in the
 		// invoking user's site-packages.

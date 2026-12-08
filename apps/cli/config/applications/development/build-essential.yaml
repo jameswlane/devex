@@ -1,6 +1,7 @@
 name: Build Essential
 description: Essential development tools and libraries for building software
 category: Development Tools
+role: system-packages
 default: false
 desktop_environments:
   - all

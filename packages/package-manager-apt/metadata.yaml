@@ -28,7 +28,7 @@ api_version: 2
 provides:
   - apt
 roles:
-  - package-manager
+  - system-packages
 requires: []
 schemas:
   - item

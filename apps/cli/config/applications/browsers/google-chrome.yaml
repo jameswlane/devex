@@ -1,6 +1,7 @@
 name: Google Chrome
 description: Fast, secure web browser built by Google
 category: Web Browsers
+role: desktop-apps
 default: false
 desktop_environments:
   - all

@@ -2,6 +2,7 @@
 name: Cursor CLI
 description: Cursor's standalone terminal AI coding agent CLI (cursor-agent)
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

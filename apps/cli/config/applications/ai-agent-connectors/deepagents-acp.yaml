@@ -2,6 +2,7 @@
 name: DeepAgents ACP
 description: LangChain Deep Agents (JavaScript) as an Agent Client Protocol agent
 category: AI Agent Connectors
+role: js-packages
 default: false
 desktop_environments:
   - all

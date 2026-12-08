@@ -1,6 +1,7 @@
 name: GitHub Copilot CLI
 description: GitHub's terminal-native Copilot coding agent
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

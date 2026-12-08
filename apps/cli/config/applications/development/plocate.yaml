@@ -1,6 +1,7 @@
 name: plocate
 description: A much faster locate based on posting lists
 category: Utilities
+role: system-packages
 default: true
 desktop_environments:
   - all

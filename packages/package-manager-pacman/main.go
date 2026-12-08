@@ -64,7 +64,7 @@ func NewPacmanPlugin() *PacmanPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"pacman", "arch", "linux"},
 		Provides:    []string{"pacman"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

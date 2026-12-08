@@ -2,6 +2,7 @@
 name: T3 Code
 description: Open-source control plane, chat UI, and local server for running coding agents across desktop, web, and mobile
 category: AI Agent Harnesses
+role: desktop-apps
 default: false
 desktop_environments:
   - all

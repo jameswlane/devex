@@ -1,6 +1,7 @@
 name: Zen Browser
 description: A secure and private browser
 category: Optional Apps
+role: desktop-apps
 desktop_environments:
   - all
 depends_on:

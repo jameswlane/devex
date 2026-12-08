@@ -1,6 +1,7 @@
 name: fzf
 description: A command-line fuzzy finder
 category: Utilities
+role: system-packages
 default: true
 desktop_environments:
   - all

@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
@@ -291,7 +292,6 @@ func initializeConfig(cmd *cobra.Command) error {
 	_ = viper.BindEnv("verbose", "DEVEX_VERBOSE", "DEVEX_DEBUG", "DEBUG")
 	_ = viper.BindEnv("non-interactive", "DEVEX_NONINTERACTIVE", "DEVEX_NON_INTERACTIVE")
 	_ = viper.BindEnv("channel", "DEVEX_CHANNEL")
-	_ = viper.BindEnv("channel_order", "DEVEX_CHANNEL_ORDER")
 	_ = viper.BindEnv(state.DBPathConfigKey, state.DBPathEnvVar, state.DBPathAutoEnvVar)
 
 	if err := loadCLIConfig(viper.GetString("config")); err != nil {
@@ -388,7 +388,6 @@ func setConfigurationDefaults() {
 	viper.SetDefault("categories", []string{})
 	viper.SetDefault("channel", "")
 	viper.SetDefault("channels", map[string]string{})
-	viper.SetDefault("channel_order", []string{})
 	viper.SetDefault("non-interactive", false)
 	viper.SetDefault("skip-plugin-download", false)
 	viper.SetDefault("offline", false)
@@ -405,6 +404,14 @@ func validateViperConfiguration() error {
 	if !contains(validLogLevels, logLevel) {
 		return fmt.Errorf("invalid log-level '%s' - must be one of: %s",
 			logLevel, strings.Join(validLogLevels, ", "))
+	}
+
+	stack, err := channels.StackFromViper()
+	if err != nil {
+		return fmt.Errorf("invalid stack config: %w", err)
+	}
+	if err := stack.Validate(); err != nil {
+		return fmt.Errorf("invalid stack config:\n%w", err)
 	}
 
 	log.Debug("Configuration validation passed")

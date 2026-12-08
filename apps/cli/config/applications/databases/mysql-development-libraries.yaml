@@ -1,6 +1,7 @@
 name: MySQL Development Libraries
 description: Development libraries for MySQL
 category: Databases
+role: system-packages
 depends_on:
   - apt
 install:

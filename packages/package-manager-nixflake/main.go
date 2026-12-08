@@ -72,7 +72,6 @@ func NewNixflakePlugin() *NixflakePlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"nix", "flake", "functional"},
 		Provides:    []string{"nixflake"},
-		Roles:       []string{"package-manager"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

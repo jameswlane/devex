@@ -30,7 +30,7 @@ api_version: 2
 provides:
   - mise
 roles:
-  - package-manager
+  - runtimes
 requires:
   - mise
 schemas:

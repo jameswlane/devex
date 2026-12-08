@@ -1,6 +1,7 @@
 name: Cursor
 description: AI-first code editor built on Visual Studio Code
 category: AI Code Editors
+role: desktop-apps
 default: false
 desktop_environments:
   - graphical

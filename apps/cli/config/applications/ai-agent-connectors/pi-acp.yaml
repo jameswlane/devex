@@ -2,6 +2,7 @@
 name: pi-acp
 description: Runs the Pi coding agent over the Agent Client Protocol (community, svkozak)
 category: AI Agent Connectors
+role: js-packages
 default: false
 desktop_environments:
   - all

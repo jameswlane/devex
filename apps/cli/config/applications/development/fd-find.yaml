@@ -1,6 +1,7 @@
 name: fd-find
 description: A simple, fast and user-friendly alternative to find
 category: Utilities
+role: system-packages
 default: true
 desktop_environments:
   - all

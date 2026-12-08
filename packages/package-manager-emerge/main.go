@@ -60,7 +60,7 @@ func NewEmergePlugin() *EmergePlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"emerge", "portage", "gentoo", "linux"},
 		Provides:    []string{"emerge"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

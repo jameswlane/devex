@@ -23,7 +23,7 @@ api_version: 2
 provides:
   - xbps
 roles:
-  - package-manager
+  - system-packages
 requires: []
 schemas: []
 # Dependencies & Conflicts

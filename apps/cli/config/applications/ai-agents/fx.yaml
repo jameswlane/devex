@@ -2,6 +2,7 @@
 name: fx
 description: Vercel Labs' tiny native Zig coding agent CLI
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

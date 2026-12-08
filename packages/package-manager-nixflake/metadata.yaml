@@ -31,8 +31,7 @@ api_version: 2
 # Protocol v2 Manifest
 provides:
   - nixflake
-roles:
-  - package-manager
+roles: []
 requires: []
 schemas: []
 # Dependencies & Conflicts

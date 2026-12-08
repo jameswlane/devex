@@ -161,7 +161,6 @@ var _ = Describe("Install Channels CLI", func() {
 		tempHome = GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), tempHome)
 		GinkgoT().Setenv("DEVEX_CHANNEL", "")
-		GinkgoT().Setenv("DEVEX_CHANNEL_ORDER", "")
 
 		repo = mocks.NewMockRepository()
 		settings = channelTestSettings(tempHome)
@@ -263,13 +262,13 @@ var _ = Describe("Install Channels CLI", func() {
 			Expect(env.Apps[0].Method).To(Equal("mise"))
 		})
 
-		It("reads channels: and channel_order: from config.yaml and obeys flag > env > channels > channel_order", func() {
+		It("reads channels: and stack: from config.yaml and obeys flag > env > channels > stack", func() {
 			cfgDir := devexpaths.ForHome(tempHome).Config
 			Expect(os.MkdirAll(cfgDir, 0o700)).To(Succeed())
-			cfgYAML := "channels:\n  kimi-code: mise\nchannel_order:\n  - snap\n  - curlpipe\n  - apt\n"
+			cfgYAML := "channels:\n  kimi-code: mise\nstack:\n  default:\n    - snap\n    - curlpipe\n    - apt\n"
 			Expect(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(cfgYAML), 0o600)).To(Succeed())
 
-			// Config applies channels: to Kimi Code and channel_order: to Ghostty.
+			// Config applies channels: to Kimi Code and stack.default to Ghostty.
 			Expect(runRoot("install", "Kimi Code", "Ghostty", "--dry-run", "--format", "json", "--offline")).To(Succeed())
 			var env channelInstallPlanEnvelope
 			Expect(json.Unmarshal(out.Bytes(), &env)).To(Succeed())
@@ -345,7 +344,7 @@ var _ = Describe("Install Channels CLI", func() {
 		})
 
 		It("uses the recorded channel in devex status even when config prefers another channel", func() {
-			viper.Set("channel_order", []string{"snap"})
+			viper.Set("stack", map[string]any{"default": []any{"snap"}})
 
 			aptGhostty, err := settings.ApplicationOverrides[1].WithChannel("apt")
 			Expect(err).NotTo(HaveOccurred())
@@ -452,7 +451,7 @@ var _ = Describe("Install Channels CLI", func() {
 
 	Describe("recorded channel precedence for update, upgrade, and uninstall", func() {
 		It("uses the recorded channel (explicit and legacy receipts) for update and upgrade despite config preferences", func() {
-			viper.Set("channel_order", []string{"snap"})
+			viper.Set("stack", map[string]any{"default": []any{"snap"}})
 
 			recorder := &maintenanceRecorder{}
 			oldExec := maintenanceExecutor
@@ -557,7 +556,7 @@ var _ = Describe("Install Channels CLI", func() {
 		})
 
 		It("uses the recorded channel for uninstall even when config prefers another channel", func() {
-			viper.Set("channel_order", []string{"snap"})
+			viper.Set("stack", map[string]any{"default": []any{"snap"}})
 
 			// Legacy receipt with Manager="apt" (no channel field) and tracked Ghostty.
 			aptGhostty, err := settings.ApplicationOverrides[1].WithChannel("apt")

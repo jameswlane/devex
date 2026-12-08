@@ -1,6 +1,7 @@
 name: Firefox Developer Edition
 description: Firefox browser built specifically for web developers
 category: Web Browsers
+role: desktop-apps
 default: false
 desktop_environments:
   - all

@@ -1,6 +1,7 @@
 name: Mistral Vibe
 description: Mistral AI's open-source terminal coding agent
 category: AI Coding Agents
+role: python-packages
 default: false
 desktop_environments:
   - all

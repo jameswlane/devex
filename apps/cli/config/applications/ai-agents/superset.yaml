@@ -4,6 +4,7 @@
 name: Superset
 description: Cross-platform desktop workspace (now Paradev) for running parallel coding agents in isolated Git worktrees
 category: AI Agent Harnesses
+role: desktop-apps
 default: false
 desktop_environments:
   - graphical

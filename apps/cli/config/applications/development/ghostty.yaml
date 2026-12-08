@@ -1,6 +1,7 @@
 name: Ghostty
 description: GPU-accelerated cross-platform terminal emulator with rich features
 category: Terminal Emulators
+role: desktop-apps
 default: false
 desktop_environments:
   - all

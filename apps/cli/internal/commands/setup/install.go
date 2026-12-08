@@ -48,6 +48,11 @@ func (m *SetupModel) installSelectedApps() {
 		return
 	}
 
+	if err := m.saveStackChoice(); err != nil {
+		m.installation.addError(err.Error())
+		return
+	}
+
 	// Convert selections to CrossPlatformApp objects
 	apps := planApps(plan)
 

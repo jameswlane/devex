@@ -1,6 +1,7 @@
 name: btop
 description: A resource monitor that shows usage and stats for processor, memory, disks, network and processes
 category: System Monitoring
+role: system-packages
 default: false
 desktop_environments:
   - all

@@ -366,9 +366,12 @@ func AppSlug(name string) string {
 // CrossPlatformApp defines an application with shared base fields and an
 // ordered list of installation options.
 type CrossPlatformApp struct {
-	Name                 string             `mapstructure:"name" yaml:"name"`
-	Description          string             `mapstructure:"description" yaml:"description"`
-	Category             string             `mapstructure:"category" yaml:"category"`
+	Name        string `mapstructure:"name" yaml:"name"`
+	Description string `mapstructure:"description" yaml:"description"`
+	Category    string `mapstructure:"category" yaml:"category"`
+	// Role names the kind of app (runtimes, js-packages, desktop-apps, ...),
+	// so a user's `stack:` entry for that role picks its install provider.
+	Role                 string             `mapstructure:"role" yaml:"role,omitempty"`
 	Default              bool               `mapstructure:"default" yaml:"default"`
 	DesktopEnvironments  []string           `mapstructure:"desktop_environments" yaml:"desktop_environments,omitempty"`
 	DependsOn            []string           `mapstructure:"depends_on" yaml:"depends_on,omitempty"`

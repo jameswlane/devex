@@ -1,6 +1,7 @@
 name: Redis Tools
 description: Tools for working with Redis
 category: Databases
+role: system-packages
 depends_on:
   - redis
   - apt

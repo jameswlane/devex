@@ -1,6 +1,7 @@
 name: Zig
 description: ''
 category: Programming Languages
+role: runtimes
 default: false
 install:
   - provider: mise

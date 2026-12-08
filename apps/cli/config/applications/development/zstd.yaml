@@ -1,6 +1,7 @@
 name: zstd
 description: Fast lossless compression utility used for extracting .tar.zst archives
 category: Dependency
+role: system-packages
 default: false
 desktop_environments:
   - all

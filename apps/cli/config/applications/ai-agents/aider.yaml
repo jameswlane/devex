@@ -1,6 +1,7 @@
 name: Aider
 description: AI pair programming in your terminal
 category: AI Coding Agents
+role: python-packages
 default: false
 desktop_environments:
   - all

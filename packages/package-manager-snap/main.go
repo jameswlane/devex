@@ -78,7 +78,7 @@ func NewSnapPlugin() *SnapPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"snap", "universal", "linux"},
 		Provides:    []string{"snap"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"desktop-apps"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

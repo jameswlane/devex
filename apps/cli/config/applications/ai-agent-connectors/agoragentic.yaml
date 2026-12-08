@@ -2,6 +2,7 @@
 name: Agoragentic
 description: The Agoragentic agent marketplace over MCP and ACP
 category: AI Agent Connectors
+role: js-packages
 default: false
 desktop_environments:
   - all

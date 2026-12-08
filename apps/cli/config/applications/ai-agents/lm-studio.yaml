@@ -1,6 +1,7 @@
 name: LM Studio
 description: Desktop application for discovering, downloading, and running local LLMs
 category: Local Models
+role: desktop-apps
 default: false
 desktop_environments:
   - all

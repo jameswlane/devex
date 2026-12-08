@@ -67,7 +67,7 @@ func NewRpmPlugin() *RpmPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"rpm", "redhat", "linux"},
 		Provides:    []string{"rpm"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

@@ -1,6 +1,7 @@
 name: GNOME Tweaks
 description: Advanced GNOME 3 settings
 category: Optional Apps
+role: desktop-apps
 desktop_environments:
   - gnome
 install:

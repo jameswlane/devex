@@ -1,6 +1,7 @@
 name: Codex CLI
 description: OpenAI's local coding agent CLI
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

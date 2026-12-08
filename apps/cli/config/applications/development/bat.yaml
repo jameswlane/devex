@@ -1,6 +1,7 @@
 name: bat
 description: A cat(1) clone with wings
 category: Utilities
+role: system-packages
 default: true
 desktop_environments:
   - all

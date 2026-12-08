@@ -23,7 +23,8 @@ api_version: 2
 provides:
   - winget
 roles:
-  - package-manager
+  - system-packages
+  - desktop-apps
 requires: []
 schemas: []
 # Dependencies & Conflicts

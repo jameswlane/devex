@@ -115,6 +115,10 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 		result := status.AppStatus{Name: app.Name, InstallMethod: app.InstallMethod, Channel: app.Channel, Status: "unknown", Issues: []string{}}
 		if reason, ok := unresolved[app.Name]; ok {
 			result.Issues = append(result.Issues, "Recorded install channel cannot be resolved: "+reason)
+		} else if catalogApp, inCatalog := catalogByName[normalizeInstallLookup(app.Name)]; inCatalog && recordReader != nil {
+			if note := channels.DriftNote(recordReader, catalogApp, channels.PreferencesFromViper()); note != "" {
+				result.Issues = append(result.Issues, note)
+			}
 		} else if app.InstallMethod == "" {
 			result.Issues = append(result.Issues, "Install method unknown: the application is not in the DevEx configuration")
 		}

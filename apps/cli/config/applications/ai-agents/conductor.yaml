@@ -4,6 +4,7 @@
 name: Conductor
 description: macOS desktop workspace for running parallel coding agents in Git worktrees with a diff and pull request flow
 category: AI Agent Harnesses
+role: desktop-apps
 default: false
 desktop_environments:
   - graphical

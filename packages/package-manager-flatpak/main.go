@@ -17,7 +17,7 @@ func NewFlatpakPlugin() *FlatpakInstaller {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "flatpak", "universal", "linux", "sandboxed"},
 		Provides:    []string{"flatpak"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"desktop-apps"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{
