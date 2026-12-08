@@ -300,6 +300,14 @@ func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApp
 	si.batch.mu.Lock()
 	preinstalledSnapshot := copySet(si.batch.preinstalled)
 	si.batch.mu.Unlock()
+	// The provider's plugin installs its own tool before it installs items, so
+	// an in-run dependency on the app that bootstraps that tool (mise's
+	// `package-manager-mise ensure-installed`) does not hold the batch back.
+	for _, app := range allApps {
+		if bootstrapsProvider(app, provider) {
+			preinstalledSnapshot[app.Name] = true
+		}
+	}
 	batchApps, _ := providerBatchEligibility(allApps, candidates, preinstalledSnapshot)
 	if len(batchApps) < 2 {
 		return nil
@@ -316,6 +324,17 @@ func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApp
 		return err
 	}
 	return si.installProviderBatch(ctx, allApps, batchApps, provider, false)
+}
+
+// bootstrapsProvider reports whether app installs provider's own tool by
+// running that provider plugin's ensure-installed command.
+func bootstrapsProvider(app types.CrossPlatformApp, provider string) bool {
+	opt := app.SelectedOption()
+	if opt.Provider != "plugin" {
+		return false
+	}
+	request, err := opt.ResolvePackages()
+	return err == nil && slices.Equal(request.Packages, []string{"package-manager-" + provider, sdk.CommandEnsureInstalled})
 }
 
 // prepareProviderSources sends one add-repository call carrying every

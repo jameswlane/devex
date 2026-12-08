@@ -147,6 +147,56 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(string(recorded[1].req.Items[0])).To(ContainSubstring(`"https://cli.github.com/packages"`))
 	})
 
+	It("installs mise tools in one plugin call when the only unfinished prerequisite is the app that bootstraps mise", func() {
+		miseTool := func(name, tool, version string, deps ...string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{
+				Name:      name,
+				DependsOn: deps,
+				Install: []types.InstallOption{{
+					Provider: "mise",
+					Config:   map[string]any{"tools": []any{map[string]any{"tool": tool, "version": version}}},
+				}},
+			}
+		}
+		apps := []types.CrossPlatformApp{
+			{Name: "mise", Install: []types.InstallOption{{
+				Provider: "plugin",
+				Config:   map[string]any{"packages": []string{"package-manager-mise", sdk.CommandEnsureInstalled}},
+			}}},
+			{Name: "Rust", Install: []types.InstallOption{{
+				Provider: "plugin",
+				Config:   map[string]any{"packages": []string{"tool-rust", "setup"}},
+			}}},
+			miseTool("Node.js", "node", "lts", "mise"),
+			miseTool("Go", "go", "latest", "mise"),
+			miseTool("Python", "python", "latest", "mise"),
+			miseTool("cargo-edit", "cargo:cargo-edit", "latest", "mise", "Rust"),
+		}
+
+		// Drive the run planner directly: test mode reports only the native
+		// package managers as installed plugins.
+		ctx := context.Background()
+		si := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
+		defer si.cancel()
+		Expect(si.preparePackageRun(ctx, apps, apps, "")).To(Succeed())
+		Expect(si.batch.batchInstalled).To(HaveKey("Node.js"))
+		Expect(si.batch.batchInstalled).To(HaveKey("Go"))
+		Expect(si.batch.batchInstalled).To(HaveKey("Python"))
+		// The mise app still runs its own lane; an app that also waits on a
+		// different unfinished prerequisite stays per-app.
+		Expect(si.batch.batchInstalled).NotTo(HaveKey("mise"))
+		Expect(si.batch.batchInstalled).NotTo(HaveKey("cargo-edit"))
+
+		var installs []sdk.Request
+		for _, call := range recorded {
+			if call.provider == "mise" && call.req.Command == sdk.CommandInstall {
+				installs = append(installs, call.req)
+			}
+		}
+		Expect(installs).To(HaveLen(1))
+		Expect(reqItemIDs(installs[0])).To(Equal([]string{"Node.js", "Go", "Python"}))
+	})
+
 	It("batches apps with config files, themes, or post-install hooks and keeps an unfinished dependency chain per app", func() {
 		apps := []types.CrossPlatformApp{
 			providerAppWithSources("GitHub CLI", "apt", []string{"gh"}, []map[string]any{
