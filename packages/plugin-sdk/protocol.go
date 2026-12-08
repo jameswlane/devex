@@ -50,6 +50,10 @@ type RequestOptions struct {
 	DryRun     bool   `json:"dry_run,omitempty"`
 	Unattended bool   `json:"unattended,omitempty"`
 	Scope      string `json:"scope,omitempty"`
+	// Offline installs artifacts only from the artifact cache (--offline).
+	Offline bool `json:"offline,omitempty"`
+	// NoCache bypasses the artifact cache (--no-cache).
+	NoCache bool `json:"no_cache,omitempty"`
 	// StrictSettings marks settings typed on a command line: the provider
 	// refuses a key it does not define instead of ignoring it.
 	StrictSettings bool `json:"strict_settings,omitempty"`
