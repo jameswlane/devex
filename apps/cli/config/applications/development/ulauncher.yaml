@@ -26,6 +26,8 @@ install:
     deb:
       packages: [ulauncher]
       url: https://github.com/Ulauncher/Ulauncher/releases/download/5.15.7/ulauncher_5.15.7_all.deb
+      verification:
+        sha256: 716efa71585a4be0d9dc6c130ff08fd04a872b63bd06de4265baaa2128868ef2
       options:
         uninstall_command: ulauncher
   - id: apt-debian

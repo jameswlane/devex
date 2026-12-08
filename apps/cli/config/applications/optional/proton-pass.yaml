@@ -11,5 +11,7 @@ install:
     deb:
       packages: [proton-pass]
       url: https://proton.me/download/pass/linux/proton-pass_1.23.1_amd64.deb
+      verification:
+        sha256: 0f83851cbf404bca00c0c647a17683a4729f30140468e775f1e580c155b81090
       options:
         uninstall_command: sudo apt remove proton-pass
