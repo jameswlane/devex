@@ -96,45 +96,10 @@ install:
     official: true
     brew:
       packages: [fastfetch]
-  - provider: pkg
-    platforms: [freebsd]
-    official: true
-    pkg:
-      packages: [fastfetch]
-      options:
-        uninstall_command: fastfetch
-  - provider: pkg_add
-    platforms: [openbsd]
-    official: true
-    pkg_add:
-      packages: [fastfetch]
-      options:
-        uninstall_command: fastfetch
-  - provider: macports
-    platforms: [macos]
-    official: true
-    macports:
-      packages: [fastfetch]
-      options:
-        uninstall_command: fastfetch
   - provider: winget
     platforms: [windows]
     official: true
     winget:
-      packages: [fastfetch]
-      options:
-        uninstall_command: fastfetch
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    scoop:
-      packages: [fastfetch]
-      options:
-        uninstall_command: fastfetch
-  - provider: chocolatey
-    platforms: [windows]
-    official: true
-    chocolatey:
       packages: [fastfetch]
       options:
         uninstall_command: fastfetch

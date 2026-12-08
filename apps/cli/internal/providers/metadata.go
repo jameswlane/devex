@@ -1,0 +1,65 @@
+package providers
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"gopkg.in/yaml.v3"
+)
+
+// metadataFile is the part of a plugin's metadata.yaml the registry serves
+// as provider metadata.
+type metadataFile struct {
+	Name       string                    `yaml:"name"`
+	Type       string                    `yaml:"type"`
+	APIVersion int                       `yaml:"api_version"`
+	Platforms  map[string]map[string]any `yaml:"platforms"`
+	Provides   []string                  `yaml:"provides"`
+	Roles      []string                  `yaml:"roles"`
+	Requires   []string                  `yaml:"requires"`
+}
+
+// ReadMetadataDir reads every <dir>/*/metadata.yaml, such as the repository's
+// packages directory, as plugin manifests. Tools that check the bundled
+// catalog without a registry use it.
+func ReadMetadataDir(dir string) (map[string]sdk.PluginMetadata, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*", "metadata.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	out := make(map[string]sdk.PluginMetadata, len(files))
+	for _, file := range files {
+		data, err := os.ReadFile(file) //nolint:gosec // dir is a trusted repository path
+		if err != nil {
+			return nil, err
+		}
+		var doc metadataFile
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		if doc.Name == "" {
+			continue
+		}
+		var platforms []string
+		for platform := range doc.Platforms {
+			platforms = append(platforms, platform)
+		}
+		sort.Strings(platforms)
+		out[doc.Name] = sdk.PluginMetadata{
+			PluginInfo: sdk.PluginInfo{
+				APIVersion: doc.APIVersion,
+				Name:       doc.Name,
+				Provides:   doc.Provides,
+				Roles:      doc.Roles,
+				Requires:   doc.Requires,
+			},
+			Platforms: osFamilies(platforms),
+			Type:      doc.Type,
+		}
+	}
+	return out, nil
+}

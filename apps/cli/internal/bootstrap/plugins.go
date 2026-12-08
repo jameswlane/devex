@@ -326,6 +326,7 @@ func (b *PluginBootstrap) InitializeWithProgress(ctx context.Context, progress s
 	if err := b.manager.DiscoverPluginsWithContext(ctx); err != nil {
 		return fmt.Errorf("failed to discover plugins: %w", err)
 	}
+	b.refreshProviders(ctx)
 
 	return nil
 }

@@ -75,14 +75,6 @@ install:
       packages: [zoxide]
       options:
         uninstall_command: zoxide
-  - provider: cargo
-    platforms: [linux]
-    official: true
-    cargo:
-      packages: [zoxide]
-      options:
-        flags: [--locked]
-        uninstall_command: zoxide
   - provider: brew
     platforms: [macos]
     official: true
@@ -94,13 +86,6 @@ install:
             fish: 'zoxide init fish | source'
     brew:
       packages: [zoxide]
-  - provider: macports
-    platforms: [macos]
-    official: true
-    macports:
-      packages: [zoxide]
-      options:
-        uninstall_command: zoxide
   - provider: winget
     platforms: [windows]
     official: true
@@ -108,17 +93,3 @@ install:
       packages: [ajeetdsouza.zoxide]
       options:
         uninstall_command: ajeetdsouza.zoxide
-  - provider: chocolatey
-    platforms: [windows]
-    official: true
-    chocolatey:
-      packages: [zoxide]
-      options:
-        uninstall_command: zoxide
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    scoop:
-      packages: [zoxide]
-      options:
-        uninstall_command: zoxide

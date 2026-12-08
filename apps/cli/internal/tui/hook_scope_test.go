@@ -32,7 +32,7 @@ var _ = Describe("Interactive hook scope", func() {
 		app := types.CrossPlatformApp{
 			Name:    "example",
 			Hooks:   types.Hooks{PostInstall: []types.InstallCommand{hook}},
-			Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "true"}}}},
+			Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "true"}}}},
 		}
 		return installer.InstallApp(ctx, app, config.CrossPlatformSettings{})
 	}

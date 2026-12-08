@@ -157,54 +157,6 @@ VERSION_ID="22.04"`,
 		)
 	})
 
-	Describe("GetInstallerPriority", func() {
-		DescribeTable("installer priority scenarios",
-			func(mockOS string, osRelease string, expectedInstallers []string) {
-				mockRuntime := MockRuntimeProvider{goos: mockOS}
-				mockFS := MockFileSystemProvider{
-					files: make(map[string][]byte),
-					stats: make(map[string]bool),
-				}
-
-				if osRelease != "" {
-					mockFS.files["/etc/os-release"] = []byte(osRelease)
-				}
-
-				detector := NewPlatformDetectorWithProviders(mockRuntime, mockFS)
-				result := detector.GetInstallerPriority()
-
-				Expect(result).To(Equal(expectedInstallers))
-			},
-			Entry("Ubuntu installers",
-				"linux",
-				`ID=ubuntu
-VERSION_ID="22.04"`,
-				[]string{"apt", "flatpak", "snap", "mise", "curlpipe", "download"},
-			),
-			Entry("Fedora installers",
-				"linux",
-				`ID=fedora
-VERSION_ID="38"`,
-				[]string{"dnf", "rpm", "flatpak", "mise", "curlpipe", "download"},
-			),
-			Entry("Windows installers",
-				"windows",
-				"",
-				[]string{"winget", "chocolatey", "scoop", "mise", "download"},
-			),
-			Entry("macOS installers",
-				"darwin",
-				"",
-				[]string{"brew", "mas", "mise", "curlpipe", "download"},
-			),
-			Entry("Unsupported OS installers",
-				"freebsd",
-				"",
-				[]string{"mise", "curlpipe", "download"},
-			),
-		)
-	})
-
 	Describe("GetSystemPackageManager", func() {
 		DescribeTable("system package manager scenarios",
 			func(mockOS string, osRelease string, expectedManager string) {

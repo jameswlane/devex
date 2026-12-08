@@ -6,105 +6,75 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// pluginInstallMethods have a package-manager plugin today. Whether that plugin
-// is downloaded doesn't matter: offline configurations stay valid.
-// Platform capabilities mirror packages/package-manager-*/metadata.yaml;
-// "plugin" runs a named plugin's own command, and that plugin decides where
-// it works.
-var pluginInstallMethods = map[string][]string{
-	"apk":      {"linux"},
-	"appimage": {"linux"},
-	"apt":      {"linux"},
-	"brew":     {"macos", "linux"},
-	"curlpipe": {"linux", "macos", "windows"},
-	"deb":      {"linux"},
-	"dnf":      {"linux"},
-	"docker":   {"linux", "macos", "windows"},
-	"emerge":   {"linux"},
-	"eopkg":    {"linux"},
-	"flatpak":  {"linux"},
-	"mise":     {"linux", "macos", "windows"},
-	"nixflake": {"linux", "macos"},
-	"nixpkgs":  {"linux", "macos"},
-	"pacman":   {"linux"},
-	"pip":      {"linux", "macos", "windows"},
-	"plugin":   {"linux", "macos", "windows"},
-	"rpm":      {"linux"},
-	"snap":     {"linux"},
-	"winget":   {"windows"},
-	"xbps":     {"linux"},
-	"yay":      {"linux"},
-	"zypper":   {"linux"},
-}
-
-// plannedInstallMethods are recognised but have no plugin yet. Entries using
-// them are well-formed; they just can't be installed until a plugin exists.
-var plannedInstallMethods = map[string]bool{
-	"asdf": true, "cargo": true, "chocolatey": true, "dmg": true, "exe": true,
-	"go": true, "macports": true, "makepkg": true, "mas": true, "msi": true,
-	"npm": true, "pkg": true, "pkg_add": true, "ports": true, "scoop": true,
-	"script": true, "yum": true,
-}
+// builtinMethods are install methods the CLI runs itself rather than through
+// a provider plugin: "plugin" runs a named plugin's own command, and that
+// plugin decides where it works; "script" runs the option's shell command.
+var builtinMethods = []string{types.InstallMethodPlugin, "script"}
 
 // InstallMethodSupport classifies an install method.
 type InstallMethodSupport int
 
 const (
-	// MethodUnknown is a typo or an unsupported method: the definition is malformed.
+	// MethodUnknown names no provider a plugin manifest declares: the
+	// definition is malformed.
 	MethodUnknown InstallMethodSupport = iota
-	// MethodPlanned is recognised but has no plugin yet.
-	MethodPlanned
-	// MethodSupported has a package-manager plugin.
+	// MethodSupported is a built-in method or a provider a plugin declares.
 	MethodSupported
 )
 
 // ClassifyInstallMethod reports whether DevEx can install with a method.
+// Providers come from plugin manifests (the cached registry index and the
+// installed plugins); see package providers.
 func ClassifyInstallMethod(method string) InstallMethodSupport {
-	switch {
-	case len(pluginInstallMethods[method]) > 0:
+	if slices.Contains(builtinMethods, method) {
 		return MethodSupported
-	case plannedInstallMethods[method]:
-		return MethodPlanned
-	default:
-		return MethodUnknown
 	}
+	if _, ok := providers.Lookup(method); ok {
+		return MethodSupported
+	}
+	return MethodUnknown
 }
 
-// SupportedInstallMethods lists install methods that have a package-manager
-// plugin. A non-empty platform (linux, macos, windows) limits the list to
-// methods the plugin supports there; all_platforms limits it to methods
+// SupportedInstallMethods lists the built-in methods and the providers plugin
+// manifests declare. A non-empty platform (linux, macos, windows) limits the
+// list to methods supported there; all_platforms limits it to methods
 // supported on all three; "" returns every method.
 func SupportedInstallMethods(platform string) []string {
 	var methods []string
-	for _, method := range sortedKeys(pluginInstallMethods) {
-		if InstallMethodSupportsPlatform(method, platform) {
+	for _, method := range append(append([]string(nil), builtinMethods...), providers.Names()...) {
+		if InstallMethodSupportsPlatform(method, platform) && !slices.Contains(methods, method) {
 			methods = append(methods, method)
 		}
 	}
+	sort.Strings(methods)
 	return methods
 }
 
-// InstallMethodSupportsPlatform reports whether a plugin-backed method can
-// install on a platform key. all_platforms requires a plugin for linux, macos
-// and windows; "" accepts any plugin-backed method. Unknown methods return
-// false; callers classify the method separately.
+// InstallMethodSupportsPlatform reports whether a method can install on a
+// platform key. all_platforms requires support for linux, macos and windows;
+// "" accepts any known method. Unknown methods return false; callers classify
+// the method separately.
 func InstallMethodSupportsPlatform(method, platform string) bool {
-	capabilities := pluginInstallMethods[method]
-	if len(capabilities) == 0 {
+	if slices.Contains(builtinMethods, method) {
+		return true
+	}
+	provider, ok := providers.Lookup(method)
+	if !ok {
 		return false
 	}
 	switch platform {
 	case "":
 		return true
 	case "all_platforms":
-		return slices.Contains(capabilities, "linux") &&
-			slices.Contains(capabilities, "macos") &&
-			slices.Contains(capabilities, "windows")
+		return provider.Supports(providers.Linux) &&
+			provider.Supports(providers.MacOS) &&
+			provider.Supports(providers.Windows)
 	default:
-		return slices.Contains(capabilities, platform)
+		return provider.Supports(platform)
 	}
 }
 
@@ -248,11 +218,11 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 			if ClassifyInstallMethod(method) == MethodUnknown {
 				errs = append(errs, ValidationError{
 					File: app.Name, Field: field + ".provider",
-					Message: fmt.Sprintf("unknown install method %q; supported methods: %s", method, strings.Join(sortedKeys(pluginInstallMethods), ", ")),
+					Message: providers.Unknown(method).Error(),
 				})
-			} else if capabilities := pluginInstallMethods[method]; len(capabilities) > 0 && len(opt.Platforms) > 0 {
+			} else if len(opt.Platforms) > 0 {
 				for _, osFamily := range optionOSFamilies(opt) {
-					if (osFamily == "linux" || osFamily == "macos" || osFamily == "windows") && !slices.Contains(capabilities, osFamily) {
+					if (osFamily == "linux" || osFamily == "macos" || osFamily == "windows") && !InstallMethodSupportsPlatform(method, osFamily) {
 						errs = append(errs, ValidationError{
 							File: app.Name, Field: field + ".provider",
 							Message: fmt.Sprintf("install method %q is incompatible with %s", method, osFamily),

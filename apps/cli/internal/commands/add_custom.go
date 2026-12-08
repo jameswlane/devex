@@ -41,6 +41,9 @@ var (
 	// Download methods need a URL plus checksum verification, which flags cannot
 	// express safely yet; they stay available by editing the YAML directly.
 	customDownloadMethods = map[string]bool{"curlpipe": true, "appimage": true}
+	// script runs a shell command, which --custom never takes as a package
+	// value; it stays available by editing the YAML directly.
+	customShellMethods = map[string]bool{"script": true}
 )
 
 // customPlatformInput is the user-supplied definition for one platform.
@@ -305,7 +308,7 @@ func validateCustomName(name string) error {
 func customSupportedMethods(platformKey string) []string {
 	var methods []string
 	for _, method := range config.SupportedInstallMethods(platformKey) {
-		if !customDownloadMethods[method] {
+		if !customDownloadMethods[method] && !customShellMethods[method] {
 			methods = append(methods, method)
 		}
 	}
@@ -318,6 +321,9 @@ func validateCustomMethod(platformKey, method string) error {
 	supported := strings.Join(customSupportedMethods(platformKey), ", ")
 	switch config.ClassifyInstallMethod(method) {
 	case config.MethodSupported:
+		if customShellMethods[method] {
+			return fmt.Errorf("%s: install method %q runs a shell command, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, supported)
+		}
 		if customDownloadMethods[method] {
 			return fmt.Errorf("%s: install method %q downloads artifacts and needs checksum verification, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, supported)
 		}
@@ -325,8 +331,6 @@ func validateCustomMethod(platformKey, method string) error {
 			return fmt.Errorf("%s: install method %q is not available on this platform; supported methods: %s", platformKey, method, supported)
 		}
 		return nil
-	case config.MethodPlanned:
-		return fmt.Errorf("%s: install method %q is planned but has no plugin yet; supported methods: %s", platformKey, method, supported)
 	default:
 		if method == "" {
 			return fmt.Errorf("%s: install method is required; supported methods: %s", platformKey, supported)

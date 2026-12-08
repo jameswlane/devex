@@ -75,25 +75,11 @@ install:
       packages: [bat]
       options:
         uninstall_command: bat
-  - provider: cargo
-    platforms: [linux]
-    official: true
-    cargo:
-      packages: [bat]
-      options:
-        uninstall_command: bat
   - provider: brew
     platforms: [macos]
     official: true
     brew:
       packages: [bat]
-  - provider: macports
-    platforms: [macos]
-    official: true
-    macports:
-      packages: [bat]
-      options:
-        uninstall_command: bat
   - provider: winget
     platforms: [windows]
     official: true
@@ -101,17 +87,3 @@ install:
       packages: [sharkdp.bat]
       options:
         uninstall_command: sharkdp.bat
-  - provider: chocolatey
-    platforms: [windows]
-    official: true
-    chocolatey:
-      packages: [bat]
-      options:
-        uninstall_command: bat
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    scoop:
-      packages: [bat]
-      options:
-        uninstall_command: bat

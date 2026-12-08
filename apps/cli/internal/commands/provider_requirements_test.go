@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -95,7 +96,10 @@ var _ = Describe("Provider requirements (#862)", func() {
 
 	It("takes the requirement from the provider, not from the catalog entry", func() {
 		pin("linux", ubuntu)
-		DeferCleanup(types.PinProviderRequirementsForTesting(map[string][]string{}))
+		// A mise plugin whose manifest requires nothing.
+		DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{
+			Name: "mise", Plugin: "package-manager-mise", Platforms: []string{"linux", "macos", "windows"}, Roles: []string{"runtimes"},
+		}))
 		Expect(selection("Node.js")).To(Equal([]string{"Node.js"}))
 	})
 
@@ -138,27 +142,6 @@ var _ = Describe("Provider requirements (#862)", func() {
 		for _, diagnostic := range result.Diagnostics {
 			Expect(diagnostic.Message).NotTo(ContainSubstring("provider requires it"), "%+v", diagnostic)
 		}
-	})
-
-	It("mirrors the first-party plugins' manifest requires", func() {
-		packages := filepath.Join("..", "..", "..", "..", "packages")
-		manifests, err := filepath.Glob(filepath.Join(packages, "package-manager-*", "metadata.yaml"))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(manifests).NotTo(BeEmpty())
-		declared := map[string][]string{}
-		for _, path := range manifests {
-			data, err := os.ReadFile(path)
-			Expect(err).NotTo(HaveOccurred())
-			var manifest struct {
-				Requires []string `yaml:"requires"`
-			}
-			Expect(yaml.Unmarshal(data, &manifest)).To(Succeed(), path)
-			if len(manifest.Requires) > 0 {
-				provider := strings.TrimPrefix(filepath.Base(filepath.Dir(path)), "package-manager-")
-				declared[provider] = manifest.Requires
-			}
-		}
-		Expect(types.ProviderRequirementsForTesting()).To(Equal(declared))
 	})
 
 	Describe("uninstall", func() {

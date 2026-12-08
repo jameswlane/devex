@@ -31,7 +31,7 @@ var _ = Describe("Installation program lifecycle", func() {
 		recorder.Script("install-result-tool", []string{"bad"}, sdktest.Response{ExitCode: 1})
 		apps := make([]types.CrossPlatformApp, 0, 3)
 		for _, name := range []string{"first", "bad", "last"} {
-			apps = append(apps, types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "install-result-tool " + name}}}}})
+			apps = append(apps, types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "install-result-tool " + name}}}}})
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

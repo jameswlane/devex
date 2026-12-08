@@ -52,6 +52,9 @@ async function recordInTransaction(
 		commitSha: payload.commitSha ?? null,
 		sdkVersion: payload.metadata.sdkVersion ?? null,
 		apiVersion: payload.metadata.apiVersion ?? null,
+		provides: payload.metadata.provides,
+		roles: payload.metadata.roles,
+		requires: payload.metadata.requires,
 		source,
 		publishedAt: new Date(payload.publishedAt),
 	};

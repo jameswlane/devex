@@ -59,7 +59,7 @@ var _ = Describe("TUI installation audit", func() {
 		installer := NewStreamingInstallerWithExecutor(nil, &MockRepository{}, ctx, executor, config.CrossPlatformSettings{})
 		DeferCleanup(installer.cancel)
 		installer.performanceAnalyzer = nil
-		app := types.CrossPlatformApp{Name: "audit-app", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "audit-tool install"}}}}}
+		app := types.CrossPlatformApp{Name: "audit-app", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "audit-tool install"}}}}}
 		err := installer.InstallApps(state.WithAuditVersion(ctx, "test-version"), []types.CrossPlatformApp{app}, config.CrossPlatformSettings{})
 		if outcome == "succeeded" {
 			Expect(err).NotTo(HaveOccurred())
@@ -96,7 +96,7 @@ var _ = Describe("TUI installation audit", func() {
 		installer := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
 		DeferCleanup(installer.cancel)
 		installer.performanceAnalyzer = nil
-		app := types.CrossPlatformApp{Name: "audit-app", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "audit-tool"}}}}}
+		app := types.CrossPlatformApp{Name: "audit-app", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "audit-tool"}}}}}
 		Expect(installer.InstallApps(context.Background(), []types.CrossPlatformApp{app}, config.CrossPlatformSettings{})).To(Succeed())
 		Expect(logs.String()).To(ContainSubstring("Installation audit write failed"))
 	})
@@ -116,7 +116,7 @@ var _ = Describe("TUI installation audit", func() {
 			Name:        "audit-app",
 			ConfigFiles: []types.ConfigFile{{Source: source, Destination: destination}},
 			Hooks:       types.Hooks{PostInstall: []types.InstallCommand{{Shell: "audit-hook"}}},
-			Install:     []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "audit-tool"}}}},
+			Install:     []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "audit-tool"}}}},
 		}
 		installer := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
 		DeferCleanup(installer.cancel)

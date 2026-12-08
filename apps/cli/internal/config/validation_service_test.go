@@ -68,21 +68,34 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 	})
-	It("reports planned methods and native dependencies as infos even in strict mode", func() {
+	It("reports native dependencies as infos even in strict mode", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{{
 			Name:      "terminal",
 			DependsOn: []string{"native-package"},
-			Install:   []types.InstallOption{{Provider: "chocolatey", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"terminal"}}}},
+			Install:   []types.InstallOption{{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"Microsoft.WindowsTerminal"}}}},
 		}}
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result.Valid).To(BeTrue())
-		Expect(result.Diagnostics).To(ContainElements(
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+		Expect(result.Diagnostics).To(ContainElement(
 			And(HaveField("Category", config.CategoryDependencyNative), HaveField("Severity", config.SeverityInfo)),
-			And(HaveField("Category", config.CategoryInstallMethodPlanned), HaveField("Severity", config.SeverityInfo)),
 		))
 		Expect(result.Warnings).To(BeZero())
-		Expect(result.Infos).To(Equal(2))
+		Expect(result.Infos).To(Equal(1))
+	})
+
+	It("rejects a provider no plugin manifest declares, naming it", func() {
+		settings.ApplicationOverrides = []types.CrossPlatformApp{{
+			Name:    "terminal",
+			Install: []types.InstallOption{{Provider: "chocolatey", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"terminal"}}}},
+		}}
+		result, err := config.ValidateConfig(context.Background(), settings, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeFalse())
+		Expect(result.Diagnostics).To(ContainElement(And(
+			HaveField("Category", config.CategoryInstallMethodUnknown),
+			HaveField("Message", ContainSubstring(`unknown provider "chocolatey"`)),
+		)))
 	})
 
 	It("validates every runtime schema in the source config tree strictly", func() {

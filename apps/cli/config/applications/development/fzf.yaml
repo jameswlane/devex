@@ -86,13 +86,6 @@ install:
             fish: 'fzf --fish | source'
     brew:
       packages: [fzf]
-  - provider: macports
-    platforms: [macos]
-    official: true
-    macports:
-      packages: [fzf]
-      options:
-        uninstall_command: fzf
   - provider: winget
     platforms: [windows]
     official: true
@@ -100,17 +93,3 @@ install:
       packages: [junegunn.fzf]
       options:
         uninstall_command: junegunn.fzf
-  - provider: chocolatey
-    platforms: [windows]
-    official: true
-    chocolatey:
-      packages: [fzf]
-      options:
-        uninstall_command: fzf
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    scoop:
-      packages: [fzf]
-      options:
-        uninstall_command: fzf

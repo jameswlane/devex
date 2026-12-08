@@ -24,6 +24,9 @@ function plugin(name: string, overrides: Record<string, unknown> = {}) {
 		conflicts: [],
 		sdkVersion: null,
 		apiVersion: null,
+		provides: [],
+		roles: [],
+		requires: [],
 		githubUrl: null,
 		githubPath: `packages/${name}`,
 		downloadCount: 0,
@@ -120,5 +123,35 @@ describe("RegistryTransformationService release_tag (#497)", () => {
 			"packages/tool-git/v1.0.0-recorded",
 			"packages/tool-shell/v2.1.0",
 		]);
+	});
+
+	it("serves provider metadata under the plugin manifest's names (#865)", async () => {
+		const { RegistryTransformationService } = await import(
+			"../../lib/transformation-service"
+		);
+		const service = new RegistryTransformationService();
+
+		const [mise, apt] = await service.transformPlugins([
+			plugin("package-manager-mise", {
+				apiVersion: "2",
+				provides: ["mise"],
+				roles: ["runtimes"],
+				requires: ["mise"],
+			}),
+			plugin("package-manager-apt", { apiVersion: "v1" }),
+		] as never);
+
+		expect(mise).toMatchObject({
+			api_version: 2,
+			provides: ["mise"],
+			roles: ["runtimes"],
+			requires: ["mise"],
+		});
+		expect(apt).toMatchObject({
+			api_version: null,
+			provides: [],
+			roles: [],
+			requires: [],
+		});
 	});
 });

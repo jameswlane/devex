@@ -49,7 +49,7 @@ var _ = Describe("Application config_files lifecycle", func() {
 					Name:        "config-test",
 					ConfigFiles: []types.ConfigFile{{Source: "$CONFIG_TEST_HOME/source", Destination: "~/.config/example/config"}},
 					Install: []types.InstallOption{{
-						Provider: "generic",
+						Provider: "script",
 						Config:   map[string]any{"packages": []string{"config-test"}},
 					}},
 				}

@@ -30,6 +30,14 @@ export interface PluginResponse {
 	binaries: Record<string, PlatformBinary>;
 	sdkVersion?: string | null;
 	apiVersion?: string | null;
+	/** apiVersion as an integer, as plugin manifests declare it. */
+	api_version: number | null;
+	/** Install providers the plugin provides (#865). */
+	provides: string[];
+	/** Stack roles those providers fill. */
+	roles: string[];
+	/** Catalog apps that install the providers' own tool. */
+	requires: string[];
 	release_tag: string;
 	githubPath?: string | null;
 	downloadCount: number;

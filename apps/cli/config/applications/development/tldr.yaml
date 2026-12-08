@@ -76,32 +76,11 @@ install:
       packages: [tldr]
       options:
         uninstall_command: tldr
-  - provider: npm
-    platforms: [linux]
-    official: true
-    npm:
-      packages: [tldr]
-      options:
-        uninstall_command: tldr
-  - provider: cargo
-    platforms: [linux]
-    official: true
-    cargo:
-      packages: [tealdeer]
-      options:
-        uninstall_command: tealdeer
   - provider: brew
     platforms: [macos]
     official: true
     brew:
       packages: [tldr]
-  - provider: macports
-    platforms: [macos]
-    official: true
-    macports:
-      packages: [tldr]
-      options:
-        uninstall_command: tldr
   - provider: winget
     platforms: [windows]
     official: true
@@ -109,17 +88,3 @@ install:
       packages: [tldr-pages.tlrc]
       options:
         uninstall_command: tldr-pages.tlrc
-  - provider: chocolatey
-    platforms: [windows]
-    official: true
-    chocolatey:
-      packages: [tldr]
-      options:
-        uninstall_command: tldr
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    scoop:
-      packages: [tldr]
-      options:
-        uninstall_command: tldr

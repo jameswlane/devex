@@ -155,6 +155,9 @@ export function metadataFromYaml(plugin, doc, repo) {
 			doc.sdk_version === undefined ? undefined : String(doc.sdk_version),
 		apiVersion:
 			doc.api_version === undefined ? undefined : String(doc.api_version),
+		provides: strings(doc.provides),
+		roles: strings(doc.roles),
+		requires: strings(doc.requires),
 		dependencies: strings(doc.dependencies),
 		conflicts: strings(doc.conflicts),
 	};

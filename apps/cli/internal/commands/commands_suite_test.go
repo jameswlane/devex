@@ -45,3 +45,9 @@ var _ = BeforeEach(func() {
 	security.ResetOrgPolicyCache()
 	DeferCleanup(func() { security.SystemOrgPolicyPath = previous; security.ResetOrgPolicyCache() })
 })
+
+// Providers come from plugin manifests; specs read the repository's own
+// (packages/*/metadata.yaml), never a registry cache or the network.
+var _ = BeforeEach(func() {
+	DeferCleanup(testhelper.PinFirstPartyProviders())
+})

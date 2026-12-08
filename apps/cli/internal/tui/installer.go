@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/performance"
 	progresspkg "github.com/jameswlane/devex/apps/cli/internal/progress"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -1070,12 +1071,12 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	}
 }
 
-// unsupportedInstallMethod rejects a package manager without a plugin
+// unsupportedInstallMethod rejects a method no plugin manifest provides
 // (scoop, chocolatey), so its package name is never run as a shell command;
 // the plain install path rejects it the same way. script keeps the shell path.
 func unsupportedInstallMethod(method string) error {
-	if method != "script" && config.ClassifyInstallMethod(method) == config.MethodPlanned {
-		return fmt.Errorf("install method '%s' is not supported on this platform", method)
+	if config.ClassifyInstallMethod(method) == config.MethodUnknown {
+		return providers.Unknown(method)
 	}
 	return nil
 }

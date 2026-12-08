@@ -92,6 +92,12 @@ export const releasePayloadSchema = z.object({
 		distributions: z.array(z.string().min(1).max(50)).max(100).optional(),
 		sdkVersion: z.string().max(50).optional(),
 		apiVersion: z.string().max(50).optional(),
+		/** Install providers the plugin provides, e.g. ["apt"]. */
+		provides: z.array(z.string().min(1).max(50)).max(50).default([]),
+		/** Stack roles those providers fill, e.g. ["system-packages"]. */
+		roles: z.array(z.string().min(1).max(50)).max(50).default([]),
+		/** Catalog apps that install the providers' own tool, e.g. ["mise"]. */
+		requires: z.array(z.string().min(1).max(100)).max(50).default([]),
 		dependencies: z.array(z.string()).default([]),
 		conflicts: z.array(z.string()).default([]),
 	}),

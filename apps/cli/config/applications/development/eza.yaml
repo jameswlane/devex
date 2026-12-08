@@ -58,20 +58,6 @@ install:
       packages: [eza]
       options:
         uninstall_command: eza
-  - provider: pkg
-    platforms: [freebsd]
-    official: true
-    pkg:
-      packages: [eza]
-      options:
-        uninstall_command: eza
-  - provider: pkg_add
-    platforms: [openbsd]
-    official: true
-    pkg_add:
-      packages: [eza]
-      options:
-        uninstall_command: eza
   - provider: nixpkgs
     platforms: [nixos]
     official: true
@@ -91,17 +77,3 @@ install:
       packages: [eza-community.eza]
       options:
         uninstall_command: eza-community.eza
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    scoop:
-      packages: [eza]
-      options:
-        uninstall_command: eza
-  - provider: cargo
-    platforms: [linux, windows]
-    official: true
-    cargo:
-      packages: [eza]
-      options:
-        uninstall_command: eza

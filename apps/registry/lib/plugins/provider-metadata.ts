@@ -1,0 +1,34 @@
+/**
+ * Provider metadata a plugin's metadata.yaml declares (#865). The CLI reads
+ * install providers, their stack roles and requirements from these fields
+ * instead of keeping its own list, so they are served under the same
+ * snake_case names as the plugin manifest (`--plugin-info`).
+ */
+export interface ProviderMetadata {
+	api_version: number | null;
+	provides: string[];
+	roles: string[];
+	requires: string[];
+}
+
+/** The integer protocol version, or null when none or not an integer. */
+export function apiVersionNumber(
+	apiVersion: string | null | undefined,
+): number | null {
+	if (!apiVersion || !/^\d+$/.test(apiVersion.trim())) return null;
+	return Number.parseInt(apiVersion.trim(), 10);
+}
+
+export function providerMetadata(row: {
+	apiVersion: string | null;
+	provides?: string[] | null;
+	roles?: string[] | null;
+	requires?: string[] | null;
+}): ProviderMetadata {
+	return {
+		api_version: apiVersionNumber(row.apiVersion),
+		provides: row.provides ?? [],
+		roles: row.roles ?? [],
+		requires: row.requires ?? [],
+	};
+}

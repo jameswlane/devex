@@ -222,6 +222,9 @@ apiVersion: ignored
 					"https://github.com/jameswlane/devex/tree/main/packages/package-manager-apt",
 				repository: "https://github.com/jameswlane/devex",
 				platforms: ["macos", "linux"],
+				provides: [],
+				roles: [],
+				requires: [],
 				dependencies: [],
 				conflicts: [],
 			});

@@ -199,7 +199,7 @@ var _ = Describe("Setup failure regressions", func() {
 			installCmd = "cmd /c exit 0"
 		}
 		app := types.CrossPlatformApp{Name: "fd-find", Install: []types.InstallOption{{
-			Provider: "generic",
+			Provider: "script",
 			Config:   map[string]any{"options": map[string]any{"command": installCmd}},
 			Hooks:    types.Hooks{PostInstall: []types.InstallCommand{{Shell: "false"}}},
 		}}}

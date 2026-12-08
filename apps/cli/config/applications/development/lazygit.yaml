@@ -130,16 +130,6 @@ install:
         - git
     brew:
       packages: [lazygit]
-  - provider: macports
-    platforms: [macos]
-    official: true
-    hooks:
-      pre_install:
-        - shell: sudo port install lazygit
-    macports:
-      packages: [lazygit]
-      options:
-        uninstall_command: lazygit
   - provider: winget
     platforms: [windows]
     official: true
@@ -151,20 +141,3 @@ install:
       packages: [JesseDuffield.lazygit]
       options:
         uninstall_command: JesseDuffield.lazygit
-  - provider: chocolatey
-    platforms: [windows]
-    official: true
-    chocolatey:
-      packages: [lazygit]
-      options:
-        uninstall_command: lazygit
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    hooks:
-      pre_install:
-        - shell: scoop bucket add extras
-    scoop:
-      packages: [lazygit]
-      options:
-        uninstall_command: lazygit

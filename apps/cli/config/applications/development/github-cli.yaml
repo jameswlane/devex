@@ -92,18 +92,6 @@ install:
       packages: [github-cli]
       options:
         uninstall_command: github-cli
-  - provider: pkg
-    platforms: [freebsd]
-    pkg:
-      packages: [gh]
-      options:
-        uninstall_command: gh
-  - provider: pkg_add
-    platforms: [openbsd]
-    pkg_add:
-      packages: [github-cli]
-      options:
-        uninstall_command: github-cli
   - provider: nixpkgs
     platforms: [nixos]
     nixpkgs:
@@ -121,12 +109,6 @@ install:
     official: true
     brew:
       packages: [gh]
-  - provider: macports
-    platforms: [macos]
-    macports:
-      packages: [gh]
-      options:
-        uninstall_command: gh
   - provider: winget
     platforms: [windows]
     official: true
@@ -134,15 +116,3 @@ install:
       packages: [GitHub.cli]
       options:
         uninstall_command: GitHub.cli
-  - provider: chocolatey
-    platforms: [windows]
-    chocolatey:
-      packages: [gh]
-      options:
-        uninstall_command: gh
-  - provider: scoop
-    platforms: [windows]
-    scoop:
-      packages: [gh]
-      options:
-        uninstall_command: gh
