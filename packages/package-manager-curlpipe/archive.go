@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+// releaseArchiveSuffixes are the tarball formats a curlpipe url may name
+// instead of an install script.
+var releaseArchiveSuffixes = []string{".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar"}
+
+// isReleaseArchive reports whether url names a release tarball rather than an
+// install script.
+func isReleaseArchive(source string) bool {
+	parsed, err := url.Parse(source)
+	if err != nil {
+		return false
+	}
+	name := strings.ToLower(path.Base(parsed.Path))
+	for _, suffix := range releaseArchiveSuffixes {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseArchiveHosts are the sources a release archive may come from. The
+// archive is unpacked with elevated privileges, so --force does not widen it.
+var releaseArchiveHosts = []string{"github.com"}
+
+// Seams for tests.
+var (
+	runArchiveCommand = func(ctx context.Context, name string, args ...string) (string, error) {
+		return sdk.ExecCommandOutputWithContext(ctx, name, args...)
+	}
+	runInstallCommand = func(ctx context.Context, userScope bool, name string, args ...string) error {
+		scope := sdk.ScopeSystem
+		if userScope {
+			scope = sdk.ScopeUser
+		}
+		return sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: scope}, name, args...)
+	}
+	downloadArtifact = func(ctx context.Context, source, destination string) error {
+		return sdk.ExecCommandWithContext(ctx, false, "curl", "-fsSL", "-o", destination, "--", source)
+	}
+)
+
+// validateReleaseArchive checks an archive item before anything is downloaded.
+func validateReleaseArchive(r resolvedCurlpipe) error {
+	if r.destination == "" || !filepath.IsAbs(r.destination) {
+		return fmt.Errorf("release archive for %s needs an absolute destination, got %q", r.id, r.destination)
+	}
+	if r.installedBinary != "" && (strings.ContainsAny(r.installedBinary, `/\`) || r.installedBinary == "." || r.installedBinary == "..") {
+		return fmt.Errorf("installed_binary for %s must be a file name, got %q", r.id, r.installedBinary)
+	}
+	if r.extractPath != "" {
+		clean := path.Clean(r.extractPath)
+		if path.IsAbs(r.extractPath) || clean == ".." || strings.HasPrefix(clean, "../") {
+			return fmt.Errorf("extract_path for %s must stay inside the archive, got %q", r.id, r.extractPath)
+		}
+	}
+	// The archive is unpacked with elevated privileges, so it must be pinned.
+	if r.verification.SHA256 == "" && r.verification.SignatureURL == "" {
+		return fmt.Errorf("release archive for %s needs verification.sha256 or verification.signature_url", r.id)
+	}
+	parsed, err := url.Parse(r.url)
+	if err != nil || parsed.Scheme != "https" {
+		return fmt.Errorf("release archive URL for %s must use https: %q", r.id, r.url)
+	}
+	if !slices.Contains(releaseArchiveHosts, parsed.Hostname()) {
+		return fmt.Errorf("release archive host %s for %s is not trusted (allowed: %s)", parsed.Hostname(), r.id, strings.Join(releaseArchiveHosts, ", "))
+	}
+	return nil
+}
+
+// installReleaseArchive downloads and verifies a release tarball, then
+// installs it into destination. When the archive holds installed_binary at its
+// top level (or under extract_path), only that executable is installed into
+// destination (for example /usr/local/bin). Otherwise the whole archive, or
+// its extract_path directory, is extracted into destination (for example
+// /opt), keeping its runtime files next to the binary.
+func installReleaseArchive(ctx context.Context, cc *sdk.CommandContext, r resolvedCurlpipe) error {
+	if err := validateReleaseArchive(r); err != nil {
+		return err
+	}
+	parsed, _ := url.Parse(r.url)
+	name := path.Base(parsed.Path)
+
+	workDir, err := os.MkdirTemp("", "devex-archive-*")
+	if err != nil {
+		return fmt.Errorf("failed to create archive work directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(workDir) }()
+	archive := filepath.Join(workDir, name)
+	if err := os.WriteFile(archive, nil, 0o600); err != nil {
+		return err
+	}
+	verified, err := sdk.FetchArtifact(ctx, r.url, archive, r.verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
+		if err := downloadArtifact(ctx, source, destination); err != nil {
+			return fmt.Errorf("failed to download %s: %w", source, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
+
+	listing, err := runArchiveCommand(ctx, "tar", "-tf", archive)
+	if err != nil {
+		return fmt.Errorf("failed to read archive %s: %w: %s", name, err, strings.TrimSpace(listing))
+	}
+	// Link members could redirect later writes outside the destination.
+	verbose, err := runArchiveCommand(ctx, "tar", "-tvf", archive)
+	if err != nil {
+		return fmt.Errorf("failed to read archive %s: %w: %s", name, err, strings.TrimSpace(verbose))
+	}
+	for _, line := range strings.Split(verbose, "\n") {
+		if strings.HasPrefix(line, "l") || strings.HasPrefix(line, "h") {
+			return fmt.Errorf("archive %s contains a link member, which is not supported: %s", name, strings.TrimSpace(line))
+		}
+	}
+	prefix := ""
+	if r.extractPath != "" {
+		prefix = path.Clean(r.extractPath)
+	}
+	wantBinary := ""
+	if r.installedBinary != "" {
+		wantBinary = path.Join(prefix, r.installedBinary)
+	}
+	binaryEntry := ""
+	var prefixEntries []string
+	for _, entry := range strings.Split(strings.TrimSpace(listing), "\n") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		clean := path.Clean(entry)
+		if path.IsAbs(entry) || clean == ".." || strings.HasPrefix(clean, "../") {
+			return fmt.Errorf("archive %s contains an unsafe path %q", name, entry)
+		}
+		if wantBinary != "" && clean == wantBinary {
+			binaryEntry = entry
+		}
+		if prefix != "" && (clean == prefix || strings.HasPrefix(clean, prefix+"/")) {
+			prefixEntries = append(prefixEntries, entry)
+		}
+	}
+
+	if err := runInstallCommand(ctx, r.userScope, "mkdir", "-p", r.destination); err != nil {
+		return fmt.Errorf("failed to create %s: %w", r.destination, err)
+	}
+
+	if binaryEntry != "" {
+		extractDir := filepath.Join(workDir, "extract")
+		if err := os.Mkdir(extractDir, 0o700); err != nil {
+			return err
+		}
+		if output, err := runArchiveCommand(ctx, "tar", "-xf", archive, "-C", extractDir, "--", binaryEntry); err != nil {
+			return fmt.Errorf("failed to extract %s: %w: %s", r.installedBinary, err, strings.TrimSpace(output))
+		}
+		binary := filepath.Join(extractDir, filepath.FromSlash(wantBinary))
+		if info, err := os.Lstat(binary); err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("archive entry %s is not a regular file", wantBinary)
+		}
+		cc.Progress(r.id, fmt.Sprintf("Installing %s into %s", r.installedBinary, r.destination), 80)
+		if err := runInstallCommand(ctx, r.userScope, "install", "-m", "0755", binary, filepath.Join(r.destination, r.installedBinary)); err != nil {
+			return fmt.Errorf("failed to install %s into %s: %w", r.installedBinary, r.destination, err)
+		}
+		return nil
+	}
+
+	if prefix != "" && len(prefixEntries) == 0 {
+		return fmt.Errorf("archive %s has no %s", name, prefix)
+	}
+	cc.Progress(r.id, fmt.Sprintf("Extracting %s into %s", name, r.destination), 80)
+	tarArgs := []string{"--no-same-owner", "-xf", archive, "-C", r.destination}
+	if runtime.GOOS == "linux" {
+		// GNU tar only: keep the existing destination's mode and owner.
+		tarArgs = append([]string{"--no-overwrite-dir"}, tarArgs...)
+	}
+	if prefix != "" {
+		// Drop the extract_path directories so its contents land in destination.
+		tarArgs = append(tarArgs, fmt.Sprintf("--strip-components=%d", len(strings.Split(prefix, "/"))), "--", prefix)
+	}
+	if err := runInstallCommand(ctx, r.userScope, "tar", tarArgs...); err != nil {
+		return fmt.Errorf("failed to extract %s into %s: %w", name, r.destination, err)
+	}
+	return nil
+}

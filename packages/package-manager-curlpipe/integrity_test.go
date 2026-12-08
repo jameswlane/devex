@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
@@ -30,56 +31,74 @@ var _ = Describe("Script integrity before execution", func() {
 		}
 	})
 
-	It("executes a verified private handoff without downloading", func() {
-		file, err := os.CreateTemp(GinkgoT().TempDir(), "cached-*")
-		Expect(err).NotTo(HaveOccurred())
-		_, err = file.WriteString("echo fixture\n")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(file.Close()).To(Succeed())
+	It("runs a script pinned by SHA256 from the artifact cache without downloading", func() {
+		script := []byte("echo fixture\n")
+		digest := fmt.Sprintf("%x", sha256.Sum256(script))
+		cacheDir := GinkgoT().TempDir()
+		DeferCleanup(sdk.SetArtifactDirsForTesting(cacheDir, GinkgoT().TempDir()))
+		Expect(os.WriteFile(filepath.Join(cacheDir, digest), script, 0o600)).To(Succeed())
 		req := sdktest.NewRequest(sdk.CommandInstall).
-			Item(sdk.PackagesItem{
-				ID:       "https://get.docker.com",
-				Packages: []string{"https://get.docker.com"},
-				Options: map[string]any{
-					"artifact_path": file.Name(),
-					"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("echo fixture\n"))),
-				},
+			Item(main.CurlpipeItem{
+				PackagesItem: sdk.PackagesItem{ID: "docker"},
+				URL:          "https://get.docker.com",
+				Verification: sdk.ArtifactVerification{SHA256: digest},
 			}).Build()
-		_, err = sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
+		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("curl")).To(BeEmpty())
 		Expect(recorder.Calls("bash")).To(HaveLen(1))
 	})
 
-	It("rejects corrupt handoffs before execution without downloading", func() {
-		file, err := os.CreateTemp(GinkgoT().TempDir(), "cached-*")
-		Expect(err).NotTo(HaveOccurred())
-		_, err = file.WriteString("corrupt")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(file.Close()).To(Succeed())
+	It("downloads again when the cached script no longer matches its pin", func() {
+		script := []byte("echo fixture\n")
+		digest := fmt.Sprintf("%x", sha256.Sum256(script))
+		cacheDir := GinkgoT().TempDir()
+		DeferCleanup(sdk.SetArtifactDirsForTesting(cacheDir, GinkgoT().TempDir()))
+		Expect(os.WriteFile(filepath.Join(cacheDir, digest), []byte("corrupt"), 0o600)).To(Succeed())
 		req := sdktest.NewRequest(sdk.CommandInstall).
-			Item(sdk.PackagesItem{
-				ID:       "https://get.docker.com",
-				Packages: []string{"https://get.docker.com"},
-				Options: map[string]any{
-					"artifact_path": file.Name(),
-					"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("expected"))),
-				},
+			Item(main.CurlpipeItem{
+				PackagesItem: sdk.PackagesItem{ID: "docker"},
+				URL:          "https://get.docker.com",
+				Verification: sdk.ArtifactVerification{SHA256: digest},
 			}).Build()
-		_, err = sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
-		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
+		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("curl")).To(HaveLen(1))
+		Expect(os.ReadFile(filepath.Join(cacheDir, digest))).To(Equal(script))
+	})
+
+	It("refuses an offline install it cannot serve from the cache", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(main.CurlpipeItem{
+				PackagesItem: sdk.PackagesItem{ID: "docker"},
+				URL:          "https://get.docker.com",
+				Verification: sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("x")))},
+			}).Build()
+		req.Options.Offline = true
+		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring("offline artifact cache miss")))
 		Expect(recorder.Calls("curl")).To(BeEmpty())
+		Expect(recorder.Calls("bash")).To(BeEmpty())
+	})
+
+	It("refuses a signature that does not verify before running the script", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(main.CurlpipeItem{
+				PackagesItem: sdk.PackagesItem{ID: "docker"},
+				URL:          "https://get.docker.com",
+				Verification: sdk.ArtifactVerification{SignatureURL: "https://get.docker.com/install.sig"},
+			}).Build()
+		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring("download integrity verification failed")))
 		Expect(recorder.Calls("bash")).To(BeEmpty())
 	})
 
 	It("rejects a mismatched digest before requesting script execution", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).
-			Item(sdk.PackagesItem{
-				ID:       "https://get.docker.com",
-				Packages: []string{"https://get.docker.com"},
-				Options: map[string]any{
-					"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte("other"))),
-				},
+			Item(main.CurlpipeItem{
+				PackagesItem: sdk.PackagesItem{ID: "docker"},
+				URL:          "https://get.docker.com",
+				Verification: sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("other")))},
 			}).Build()
 		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
@@ -88,12 +107,10 @@ var _ = Describe("Script integrity before execution", func() {
 
 	It("accepts a matching digest", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).
-			Item(sdk.PackagesItem{
-				ID:       "https://get.docker.com",
-				Packages: []string{"https://get.docker.com"},
-				Options: map[string]any{
-					"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte("echo fixture\n"))),
-				},
+			Item(main.CurlpipeItem{
+				PackagesItem: sdk.PackagesItem{ID: "docker"},
+				URL:          "https://get.docker.com",
+				Verification: sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("echo fixture\n")))},
 			}).Build()
 		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
