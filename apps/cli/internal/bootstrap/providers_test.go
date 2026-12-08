@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -78,6 +79,27 @@ var _ = Describe("Providers from the plugin registry (#865)", func() {
 			return err
 		})).To(Succeed())
 		Expect(written).To(BeEmpty(), "reading providers writes no plugin state")
+	})
+
+	It("reads the registry again when the cached index is stale, and falls back to it when the registry cannot be read", func() {
+		path, err := testhelper.SeedProviderIndex(testhelper.ProfileEnv(home))
+		Expect(err).NotTo(HaveOccurred())
+		data, err := os.ReadFile(path) //nolint:gosec // test cache path
+		Expect(err).NotTo(HaveOccurred())
+		var cached sdk.PluginRegistry
+		Expect(json.Unmarshal(data, &cached)).To(Succeed())
+		cached.LastUpdated = time.Now().Add(-2 * time.Hour)
+		data, err = json.Marshal(cached)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(path, data, 0o600)).To(Succeed())
+
+		bootstrap.ReloadProvidersForTesting()
+		Expect(config.ClassifyInstallMethod("fakepm")).To(Equal(config.MethodSupported), "a provider published after the cache was written")
+		Expect(requests.Load()).To(Equal(int32(1)))
+
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", "http://127.0.0.1:1")
+		bootstrap.ReloadProvidersForTesting()
+		Expect(config.ClassifyInstallMethod("apt")).To(Equal(config.MethodSupported), "the stale cache still names apt")
 	})
 
 	It("reads providers from the cached index offline, and names a provider it does not declare", func() {

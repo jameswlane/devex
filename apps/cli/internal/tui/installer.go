@@ -1062,18 +1062,33 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		}
 		args := strings.Join(append(append([]string{}, req.Options...), req.Packages...), " ")
 		return si.executePackageManagerInstall(ctx, app, opt, args)
+	case "script":
+		return si.executeCommandStream(ctx, opt.InstallCommand())
 	default:
 		if err := unsupportedInstallMethod(opt.Provider); err != nil {
 			return err
 		}
-		// Generic command execution
-		return si.executeCommandStream(ctx, opt.InstallCommand())
+		// Any other provider a plugin manifest declares installs through
+		// that plugin, under the install deadline, as on the plain install
+		// path; only script runs a shell command.
+		timeout := si.config.InstallationTimeout
+		if timeout <= 0 {
+			timeout = DefaultInstallerConfig().InstallationTimeout
+		}
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		command := ""
+		packages := opt.Packages()
+		if len(packages) == 0 {
+			command = opt.InstallCommand()
+		}
+		return installPackagesWithPlugin(ctx, opt.Provider, command, packages, opt.Flags())
 	}
 }
 
 // unsupportedInstallMethod rejects a method no plugin manifest provides
 // (scoop, chocolatey), so its package name is never run as a shell command;
-// the plain install path rejects it the same way. script keeps the shell path.
+// the plain install path rejects it the same way.
 func unsupportedInstallMethod(method string) error {
 	if config.ClassifyInstallMethod(method) == config.MethodUnknown {
 		return providers.Unknown(method)

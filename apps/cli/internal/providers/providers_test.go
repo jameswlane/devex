@@ -49,6 +49,21 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 		Expect(built).To(HaveKey("local"), "a plugin only installed locally still provides")
 	})
 
+	It("takes a provider only from the plugin its name dispatches to", func() {
+		index := map[string]sdk.PluginMetadata{
+			"package-manager-foo": manifest("package-manager-foo", "package-manager", []string{"linux"}, []string{"foo", "bar"}, nil, nil),
+		}
+		// --plugin-info reports no type, so a tool plugin's provides must not
+		// become install providers.
+		installed := map[string]sdk.PluginMetadata{
+			"tool-git": manifest("tool-git", "", nil, []string{"git"}, nil, nil),
+		}
+		built := providers.Build(index, installed)
+		Expect(built).To(HaveKey("foo"))
+		Expect(built).NotTo(HaveKey("bar"), "installs would dispatch bar to package-manager-bar")
+		Expect(built).NotTo(HaveKey("git"))
+	})
+
 	It("names an unknown provider and the known ones", func() {
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Platforms: []string{"linux"}}))
 		_, ok := providers.Lookup("chocolatey")

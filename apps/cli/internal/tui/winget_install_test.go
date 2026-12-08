@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -70,6 +71,13 @@ var _ = Describe("Interactive winget install", func() {
 			Expect(install(types.InstallOption{Provider: method, Config: map[string]any{"packages": []string{"lazydocker"}}})).To(MatchError(ContainSubstring("unknown provider \"" + method + "\"")))
 		}
 		Expect(requests).To(BeEmpty())
+		Expect(executor.GetCommands()).To(BeEmpty())
+	})
+
+	It("sends a newly declared provider's packages to its plugin instead of running them (#865)", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"}}))
+		Expect(install(types.InstallOption{Provider: "fakepm", Config: map[string]any{"packages": []string{"fake-tool"}}})).To(Succeed())
+		Expect(requests).To(Equal([]request{{method: "fakepm", packages: []string{"fake-tool"}, deadline: true}}))
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 

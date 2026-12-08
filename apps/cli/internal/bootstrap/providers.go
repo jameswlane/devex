@@ -17,16 +17,21 @@ import (
 // no index is cached.
 const providerIndexTimeout = 30 * time.Second
 
+// providerIndexMaxAge is how old a cached index may be before an online
+// lookup reads the registry again; the plugin downloader keeps its cache
+// for the same hour in production.
+const providerIndexMaxAge = time.Hour
+
 func init() {
 	providers.SetIndexLoader(loadProviderIndex)
 }
 
 // loadProviderIndex returns the plugin manifests providers are read from: the
-// registry index the plugin downloader caches. When the cache declares no
-// providers (none yet, or one fetched before the registry served them) it
-// reads the index from the registry once, in memory: lookups never write
-// plugin state, so previews and read-only commands stay free of it. Offline,
-// or with plugin downloads disabled, it uses the cache alone; a provider no
+// registry index the plugin downloader caches. When that cache declares no
+// providers or is older than providerIndexMaxAge, it reads the index from the
+// registry once, in memory: lookups never write plugin state, so previews and
+// read-only commands stay free of it. Offline, with plugin downloads disabled
+// or when the registry cannot be read, it uses the cache alone; a provider no
 // manifest declares is then reported as unknown by name.
 func loadProviderIndex() (map[string]sdk.PluginMetadata, error) {
 	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
@@ -35,50 +40,52 @@ func loadProviderIndex() (map[string]sdk.PluginMetadata, error) {
 	}
 	cacheDir := filepath.Join(sdk.PathsForHome(identity.HomeDir).Cache, "plugins")
 	cached := readCachedRegistry(cacheDir)
-	if len(providers.Build(cached, nil)) > 0 || viper.GetBool("offline") || viper.GetBool("skip-plugin-download") {
-		return cached, nil
+	usable := len(providers.Build(cached.Plugins, nil)) > 0
+	if viper.GetBool("offline") || viper.GetBool("skip-plugin-download") ||
+		(usable && time.Since(cached.LastUpdated) < providerIndexMaxAge) {
+		return cached.Plugins, nil
 	}
 	client, err := sdk.NewRegistryClient(sdk.RegistryConfig{
 		BaseURL: GetRegistryURL(),
 		Timeout: providerIndexTimeout,
 		Logger:  NewSDKLoggerAdapter(true),
 	})
-	if err != nil {
-		return cached, err
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), providerIndexTimeout)
+		defer cancel()
+		var registry *sdk.PluginRegistry
+		if registry, err = client.GetRegistry(ctx); err == nil {
+			return registry.Plugins, nil
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), providerIndexTimeout)
-	defer cancel()
-	registry, err := client.GetRegistry(ctx)
-	if err != nil {
-		return cached, err
+	if usable {
+		return cached.Plugins, nil
 	}
-	return registry.Plugins, nil
+	return cached.Plugins, err
 }
 
 // readCachedRegistry reads the registry index cache, whatever its age: an old
 // index still names the providers that existed when it was fetched.
-func readCachedRegistry(cacheDir string) map[string]sdk.PluginMetadata {
+func readCachedRegistry(cacheDir string) sdk.PluginRegistry {
+	var registry sdk.PluginRegistry
 	data, err := os.ReadFile(filepath.Join(cacheDir, "registry.json")) //nolint:gosec // the CLI's own cache path
 	if err != nil {
-		return nil
+		return registry
 	}
-	var registry sdk.PluginRegistry
 	if json.Unmarshal(data, &registry) != nil {
-		return nil
+		return sdk.PluginRegistry{}
 	}
-	return registry.Plugins
+	return registry
 }
 
 // refreshProviders points provider lookups at what this bootstrap knows: the
 // registry index it may just have fetched and the plugins it discovered.
 func (b *PluginBootstrap) refreshProviders(ctx context.Context) {
-	providers.SetIndexLoader(loadProviderIndex)
-	providers.SetInstalled(b.manager.ListPluginsWithContext(ctx))
+	providers.Refresh(loadProviderIndex, b.manager.ListPluginsWithContext(ctx))
 }
 
 // ReloadProvidersForTesting makes the next provider lookup read the registry
 // index again, with no installed plugins.
 func ReloadProvidersForTesting() {
-	providers.SetInstalled(nil)
-	providers.SetIndexLoader(loadProviderIndex)
+	providers.Refresh(loadProviderIndex, nil)
 }

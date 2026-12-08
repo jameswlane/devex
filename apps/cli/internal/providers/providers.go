@@ -26,6 +26,10 @@ const (
 // PackageManagerType is the plugin type whose provides are install providers.
 const PackageManagerType = "package-manager"
 
+// PluginPrefix starts the name of every provider plugin: the CLI dispatches
+// provider apt to plugin package-manager-apt.
+const PluginPrefix = PackageManagerType + "-"
+
 // Provider is one install provider and what its plugin's manifest declares.
 type Provider struct {
 	// Name is the value catalog entries use in `provider:`.
@@ -76,6 +80,17 @@ func SetIndex(index map[string]sdk.PluginMetadata) {
 	defer state.mu.Unlock()
 	state.index = index
 	state.loaded = true
+	state.catalog = nil
+}
+
+// Refresh sets the index loader and the installed manifests together, so no
+// lookup builds providers from one without the other.
+func Refresh(loader IndexLoader, installed map[string]sdk.PluginMetadata) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.loader = loader
+	state.loaded = false
+	state.installed = installed
 	state.catalog = nil
 }
 
@@ -165,20 +180,18 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 	for _, name := range sortedKeys(merged) {
 		metadata := merged[name]
 		// Desktop and tool plugins provide things too (gnome, git), but only a
-		// package manager installs catalog entries. --plugin-info reports no
-		// type, so a plugin only installed locally counts as one.
+		// package manager installs catalog entries.
 		if metadata.Type != "" && metadata.Type != PackageManagerType {
 			continue
 		}
 		platforms := osFamilies(metadata.Platforms)
 		for _, provided := range metadata.Provides {
 			key := normalize(provided)
-			if key == "" {
-				continue
-			}
-			if _, taken := out[key]; taken {
-				// Two plugins providing one name: the first by plugin name wins,
-				// so the choice does not depend on map order.
+			// Installs dispatch provider X to plugin package-manager-X, so a
+			// plugin provides only the name its own plugin name carries. This
+			// also keeps tool and desktop plugins, whose --plugin-info reports
+			// no type, from declaring install providers.
+			if key == "" || normalize(name) != PluginPrefix+key {
 				continue
 			}
 			out[key] = Provider{
