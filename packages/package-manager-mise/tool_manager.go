@@ -464,6 +464,15 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		}
 		return results, nil
 	}
+	if len(targets) == 0 {
+		// Every tool is a kept prerequisite runtime: nothing of these items' own
+		// to upgrade, and a bare `mise upgrade` would upgrade everything.
+		results := make([]sdk.Result, 0, len(resolved))
+		for _, item := range resolved {
+			results = append(results, sdk.Result{Item: item.id, Status: sdk.StatusSkipped})
+		}
+		return results, nil
+	}
 	if err := m.checkAvailable(); err != nil {
 		return nil, err
 	}
@@ -597,7 +606,7 @@ func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	results := make([]sdk.Result, 0, len(resolved))
 	for _, item := range resolved {
 		allInstalled := true
-		for _, spec := range item.primary {
+		for _, spec := range item.allSpecs {
 			if !specIsInstalled(installed, spec) {
 				allInstalled = false
 				break

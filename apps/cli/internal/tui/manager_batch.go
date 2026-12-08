@@ -303,7 +303,8 @@ func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApp
 	// The provider's plugin installs its own tool before it installs items, so
 	// an in-run dependency on the app that bootstraps that tool (mise's
 	// `package-manager-mise ensure-installed`) does not hold the batch back.
-	for _, app := range allApps {
+	// Only an allowed bootstrap app with nothing to run before it qualifies.
+	for _, app := range allowedApps {
 		if bootstrapsProvider(app, provider) {
 			preinstalledSnapshot[app.Name] = true
 		}
@@ -330,7 +331,8 @@ func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApp
 // running that provider plugin's ensure-installed command.
 func bootstrapsProvider(app types.CrossPlatformApp, provider string) bool {
 	opt := app.SelectedOption()
-	if opt.Provider != "plugin" {
+	if opt.Provider != "plugin" || len(app.DependsOn) > 0 || len(opt.DependsOn) > 0 ||
+		len(app.Hooks.PreInstall) > 0 || len(opt.Hooks.PreInstall) > 0 {
 		return false
 	}
 	request, err := opt.ResolvePackages()

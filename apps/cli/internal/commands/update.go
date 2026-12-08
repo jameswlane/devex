@@ -397,6 +397,10 @@ func reinstallTargets(opt types.InstallOption) ([]string, string, error) {
 
 // maintenanceNativeCommands documents the audited plugin contracts.
 func maintenanceNativeCommands(op packageMaintenanceOperation) []string {
+	if len(op.items) > 0 {
+		// The plugin builds the native command from structured items itself.
+		return nil
+	}
 	commands := map[string][]string{
 		"apt:update": {"apt-get update"}, "dnf:update": {"dnf makecache --assumeyes"},
 		"zypper:update": {"zypper --non-interactive refresh"}, "xbps:update": {"xbps-install --sync"},
@@ -406,7 +410,6 @@ func maintenanceNativeCommands(op packageMaintenanceOperation) []string {
 		"xbps:upgrade": {"xbps-install --yes --update"}, "eopkg:upgrade": {"eopkg upgrade --yes-all"},
 		"snap:upgrade": {"snap refresh"}, "nixpkgs:upgrade": {"nix-env --upgrade"}, "mas:upgrade": {"mas upgrade"},
 		"winget:update": {"winget source update"}, "winget:upgrade": {"winget upgrade"},
-		"mise:upgrade": {"mise upgrade"},
 	}
 	result := append([]string(nil), commands[op.manager+":"+op.args[0]]...)
 	if op.manager == "apt" && interaction.IsInteractiveMode() {
@@ -414,7 +417,7 @@ func maintenanceNativeCommands(op packageMaintenanceOperation) []string {
 			result[i] = strings.Replace(result[i], "apt-get update", "apt update", 1)
 		}
 	}
-	if len(op.args) > 1 && len(result) > 0 && len(op.items) == 0 {
+	if len(op.args) > 1 && len(result) > 0 {
 		for _, pkg := range op.args[1:] {
 			result[len(result)-1] += " " + strconv.Quote(pkg)
 		}

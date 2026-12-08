@@ -163,6 +163,27 @@ var _ = Describe("Tool Manager", func() {
 		})
 	})
 
+	Describe("items whose tools are all kept or absent", func() {
+		It("removes nothing and upgrades nothing when every tool is a kept runtime", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			item := main.MiseItem{ID: "Runtime only", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24", KeepOnUninstall: true}}}
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, item))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			resp, err = sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUpgrade, item))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Runtime only", Status: sdk.StatusSkipped}}))
+			Expect(recorder.Calls("mise")).To(BeEmpty())
+		})
+
+		It("rejects a catalog item with an empty tools list instead of reading its id as a tool", func() {
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Item(map[string]any{"id": "python", "tools": []any{}}).Build())
+			Expect(err).To(MatchError(ContainSubstring("lists no tools")))
+		})
+	})
+
 	Describe("upgrade", func() {
 		It("upgrades multiple structured items in one mise upgrade call without upgrading keep_on_uninstall runtimes", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
@@ -216,6 +237,20 @@ var _ = Describe("Tool Manager", func() {
 			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
 				{Args: []string{"ls", "--installed", "--json"}},
 			}))
+		})
+
+		It("reports an item not installed when its kept runtime is missing", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			recorder.Script("mise", []string{"ls", "--installed", "--json"}, sdktest.Response{
+				Stdout: `{"npm:@google/gemini-cli":[{"version":"0.2.0","requested_version":"latest","installed":true}]}`,
+			})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled,
+				main.MiseItem{ID: "Gemini CLI", Tools: []main.MiseToolSpec{
+					{Tool: "node", Version: "24", KeepOnUninstall: true},
+					{Backend: "npm", Tool: "@google/gemini-cli", Version: "latest"},
+				}}))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Gemini CLI", Status: sdk.StatusNotInstalled}}))
 		})
 
 		It("reports not_installed without error when mise is absent", func() {

@@ -113,6 +113,9 @@ func (i MiseItem) itemID() string {
 // item.ID when invoked via positional CLI operands (`devex plugin run` or
 // template plugin steps).
 func (i MiseItem) resolveTools() ([]MiseToolSpec, error) {
+	if i.Tools != nil && len(i.Tools) == 0 {
+		return nil, fmt.Errorf("item %q lists no tools", i.ID)
+	}
 	if len(i.Tools) > 0 {
 		for _, spec := range i.Tools {
 			if err := validateMiseToolSpec(spec); err != nil {
@@ -131,9 +134,8 @@ func (i MiseItem) resolveTools() ([]MiseToolSpec, error) {
 	return nil, fmt.Errorf("no tools specified")
 }
 
-// primaryTools returns the tools owned by this item (excluding prerequisite
-// runtimes marked keep_on_uninstall). When every tool is marked
-// keep_on_uninstall, all tools are returned so operations still have a target.
+// primaryTools returns the tools owned by this item, excluding prerequisite
+// runtimes marked keep_on_uninstall. It is empty when every tool is kept.
 func (i MiseItem) primaryTools() ([]MiseToolSpec, error) {
 	all, err := i.resolveTools()
 	if err != nil {
@@ -144,9 +146,6 @@ func (i MiseItem) primaryTools() ([]MiseToolSpec, error) {
 		if !spec.KeepOnUninstall {
 			primary = append(primary, spec)
 		}
-	}
-	if len(primary) == 0 {
-		return all, nil
 	}
 	return primary, nil
 }
