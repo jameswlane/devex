@@ -1,6 +1,7 @@
 name: MongoDB
 description: MongoDB document database
 category: Databases
+role: system-packages
 default: false
 install:
   - provider: docker

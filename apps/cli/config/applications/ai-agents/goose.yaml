@@ -1,6 +1,7 @@
 name: Goose
 description: Open-source extensible AI coding agent CLI
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

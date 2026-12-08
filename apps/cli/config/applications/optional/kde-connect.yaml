@@ -1,6 +1,7 @@
 name: KDE Connect
 description: Integrate Android/iOS devices with your desktop
 category: Optional Apps
+role: desktop-apps
 desktop_environments:
   - kde
   - gnome

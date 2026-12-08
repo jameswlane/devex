@@ -17,7 +17,7 @@ func NewAPTPlugin() *APTInstaller {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "apt", "debian", "ubuntu", "linux"},
 		Provides:    []string{"apt"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{

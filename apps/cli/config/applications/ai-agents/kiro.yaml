@@ -2,6 +2,7 @@
 name: Kiro
 description: Amazon's agentic IDE with spec-driven development (VS Code based)
 category: AI Code Editors
+role: desktop-apps
 default: false
 desktop_environments:
   - graphical

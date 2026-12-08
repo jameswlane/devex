@@ -32,7 +32,7 @@ api_version: 2
 provides:
   - nixpkgs
 roles:
-  - package-manager
+  - system-packages
 requires: []
 schemas: []
 # Dependencies & Conflicts

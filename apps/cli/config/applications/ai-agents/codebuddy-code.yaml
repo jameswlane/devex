@@ -1,6 +1,7 @@
 name: Codebuddy Code
 description: Tencent Cloud's terminal AI coding agent
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

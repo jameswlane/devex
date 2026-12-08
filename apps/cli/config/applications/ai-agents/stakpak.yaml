@@ -2,6 +2,7 @@
 name: Stakpak
 description: Open-source DevOps AI coding agent CLI written in Rust
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

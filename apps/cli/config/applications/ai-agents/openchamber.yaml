@@ -2,6 +2,7 @@
 name: OpenChamber
 description: Multi-platform web, desktop, and mobile agentic workspace built on OpenCode
 category: AI Agent Harnesses
+role: js-packages
 default: false
 desktop_environments:
   - all

@@ -2,6 +2,7 @@
 name: Autohand Code
 description: Open-source terminal-native AI coding agent supporting 15+ model providers
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

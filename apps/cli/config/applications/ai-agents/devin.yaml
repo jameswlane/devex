@@ -2,6 +2,7 @@
 name: Devin
 description: Cognition's terminal AI coding agent CLI with local and Devin Cloud workflows
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

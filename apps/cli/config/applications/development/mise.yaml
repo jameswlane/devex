@@ -2,6 +2,7 @@
 name: mise
 description: Development environment manager for programming languages and tools
 category: Development Tools
+role: system-packages
 default: false
 desktop_environments:
   - all

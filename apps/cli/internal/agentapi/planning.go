@@ -204,11 +204,36 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 	warnings = append(warnings, osWarnings...)
 	warnings = append(warnings, headlessWarnings...)
 	warnings = append(warnings, prereqWarnings...)
+	if !r.SkipChannels && r.RecordedChannel == nil {
+		warnings = append(warnings, stackNotes(expanded, filtered, planChannelPreferences(r), prereqPrefs)...)
+	}
 	return SelectionResult{
 		Apps:     expanded,
 		Settings: s,
 		Warnings: warnings,
 	}, nil
+}
+
+// stackNotes says, for every app in the plan, when the stack's provider for
+// its role has no option for it here so stack.default placed it. Requested
+// apps resolved with rootPrefs; dependencies and prerequisites with
+// addedPrefs, as expansion resolved them.
+func stackNotes(planned, requested []types.CrossPlatformApp, rootPrefs, addedPrefs channels.Preferences) []string {
+	isRequested := map[string]bool{}
+	for _, app := range requested {
+		isRequested[normalizeInstallLookup(app.Name)] = true
+	}
+	var notes []string
+	for _, app := range planned {
+		prefs := addedPrefs
+		if isRequested[normalizeInstallLookup(app.Name)] {
+			prefs = rootPrefs
+		}
+		if note := channels.StackNote(app, prefs); note != "" {
+			notes = append(notes, note)
+		}
+	}
+	return notes
 }
 
 // SelectApplications is the shared CLI install execution and planning

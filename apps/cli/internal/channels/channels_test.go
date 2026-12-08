@@ -74,12 +74,12 @@ var _ = Describe("Channel resolution", func() {
 		Expect(selected).To(Equal(app))
 	})
 
-	It("applies explicit channel override above per-app and global order", func() {
+	It("applies explicit channel override above per-app and the stack", func() {
 		app := newKimi()
 		prefs := channels.Preferences{
 			Channel:     "mise",
 			AppChannels: map[string]string{"kimi code": "curlpipe"},
-			Order:       []string{"official"},
+			Stack:       channels.Stack{Default: []string{"official"}},
 		}
 		selected, ch, err := channels.Resolve(app, prefs, "")
 		Expect(err).NotTo(HaveOccurred())
@@ -87,11 +87,12 @@ var _ = Describe("Channel resolution", func() {
 		Expect(selected.SelectedOption().Provider).To(Equal("mise"))
 	})
 
-	It("applies per-app config override by name or slug above global order", func() {
+	It("applies per-app config override by name or slug above the stack", func() {
 		app := newKimi()
+		app.Role = "js-packages"
 		prefs := channels.Preferences{
 			AppChannels: map[string]string{"kimi-code": "mise"},
-			Order:       []string{"official"},
+			Stack:       channels.Stack{Roles: map[string]string{"js-packages": "curlpipe"}, Default: []string{"official"}},
 		}
 		selected, ch, err := channels.Resolve(app, prefs, "")
 		Expect(err).NotTo(HaveOccurred())
@@ -99,26 +100,60 @@ var _ = Describe("Channel resolution", func() {
 		Expect(selected.SelectedOption().Provider).To(Equal("mise"))
 	})
 
-	It("picks the first offered and available entry from channel_order", func() {
+	It("uses the stack entry for the app's role above stack.default", func() {
 		app := newKimi()
+		app.Role = "runtimes"
 		prefs := channels.Preferences{
-			Order: []string{"dnf-fedora", "brew", "mise", "official"},
+			Stack: channels.Stack{Roles: map[string]string{"runtimes": "mise"}, Default: []string{"official"}},
 		}
 		selected, ch, err := channels.Resolve(app, prefs, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("mise"))
 		Expect(selected.SelectedOption().Provider).To(Equal("mise"))
+		Expect(channels.StackNote(app, prefs)).To(BeEmpty())
 	})
 
-	It("supports 'official' in channel_order and explicit overrides", func() {
+	It("falls back to stack.default when the app has no option for its role's provider, and says so", func() {
 		app := newKimi()
-		selected, ch, err := channels.Resolve(app, channels.Preferences{Order: []string{"official", "mise"}}, "")
+		app.Role = "runtimes"
+		prefs := channels.Preferences{
+			Stack: channels.Stack{Roles: map[string]string{"runtimes": "brew"}, Default: []string{"dnf", "mise"}},
+		}
+		_, ch, err := channels.Resolve(app, prefs, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ch).To(Equal("mise"))
+		Expect(channels.StackNote(app, prefs)).To(Equal("Kimi Code has no brew option for the runtimes role here; falling back to stack.default"))
+		// An explicit choice decides before the stack, so the plan says nothing.
+		Expect(channels.StackNote(app, channels.Preferences{Channel: "mise", Stack: prefs.Stack})).To(BeEmpty())
+	})
+
+	It("ignores the role entries for apps of other roles", func() {
+		app := newKimi()
+		app.Role = "js-packages"
+		selected, ch, err := channels.Resolve(app, channels.Preferences{Stack: channels.Stack{Roles: map[string]string{"runtimes": "mise"}}}, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ch).To(Equal("curlpipe"))
+		Expect(selected).To(Equal(app))
+	})
+
+	It("selects a system-packages provider for native", func() {
+		app := newKimi()
+		app.Install = append(app.Install, types.InstallOption{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"kimi-code"}}})
+		app.Role = "runtimes"
+		_, ch, err := channels.Resolve(app, channels.Preferences{Stack: channels.Stack{Roles: map[string]string{"runtimes": "native"}}}, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ch).To(Equal("apt"))
+	})
+
+	It("supports 'official' in stack.default", func() {
+		app := newKimi()
+		selected, ch, err := channels.Resolve(app, channels.Preferences{Stack: channels.Stack{Default: []string{"official", "mise"}}}, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("curlpipe"))
 		Expect(selected.SelectedOption().Official).To(BeTrue())
 	})
 
-	It("skips 'official' in channel_order when no available channel has official: true, while keeping explicit --channel official fallback", func() {
+	It("skips 'official' in stack.default when no available channel has official: true, while keeping explicit --channel official fallback", func() {
 		unofficialApp := types.CrossPlatformApp{
 			Name: "ToolNoOfficial",
 			Install: []types.InstallOption{
@@ -127,7 +162,7 @@ var _ = Describe("Channel resolution", func() {
 			},
 		}
 
-		selected, ch, err := channels.Resolve(unofficialApp, channels.Preferences{Order: []string{"official", "mise"}}, "")
+		selected, ch, err := channels.Resolve(unofficialApp, channels.Preferences{Stack: channels.Stack{Default: []string{"official", "mise"}}}, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("mise"))
 		Expect(selected.SelectedOption().Provider).To(Equal("mise"))
@@ -139,12 +174,66 @@ var _ = Describe("Channel resolution", func() {
 		Expect(explicitSelected.SelectedOption().Provider).To(Equal("apt"))
 	})
 
-	It("falls back to default when no channel_order entry matches", func() {
+	It("falls back to the catalog's first option when no stack entry matches", func() {
 		app := newGit()
-		selected, ch, err := channels.Resolve(app, channels.Preferences{Order: []string{"mise", "brew"}}, "")
+		app.Role = "system-packages"
+		prefs := channels.Preferences{Stack: channels.Stack{Roles: map[string]string{"system-packages": "brew"}, Default: []string{"mise"}}}
+		selected, ch, err := channels.Resolve(app, prefs, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ch).To(Equal("apt"))
 		Expect(selected).To(Equal(app))
+		_, _, configured := channels.ConfiguredChannel(app, prefs)
+		Expect(configured).To(BeFalse())
+	})
+
+	It("reports which config chose a channel", func() {
+		app := newKimi()
+		app.Role = "runtimes"
+		prefs := channels.Preferences{Stack: channels.Stack{Roles: map[string]string{"runtimes": "mise"}}}
+		ch, source, ok := channels.ConfiguredChannel(app, prefs)
+		Expect(ok).To(BeTrue())
+		Expect(ch).To(Equal("mise"))
+		Expect(source).To(Equal("stack"))
+
+		prefs.AppChannels = map[string]string{"kimi code": "curlpipe"}
+		ch, source, ok = channels.ConfiguredChannel(app, prefs)
+		Expect(ok).To(BeTrue())
+		Expect(ch).To(Equal("curlpipe"))
+		Expect(source).To(Equal("channels"))
+	})
+
+	Describe("stack validation", func() {
+		It("accepts providers that declare the role, official and native", func() {
+			stack, err := channels.ParseStack(map[string]any{
+				"runtimes":        "mise",
+				"system-packages": "native",
+				"desktop-apps":    "Official",
+				"default":         []any{"official", "apt"},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stack.Roles).To(Equal(map[string]string{"runtimes": "mise", "system-packages": "native", "desktop-apps": "official"}))
+			Expect(stack.Default).To(Equal([]string{"official", "apt"}))
+			Expect(stack.Validate()).To(Succeed())
+		})
+
+		It("rejects a provider that does not declare the role", func() {
+			stack, err := channels.ParseStack(map[string]any{"runtimes": "apt", "vcs-host": "github"})
+			Expect(err).NotTo(HaveOccurred())
+			err = stack.Validate()
+			Expect(err).To(MatchError(ContainSubstring(`stack.runtimes: provider "apt" does not declare the "runtimes" role (providers that declare it: mise; or use official or native)`)))
+			Expect(err).To(MatchError(ContainSubstring(`stack.vcs-host: provider "github" does not declare the "vcs-host" role (no provider declares it; or use official or native)`)))
+		})
+
+		It("rejects malformed entries", func() {
+			_, err := channels.ParseStack([]any{"mise"})
+			Expect(err).To(MatchError(ContainSubstring("stack must be a map")))
+			_, err = channels.ParseStack(map[string]any{"runtimes": []any{"mise"}})
+			Expect(err).To(MatchError(ContainSubstring("stack.runtimes must name one provider")))
+			_, err = channels.ParseStack(map[string]any{"default": map[string]any{"runtimes": "mise"}})
+			Expect(err).To(MatchError(ContainSubstring("stack.default must be a list of providers")))
+			_, err = channels.ParseStack(map[string]any{"default": []any{"official", 3}})
+			Expect(err).To(MatchError(ContainSubstring("stack.default entries must be provider names")))
+		})
 	})
 
 	It("fails with all failing apps when ResolveAll applies --channel across multiple apps", func() {
@@ -163,7 +252,7 @@ var _ = Describe("Channel resolution", func() {
 		prefs := channels.Preferences{
 			Channel:     "mise",
 			AppChannels: map[string]string{"kimi code": "mise"},
-			Order:       []string{"mise"},
+			Stack:       channels.Stack{Default: []string{"mise"}},
 		}
 		selected, ch, err := channels.Resolve(app, prefs, "curlpipe")
 		Expect(err).NotTo(HaveOccurred())
@@ -401,15 +490,16 @@ var _ = Describe("Channel resolution", func() {
 	})
 
 	Describe("PreferencesFromViper", func() {
-		It("reads channel, channels map, and comma-separated or slice channel_order", func() {
+		It("reads channel, channels map, and the stack with a comma-separated or list default", func() {
 			viper.Set("channel", "mise")
 			viper.Set("channels", map[string]any{"Kimi Code": "curlpipe"})
-			viper.Set("channel_order", "official, mise, brew")
+			viper.Set("stack", map[string]any{"runtimes": "mise", "default": "official, mise, brew"})
 
 			prefs := channels.PreferencesFromViper()
 			Expect(prefs.Channel).To(Equal("mise"))
 			Expect(prefs.AppChannels).To(HaveKeyWithValue("kimi code", "curlpipe"))
-			Expect(prefs.Order).To(Equal([]string{"official", "mise", "brew"}))
+			Expect(prefs.Stack.Roles).To(Equal(map[string]string{"runtimes": "mise"}))
+			Expect(prefs.Stack.Default).To(Equal([]string{"official", "mise", "brew"}))
 		})
 	})
 })

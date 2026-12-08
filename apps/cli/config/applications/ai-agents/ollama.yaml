@@ -1,6 +1,7 @@
 name: Ollama
 description: Run large language models locally with a systemd service and GPU acceleration
 category: Local Models
+role: system-packages
 default: false
 desktop_environments:
   - all

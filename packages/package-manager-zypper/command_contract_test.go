@@ -81,7 +81,7 @@ var _ = Describe("ZYPPER command contracts", func() {
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Name).To(Equal("package-manager-zypper"))
 		Expect(info.Provides).To(Equal([]string{"zypper"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(Equal([]string{"system-packages"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 	})
 

@@ -2,6 +2,7 @@
 name: Claude Squad
 description: Terminal TUI for managing multiple AI coding agents in isolated tmux sessions and Git worktrees
 category: AI Agent Harnesses
+role: system-packages
 default: false
 desktop_environments:
   - all

@@ -1,6 +1,7 @@
 name: ca-certificates
 description: Common CA certificates
 category: Dependency
+role: system-packages
 install:
   - provider: apt
     platforms: [linux]

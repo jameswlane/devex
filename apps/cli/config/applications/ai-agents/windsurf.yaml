@@ -1,6 +1,7 @@
 name: Windsurf
 description: AI code editor (now Devin Desktop) with Cascade agentic workflows
 category: AI Code Editors
+role: desktop-apps
 default: false
 desktop_environments:
   - graphical

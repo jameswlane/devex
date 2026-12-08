@@ -1,6 +1,7 @@
 name: PostgreSQL
 description: PostgreSQL relational database system
 category: Databases
+role: system-packages
 default: false
 install:
   - provider: docker

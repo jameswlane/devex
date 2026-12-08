@@ -24,7 +24,7 @@ api_version: 2
 provides:
   - emerge
 roles:
-  - package-manager
+  - system-packages
 requires: []
 schemas: []
 # Dependencies & Conflicts

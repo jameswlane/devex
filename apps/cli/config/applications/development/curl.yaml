@@ -1,6 +1,7 @@
 name: curl
 description: A tool to transfer data from or to a server
 category: Dependency
+role: system-packages
 default: false
 desktop_environments:
   - all

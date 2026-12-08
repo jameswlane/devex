@@ -1,6 +1,7 @@
 name: Qoder CLI
 description: Qoder AI's agentic terminal coding assistant
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

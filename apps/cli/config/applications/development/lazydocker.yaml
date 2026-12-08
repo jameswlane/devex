@@ -1,6 +1,7 @@
 name: LazyDocker
 description: A simple terminal UI for both docker and docker-compose
 category: Development Tools
+role: system-packages
 default: false
 desktop_environments:
   - all

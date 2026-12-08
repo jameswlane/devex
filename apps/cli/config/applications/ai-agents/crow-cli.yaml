@@ -2,6 +2,7 @@
 name: crow-cli
 description: Minimal ACP-native AI coding agent with persistent SQL session storage
 category: AI Coding Agents
+role: python-packages
 default: false
 desktop_environments:
   - all

@@ -1,6 +1,7 @@
 name: Zed
 description: High-performance, multiplayer code editor written in Rust with integrated AI workflows
 category: AI Code Editors
+role: desktop-apps
 default: false
 desktop_environments:
   - graphical

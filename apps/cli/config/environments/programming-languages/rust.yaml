@@ -1,6 +1,7 @@
 name: Rust
 description: Rust programming language
 category: Programming Languages
+role: runtimes
 default: false
 install:
   - provider: mise

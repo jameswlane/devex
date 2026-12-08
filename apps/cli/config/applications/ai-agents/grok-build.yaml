@@ -1,6 +1,7 @@
 name: Grok Build
 description: xAI's terminal coding agent and CLI
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

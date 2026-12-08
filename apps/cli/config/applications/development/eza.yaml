@@ -1,6 +1,7 @@
 name: Eza
 description: A modern alternative to ls
 category: System Utilities
+role: system-packages
 default: true
 desktop_environments:
   - all

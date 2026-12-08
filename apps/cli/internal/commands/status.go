@@ -229,6 +229,11 @@ func runStatus(repo types.Repository, settings config.CrossPlatformSettings, app
 		reason := unresolvedChannelReason(repo, settings, app)
 		if reason != "" {
 			appStatus.Issues = []string{"Recorded install channel cannot be resolved: " + reason}
+		} else if note := channelDriftNote(repo, settings, app.Name); note != "" {
+			appStatus.Issues = append(appStatus.Issues, note)
+			if appStatus.Status == "healthy" {
+				appStatus.Status = "warning"
+			}
 		}
 
 		// Attempt fixes if requested; nothing can be repaired on a channel
@@ -305,6 +310,21 @@ func unresolvedChannelReason(repo types.Repository, settings config.CrossPlatfor
 	}
 	if _, _, err := channels.StatusDefinition(repo, types.CrossPlatformApp{}, false, app.Name); err != nil {
 		return err.Error()
+	}
+	return ""
+}
+
+// channelDriftNote reports when name's recorded install channel differs
+// from the one the user's config (channels: or stack:) now chooses.
+func channelDriftNote(repo types.Repository, settings config.CrossPlatformSettings, name string) string {
+	if repo == nil {
+		return ""
+	}
+	normalized := normalizeInstallLookup(name)
+	for _, entry := range settings.GetAllApps() {
+		if normalizeInstallLookup(entry.Name) == normalized {
+			return channels.DriftNote(repo, entry, channels.PreferencesFromViper())
+		}
 	}
 	return ""
 }
@@ -587,9 +607,10 @@ func outputTable(results []status.AppStatus, verbose bool) {
 			issueStr,
 		)
 
-		// Show details in verbose mode
-		if verbose && len(result.Issues) > 0 {
-			for _, issue := range result.Issues {
+		// Show details in verbose mode; a channel the config no longer
+		// chooses is shown either way, since only the user can act on it.
+		for _, issue := range result.Issues {
+			if verbose || channels.IsDriftNote(issue) {
 				fmt.Printf("  • %s\n", issue)
 			}
 		}

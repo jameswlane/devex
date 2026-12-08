@@ -2,6 +2,7 @@
 name: GLM Agent
 description: Zhipu GLM models as an Agent Client Protocol agent (community, stefandevo)
 category: AI Agent Connectors
+role: js-packages
 default: false
 desktop_environments:
   - all

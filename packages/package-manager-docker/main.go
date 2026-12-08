@@ -18,7 +18,6 @@ func NewDockerPlugin() *DockerInstaller {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "docker", "containers", "linux"},
 		Provides:    []string{"docker"},
-		Roles:       []string{"package-manager"},
 		Requires:    []string{"docker"},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

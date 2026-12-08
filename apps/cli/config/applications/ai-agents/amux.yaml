@@ -4,6 +4,7 @@
 name: amux
 description: Self-hosted Rust + SQLite agent control plane with a shared Kanban task board, web dashboard, and mobile apps
 category: AI Agent Harnesses
+role: system-packages
 default: false
 desktop_environments:
   - all

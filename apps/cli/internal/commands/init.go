@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -32,6 +33,8 @@ type InitConfig struct {
 	Environment  EnvironmentConfig  `yaml:"environment"`
 	System       SystemConfig       `yaml:"system"`
 	Desktop      DesktopConfig      `yaml:"desktop,omitempty"`
+	// Stack is written to the user config.yaml, where install reads it.
+	Stack channels.Stack `yaml:"stack,omitempty"`
 }
 
 // PlatformConfig represents platform detection results
@@ -81,6 +84,15 @@ type ProfileTemplate struct {
 	// Template is the lifecycle template that installs this profile. It is set
 	// for profiles built from template metadata (see availableProfiles).
 	Template string
+	// Stack picks install providers by app role for this profile.
+	Stack channels.Stack
+}
+
+// officialStack installs runtimes through mise and everything else through
+// the vendor-documented option.
+var officialStack = channels.Stack{
+	Roles:   map[string]string{"runtimes": "mise"},
+	Default: []string{channels.SelectorOfficial},
 }
 
 // profileTemplates are the profiles that have no lifecycle template. DevOps,
@@ -94,6 +106,7 @@ var profileTemplates = []ProfileTemplate{
 		Categories:  []string{"development", "database", "container"},
 		Languages:   []string{"node", "python", "go"},
 		Tools:       []string{"docker", "git", "vscode", "postgresql", "redis"},
+		Stack:       officialStack,
 	},
 	{
 		Name:        "backend",
@@ -101,6 +114,7 @@ var profileTemplates = []ProfileTemplate{
 		Categories:  []string{"development", "database", "container"},
 		Languages:   []string{"go", "python", "rust"},
 		Tools:       []string{"docker", "git", "postgresql", "redis", "rabbitmq"},
+		Stack:       officialStack,
 	},
 	{
 		Name:        "frontend",
@@ -108,6 +122,7 @@ var profileTemplates = []ProfileTemplate{
 		Categories:  []string{"development", "browser"},
 		Languages:   []string{"node", "typescript"},
 		Tools:       []string{"git", "vscode", "chrome", "firefox-developer"},
+		Stack:       officialStack,
 	},
 	{
 		Name:        "minimal",
@@ -115,6 +130,7 @@ var profileTemplates = []ProfileTemplate{
 		Categories:  []string{"development"},
 		Languages:   []string{},
 		Tools:       []string{"git", "vim"},
+		Stack:       channels.Stack{Default: []string{channels.SelectorOfficial}},
 	},
 	{
 		Name:        "custom",
@@ -265,6 +281,7 @@ func runInteractiveInit(settings config.CrossPlatformSettings, repo types.Reposi
 	selectedProfile := profiles[profileChoice-1]
 	config.Profile = selectedProfile.Name
 	config.Template = selectedProfile.Template
+	config.Stack = selectedProfile.Stack
 
 	// If not custom, apply profile defaults
 	if selectedProfile.Name != "custom" {
@@ -409,6 +426,7 @@ func initWithProfile(profileName string, settings config.CrossPlatformSettings, 
 	config := InitConfig{
 		Profile:  selectedProfile.Name,
 		Template: selectedProfile.Template,
+		Stack:    selectedProfile.Stack,
 		Platform: PlatformConfig{
 			OS:           p.OS,
 			Distribution: p.Distribution,
@@ -732,6 +750,12 @@ func saveInitConfig(config InitConfig, settings config.CrossPlatformSettings, fo
 	// Create basic configuration files if they don't exist
 	if err := createDefaultConfigs(configDir, config, force); err != nil {
 		return fmt.Errorf("failed to create default configs: %w", err)
+	}
+
+	if !config.Stack.IsEmpty() {
+		if err := channels.SaveStack(settings.HomeDir, config.Stack); err != nil {
+			return fmt.Errorf("failed to save the profile's stack: %w", err)
+		}
 	}
 
 	// Create new version after successful initialization

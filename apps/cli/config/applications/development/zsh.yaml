@@ -1,6 +1,7 @@
 name: zsh
 description: A powerful shell with many features
 category: System Utilities
+role: shell
 default: false
 install:
   - provider: apt

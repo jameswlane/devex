@@ -1,6 +1,7 @@
 name: Bubblewrap
 description: Unprivileged sandboxing tool used by Linux coding agent harnesses
 category: Dependency
+role: system-packages
 default: false
 desktop_environments:
   - all

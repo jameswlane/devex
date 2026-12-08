@@ -17,7 +17,7 @@ func NewMisePlugin() *MisePlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "mise", "tools", "development", "version-manager"},
 		Provides:    []string{"mise"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"runtimes"},
 		Requires:    []string{"mise"},
 		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{

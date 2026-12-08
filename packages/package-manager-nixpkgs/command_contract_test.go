@@ -71,7 +71,7 @@ var _ = Describe("NIXPKGS command contracts", func() {
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Name).To(Equal("package-manager-nixpkgs"))
 		Expect(info.Provides).To(Equal([]string{"nixpkgs"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(Equal([]string{"system-packages"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 	})
 

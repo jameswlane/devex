@@ -1,6 +1,7 @@
 name: fast-agent
 description: MCP-native AI coding agent and workflow CLI
 category: AI Coding Agents
+role: python-packages
 default: false
 desktop_environments:
   - all

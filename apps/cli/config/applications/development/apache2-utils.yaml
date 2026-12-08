@@ -1,6 +1,7 @@
 name: apache2-utils
 description: Apache HTTP Server utilities (htpasswd, ab, etc.)
 category: Utilities
+role: system-packages
 default: true
 desktop_environments:
   - all

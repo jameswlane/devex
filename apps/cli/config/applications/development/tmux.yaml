@@ -1,6 +1,7 @@
 name: tmux
 description: Terminal multiplexer used by coding agent harnesses to manage background sessions
 category: Dependency
+role: system-packages
 default: false
 desktop_environments:
   - all

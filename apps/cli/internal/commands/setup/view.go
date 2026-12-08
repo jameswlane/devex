@@ -87,6 +87,9 @@ func (m *SetupModel) View() string {
 			s += "\nPress Enter to continue with setup."
 		}
 
+	case StepStack:
+		return m.renderStack()
+
 	case StepDesktopApps:
 		if len(m.system.desktopApps) == 0 {
 			// Skip desktop apps if none available, go to next step

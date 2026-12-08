@@ -61,6 +61,7 @@ func profileFromTemplateSpec(spec templates.TemplateSpec) ProfileTemplate {
 		Languages:   metadataStrings(spec.Metadata, "languages"),
 		Tools:       templateInstallTools(spec),
 		Template:    spec.ID,
+		Stack:       officialStack,
 	}
 }
 

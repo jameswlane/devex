@@ -2,6 +2,7 @@
 name: Kilo
 description: Open-source terminal AI coding agent supporting 500+ models
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

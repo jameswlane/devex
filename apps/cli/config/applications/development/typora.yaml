@@ -1,6 +1,7 @@
 name: Typora
 description: A minimal and configurable markdown editor
 category: Text Editors
+role: desktop-apps
 default: false
 themes:
   - name: Standard Theme

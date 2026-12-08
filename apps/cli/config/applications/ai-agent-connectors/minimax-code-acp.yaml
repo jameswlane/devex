@@ -2,6 +2,7 @@
 name: MiniMax Code ACP
 description: Runs MiniMax Code over the Agent Client Protocol
 category: AI Agent Connectors
+role: js-packages
 default: false
 desktop_environments:
   - all

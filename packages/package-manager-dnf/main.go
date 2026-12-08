@@ -74,7 +74,7 @@ func NewDnfPlugin() *DnfPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"dnf", "fedora", "rhel", "linux"},
 		Provides:    []string{"dnf"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

@@ -1,6 +1,7 @@
 name: SQLite Libraries
 description: SQLite libraries for database operations
 category: Databases
+role: system-packages
 depends_on:
   - apt
 install:

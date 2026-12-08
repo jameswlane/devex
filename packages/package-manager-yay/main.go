@@ -62,7 +62,7 @@ func NewYayPlugin() *YayPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"yay", "aur", "arch", "linux"},
 		Provides:    []string{"yay"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

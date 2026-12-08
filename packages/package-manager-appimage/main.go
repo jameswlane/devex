@@ -17,7 +17,7 @@ func NewAppimagePlugin() *AppimagePlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "appimage", "linux", "portable", "gui"},
 		Provides:    []string{"appimage"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"desktop-apps"},
 		Requires:    []string{},
 		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{

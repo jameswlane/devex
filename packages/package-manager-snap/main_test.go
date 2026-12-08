@@ -143,7 +143,7 @@ exec "$@"
 			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 			Expect(info.Name).To(Equal("package-manager-snap"))
 			Expect(info.Provides).To(Equal([]string{"snap"}))
-			Expect(info.Roles).To(Equal([]string{"package-manager"}))
+			Expect(info.Roles).To(Equal([]string{"desktop-apps"}))
 			Expect(info.SupportsDescribe).To(BeTrue())
 
 			var updateCmd *sdk.PluginCommand

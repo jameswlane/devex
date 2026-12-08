@@ -68,7 +68,7 @@ func NewYumPlugin() *YumPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"yum", "dnf", "rhel", "centos", "rocky", "almalinux", "linux"},
 		Provides:    []string{"yum"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

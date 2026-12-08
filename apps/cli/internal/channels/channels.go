@@ -3,6 +3,7 @@ package channels
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -13,17 +14,141 @@ import (
 
 // Preferences holds channel selection preferences in descending priority:
 //  1. Channel (--channel flag or DEVEX_CHANNEL)
-//  2. AppChannels (config `channels: {<app>: <channel>}`)
-//  3. Order (config `channel_order: [official, mise, brew]`)
-//  4. Default (the app's standard SelectedOption selection)
+//  2. AppChannels (config `channels: {<app>: <option id>}`)
+//  3. Stack.Roles (config `stack: {<role>: <provider>}`, for the app's role)
+//  4. Stack.Default (config `stack: {default: [official, ...]}`)
+//  5. Default (the catalog's first option for the platform)
 type Preferences struct {
 	Channel     string
 	AppChannels map[string]string
-	Order       []string
+	Stack       Stack
+}
+
+// Stack is the user's `stack:` config: which provider installs each role's
+// apps, then an ordered fallback list for apps the role entry cannot place.
+type Stack struct {
+	// Roles maps a role (runtimes, js-packages, ...) to a selector.
+	Roles map[string]string
+	// Default lists selectors tried, in order, for apps without a role entry
+	// or without an option for their role's provider.
+	Default []string
+}
+
+// Stack selectors besides provider names.
+const (
+	// SelectorOfficial picks the option marked official: true.
+	SelectorOfficial = types.ChannelOfficial
+	// SelectorNative picks an option whose provider declares the
+	// system-packages role: the platform's own package manager.
+	SelectorNative = "native"
+)
+
+// stackDefaultKey is the `stack:` key holding the fallback list.
+const stackDefaultKey = "default"
+
+// IsEmpty reports whether s selects nothing.
+func (s Stack) IsEmpty() bool {
+	return len(s.Roles) == 0 && len(s.Default) == 0
+}
+
+// ParseStack reads a `stack:` config value: role keys with one selector each,
+// and `default` with a list (or comma-separated string) of selectors.
+func ParseStack(raw any) (Stack, error) {
+	var stack Stack
+	if raw == nil {
+		return stack, nil
+	}
+	entries, ok := toStringKeyedMap(raw)
+	if !ok {
+		return stack, fmt.Errorf("stack must be a map of role: provider entries, got %T", raw)
+	}
+	for key, value := range entries {
+		role := strings.ToLower(strings.TrimSpace(key))
+		if role == stackDefaultKey {
+			defaults, err := parseSelectorList(value)
+			if err != nil {
+				return Stack{}, err
+			}
+			stack.Default = defaults
+			continue
+		}
+		selector, ok := value.(string)
+		if !ok {
+			return Stack{}, fmt.Errorf("stack.%s must name one provider, got %v", key, value)
+		}
+		selector = strings.ToLower(strings.TrimSpace(selector))
+		if role == "" || selector == "" {
+			return Stack{}, fmt.Errorf("stack.%s must name a provider", key)
+		}
+		if stack.Roles == nil {
+			stack.Roles = map[string]string{}
+		}
+		stack.Roles[role] = selector
+	}
+	return stack, nil
+}
+
+func toStringKeyedMap(raw any) (map[string]any, bool) {
+	switch v := raw.(type) {
+	case map[string]any:
+		return v, true
+	case map[string]string:
+		out := make(map[string]any, len(v))
+		for k, val := range v {
+			out[k] = val
+		}
+		return out, true
+	case map[any]any:
+		out := make(map[string]any, len(v))
+		for k, val := range v {
+			key, ok := k.(string)
+			if !ok {
+				return nil, false
+			}
+			out[key] = val
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// Validate reports a role entry whose provider does not declare that role.
+// official and native are valid for any role.
+func (s Stack) Validate() error {
+	roles := make([]string, 0, len(s.Roles))
+	for role := range s.Roles {
+		roles = append(roles, role)
+	}
+	slices.Sort(roles)
+	var errs []string
+	for _, role := range roles {
+		selector := s.Roles[role]
+		if selector == SelectorOfficial || selector == SelectorNative {
+			continue
+		}
+		if types.ProviderHasRole(selector, role) {
+			continue
+		}
+		providers := types.ProvidersWithRole(role)
+		hint := "no provider declares it"
+		if len(providers) > 0 {
+			hint = "providers that declare it: " + strings.Join(providers, ", ")
+		}
+		errs = append(errs, fmt.Sprintf("stack.%s: provider %q does not declare the %q role (%s; or use official or native)", role, selector, role, hint))
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%s", strings.Join(errs, "\n"))
+	}
+	return nil
+}
+
+// StackFromViper parses the `stack:` section of the loaded configuration.
+func StackFromViper() (Stack, error) {
+	return ParseStack(viper.Get("stack"))
 }
 
 // WithoutExplicitChannel returns a copy of p with the run-level Channel
-// cleared, keeping per-app config overrides and global order intact. This is
+// cleared, keeping per-app config overrides and the stack intact. This is
 // used for auto-expanded dependencies/prerequisites when the user passed
 // --channel for a specific target application.
 func (p Preferences) WithoutExplicitChannel() Preferences {
@@ -38,6 +163,8 @@ type ReceiptGetter interface {
 
 // PreferencesFromViper reads channel preferences from the global Viper
 // configuration (which already merges flags > DEVEX_* env > config.yaml > defaults).
+// Startup validation rejects a malformed stack, so a parse error here leaves
+// the stack empty.
 func PreferencesFromViper() Preferences {
 	prefs := Preferences{
 		Channel: strings.TrimSpace(viper.GetString("channel")),
@@ -52,15 +179,37 @@ func PreferencesFromViper() Preferences {
 			}
 		}
 	}
-	prefs.Order = parseStringList(viper.Get("channel_order"))
+	if stack, err := StackFromViper(); err == nil {
+		prefs.Stack = stack
+	}
 	return prefs
+}
+
+// parseSelectorList reads stack.default: a list of selectors or one
+// comma-separated string. Anything else is a config error, so a typo never
+// silently drops the fallback list.
+func parseSelectorList(raw any) ([]string, error) {
+	switch v := raw.(type) {
+	case nil:
+		return nil, nil
+	case string, []string:
+		return parseStringList(v), nil
+	case []any:
+		for _, item := range v {
+			if _, ok := item.(string); !ok {
+				return nil, fmt.Errorf("stack.default entries must be provider names, got %v", item)
+			}
+		}
+		return parseStringList(v), nil
+	}
+	return nil, fmt.Errorf("stack.default must be a list of providers, got %v", raw)
 }
 
 func parseStringList(raw any) []string {
 	var out []string
 	add := func(s string) {
 		for _, part := range strings.Split(s, ",") {
-			if trimmed := strings.TrimSpace(part); trimmed != "" {
+			if trimmed := strings.ToLower(strings.TrimSpace(part)); trimmed != "" {
 				out = append(out, trimmed)
 			}
 		}
@@ -82,12 +231,130 @@ func parseStringList(raw any) []string {
 	return out
 }
 
+// roleSelector returns app's role and the stack's selector for it.
+func (s Stack) roleSelector(app types.CrossPlatformApp) (role, selector string, ok bool) {
+	role = strings.ToLower(strings.TrimSpace(app.Role))
+	if role == "" {
+		return "", "", false
+	}
+	selector, ok = s.Roles[role]
+	return role, selector, ok
+}
+
+// choose applies the stack to app: the selector for its role, then each
+// stack.default selector. ok is false when neither picks an option.
+func (s Stack) choose(app types.CrossPlatformApp) (types.CrossPlatformApp, bool) {
+	if _, selector, ok := s.roleSelector(app); ok {
+		if chosen, ok := selectWith(app, selector); ok {
+			return chosen, true
+		}
+	}
+	for _, selector := range s.Default {
+		if chosen, ok := selectWith(app, selector); ok {
+			return chosen, true
+		}
+	}
+	return app, false
+}
+
+// selectWith picks app's first available option matching selector: the
+// official option, a native (system-packages) provider, or a named provider.
+func selectWith(app types.CrossPlatformApp, selector string) (types.CrossPlatformApp, bool) {
+	selector = strings.ToLower(strings.TrimSpace(selector))
+	if selector == "" {
+		return app, false
+	}
+	if selector == SelectorOfficial {
+		if !hasAvailableOfficialChannel(app) {
+			return app, false
+		}
+		chosen, err := app.WithChannel(types.ChannelOfficial)
+		return chosen, err == nil
+	}
+	for _, ch := range app.Channels() {
+		if !ch.Available {
+			continue
+		}
+		matches := strings.EqualFold(ch.InstallMethod, selector)
+		if selector == SelectorNative {
+			matches = types.ProviderHasRole(ch.InstallMethod, "system-packages")
+		}
+		if !matches {
+			continue
+		}
+		if chosen, err := app.WithChannel(ch.Name); err == nil {
+			return chosen, true
+		}
+	}
+	return app, false
+}
+
+// StackNote explains, for a plan, when the stack names a provider for app's
+// role that app has no option for here, so stack.default places it instead.
+// It is empty when --channel or a per-app `channels:` entry decides first.
+func StackNote(app types.CrossPlatformApp, prefs Preferences) string {
+	if strings.TrimSpace(prefs.Channel) != "" {
+		return ""
+	}
+	if _, ok := lookupAppChannel(app, prefs.AppChannels); ok {
+		return ""
+	}
+	role, selector, ok := prefs.Stack.roleSelector(app)
+	if !ok {
+		return ""
+	}
+	if _, ok := selectWith(app, selector); ok {
+		return ""
+	}
+	return fmt.Sprintf("%s has no %s option for the %s role here; falling back to stack.default", app.Name, selector, role)
+}
+
+// ConfiguredChannel returns the option id the user's config would choose for
+// app now, and which part of the config chose it ("channels" or "stack").
+// ok is false when no config entry applies and the catalog default decides.
+func ConfiguredChannel(app types.CrossPlatformApp, prefs Preferences) (channel, source string, ok bool) {
+	if perApp, found := lookupAppChannel(app, prefs.AppChannels); found {
+		if selected, err := app.WithChannel(perApp); err == nil {
+			return selected.SelectedChannel(), "channels", true
+		}
+		return "", "", false
+	}
+	if chosen, found := prefs.Stack.choose(app); found {
+		return chosen.SelectedChannel(), "stack", true
+	}
+	return "", "", false
+}
+
+// DriftNote reports, for status, when app is recorded as installed through
+// one channel but the user's config (a per-app `channels:` entry or the
+// stack) now chooses another. Install keeps the recorded channel, so the
+// note says how to switch. It is empty when they agree or no config applies.
+func DriftNote(repo RecordReader, app types.CrossPlatformApp, prefs Preferences) string {
+	recorded := strings.TrimSpace(InstalledChannelForApp(repo, app))
+	if recorded == "" {
+		return ""
+	}
+	want, source, ok := ConfiguredChannel(app, prefs)
+	if !ok || strings.EqualFold(want, recorded) {
+		return ""
+	}
+	return fmt.Sprintf(driftNotePrefix+"%q, but your %s config now chooses %q; to switch, run 'devex uninstall --app %q', then 'devex install %q'",
+		recorded, source, want, app.Name, app.Name)
+}
+
+const driftNotePrefix = "Installed through channel "
+
+// IsDriftNote reports whether a status issue came from DriftNote.
+func IsDriftNote(issue string) bool {
+	return strings.HasPrefix(issue, driftNotePrefix)
+}
+
 // Resolve selects the install channel for app according to:
 //  1. recordedChannel (when non-empty, for update/uninstall/status so DevEx acts on what is installed)
 //  2. prefs.Channel (--channel flag or DEVEX_CHANNEL)
 //  3. prefs.AppChannels (per-app `channels:` config entry)
-//  4. prefs.Order (first entry in `channel_order:` offered and available for this app)
-//  5. default (unchanged SelectedOption behaviour)
+//  4. prefs.Stack (the `stack:` entry for the app's role, then stack.default)
+//  5. default (the catalog's first option for the platform)
 func Resolve(app types.CrossPlatformApp, prefs Preferences, recordedChannel string) (types.CrossPlatformApp, string, error) {
 	if rec := strings.TrimSpace(recordedChannel); rec != "" {
 		selected, err := app.WithChannel(rec)
@@ -113,17 +380,8 @@ func Resolve(app types.CrossPlatformApp, prefs Preferences, recordedChannel stri
 		return selected, selected.SelectedChannel(), nil
 	}
 
-	for _, candidate := range prefs.Order {
-		candidate = strings.TrimSpace(candidate)
-		if candidate == "" {
-			continue
-		}
-		if strings.EqualFold(candidate, types.ChannelOfficial) && !hasAvailableOfficialChannel(app) {
-			continue
-		}
-		if selected, err := app.WithChannel(candidate); err == nil {
-			return selected, selected.SelectedChannel(), nil
-		}
+	if chosen, ok := prefs.Stack.choose(app); ok {
+		return chosen, chosen.SelectedChannel(), nil
 	}
 
 	return app, app.SelectedChannel(), nil
@@ -132,9 +390,9 @@ func Resolve(app types.CrossPlatformApp, prefs Preferences, recordedChannel stri
 // ResolveForInstall selects the install channel for app during installation:
 //  1. prefs.Channel (--channel flag or DEVEX_CHANNEL)
 //  2. prefs.AppChannels (per-app `channels:` config entry)
-//  3. prefs.Order (first entry in `channel_order:` that actually matches an available channel)
-//  4. recordedChannel (keeps an already-installed channel when no explicit preference matches)
-//  5. default (unchanged SelectedOption behaviour)
+//  3. prefs.Stack (the `stack:` entry for the app's role, then stack.default)
+//  4. recordedChannel (keeps an already-installed channel when no preference matches)
+//  5. default (the catalog's first option for the platform)
 func ResolveForInstall(app types.CrossPlatformApp, prefs Preferences, recordedChannel string) (types.CrossPlatformApp, string, error) {
 	if explicit := strings.TrimSpace(prefs.Channel); explicit != "" {
 		selected, err := app.WithChannel(explicit)
@@ -152,17 +410,8 @@ func ResolveForInstall(app types.CrossPlatformApp, prefs Preferences, recordedCh
 		return selected, selected.SelectedChannel(), nil
 	}
 
-	for _, candidate := range prefs.Order {
-		candidate = strings.TrimSpace(candidate)
-		if candidate == "" {
-			continue
-		}
-		if strings.EqualFold(candidate, types.ChannelOfficial) && !hasAvailableOfficialChannel(app) {
-			continue
-		}
-		if selected, err := app.WithChannel(candidate); err == nil {
-			return selected, selected.SelectedChannel(), nil
-		}
+	if chosen, ok := prefs.Stack.choose(app); ok {
+		return chosen, chosen.SelectedChannel(), nil
 	}
 
 	if rec := strings.TrimSpace(recordedChannel); rec != "" {

@@ -1,6 +1,7 @@
 name: zoxide
 description: A smarter cd command inspired by z and autojump
 category: Utilities
+role: system-packages
 default: true
 desktop_environments:
   - all

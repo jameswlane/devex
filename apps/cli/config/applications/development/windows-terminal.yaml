@@ -1,6 +1,7 @@
 name: Windows Terminal
 description: Microsoft's tabbed terminal for PowerShell, Command Prompt and WSL
 category: Development Tools
+role: desktop-apps
 default: false
 desktop_environments:
   - all

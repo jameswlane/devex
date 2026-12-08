@@ -63,7 +63,7 @@ func NewNixpkgsPlugin() *NixpkgsPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"nix", "nixpkgs", "functional"},
 		Provides:    []string{"nixpkgs"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

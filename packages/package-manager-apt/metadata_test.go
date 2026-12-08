@@ -152,8 +152,8 @@ func TestMetadataVersionFormat(t *testing.T) {
 	if len(metadata.Provides) == 0 || metadata.Provides[0] != "apt" {
 		t.Errorf("provides should include 'apt', got: %v", metadata.Provides)
 	}
-	if len(metadata.Roles) == 0 || metadata.Roles[0] != "package-manager" {
-		t.Errorf("roles should include 'package-manager', got: %v", metadata.Roles)
+	if len(metadata.Roles) == 0 || metadata.Roles[0] != "system-packages" {
+		t.Errorf("roles should include 'system-packages', got: %v", metadata.Roles)
 	}
 }
 

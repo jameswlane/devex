@@ -1,6 +1,7 @@
 name: Cline
 description: Autonomous open-source AI coding agent CLI
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

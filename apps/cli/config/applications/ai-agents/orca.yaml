@@ -2,6 +2,7 @@
 name: Orca
 description: Cross-platform desktop IDE for orchestrating fleets of AI coding agents in parallel Git worktrees
 category: AI Agent Harnesses
+role: desktop-apps
 default: false
 desktop_environments:
   - graphical

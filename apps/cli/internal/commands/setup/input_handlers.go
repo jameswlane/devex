@@ -20,7 +20,7 @@ func (m *SetupModel) handleEnter() (*SetupModel, tea.Cmd) {
 			return m.nextStep()
 		}
 		return m, nil
-	case StepDesktopApps, StepLanguages, StepDatabases, StepAIAgents, StepAIAgentPreset, StepShell, StepOhMyZsh:
+	case StepStack, StepDesktopApps, StepLanguages, StepDatabases, StepAIAgents, StepAIAgentPreset, StepShell, StepOhMyZsh:
 		return m.nextStep()
 	case StepTheme:
 		// Theme step: Enter should not continue, only 'n' continues
@@ -111,6 +111,8 @@ func (m *SetupModel) handleGitInput(msg tea.KeyMsg) (*SetupModel, tea.Cmd) {
 func (m *SetupModel) handleDown() (*SetupModel, tea.Cmd) {
 	var maxItems int
 	switch m.step {
+	case StepStack:
+		maxItems = len(m.system.stackRows)
 	case StepDesktopApps:
 		maxItems = len(m.desktopAppEntries())
 	case StepLanguages:
@@ -146,6 +148,8 @@ func (m *SetupModel) handleDown() (*SetupModel, tea.Cmd) {
 // handleSpace toggles selections or sets radio button options
 func (m *SetupModel) handleSpace() (*SetupModel, tea.Cmd) {
 	switch m.step {
+	case StepStack:
+		m.cycleStackRole()
 	case StepDesktopApps:
 		apps := m.desktopAppEntries()
 		if m.cursor < 0 || m.cursor >= len(apps) {

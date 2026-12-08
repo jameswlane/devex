@@ -20,7 +20,7 @@ var _ = Describe("Brew user operations", func() {
 		info := NewBrewPlugin().Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(Equal([]string{"brew"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(Equal([]string{"system-packages", "desktop-apps"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 		for _, command := range info.Commands {
 			Expect(command.Privilege).NotTo(BeNil())

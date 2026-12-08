@@ -68,7 +68,7 @@ var _ = Describe("NIXFLAKE command contracts", func() {
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Name).To(Equal("package-manager-nixflake"))
 		Expect(info.Provides).To(Equal([]string{"nixflake"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(BeEmpty())
 		Expect(info.SupportsDescribe).To(BeTrue())
 	})
 

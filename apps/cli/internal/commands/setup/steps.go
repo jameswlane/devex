@@ -31,12 +31,13 @@ func (m *SetupModel) nextStep() (*SetupModel, tea.Cmd) {
 		// Start plugin installation
 		return m, m.startPluginInstallation()
 	case StepPluginInstall:
-		// Check if we have desktop apps to show first
-		if m.system.hasDesktop && len(m.system.desktopApps) > 0 {
-			m.step = StepDesktopApps
-		} else {
-			m.step = StepLanguages
+		if len(m.system.stackRows) > 0 {
+			m.step = StepStack
+			break
 		}
+		m.step = m.stepAfterStack()
+	case StepStack:
+		m.step = m.stepAfterStack()
 	case StepDesktopApps:
 		m.step = StepLanguages
 	case StepLanguages:
@@ -119,13 +120,15 @@ func (m *SetupModel) prevStep() (*SetupModel, tea.Cmd) {
 	case StepPluginInstall:
 		m.step = StepSystemOverview
 		m.plugins.confirmPlugins = false
-	case StepDesktopApps:
+	case StepStack:
 		m.step = StepPluginInstall
+	case StepDesktopApps:
+		m.step = m.stepBeforeStackFollowers()
 	case StepLanguages:
 		if m.system.hasDesktop && len(m.system.desktopApps) > 0 {
 			m.step = StepDesktopApps
 		} else {
-			m.step = StepPluginInstall
+			m.step = m.stepBeforeStackFollowers()
 		}
 	case StepDatabases:
 		m.step = StepLanguages
@@ -181,4 +184,22 @@ func (m *SetupModel) prevStep() (*SetupModel, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+// stepAfterStack is the step after the Stack step: desktop apps when there
+// are any to offer, else languages.
+func (m *SetupModel) stepAfterStack() int {
+	if m.system.hasDesktop && len(m.system.desktopApps) > 0 {
+		return StepDesktopApps
+	}
+	return StepLanguages
+}
+
+// stepBeforeStackFollowers is the step before the one stepAfterStack chose:
+// the Stack step when it is shown, else plugin installation.
+func (m *SetupModel) stepBeforeStackFollowers() int {
+	if len(m.system.stackRows) > 0 {
+		return StepStack
+	}
+	return StepPluginInstall
 }

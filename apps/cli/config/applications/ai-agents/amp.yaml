@@ -2,6 +2,7 @@
 name: Amp
 description: Amp's frontier agentic coding CLI for the terminal
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

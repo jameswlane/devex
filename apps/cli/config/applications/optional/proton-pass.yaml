@@ -1,6 +1,7 @@
 name: Proton Pass
 description: Password manager by Proton
 category: Optional Apps
+role: desktop-apps
 desktop_environments:
   - all
 depends_on:

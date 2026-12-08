@@ -60,7 +60,7 @@ func NewXbpsPlugin() *XbpsPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"xbps", "void", "linux"},
 		Provides:    []string{"xbps"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

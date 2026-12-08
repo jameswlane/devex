@@ -50,7 +50,7 @@ var _ = Describe("APT v2 plugin binary end-to-end transport", func() {
 		Expect(exists).To(BeTrue())
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(Equal([]string{"apt"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(Equal([]string{"system-packages"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 
 		// Batch dry-run install over real file transport.

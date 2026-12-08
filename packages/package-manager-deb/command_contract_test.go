@@ -68,7 +68,7 @@ var _ = Describe("DEB command contracts", func() {
 		info := plugin.Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(Equal([]string{"deb"}))
-		Expect(info.Roles).To(Equal([]string{"package-manager"}))
+		Expect(info.Roles).To(Equal([]string{"system-packages"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 
 		badReq := sdktest.NewRequest(sdk.CommandIsInstalled).APIVersion(sdk.APIVersion + 1).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()

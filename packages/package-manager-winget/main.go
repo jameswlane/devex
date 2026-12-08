@@ -43,7 +43,7 @@ func NewWingetPlugin() *WingetPlugin {
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"winget", "windows", "package-manager"},
 		Provides:    []string{"winget"},
-		Roles:       []string{"package-manager"},
+		Roles:       []string{"system-packages", "desktop-apps"},
 		Requires:    []string{},
 		Schemas:     []string{},
 		Commands: []sdk.PluginCommand{

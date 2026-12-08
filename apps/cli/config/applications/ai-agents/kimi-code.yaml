@@ -1,6 +1,7 @@
 name: Kimi Code
 description: Moonshot AI's terminal coding agent CLI
 category: AI Coding Agents
+role: js-packages
 default: false
 desktop_environments:
   - all

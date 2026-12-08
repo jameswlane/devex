@@ -2,6 +2,7 @@
 name: Muse Code
 description: Meta's terminal AI coding agent powered by Muse Spark
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

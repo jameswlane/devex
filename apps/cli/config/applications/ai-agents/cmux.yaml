@@ -4,6 +4,7 @@
 name: cmux
 description: Ghostty-based programmable macOS terminal with vertical tabs, notifications, and socket API for AI coding agents
 category: AI Agent Harnesses
+role: desktop-apps
 default: false
 desktop_environments:
   - graphical

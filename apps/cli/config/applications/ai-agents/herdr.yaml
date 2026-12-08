@@ -2,6 +2,7 @@
 name: Herdr
 description: Rust terminal multiplexer TUI and local background daemon for running persistent AI coding agent sessions
 category: AI Agent Harnesses
+role: system-packages
 default: false
 desktop_environments:
   - all

@@ -2,6 +2,7 @@
 name: Codex ACP
 description: Runs Codex CLI over the Agent Client Protocol
 category: AI Agent Connectors
+role: js-packages
 default: false
 desktop_environments:
   - all

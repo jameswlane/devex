@@ -2,6 +2,7 @@
 name: Harn
 description: Programming language and runtime for building and running ACP AI coding agents
 category: AI Coding Agents
+role: system-packages
 default: false
 desktop_environments:
   - all

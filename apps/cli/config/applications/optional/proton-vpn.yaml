@@ -1,6 +1,7 @@
 name: Proton VPN
 description: VPN service by Proton
 category: Optional Apps
+role: desktop-apps
 desktop_environments:
   - gnome-family
 depends_on:

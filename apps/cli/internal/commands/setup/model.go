@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -20,6 +21,7 @@ import (
 const (
 	StepSystemOverview = iota
 	StepPluginInstall  // Install required plugins first
+	StepStack          // Install providers by app role, when there is a choice here
 	StepDesktopApps    // Only if desktop detected & non-default apps available
 	StepLanguages
 	StepDatabases
@@ -54,9 +56,13 @@ type UISelections struct {
 	selectedDesktopApps map[string]bool
 	selectedAIAgents    map[string]bool
 	selectedChannels    map[string]string
-	aiAgentPreset       string
-	selectedTheme       int
-	ohMyZsh             ohMyZshSelection
+	// stack starts as the configured stack; stackChanged means the Stack
+	// step changed it, so installation saves it to config.yaml.
+	stack         channels.Stack
+	stackChanged  bool
+	aiAgentPreset string
+	selectedTheme int
+	ohMyZsh       ohMyZshSelection
 
 	// skipDefaultApps leaves default (default: true) apps out of the plan.
 	skipDefaultApps  bool
@@ -195,9 +201,11 @@ type SystemInfo struct {
 	desktopApps       []string
 	desktopAppDetails []types.CrossPlatformApp
 	aiAgentApps       []types.CrossPlatformApp
-	themes            []string
-	hasDesktop        bool
-	detectedPlatform  platform.DetectionResult
+	// stackRows are the roles the Stack step offers a provider choice for.
+	stackRows        []stackRow
+	themes           []string
+	hasDesktop       bool
+	detectedPlatform platform.DetectionResult
 }
 
 // SetupModel represents the state of our guided setup UI
@@ -300,6 +308,7 @@ func NewSetupModel(repo types.Repository, settings config.CrossPlatformSettings,
 			desktopApps:       desktopApps,
 			desktopAppDetails: desktopAppDetails,
 			aiAgentApps:       aiAgentApps,
+			stackRows:         stackRows(settings),
 			themes:            getAvailableThemeNames(settings),
 			hasDesktop:        hasDesktop,
 			detectedPlatform:  detectedPlatform,
@@ -316,6 +325,7 @@ func NewSetupModel(repo types.Repository, settings config.CrossPlatformSettings,
 			selectedDesktopApps: make(map[string]bool),
 			selectedAIAgents:    selectedAIAgents,
 			selectedChannels:    make(map[string]string),
+			stack:               configuredStack(),
 			aiAgentPreset:       aiAgentPreset,
 			selectedTheme:       0,
 			ohMyZsh:             configuredOhMyZsh(false),
