@@ -8,11 +8,12 @@ import (
 )
 
 var _ = Describe("Artifact store locations", func() {
-	It("keeps a root command's artifacts and pins out of the invoking user's home", func() {
+	It("keeps a root command's artifacts and pins in system directories, ignoring user directory overrides", func() {
 		previous := runningAsRoot
 		DeferCleanup(func() { runningAsRoot = previous })
-		home := GinkgoT().TempDir()
-		GinkgoT().Setenv("HOME", home)
+		cache, state := GinkgoT().TempDir(), GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_CACHE_DIR", cache)
+		GinkgoT().Setenv("DEVEX_STATE_DIR", state)
 		GinkgoT().Setenv("SUDO_USER", "")
 
 		runningAsRoot = func() bool { return true }
@@ -20,7 +21,7 @@ var _ = Describe("Artifact store locations", func() {
 		Expect(artifactStateDir()).To(Equal(systemArtifactStateDir))
 
 		runningAsRoot = func() bool { return false }
-		Expect(artifactCacheDir()).To(HavePrefix(home + string(filepath.Separator)))
-		Expect(artifactStateDir()).To(HavePrefix(home + string(filepath.Separator)))
+		Expect(artifactCacheDir()).To(Equal(filepath.Join(cache, "artifacts")))
+		Expect(artifactStateDir()).To(Equal(filepath.Join(state, "artifacts")))
 	})
 })

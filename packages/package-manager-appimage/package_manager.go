@@ -200,6 +200,9 @@ func (p *AppimagePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 	var results []sdk.Result
 	var reinstall []AppimageItem
 	for i, spec := range specs {
+		if err := p.validateAppImageParameters(spec.downloadURL, spec.binaryName); err != nil {
+			return nil, fmt.Errorf("parameter validation failed: %w", err)
+		}
 		pin := sdk.PinOf(spec.downloadURL, spec.verification)
 		installed, err := p.isAppImageInstalled(spec.binaryName)
 		if err != nil {

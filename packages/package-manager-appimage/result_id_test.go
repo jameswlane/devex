@@ -45,4 +45,11 @@ var _ = Describe("AppImage result ids", func() {
 		Expect(resp.Results[0].Item).To(Equal("LM Studio"))
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
 	})
+
+	It("reports an invalid upgrade item instead of calling it not installed", func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		item := AppimageItem{PackagesItem: sdk.PackagesItem{ID: "Tool"}, URL: "http://example.test/tool.AppImage", InstalledBinary: "tool"}
+		_, err := sdktest.RunProvider(context.Background(), NewAppimagePlugin(), sdktest.NewRequest(sdk.CommandUpgrade).Item(item).Build())
+		Expect(err).To(MatchError(ContainSubstring("parameter validation failed")))
+	})
 })
