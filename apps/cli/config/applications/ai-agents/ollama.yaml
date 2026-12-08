@@ -4,6 +4,10 @@ category: Local Models
 default: false
 desktop_environments:
   - all
+# The curlpipe channel checks its absolute installed_binary instead, so a
+# per-user mise ollama on PATH does not count as the system install.
+verify:
+  binary: ollama
 install:
   # Installs the official Linux release tarball directly into /usr/local and
   # configures a localhost-bound systemd service, avoiding Ollama's upstream
@@ -109,9 +113,8 @@ install:
               echo "  https://rocm.docs.amd.com/projects/install-on-linux/en/latest/"
             fi
     # Absolute so a per-user mise ollama on PATH does not count as the system install.
-    verify:
-      binary: /usr/local/bin/ollama
     curlpipe:
+      installed_binary: /usr/local/bin/ollama
       options:
         uninstall_command: |
           set -eu
@@ -141,16 +144,12 @@ install:
   - provider: brew
     platforms: [macos]
     official: true
-    verify:
-      binary: ollama
     brew:
       packages: [ollama-app]
       cask: true
   - provider: winget
     platforms: [windows]
     official: true
-    verify:
-      binary: ollama
     winget:
       packages: [Ollama.Ollama]
       options:

@@ -17,14 +17,14 @@ func NewCurlpipePlugin() *CurlpipePlugin {
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-curlpipe",
 		Version:     version,
-		Description: "Direct download and installation via curl with security validation",
+		Description: "Install scripts and pinned release archives with download verification",
 		Author:      "DevEx Team",
 		Repository:  "https://github.com/jameswlane/devex",
 		Tags:        []string{"package-manager", "curl", "download", "script", "installation"},
 		Provides:    []string{"curlpipe"},
 		Roles:       []string{"package-manager"},
 		Requires:    []string{},
-		Schemas:     []string{},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:            sdk.CommandEnsureInstalled,
@@ -52,13 +52,16 @@ func NewCurlpipePlugin() *CurlpipePlugin {
 			},
 			{
 				Name:        sdk.CommandIsInstalled,
-				Description: "Check installation status (untracked for curlpipe)",
+				Description: "Check whether each item's installed_binary is present",
 				Usage:       "Report per-item installation status",
 			},
 			{
-				Name:            sdk.CommandUpgrade,
-				Description:     "Re-run installation scripts to upgrade",
-				Usage:           "Re-run vendor installation scripts to fetch the latest release",
+				Name:        sdk.CommandUpgrade,
+				Description: "Reinstall pinned artifacts whose catalog pin changed and re-run unpinned scripts",
+				Usage:       "Upgrade items to the catalog's pinned artifact or the vendor's latest release",
+				// Upgrade reinstalls what install installed, with the same
+				// authority; DevEx ran curlpipe upgrades as install before.
+				Privilege:       sysPriv,
 				ScopePrivileges: scopePrivs,
 			},
 			{
@@ -75,6 +78,11 @@ func NewCurlpipePlugin() *CurlpipePlugin {
 				Name:        "list-trusted",
 				Description: "List trusted domains",
 				Usage:       "Show list of domains trusted for curl pipe installations",
+			},
+			{
+				Name:        sdk.CommandSchema,
+				Description: "Emit JSON Schemas for curlpipe items and settings",
+				Usage:       "Emit item and settings schemas",
 			},
 			{
 				Name:        "preview",

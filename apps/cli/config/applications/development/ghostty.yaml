@@ -94,18 +94,25 @@ install:
       options:
         flags: [--classic]
         uninstall_command: ghostty
+  # Community AppImage build (pkgforge-dev/ghostty-appimage), installed into
+  # ~/Applications with a desktop entry.
   - provider: appimage
-    platforms: [linux]
-    hooks:
-      post_install:
-        - shell: chmod +x ~/Applications/Ghostty.AppImage
-    verify:
-      binary: Ghostty.AppImage
+    platforms: [linux/amd64]
     appimage:
-      packages: [Ghostty.AppImage]
+      url: https://github.com/pkgforge-dev/ghostty-appimage/releases/download/v1.4.0/Ghostty-1.4.0-x86_64.AppImage
+      verification:
+        sha256: 50ad4f8b54a01e7d41426e7d12ffae9c88aa1c516ac140755e2bca596e1d2ae6
+      installed_binary: Ghostty.AppImage
       options:
-        url: https://github.com/ghostty-appimage/ghostty-appimage/releases/latest
-        destination: ~/Applications/
+        uninstall_command: Ghostty.AppImage
+  - provider: appimage
+    platforms: [linux/arm64]
+    appimage:
+      url: https://github.com/pkgforge-dev/ghostty-appimage/releases/download/v1.4.0/Ghostty-1.4.0-aarch64.AppImage
+      verification:
+        sha256: 932e21c671c215e6140633027acb4e8705cef3377d335202211c32d88b5bf506
+      installed_binary: Ghostty.AppImage
+      options:
         uninstall_command: Ghostty.AppImage
   - provider: brew
     platforms: [macos]

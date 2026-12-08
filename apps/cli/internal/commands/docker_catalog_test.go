@@ -11,7 +11,6 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -118,9 +117,9 @@ var _ = Describe("Docker application catalog", func() {
 		selected, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: distro, Version: version, Architecture: "amd64"})
 		Expect(ok).To(BeTrue())
 		Expect(selected.Provider).To(Equal("curlpipe"))
-		Expect(installers.IsReleaseArchive(selected.DownloadURL())).To(BeTrue(), selected.DownloadURL())
+		Expect(isReleaseArchive(selected.DownloadURL())).To(BeTrue(), selected.DownloadURL())
 		Expect(selected.InstalledBinary()).NotTo(BeEmpty())
-		Expect(selected.Destination()).NotTo(BeEmpty())
+		Expect(selected.Config["destination"]).NotTo(BeEmpty())
 	},
 		Entry("neovim Ubuntu 22.04", "neovim", "ubuntu", "22.04"),
 		Entry("neovim Ubuntu 24.04", "neovim", "ubuntu", "24.04"),

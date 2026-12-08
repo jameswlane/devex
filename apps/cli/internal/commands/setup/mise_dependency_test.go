@@ -147,7 +147,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 			Platforms: []string{"linux"},
 			Scope:     "user",
 			Verify:    types.Verify{Binary: "mise"},
-			Config:    map[string]any{"options": map[string]any{"url": "https://mise.run"}},
+			Config:    map[string]any{"url": "https://mise.run"},
 		})
 		plan := model.installPlan()
 		Expect(plan[0].app.Name).To(Equal("mise"))
@@ -231,7 +231,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 	It("doesn't plan dependencies that aren't plugin-step prerequisites", func() {
 		git := types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}}
 		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"git"},
-			Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"options": map[string]any{"url": "https://example.invalid/install.sh"}}}}}
+			Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"url": "https://example.invalid/install.sh"}}}}
 		model = newModel(nil, git, agent)
 		model.selections.selectedAIAgents["Agent"] = true
 

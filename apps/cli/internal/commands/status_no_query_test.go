@@ -3,9 +3,6 @@ package commands_test
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
-	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -25,7 +22,6 @@ var _ = Describe("Status for apps without a package query", func() {
 	var (
 		repo     types.Repository
 		settings config.CrossPlatformSettings
-		binDir   string
 	)
 
 	runStatus := func(app string) (status.AppStatus, error) {
@@ -47,7 +43,6 @@ var _ = Describe("Status for apps without a package query", func() {
 		GinkgoT().Setenv("USERPROFILE", home)
 		// An empty PATH keeps a real binary of the same name out of the check.
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
-		binDir = filepath.Join(home, ".local", "bin")
 
 		db := datastore.NewInMemorySQLite()
 		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
@@ -58,7 +53,7 @@ var _ = Describe("Status for apps without a package query", func() {
 				Verify: types.Verify{Binary: binary},
 				Install: []types.InstallOption{{
 					Provider: "curlpipe",
-					Config:   map[string]any{"options": map[string]any{"url": "https://example.com/install.sh"}},
+					Config:   map[string]any{"url": "https://example.com/install.sh"},
 				}},
 			},
 			// snap has no package-specific installed query in the CLI.
@@ -72,30 +67,16 @@ var _ = Describe("Status for apps without a package query", func() {
 		}}
 	})
 
-	It("reports the app missing before install and after removal of its binary", func() {
+	It("reports a curlpipe app whose item declares no installed_binary as unknown, not installed", func() {
+		// The curlpipe plugin answers is-installed from the item's
+		// installed_binary; the app-level verify.binary is only a presence
+		// hint and does not stand in for it.
 		Expect(repo.AddApp("probe-agent")).To(Succeed())
 
 		result, err := runStatus("probe-agent")
-		Expect(err).To(HaveOccurred())
-		Expect(result.Status).To(Equal("not_installed"))
-		Expect(result.Installed).To(BeFalse())
-
-		name := binary
-		if runtime.GOOS == "windows" {
-			name += ".exe"
-		}
-		path := filepath.Join(binDir, name)
-		Expect(os.MkdirAll(binDir, 0o755)).To(Succeed())
-		Expect(os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755)).To(Succeed()) //nolint:gosec // test executable
-		result, err = runStatus("probe-agent")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result.Status).To(Equal("healthy"))
-		Expect(result.Installed).To(BeTrue())
-
-		Expect(os.Remove(path)).To(Succeed())
-		result, err = runStatus("probe-agent")
-		Expect(err).To(HaveOccurred())
-		Expect(result.Status).To(Equal("not_installed"))
+		Expect(result.Status).To(Equal("unknown"))
+		Expect(result.Installed).To(BeFalse())
 	})
 
 	It("reports an app with no installed query and no installed_binary as unknown, not installed", func() {

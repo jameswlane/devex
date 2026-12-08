@@ -25,11 +25,10 @@ install:
     official: true
     scope: user
     self_updating: true
-    verify:
-      binary: qodercli
     curlpipe:
+      url: https://qoder.com/install
+      installed_binary: qodercli
       options:
-        url: https://qoder.com/install
         uninstall_command: rm -f "$HOME/.local/bin/qodercli" && rm -rf "$HOME/.qoder/bin" "$HOME/.qoder/entry"
   # Qoder documents a native PowerShell installer for Windows and calls npm its legacy channel; DevEx's curlpipe runs scripts with bash, so Windows uses the
   # vendor's npm package through mise.

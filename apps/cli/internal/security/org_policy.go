@@ -359,17 +359,8 @@ func (p *OrgPolicy) CheckAppConfig(app types.AppConfig) error {
 		if app.UninstallCommand != "" {
 			opts["uninstall_command"] = app.UninstallCommand
 		}
-		if app.DownloadURL != "" {
-			opts["url"] = app.DownloadURL
-		}
 		if len(app.CleanupFiles) > 0 {
 			opts["cleanup_files"] = app.CleanupFiles
-		}
-		if app.InstallDir != "" {
-			opts["destination"] = app.InstallDir
-		}
-		if app.Verification != (sdk.ArtifactVerification{}) {
-			opts["verification"] = app.Verification
 		}
 		pkgs := app.Packages
 		if len(pkgs) == 0 && app.InstallCommand != "" {
@@ -384,7 +375,6 @@ func (p *OrgPolicy) CheckAppConfig(app types.AppConfig) error {
 		ConfigFiles: app.ConfigFiles,
 		Themes:      app.Themes,
 		Hooks:       types.Hooks{PreInstall: app.PreInstall, PostInstall: app.PostInstall},
-		Verify:      types.Verify{Binary: app.InstalledBinary},
 		Install: []types.InstallOption{{
 			Provider:     app.InstallMethod,
 			Scope:        app.InstallScope,
@@ -525,8 +515,7 @@ func appSources(opt types.InstallOption) []string {
 			sources = append(sources, extractHTTPURLTokens(value)...)
 		}
 	}
-	verif := opt.Verification()
-	add(opt.InstallCommand(), opt.DownloadURL(), verif.SignatureURL, verif.PublicKeyPath)
+	add(opt.InstallCommand())
 	sources = append(sources, extractSourceURLs(opt.Config)...)
 	for _, file := range opt.ConfigFiles {
 		add(file.Source)

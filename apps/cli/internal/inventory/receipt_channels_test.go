@@ -27,7 +27,7 @@ var _ = Describe("Receipt channel recording", func() {
 					Provider:  "curlpipe",
 					Official:  true,
 					Platforms: []string{"linux"},
-					Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/nvim.tar.gz"}},
+					Config:    map[string]any{"url": "https://example.invalid/nvim.tar.gz"},
 				},
 				{
 					ID:        "apt-ppa",

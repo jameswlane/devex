@@ -100,41 +100,115 @@ var _ = Describe("DEB command contracts", func() {
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 	})
 
-	It("installs a private cached package without downloading", func() {
+	urlItem := func(command, url, digest string) sdk.Request {
+		return sdktest.NewRequest(command).Item(main.DebItem{
+			PackagesItem: sdk.PackagesItem{ID: "tool", Packages: []string{"tool"}},
+			URL:          url,
+			Verification: sdk.ArtifactVerification{SHA256: digest},
+		}).Build()
+	}
+	serve := func(body []byte) *int {
+		count := 0
 		previous := http.DefaultTransport
 		http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
-			Fail("unexpected download")
-			return nil, fmt.Errorf("unexpected download")
+			count++
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/vnd.debian.binary-package"}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
 		})
 		DeferCleanup(func() { http.DefaultTransport = previous })
-		content, err := os.ReadFile(file)
+		return &count
+	}
+
+	It("plans a batch mixing a pinned and an unpinned package, since verification is per item", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).Items(
+			main.DebItem{
+				PackagesItem: sdk.PackagesItem{ID: "pinned", Packages: []string{"pinned"}},
+				URL:          "https://example.test/pinned.deb",
+				Verification: sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("x")))},
+			},
+			main.DebItem{
+				PackagesItem: sdk.PackagesItem{ID: "unpinned", Packages: []string{"unpinned"}},
+				URL:          "https://example.test/unpinned.deb",
+			},
+		).DryRun(true).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
-		req := debReq(sdk.CommandInstall, map[string]any{
-			"artifact_path": file,
-			"sha256":        fmt.Sprintf("%x", sha256.Sum256(content)),
-		}, "https://example.invalid/tool.deb")
-		_, err = sdktest.RunProvider(context.Background(), plugin, req)
-		Expect(err).NotTo(HaveOccurred())
-		calls := recorder.Calls("dpkg")
-		Expect(calls).To(HaveLen(1))
-		Expect(os.ReadFile(file)).To(Equal(content))
+		Expect(resp.Results).To(HaveLen(2))
 	})
 
-	It("rejects corrupt cached packages before native commands", func() {
-		previous := http.DefaultTransport
-		http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
-			Fail("unexpected download")
-			return nil, fmt.Errorf("unexpected download")
-		})
-		DeferCleanup(func() { http.DefaultTransport = previous })
-		req := debReq(sdk.CommandInstall, map[string]any{
-			"artifact_path": file,
-			"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("expected"))),
-		}, "https://example.invalid/tool.deb")
-		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+	It("installs a SHA256-pinned package from the artifact cache without downloading", func() {
+		content, err := os.ReadFile(file)
+		Expect(err).NotTo(HaveOccurred())
+		digest := fmt.Sprintf("%x", sha256.Sum256(content))
+		cacheDir := GinkgoT().TempDir()
+		DeferCleanup(sdk.SetArtifactDirsForTesting(cacheDir, GinkgoT().TempDir()))
+		Expect(os.WriteFile(filepath.Join(cacheDir, digest), content, 0o600)).To(Succeed())
+		downloads := serve(nil)
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, urlItem(sdk.CommandInstall, "https://example.test/tool.deb", digest))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*downloads).To(BeZero())
+		Expect(recorder.Calls("dpkg")).To(HaveLen(1))
+	})
+
+	It("rejects a downloaded package whose checksum does not match before native commands", func() {
+		serve([]byte("tampered"))
+		_, err := sdktest.RunProvider(context.Background(), plugin, urlItem(sdk.CommandInstall, "https://example.test/tool.deb", fmt.Sprintf("%x", sha256.Sum256([]byte("expected")))))
 		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
 		Expect(recorder.Calls("dpkg")).To(BeEmpty())
 		Expect(recorder.Calls("dpkg-deb")).To(BeEmpty())
+	})
+
+	It("rejects a package whose signature cannot be verified", func() {
+		serve([]byte("package"))
+		req := sdktest.NewRequest(sdk.CommandInstall).Item(main.DebItem{
+			PackagesItem: sdk.PackagesItem{ID: "tool", Packages: []string{"tool"}},
+			URL:          "https://example.test/tool.deb",
+			Verification: sdk.ArtifactVerification{SignatureURL: "https://example.test/tool.deb.asc"},
+		}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("verification failed")))
+		Expect(recorder.Calls("dpkg")).To(BeEmpty())
+	})
+
+	It("refuses an offline install it cannot serve from the cache", func() {
+		downloads := serve(nil)
+		req := urlItem(sdk.CommandInstall, "https://example.test/tool.deb", fmt.Sprintf("%x", sha256.Sum256([]byte("x"))))
+		req.Options.Offline = true
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("offline artifact cache miss")))
+		Expect(*downloads).To(BeZero())
+	})
+
+	It("does not install an absent package on upgrade, even when its URL is unpinned", func() {
+		downloads := serve([]byte("package"))
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "tool"}, sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching tool\n"})
+		resp, err := sdktest.RunProvider(context.Background(), plugin, urlItem(sdk.CommandUpgrade, "https://example.test/latest/tool.deb", ""))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+		Expect(*downloads).To(BeZero())
+		Expect(recorder.Calls("dpkg")).To(BeEmpty())
+	})
+
+	It("upgrades a pinned package only when the catalog pin changes", func() {
+		v1, v2 := []byte("package v1"), []byte("package v2")
+		d1, d2 := fmt.Sprintf("%x", sha256.Sum256(v1)), fmt.Sprintf("%x", sha256.Sum256(v2))
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "tool"}, sdktest.Response{Stdout: "install ok installed\n"})
+
+		serve(v1)
+		_, err := sdktest.RunProvider(context.Background(), plugin, urlItem(sdk.CommandInstall, "https://example.test/v1/tool.deb", d1))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("dpkg")).To(HaveLen(1))
+
+		resp, err := sdktest.RunProvider(context.Background(), plugin, urlItem(sdk.CommandUpgrade, "https://example.test/v1/tool.deb", d1))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(recorder.Calls("dpkg")).To(HaveLen(1))
+
+		serve(v2)
+		resp, err = sdktest.RunProvider(context.Background(), plugin, urlItem(sdk.CommandUpgrade, "https://example.test/v2/tool.deb", d2))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+		Expect(recorder.Calls("dpkg")).To(HaveLen(2))
 	})
 
 	It("rejects tampered packages before native inspection or install", func() {
@@ -582,42 +656,22 @@ var _ = Describe("DEB command contracts", func() {
 		Expect(output).To(ContainSubstring("Missing dependencies: libexample"))
 	})
 
-	for _, cleanupFails := range []bool{false, true} {
-		cleanupFails := cleanupFails
-		It(fmt.Sprintf("preserves partial-download errors when cleanup failure is %t", cleanupFails), func() {
-			tmp := GinkgoT().TempDir()
-			GinkgoT().Setenv("TMPDIR", tmp)
-			cause := errors.New("fixture network failure")
-			previous := http.DefaultTransport
-			DeferCleanup(func() { http.DefaultTransport = previous })
-			var partial string
-			http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				entries, err := os.ReadDir(tmp)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(entries).To(HaveLen(1))
-				partial = filepath.Join(tmp, entries[0].Name())
-				if cleanupFails {
-					Expect(os.Remove(partial)).To(Succeed())
-					Expect(os.Mkdir(partial, 0700)).To(Succeed())
-					Expect(os.WriteFile(filepath.Join(partial, "child"), []byte("fixture"), 0600)).To(Succeed())
-				}
-				return nil, cause
-			})
-			_, err := plugin.ExecuteRequest(context.Background(), debReq(sdk.CommandInstall, nil, "https://example.test/tool.deb"), nil)
-			Expect(errors.Is(err, cause)).To(BeTrue())
-			if cleanupFails {
-				Expect(err).To(MatchError(ContainSubstring("failed to remove partial download " + partial)))
-				var removal *os.PathError
-				Expect(errors.As(err, &removal)).To(BeTrue())
-				Expect(removal.Op).To(Equal("remove"))
-				Expect(removal.Path).To(Equal(partial))
-			} else {
-				Expect(os.ReadDir(tmp)).To(BeEmpty())
-				Expect(err.Error()).NotTo(ContainSubstring("failed to remove partial download"))
-			}
-			Expect(recorder.Calls("dpkg")).To(BeEmpty())
+	It("removes a partial download and keeps the download error", func() {
+		tmp := GinkgoT().TempDir()
+		GinkgoT().Setenv("TMPDIR", tmp)
+		cause := errors.New("fixture network failure")
+		previous := http.DefaultTransport
+		DeferCleanup(func() { http.DefaultTransport = previous })
+		http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			entries, err := os.ReadDir(tmp)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(HaveLen(1))
+			return nil, cause
 		})
-	}
+		_, err := plugin.ExecuteRequest(context.Background(), debReq(sdk.CommandInstall, nil, "https://example.test/tool.deb"), nil)
+		Expect(errors.Is(err, cause)).To(BeTrue())
+		Expect(os.ReadDir(tmp)).To(BeEmpty())
+	})
 
 	It("skips absent packages without requesting elevation", func() {
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "git"}, sdktest.Response{ExitCode: 1})

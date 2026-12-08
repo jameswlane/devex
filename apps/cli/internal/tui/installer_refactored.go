@@ -11,7 +11,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installer/executor"
-	"github.com/jameswlane/devex/apps/cli/internal/installer/script"
 	"github.com/jameswlane/devex/apps/cli/internal/installer/security"
 	"github.com/jameswlane/devex/apps/cli/internal/installer/theme"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
@@ -35,7 +34,6 @@ type RefactoredStreamingInstaller struct {
 	// Modular components
 	executor executor.Executor
 	// packageManager removed - using existing installers infrastructure
-	scriptManager   *script.Manager
 	securityManager *security.SecurityManager
 	themeManager    *theme.Manager
 
@@ -59,9 +57,6 @@ func NewRefactoredStreamingInstaller(program *tea.Program, repo types.Repository
 	// Initialize security manager with default trusted domains
 	securityMgr := security.NewSecurityManager(security.DefaultTrustedDomains())
 
-	// Initialize script manager
-	scriptMgr := script.NewWithDefaults()
-
 	// Initialize executor (use secure executor for production)
 	exec := executor.NewSecure(securitypkg.SecurityLevelModerate, nil)
 
@@ -83,7 +78,6 @@ func NewRefactoredStreamingInstaller(program *tea.Program, repo types.Repository
 		cancel:   cancel,
 		executor: exec,
 		// packageManager removed - using existing installers infrastructure
-		scriptManager:       scriptMgr,
 		securityManager:     securityMgr,
 		themeManager:        themeMgr,
 		performanceAnalyzer: analyzer,
@@ -252,52 +246,21 @@ func (rsi *RefactoredStreamingInstaller) executeInstallCommand(ctx context.Conte
 	}
 }
 
-// executeCurlPipeInstall handles curl pipe installations using script manager
+// executeCurlPipeInstall sends a curlpipe option to the curlpipe plugin,
+// which owns the download, verification and installed-binary check.
+// Hook-driven definitions install through their own hooks.
 func (rsi *RefactoredStreamingInstaller) executeCurlPipeInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
 	if opt.IsHookDrivenCurlpipe() {
 		rsi.sendLog("INFO", fmt.Sprintf("Installing %s via install hooks", app.Name))
 		return nil
 	}
-	downloadURL := opt.DownloadURL()
-	if installers.IsReleaseArchive(downloadURL) {
-		rsi.sendLog("INFO", fmt.Sprintf("Installing release archive %s", downloadURL))
-		return installers.InstallReleaseArchive(ctx, releaseArchiveConfig(app, opt))
-	}
-	if opt.Scope == "user" {
-		// The curlpipe plugin runs user-scope scripts as the invoking user even
-		// when DevEx itself is elevated.
-		return installers.InstallArtifact(ctx, types.AppConfig{
-			InstallMethod: opt.Provider,
-			InstallScope:  opt.Scope,
-			DownloadURL:   downloadURL,
-			Packages:      opt.Packages(),
-			Options:       opt.Flags(),
-			Verification:  opt.Verification(),
-		})
-	}
-	rsi.sendLog("INFO", fmt.Sprintf("Downloading and validating script for %s", app.Name))
-
-	// Download and validate script
-	scriptPath, err := rsi.scriptManager.DownloadAndValidate(ctx, downloadURL)
+	req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
 	if err != nil {
-		return fmt.Errorf("script download/validation failed: %w", err)
+		return err
 	}
-	defer rsi.scriptManager.Cleanup(scriptPath)
-
-	verified, err := sdk.VerifyArtifact(ctx, scriptPath, opt.Verification())
-	if err != nil {
-		return fmt.Errorf("download integrity verification failed: %w", err)
-	}
-	rsi.sendLog("INFO", fmt.Sprintf("Download verification: checksum=%t signature=%t (false means skipped)", verified.ChecksumVerified, verified.SignatureVerified))
-
-	// Execute the validated script
-	command := fmt.Sprintf("bash %s", scriptPath)
-	cmd, err := rsi.executor.Execute(ctx, command)
-	if err != nil {
-		return fmt.Errorf("failed to execute script: %w", err)
-	}
-
-	return cmd.Run()
+	req.Options.Scope = opt.Scope
+	_, err = runProviderRequest(ctx, opt.Provider, req)
+	return err
 }
 
 // executeCommands executes a list of commands

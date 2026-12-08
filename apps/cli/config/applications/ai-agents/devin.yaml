@@ -43,8 +43,9 @@ install:
     scope: user
     self_updating: true
     curlpipe:
+      url: https://cli.devin.ai/install.sh
+      installed_binary: devin
       options:
-        url: https://cli.devin.ai/install.sh
         uninstall_command: rm -f "$HOME/.local/bin/devin" "$HOME/.local/share/man/man1/devin"*.1 && rm -rf "$HOME/.local/share/devin/cli/_versions"
   # Community Homebrew cask: https://formulae.brew.sh/cask/devin-cli
   - provider: brew

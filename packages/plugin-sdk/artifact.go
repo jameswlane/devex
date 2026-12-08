@@ -16,12 +16,11 @@ import (
 // Optional metadata is checked whenever supplied; required policy needs a digest
 // or a signature and a local trusted public key. Consent is a separate policy.
 type ArtifactVerification struct {
-	CachedPath    string `json:"-" yaml:"-" mapstructure:"-"`
-	Policy        string `json:"policy" yaml:"policy" mapstructure:"policy"`
-	SHA256        string `json:"sha256" yaml:"sha256" mapstructure:"sha256"`
-	SignatureURL  string `json:"signature_url" yaml:"signature_url" mapstructure:"signature_url"`
-	PublicKeyPath string `json:"public_key" yaml:"public_key" mapstructure:"public_key"`
-	Fingerprint   string `json:"fingerprint" yaml:"fingerprint" mapstructure:"fingerprint"`
+	Policy        string `json:"policy,omitempty" yaml:"policy,omitempty" mapstructure:"policy" devex:"enum=optional|required,description=required refuses an artifact without a checksum or signature"`
+	SHA256        string `json:"sha256,omitempty" yaml:"sha256,omitempty" mapstructure:"sha256" devex:"description=Expected SHA256 digest of the artifact"`
+	SignatureURL  string `json:"signature_url,omitempty" yaml:"signature_url,omitempty" mapstructure:"signature_url" devex:"source=url,description=URL of the artifact's detached signature"`
+	PublicKeyPath string `json:"public_key,omitempty" yaml:"public_key,omitempty" mapstructure:"public_key" devex:"source=key,description=Local public key the signature is verified with"`
+	Fingerprint   string `json:"fingerprint,omitempty" yaml:"fingerprint,omitempty" mapstructure:"fingerprint" devex:"description=Expected fingerprint of the signing key"`
 }
 
 // VerificationResult distinguishes checks actually performed from skipped checks.
@@ -122,8 +121,6 @@ func VerificationFromOptions(base ArtifactVerification, options map[string]any) 
 			continue
 		}
 		switch key {
-		case "artifact_path":
-			metadata.CachedPath = text
 		case "verification_policy":
 			metadata.Policy = text
 		case "sha256":
@@ -139,16 +136,13 @@ func VerificationFromOptions(base ArtifactVerification, options map[string]any) 
 	if metadata.Policy != "" && metadata.Policy != "required" && metadata.Policy != "optional" {
 		return metadata, fmt.Errorf("unknown verification policy %q", metadata.Policy)
 	}
-	if metadata.CachedPath != "" && metadata.SHA256 == "" {
-		return metadata, fmt.Errorf("artifact_path requires a pinned sha256")
-	}
 	return metadata, nil
 }
 
 // Arguments encodes metadata as inline --key=value flags for a plugin request.
 func (m ArtifactVerification) Arguments() []string {
 	var args []string
-	for _, entry := range [][2]string{{"--artifact-path", m.CachedPath}, {"--verification-policy", m.Policy}, {"--sha256", m.SHA256}, {"--signature-url", m.SignatureURL}, {"--public-key", m.PublicKeyPath}, {"--signer-fingerprint", m.Fingerprint}} {
+	for _, entry := range [][2]string{{"--verification-policy", m.Policy}, {"--sha256", m.SHA256}, {"--signature-url", m.SignatureURL}, {"--public-key", m.PublicKeyPath}, {"--signer-fingerprint", m.Fingerprint}} {
 		if entry[1] != "" {
 			args = append(args, entry[0]+"="+entry[1])
 		}
@@ -156,7 +150,7 @@ func (m ArtifactVerification) Arguments() []string {
 	return args
 }
 
-// CopyCachedArtifact copies a CLI-owned artifact into a plugin-owned file.
+// CopyCachedArtifact copies a cached artifact into a plugin-owned file.
 // The plugin must still call VerifyArtifact before execution or installation.
 func CopyCachedArtifact(ctx context.Context, source, destination string) error {
 	if err := ctx.Err(); err != nil {

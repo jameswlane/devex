@@ -529,7 +529,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Entry("Gemini CLI updates itself", "Gemini CLI", "Gemini CLI manages its own updates; skipped"),
 		Entry("GitHub Copilot CLI updates itself", "GitHub Copilot CLI", "GitHub Copilot CLI manages its own updates; skipped"),
 		Entry("OpenCode updates itself", "OpenCode", "OpenCode manages its own updates; skipped"),
-		Entry("Kimi Code reruns its installer", "Kimi Code", `Plugin invocation: devex-plugin-package-manager-curlpipe "install" "--user" "https://code.kimi.com/kimi-code/install.sh"`),
+		Entry("Kimi Code upgrades through the curlpipe plugin", "Kimi Code", `Plugin invocation: devex-plugin-package-manager-curlpipe "upgrade" "--user" "Kimi Code"`),
 		Entry("Aider upgrades through mise", "Aider", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Aider"`),
 		Entry("Goose upgrades through mise", "Goose", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Goose"`),
 		Entry("Auggie CLI upgrades through mise", "Auggie CLI", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Auggie CLI"`),
@@ -554,15 +554,15 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Entry("Cursor CLI updates itself", "Cursor CLI", "Cursor CLI manages its own updates; skipped"),
 		Entry("Devin upgrades through mise", "Devin", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Devin"`),
 		Entry("fx updates itself", "fx", "fx manages its own updates; skipped"),
-		Entry("Harn reruns its installer", "Harn", `Plugin invocation: devex-plugin-package-manager-curlpipe "install" "--user" "https://harnlang.com/install.sh"`),
+		Entry("Harn upgrades through the curlpipe plugin", "Harn", `Plugin invocation: devex-plugin-package-manager-curlpipe "upgrade" "--user" "Harn"`),
 		Entry("Junie updates itself", "Junie", "Junie manages its own updates; skipped"),
-		Entry("Kilo reruns its installer", "Kilo", `Plugin invocation: devex-plugin-package-manager-curlpipe "install" "--user" "https://kilo.ai/cli/install"`),
+		Entry("Kilo upgrades through the curlpipe plugin", "Kilo", `Plugin invocation: devex-plugin-package-manager-curlpipe "upgrade" "--user" "Kilo"`),
 		Entry("Kimchi upgrades through mise", "Kimchi", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Kimchi"`),
 		Entry("Kiro CLI updates itself", "Kiro CLI", "Kiro CLI manages its own updates; skipped"),
 		Entry("Muse Code updates itself", "Muse Code", "Muse Code manages its own updates; skipped"),
 		Entry("Poolside upgrades through mise", "Poolside", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Poolside"`),
 		Entry("Stakpak updates itself", "Stakpak", "Stakpak manages its own updates; skipped"),
-		Entry("VT Code reruns its installer", "VT Code", `Plugin invocation: devex-plugin-package-manager-curlpipe "install" "--user" "https://raw.githubusercontent.com/vinhnx/vtcode/main/scripts/install.sh"`),
+		Entry("VT Code upgrades through the curlpipe plugin", "VT Code", `Plugin invocation: devex-plugin-package-manager-curlpipe "upgrade" "--user" "VT Code"`),
 	)
 
 	DescribeTable("plans each AI coding agent uninstall on Ubuntu 24.04, keeping config",
@@ -619,15 +619,6 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Entry("Stakpak", "Stakpak", "mise: package-manager-mise removes its catalog item"),
 		Entry("VT Code", "VT Code", `curlpipe: rm -f "$HOME/.local/bin/vtcode"`),
 	)
-
-	It("refuses to rerun an install script for an offline upgrade", func() {
-		var out bytes.Buffer
-		cmd := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
-		cmd.SetOut(&out)
-		cmd.SetErr(&out)
-		cmd.SetArgs([]string{"upgrade", "--dry-run", "--non-interactive", "--offline", "Kimi Code"})
-		Expect(cmd.Execute()).To(MatchError(ContainSubstring("rerunning the install script needs the network")))
-	})
 
 	DescribeTable("plans dry-run uninstall and cross-platform channels for Python AI coding agents",
 		func(name, wantInstall, wantUninstall string, wantBrewAlt bool) {

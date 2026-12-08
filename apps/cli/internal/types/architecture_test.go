@@ -40,7 +40,7 @@ var _ = Describe("Shipped catalog architecture values", func() {
 			Expect(ok).To(BeTrue())
 			Expect(opt.Provider).To(Equal("curlpipe"))
 			Expect(opt.DownloadURL()).To(Equal(url))
-			Expect(opt.Verification().SHA256).To(Equal(sha256))
+			Expect(opt.Config["verification"]).To(HaveKeyWithValue("sha256", sha256))
 			Expect(opt.IsArchitectureSupported(arch)).To(BeTrue())
 		},
 		Entry("LazyGit on amd64 Ubuntu", "lazygit", "ubuntu", "24.04", "amd64",

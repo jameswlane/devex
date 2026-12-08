@@ -53,7 +53,7 @@ func aiAgentCatalogSettings(homeDir string) config.CrossPlatformSettings {
 			Platforms: platforms,
 			Scope:     "user",
 			Verify:    types.Verify{Binary: binary},
-			Config:    map[string]any{"options": map[string]any{"url": url}},
+			Config:    map[string]any{"url": url},
 		}
 	}
 	brewOpt := func(pkg string, cask bool) types.InstallOption {
@@ -99,7 +99,7 @@ func aiAgentCatalogSettings(homeDir string) config.CrossPlatformSettings {
 						Scope:                "user",
 						Verify:               types.Verify{Binary: "claude"},
 						SandboxPrerequisites: []string{"Bubblewrap", "socat"},
-						Config:               map[string]any{"options": map[string]any{"url": "https://claude.ai/install.sh"}},
+						Config:               map[string]any{"url": "https://claude.ai/install.sh"},
 					},
 					brewOpt("claude-code", true),
 					wingetOpt("Anthropic.ClaudeCode"),
@@ -425,7 +425,7 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 
 		It("shows additional group headings only when apps exist in those categories", func() {
 			settings.ApplicationOverrides = append(settings.ApplicationOverrides,
-				types.CrossPlatformApp{Name: "Herdr", Category: CategoryAIAgentHarnesses, Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Verify: types.Verify{Binary: "herdr"}, Config: map[string]any{"options": map[string]any{"url": "https://herdr.dev/install.sh"}}}}},
+				types.CrossPlatformApp{Name: "Herdr", Category: CategoryAIAgentHarnesses, Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Verify: types.Verify{Binary: "herdr"}, Config: map[string]any{"url": "https://herdr.dev/install.sh"}}}},
 				types.CrossPlatformApp{Name: "Cursor", Category: CategoryAIEditors, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"cursor"}}}}},
 				types.CrossPlatformApp{Name: "Ollama", Category: CategoryLocalModels, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"ollama"}}}}},
 			)

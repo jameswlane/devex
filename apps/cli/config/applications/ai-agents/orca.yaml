@@ -13,27 +13,23 @@ install:
     platforms: [debian/amd64, ubuntu/amd64]
     official: true
     self_updating: true
-    verify:
-      binary: /usr/bin/orca-ide
     deb:
       packages: [orca-ide]
+      url: https://github.com/stablyai/orca/releases/download/v1.4.280/orca-ide_1.4.280_amd64.deb
+      verification:
+        sha256: 1deb6f50cb59a40bb328e0c7502fc7f36c936be6aea3934c976bab175d56c6ea
       options:
-        url: https://github.com/stablyai/orca/releases/download/v1.4.280/orca-ide_1.4.280_amd64.deb
-        verification:
-          sha256: 1deb6f50cb59a40bb328e0c7502fc7f36c936be6aea3934c976bab175d56c6ea
         uninstall_command: orca-ide
   - provider: deb
     platforms: [debian/arm64, ubuntu/arm64]
     official: true
     self_updating: true
-    verify:
-      binary: /usr/bin/orca-ide
     deb:
       packages: [orca-ide]
+      url: https://github.com/stablyai/orca/releases/download/v1.4.280/orca-ide_1.4.280_arm64.deb
+      verification:
+        sha256: 3849d3dedcd2835709482e8ad1025e6f44fac219e51e26ad67c4f0078003ba3c
       options:
-        url: https://github.com/stablyai/orca/releases/download/v1.4.280/orca-ide_1.4.280_arm64.deb
-        verification:
-          sha256: 3849d3dedcd2835709482e8ad1025e6f44fac219e51e26ad67c4f0078003ba3c
         uninstall_command: orca-ide
   # Always use the tap-qualified cask; bare `orca` in Homebrew is an unrelated Plotly cask.
   - provider: brew

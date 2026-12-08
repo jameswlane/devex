@@ -110,7 +110,7 @@ func channelTestSettings(homeDir string) config.CrossPlatformSettings {
 						Platforms: []string{"linux"},
 						Official:  true,
 						Scope:     "user",
-						Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/install.sh"}},
+						Config:    map[string]any{"url": "https://example.invalid/install.sh"},
 					},
 					{
 						Provider:  "mise",

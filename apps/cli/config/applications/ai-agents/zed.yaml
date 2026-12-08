@@ -18,6 +18,7 @@ install:
     scope: user
     self_updating: true
     curlpipe:
+      url: https://zed.dev/install.sh
+      installed_binary: zed
       options:
-        url: https://zed.dev/install.sh
         uninstall_command: rm -rf "$HOME/.local/zed.app" && rm -f "$HOME/.local/bin/zed" "$HOME/.local/share/applications/dev.zed.Zed.desktop"

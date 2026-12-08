@@ -118,58 +118,6 @@ func (p *CurlpipePlugin) IsTrustedDomain(domain string) bool {
 	return false
 }
 
-// extractAppNameFromURL extracts application name from installation URL
-func (p *CurlpipePlugin) extractAppNameFromURL(scriptURL string) string {
-	parsedURL, err := url.Parse(scriptURL)
-	if err != nil {
-		return "unknown"
-	}
-
-	// Extract from common patterns
-	host := parsedURL.Host
-	path := parsedURL.Path
-
-	// Common patterns for app names
-	if strings.Contains(host, "get.") {
-		// get.docker.com -> docker
-		parts := strings.Split(host, ".")
-		if len(parts) >= 2 && parts[0] == "get" {
-			return parts[1]
-		}
-	}
-
-	if strings.Contains(path, "/install") {
-		// Extract from path like /install/docker.sh
-		parts := strings.Split(path, "/")
-		for _, part := range parts {
-			if part != "" && part != "install" && !strings.HasSuffix(part, ".sh") {
-				return part
-			}
-		}
-	}
-
-	// Extract from specific known patterns
-	if strings.Contains(host, "rustup") {
-		return "rust"
-	}
-
-	if strings.Contains(host, "deno") {
-		return "deno"
-	}
-
-	if strings.Contains(host, "bun") {
-		return "bun"
-	}
-
-	// Fallback: use host domain
-	parts := strings.Split(host, ".")
-	if len(parts) >= 2 {
-		return parts[len(parts)-2] // Second-to-last part of domain
-	}
-
-	return "unknown"
-}
-
 // ValidateDomainName validates domain name format
 func (p *CurlpipePlugin) ValidateDomainName(domain string) error {
 	if domain == "" {

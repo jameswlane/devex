@@ -18,15 +18,14 @@ install:
     official: true
     scope: user
     self_updating: true
-    verify:
-      binary: codex
     # Linux sandbox uses bubblewrap + seccomp; docs instruct installing system
     # bubblewrap on Linux/WSL2: https://developers.openai.com/codex/concepts/sandboxing
     sandbox_prerequisites:
       - Bubblewrap
     curlpipe:
+      url: https://chatgpt.com/codex/install.sh
+      installed_binary: codex
       options:
-        url: https://chatgpt.com/codex/install.sh
         uninstall_command: rm -f "$HOME/.local/bin/codex" && rm -rf "$HOME/.codex/packages/standalone"
   # mise resolves codex to aqua:openai/codex, OpenAI's GitHub release
   # binaries. A community channel, not one OpenAI documents.

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,33 +12,26 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// downloadDebFile downloads a .deb file from a URL
-func (d *DebInstaller) downloadDebFile(ctx context.Context, url string) (downloaded string, downloadErr error) {
+// downloadDebFile downloads a .deb file from a URL into destination, an
+// existing file the caller owns.
+func (d *DebInstaller) downloadDebFile(ctx context.Context, url, destination string) error {
 	// Validate URL
 	if err := d.validateURL(url); err != nil {
-		return "", fmt.Errorf("invalid URL: %w", err)
+		return fmt.Errorf("invalid URL: %w", err)
 	}
 
-	// Create a temporary file
-	tmpFile, err := os.CreateTemp("", "*.deb")
+	tmpFile, err := os.OpenFile(destination, os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		return "", fmt.Errorf("failed to create temporary file: %w", err)
+		return fmt.Errorf("failed to open download destination: %w", err)
 	}
-	defer func() {
-		_ = tmpFile.Close()
-		if downloadErr != nil {
-			if cleanupErr := os.Remove(tmpFile.Name()); cleanupErr != nil {
-				downloadErr = errors.Join(downloadErr, fmt.Errorf("failed to remove partial download %s: %w", tmpFile.Name(), cleanupErr))
-			}
-		}
-	}()
+	defer func() { _ = tmpFile.Close() }()
 
 	d.logger.Debug(fmt.Sprintf("Downloading to temporary file: %s", tmpFile.Name()))
 
 	// Download the file with proper context propagation
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
+		return fmt.Errorf("failed to create request: %w", err)
 	}
 
 	client := &http.Client{
@@ -56,12 +48,12 @@ func (d *DebInstaller) downloadDebFile(ctx context.Context, url string) (downloa
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("failed to download: %w", err)
+		return fmt.Errorf("failed to download: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download failed with status: %s", resp.Status)
+		return fmt.Errorf("download failed with status: %s", resp.Status)
 	}
 
 	contentType := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
@@ -75,7 +67,7 @@ func (d *DebInstaller) downloadDebFile(ctx context.Context, url string) (downloa
 			finalPath = strings.ToLower(resp.Request.URL.Path)
 		}
 		if !strings.HasSuffix(finalPath, ".deb") && !d.isExplicitDebContentType(contentType) {
-			return "", fmt.Errorf("resolved download URL does not point to a .deb package")
+			return fmt.Errorf("resolved download URL does not point to a .deb package")
 		}
 	}
 	if contentType != "" && !d.isValidDebContentType(contentType) {
@@ -85,11 +77,11 @@ func (d *DebInstaller) downloadDebFile(ctx context.Context, url string) (downloa
 	// Copy the response body to the file
 	_, err = io.Copy(tmpFile, resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("failed to save file: %w", err)
+		return fmt.Errorf("failed to save file: %w", err)
 	}
 
 	d.logger.Debug(fmt.Sprintf("Successfully downloaded package to: %s", tmpFile.Name()))
-	return tmpFile.Name(), nil
+	return tmpFile.Close()
 }
 
 // extractPackage extracts a .deb package to a target directory

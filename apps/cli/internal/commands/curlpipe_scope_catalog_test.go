@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -31,7 +30,7 @@ var _ = Describe("curlpipe install scope in the catalog", func() {
 				if opt.Provider != "curlpipe" || opt.IsHookDrivenCurlpipe() {
 					continue
 				}
-				if opt.DownloadURL() != "" && installers.IsReleaseArchive(opt.DownloadURL()) {
+				if isReleaseArchive(opt.DownloadURL()) {
 					continue
 				}
 				if !strings.Contains(opt.UninstallCommand(), "$HOME") {
@@ -57,3 +56,16 @@ var _ = Describe("curlpipe install scope in the catalog", func() {
 		Expect(opt.InstallCommand()).To(BeEmpty())
 	})
 })
+
+// isReleaseArchive mirrors the curlpipe plugin's rule: a GitHub release
+// tarball is installed as an archive rather than run as a script.
+func isReleaseArchive(url string) bool {
+	return strings.HasPrefix(url, "https://github.com/") && (strings.HasSuffix(url, ".tar.gz") || strings.HasSuffix(url, ".tgz"))
+}
+
+// optionSHA256 returns the sha256 an option's provider section pins.
+func optionSHA256(opt types.InstallOption) string {
+	verification, _ := opt.Config["verification"].(map[string]any)
+	sha, _ := verification["sha256"].(string)
+	return sha
+}

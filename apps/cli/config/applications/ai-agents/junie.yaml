@@ -32,8 +32,9 @@ install:
     scope: user
     self_updating: true
     curlpipe:
+      url: https://junie.jetbrains.com/install.sh
+      installed_binary: junie
       options:
-        url: https://junie.jetbrains.com/install.sh
         uninstall_command: rm -f "$HOME/.local/bin/junie" && rm -rf "$HOME/.local/share/junie"
   - provider: brew
     platforms: [macos]

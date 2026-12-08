@@ -21,8 +21,9 @@ install:
     scope: user
     self_updating: true
     curlpipe:
+      url: https://ampcode.com/install.sh
+      installed_binary: amp
       options:
-        url: https://ampcode.com/install.sh
         uninstall_command: rm -f "$HOME/.local/bin/amp" "$HOME/.amp/bin/amp"
   # Official npm channel documented on ampcode.com (`npm install -g @ampcode/cli`).
   # Node 24, not node@lts: mise's lts is Node 26, whose Linux binaries need

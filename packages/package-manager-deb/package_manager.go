@@ -14,13 +14,18 @@ import (
 // DebItem is the per-item payload accepted by the DEB plugin.
 type DebItem struct {
 	sdk.PackagesItem
-	TargetDir          string `json:"target_dir,omitempty"`
-	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty"`
-	SHA256             string `json:"sha256,omitempty"`
-	SignatureURL       string `json:"signature_url,omitempty"`
-	PublicKey          string `json:"public_key,omitempty"`
-	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
+	URL          string                   `json:"url,omitempty" devex:"source=url,description=URL of the .deb package to download and install"`
+	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Checksum or signature the download must match"`
+	TargetDir    string                   `json:"target_dir,omitempty" devex:"description=Directory the extract command unpacks into"`
+}
+
+// installSources returns what dpkg installs: the item's url when it has one,
+// otherwise its packages (local .deb files or URLs).
+func (i DebItem) installSources() []string {
+	if i.URL != "" {
+		return []string{i.URL}
+	}
+	return i.effectivePackages()
 }
 
 func (i DebItem) effectivePackages() []string {
@@ -45,17 +50,12 @@ func (i DebItem) itemID() string {
 
 // DebSettings holds provider-wide settings for DEB commands.
 type DebSettings struct {
-	Force              bool   `json:"force,omitempty"`
-	NoDeps             bool   `json:"no_deps,omitempty"`
-	DownloadOnly       bool   `json:"download_only,omitempty"`
-	Purge              bool   `json:"purge,omitempty"`
-	TargetDir          string `json:"target_dir,omitempty"`
-	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty"`
-	SHA256             string `json:"sha256,omitempty"`
-	SignatureURL       string `json:"signature_url,omitempty"`
-	PublicKey          string `json:"public_key,omitempty"`
-	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
+	sdk.SettingsBase
+	Force        bool   `json:"force,omitempty" devex:"description=Force the operation"`
+	NoDeps       bool   `json:"no_deps,omitempty" devex:"description=Do not install missing dependencies first"`
+	DownloadOnly bool   `json:"download_only,omitempty" devex:"description=Download packages without installing them"`
+	Purge        bool   `json:"purge,omitempty" devex:"description=Remove configuration files on uninstall"`
+	TargetDir    string `json:"target_dir,omitempty" devex:"description=Directory the extract command unpacks into"`
 }
 
 // DebInstaller implements DEB package installer functionality over protocol v2.
@@ -89,6 +89,14 @@ func (d *DebInstaller) Info() sdk.PluginInfo {
 	return d.PackageManagerPlugin.Info()
 }
 
+// Schema returns the plugin's JSON Schema document for item and settings payloads.
+func (d *DebInstaller) Schema() map[string]any {
+	if d.provider == nil {
+		d.initProvider(d.PackageManagerPlugin.Info())
+	}
+	return d.provider.Schema()
+}
+
 // ExecuteRequest dispatches a protocol v2 request through the typed provider.
 func (d *DebInstaller) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
 	if d.provider == nil {
@@ -104,38 +112,76 @@ func (d *DebInstaller) checkAvailable() error {
 	return nil
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
+const pluginName = "package-manager-deb"
+
+// extractDebVerification returns the item's verification, with any
+// command-line verification flags (devex plugin run) applied on top.
+func extractDebVerification(item DebItem, _ DebSettings) (sdk.ArtifactVerification, error) {
+	return sdk.VerificationFromOptions(item.Verification, item.Options)
 }
 
-func extractDebVerification(item DebItem, settings DebSettings) (sdk.ArtifactVerification, error) {
-	v := sdk.ArtifactVerification{
-		CachedPath:    firstNonEmpty(item.ArtifactPath, settings.ArtifactPath),
-		Policy:        firstNonEmpty(item.VerificationPolicy, settings.VerificationPolicy),
-		SHA256:        firstNonEmpty(item.SHA256, settings.SHA256),
-		SignatureURL:  firstNonEmpty(item.SignatureURL, settings.SignatureURL),
-		PublicKeyPath: firstNonEmpty(item.PublicKey, settings.PublicKey),
-		Fingerprint:   firstNonEmpty(item.SignerFingerprint, settings.SignerFingerprint),
-	}
-	return sdk.VerificationFromOptions(v, item.Options)
-}
-
+// handleUpgrade reinstalls a package pinned by checksum or signature when the
+// catalog moved it to a new pin, and reinstalls unpinned downloads, which
+// fetch the vendor's current release.
 func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
-	results, err := d.handleInstall(ctx, cc, items, settings)
-	if err != nil {
-		return results, err
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no packages specified")
 	}
-	for i := range results {
-		if results[i].Status == sdk.StatusInstalled {
-			results[i].Status = sdk.StatusUpgraded
+	var results []sdk.Result
+	var reinstall []DebItem
+	for _, item := range items {
+		v, err := extractDebVerification(item, settings)
+		if err != nil {
+			return nil, err
+		}
+		pin := sdk.PinOf(item.URL, v)
+		// A local .deb named on the command line is installed as asked.
+		if item.URL == "" {
+			reinstall = append(reinstall, item)
+			continue
+		}
+		installed := true
+		for _, pkg := range item.effectivePackages() {
+			ok, err := d.isPackageInstalled(pkg)
+			if err != nil {
+				return nil, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
+			}
+			installed = installed && ok
+		}
+		// Upgrade never installs an absent package. An unpinned URL is
+		// mutable (for example releases/latest), so fetching it again is the
+		// upgrade.
+		if !installed {
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusNotInstalled})
+			continue
+		}
+		if !pin.IsPinned() {
+			reinstall = append(reinstall, item)
+			continue
+		}
+		decision, err := sdk.DecideArtifactUpgrade(pluginName, item.itemID(), pin, installed)
+		if err != nil {
+			return nil, err
+		}
+		switch decision {
+		case sdk.UpgradeNotInstalled:
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusNotInstalled})
+		case sdk.UpgradeSkip:
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusAlreadyInstalled})
+		default:
+			reinstall = append(reinstall, item)
 		}
 	}
-	return results, nil
+	if len(reinstall) == 0 {
+		return results, nil
+	}
+	installed, err := d.handleInstall(ctx, cc, reinstall, settings)
+	for i := range installed {
+		if installed[i].Status == sdk.StatusInstalled {
+			installed[i].Status = sdk.StatusUpgraded
+		}
+	}
+	return append(results, installed...), err
 }
 
 // handleInstall installs .deb packages with dependency resolution.
@@ -154,10 +200,9 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	}
 	targets := make([]installTarget, 0, len(items))
 	totalSources := 0
-	hasVerification := false
 
 	for _, item := range items {
-		sources := item.effectivePackages()
+		sources := item.installSources()
 		if len(sources) == 0 {
 			return nil, fmt.Errorf("no packages specified")
 		}
@@ -165,17 +210,15 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		if err != nil {
 			return nil, err
 		}
-		if len(v.Arguments()) > 0 {
-			hasVerification = true
+		// Verification describes one artifact, so a verified item names one.
+		if len(v.Arguments()) > 0 && len(sources) != 1 {
+			return nil, fmt.Errorf("verification metadata for %s requires exactly one artifact", item.itemID())
 		}
 		totalSources += len(sources)
 		targets = append(targets, installTarget{item: item, sources: sources, verification: v})
 	}
 	if totalSources == 0 {
 		return nil, fmt.Errorf("no packages specified")
-	}
-	if hasVerification && totalSources != 1 {
-		return nil, fmt.Errorf("verification metadata requires exactly one artifact")
 	}
 
 	if cc.Options.DryRun {
@@ -195,6 +238,7 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	type resolvedFile struct {
 		path         string
 		verification sdk.ArtifactVerification
+		verified     bool
 	}
 	var debFiles []resolvedFile
 	tempFiles := make(map[string]bool)
@@ -208,25 +252,19 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		for _, arg := range t.sources {
 			if strings.HasPrefix(arg, "http://") || strings.HasPrefix(arg, "https://") {
 				d.logger.Printf("Downloading package from: %s\n", arg)
-				var localPath string
-				var err error
-				if t.verification.CachedPath != "" {
-					var temporary *os.File
-					temporary, err = os.CreateTemp("", "devex-cached-*.deb")
-					if err == nil {
-						localPath = temporary.Name()
-						_ = temporary.Close()
-						tempFiles[localPath] = true
-						err = sdk.CopyCachedArtifact(ctx, t.verification.CachedPath, localPath)
-					}
-				} else {
-					localPath, err = d.downloadDebFile(ctx, arg)
+				temporary, err := os.CreateTemp("", "devex-*.deb")
+				if err != nil {
+					return nil, fmt.Errorf("failed to create temporary file: %w", err)
 				}
+				localPath := temporary.Name()
+				_ = temporary.Close()
+				tempFiles[localPath] = true
+				verified, err := sdk.FetchArtifact(ctx, arg, localPath, t.verification, sdk.FetchOptionsFrom(cc), d.downloadDebFile)
 				if err != nil {
 					return nil, fmt.Errorf("failed to download %s: %w", arg, err)
 				}
-				debFiles = append(debFiles, resolvedFile{path: localPath, verification: t.verification})
-				tempFiles[localPath] = true
+				fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
+				debFiles = append(debFiles, resolvedFile{path: localPath, verification: t.verification, verified: true})
 			} else {
 				if err := d.validateFilePath(arg); err != nil {
 					return nil, fmt.Errorf("invalid file path %s: %w", arg, err)
@@ -237,6 +275,9 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	}
 
 	for _, rf := range debFiles {
+		if rf.verified {
+			continue
+		}
 		verified, err := sdk.VerifyArtifact(ctx, rf.path, rf.verification)
 		if err != nil {
 			return nil, fmt.Errorf("download integrity verification failed: %w", err)
@@ -285,6 +326,11 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	d.logger.Success("Successfully installed %d package(s)", len(debFiles))
 	results := make([]sdk.Result, 0, len(targets))
 	for _, t := range targets {
+		if t.item.URL != "" {
+			if err := sdk.RecordArtifactPin(pluginName, t.item.itemID(), sdk.PinOf(t.item.URL, t.verification)); err != nil {
+				d.logger.Warning("could not record the installed artifact for %s: %v", t.item.itemID(), err)
+			}
+		}
 		results = append(results, sdk.Result{
 			Item:    t.item.itemID(),
 			Status:  sdk.StatusInstalled,
@@ -622,7 +668,7 @@ func (d *DebInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 			if err != nil {
 				return sdk.Description{}, err
 			}
-			for _, src := range item.effectivePackages() {
+			for _, src := range item.installSources() {
 				if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
 					desc.Downloads = append(desc.Downloads, sdk.PlannedDownload{URL: src, Verification: v})
 				}

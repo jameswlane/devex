@@ -13,7 +13,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/fs"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // ApplicationLoader loads an application catalog from configuration tiers ordered
@@ -310,6 +309,20 @@ func decodeLegacyApplication(node *yaml.Node) (types.CrossPlatformApp, error) {
 	return app, nil
 }
 
+// legacyProviderConfig keeps a record's structured provider section (a
+// download provider's url and verification, say) and otherwise builds one
+// from its flat packages and options.
+func legacyProviderConfig(legacy types.AppConfig, pkgs []string, opts map[string]any) map[string]any {
+	if len(legacy.ProviderConfig) > 0 {
+		cfg := make(map[string]any, len(legacy.ProviderConfig))
+		for k, v := range legacy.ProviderConfig {
+			cfg[k] = v
+		}
+		return cfg
+	}
+	return types.ProviderConfig(pkgs, opts)
+}
+
 // CrossPlatformAppFromLegacy converts an AppConfig struct (for example from a
 // template step or repository record) into a CrossPlatformApp.
 func CrossPlatformAppFromLegacy(legacy types.AppConfig) types.CrossPlatformApp {
@@ -333,17 +346,8 @@ func CrossPlatformAppFromLegacy(legacy types.AppConfig) types.CrossPlatformApp {
 	if legacy.UninstallCommand != "" {
 		opts["uninstall_command"] = legacy.UninstallCommand
 	}
-	if legacy.DownloadURL != "" {
-		opts["url"] = legacy.DownloadURL
-	}
 	if len(legacy.CleanupFiles) > 0 {
 		opts["cleanup_files"] = legacy.CleanupFiles
-	}
-	if legacy.InstallDir != "" {
-		opts["destination"] = legacy.InstallDir
-	}
-	if legacy.Verification != (sdk.ArtifactVerification{}) {
-		opts["verification"] = legacy.Verification
 	}
 
 	var install []types.InstallOption
@@ -353,7 +357,7 @@ func CrossPlatformAppFromLegacy(legacy types.AppConfig) types.CrossPlatformApp {
 			Provider:     legacy.InstallMethod,
 			Scope:        legacy.InstallScope,
 			SelfUpdating: legacy.SelfUpdating,
-			Config:       types.ProviderConfig(pkgs, opts),
+			Config:       legacyProviderConfig(legacy, pkgs, opts),
 		}}
 	}
 
@@ -367,7 +371,6 @@ func CrossPlatformAppFromLegacy(legacy types.AppConfig) types.CrossPlatformApp {
 		ConfigFiles:        legacy.ConfigFiles,
 		Themes:             legacy.Themes,
 		Hooks:              types.Hooks{PreInstall: legacy.PreInstall, PostInstall: legacy.PostInstall},
-		Verify:             types.Verify{Binary: legacy.InstalledBinary},
 		SystemRequirements: legacy.SystemRequirements,
 		Install:            install,
 	}

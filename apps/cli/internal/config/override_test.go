@@ -537,8 +537,7 @@ terminal_applications:
         - provider: "curlpipe"
           platforms: ["linux"]
           curlpipe:
-            options:
-              url: "https://example.com/install.sh"
+            url: "https://example.com/install.sh"
 `
 			err = os.WriteFile(overrideTerminalPath, []byte(overrideTerminalConfig), 0644)
 			Expect(err).ToNot(HaveOccurred())

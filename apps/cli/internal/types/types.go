@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // BaseConfig defines common fields shared across multiple configurations.
@@ -23,9 +22,8 @@ type BaseConfig struct {
 
 // AppConfig defines the configuration for an application, including its installation method, dependencies, and optional post-install steps.
 type AppConfig struct {
-	Verification       sdk.ArtifactVerification `mapstructure:"verification" yaml:"verification,omitempty"`
-	Packages           []string                 `mapstructure:"packages" yaml:"packages,omitempty"`
-	Options            []string                 `mapstructure:"options" yaml:"options,omitempty"`
+	Packages           []string `mapstructure:"packages" yaml:"packages,omitempty"`
+	Options            []string `mapstructure:"options" yaml:"options,omitempty"`
 	BaseConfig         `yaml:",inline" mapstructure:",squash"`
 	Default            bool               `mapstructure:"default" yaml:"default"`
 	Channel            string             `mapstructure:"channel" yaml:"channel,omitempty"`
@@ -44,19 +42,21 @@ type AppConfig struct {
 	CleanupFiles       []string           `mapstructure:"cleanup_files" yaml:"cleanup_files"`
 	Conflicts          []string           `mapstructure:"conflicts" yaml:"conflicts"`
 	DockerOptions      DockerOptions      `mapstructure:"docker_options" yaml:"docker_options"`
-	DownloadURL        string             `mapstructure:"download_url" yaml:"download_url"`
-	InstallDir         string             `mapstructure:"install_dir" yaml:"install_dir"`
-	InstalledBinary    string             `mapstructure:"installed_binary" yaml:"installed_binary,omitempty"`
 	Symlink            string             `mapstructure:"symlink" yaml:"symlink"`
 	ShellUpdates       []string           `mapstructure:"shell_updates" yaml:"shell_updates"`
 }
 
+// DownloadURL returns the url field of the app's provider section.
+func (a AppConfig) DownloadURL() string {
+	return stringValue(a.ProviderConfig, "url")
+}
+
 // IsHookDrivenCurlpipe reports whether this app uses curlpipe purely as a
-// hook-driven installation (pre_install/post_install hooks with no download_url
-// or package command).
+// hook-driven installation (pre_install/post_install hooks with no url or
+// package command).
 func (a AppConfig) IsHookDrivenCurlpipe() bool {
 	return a.InstallMethod == "curlpipe" &&
-		a.DownloadURL == "" &&
+		a.DownloadURL() == "" &&
 		a.InstallCommand == "" &&
 		len(a.Packages) == 0 &&
 		(len(a.PreInstall) > 0 || len(a.PostInstall) > 0)
@@ -78,8 +78,8 @@ func (a *AppConfig) Validate() error {
 	if a.InstallMethod == "" {
 		return fmt.Errorf("install method is required for app %s", a.Name)
 	}
-	if a.InstallMethod == "curlpipe" && a.DownloadURL == "" && !a.IsHookDrivenCurlpipe() {
-		return fmt.Errorf("download URL is required for app %s with install method curlpipe", a.Name)
+	if a.InstallMethod == "curlpipe" && a.DownloadURL() == "" && !a.IsHookDrivenCurlpipe() {
+		return fmt.Errorf("curlpipe app %s needs a url in its curlpipe section, or install hooks", a.Name)
 	}
 	// A provider-owned item (mise tools, say) is checked by the plugin's schema.
 	if a.InstallCommand == "" && len(a.Packages) == 0 && a.InstallMethod != "curlpipe" && !HasStructuredProviderFields(a.ProviderConfig) {
@@ -689,10 +689,6 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 		ProviderConfig:     cloneAnyMap(opt.Config),
 		CleanupFiles:       opt.CleanupFiles(),
 		Conflicts:          app.Conflicts,
-		DownloadURL:        opt.DownloadURL(),
-		Verification:       opt.Verification(),
-		InstallDir:         opt.Destination(),
-		InstalledBinary:    opt.Verify.Binary,
 		SystemRequirements: opt.SystemRequirements,
 	}
 }

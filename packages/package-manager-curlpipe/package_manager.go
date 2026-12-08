@@ -4,23 +4,22 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// CurlpipeItem is the per-item payload accepted by the curlpipe plugin.
+const pluginName = "package-manager-curlpipe"
+
+// CurlpipeItem is the provider section of a curlpipe catalog install option.
 type CurlpipeItem struct {
 	sdk.PackagesItem
-	URL                string `json:"url,omitempty" devex:"source=url,description=URL of the install script that is downloaded and run"`
-	Force              bool   `json:"force,omitempty"`
-	User               bool   `json:"user,omitempty"`
-	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty" devex:"enum=optional|required"`
-	SHA256             string `json:"sha256,omitempty"`
-	SignatureURL       string `json:"signature_url,omitempty" devex:"source=url,description=URL of the script's detached signature"`
-	PublicKey          string `json:"public_key,omitempty" devex:"source=key,description=Public key the signature is verified with"`
-	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
+	URL             string                   `json:"url,omitempty" devex:"source=url,description=URL of the install script or release archive"`
+	Verification    sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Checksum or signature the download must match"`
+	InstalledBinary string                   `json:"installed_binary,omitempty" devex:"description=Executable the install provides; is-installed and upgrade look for it"`
+	Destination     string                   `json:"destination,omitempty" devex:"description=Absolute directory a release archive is installed into"`
+	ExtractPath     string                   `json:"extract_path,omitempty" devex:"description=Directory inside a release archive that holds what is installed"`
+	Force           bool                     `json:"force,omitempty" devex:"description=Skip the trusted-domain check for install scripts"`
+	User            bool                     `json:"user,omitempty" devex:"description=Install as the invoking user without sudo"`
 }
 
 func (i CurlpipeItem) effectiveURLs() []string {
@@ -51,15 +50,10 @@ func (i CurlpipeItem) itemID() string {
 
 // CurlpipeSettings holds provider-wide settings for curlpipe commands.
 type CurlpipeSettings struct {
-	DryRun             bool   `json:"dry_run,omitempty"`
-	Force              bool   `json:"force,omitempty"`
-	User               bool   `json:"user,omitempty"`
-	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty" devex:"enum=optional|required"`
-	SHA256             string `json:"sha256,omitempty"`
-	SignatureURL       string `json:"signature_url,omitempty" devex:"source=url,description=URL of the script's detached signature"`
-	PublicKey          string `json:"public_key,omitempty" devex:"source=key,description=Public key the signature is verified with"`
-	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
+	sdk.SettingsBase
+	DryRun bool `json:"dry_run,omitempty" devex:"description=Show what would run without running it"`
+	Force  bool `json:"force,omitempty" devex:"description=Skip the trusted-domain check for install scripts"`
+	User   bool `json:"user,omitempty" devex:"description=Install as the invoking user without sudo"`
 }
 
 // CurlpipePlugin implements the Curl Pipe package manager over protocol v2.
@@ -71,7 +65,7 @@ type CurlpipePlugin struct {
 
 func (p *CurlpipePlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[CurlpipeItem, CurlpipeSettings](info)
-	prov.Handle(sdk.CommandEnsureInstalled, p.handleInstall)
+	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
@@ -92,6 +86,14 @@ func (p *CurlpipePlugin) Info() sdk.PluginInfo {
 	return p.PackageManagerPlugin.Info()
 }
 
+// Schema returns the plugin's JSON Schema document for item and settings payloads.
+func (p *CurlpipePlugin) Schema() map[string]any {
+	if p.provider == nil {
+		p.initProvider(p.PackageManagerPlugin.Info())
+	}
+	return p.provider.Schema()
+}
+
 // ExecuteRequest dispatches a protocol v2 request through the typed provider.
 func (p *CurlpipePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
 	if p.provider == nil {
@@ -101,47 +103,65 @@ func (p *CurlpipePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, em
 }
 
 type resolvedCurlpipe struct {
-	id           string
-	urls         []string
-	force        bool
-	userScope    bool
-	dryRun       bool
-	verification sdk.ArtifactVerification
+	id              string
+	url             string
+	force           bool
+	userScope       bool
+	dryRun          bool
+	verification    sdk.ArtifactVerification
+	installedBinary string
+	destination     string
+	extractPath     string
+}
+
+func (r resolvedCurlpipe) archive() bool { return isReleaseArchive(r.url) }
+
+func (r resolvedCurlpipe) pin() sdk.ArtifactPin { return sdk.PinOf(r.url, r.verification) }
+
+// installed reports whether the item is present: its installed_binary when it
+// names one, otherwise whether DevEx recorded installing it.
+func (r resolvedCurlpipe) installed() (bool, error) {
+	if r.installedBinary != "" {
+		return binaryInstalled(r.installedBinary, r.destination), nil
+	}
+	_, ok, err := sdk.InstalledArtifactPin(pluginName, r.id)
+	return ok, err
 }
 
 func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings CurlpipeSettings) (resolvedCurlpipe, error) {
-	res := resolvedCurlpipe{
-		id:        item.itemID(),
-		urls:      item.effectiveURLs(),
-		force:     settings.Force || item.Force,
-		userScope: (cc != nil && cc.Options.Scope == "user") || settings.User || item.User,
-		dryRun:    (cc != nil && cc.Options.DryRun) || settings.DryRun,
-		verification: sdk.ArtifactVerification{
-			CachedPath:    firstNonEmpty(item.ArtifactPath, settings.ArtifactPath),
-			Policy:        firstNonEmpty(item.VerificationPolicy, settings.VerificationPolicy),
-			SHA256:        firstNonEmpty(item.SHA256, settings.SHA256),
-			SignatureURL:  firstNonEmpty(item.SignatureURL, settings.SignatureURL),
-			PublicKeyPath: firstNonEmpty(item.PublicKey, settings.PublicKey),
-			Fingerprint:   firstNonEmpty(item.SignerFingerprint, settings.SignerFingerprint),
-		},
+	urls := item.effectiveURLs()
+	if len(urls) == 0 {
+		return resolvedCurlpipe{}, fmt.Errorf("no URL specified for %s", item.itemID())
 	}
-
+	if len(urls) > 1 {
+		return resolvedCurlpipe{}, fmt.Errorf("item %s names %d URLs; give one url per item", item.itemID(), len(urls))
+	}
+	res := resolvedCurlpipe{
+		id:              item.itemID(),
+		url:             urls[0],
+		force:           settings.Force || item.Force,
+		userScope:       (cc != nil && cc.Options.Scope == "user") || settings.User || item.User,
+		dryRun:          (cc != nil && cc.Options.DryRun) || settings.DryRun,
+		verification:    item.Verification,
+		installedBinary: item.InstalledBinary,
+		destination:     item.Destination,
+		extractPath:     item.ExtractPath,
+	}
 	for key, val := range item.Options {
+		b, ok := val.(bool)
+		if !ok || !b {
+			continue
+		}
 		switch key {
 		case "dry_run":
-			if b, ok := val.(bool); ok && b {
-				res.dryRun = true
-			}
+			res.dryRun = true
 		case "force":
-			if b, ok := val.(bool); ok && b {
-				res.force = true
-			}
+			res.force = true
 		case "user":
-			if b, ok := val.(bool); ok && b {
-				res.userScope = true
-			}
+			res.userScope = true
 		}
 	}
+	// Command-line requests (devex plugin run) carry verification as flags.
 	verification, err := sdk.VerificationFromOptions(res.verification, item.Options)
 	if err != nil {
 		return res, err
@@ -150,159 +170,189 @@ func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings Cur
 	return res, nil
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func (p *CurlpipePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []CurlpipeItem, settings CurlpipeSettings) ([]sdk.Result, error) {
-	results, err := p.handleInstall(ctx, cc, items, settings)
-	if err != nil {
-		return results, err
-	}
-	for i := range results {
-		if results[i].Status == sdk.StatusInstalled {
-			results[i].Status = sdk.StatusUpgraded
-		}
-	}
-	return results, nil
-}
-
-// handleInstall executes installation scripts from URLs.
-func (p *CurlpipePlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []CurlpipeItem, settings CurlpipeSettings) ([]sdk.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+func (p *CurlpipePlugin) resolveItems(cc *sdk.CommandContext, items []CurlpipeItem, settings CurlpipeSettings) ([]resolvedCurlpipe, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("no URLs specified for installation")
 	}
-
 	resolved := make([]resolvedCurlpipe, 0, len(items))
-	var allURLs []string
-	hasVerification := false
 	for _, item := range items {
 		r, err := extractCurlpipeItem(cc, item, settings)
 		if err != nil {
 			return nil, err
 		}
-		if len(r.urls) == 0 {
-			return nil, fmt.Errorf("no URLs specified for installation")
+		if err := p.ValidateScriptURL(r.url); err != nil {
+			return nil, fmt.Errorf("invalid URL '%s': %w", r.url, err)
 		}
-		if len(r.verification.Arguments()) > 0 {
-			hasVerification = true
+		if r.archive() {
+			if err := validateReleaseArchive(r); err != nil {
+				return nil, err
+			}
+		} else if !r.force {
+			if err := p.validateTrustedDomain(r.url); err != nil {
+				return nil, fmt.Errorf("untrusted domain for URL '%s': %w (use --force to skip validation)", r.url, err)
+			}
 		}
-		allURLs = append(allURLs, r.urls...)
 		resolved = append(resolved, r)
 	}
+	return resolved, nil
+}
 
-	if len(allURLs) == 0 {
-		return nil, fmt.Errorf("no URLs specified for installation")
+// handleEnsureInstalled installs only the items that are not present yet.
+func (p *CurlpipePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []CurlpipeItem, settings CurlpipeSettings) ([]sdk.Result, error) {
+	resolved, err := p.resolveItems(cc, items, settings)
+	if err != nil {
+		return nil, err
 	}
-	if hasVerification && len(allURLs) != 1 {
-		return nil, fmt.Errorf("verification metadata requires exactly one artifact")
-	}
-
-	// Validate all URLs first
-	for _, r := range resolved {
-		for _, scriptURL := range r.urls {
-			if err := p.ValidateScriptURL(scriptURL); err != nil {
-				return nil, fmt.Errorf("invalid URL '%s': %w", scriptURL, err)
-			}
-			if !r.force {
-				if err := p.validateTrustedDomain(scriptURL); err != nil {
-					return nil, fmt.Errorf("untrusted domain for URL '%s': %w (use --force to skip validation)", scriptURL, err)
-				}
-			}
-		}
-	}
-
-	p.logger.Printf("Executing installation scripts: %s\n", strings.Join(allURLs, ", "))
-
 	results := make([]sdk.Result, 0, len(resolved))
 	for _, r := range resolved {
-		if r.dryRun {
-			for _, scriptURL := range r.urls {
-				p.logger.Printf("[DRY RUN] Would execute script from: %s\n", scriptURL)
-			}
-			results = append(results, sdk.Result{
-				Item:   r.id,
-				Status: sdk.StatusPlanned,
-			})
+		present := false
+		if r.installedBinary != "" {
+			present = binaryInstalled(r.installedBinary, r.destination)
+		}
+		if present {
+			results = append(results, sdk.Result{Item: r.id, Status: sdk.StatusAlreadyInstalled})
 			continue
 		}
-
-		for _, scriptURL := range r.urls {
-			if r.verification.CachedPath == "" && !p.IsAvailable() {
-				return results, fmt.Errorf("curl is not available on this system")
-			}
-
-			cc.Progress(r.id, fmt.Sprintf("Executing script from: %s", scriptURL), 50)
-			p.logger.Printf("Executing script from: %s\n", scriptURL)
-
-			tempFile, err := os.CreateTemp("", "curlpipe-install-*.sh")
-			if err != nil {
-				return results, fmt.Errorf("failed to create temp file for script: %w", err)
-			}
-			tempPath := tempFile.Name()
-			_ = tempFile.Close()
-
-			execErr := func() error {
-				defer func() { _ = os.Remove(tempPath) }()
-
-				if r.verification.CachedPath != "" {
-					if err := sdk.CopyCachedArtifact(ctx, r.verification.CachedPath, tempPath); err != nil {
-						return err
-					}
-				} else if err := sdk.ExecCommandWithContext(ctx, false, "curl", "-fsSL", "-o", tempPath, "--", scriptURL); err != nil {
-					return fmt.Errorf("failed to download script from '%s': %w", scriptURL, err)
-				}
-
-				verified, err := sdk.VerifyArtifact(ctx, tempPath, r.verification)
-				if err != nil {
-					return fmt.Errorf("download integrity verification failed: %w", err)
-				}
-				fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
-
-				if r.userScope {
-					// #nosec G302 -- public install script must be readable by the invoking user
-					if err := os.Chmod(tempPath, 0o644); err != nil {
-						return fmt.Errorf("failed to make script readable for the invoking user: %w", err)
-					}
-					if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "bash", tempPath); err != nil {
-						return fmt.Errorf("failed to execute script from '%s': %w", scriptURL, err)
-					}
-				} else {
-					if err := sdk.ExecCommandWithContext(ctx, true, "bash", tempPath); err != nil {
-						return fmt.Errorf("failed to execute script from '%s': %w", scriptURL, err)
-					}
-				}
-				return nil
-			}()
-			if execErr != nil {
-				return results, execErr
-			}
-
-			p.logger.Success("Successfully executed script from %s", scriptURL)
-			appName := p.extractAppNameFromURL(scriptURL)
-			p.logger.Debug(fmt.Sprintf("Tracking installation: %s", appName))
+		result, err := p.installOne(ctx, cc, r)
+		results = append(results, result)
+		if err != nil {
+			return results, err
 		}
-
-		results = append(results, sdk.Result{
-			Item:   r.id,
-			Status: sdk.StatusInstalled,
-			Changes: []sdk.Change{{
-				Kind:   "script",
-				Action: "executed",
-				Name:   r.id,
-			}},
-		})
 	}
-
 	return results, nil
+}
+
+// handleUpgrade reinstalls an item pinned by checksum or signature when the
+// catalog moved it to a new pin, and re-runs unpinned install scripts, which
+// fetch the vendor's latest release.
+func (p *CurlpipePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []CurlpipeItem, settings CurlpipeSettings) ([]sdk.Result, error) {
+	resolved, err := p.resolveItems(cc, items, settings)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(resolved))
+	for _, r := range resolved {
+		if r.pin().IsPinned() {
+			installed, err := r.installed()
+			if err != nil {
+				return results, err
+			}
+			decision, err := sdk.DecideArtifactUpgrade(pluginName, r.id, r.pin(), installed)
+			if err != nil {
+				return results, err
+			}
+			switch decision {
+			case sdk.UpgradeNotInstalled:
+				results = append(results, sdk.Result{Item: r.id, Status: sdk.StatusNotInstalled})
+				continue
+			case sdk.UpgradeSkip:
+				results = append(results, sdk.Result{Item: r.id, Status: sdk.StatusAlreadyInstalled})
+				continue
+			}
+		}
+		result, err := p.installOne(ctx, cc, r)
+		if result.Status == sdk.StatusInstalled {
+			result.Status = sdk.StatusUpgraded
+		}
+		results = append(results, result)
+		if err != nil {
+			return results, err
+		}
+	}
+	return results, nil
+}
+
+// handleInstall downloads and verifies each item's script or release archive,
+// then runs or unpacks it.
+func (p *CurlpipePlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []CurlpipeItem, settings CurlpipeSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	resolved, err := p.resolveItems(cc, items, settings)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(resolved))
+	for _, r := range resolved {
+		result, err := p.installOne(ctx, cc, r)
+		results = append(results, result)
+		if err != nil {
+			return results, err
+		}
+	}
+	return results, nil
+}
+
+func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext, r resolvedCurlpipe) (sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return sdk.Result{Item: r.id, Status: sdk.StatusFailed}, err
+	}
+	if r.dryRun {
+		p.logger.Printf("[DRY RUN] Would install %s from: %s\n", r.id, r.url)
+		return sdk.Result{Item: r.id, Status: sdk.StatusPlanned}, nil
+	}
+	kind, action := "script", "executed"
+	var err error
+	if r.archive() {
+		kind, action = "archive", "extracted"
+		cc.Progress(r.id, fmt.Sprintf("Installing release archive %s", r.url), 50)
+		err = installReleaseArchive(ctx, cc, r)
+	} else {
+		cc.Progress(r.id, fmt.Sprintf("Executing script from: %s", r.url), 50)
+		err = p.runScript(ctx, cc, r)
+	}
+	if err != nil {
+		return sdk.Result{Item: r.id, Status: sdk.StatusFailed, Error: err.Error()}, err
+	}
+	if err := sdk.RecordArtifactPin(pluginName, r.id, r.pin()); err != nil {
+		p.logger.Warning("could not record the installed artifact for %s: %v", r.id, err)
+	}
+	p.logger.Success("Installed %s from %s", r.id, r.url)
+	return sdk.Result{
+		Item:    r.id,
+		Status:  sdk.StatusInstalled,
+		Changes: []sdk.Change{{Kind: kind, Action: action, Name: r.id}},
+	}, nil
+}
+
+// runScript downloads, verifies and runs one install script.
+func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, r resolvedCurlpipe) error {
+	tempFile, err := os.CreateTemp("", "curlpipe-install-*.sh")
+	if err != nil {
+		return fmt.Errorf("failed to create temp file for script: %w", err)
+	}
+	tempPath := tempFile.Name()
+	_ = tempFile.Close()
+	defer func() { _ = os.Remove(tempPath) }()
+
+	verified, err := sdk.FetchArtifact(ctx, r.url, tempPath, r.verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
+		if !p.IsAvailable() {
+			return fmt.Errorf("curl is not available on this system")
+		}
+		if err := downloadArtifact(ctx, source, destination); err != nil {
+			return fmt.Errorf("failed to download script from '%s': %w", source, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
+
+	if r.userScope {
+		// #nosec G302 -- public install script must be readable by the invoking user
+		if err := os.Chmod(tempPath, 0o644); err != nil {
+			return fmt.Errorf("failed to make script readable for the invoking user: %w", err)
+		}
+		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "bash", tempPath); err != nil {
+			return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
+		}
+		return nil
+	}
+	if err := sdk.ExecCommandWithContext(ctx, true, "bash", tempPath); err != nil {
+		return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
+	}
+	return nil
 }
 
 // handleUninstall handles removal requests (manual removal required for curlpipe).
@@ -327,6 +377,8 @@ func (p *CurlpipePlugin) handleUninstall(ctx context.Context, _ *sdk.CommandCont
 	return nil, &sdk.ManualRemovalRequiredError{Applications: apps}
 }
 
+// handleIsInstalled reports an item installed when its installed_binary is
+// present. Without one curlpipe cannot tell, so the item reads as missing.
 func (p *CurlpipePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []CurlpipeItem, _ CurlpipeSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -336,10 +388,11 @@ func (p *CurlpipePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandCo
 	}
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
-		results = append(results, sdk.Result{
-			Item:   item.itemID(),
-			Status: sdk.StatusNotInstalled,
-		})
+		status := sdk.StatusNotInstalled
+		if binaryInstalled(item.InstalledBinary, item.Destination) {
+			status = sdk.StatusInstalled
+		}
+		results = append(results, sdk.Result{Item: item.itemID(), Status: status})
 	}
 	return results, nil
 }
@@ -402,35 +455,31 @@ func (p *CurlpipePlugin) handleDescribe(_ context.Context, cc *sdk.CommandContex
 			Command:       targetCommand,
 			Actions:       []sdk.PlannedAction{},
 		}
-		for _, item := range items {
-			r, err := extractCurlpipeItem(cc, item, settings)
-			if err != nil {
-				return sdk.Description{}, err
-			}
+		resolved, err := p.resolveItems(cc, items, settings)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, r := range resolved {
 			scope := sdk.ScopeSystem
 			if r.userScope {
 				scope = sdk.ScopeUser
 			}
-			for _, scriptURL := range r.urls {
-				if err := p.ValidateScriptURL(scriptURL); err != nil {
-					return sdk.Description{}, fmt.Errorf("invalid URL '%s': %w", scriptURL, err)
-				}
-				if !r.force {
-					if err := p.validateTrustedDomain(scriptURL); err != nil {
-						return sdk.Description{}, fmt.Errorf("untrusted domain for URL '%s': %w (use --force to skip validation)", scriptURL, err)
-					}
-				}
-				desc.Downloads = append(desc.Downloads, sdk.PlannedDownload{
-					URL:          scriptURL,
-					Verification: r.verification,
-				})
+			desc.Downloads = append(desc.Downloads, sdk.PlannedDownload{URL: r.url, Verification: r.verification})
+			if r.archive() {
 				desc.Actions = append(desc.Actions, sdk.PlannedAction{
 					Kind:   sdk.ActionShell,
-					Target: scriptURL,
+					Target: r.destination,
 					Scope:  scope,
-					Detail: fmt.Sprintf("Download and execute install script from %s", scriptURL),
+					Detail: fmt.Sprintf("Download release archive %s and install it into %s", r.url, r.destination),
 				})
+				continue
 			}
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionShell,
+				Target: r.url,
+				Scope:  scope,
+				Detail: fmt.Sprintf("Download and execute install script from %s", r.url),
+			})
 		}
 		return desc, nil
 	default:

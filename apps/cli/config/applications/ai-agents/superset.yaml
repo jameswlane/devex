@@ -16,14 +16,12 @@ install:
     platforms: [debian/amd64, ubuntu/amd64]
     official: true
     self_updating: true
-    verify:
-      binary: /usr/bin/superset
     deb:
       packages: [superset]
+      url: https://github.com/ParadevAI/Paradev/releases/download/desktop-v2.0.12/paradev-2.0.12-amd64.deb
+      verification:
+        sha256: c768ab92e62d05bf6899348895ba6af5e5498acbfb3291e367b0b267e8756c1e
       options:
-        url: https://github.com/ParadevAI/Paradev/releases/download/desktop-v2.0.12/paradev-2.0.12-amd64.deb
-        verification:
-          sha256: c768ab92e62d05bf6899348895ba6af5e5498acbfb3291e367b0b267e8756c1e
         uninstall_command: superset
   - provider: brew
     platforms: [macos]

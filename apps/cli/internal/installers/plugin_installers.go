@@ -816,7 +816,7 @@ func UsesStructuredProviderItemForExecutor(ctx context.Context, executor any, pr
 		return false
 	}
 	switch provider {
-	case "curlpipe", "deb", "appimage", "script", types.InstallMethodPlugin, "docker":
+	case "script", types.InstallMethodPlugin, "docker":
 		return false
 	case "apt":
 		return true
@@ -856,6 +856,7 @@ func (p *PluginBasedInstaller) InstallItem(ctx context.Context, appName string, 
 	}
 	req := sdk.NewRequest(sdk.CommandInstall)
 	req.Items = []json.RawMessage{raw}
+	req.Options.Scope = itemScope(ctx)
 	if ProviderListsRefreshed(ctx, p.method) {
 		settingsRaw, marshalErr := sdk.MarshalSettings(map[string]any{"skip_update": true})
 		if marshalErr != nil {
@@ -925,20 +926,6 @@ func buildPackageRequest(command string, packages, options []string) (sdk.Reques
 		}
 		req.Items = append(req.Items, raw)
 	}
-	return req, nil
-}
-
-// buildAppImageRequest builds the single install item for an AppImage:
-// the download URL and the binary name it installs as.
-func buildAppImageRequest(downloadURL, binaryName string, options []string) (sdk.Request, error) {
-	req := sdk.NewRequest(sdk.CommandInstall)
-	optMap, _, scope := sdk.ParseFlagArgs(options)
-	req.Options.Scope = scope
-	raw, err := sdk.MarshalItem(sdk.PackagesItem{ID: binaryName, Packages: []string{downloadURL, binaryName}, Options: optMap})
-	if err != nil {
-		return sdk.Request{}, err
-	}
-	req.Items = []json.RawMessage{raw}
 	return req, nil
 }
 
@@ -1061,10 +1048,6 @@ func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.
 		log.Info("Executing hook-driven curlpipe installation", "app", app.Name)
 		return nil
 	}
-	if app.InstallMethod == "curlpipe" && IsReleaseArchive(app.DownloadURL) {
-		log.Info("Installing release archive", "app", app.Name, "url", app.DownloadURL)
-		return InstallReleaseArchive(ctx, app)
-	}
 	installer := GetInstaller(ctx, app.InstallMethod)
 	if installer == nil {
 		pluginName := "package-manager-" + app.InstallMethod
@@ -1077,19 +1060,44 @@ func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.
 		return fmt.Errorf("install method '%s' is not supported on this platform", app.InstallMethod)
 	}
 	log.Info("Executing installer", "method", app.InstallMethod)
-	if app.InstallMethod == "curlpipe" || app.InstallMethod == "deb" || app.InstallMethod == "appimage" {
-		return InstallArtifact(ctx, app)
-	}
-
 	if plugin, ok := installer.(*PluginBasedInstaller); ok {
 		if plugin.UsesStructuredItem(ctx, app.ProviderConfig) {
-			return plugin.InstallItem(ctx, app.Name, app.ProviderConfig)
+			return plugin.InstallItem(WithItemScope(ctx, app.InstallScope), app.Name, app.ProviderConfig)
 		}
 		if len(app.Packages) > 0 || len(app.Options) > 0 {
 			return plugin.InstallPackages(ctx, app.InstallCommand, app.Packages, app.Options)
 		}
 	}
 	return installer.Install(app.InstallCommand, repo)
+}
+
+type itemScopeKey struct{}
+
+// WithItemScope carries an install option's scope (user or system) to the
+// structured provider request InstallItem sends.
+func WithItemScope(ctx context.Context, scope string) context.Context {
+	if scope == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, itemScopeKey{}, scope)
+}
+
+func itemScope(ctx context.Context) string {
+	scope, _ := ctx.Value(itemScopeKey{}).(string)
+	return scope
+}
+
+// HasInstalledQuery reports whether the package-manager plugin for method
+// answers a package-specific is-installed query. curlpipe answers only for
+// items that name an installed_binary. For every other method
+// PluginBasedInstaller.IsInstalled cannot tell whether the app is present.
+func HasInstalledQuery(method string) bool {
+	switch method {
+	case "apt", "appimage", "brew", "curlpipe", "deb", "dnf", "flatpak", "mas", "mise", "pacman", "pip", "rpm", "winget", "yum", "zypper":
+		return true
+	default:
+		return false
+	}
 }
 
 type packagesInstalledKey struct{}
@@ -1312,105 +1320,4 @@ func (p *PluginBasedInstaller) context() context.Context {
 // CatalogPackageArguments resolves native package identifiers from a catalog command.
 func CatalogPackageArguments(method, command string) ([]string, error) {
 	return catalogPackageArguments(method, command)
-}
-
-// InstallArtifact dispatches integrity metadata alongside direct artifact arguments.
-func InstallArtifact(ctx context.Context, app types.AppConfig) error {
-	installer := GetInstaller(ctx, app.InstallMethod)
-	if plugin, ok := installer.(*PluginBasedInstaller); ok {
-		return plugin.InstallArtifact(ctx, app)
-	}
-
-	if installer == nil {
-		return fmt.Errorf("artifact installer unavailable: %s", app.InstallMethod)
-	}
-	if app.DownloadURL != "" && app.InstallMethod != "appimage" {
-		return installer.Install(app.DownloadURL, nil)
-	}
-	return installer.Install(app.InstallCommand, nil)
-}
-
-// InstallArtifact preserves metadata and native argv in the plugin request.
-func (p *PluginBasedInstaller) InstallArtifact(ctx context.Context, app types.AppConfig) error {
-	if p.pluginBootstrap == nil {
-		return fmt.Errorf("plugin bootstrap not initialized")
-	}
-	command := app.InstallCommand
-	packages := app.Packages
-	options := app.Options
-	if app.DownloadURL != "" {
-		if app.InstallMethod == "appimage" {
-			// An AppImage option may declare [url, binary] in packages, only
-			// [binary] alongside options.url, or only options.url.
-			if len(packages) == 1 && packages[0] != app.DownloadURL && !strings.Contains(packages[0], "://") {
-				packages = []string{app.DownloadURL, packages[0]}
-			} else if len(packages) == 0 && command == "" {
-				command = app.DownloadURL
-			}
-		} else {
-			// When a URL is declared (e.g. deb, curlpipe, tarball), it is the
-			// artifact argument; app.Packages retains the package identity for
-			// queries and removal.
-			command = app.DownloadURL
-			packages = nil
-		}
-	}
-	var err error
-	if app.InstallMethod != "curlpipe" {
-		request, resolveErr := types.ResolvePackageInstall(app.InstallMethod, command, packages, options)
-		if resolveErr != nil {
-			return resolveErr
-		}
-		packages, options = request.Packages, request.Options
-	} else if len(packages) == 0 {
-		packages, err = catalogPackageArguments(app.InstallMethod, command)
-	}
-	if err != nil {
-		return err
-	}
-	if len(app.Verification.Arguments()) > 0 && app.InstallMethod != "appimage" && len(packages) != 1 {
-		return fmt.Errorf("verification metadata requires exactly one artifact")
-	}
-	if len(packages) > 0 {
-		verification, cleanup, err := PrepareArtifact(ctx, packages[0], app.Verification)
-		if err != nil {
-			return err
-		}
-		defer cleanup()
-		app.Verification = verification
-	}
-	var optFlags []string
-	optFlags = append(optFlags, app.Verification.Arguments()...)
-	if app.InstallMethod == "curlpipe" && app.InstallScope == "user" {
-		hasUserFlag := false
-		for _, opt := range options {
-			if opt == "--user" {
-				hasUserFlag = true
-				break
-			}
-		}
-		if !hasUserFlag {
-			optFlags = append(optFlags, "--user")
-		}
-	}
-	optFlags = append(optFlags, options...)
-	var req sdk.Request
-	if app.InstallMethod == "appimage" && len(packages) == 2 {
-		// An AppImage is one item: its download URL and the binary name.
-		req, err = buildAppImageRequest(packages[0], packages[1], optFlags)
-	} else {
-		req, err = buildPackageRequest(sdk.CommandInstall, packages, optFlags)
-	}
-	if err != nil {
-		return err
-	}
-	if app.InstallScope != "" && req.Options.Scope == "" {
-		req.Options.Scope = app.InstallScope
-	}
-	if executor, ok := p.pluginBootstrap.(pluginIOExecutor); ok {
-		_, err = executor.RunPluginWithIO(ctx, "package-manager-"+app.InstallMethod, req, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr})
-		return err
-	}
-	_, err = p.pluginBootstrap.RunPlugin(ctx, "package-manager-"+app.InstallMethod, req)
-	return err
 }

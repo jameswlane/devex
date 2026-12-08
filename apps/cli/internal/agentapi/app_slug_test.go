@@ -16,7 +16,7 @@ var _ = Describe("Application lookup by kebab-case name", func() {
 		settings = config.CrossPlatformSettings{
 			HomeDir: GinkgoT().TempDir(),
 			ApplicationOverrides: []types.CrossPlatformApp{
-				{Name: "Claude Code", Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Config: map[string]any{"options": map[string]any{"url": "https://claude.ai/install.sh"}}}}},
+				{Name: "Claude Code", Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Config: map[string]any{"url": "https://claude.ai/install.sh"}}}},
 				{Name: "Codex CLI", Install: []types.InstallOption{{Provider: "brew", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"codex"}}}}},
 				{Name: "Node.js", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "24"}}}}}},
 			},

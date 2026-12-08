@@ -22,7 +22,7 @@ import (
 
 func appimageInstallReq(url, name string, opts map[string]any) sdk.Request {
 	return sdktest.NewRequest(sdk.CommandInstall).
-		Item(sdk.PackagesItem{ID: name, Packages: []string{url, name}, Options: opts}).
+		Item(AppimageItem{PackagesItem: sdk.PackagesItem{ID: name, Options: opts}, URL: url, InstalledBinary: name}).
 		Build()
 }
 
@@ -120,8 +120,8 @@ var _ = Describe("AppImage operation contracts", func() {
 
 		batchReq := sdktest.NewRequest(sdk.CommandInstall).
 			Items(
-				AppimageItem{URL: "https://example.test/a.AppImage", BinaryName: "app-a", CLI: true},
-				AppimageItem{URL: "https://example.test/b.AppImage", BinaryName: "app-b"},
+				AppimageItem{URL: "https://example.test/a.AppImage", InstalledBinary: "app-a", CLI: true},
+				AppimageItem{URL: "https://example.test/b.AppImage", InstalledBinary: "app-b"},
 			).
 			DryRun(true).
 			Build()
@@ -134,7 +134,7 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(dryResp.Results[1].Status).To(Equal(sdk.StatusPlanned))
 
 		typedReq := sdktest.NewRequest(sdk.CommandInstall).
-			Item(map[string]any{"id": "install-nvim", "url": "https://example.test/nvim.AppImage", "binary_name": "nvim"}).
+			Item(map[string]any{"id": "install-nvim", "url": "https://example.test/nvim.AppImage", "installed_binary": "nvim"}).
 			DryRun(true).
 			Build()
 		typedResp, err := sdktest.RunProvider(context.Background(), plugin, typedReq)
@@ -160,33 +160,65 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(filepath.Join(home, "Applications", "app-b")).To(BeAnExistingFile())
 	})
 
-	It("installs a verified handoff without URL probes or downloads", func() {
-		source := filepath.Join(GinkgoT().TempDir(), "cached")
-		Expect(os.WriteFile(source, []byte("fixture"), 0600)).To(Succeed())
-		req := appimageInstallReq(url, "tool", map[string]any{
-			"cli":           true,
-			"artifact_path": source,
-			"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("fixture"))),
-		})
+	It("installs an AppImage pinned by SHA256 from the artifact cache without URL probes or downloads", func() {
+		cacheDir := GinkgoT().TempDir()
+		DeferCleanup(sdk.SetArtifactDirsForTesting(cacheDir, GinkgoT().TempDir()))
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte("fixture")))
+		Expect(os.WriteFile(filepath.Join(cacheDir, digest), []byte("fixture"), 0600)).To(Succeed())
+		req := appimageInstallReq(url, "tool", map[string]any{"cli": true, "sha256": digest})
 		_, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(transport.calls).To(BeEmpty())
 		Expect(os.ReadFile(filepath.Join(home, ".local", "bin", "tool"))).To(Equal([]byte("fixture")))
 	})
 
-	It("does not publish a corrupt handoff", func() {
-		source := filepath.Join(GinkgoT().TempDir(), "cached")
-		Expect(os.WriteFile(source, []byte("corrupt"), 0600)).To(Succeed())
-		req := appimageInstallReq(url, "tool", map[string]any{
-			"cli":           true,
-			"artifact_path": source,
-			"sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte("expected"))),
-		})
+	It("refuses an offline install it cannot serve from the cache", func() {
+		req := appimageInstallReq(url, "tool", map[string]any{"cli": true, "sha256": fmt.Sprintf("%x", sha256.Sum256([]byte("expected")))})
+		req.Options.Offline = true
 		_, err := sdktest.RunProvider(context.Background(), plugin, req)
-		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
+		Expect(err).To(MatchError(ContainSubstring("offline artifact cache miss")))
 		Expect(transport.calls).To(BeEmpty())
 		_, err = os.Stat(filepath.Join(home, ".local", "bin", "tool"))
 		Expect(os.IsNotExist(err)).To(BeTrue())
+	})
+
+	It("does not publish an AppImage whose signature cannot be verified", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).Item(AppimageItem{
+			PackagesItem:    sdk.PackagesItem{ID: "tool"},
+			URL:             url,
+			InstalledBinary: "tool",
+			Verification:    sdk.ArtifactVerification{SignatureURL: url + ".asc"},
+		}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("verification failed")))
+		_, err = os.Stat(filepath.Join(home, "Applications", "tool"))
+		Expect(os.IsNotExist(err)).To(BeTrue())
+	})
+
+	It("upgrades a pinned AppImage only when the catalog pin changes", func() {
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte("AppImage fixture")))
+		upgrade := func(itemURL, sha string) sdk.Result {
+			req := sdktest.NewRequest(sdk.CommandUpgrade).Item(AppimageItem{
+				PackagesItem:    sdk.PackagesItem{ID: "tool"},
+				URL:             itemURL,
+				InstalledBinary: "tool",
+				Verification:    sdk.ArtifactVerification{SHA256: sha},
+			}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			return resp.Results[0]
+		}
+		Expect(upgrade(url, digest).Status).To(Equal(sdk.StatusNotInstalled))
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", map[string]any{"sha256": digest}))
+		Expect(err).NotTo(HaveOccurred())
+		calls := len(transport.calls)
+		Expect(upgrade(url, digest).Status).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(transport.calls).To(HaveLen(calls))
+
+		// Same bytes under a new URL: the cache serves them, but the pin moves.
+		Expect(upgrade(url+"?v=2", digest).Status).To(Equal(sdk.StatusUpgraded))
+		Expect(upgrade(url+"?v=2", digest).Status).To(Equal(sdk.StatusAlreadyInstalled))
 	})
 
 	It("does not publish a tampered download or replace an existing binary", func() {

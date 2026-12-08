@@ -19,7 +19,7 @@ func NewDebPlugin() *DebInstaller {
 		Provides:    []string{"deb"},
 		Roles:       []string{"package-manager"},
 		Requires:    []string{},
-		Schemas:     []string{},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,

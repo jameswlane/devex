@@ -35,8 +35,8 @@ var _ = Describe("AppConfig", func() {
 				BaseConfig: types.BaseConfig{
 					Name: "TestApp",
 				},
-				InstallMethod: "curlpipe",
-				DownloadURL:   "https://example.com",
+				InstallMethod:  "curlpipe",
+				ProviderConfig: map[string]any{"url": "https://example.com"},
 			}
 			err := app.Validate()
 			Expect(err).ToNot(HaveOccurred())

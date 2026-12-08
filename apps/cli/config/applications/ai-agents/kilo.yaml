@@ -33,10 +33,11 @@ install:
               ln -s "$HOME/.kilo/bin/kilo" "$HOME/.local/bin/kilo"
             fi
     curlpipe:
+      url: https://kilo.ai/cli/install
+      # Where the install script puts the binary, so status finds it before PATH is reloaded.
+      destination: ~/.kilo/bin
+      installed_binary: kilo
       options:
-        url: https://kilo.ai/cli/install
-        # Where the install script puts the binary, so status finds it before PATH is reloaded.
-        destination: ~/.kilo/bin
         uninstall_command: rm -f "$HOME/.kilo/bin/kilo" && rm -rf "$HOME/.kilo/bin/tree-sitter" && case "$(readlink "$HOME/.local/bin/kilo" 2>/dev/null || true)" in */.kilo/bin/kilo) rm -f "$HOME/.local/bin/kilo" ;; esac
   # Official install docs: https://github.com/Kilo-Org/kilocode#installation (`npm install -g @kilocode/cli`).
   # Kilo auto-updates npm/pnpm/bun installs on patch releases by default (packages/opencode/src/cli/upgrade.ts).
@@ -66,10 +67,11 @@ install:
     official: true
     scope: user
     curlpipe:
+      url: https://kilo.ai/cli/install
+      # Where the install script puts the binary, so status finds it before PATH is reloaded.
+      destination: ~/.kilo/bin
+      installed_binary: kilo
       options:
-        url: https://kilo.ai/cli/install
-        # Where the install script puts the binary, so status finds it before PATH is reloaded.
-        destination: ~/.kilo/bin
         uninstall_command: rm -f "$HOME/.kilo/bin/kilo" && rm -rf "$HOME/.kilo/bin/tree-sitter" && case "$(readlink "$HOME/.local/bin/kilo" 2>/dev/null || true)" in */.kilo/bin/kilo) rm -f "$HOME/.local/bin/kilo" ;; esac
   - provider: mise
     platforms: [macos]

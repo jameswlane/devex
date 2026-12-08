@@ -13,7 +13,7 @@ import (
 )
 
 // installAppImage downloads and installs an AppImage
-func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binaryName, installLocation string, metadata ...sdk.ArtifactVerification) error {
+func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binaryName, installLocation string, verification sdk.ArtifactVerification, fetch sdk.ArtifactFetchOptions) error {
 	homeDir := os.Getenv("HOME")
 	var installDir string
 
@@ -42,20 +42,17 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 
 	p.logger.Printf("Downloading AppImage to: %s\n", binaryPath)
 
-	verification := sdk.ArtifactVerification{}
-	if len(metadata) > 0 {
-		verification = metadata[0]
-	}
-	if verification.CachedPath != "" {
-		if err := sdk.CopyCachedArtifact(ctx, verification.CachedPath, temporary.Name()); err != nil {
-			return err
+	verified, err := sdk.FetchArtifact(ctx, downloadURL, temporary.Name(), verification, fetch, func(ctx context.Context, source, destination string) error {
+		if err := p.validateURLAccessibility(ctx, source); err != nil {
+			return fmt.Errorf("URL validation failed: %w", err)
 		}
-	} else if err := p.downloadFile(ctx, downloadURL, temporary.Name()); err != nil {
-		return fmt.Errorf("failed to download AppImage: %w", err)
-	}
-	verified, err := sdk.VerifyArtifact(ctx, temporary.Name(), verification)
+		if err := p.downloadFile(ctx, source, destination); err != nil {
+			return fmt.Errorf("failed to download AppImage: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("download integrity verification failed: %w", err)
+		return err
 	}
 	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 	if err := os.Rename(temporary.Name(), binaryPath); err != nil {

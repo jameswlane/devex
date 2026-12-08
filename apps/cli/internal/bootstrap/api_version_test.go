@@ -50,6 +50,26 @@ var _ = Describe("Plugin API version enforcement in bootstrap", func() {
 		Expect(os.MkdirAll(pluginDir, 0o750)).To(Succeed())
 	})
 
+	It("forwards the root --offline and --no-cache flags on every plugin request", func() {
+		captured := filepath.Join(home, "request.json")
+		script := makePluginScript("artifacts", "1.0.0", sdk.APIVersion, `cp "$2" `+captured)
+		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-artifacts"), script, 0o700)).To(Succeed())
+		viper.Set("offline", true)
+		viper.Set("no-cache", true)
+
+		pb, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pb.Initialize(context.Background())).To(Succeed())
+		_, _ = pb.RunPlugin(context.Background(), "artifacts", sdk.NewRequest(sdk.CommandInstall))
+
+		data, err := os.ReadFile(captured)
+		Expect(err).NotTo(HaveOccurred())
+		var req sdk.Request
+		Expect(json.Unmarshal(data, &req)).To(Succeed())
+		Expect(req.Options.Offline).To(BeTrue())
+		Expect(req.Options.NoCache).To(BeTrue())
+	})
+
 	It("refuses a plugin whose api_version is newer than the CLI supports", func() {
 		marker := filepath.Join(home, "ran")
 		script := makePluginScript("future-plugin", "3.0.0", sdk.APIVersion+1, "touch "+marker)

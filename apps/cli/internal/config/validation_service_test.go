@@ -38,7 +38,7 @@ var _ = Describe("Shared semantic validation", func() {
 	})
 	It("checks unknown fields through YAML aliases", func() {
 		path := filepath.Join(settings.GetConfigDir(), "applications", "aliased.yaml")
-		write(path, "name: aliased\ninstall:\n  - &opt\n    provider: curlpipe\n    platforms: [linux]\n    typo: true\n    curlpipe:\n      options:\n        url: https://example.invalid/install.sh\n  - <<: *opt\n    id: alt\n    platforms: [windows]\n")
+		write(path, "name: aliased\ninstall:\n  - &opt\n    provider: curlpipe\n    platforms: [linux]\n    typo: true\n    curlpipe:\n      url: https://example.invalid/install.sh\n  - <<: *opt\n    id: alt\n    platforms: [windows]\n")
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Diagnostics).To(ContainElement(And(HaveField("Field", "install[1].typo"), HaveField("Severity", config.SeverityError))))
@@ -104,13 +104,13 @@ var _ = Describe("Shared semantic validation", func() {
 
 	It("accepts scope user and rejects unknown scope values", func() {
 		validPath := filepath.Join(settings.GetUserConfigDir(), "applications", "ai-agents", "valid.yaml")
-		write(validPath, "name: valid-agent\ndescription: Valid agent\ncategory: AI Coding Agents\ndefault: false\ninstall:\n  - provider: curlpipe\n    platforms: [linux]\n    scope: user\n    self_updating: true\n    curlpipe:\n      options:\n        url: https://claude.ai/install.sh\n        uninstall_command: rm -f \"$HOME/.local/bin/claude\"\n")
+		write(validPath, "name: valid-agent\ndescription: Valid agent\ncategory: AI Coding Agents\ndefault: false\ninstall:\n  - provider: curlpipe\n    platforms: [linux]\n    scope: user\n    self_updating: true\n    curlpipe:\n      url: https://claude.ai/install.sh\n      options:\n        uninstall_command: rm -f \"$HOME/.local/bin/claude\"\n")
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 
 		invalidPath := filepath.Join(settings.GetUserConfigDir(), "applications", "ai-agents", "invalid.yaml")
-		write(invalidPath, "name: invalid-agent\ndescription: Invalid agent\ncategory: AI Coding Agents\ndefault: false\ninstall:\n  - provider: curlpipe\n    platforms: [linux]\n    scope: root\n    curlpipe:\n      options:\n        url: https://claude.ai/install.sh\n")
+		write(invalidPath, "name: invalid-agent\ndescription: Invalid agent\ncategory: AI Coding Agents\ndefault: false\ninstall:\n  - provider: curlpipe\n    platforms: [linux]\n    scope: root\n    curlpipe:\n      url: https://claude.ai/install.sh\n")
 		result, err = config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeFalse())

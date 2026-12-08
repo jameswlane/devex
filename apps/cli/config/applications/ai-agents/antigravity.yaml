@@ -94,6 +94,7 @@ install:
     platforms: [debian@>=10, ubuntu@>=20.04]
     official: true
     curlpipe:
+      installed_binary: antigravity-ide
       options:
         # Runs as root in one step under the install lock, so it cannot interleave
         # with an install.

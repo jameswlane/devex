@@ -13,8 +13,6 @@ install:
     scope: user
     depends_on:
       - docker
-    verify:
-      binary: lazydocker
     system_requirements:
       docker_version: 20.10+
       min_memory_mb: 512
@@ -22,8 +20,9 @@ install:
       required_services:
         - docker
     curlpipe:
+      url: https://raw.githubusercontent.com/jesseduffield/lazydocker/master/scripts/install_update_linux.sh
+      installed_binary: lazydocker
       options:
-        url: https://raw.githubusercontent.com/jesseduffield/lazydocker/master/scripts/install_update_linux.sh
         uninstall_command: rm -f "$HOME/.local/bin/lazydocker"
   - provider: pacman
     platforms: [arch]

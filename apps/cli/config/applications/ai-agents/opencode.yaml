@@ -16,13 +16,12 @@ install:
     official: true
     scope: user
     self_updating: true
-    verify:
-      binary: opencode
     curlpipe:
+      url: https://opencode.ai/install
+      # Where the install script puts the binary, so status finds it before PATH is reloaded.
+      destination: ~/.opencode/bin
+      installed_binary: opencode
       options:
-        url: https://opencode.ai/install
-        # Where the install script puts the binary, so status finds it before PATH is reloaded.
-        destination: ~/.opencode/bin
         uninstall_command: rm -f "$HOME/.opencode/bin/opencode"
   - provider: brew
     platforms: [macos]

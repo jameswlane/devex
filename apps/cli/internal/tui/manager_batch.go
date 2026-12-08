@@ -491,7 +491,12 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		return err
 	}
 	for _, provider := range structuredProviders(ctx, allowedApps) {
-		if provider == "apt" {
+		switch provider {
+		case "apt":
+			continue
+		case "curlpipe", "deb", "appimage":
+			// Download providers install per app: each item carries its own
+			// install scope, which a combined request cannot.
 			continue
 		}
 		if err := si.prepareStructuredBatch(ctx, allApps, allowedApps, provider, homeDir); err != nil {

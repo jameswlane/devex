@@ -1,4 +1,6 @@
-package installers
+// Package presence answers whether an application's declared executable is
+// already on this machine, whichever provider installed it.
+package presence
 
 import (
 	"os"
@@ -10,24 +12,13 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// HasInstalledQuery reports whether the package-manager plugin for method
-// answers a package-specific is-installed query. For every other method
-// PluginBasedInstaller.IsInstalled cannot tell whether the app is present.
-func HasInstalledQuery(method string) bool {
-	switch method {
-	case "apt", "appimage", "brew", "deb", "dnf", "flatpak", "mas", "mise", "pacman", "pip", "rpm", "winget", "yum", "zypper":
-		return true
-	default:
-		return false
-	}
-}
-
-// BinaryInstalled reports whether an app's declared executable exists, on
-// PATH or in the directories script installers commonly use but the current
-// shell may not have on PATH yet: ~/.local/bin, ~/bin, the app's destination
-// and its declared post-install path entries.
+// BinaryInstalled reports whether a resolved install option's executable
+// (its installed_binary, else the app-level verify.binary) exists: on PATH,
+// or where installers commonly put it before the current shell has it on
+// PATH: ~/.local/bin, ~/bin and the option's declared post-install path
+// entries. A name with a path separator is checked at that path.
 func BinaryInstalled(opt types.InstallOption) bool {
-	name := opt.Verify.Binary
+	name := opt.InstalledBinary()
 	if name == "" {
 		return false
 	}
@@ -41,9 +32,6 @@ func BinaryInstalled(opt types.InstallOption) bool {
 	if home, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
 	}
-	if dest := opt.Destination(); dest != "" {
-		dirs = append(dirs, expandHome(dest))
-	}
 	for _, step := range opt.Hooks.PostInstall {
 		for _, dir := range step.Path {
 			dirs = append(dirs, expandHome(dir))
@@ -55,19 +43,6 @@ func BinaryInstalled(opt types.InstallOption) bool {
 		}
 	}
 	return false
-}
-
-// AppBinaryInstalled is BinaryInstalled for a resolved application record.
-func AppBinaryInstalled(app types.AppConfig) bool {
-	opts := map[string]any{}
-	if app.InstallDir != "" {
-		opts["destination"] = app.InstallDir
-	}
-	return BinaryInstalled(types.InstallOption{
-		Verify: types.Verify{Binary: app.InstalledBinary},
-		Hooks:  types.Hooks{PostInstall: app.PostInstall},
-		Config: types.ProviderConfig(nil, opts),
-	})
 }
 
 func hasExecutableInDir(dir, name string) bool {

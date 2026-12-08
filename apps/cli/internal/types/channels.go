@@ -267,31 +267,3 @@ func FormatAvailableChannels(infos []ChannelInfo) string {
 	}
 	return strings.Join(parts, ", ")
 }
-
-// WithDetectionHintsFrom returns app with a missing destination on its active
-// option filled from the same option in catalog, when both install the same
-// binary through the same provider.
-func (app CrossPlatformApp) WithDetectionHintsFrom(catalog CrossPlatformApp) CrossPlatformApp {
-	active, ok := app.SelectedOptionForPlatform(catalogOS, currentCatalogPlatform())
-	if !ok || active.Destination() != "" || active.Verify.Binary == "" {
-		return app
-	}
-	current, err := catalog.WithChannel(app.SelectedChannel())
-	if err != nil {
-		return app
-	}
-	hint, ok := current.SelectedOptionForPlatform(catalogOS, currentCatalogPlatform())
-	if !ok || hint.Provider != active.Provider || hint.Verify.Binary != active.Verify.Binary || hint.Destination() == "" {
-		return app
-	}
-	copied := app
-	copied.Install = append([]InstallOption(nil), app.Install...)
-	detected := currentCatalogPlatform()
-	for i, opt := range copied.Install {
-		if strings.EqualFold(opt.OptionID(), active.OptionID()) && opt.MatchesHost(catalogOS, detected) {
-			copied.Install[i] = opt.SetDestination(hint.Destination())
-			break
-		}
-	}
-	return copied
-}

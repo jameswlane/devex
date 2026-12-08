@@ -15,13 +15,12 @@ install:
     platforms: [linux, macos]
     official: true
     scope: user
-    verify:
-      binary: kimi
     curlpipe:
+      url: https://code.kimi.com/kimi-code/install.sh
+      # Where the install script puts the binary, so status finds it before PATH is reloaded.
+      destination: ~/.kimi-code/bin
+      installed_binary: kimi
       options:
-        url: https://code.kimi.com/kimi-code/install.sh
-        # Where the install script puts the binary, so status finds it before PATH is reloaded.
-        destination: ~/.kimi-code/bin
         uninstall_command: rm -f "$HOME/.kimi-code/bin/kimi" "$HOME/.kimi-code/bin/kimi.bak"
   - provider: mise
     platforms: [linux]

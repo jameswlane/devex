@@ -8,7 +8,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -129,7 +129,7 @@ func dependencyPresent(repo types.Repository, app types.CrossPlatformApp) bool {
 		}
 	}
 	opt := app.SelectedOption()
-	if installers.BinaryInstalled(opt) {
+	if presence.BinaryInstalled(opt) {
 		return true
 	}
 	for _, command := range dependencyCommands(app.Name, opt) {
