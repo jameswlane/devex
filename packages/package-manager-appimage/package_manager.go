@@ -15,40 +15,41 @@ import (
 // AppimageItem is the per-item payload accepted by the AppImage plugin.
 type AppimageItem struct {
 	sdk.PackagesItem
-	URL                string `json:"url,omitempty"`
-	BinaryName         string `json:"binary_name,omitempty"`
-	CLI                bool   `json:"cli,omitempty"`
-	GUI                bool   `json:"gui,omitempty"`
-	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty"`
-	SHA256             string `json:"sha256,omitempty"`
-	SignatureURL       string `json:"signature_url,omitempty"`
-	PublicKey          string `json:"public_key,omitempty"`
-	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
+	URL             string                   `json:"url,omitempty" devex:"source=url,description=URL of the AppImage to download"`
+	Verification    sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Checksum or signature the download must match"`
+	InstalledBinary string                   `json:"installed_binary,omitempty" devex:"description=File name the AppImage is installed as"`
+	CLI             bool                     `json:"cli,omitempty" devex:"description=Install into ~/.local/bin as a command-line tool"`
+	GUI             bool                     `json:"gui,omitempty" devex:"description=Install into ~/Applications with a desktop entry (the default)"`
+}
+
+// binaryName is the file name the item installs as. A command-line request
+// (devex plugin run ... install nvim --url=...) names it by the item id.
+func (i AppimageItem) binaryName() string {
+	if i.InstalledBinary != "" {
+		return i.InstalledBinary
+	}
+	if len(i.Packages) > 0 {
+		return i.Packages[0]
+	}
+	return i.ID
 }
 
 func (i AppimageItem) effectiveValues() []string {
-	if len(i.Packages) > 0 {
-		return i.Packages
-	}
-	if i.ID != "" {
-		return []string{i.ID}
+	if name := i.binaryName(); name != "" {
+		return []string{name}
 	}
 	return nil
 }
 
 // AppimageSettings holds provider-wide settings for AppImage commands.
 type AppimageSettings struct {
-	URL                string `json:"url,omitempty"`
-	CLI                bool   `json:"cli,omitempty"`
-	GUI                bool   `json:"gui,omitempty"`
-	ArtifactPath       string `json:"artifact_path,omitempty"`
-	VerificationPolicy string `json:"verification_policy,omitempty"`
-	SHA256             string `json:"sha256,omitempty"`
-	SignatureURL       string `json:"signature_url,omitempty"`
-	PublicKey          string `json:"public_key,omitempty"`
-	SignerFingerprint  string `json:"signer_fingerprint,omitempty"`
+	sdk.SettingsBase
+	URL string `json:"url,omitempty" devex:"source=url,description=AppImage URL for a single command-line request"`
+	CLI bool   `json:"cli,omitempty" devex:"description=Install into ~/.local/bin as a command-line tool"`
+	GUI bool   `json:"gui,omitempty" devex:"description=Install into ~/Applications with a desktop entry (the default)"`
 }
+
+const pluginName = "package-manager-appimage"
 
 // AppimagePlugin implements the AppImage package manager over protocol v2.
 type AppimagePlugin struct {
@@ -84,6 +85,14 @@ func (p *AppimagePlugin) Info() sdk.PluginInfo {
 	return p.PackageManagerPlugin.Info()
 }
 
+// Schema returns the plugin's JSON Schema document for item and settings payloads.
+func (p *AppimagePlugin) Schema() map[string]any {
+	if p.provider == nil {
+		p.initProvider(p.PackageManagerPlugin.Info())
+	}
+	return p.provider.Schema()
+}
+
 // ExecuteRequest dispatches a protocol v2 request through the typed provider.
 func (p *AppimagePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
 	if p.provider == nil {
@@ -100,15 +109,6 @@ type appImageInstallSpec struct {
 	verification sdk.ArtifactVerification
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func extractAppImageOptions(item AppimageItem, settings AppimageSettings) (string, sdk.ArtifactVerification, error) {
 	location := "gui"
 	if settings.CLI || item.CLI {
@@ -117,14 +117,7 @@ func extractAppImageOptions(item AppimageItem, settings AppimageSettings) (strin
 	if item.GUI {
 		location = "gui"
 	}
-	v := sdk.ArtifactVerification{
-		CachedPath:    firstNonEmpty(item.ArtifactPath, settings.ArtifactPath),
-		Policy:        firstNonEmpty(item.VerificationPolicy, settings.VerificationPolicy),
-		SHA256:        firstNonEmpty(item.SHA256, settings.SHA256),
-		SignatureURL:  firstNonEmpty(item.SignatureURL, settings.SignatureURL),
-		PublicKeyPath: firstNonEmpty(item.PublicKey, settings.PublicKey),
-		Fingerprint:   firstNonEmpty(item.SignerFingerprint, settings.SignerFingerprint),
-	}
+	v := item.Verification
 	for key, val := range item.Options {
 		switch key {
 		case "cli":
@@ -155,19 +148,13 @@ func resolveAppImageInstallSpecs(items []AppimageItem, settings AppimageSettings
 		if err != nil {
 			return nil, err
 		}
-		var downloadURL, binaryName string
-		switch {
-		case item.URL != "" && item.BinaryName != "":
-			downloadURL, binaryName = item.URL, item.BinaryName
-		case item.URL != "" && item.ID != "":
-			downloadURL, binaryName = item.URL, item.ID
-		case settings.URL != "" && item.ID != "" && len(items) == 1:
+		downloadURL, binaryName := item.URL, item.binaryName()
+		if downloadURL == "" && len(items) == 1 {
 			// devex plugin run package-manager-appimage install nvim --url=https://...
-			downloadURL, binaryName = settings.URL, item.ID
-		case len(item.Packages) >= 2:
-			downloadURL, binaryName = item.Packages[0], item.Packages[1]
-		default:
-			return nil, fmt.Errorf("usage: <binary_name> --url=<download_url> [flags]")
+			downloadURL = settings.URL
+		}
+		if downloadURL == "" || binaryName == "" {
+			return nil, fmt.Errorf("an AppImage item needs url and installed_binary")
 		}
 		// The result answers the request item; without an ID it is keyed by name.
 		id := item.ID
@@ -193,17 +180,49 @@ func (p *AppimagePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.Comm
 	return p.installSpecs(ctx, cc, items, settings, false)
 }
 
+// handleUpgrade reinstalls an AppImage pinned by checksum or signature when the
+// catalog moved it to a new pin, and reinstalls unpinned ones, whose URL names
+// the vendor's current release.
 func (p *AppimagePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []AppimageItem, settings AppimageSettings) ([]sdk.Result, error) {
-	results, err := p.installSpecs(ctx, cc, items, settings, true)
+	specs, err := resolveAppImageInstallSpecs(items, settings)
 	if err != nil {
-		return results, err
+		return nil, err
 	}
-	for i := range results {
-		if results[i].Status == sdk.StatusInstalled {
-			results[i].Status = sdk.StatusUpgraded
+	var results []sdk.Result
+	var reinstall []AppimageItem
+	for i, spec := range specs {
+		pin := sdk.PinOf(spec.downloadURL, spec.verification)
+		if !pin.IsPinned() {
+			reinstall = append(reinstall, items[i])
+			continue
+		}
+		installed, err := p.isAppImageInstalled(spec.binaryName)
+		if err != nil {
+			return nil, err
+		}
+		decision, err := sdk.DecideArtifactUpgrade(pluginName, spec.id, pin, installed)
+		if err != nil {
+			return nil, err
+		}
+		switch decision {
+		case sdk.UpgradeNotInstalled:
+			results = append(results, sdk.Result{Item: spec.id, Status: sdk.StatusNotInstalled})
+		case sdk.UpgradeSkip:
+			results = append(results, sdk.Result{Item: spec.id, Status: sdk.StatusAlreadyInstalled})
+		default:
+			reinstall = append(reinstall, items[i])
 		}
 	}
-	return results, nil
+	if len(reinstall) == 0 {
+		return results, nil
+	}
+	installed, err := p.installSpecs(ctx, cc, reinstall, settings, true)
+	for i := range installed {
+		if installed[i].Status == sdk.StatusInstalled {
+			installed[i].Status = sdk.StatusUpgraded
+		}
+	}
+	return append(results, installed...), err
 }
 
 func (p *AppimagePlugin) installSpecs(ctx context.Context, cc *sdk.CommandContext, items []AppimageItem, settings AppimageSettings, forceReinstall bool) ([]sdk.Result, error) {
@@ -244,7 +263,7 @@ func (p *AppimagePlugin) installSpecs(ctx context.Context, cc *sdk.CommandContex
 		if !forceReinstall {
 			if installed, err := p.isAppImageInstalled(spec.binaryName); err != nil {
 				p.logger.Warning("Failed to check installation status: %v", err)
-			} else if installed && len(spec.verification.Arguments()) == 0 {
+			} else if installed && p.installedFromPin(spec) {
 				p.logger.Printf("AppImage %s is already installed, skipping\n", spec.binaryName)
 				results = append(results, sdk.Result{
 					Item:   spec.id,
@@ -254,14 +273,11 @@ func (p *AppimagePlugin) installSpecs(ctx context.Context, cc *sdk.CommandContex
 			}
 		}
 
-		if spec.verification.CachedPath == "" {
-			if err := p.validateURLAccessibility(ctx, spec.downloadURL); err != nil {
-				return results, fmt.Errorf("URL validation failed: %w", err)
-			}
-		}
-
-		if err := p.installAppImage(ctx, spec.downloadURL, spec.binaryName, spec.location, spec.verification); err != nil {
+		if err := p.installAppImage(ctx, spec.downloadURL, spec.binaryName, spec.location, spec.verification, sdk.FetchOptionsFrom(cc)); err != nil {
 			return results, fmt.Errorf("failed to install AppImage: %w", err)
+		}
+		if err := sdk.RecordArtifactPin(pluginName, spec.id, sdk.PinOf(spec.downloadURL, spec.verification)); err != nil {
+			p.logger.Warning("could not record the installed artifact for %s: %v", spec.id, err)
 		}
 
 		p.logger.Success("AppImage %s installed successfully", spec.binaryName)
@@ -278,6 +294,17 @@ func (p *AppimagePlugin) installSpecs(ctx context.Context, cc *sdk.CommandContex
 	return results, nil
 }
 
+// installedFromPin reports whether an installed AppImage needs no new
+// download: it is unpinned, or it was installed from the item's current pin.
+func (p *AppimagePlugin) installedFromPin(spec appImageInstallSpec) bool {
+	pin := sdk.PinOf(spec.downloadURL, spec.verification)
+	if !pin.IsPinned() {
+		return true
+	}
+	decision, err := sdk.DecideArtifactUpgrade(pluginName, spec.id, pin, true)
+	return err == nil && decision == sdk.UpgradeSkip
+}
+
 // handleUninstall removes AppImage applications.
 func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []AppimageItem, _ AppimageSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -285,10 +312,6 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 	}
 	var names []string
 	for _, item := range items {
-		if item.BinaryName != "" {
-			names = append(names, item.BinaryName)
-			continue
-		}
 		names = append(names, item.effectiveValues()...)
 	}
 	if len(names) == 0 {
@@ -440,10 +463,6 @@ func (p *AppimagePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandCo
 	}
 	var names []string
 	for _, item := range items {
-		if item.BinaryName != "" {
-			names = append(names, item.BinaryName)
-			continue
-		}
 		names = append(names, item.effectiveValues()...)
 	}
 	if len(names) == 0 {
@@ -539,11 +558,7 @@ func (p *AppimagePlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext
 	case sdk.CommandUninstall:
 		var names []string
 		for _, item := range items {
-			if item.BinaryName != "" {
-				names = append(names, item.BinaryName)
-			} else {
-				names = append(names, item.effectiveValues()...)
-			}
+			names = append(names, item.effectiveValues()...)
 		}
 		if len(names) == 0 {
 			return sdk.Description{}, fmt.Errorf("no AppImage names specified")

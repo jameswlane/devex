@@ -19,7 +19,7 @@ func NewAppimagePlugin() *AppimagePlugin {
 		Provides:    []string{"appimage"},
 		Roles:       []string{"package-manager"},
 		Requires:    []string{},
-		Schemas:     []string{},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,
