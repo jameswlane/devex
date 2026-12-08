@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -147,6 +148,28 @@ var _ = Describe("Registered plugin commands", func() {
 		Expect(stderr.String()).To(ContainSubstring("diagnostic"))
 		Expect(requests).To(BeEmpty())
 	})
+	It("checks plugin run settings against organization source policy before running", func() {
+		install("recorder", "1.0.0")
+		teamDir := filepath.Join(home, "team")
+		Expect(os.MkdirAll(teamDir, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte("version: '1'\nname: acme\nsources:\n  deny: ['https://evil.example/']\n"), 0o600)).To(Succeed())
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", teamDir)
+		previous := security.SystemOrgPolicyPath
+		security.SystemOrgPolicyPath = filepath.Join(home, "missing-system-policy.yaml")
+		security.ResetOrgPolicyCache()
+		DeferCleanup(func() {
+			security.SystemOrgPolicyPath = previous
+			security.ResetOrgPolicyCache()
+		})
+		// The recorder publishes no usable schema, so settings it would
+		// receive cannot be checked and the run is refused before it starts.
+		Expect(execute(context.Background(), "run", "recorder", "record", "--url=https://evil.example/x")).To(MatchError(
+			ContainSubstring("recorder settings section")))
+		Expect(stdout.String()).NotTo(ContainSubstring(`"command":"record"`))
+		// A run with no settings has nothing to check.
+		Expect(execute(context.Background(), "run", "recorder", "record", "git")).To(Succeed())
+	})
+
 	It("reports a plugin built for an older protocol before checking the command", func() {
 		info, err := json.Marshal(sdk.PluginInfo{APIVersion: 1, Name: "recorder", Version: "1.0.0", Commands: []sdk.PluginCommand{{Name: "legacy"}}})
 		Expect(err).NotTo(HaveOccurred())

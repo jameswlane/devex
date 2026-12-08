@@ -608,10 +608,7 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 	if len(configured) == 0 {
 		// A flag may still name a setting the CLI consumes; no provider
 		// receives one, so it is dropped here too.
-		if err := pluginschema.DropCLIOwned(req); err != nil {
-			return err
-		}
-		return b.checkOrgPolicySettings(req.Settings)
+		return pluginschema.DropCLIOwned(req)
 	}
 	// Merge as encoded JSON so a request value reaches the plugin exactly as
 	// it arrived, without a round trip through float64.
@@ -628,7 +625,7 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 		if err := json.Unmarshal(req.Settings, &fromRequest); err != nil {
 			// The request carries settings of a shape this plugin defines
 			// itself; configured keys cannot be merged into it.
-			return b.checkOrgPolicySettings(req.Settings)
+			return nil
 		}
 		for key, value := range fromRequest {
 			// The plugin's decoder matches a field name without regard to
@@ -652,12 +649,14 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 		return err
 	}
 	req.Settings = raw
-	return b.checkOrgPolicySettings(req.Settings)
+	return nil
 }
 
-// checkOrgPolicySettings enforces organization source policy against every
-// http(s) URL token in the effective settings payload sent to a plugin.
-func (b *PluginBootstrap) checkOrgPolicySettings(raw json.RawMessage) error {
+// checkOrgPolicySettings enforces organization source policy against the
+// settings sent to a plugin: every value the plugin's settings schema marks
+// x-devex-source. It runs once the plugin is installed, so its schema can be
+// read; settings whose schema cannot be read are refused under source rules.
+func (b *PluginBootstrap) checkOrgPolicySettings(ctx context.Context, pluginName string, raw json.RawMessage) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
@@ -665,15 +664,7 @@ func (b *PluginBootstrap) checkOrgPolicySettings(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if policy == nil {
-		return nil
-	}
-	var effective any
-	if err := json.Unmarshal(raw, &effective); err != nil {
-		// Fall back to scanning the raw text so non-JSON payloads cannot bypass policy.
-		return policy.CheckPluginSettings(string(raw))
-	}
-	return policy.CheckPluginSettings(effective)
+	return policy.CheckPluginSettings(ctx, pluginName, raw)
 }
 
 // DescribePlugin asks an installed plugin what req would change, without
@@ -690,6 +681,9 @@ func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName string,
 		req.Environment = b.Environment()
 	}
 	if err := b.applyPluginSettings(pluginName, &req); err != nil {
+		return sdk.Description{}, err
+	}
+	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
 		return sdk.Description{}, err
 	}
 	return b.manager.DescribePlugin(ctx, pluginName, req)
@@ -748,6 +742,9 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 	if _, err := b.ensurePluginAPIVersion(ctx, pluginName, plugin); err != nil {
 		return sdk.Response{}, err
 	}
+	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
+		return sdk.Response{}, err
+	}
 
 	manager, eligible := installretry.Eligible(pluginName, req)
 	if !eligible {
@@ -796,6 +793,9 @@ func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName str
 		req.Environment = b.Environment()
 	}
 	if err := b.applyPluginSettings(pluginName, &req); err != nil {
+		return sdk.Response{}, err
+	}
+	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
 		return sdk.Response{}, err
 	}
 	return b.manager.Run(ctx, pluginName, req, opts)
@@ -1207,6 +1207,9 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	// A manual run carries the same configured settings as any other request,
 	// with the flags typed here winning over them.
 	if err := b.applyPluginSettings(args[0], &req); err != nil {
+		return err
+	}
+	if err := b.checkOrgPolicySettings(ctx, args[0], req.Settings); err != nil {
 		return err
 	}
 	opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}}

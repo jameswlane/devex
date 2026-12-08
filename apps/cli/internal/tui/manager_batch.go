@@ -33,7 +33,7 @@ func policyBatchable(ctx context.Context, apps []types.CrossPlatformApp, homeDir
 	}
 	allowed := make([]types.CrossPlatformApp, 0, len(apps))
 	for _, app := range apps {
-		if policy.CheckApp(app) == nil {
+		if policy.CheckApp(ctx, app) == nil {
 			allowed = append(allowed, app)
 		}
 	}

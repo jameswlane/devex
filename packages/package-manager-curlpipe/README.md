@@ -54,7 +54,8 @@ plugins:
 
 `url` and `signature_url` are annotated `x-devex-source: url` and
 `public_key` `x-devex-source: key`, so a configuration's trusted scripts and
-signing keys can be listed whatever the plugin is.
+signing keys are listed and checked against organization `sources` policy
+whatever the plugin is.
 
 ## 🚀 Platform Support
 

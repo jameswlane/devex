@@ -224,7 +224,7 @@ type ExampleSettings struct {
 | Tag part | Effect |
 | --- | --- |
 | `required` | The field is listed in the schema's `required`. Nothing is required unless it says so. The CLI applies it to a complete section; a settings block and a command's flags are partial, so it checks their names and types and leaves a missing required setting to you. |
-| `source` or `source=<kind>` | Emits `x-devex-source: <kind>` (default `url`). The value names something the plugin will trust: a URL, repository, tap, remote or signing key. DevEx publishes them so a configuration's trusted sources can be listed without knowing your fields. |
+| `source` or `source=<kind>` | Emits `x-devex-source: <kind>` (default `url`). The value names something the plugin will trust: a URL, repository, tap, remote or signing key. DevEx lists them and checks them against organization `sources` policy without knowing your fields. A trusted value you leave unannotated is invisible to that policy. |
 | `secret` | Emits `x-devex-secret: true`. The CLI never prints the value in a plan, a log, an error or `devex config show`. |
 | `description=<text>` | Sets the field's `description`. |
 | `enum=a\|b\|c` | Sets the field's `enum`. |

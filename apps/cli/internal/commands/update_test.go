@@ -12,6 +12,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -123,6 +124,7 @@ var _ = Describe("Package maintenance commands", func() {
 		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte("version: '1'\nsources:\n  deny: [https://blocked.example/]\n"), 0o600)).To(Succeed())
 		security.ResetOrgPolicyCache()
 		DeferCleanup(security.ResetOrgPolicyCache)
+		policytest.Use(policytest.Schemas{"package-manager-curlpipe": {Item: policytest.Object(map[string]any{"url": policytest.Source("url")})}})
 		settings.Terminal.Utilities = append(settings.Terminal.Utilities, types.CrossPlatformApp{
 			Name: "Tool", Category: "Tools",
 			Install: []types.InstallOption{{Provider: "curlpipe", Config: map[string]any{"url": "https://blocked.example/tool.sh"}}},

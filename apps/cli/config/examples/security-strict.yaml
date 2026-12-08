@@ -94,7 +94,15 @@ app_overrides:
 # - All curl/wget piping to shell
 # - Any bash -c operations
 # - System service management
-# - Package installation from non-standard sources
+# - Package installation from non-standard sources: command patterns can't
+#   see the sources a plugin trusts, so restrict them in the organization
+#   policy (policy.yaml). Its `sources` rules check every value a plugin's
+#   schema marks x-devex-source, and refuse a provider section whose schema
+#   can't be read:
+#
+#     sources:
+#       allow: ["https://packages.example.com/", "homebrew/"]
+#       deny: ["https://untrusted.example/"]
 # - Network tools (nc, telnet, ssh to arbitrary hosts)
 # - File system operations outside user directories
 # - Privilege escalation (sudo) except for approved package managers

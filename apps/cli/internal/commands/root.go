@@ -21,6 +21,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/selfupdate"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -50,6 +52,11 @@ func newRootCmd(version string, repo types.Repository, settings config.CrossPlat
 	// the configured blocks once so every one of them refuses a disabled
 	// plugin and sends the settings the user configured.
 	bootstrap.SetConfiguredPluginSettings(settings.Plugins)
+	// Organization policy reads the schemas of installed plugins to find the
+	// sources in a provider section. The running plugin system serves them
+	// once it starts; before then, or in read-only commands such as MCP
+	// planning, a read-only one does, which downloads nothing.
+	security.SetSchemaLoader(pluginschema.NewStore(settings.HomeDir, &localPlugins{provider: runtime.getPluginBootstrap}))
 	setupCmd := NewSetupCmd(repo, settings)
 	if options.runSetup == nil {
 		options.runSetup = setupCmd.RunE

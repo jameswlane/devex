@@ -2,6 +2,7 @@ package security
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,7 +13,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -299,18 +299,14 @@ func (p *OrgPolicy) CheckPlugin(name string) error {
 	return p.checkRules(p.Plugins, "plugins", name)
 }
 
-// CheckPluginSettings rejects any http(s) URL token in the effective settings
-// block sent to a provider plugin when denied by organization source policy.
-func (p *OrgPolicy) CheckPluginSettings(settings any) error {
-	if p == nil || settings == nil {
+// CheckPluginSettings rejects a source in the effective settings block sent
+// to a provider plugin when organization source policy denies it. Sources are
+// the values the plugin's settings schema marks x-devex-source.
+func (p *OrgPolicy) CheckPluginSettings(ctx context.Context, plugin string, settings any) error {
+	if p == nil {
 		return nil
 	}
-	for _, source := range extractSourceURLs(settings) {
-		if err := p.checkSource(source); err != nil {
-			return err
-		}
-	}
-	return nil
+	return p.checkSection(ctx, plugin, sectionSettings, settings)
 }
 
 // CheckHook rejects denied shell text and privilege exceeding max_scope.
@@ -333,42 +329,28 @@ func (p *OrgPolicy) CheckHook(shell string, scope sdk.OperationScope) error {
 }
 
 // CheckApp rejects an application and its selected installation definition.
-func (p *OrgPolicy) CheckApp(app types.CrossPlatformApp) error {
+func (p *OrgPolicy) CheckApp(ctx context.Context, app types.CrossPlatformApp) error {
 	if p == nil {
 		return nil
 	}
 	if err := p.checkRules(p.Applications, "applications", app.Name); err != nil {
 		return err
 	}
-	return p.checkOption(app.SelectedOption())
+	return p.checkOption(ctx, app.SelectedOption())
 }
 
 // CheckAppConfig applies application policy to the flat AppConfig shape.
-func (p *OrgPolicy) CheckAppConfig(app types.AppConfig) error {
+func (p *OrgPolicy) CheckAppConfig(ctx context.Context, app types.AppConfig) error {
 	if p == nil {
 		return nil
 	}
-	var cfg map[string]any
-	if len(app.ProviderConfig) > 0 {
-		cfg = app.ProviderConfig
-	} else {
-		opts := map[string]any{}
-		if len(app.Options) > 0 {
-			opts["flags"] = app.Options
-		}
-		if app.UninstallCommand != "" {
-			opts["uninstall_command"] = app.UninstallCommand
-		}
-		if len(app.CleanupFiles) > 0 {
-			opts["cleanup_files"] = app.CleanupFiles
-		}
-		pkgs := app.Packages
-		if len(pkgs) == 0 && app.InstallCommand != "" {
-			pkgs = strings.Fields(app.InstallCommand)
-		}
-		cfg = types.ProviderConfig(pkgs, opts)
+	cfg := app.ProviderConfig
+	if len(cfg) == 0 && app.InstallCommand != "" && app.InstallMethod == types.InstallMethodPlugin {
+		// An inline template plugin step names its command only; it is the
+		// provider section.
+		cfg = types.ProviderConfig(strings.Fields(app.InstallCommand), nil)
 	}
-	return p.CheckApp(types.CrossPlatformApp{
+	if err := p.CheckApp(ctx, types.CrossPlatformApp{
 		Name:        app.Name,
 		DependsOn:   app.Dependencies,
 		Conflicts:   app.Conflicts,
@@ -381,25 +363,75 @@ func (p *OrgPolicy) CheckAppConfig(app types.AppConfig) error {
 			SelfUpdating: app.SelfUpdating,
 			Config:       cfg,
 		}},
-	})
+	}); err != nil {
+		return err
+	}
+	if len(cfg) == 0 && app.InstallCommand != "" {
+		// An inline template step for an installer sends its arguments as
+		// a request: flags are settings and operands are items.
+		return p.checkRequest(ctx, types.InstallPluginName(app.InstallMethod, ""), sdk.CommandInstall, strings.Fields(app.InstallCommand))
+	}
+	return nil
 }
 
 // checkOption checks the option SelectedOption chose for this platform;
 // unselected options never run, so they are not checked.
-func (p *OrgPolicy) checkOption(opt types.InstallOption) error {
+func (p *OrgPolicy) checkOption(ctx context.Context, opt types.InstallOption) error {
 	if err := p.checkRules(p.InstallMethods, "install_methods", opt.Provider); err != nil {
 		return err
 	}
-	if err := p.CheckPlugin(types.InstallPluginName(opt.Provider, opt.InstallCommand())); err != nil {
+	plugin := types.InstallPluginName(opt.Provider, opt.InstallCommand())
+	if err := p.CheckPlugin(plugin); err != nil {
 		return err
 	}
-	for _, source := range appSources(opt) {
+	// A plugin install method's section holds a command, not an item: its
+	// request is what the plugin receives.
+	if opt.Provider == types.InstallMethodPlugin {
+		if err := p.checkPluginCommand(ctx, opt.InstallCommand()); err != nil {
+			return err
+		}
+	} else if len(opt.Config) > 0 {
+		if err := p.checkSection(ctx, plugin, sectionItem, opt.Config); err != nil {
+			return err
+		}
+	}
+	for _, source := range cliSources(opt) {
 		if err := p.checkSource(source); err != nil {
 			return err
 		}
 	}
 	for _, hook := range append(append([]types.InstallCommand{}, opt.Hooks.PreInstall...), opt.Hooks.PostInstall...) {
 		if err := p.CheckHook(hook.Shell, sdk.OperationScope(hook.Scope)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkPluginCommand checks the request a plugin install method command
+// becomes: its flags are the plugin's settings and its operands its items, so
+// they are checked before any hook runs rather than only at dispatch. A
+// command that does not parse is refused elsewhere.
+func (p *OrgPolicy) checkPluginCommand(ctx context.Context, command string) error {
+	plugin, args, err := types.ParsePluginCommand(command)
+	if err != nil {
+		return nil
+	}
+	return p.checkRequest(ctx, plugin, args[0], args[1:])
+}
+
+// checkRequest checks the request a command line becomes for plugin: its
+// flags against the settings schema and its operands against the item schema.
+func (p *OrgPolicy) checkRequest(ctx context.Context, plugin, command string, args []string) error {
+	req, err := sdk.RequestFromArgs(command, args)
+	if err != nil {
+		return nil
+	}
+	if err := p.checkSection(ctx, plugin, sectionSettings, req.Settings); err != nil {
+		return err
+	}
+	for _, item := range req.Items {
+		if err := p.checkSection(ctx, plugin, sectionItem, item); err != nil {
 			return err
 		}
 	}
@@ -498,25 +530,14 @@ func endsWithBracketedHost(token string) bool {
 	return ip != nil && strings.Contains(literal, ":")
 }
 
-func extractSourceURLs(v any) []string {
+// cliSources returns the http(s) URLs in the fields the CLI owns itself:
+// configuration files, theme files and copy hooks. Provider sections are the
+// plugin's, and their sources come from its schema instead.
+func cliSources(opt types.InstallOption) []string {
 	var sources []string
-	collectConfigStrings(v, func(value string) {
+	add := func(value string) {
 		sources = append(sources, extractHTTPURLTokens(value)...)
-	})
-	return sources
-}
-
-func appSources(opt types.InstallOption) []string {
-	var sources []string
-	// Fields may hold more than a URL, so check every http(s) token across the
-	// provider section without knowing provider-specific field names.
-	add := func(values ...string) {
-		for _, value := range values {
-			sources = append(sources, extractHTTPURLTokens(value)...)
-		}
 	}
-	add(opt.InstallCommand())
-	sources = append(sources, extractSourceURLs(opt.Config)...)
 	for _, file := range opt.ConfigFiles {
 		add(file.Source)
 	}
@@ -531,51 +552,6 @@ func appSources(opt types.InstallOption) []string {
 		}
 	}
 	return sources
-}
-
-func collectConfigStrings(v any, emit func(string)) {
-	if v == nil {
-		return
-	}
-	switch typed := v.(type) {
-	case string:
-		emit(typed)
-	case []string:
-		for _, s := range typed {
-			emit(s)
-		}
-	case []any:
-		for _, elem := range typed {
-			collectConfigStrings(elem, emit)
-		}
-	case map[string]any:
-		for _, val := range typed {
-			collectConfigStrings(val, emit)
-		}
-	default:
-		rv := reflect.ValueOf(v)
-		switch rv.Kind() {
-		case reflect.Slice, reflect.Array:
-			for i := 0; i < rv.Len(); i++ {
-				collectConfigStrings(rv.Index(i).Interface(), emit)
-			}
-		case reflect.Map:
-			iter := rv.MapRange()
-			for iter.Next() {
-				collectConfigStrings(iter.Value().Interface(), emit)
-			}
-		case reflect.Struct:
-			for i := 0; i < rv.NumField(); i++ {
-				if rv.Type().Field(i).IsExported() {
-					collectConfigStrings(rv.Field(i).Interface(), emit)
-				}
-			}
-		case reflect.Pointer:
-			if !rv.IsNil() {
-				collectConfigStrings(rv.Elem().Interface(), emit)
-			}
-		}
-	}
 }
 
 func (p *OrgPolicy) checkSource(source string) error {

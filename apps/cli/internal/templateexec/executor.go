@@ -115,7 +115,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 		}
 		for _, step := range plan.Steps {
 			if step.App != nil {
-				if err := orgPolicy.CheckAppConfig(*step.App); err != nil {
+				if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
 					return nil, err
 				}
 			}
@@ -465,7 +465,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		if policyErr != nil {
 			return nil, policyErr
 		}
-		if err := orgPolicy.CheckAppConfig(*step.App); err != nil {
+		if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
 			return nil, err
 		}
 	}

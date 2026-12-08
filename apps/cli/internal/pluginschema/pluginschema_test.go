@@ -184,6 +184,46 @@ var _ = Describe("Plugin-owned schemas", func() {
 			Expect(err.Error()).To(ContainSubstring("not installed"))
 		})
 
+		It("asks again after a cancelled request instead of remembering it as a failure", func() {
+			cancelled, cancel := context.WithCancel(ctx)
+			cancel()
+			source.err = context.Canceled
+			_, err := store.Load(cancelled, plugin)
+			Expect(err).To(HaveOccurred())
+			source.err = nil
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(doc.Settings).To(HaveKey("properties"))
+		})
+
+		It("serves only cached schemas from a cache-only store, without running the plugin", func() {
+			binaryDir := GinkgoT().TempDir()
+			source.plugins[plugin] = sdk.PluginMetadata{
+				PluginInfo: sdk.PluginInfo{Name: plugin, Version: "1.0.0", APIVersion: sdk.APIVersion},
+				Path:       writeBinary(binaryDir, "devex-plugin-"+plugin, "v1 binary"),
+			}
+			cached := pluginschema.NewCachedStore(home, binaryDir)
+
+			_, err := cached.Load(ctx, plugin)
+			Expect(err).To(MatchError(pluginschema.ErrUnavailable))
+			Expect(err.Error()).To(ContainSubstring("no cached schema"))
+
+			_, err = store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			doc, err := cached.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(doc.Version).To(Equal("1.0.0"))
+			Expect(doc.Item).To(HaveKey("properties"))
+			Expect(source.fetches).To(Equal(1))
+
+			// A replaced binary is not described by the cached schema.
+			writeBinary(binaryDir, "devex-plugin-"+plugin, "v2 binary, rebuilt")
+			_, err = cached.Load(ctx, plugin)
+			Expect(err).To(MatchError(pluginschema.ErrUnavailable))
+			_, err = cached.Load(ctx, "package-manager-absent")
+			Expect(err).To(MatchError(ContainSubstring("not installed")))
+		})
+
 		It("reports a plugin that cannot be run as unavailable", func() {
 			source.err = errors.New("offline: no plugin binary could be started")
 			_, err := store.Load(ctx, plugin)

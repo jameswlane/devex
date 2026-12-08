@@ -98,10 +98,14 @@ func (s *Store) Load(ctx context.Context, plugin string) (*Doc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
-		if s.fail == nil {
-			s.fail = map[string]error{}
+		// A cancelled or timed-out request says nothing about the plugin, so
+		// the next request asks it again.
+		if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			if s.fail == nil {
+				s.fail = map[string]error{}
+			}
+			s.fail[key] = err
 		}
-		s.fail[key] = err
 		return nil, err
 	}
 	if s.memo == nil {

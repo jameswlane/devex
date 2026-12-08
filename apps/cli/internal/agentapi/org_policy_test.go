@@ -11,6 +11,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -37,6 +38,7 @@ var _ = Describe("Organization policy installation plans", func() {
 		teamDir = filepath.Join(home, "team")
 		policyPath = filepath.Join(teamDir, "policy.yaml")
 		testhelper.SetProfileEnv(GinkgoT(), home)
+		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", teamDir)
 		original := security.SystemOrgPolicyPath
 		security.SystemOrgPolicyPath = filepath.Join(home, "system-policy.yaml")
@@ -63,8 +65,8 @@ var _ = Describe("Organization policy installation plans", func() {
 		Entry("dependency", "version: '1'\napplications:\n  deny: [base]\n", nil, "base"),
 		Entry("install method", "version: '1'\ninstall_methods:\n  deny: [apt]\n", nil, "apt"),
 		Entry("download source", "version: '1'\nsources:\n  allow: ['https://allowed.example/']\n", func(s *config.CrossPlatformSettings) {
-			s.ApplicationOverrides[1].Install[0].Config["options"].(map[string]any)["url"] = "https://denied.example/install.sh"
-		}, "https://denied.example/install.sh"),
+			s.ApplicationOverrides[1].Install[0].Config["sources"] = []any{map[string]any{"name": "app", "uri": "https://denied.example/apt", "key_url": "https://allowed.example/key.gpg"}}
+		}, "https://denied.example/apt"),
 		Entry("system hook under user scope", "version: '1'\nprivilege:\n  max_scope: user\n", func(s *config.CrossPlatformSettings) {
 			s.ApplicationOverrides[1].Install[0].Hooks.PreInstall = []types.InstallCommand{{Scope: "system", Shell: "echo ok"}}
 		}, "privilege.max_scope"),

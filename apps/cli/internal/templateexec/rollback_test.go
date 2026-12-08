@@ -11,6 +11,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
@@ -468,6 +469,8 @@ var _ = Describe("Lifecycle compensation", func() {
 		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte("version: '1'\nsources:\n  deny:\n    - https://evil.example\n"), 0o600)).To(Succeed())
 		security.ResetOrgPolicyCache()
 		DeferCleanup(security.ResetOrgPolicyCache)
+
+		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
 
 		marker := filepath.Join(GinkgoT().TempDir(), "hook-ran")
 		recorder := &recordingPluginExecutor{}

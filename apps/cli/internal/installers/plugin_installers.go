@@ -1168,7 +1168,7 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 	if err != nil {
 		return err
 	}
-	if err := orgPolicy.CheckAppConfig(app); err != nil {
+	if err := orgPolicy.CheckAppConfig(ctx, app); err != nil {
 		return err
 	}
 	if err := orgPolicy.CheckApproval(ctx); err != nil {

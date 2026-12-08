@@ -434,13 +434,20 @@ under the DevEx configuration directory. Only one file applies, and an unreadabl
 or invalid file stops installation rather than bypassing policy.
 
 Policies can allow or deny application names, installation methods, plugin names,
-and HTTP(S) source URL prefixes (schemes and hosts are normalized
-case-insensitively before prefix matching, checked across every URL in each
-install option's provider section, including `apt.sources[*].uri` and `key_url`,
-every catalog-backed app step in lifecycle templates before hooks or plugin
-dispatch, and every URL in effective `plugins.<name>` settings such as
-`plugins.package-manager-apt.sources` during planning and before plugin
-dispatch). Deny rules win over allow rules; an empty allow
+and source prefixes. A source is any value a plugin's config schema marks
+`x-devex-source`: a URL, repository, tap, remote, image or signing key, such as
+`apt.sources[*].uri` and `key_url` or a Homebrew `tap.name`. DevEx finds them by
+walking each install option's provider section and each effective
+`plugins.<name>` settings block with the plugin's own schema, so the policy
+knows no plugin's field names. A field the plugin doesn't mark is not a source,
+even when it holds a URL. URL schemes and hosts are normalized
+case-insensitively before prefix matching. Sources are checked during planning,
+for every catalog-backed app step in lifecycle templates before hooks or plugin
+dispatch, and for settings again before each plugin request. URLs in the
+fields DevEx owns itself (`config_files`, theme files and copy hooks) are
+checked too. When the policy has source rules and a plugin's schema can't be
+read, for example offline with the plugin not installed, its section is
+refused rather than skipped. Deny rules win over allow rules; an empty allow
 list allows everything not denied. Additional rules can limit hooks to user
 privileges, set a minimum command-security level, disable user security overrides,
 and deny shell commands with regular expressions. User configuration may be
@@ -457,7 +464,9 @@ install_methods:
 plugins:
   allow: ["package-manager-*", "tool-*"]
 sources:
-  allow: ["https://packages.example.com/"]
+  # Every annotated source must match an allow prefix: URLs, taps, images.
+  allow: ["https://packages.example.com/", "homebrew/"]
+  deny: ["https://packages.example.com/blocked/"]
 privilege:
   max_scope: user
 security:
