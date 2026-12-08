@@ -106,6 +106,9 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			var resolveErr error
 			if repo != nil && channels.InstalledChannelForApp(repo, app) != "" {
 				resolved, resolveErr = channels.InstalledDefinition(repo, app)
+				if resolveErr == nil {
+					resolved = currentDownloadPin(app, resolved)
+				}
 			} else {
 				resolved, _, resolveErr = channels.Resolve(app, prefs, "")
 			}
@@ -167,6 +170,24 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		return maintenanceFailures(action, failures)
 	}
 	return cmd
+}
+
+// currentDownloadPin returns the catalog's current entry for an installed
+// download-provider channel (curlpipe, deb, appimage), so a changed url or
+// checksum reaches the plugin, which reinstalls when the pin differs from
+// what it recorded. Other providers, and channels the catalog no longer
+// offers, keep the installed definition.
+func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPlatformApp {
+	switch installed.SelectedOption().Provider {
+	case "curlpipe", "deb", "appimage":
+	default:
+		return installed
+	}
+	current, err := catalog.WithChannel(installed.SelectedChannel())
+	if err != nil || current.SelectedOption().Provider != installed.SelectedOption().Provider {
+		return installed
+	}
+	return current
 }
 
 func maintenanceInvocation(op packageMaintenanceOperation) string {
