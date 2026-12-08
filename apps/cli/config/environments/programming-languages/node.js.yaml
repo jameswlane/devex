@@ -7,6 +7,14 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [node@lts]
-      options:
-        uninstall_command: node
+      tools:
+        - tool: node
+          version: lts
+      runtime_deps:
+        # Node 25+ links libatomic.so.1, which fresh Debian/Ubuntu images lack (#703).
+        - library: libatomic.so.1
+          os: linux
+          packages:
+            apt: libatomic1
+            dnf: libatomic
+            zypper: libatomic1

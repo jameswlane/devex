@@ -110,11 +110,12 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 			Expect(ok).To(BeTrue(), name)
 			Expect(opt.Provider).To(Equal(wantMethod))
 			if wantMethod == "mise" {
-				Expect(opt.InstallCommand()).To(Equal(wantTarget))
+				Expect(miseSpecs(opt)).To(Equal(wantTarget))
+				Expect(miseRemovedTools(opt)).To(Equal(wantUninstall))
 			} else {
 				Expect(opt.DownloadURL()).To(Equal(wantTarget))
+				Expect(opt.UninstallCommand()).To(Equal(wantUninstall))
 			}
-			Expect(opt.UninstallCommand()).To(Equal(wantUninstall))
 			Expect(opt.DependsOn).To(Equal(wantDeps))
 			for _, dep := range wantDeps {
 				if dep == "mise" {
@@ -136,13 +137,13 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 			Expect(cmd.Execute()).To(Succeed(), out.String())
 			Expect(out.String()).To(ContainSubstring("Would install " + name))
 		},
-		Entry("GLM Agent", "GLM Agent", "mise", "node@24 npm:glm-acp-agent@latest", "npm:glm-acp-agent", []string{"Node.js"}),
-		Entry("Agoragentic", "Agoragentic", "mise", "node@24 npm:agoragentic-mcp@latest", "npm:agoragentic-mcp", []string{"Node.js"}),
-		Entry("pi-acp", "pi-acp", "mise", "node@24 npm:pi-acp@latest", "npm:pi-acp", []string{"Node.js", "Pi"}),
-		Entry("Claude Agent ACP", "Claude Agent ACP", "mise", "node@24 npm:@agentclientprotocol/claude-agent-acp@latest", "npm:@agentclientprotocol/claude-agent-acp", []string{"Node.js", "Claude Code"}),
-		Entry("Codex ACP", "Codex ACP", "mise", "node@24 npm:@agentclientprotocol/codex-acp@latest", "npm:@agentclientprotocol/codex-acp", []string{"Node.js", "Codex CLI"}),
-		Entry("MiniMax Code ACP", "MiniMax Code ACP", "mise", "node@24 npm:@minimax-ai/code-acp@latest", "npm:@minimax-ai/code-acp", []string{"Node.js", "MiniMax Code"}),
-		Entry("DeepAgents ACP", "DeepAgents ACP", "mise", "node@24 npm:deepagents-acp@latest", "npm:deepagents-acp", []string{"Node.js"}),
+		Entry("GLM Agent", "GLM Agent", "mise", "node@24 npm:glm-acp-agent@latest", "npm:glm-acp-agent", []string{"mise"}),
+		Entry("Agoragentic", "Agoragentic", "mise", "node@24 npm:agoragentic-mcp@latest", "npm:agoragentic-mcp", []string{"mise"}),
+		Entry("pi-acp", "pi-acp", "mise", "node@24 npm:pi-acp@latest", "npm:pi-acp", []string{"Pi", "mise"}),
+		Entry("Claude Agent ACP", "Claude Agent ACP", "mise", "node@24 npm:@agentclientprotocol/claude-agent-acp@latest", "npm:@agentclientprotocol/claude-agent-acp", []string{"Claude Code", "mise"}),
+		Entry("Codex ACP", "Codex ACP", "mise", "node@24 npm:@agentclientprotocol/codex-acp@latest", "npm:@agentclientprotocol/codex-acp", []string{"Codex CLI", "mise"}),
+		Entry("MiniMax Code ACP", "MiniMax Code ACP", "mise", "node@24 npm:@minimax-ai/code-acp@latest", "npm:@minimax-ai/code-acp", []string{"MiniMax Code", "mise"}),
+		Entry("DeepAgents ACP", "DeepAgents ACP", "mise", "node@24 npm:deepagents-acp@latest", "npm:deepagents-acp", []string{"mise"}),
 		Entry("amp-acp", "amp-acp", "mise", "github:tao12345666333/amp-acp@latest", "github:tao12345666333/amp-acp", []string{"mise", "Amp"}),
 	)
 
@@ -213,13 +214,13 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 			Expect(out.String()).To(ContainSubstring("Would uninstall " + name + " via " + wantUninstall))
 			Expect(out.String()).NotTo(ContainSubstring("Would remove configuration"))
 		},
-		Entry("GLM Agent", "GLM Agent", `devex-plugin-package-manager-mise "upgrade" "npm:glm-acp-agent"`, "mise: npm:glm-acp-agent"),
-		Entry("pi-acp", "pi-acp", `devex-plugin-package-manager-mise "upgrade" "npm:pi-acp"`, "mise: npm:pi-acp"),
-		Entry("Claude Agent ACP", "Claude Agent ACP", `devex-plugin-package-manager-mise "upgrade" "npm:@agentclientprotocol/claude-agent-acp"`, "mise: npm:@agentclientprotocol/claude-agent-acp"),
-		Entry("Codex ACP", "Codex ACP", `devex-plugin-package-manager-mise "upgrade" "npm:@agentclientprotocol/codex-acp"`, "mise: npm:@agentclientprotocol/codex-acp"),
-		Entry("MiniMax Code ACP", "MiniMax Code ACP", `devex-plugin-package-manager-mise "upgrade" "npm:@minimax-ai/code-acp"`, "mise: npm:@minimax-ai/code-acp"),
-		Entry("DeepAgents ACP", "DeepAgents ACP", `devex-plugin-package-manager-mise "upgrade" "npm:deepagents-acp"`, "mise: npm:deepagents-acp"),
-		Entry("Agoragentic", "Agoragentic", `devex-plugin-package-manager-mise "upgrade" "npm:agoragentic-mcp"`, "mise: npm:agoragentic-mcp"),
-		Entry("amp-acp", "amp-acp", `devex-plugin-package-manager-mise "upgrade" "github:tao12345666333/amp-acp"`, "mise: github:tao12345666333/amp-acp"),
+		Entry("GLM Agent", "GLM Agent", `devex-plugin-package-manager-mise "upgrade" "GLM Agent"`, "mise: package-manager-mise removes its catalog item"),
+		Entry("pi-acp", "pi-acp", `devex-plugin-package-manager-mise "upgrade" "pi-acp"`, "mise: package-manager-mise removes its catalog item"),
+		Entry("Claude Agent ACP", "Claude Agent ACP", `devex-plugin-package-manager-mise "upgrade" "Claude Agent ACP"`, "mise: package-manager-mise removes its catalog item"),
+		Entry("Codex ACP", "Codex ACP", `devex-plugin-package-manager-mise "upgrade" "Codex ACP"`, "mise: package-manager-mise removes its catalog item"),
+		Entry("MiniMax Code ACP", "MiniMax Code ACP", `devex-plugin-package-manager-mise "upgrade" "MiniMax Code ACP"`, "mise: package-manager-mise removes its catalog item"),
+		Entry("DeepAgents ACP", "DeepAgents ACP", `devex-plugin-package-manager-mise "upgrade" "DeepAgents ACP"`, "mise: package-manager-mise removes its catalog item"),
+		Entry("Agoragentic", "Agoragentic", `devex-plugin-package-manager-mise "upgrade" "Agoragentic"`, "mise: package-manager-mise removes its catalog item"),
+		Entry("amp-acp", "amp-acp", `devex-plugin-package-manager-mise "upgrade" "amp-acp"`, "mise: package-manager-mise removes its catalog item"),
 	)
 })

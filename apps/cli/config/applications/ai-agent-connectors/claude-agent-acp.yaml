@@ -6,7 +6,6 @@ default: false
 desktop_environments:
   - all
 depends_on:
-  - Node.js
   - Claude Code
 verify:
   binary: claude-agent-acp
@@ -18,7 +17,13 @@ install:
   - provider: mise
     platforms: [linux, macos]
     official: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:@agentclientprotocol/claude-agent-acp@latest']
-      options:
-        uninstall_command: npm:@agentclientprotocol/claude-agent-acp
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@agentclientprotocol/claude-agent-acp'
+          backend: npm
+          version: latest

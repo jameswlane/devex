@@ -33,7 +33,7 @@ var _ = Describe("Setup authorization", func() {
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "-v"}}}))
 	})
 	It("only requests elevation for selected system operations", func() {
-		app := types.CrossPlatformApp{Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"node"}}}}}
+		app := types.CrossPlatformApp{Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "node"}}}}}}
 		Expect(tui.NeedsElevation([]types.CrossPlatformApp{app})).To(BeFalse())
 		app.Install[0].Hooks.PreInstall = []types.InstallCommand{{Scope: "system", Shell: "mkdir /opt/example"}}
 		Expect(tui.NeedsElevation([]types.CrossPlatformApp{app})).To(BeTrue())

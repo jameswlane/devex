@@ -7,6 +7,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [swift@latest]
-      options:
-        uninstall_command: swift
+      tools:
+        - tool: swift
+          version: latest

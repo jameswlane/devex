@@ -7,6 +7,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [erlang@latest]
-      options:
-        uninstall_command: erlang
+      tools:
+        - tool: erlang
+          version: latest

@@ -47,8 +47,12 @@ install:
     platforms: [linux, macos, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@jetbrains/junie@latest']
-      options:
-        uninstall_command: npm:@jetbrains/junie
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@jetbrains/junie'
+          backend: npm
+          version: latest

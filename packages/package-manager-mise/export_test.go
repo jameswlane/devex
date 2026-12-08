@@ -27,18 +27,18 @@ func ConfigureFishIntegration(m *MisePlugin, homeDir string) error {
 	return m.configureFishIntegration(sdk.NewChanges(false), homeDir)
 }
 
-// SetTargetOS overrides the platform for Linux-only behavior and returns a restore func.
+// SetTargetOS overrides the platform for OS-specific behavior and returns a restore func.
 func SetTargetOS(goos string) func() {
 	previous := targetOS
 	targetOS = goos
 	return func() { targetOS = previous }
 }
 
-// SetLibatomicPatterns overrides where libatomic.so.1 is searched for.
-func SetLibatomicPatterns(patterns []string) func() {
-	previous := libatomicPatterns
-	libatomicPatterns = patterns
-	return func() { libatomicPatterns = previous }
+// SetLibrarySearchDirs overrides where runtime_deps shared libraries are searched for.
+func SetLibrarySearchDirs(dirs []string) func() {
+	previous := librarySearchDirs
+	librarySearchDirs = dirs
+	return func() { librarySearchDirs = previous }
 }
 
 // SetLdconfigPaths overrides the loader-cache tools that are queried.
@@ -48,7 +48,7 @@ func SetLdconfigPaths(paths []string) func() {
 	return func() { ldconfigPaths = previous }
 }
 
-// SetNativeELFMachine overrides the architecture libatomic must be built for.
+// SetNativeELFMachine overrides the architecture runtime libraries must be built for.
 func SetNativeELFMachine(machine elf.Machine) func() {
 	previous := nativeELFMachine
 	nativeELFMachine = machine

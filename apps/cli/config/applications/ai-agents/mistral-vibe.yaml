@@ -31,9 +31,15 @@ install:
     depends_on:
       - mise
     mise:
-      packages: [uv@latest, 'pipx:mistral-vibe[python=3.14]@latest']
-      options:
-        uninstall_command: pipx:mistral-vibe
+      tools:
+        - tool: uv
+          version: latest
+          keep_on_uninstall: true
+        - tool: mistral-vibe
+          backend: pipx
+          backend_options:
+            python: '3.14'
+          version: latest
   - provider: brew
     platforms: [linux, macos]
     verify:

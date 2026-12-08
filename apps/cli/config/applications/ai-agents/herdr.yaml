@@ -47,6 +47,6 @@ install:
     depends_on:
       - mise
     mise:
-      packages: [herdr@latest]
-      options:
-        uninstall_command: herdr
+      tools:
+        - tool: herdr
+          version: latest

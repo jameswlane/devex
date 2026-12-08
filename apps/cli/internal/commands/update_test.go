@@ -186,6 +186,15 @@ func main() {
 		Expect(run("upgrade", "Xcode", "--dry-run")).To(Succeed())
 		Expect(out.String()).To(ContainSubstring(`Native invocation: mas upgrade "497799835"`))
 	})
+	It("prints no native command for a structured mise item, since only the plugin knows its tools", func() {
+		settings.Terminal.Utilities = []types.CrossPlatformApp{{Name: "Node.js", Install: []types.InstallOption{{
+			Provider: "mise",
+			Config:   map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "lts"}}},
+		}}}}
+		Expect(run("upgrade", "Node.js", "--dry-run")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Plugin invocation: devex-plugin-package-manager-mise"))
+		Expect(out.String()).NotTo(ContainSubstring("Native invocation"))
+	})
 	It("prints the native winget refresh and upgrade separately", func() {
 		settings.Terminal.Utilities = []types.CrossPlatformApp{app("Git", "winget", "Git.Git")}
 		Expect(run("update", "Git", "--dry-run")).To(Succeed())

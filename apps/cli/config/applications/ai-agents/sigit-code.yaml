@@ -33,8 +33,14 @@ install:
     platforms: [linux, macos, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@getsigit/sigit[allow_low_downloads=true]@latest']
-      options:
-        uninstall_command: npm:@getsigit/sigit
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@getsigit/sigit'
+          backend: npm
+          backend_options:
+            allow_low_downloads: 'true'
+          version: latest

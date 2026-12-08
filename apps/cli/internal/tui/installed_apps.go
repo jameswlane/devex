@@ -55,7 +55,12 @@ func installedProviderApps(ctx context.Context, provider string, apps []types.Cr
 // use at most four concurrent probes. Unknown managers and failed probes are
 // conservatively left in the install plan.
 func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[string]bool {
-	result := installedProviderApps(ctx, "apt", apps)
+	result := make(map[string]bool)
+	for _, provider := range structuredProviders(ctx, apps) {
+		for name := range installedProviderApps(ctx, provider, apps) {
+			result[name] = true
+		}
+	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
@@ -69,7 +74,7 @@ func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[strin
 			}
 			continue
 		}
-		if opt.Provider != "mise" && opt.Provider != "flatpak" {
+		if opt.Provider != "flatpak" {
 			continue
 		}
 		request, err := opt.ResolvePackages()
@@ -87,11 +92,7 @@ func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[strin
 			defer wg.Done()
 			defer func() { <-slots }()
 			for _, pkg := range request.Packages {
-				args := []string{"info", pkg}
-				if opt.Provider == "mise" {
-					args = []string{"where", pkg}
-				}
-				if exec.CommandContext(ctx, opt.Provider, args...).Run() != nil {
+				if exec.CommandContext(ctx, "flatpak", "info", pkg).Run() != nil {
 					return
 				} //nolint:gosec // fixed manager names and argv, no shell
 			}

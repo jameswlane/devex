@@ -581,9 +581,13 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				continue
 			}
 			command := strings.TrimSpace(app.WithKindSelector(app.UninstallCommand))
-			if command == "" && len(app.Packages) > 0 && installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
+			if command == "" && installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
 				// The plugin removes the catalog item itself; name what it removes.
-				command = "remove " + strings.Join(app.Packages, " ")
+				if len(app.Packages) > 0 {
+					command = "remove " + strings.Join(app.Packages, " ")
+				} else {
+					command = "package-manager-" + app.InstallMethod + " removes its catalog item"
+				}
 			}
 			if command == "" {
 				command = strings.TrimSpace(app.PackageQueryCommand())
@@ -636,7 +640,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			failures = append(failures, err)
 			continue
 		}
-		if app.InstallMethod != "curlpipe" && strings.TrimSpace(app.UninstallCommand) == "" && strings.TrimSpace(app.PackageQueryCommand()) == "" {
+		if app.InstallMethod != "curlpipe" && strings.TrimSpace(app.UninstallCommand) == "" && strings.TrimSpace(app.PackageQueryCommand()) == "" && !installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
 			fmt.Printf("  %s No uninstall or install command is configured\n", red("❌"))
 			failures = append(failures, fmt.Errorf("%s: no uninstall or install command is configured", app.Name))
 			continue

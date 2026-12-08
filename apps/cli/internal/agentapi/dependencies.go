@@ -35,8 +35,8 @@ func dependencyAliases(apps []types.CrossPlatformApp) map[string]string {
 // declare in dependencies (transitively) and that are missing on this host,
 // each before the first app that needs it. Dependencies that name no catalog
 // app, are unsupported on this platform, are already present (tracked by
-// DevEx or with their command on PATH), or are a mise tool the dependent's
-// own mise command installs are left out, so their hooks never run again.
+// DevEx or with their command on PATH) are left out, so their hooks never run
+// again.
 // Selected apps keep their chosen channel and order, except that a selected
 // app another selected app depends on, or lists as a sandbox prerequisite,
 // moves before it, so paths that run the list in order (rollback batches)
@@ -85,7 +85,7 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			if !ok || !dependency.IsSupported() {
 				continue
 			}
-			if miseCommandSupplies(opt, dependency.SelectedOption()) || dependencyPresent(repo, dependency) {
+			if dependencyPresent(repo, dependency) {
 				continue
 			}
 			resolved, _, err := channels.ResolveForInstall(dependency, prefs, channels.InstalledChannelForApp(repo, dependency))
@@ -142,7 +142,7 @@ func dependencyPresent(repo types.Repository, app types.CrossPlatformApp) bool {
 
 // dependencyCommands returns the executable names an app most likely
 // provides: its name (git, tmux, mise) and its single-package install
-// command (gh for GitHub CLI) or mise tool names (node for node@lts).
+// command (gh for GitHub CLI).
 func dependencyCommands(name string, opt types.InstallOption) []string {
 	var commands []string
 	add := func(command string) {
@@ -158,57 +158,8 @@ func dependencyCommands(name string, opt types.InstallOption) []string {
 		commands = append(commands, command)
 	}
 	add(strings.ToLower(name))
-	if opt.Provider == "mise" {
-		// Only a single-tool command names the app's own binary: in
-		// "node@24 npm:pkg" node is the runtime, not the app.
-		if tools := miseTools(opt.InstallCommand()); len(tools) == 1 {
-			tool := tools[0]
-			if i := strings.LastIndexAny(tool, ":/"); i >= 0 {
-				tool = tool[i+1:]
-			}
-			add(tool)
-		}
-	} else if fields := strings.Fields(opt.InstallCommand()); len(fields) == 1 {
+	if fields := strings.Fields(opt.InstallCommand()); len(fields) == 1 {
 		add(fields[0])
 	}
 	return commands
-}
-
-// miseCommandSupplies reports whether a mise dependency is a tool that the
-// dependent's own mise command already installs, such as Node.js (node@lts)
-// for an npm agent installed with "node@24 npm:...".
-func miseCommandSupplies(dependent, dependency types.InstallOption) bool {
-	if dependent.Provider != "mise" || dependency.Provider != "mise" {
-		return false
-	}
-	needed := miseTools(dependency.InstallCommand())
-	if len(needed) == 0 {
-		return false
-	}
-	supplied := map[string]bool{}
-	for _, tool := range miseTools(dependent.InstallCommand()) {
-		supplied[tool] = true
-	}
-	for _, tool := range needed {
-		if !supplied[tool] {
-			return false
-		}
-	}
-	return true
-}
-
-// miseTools returns the tool names of a mise install command's specs,
-// without versions: "node@24 npm:@scope/pkg@latest" is node, npm:@scope/pkg.
-func miseTools(command string) []string {
-	var tools []string
-	for _, spec := range strings.Fields(command) {
-		if strings.HasPrefix(spec, "-") {
-			continue
-		}
-		if i := strings.LastIndex(spec, "@"); i > 0 && spec[i-1] != ':' {
-			spec = spec[:i]
-		}
-		tools = append(tools, strings.ToLower(spec))
-	}
-	return tools
 }

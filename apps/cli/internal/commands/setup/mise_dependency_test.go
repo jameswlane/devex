@@ -35,12 +35,22 @@ func miseCatalogEntry() types.CrossPlatformApp {
 }
 
 // miseLanguage is a programming language entry installed through mise.
+// miseTool splits a "tool@version" spec into the mise plugin's tool fields.
+func miseTool(spec string) map[string]any {
+	name, version, _ := strings.Cut(spec, "@")
+	tool := map[string]any{"tool": name}
+	if version != "" {
+		tool["version"] = version
+	}
+	return tool
+}
+
 func miseLanguage(name, tool string, dependencies ...string) types.CrossPlatformApp {
 	return types.CrossPlatformApp{
 		Name:      name,
 		Category:  "Programming Languages",
 		DependsOn: dependencies,
-		Install:   []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{tool}}}},
+		Install:   []types.InstallOption{{Provider: "mise", Config: map[string]any{"tools": []any{miseTool(tool)}}}},
 	}
 }
 
@@ -150,7 +160,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 
 	It("makes the scheduler start mise's dependents only after mise", func() {
 		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"Node.js"},
-			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24", "npm:agent@latest"}}}}}
+			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "24"}, map[string]any{"tool": "agent", "backend": "npm", "version": "latest"}}}}}}
 		model = newModel([]types.CrossPlatformApp{
 			miseLanguage("Elixir", "elixir@latest", "Erlang"),
 			miseLanguage("Erlang", "erlang@latest", "mise"),
@@ -172,7 +182,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 
 	It("finds catalog languages that a partial local configuration doesn't define", func() {
 		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"Node.js"},
-			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24", "npm:agent@latest"}}}}}
+			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "24"}, map[string]any{"tool": "agent", "backend": "npm", "version": "latest"}}}}}}
 		node := miseLanguage("Node.js", "node@lts", "mise")
 		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest", "mise")}, miseCatalogEntry(), agent, node)
 		model.selections.selectedAIAgents["Agent"] = true
@@ -197,7 +207,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 
 	It("plans mise once when a language and an AI agent both need it", func() {
 		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"mise"},
-			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24", "npm:agent@latest"}}}}}
+			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "24"}, map[string]any{"tool": "agent", "backend": "npm", "version": "latest"}}}}}}
 		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest", "mise")}, miseCatalogEntry(), agent)
 		model.selections.selectedLangs[0] = true
 		model.selections.selectedAIAgents["Agent"] = true
@@ -209,7 +219,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 
 	It("pulls in mise through an AI agent's language dependency without planning the language", func() {
 		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"Node.js"},
-			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24", "npm:agent@latest"}}}}}
+			Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "24"}, map[string]any{"tool": "agent", "backend": "npm", "version": "latest"}}}}}}
 		model = newModel([]types.CrossPlatformApp{miseLanguage("Node.js", "node@lts", "mise")}, miseCatalogEntry(), agent)
 		model.selections.selectedAIAgents["Agent"] = true
 

@@ -24,6 +24,7 @@ install:
     platforms: [linux, macos, windows]
     official: true
     mise:
-      packages: ['github:poolsideai/pool@latest']
-      options:
-        uninstall_command: github:poolsideai/pool
+      tools:
+        - tool: poolsideai/pool
+          backend: github
+          version: latest

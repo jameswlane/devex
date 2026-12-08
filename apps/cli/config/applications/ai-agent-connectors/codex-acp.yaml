@@ -6,7 +6,6 @@ default: false
 desktop_environments:
   - all
 depends_on:
-  - Node.js
   - Codex CLI
 verify:
   binary: codex-acp
@@ -18,7 +17,13 @@ install:
   - provider: mise
     platforms: [linux, macos]
     official: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:@agentclientprotocol/codex-acp@latest']
-      options:
-        uninstall_command: npm:@agentclientprotocol/codex-acp
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@agentclientprotocol/codex-acp'
+          backend: npm
+          version: latest

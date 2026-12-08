@@ -18,8 +18,8 @@ func NewMisePlugin() *MisePlugin {
 		Tags:        []string{"package-manager", "mise", "tools", "development", "version-manager"},
 		Provides:    []string{"mise"},
 		Roles:       []string{"package-manager"},
-		Requires:    []string{},
-		Schemas:     []string{},
+		Requires:    []string{"mise"},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,
@@ -29,21 +29,20 @@ func NewMisePlugin() *MisePlugin {
 			{
 				Name:        sdk.CommandInstall,
 				Description: "Install development tools using Mise",
-				Usage:       "Install language versions with 'language@version' format (e.g., node@18, python@3.11)",
+				Usage:       "Install structured tool specs through mise in a single batched call",
 				Flags: map[string]string{
-					"global": "Set as global version (default)",
-					"local":  "Set as local version for current directory",
+					"global": "Set as global version (default true)",
 				},
 			},
 			{
 				Name:        sdk.CommandUninstall,
 				Description: "Remove development tools using Mise",
-				Usage:       "Remove language versions from system",
+				Usage:       "Remove configured tool pins and prune unused installations",
 			},
 			{
 				Name:        sdk.CommandUpgrade,
-				Description: "Upgrade Mise plugins and tool versions",
-				Usage:       "Upgrade Mise plugins and installed tools",
+				Description: "Upgrade Mise tool versions",
+				Usage:       "Upgrade requested tools or all installed tools",
 			},
 			{
 				Name:        "search",
@@ -63,12 +62,12 @@ func NewMisePlugin() *MisePlugin {
 			{
 				Name:        sdk.CommandIsInstalled,
 				Description: "Check if tools are installed",
-				Usage:       "Reports per-item installed/not_installed status",
+				Usage:       "Reports per-item installed/not_installed status in one mise query",
 			},
 			{
 				Name:        sdk.CommandDescribe,
 				Description: "Describe planned actions without mutating system state",
-				Usage:       "Return planned actions for ensure-installed",
+				Usage:       "Return planned actions for ensure-installed or install",
 			},
 			{
 				Name:        sdk.CommandSchema,

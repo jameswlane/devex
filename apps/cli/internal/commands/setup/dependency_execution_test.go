@@ -9,6 +9,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -132,28 +133,32 @@ var _ = Describe("Implicit dependency execution contract", func() {
 	})
 
 	Context("mise for language selections", func() {
-		It("runs only the displayed mise tool installs when mise is present", func() {
+		It("sends only the displayed mise item to the mise plugin", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise", "curl")
-			// Real bash runs the displayed mise command; the fake mise comes first on PATH.
-			GinkgoT().Setenv("PATH", os.Getenv("PATH")+":/usr/bin:/bin")
-			recorder.Script("mise", []string{"where", "node@lts"}, sdktest.Response{ExitCode: 1})
+			var installs []sdk.Request
+			DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+				Expect(provider).To(Equal("mise"))
+				status := sdk.StatusNotInstalled
+				if req.Command == sdk.CommandInstall {
+					installs = append(installs, req)
+					status = sdk.StatusInstalled
+				}
+				return sdk.Response{Results: []sdk.Result{{Item: "Node.js", Status: status}}}, nil
+			}))
 			model := &SetupModel{step: StepConfirmation,
 				system:     SystemInfo{shells: []string{"bash"}, languages: []string{"Node.js"}, detectedPlatform: platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}},
 				selections: UISelections{selectedLangs: map[int]bool{0: true}, skipDefaultApps: true},
 				settings:   config.CrossPlatformSettings{ProgrammingLanguages: []types.CrossPlatformApp{miseLanguage("Node.js", "node@lts")}},
 			}
 			view := model.renderInstallPlan()
-			Expect(view).To(ContainSubstring("mise: node@lts"))
+			Expect(view).To(ContainSubstring(`mise: {"tools":[{"tool":"node","version":"lts"}]}`))
 			install(model)
 
 			Expect(recorder.Calls("curl")).To(BeEmpty())
-			var uses [][]string
-			for _, call := range recorder.Calls("mise") {
-				if call.Args[0] == "use" {
-					uses = append(uses, call.Args)
-				}
-			}
-			Expect(uses).To(Equal([][]string{{"use", "--global", "node@lts"}}))
+			Expect(recorder.Calls("mise")).To(BeEmpty())
+			Expect(installs).To(HaveLen(1))
+			Expect(installs[0].Items).To(HaveLen(1))
+			Expect(string(installs[0].Items[0])).To(MatchJSON(`{"id":"Node.js","tools":[{"tool":"node","version":"lts"}]}`))
 		})
 	})
 })

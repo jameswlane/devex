@@ -4,8 +4,6 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-depends_on:
-  - Node.js
 verify:
   binary: mcode
 install:
@@ -21,7 +19,13 @@ install:
   - provider: mise
     platforms: [linux, macos, windows]
     official: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:@minimax-ai/code@latest']
-      options:
-        uninstall_command: npm:@minimax-ai/code
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@minimax-ai/code'
+          backend: npm
+          version: latest

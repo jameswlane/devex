@@ -33,8 +33,12 @@ install:
     platforms: [linux, macos, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@ampcode/cli@latest']
-      options:
-        uninstall_command: npm:@ampcode/cli
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@ampcode/cli'
+          backend: npm
+          version: latest

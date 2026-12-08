@@ -293,7 +293,9 @@ applications:
     install:
       - provider: mise
         mise:
-          packages: [kubectl@1.37]
+          tools:
+            - tool: kubectl
+              version: "1.37"
 `)
 			planner := templates.TemplatePlanner{
 				Manager:         templates.NewTemplateManager(dir),
@@ -330,8 +332,13 @@ applications:
 			Expect(kubectl.DependsOn).To(Equal([]string{generated.ID}))
 			Expect(kubectl.Request).To(And(
 				HaveField("Plugin", "package-manager-mise"),
-				HaveField("Args", []string{"kubectl@1.37"}),
+				HaveField("Command", "install"),
+				HaveField("Args", BeEmpty()),
 			))
+			// The mise item goes to the plugin as-is, not as spec strings.
+			Expect(kubectl.App.ProviderConfig).To(Equal(map[string]any{
+				"tools": []any{map[string]any{"tool": "kubectl", "version": "1.37"}},
+			}))
 		})
 
 		It("installs mise before Node.js for web development", func() {

@@ -28,8 +28,24 @@ import (
 )
 
 func aiAgentCatalogSettings(homeDir string) config.CrossPlatformSettings {
-	miseOpt := func(platforms []string, packages ...string) types.InstallOption {
-		return types.InstallOption{Provider: "mise", Platforms: platforms, Config: map[string]any{"packages": packages}}
+	miseOpt := func(platforms []string, specs ...string) types.InstallOption {
+		tools := make([]any, 0, len(specs))
+		for _, spec := range specs {
+			tool := map[string]any{}
+			if backend, rest, ok := strings.Cut(spec, ":"); ok {
+				tool["backend"], spec = backend, rest
+			}
+			if i := strings.LastIndex(spec, "@"); i > 0 {
+				tool["version"], spec = spec[i+1:], spec[:i]
+			}
+			if name, opts, ok := strings.Cut(strings.TrimSuffix(spec, "]"), "["); ok {
+				key, value, _ := strings.Cut(opts, "=")
+				tool["backend_options"], spec = map[string]any{key: value}, name
+			}
+			tool["tool"] = spec
+			tools = append(tools, tool)
+		}
+		return types.InstallOption{Provider: "mise", Platforms: platforms, Config: map[string]any{"tools": tools}}
 	}
 	curlOpt := func(platforms []string, url, binary string) types.InstallOption {
 		return types.InstallOption{

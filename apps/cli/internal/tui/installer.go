@@ -1127,12 +1127,6 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		return si.executeCurlPipeInstall(ctx, app, opt)
 	case "docker":
 		return si.executeDockerInstall(ctx, app, opt)
-	case "mise":
-		args, err := opt.ShellPackageArguments()
-		if err != nil {
-			return err
-		}
-		return si.executeMiseInstall(ctx, app, opt, args)
 	case "dnf", "yum", "pacman", "zypper", "brew", "apk", "emerge", "eopkg", "flatpak", "snap", "xbps", "yay":
 		req, err := opt.ResolvePackages()
 		if err != nil {
@@ -1430,19 +1424,6 @@ func (si *StreamingInstaller) cleanupTempScript(filepath string) {
 	} else {
 		si.sendLog("DEBUG", fmt.Sprintf("Cleaned up temp script: %s", filepath))
 	}
-}
-
-// executeMiseInstall handles mise tool installations with proper command construction
-func (si *StreamingInstaller) executeMiseInstall(ctx context.Context, app types.CrossPlatformApp, _ *types.InstallOption, args string) error {
-	si.sendLog("INFO", fmt.Sprintf("Installing %s using mise...", app.Name))
-
-	// Construct proper mise command with PATH setup and secure execution
-	// This mirrors the logic from the mise installer but adapts it for TUI streaming
-	miseCommand := fmt.Sprintf(`export PATH="$HOME/.local/bin:$PATH" && if command -v mise >/dev/null 2>&1; then mise use --global %s; else echo "mise not found in PATH"; exit 1; fi`, args)
-
-	// Execute the mise command using bash
-	bashCommand := fmt.Sprintf("bash -c '%s'", strings.ReplaceAll(miseCommand, "'", "'\"'\"'"))
-	return si.executeCommandStream(ctx, bashCommand)
 }
 
 // executeCommands executes a list of install commands with context cancellation support

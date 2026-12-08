@@ -243,10 +243,8 @@ install:
       platforms:
         - windows
       mise:
-        options:
-            uninstall_command: mytool
-        packages:
-            - mytool
+        tools:
+            - tool: mytool
 ```
 
 **Rules**
@@ -590,7 +588,9 @@ Both add and remove commands modify your configuration files:
     install:
       - provider: mise
         mise:
-          packages: [node@lts]
+          tools:
+            - tool: node
+              version: lts
     ```
   </Tab>
   

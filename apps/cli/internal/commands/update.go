@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -30,6 +32,9 @@ type packageMaintenanceOperation struct {
 	packages []string
 	scope    string
 	args     []string
+	// items carries provider-owned catalog items (opt.Config) for providers
+	// whose plugins take structured items; the plugin resolves what to upgrade.
+	items []json.RawMessage
 }
 
 // NewUpdateCmd refreshes repository metadata without upgrading applications.
@@ -187,6 +192,7 @@ type maintenanceGroupKey struct {
 
 func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]packageMaintenanceOperation, []string, []error) {
 	grouped := map[maintenanceGroupKey][]string{}
+	structured := map[string][]json.RawMessage{}
 	var skipped []string
 	var failures []error
 	for _, app := range apps {
@@ -212,8 +218,19 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			grouped[maintenanceGroupKey{manager: opt.Provider}] = nil
 			continue
 		}
+		if opt.Provider != "apt" && types.HasStructuredProviderFields(opt.Config) {
+			raw, err := installers.BuildProviderItem(app.Name, opt.Config)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
+				continue
+			}
+			key := maintenanceGroupKey{manager: opt.Provider}
+			grouped[key] = append(grouped[key], app.Name)
+			structured[opt.Provider] = append(structured[opt.Provider], raw)
+			continue
+		}
 		packages, scope, err := maintenancePackages(opt)
-		if opt.Provider == "mise" || opt.Provider == "curlpipe" {
+		if opt.Provider == "curlpipe" {
 			packages, scope, err = reinstallTargets(opt)
 		}
 		if err != nil {
@@ -280,6 +297,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			packages: pkgs,
 			scope:    scope,
 			args:     args,
+			items:    structured[key.manager],
 		})
 	}
 	return plan, skipped, failures
@@ -297,6 +315,10 @@ func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
 		} else {
 			optMap = map[string]any{"scope": op.scope}
 		}
+	}
+	if len(op.items) > 0 {
+		req.Items = append(req.Items, op.items...)
+		return req, nil
 	}
 	for _, pkg := range op.packages {
 		raw, err := sdk.MarshalItem(sdk.PackagesItem{
@@ -346,43 +368,39 @@ func maintenancePackages(opt types.InstallOption) ([]string, string, error) {
 	}
 }
 
-// reinstallTargets names what a mise or curlpipe upgrade acts on: the mise
-// tools that uninstall removes, or the install script URL. A script pinned by
-// checksum would install the same release again, and a hook-driven entry has
-// no script to run, so both are refused.
+// reinstallTargets names what a curlpipe upgrade acts on: the install script
+// URL. A script pinned by checksum would install the same release again, and a
+// hook-driven entry has no script to run, so both are refused.
 func reinstallTargets(opt types.InstallOption) ([]string, string, error) {
-	if opt.Provider == "curlpipe" {
-		if opt.IsHookDrivenCurlpipe() {
-			return nil, "", fmt.Errorf("install hooks have no upgrade step; reinstall it with devex install")
-		}
-		if viper.GetBool("offline") {
-			return nil, "", fmt.Errorf("rerunning the install script needs the network; retry without --offline")
-		}
-		if len(opt.Verification().Arguments()) > 0 {
-			return nil, "", fmt.Errorf("the install script is pinned by checksum; upgrade it by updating the catalog entry")
-		}
-		target := opt.DownloadURL()
-		if target == "" {
-			target = strings.TrimSpace(opt.InstallCommand())
-		}
-		if target == "" || strings.ContainsAny(target, " \t") {
-			return nil, "", fmt.Errorf("no single install script URL configured")
-		}
-		scope := ""
-		if opt.Scope == "user" {
-			scope = "--user"
-		}
-		return []string{target}, scope, nil
+	if opt.IsHookDrivenCurlpipe() {
+		return nil, "", fmt.Errorf("install hooks have no upgrade step; reinstall it with devex install")
 	}
-	uninstallCmd := opt.UninstallCommand()
-	if strings.TrimSpace(uninstallCmd) == "" {
-		return nil, "", fmt.Errorf("no mise tools configured in uninstall_command")
+	if viper.GetBool("offline") {
+		return nil, "", fmt.Errorf("rerunning the install script needs the network; retry without --offline")
 	}
-	return strings.Fields(uninstallCmd), "", nil
+	if len(opt.Verification().Arguments()) > 0 {
+		return nil, "", fmt.Errorf("the install script is pinned by checksum; upgrade it by updating the catalog entry")
+	}
+	target := opt.DownloadURL()
+	if target == "" {
+		target = strings.TrimSpace(opt.InstallCommand())
+	}
+	if target == "" || strings.ContainsAny(target, " \t") {
+		return nil, "", fmt.Errorf("no single install script URL configured")
+	}
+	scope := ""
+	if opt.Scope == "user" {
+		scope = "--user"
+	}
+	return []string{target}, scope, nil
 }
 
 // maintenanceNativeCommands documents the audited plugin contracts.
 func maintenanceNativeCommands(op packageMaintenanceOperation) []string {
+	if len(op.items) > 0 {
+		// The plugin builds the native command from structured items itself.
+		return nil
+	}
 	commands := map[string][]string{
 		"apt:update": {"apt-get update"}, "dnf:update": {"dnf makecache --assumeyes"},
 		"zypper:update": {"zypper --non-interactive refresh"}, "xbps:update": {"xbps-install --sync"},
@@ -392,7 +410,6 @@ func maintenanceNativeCommands(op packageMaintenanceOperation) []string {
 		"xbps:upgrade": {"xbps-install --yes --update"}, "eopkg:upgrade": {"eopkg upgrade --yes-all"},
 		"snap:upgrade": {"snap refresh"}, "nixpkgs:upgrade": {"nix-env --upgrade"}, "mas:upgrade": {"mas upgrade"},
 		"winget:update": {"winget source update"}, "winget:upgrade": {"winget upgrade"},
-		"mise:update": {"mise upgrade"},
 	}
 	result := append([]string(nil), commands[op.manager+":"+op.args[0]]...)
 	if op.manager == "apt" && interaction.IsInteractiveMode() {

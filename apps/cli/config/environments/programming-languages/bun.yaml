@@ -7,6 +7,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [bun@latest]
-      options:
-        uninstall_command: bun
+      tools:
+        - tool: bun
+          version: latest

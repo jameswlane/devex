@@ -4,8 +4,6 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-depends_on:
-  - Node.js
 install:
   # mise installs npm:@google/gemini-cli without sudo npm -g. Node
   # is installed in the same mise call because the npm backend needs it.
@@ -20,17 +18,37 @@ install:
     platforms: [linux]
     official: true
     self_updating: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:@google/gemini-cli@latest']
-      options:
-        uninstall_command: npm:@google/gemini-cli
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@google/gemini-cli'
+          backend: npm
+          version: latest
   # Homebrew's gemini-cli formula is deprecated (disable date 2026-12-18).
   # mise installs npm:@google/gemini-cli in an isolated user-managed runtime.
   - provider: mise
     platforms: [macos, windows]
     official: true
     self_updating: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@lts, 'npm:@google/gemini-cli@latest']
-      options:
-        uninstall_command: npm:@google/gemini-cli
+      tools:
+        - tool: node
+          version: lts
+          keep_on_uninstall: true
+        - tool: '@google/gemini-cli'
+          backend: npm
+          version: latest
+      runtime_deps:
+        # Node 25+ links libatomic.so.1, which fresh Debian/Ubuntu images lack (#703).
+        - library: libatomic.so.1
+          os: linux
+          packages:
+            apt: libatomic1
+            dnf: libatomic
+            zypper: libatomic1

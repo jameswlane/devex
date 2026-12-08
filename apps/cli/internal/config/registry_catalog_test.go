@@ -34,7 +34,7 @@ var _ = Describe("Registry settings integration", func() {
 		dir := filepath.Join(settings.GetUserConfigDir(), "applications", "development")
 		Expect(os.MkdirAll(dir, 0700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "git.yaml"), []byte("name: GIT\ndescription: local override\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [custom-git]\n"), 0600)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(dir, "custom.yaml"), []byte("name: custom\ninstall:\n  - provider: mise\n    mise:\n      packages: [custom]\n"), 0600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "custom.yaml"), []byte("name: custom\ninstall:\n  - provider: mise\n    mise:\n      tools:\n        - tool: custom\n"), 0600)).To(Succeed())
 		loaded, err := config.LoadCatalogSettings(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Catalog.Source).To(Equal("registry"))

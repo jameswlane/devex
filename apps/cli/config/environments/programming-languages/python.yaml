@@ -7,6 +7,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [python@latest]
-      options:
-        uninstall_command: python
+      tools:
+        - tool: python
+          version: latest

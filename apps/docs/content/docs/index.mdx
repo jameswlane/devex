@@ -125,9 +125,9 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [node@lts]
-      options:
-        uninstall_command: node
+      tools:
+        - tool: node
+          version: lts
 ```
 
 ```yaml
@@ -144,9 +144,9 @@ hooks:
 install:
   - provider: mise
     mise:
-      packages: [python@3.11]
-      options:
-        uninstall_command: python
+      tools:
+        - tool: python
+          version: "3.11"
 ```
 
 ```yaml

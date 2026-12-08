@@ -4,8 +4,6 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-depends_on:
-  - Node.js
 install:
   # mise installs npm:dirac-cli without sudo npm -g. Node 24 satisfies both
   # dirac-cli's engines.node (>=22.13.0 <25.0.0) and avoids Node 26's
@@ -22,7 +20,13 @@ install:
   - provider: mise
     platforms: [linux, macos, windows]
     official: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:dirac-cli@latest']
-      options:
-        uninstall_command: npm:dirac-cli
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: dirac-cli
+          backend: npm
+          version: latest

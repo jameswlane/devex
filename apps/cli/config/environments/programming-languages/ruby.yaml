@@ -7,6 +7,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [ruby@latest]
-      options:
-        uninstall_command: ruby
+      tools:
+        - tool: ruby
+          version: latest

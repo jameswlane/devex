@@ -5,8 +5,6 @@ category: AI Agent Connectors
 default: false
 desktop_environments:
   - all
-depends_on:
-  - Node.js
 verify:
   binary: deepagents-acp
 install:
@@ -17,7 +15,13 @@ install:
   - provider: mise
     platforms: [linux, macos]
     official: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:deepagents-acp@latest']
-      options:
-        uninstall_command: npm:deepagents-acp
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: deepagents-acp
+          backend: npm
+          version: latest

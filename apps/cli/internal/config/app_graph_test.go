@@ -61,7 +61,7 @@ var _ = Describe("Application graph validation", func() {
 
 	It("detects cycles spanning all-platform and OS-specific applications", func() {
 		apps := []types.CrossPlatformApp{
-			{Name: "A", DependsOn: []string{"B"}, Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"a"}}}}},
+			{Name: "A", DependsOn: []string{"B"}, Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "a"}}}}}},
 			linuxApp("B", "apt", "b", "A"),
 		}
 		Expect(config.ValidateApplicationGraph(apps)).To(ContainElement(HaveField("Message", ContainSubstring("A -> B -> A"))))
@@ -74,7 +74,7 @@ var _ = Describe("Application graph validation", func() {
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(ContainElement(And(HaveField("Field", "conflicts[0]"), HaveField("Message", ContainSubstring("remove one application")))))
 		b.Install = []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"b-package"}}}}
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(BeEmpty())
-		b.Install = append(b.Install, types.InstallOption{Provider: "mise", Config: map[string]any{"packages": []string{"b-package"}}})
+		b.Install = append(b.Install, types.InstallOption{Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "b-package"}}}})
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).NotTo(BeEmpty())
 	})
 

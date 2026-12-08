@@ -19,11 +19,15 @@ install:
     platforms: [linux, macos, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@earendil-works/pi-coding-agent@latest']
-      options:
-        uninstall_command: npm:@earendil-works/pi-coding-agent
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@earendil-works/pi-coding-agent'
+          backend: npm
+          version: latest
   - provider: brew
     platforms: [linux, macos]
     brew:

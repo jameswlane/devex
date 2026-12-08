@@ -172,7 +172,7 @@ var _ = Describe("Inventory", func() {
 		})
 
 		It("records no version for a manager it cannot query, and reports no change", func() {
-			mise := types.CrossPlatformApp{Name: "node", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@22"}}}}}
+			mise := types.CrossPlatformApp{Name: "node", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "22"}}}}}}
 			Expect(inventory.Record(context.Background(), repo, mise, recordOptions)).To(Succeed())
 			Expect(repo.values[inventory.ReceiptKey("node")]).To(SatisfyAll(ContainSubstring(`"manager":"mise"`), Not(ContainSubstring(`"version"`))))
 		})
@@ -186,7 +186,7 @@ var _ = Describe("Inventory", func() {
 					aptApp("Git", "git"), // tracked under another case: not unmanaged
 					aptApp("htop", "htop"),
 					aptApp("absent", "absent-pkg"),
-					{Name: "node", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node"}}}}},
+					{Name: "node", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "node"}}}}}},
 				}
 			}
 		})
@@ -232,7 +232,7 @@ var _ = Describe("Inventory", func() {
 	})
 
 	It("marks managers it cannot query as unknown, not missing", func() {
-		repo.definitions["git"] = types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"go"}}}}}
+		repo.definitions["git"] = types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "go"}}}}}}
 		result, err := inventory.Build(context.Background(), repo, options)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Items[1]).To(SatisfyAll(HaveField("Name", "git"), HaveField("State", "unknown"), HaveField("Detail", ContainSubstring("not queried"))))

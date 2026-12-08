@@ -20,6 +20,7 @@ install:
     platforms: [linux, macos]
     official: true
     mise:
-      packages: ['github:tao12345666333/amp-acp@latest']
-      options:
-        uninstall_command: github:tao12345666333/amp-acp
+      tools:
+        - tool: tao12345666333/amp-acp
+          backend: github
+          version: latest

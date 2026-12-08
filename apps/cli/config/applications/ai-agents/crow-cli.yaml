@@ -26,6 +26,12 @@ install:
     platforms: [linux, macos, windows]
     official: true
     mise:
-      packages: [uv@latest, 'pipx:crow-cli[python=3.13]@latest']
-      options:
-        uninstall_command: pipx:crow-cli
+      tools:
+        - tool: uv
+          version: latest
+          keep_on_uninstall: true
+        - tool: crow-cli
+          backend: pipx
+          backend_options:
+            python: '3.13'
+          version: latest
