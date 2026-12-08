@@ -1082,11 +1082,7 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		if len(packages) == 0 {
 			command = opt.InstallCommand()
 		}
-		flags := opt.Flags()
-		if opt.Scope != "" {
-			flags = append(flags, "--scope="+opt.Scope)
-		}
-		return installPackagesWithPlugin(ctx, opt.Provider, command, packages, flags)
+		return installPackagesWithPlugin(installers.WithItemScope(ctx, opt.Scope), opt.Provider, command, packages, opt.Flags())
 	}
 }
 

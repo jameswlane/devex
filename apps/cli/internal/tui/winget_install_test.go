@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -83,8 +84,13 @@ var _ = Describe("Interactive winget install", func() {
 
 	It("keeps a newly declared provider's install scope (#865)", func() {
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"}}))
+		var scope string
+		installPackagesWithPlugin = func(ctx context.Context, method, command string, packages, options []string) error {
+			scope = installers.ItemScopeForTesting(ctx)
+			return nil
+		}
 		Expect(install(types.InstallOption{Provider: "fakepm", Scope: "user", Config: map[string]any{"packages": []string{"fake-tool"}}})).To(Succeed())
-		Expect(requests).To(Equal([]request{{method: "fakepm", packages: []string{"fake-tool"}, options: []string{"--scope=user"}, deadline: true}}))
+		Expect(scope).To(Equal("user"))
 	})
 
 	It("still runs a script method's command", func() {

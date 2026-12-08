@@ -1164,18 +1164,22 @@ func providerToolUsers(repo types.Repository, settings config.CrossPlatformSetti
 		} else if receipt, ok := inventory.ReadReceipt(repo, tracked.Name); ok {
 			method = receipt.Manager
 		}
-		required := types.ProviderRequirements(method)
-		if !providers.Known() {
-			// With no plugin metadata the provider's requirements are
-			// unknown, not empty: hold a tool while apps still install
-			// through the provider of the same name (mise, docker).
-			required = []string{method}
-		}
-		if containsFoldString(required, tool) {
+		if containsFoldString(providerToolRequirements(method), tool) {
 			users = append(users, tracked.Name)
 		}
 	}
 	return users, nil
+}
+
+// providerToolRequirements returns the tools a provider needs installed. A
+// provider no plugin manifest describes has unknown requirements, not none,
+// so it is taken to need the tool of its own name (mise, docker): uninstall
+// keeps that tool, and removes it last, while apps still use the provider.
+func providerToolRequirements(method string) []string {
+	if _, ok := providers.Lookup(method); ok || strings.TrimSpace(method) == "" {
+		return types.ProviderRequirements(method)
+	}
+	return []string{method}
 }
 
 func containsFoldString(values []string, value string) bool {
@@ -1212,7 +1216,7 @@ func holdProviderTools(repo types.Repository, settings config.CrossPlatformSetti
 		}
 		usedInRun := false
 		for _, other := range apps {
-			usedInRun = usedInRun || (!strings.EqualFold(other.Name, app.Name) && containsFoldString(types.ProviderRequirements(other.InstallMethod), app.Name))
+			usedInRun = usedInRun || (!strings.EqualFold(other.Name, app.Name) && containsFoldString(providerToolRequirements(other.InstallMethod), app.Name))
 		}
 		switch {
 		case len(users) > 0 && !force:

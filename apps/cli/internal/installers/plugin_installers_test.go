@@ -75,6 +75,15 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(decoded["packages"]).To(Equal([]any{"docker"}))
 	})
 
+	It("sends an option's scope with a package install (#865)", func() {
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "pip", pluginBootstrap: executor, ctx: context.Background()}
+		Expect(installer.InstallPackages(WithItemScope(context.Background(), "user"), "", []string{"tldr"}, nil)).To(Succeed())
+		Expect(executor.name).To(Equal("package-manager-pip"))
+		Expect(executor.req.Options.Scope).To(Equal("user"))
+		Expect(itemIDs(executor.req)).To(Equal([]string{"tldr"}))
+	})
+
 	It("sends a batch install of several packages in a single plugin call", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}

@@ -182,6 +182,21 @@ var _ = Describe("Provider requirements (#862)", func() {
 			Expect(out.String()).To(ContainSubstring("mise is still used to install Node.js"))
 		})
 
+		It("keeps mise when the cached metadata describes other providers but not mise", func() {
+			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Platforms: []string{"linux"}}))
+			err := run(true, "--app", "mise")
+			Expect(err).To(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("mise is still used to install Node.js"))
+		})
+
+		It("removes Docker after PostgreSQL in one run with no plugin metadata", func() {
+			DeferCleanup(providers.PinForTesting())
+			Expect(run(true, "--apps", "Docker,PostgreSQL")).To(Succeed(), out.String())
+			text := out.String()
+			Expect(text).To(ContainSubstring("Would uninstall Docker"))
+			Expect(strings.Index(text, "Would uninstall PostgreSQL")).To(BeNumerically("<", strings.Index(text, "Would uninstall Docker")), text)
+		})
+
 		It("removes Docker after PostgreSQL when both go in one command", func() {
 			Expect(run(true, "--apps", "Docker,PostgreSQL")).To(Succeed(), out.String())
 			text := out.String()
