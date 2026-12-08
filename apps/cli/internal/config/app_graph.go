@@ -28,9 +28,10 @@ const (
 
 // ClassifyInstallMethod reports whether DevEx can install with a method.
 // Providers come from plugin manifests (the cached registry index and the
-// installed plugins); see package providers.
+// installed plugins); see package providers. While no manifest declares any
+// provider every method is accepted, since none can be checked.
 func ClassifyInstallMethod(method string) InstallMethodSupport {
-	if slices.Contains(builtinMethods, method) {
+	if slices.Contains(builtinMethods, method) || !providers.Known() {
 		return MethodSupported
 	}
 	if _, ok := providers.Lookup(method); ok {
@@ -57,9 +58,10 @@ func SupportedInstallMethods(platform string) []string {
 // InstallMethodSupportsPlatform reports whether a method can install on a
 // platform key. all_platforms requires support for linux, macos and windows;
 // "" accepts any known method. Unknown methods return false; callers classify
-// the method separately.
+// the method separately. While no manifest declares any provider every
+// method is accepted.
 func InstallMethodSupportsPlatform(method, platform string) bool {
-	if slices.Contains(builtinMethods, method) {
+	if slices.Contains(builtinMethods, method) || !providers.Known() {
 		return true
 	}
 	provider, ok := providers.Lookup(method)

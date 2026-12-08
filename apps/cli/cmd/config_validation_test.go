@@ -25,8 +25,7 @@ var _ = Describe("Validation startup", func() {
 		Expect(os.MkdirAll(configDir, 0750)).To(Succeed())
 		path := filepath.Join(configDir, "bad.yaml")
 		Expect(os.WriteFile(path, []byte("name: broken\ninstall:\n  - provider: aptt\n    platforms: [linux]\n    aptt:\n      packages: [broken]\n"), 0600)).To(Succeed())
-		cmd := exec.CommandContext(GinkgoT().Context(), binary, "config", "validate", "--strict", "--format", "json")
-		cmd.Env = append(append(os.Environ(), testhelper.ProfileEnv(home)...),
+		env := append(testhelper.ProfileEnv(home),
 			"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
 			"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),
 			"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
@@ -36,8 +35,15 @@ var _ = Describe("Validation startup", func() {
 			"DEVEX_CACHE_DIR="+cacheDir,
 			"DEVEX_TEAM_CONFIG_DIR=",
 		)
+		// A cached provider index names apt, so the aptt typo is an unknown
+		// provider without reading the registry.
+		_, err := testhelper.SeedProviderIndex(env)
+		Expect(err).NotTo(HaveOccurred())
+		cmd := exec.CommandContext(GinkgoT().Context(), binary, "config", "validate", "--strict", "--format", "json")
+		cmd.Env = append(os.Environ(), env...)
 		output, err := cmd.Output()
 		Expect(err).To(HaveOccurred())
+		Expect(string(output)).To(ContainSubstring(`unknown provider \"aptt\"`))
 		var report struct {
 			Valid  bool `json:"valid"`
 			Errors int  `json:"errors"`

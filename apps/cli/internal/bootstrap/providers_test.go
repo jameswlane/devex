@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -104,8 +105,10 @@ var _ = Describe("Providers from the plugin registry (#865)", func() {
 
 	It("reads providers from the cached index offline, and names a provider it does not declare", func() {
 		viper.Set("offline", true)
-		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(ContainElement(HaveField("Message",
-			ContainSubstring(`unknown provider "fakepm": no plugin manifest declares it, and no registry index is cached`))))
+		// With no index no provider can be checked, so none is rejected:
+		// a first run offline still validates and installs through plugins.
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(BeEmpty())
+		Expect(channels.Stack{Roles: map[string]string{"runtimes": "mise"}}.Validate()).To(Succeed())
 		Expect(requests.Load()).To(BeZero())
 
 		_, err := testhelper.SeedProviderIndex(testhelper.ProfileEnv(home))

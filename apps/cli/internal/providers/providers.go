@@ -274,13 +274,18 @@ func Names() []string {
 	return sortedKeys(current())
 }
 
+// Known reports whether any plugin manifest declares a provider. With no
+// registry index yet (a first run offline, or an index fetched before the
+// registry served provides) nothing does, and provider checks cannot tell a
+// real provider from a typo, so callers skip them instead of rejecting every
+// provider; installs still dispatch each provider to its plugin.
+func Known() bool {
+	return len(current()) > 0
+}
+
 // Unknown returns the error for a provider no manifest declares.
 func Unknown(name string) error {
-	known := Names()
-	if len(known) == 0 {
-		return fmt.Errorf("unknown provider %q: no plugin manifest declares it, and no registry index is cached; connect to the network once so DevEx can read the plugin registry", name)
-	}
-	return fmt.Errorf("unknown provider %q: no plugin manifest declares it; known providers: %s", name, strings.Join(known, ", "))
+	return fmt.Errorf("unknown provider %q: no plugin manifest declares it; known providers: %s", name, strings.Join(Names(), ", "))
 }
 
 // Roles returns the roles provider's plugin declares.

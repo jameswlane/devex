@@ -70,8 +70,9 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 		Expect(ok).To(BeFalse())
 		Expect(providers.Unknown("chocolatey")).To(MatchError(`unknown provider "chocolatey": no plugin manifest declares it; known providers: apt`))
 
+		Expect(providers.Known()).To(BeTrue())
 		DeferCleanup(providers.PinForTesting())
-		Expect(providers.Unknown("apt")).To(MatchError(ContainSubstring("no registry index is cached")))
+		Expect(providers.Known()).To(BeFalse(), "no manifest declares a provider")
 	})
 
 	It("reads the index once, through the loader, on the first lookup", func() {
