@@ -166,7 +166,7 @@ var _ = Describe("Organization policy", func() {
 					}),
 				},
 				"package-manager-curlpipe": {
-					Item: object(map[string]any{"url": str("url")}),
+					Item: object(map[string]any{"id": str("url"), "packages": list(str("url")), "url": str("url")}),
 				},
 				"package-manager-appimage": {
 					Item:     object(map[string]any{"url": str("url")}),
@@ -236,6 +236,23 @@ var _ = Describe("Organization policy", func() {
 			}}}
 			Expect(policy.CheckApp(ctx, app)).To(MatchError(And(
 				ContainSubstring("sources.deny"), ContainSubstring("https://evil.example/releases"))))
+		})
+
+		It("checks a download provider's packages and id as URLs, but not package names", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://ok.example/"}}}
+			appWith := func(config map[string]any) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "curlpipe", Config: config}}}
+			}
+			Expect(policy.CheckApp(ctx, appWith(map[string]any{"packages": []string{"https://evil.example/install.sh"}}))).To(MatchError(And(
+				ContainSubstring("sources.allow"), ContainSubstring("https://evil.example/install.sh"))))
+			Expect(policy.CheckApp(ctx, appWith(map[string]any{"url": "https://ok.example/install.sh", "packages": []string{"tool"}}))).To(Succeed())
+
+			// A plugin install method command's operand is the item's id and packages.
+			command := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+				Provider: "plugin",
+				Config:   map[string]any{"packages": []string{"package-manager-curlpipe", "install", "https://evil.example/install.sh"}},
+			}}}
+			Expect(policy.CheckApp(ctx, command)).To(MatchError(ContainSubstring("https://evil.example/install.sh")))
 		})
 
 		It("ignores a field the schema does not mark", func() {

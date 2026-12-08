@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
@@ -82,11 +83,21 @@ func (p *OrgPolicy) checkSection(ctx context.Context, plugin, section string, va
 		return p.unreadableSection(plugin, section, fmt.Errorf("%w: plugin %s publishes no %s schema", pluginschema.ErrUnavailable, plugin, section))
 	}
 	for _, source := range pluginschema.Sources(schema, decoded) {
+		if local(source) {
+			continue
+		}
 		if err := p.checkSource(source.Value); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// local reports whether a url or key source names nothing remote: a value
+// without a scheme, such as a package name or a local file, that a download
+// provider reads in place of a URL.
+func local(source pluginschema.Source) bool {
+	return (source.Kind == "url" || source.Kind == "key") && !strings.Contains(source.Value, "://")
 }
 
 func (p *OrgPolicy) unreadableSection(plugin, section string, cause error) error {

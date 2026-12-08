@@ -138,7 +138,9 @@ plugin's schema marks `x-devex-source`, in each catalog item and in the
 effective settings block sent to the plugin (such as
 `plugins.package-manager-apt.sources` or `plugins.package-manager-brew.taps`),
 against `sources.allow` / `sources.deny` during planning and before dispatch.
-Fields without the annotation are never checked as sources. A section whose
+Fields without the annotation are never checked as sources, and a `url` or
+`key` value without a scheme, such as a package name or a local file, names
+nothing remote and is not checked. A section whose
 plugin schema cannot be read is refused while the policy has source rules,
 because DevEx cannot tell which of its values the plugin will trust. Fields
 marked `x-devex-source` also report the `package_sources` effect in dry-run

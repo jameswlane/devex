@@ -440,7 +440,8 @@ and source prefixes. A source is any value a plugin's config schema marks
 walking each install option's provider section and each effective
 `plugins.<name>` settings block with the plugin's own schema, so the policy
 knows no plugin's field names. A field the plugin doesn't mark is not a source,
-even when it holds a URL. URL schemes and hosts are normalized
+even when it holds a URL, and a `url` or `key` value without a scheme (a
+package name or local file) is not checked. URL schemes and hosts are normalized
 case-insensitively before prefix matching. Sources are checked during planning,
 for every catalog-backed app step in lifecycle templates before hooks or plugin
 dispatch, and for settings again before each plugin request. URLs in the

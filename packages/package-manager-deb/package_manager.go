@@ -13,7 +13,7 @@ import (
 
 // DebItem is the per-item payload accepted by the DEB plugin.
 type DebItem struct {
-	sdk.PackagesItem
+	sdk.DownloadItemBase
 	URL          string                   `json:"url,omitempty" devex:"source=url,description=URL of the .deb package to download and install"`
 	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Checksum or signature the download must match"`
 	TargetDir    string                   `json:"target_dir,omitempty" devex:"description=Directory the extract command unpacks into"`

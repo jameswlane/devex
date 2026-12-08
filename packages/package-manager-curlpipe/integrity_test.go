@@ -39,9 +39,9 @@ var _ = Describe("Script integrity before execution", func() {
 		Expect(os.WriteFile(filepath.Join(cacheDir, digest), script, 0o600)).To(Succeed())
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Item(main.CurlpipeItem{
-				PackagesItem: sdk.PackagesItem{ID: "docker"},
-				URL:          "https://get.docker.com",
-				Verification: sdk.ArtifactVerification{SHA256: digest},
+				DownloadItemBase: sdk.DownloadItemBase{ID: "docker"},
+				URL:              "https://get.docker.com",
+				Verification:     sdk.ArtifactVerification{SHA256: digest},
 			}).Build()
 		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
@@ -57,9 +57,9 @@ var _ = Describe("Script integrity before execution", func() {
 		Expect(os.WriteFile(filepath.Join(cacheDir, digest), []byte("corrupt"), 0o600)).To(Succeed())
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Item(main.CurlpipeItem{
-				PackagesItem: sdk.PackagesItem{ID: "docker"},
-				URL:          "https://get.docker.com",
-				Verification: sdk.ArtifactVerification{SHA256: digest},
+				DownloadItemBase: sdk.DownloadItemBase{ID: "docker"},
+				URL:              "https://get.docker.com",
+				Verification:     sdk.ArtifactVerification{SHA256: digest},
 			}).Build()
 		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
@@ -70,9 +70,9 @@ var _ = Describe("Script integrity before execution", func() {
 	It("refuses an offline install it cannot serve from the cache", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Item(main.CurlpipeItem{
-				PackagesItem: sdk.PackagesItem{ID: "docker"},
-				URL:          "https://get.docker.com",
-				Verification: sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("x")))},
+				DownloadItemBase: sdk.DownloadItemBase{ID: "docker"},
+				URL:              "https://get.docker.com",
+				Verification:     sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("x")))},
 			}).Build()
 		req.Options.Offline = true
 		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
@@ -84,9 +84,9 @@ var _ = Describe("Script integrity before execution", func() {
 	It("refuses a signature that does not verify before running the script", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Item(main.CurlpipeItem{
-				PackagesItem: sdk.PackagesItem{ID: "docker"},
-				URL:          "https://get.docker.com",
-				Verification: sdk.ArtifactVerification{SignatureURL: "https://get.docker.com/install.sig"},
+				DownloadItemBase: sdk.DownloadItemBase{ID: "docker"},
+				URL:              "https://get.docker.com",
+				Verification:     sdk.ArtifactVerification{SignatureURL: "https://get.docker.com/install.sig"},
 			}).Build()
 		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).To(MatchError(ContainSubstring("download integrity verification failed")))
@@ -96,9 +96,9 @@ var _ = Describe("Script integrity before execution", func() {
 	It("rejects a mismatched digest before requesting script execution", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Item(main.CurlpipeItem{
-				PackagesItem: sdk.PackagesItem{ID: "docker"},
-				URL:          "https://get.docker.com",
-				Verification: sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("other")))},
+				DownloadItemBase: sdk.DownloadItemBase{ID: "docker"},
+				URL:              "https://get.docker.com",
+				Verification:     sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("other")))},
 			}).Build()
 		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
@@ -108,9 +108,9 @@ var _ = Describe("Script integrity before execution", func() {
 	It("accepts a matching digest", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Item(main.CurlpipeItem{
-				PackagesItem: sdk.PackagesItem{ID: "docker"},
-				URL:          "https://get.docker.com",
-				Verification: sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("echo fixture\n")))},
+				DownloadItemBase: sdk.DownloadItemBase{ID: "docker"},
+				URL:              "https://get.docker.com",
+				Verification:     sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("echo fixture\n")))},
 			}).Build()
 		_, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(), req)
 		Expect(err).NotTo(HaveOccurred())

@@ -196,6 +196,11 @@ settings block in every request.
 Embed `sdk.ItemBase` in your item type for the fields the CLI fills on every
 item (`id`, `packages`, `options`); `sdk.PackagesItem` is that same type under
 its original name, so a simple package manager needs no item type of its own.
+A provider that downloads an item's `packages` or `id` when it has no `url`
+embeds `sdk.DownloadItemBase` instead: the same fields, with `id` and
+`packages` marked `x-devex-source: url`, so organization policy checks them. A
+marked value without a scheme, such as a package name or local file, is not
+checked.
 Embed `sdk.SettingsBase` in your settings type to accept the settings the CLI
 reads itself. The generated settings schema always includes them, whether or
 not your type embeds it, because the CLI consumes them and never forwards them:
