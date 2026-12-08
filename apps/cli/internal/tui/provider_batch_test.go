@@ -124,6 +124,8 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		var batches []batch
 		original := installPackagesWithPlugin
 		installPackagesWithPlugin = func(ctx context.Context, method, _ string, packages, _ []string) error {
+			_, deadline := ctx.Deadline()
+			Expect(deadline).To(BeTrue(), "the batch runs under the install deadline")
 			batches = append(batches, batch{scope: installers.ItemScopeForTesting(ctx), packages: packages})
 			return nil
 		}

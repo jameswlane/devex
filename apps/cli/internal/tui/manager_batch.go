@@ -556,7 +556,13 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		}
 		opt := group[0].SelectedOption().WithPackages(packages)
 		err = state.AuditTargetsStep(ctx, targets, "install-batch", func() error {
-			return installPackagesWithPlugin(installers.WithItemScope(ctx, opt.Scope), manager, "", opt.Packages(), nil)
+			timeout := si.config.InstallationTimeout
+			if timeout <= 0 {
+				timeout = DefaultInstallerConfig().InstallationTimeout
+			}
+			batchCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			return installPackagesWithPlugin(installers.WithItemScope(batchCtx, opt.Scope), manager, "", opt.Packages(), nil)
 		})
 		if ctx.Err() != nil {
 			return ctx.Err()
