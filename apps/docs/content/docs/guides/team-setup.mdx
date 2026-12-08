@@ -90,7 +90,9 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
               install:
                 - provider: mise
                   mise:
-                    packages: [node@lts]
+                    tools:
+                      - tool: node
+                        version: lts
               default: true
               
             - name: pnpm
@@ -116,14 +118,18 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
               install:
                 - provider: mise
                   mise:
-                    packages: [python@3.11]
+                    tools:
+                      - tool: python
+                        version: "3.11"
               default: true
               
             - name: go
               install:
                 - provider: mise
                   mise:
-                    packages: [go@latest]
+                    tools:
+                      - tool: go
+                        version: latest
               default: true
               
           databases:
@@ -346,13 +352,17 @@ applications:
       install:
         - provider: mise
           mise:
-            packages: [node@lts]
+            tools:
+              - tool: node
+                version: lts
     - name: python
       default: true
       install:
         - provider: mise
           mise:
-            packages: [python@3.11]
+            tools:
+              - tool: python
+                version: "3.11"
 ```
 
 ## CI/CD Integration
@@ -539,7 +549,9 @@ devex update apply --group all --after-validation
           install:
             - provider: mise
               mise:
-                packages: [node@18.17.0]  # Specific version
+                tools:
+                  - tool: node
+                    version: "18.17.0"  # Specific version
     ```
     ```bash
     # Verify team alignment

@@ -98,7 +98,9 @@ applications:
       install:
         - provider: mise
           mise:
-            packages: ["node@${nodejs_version}"]
+            tools:
+              - tool: node
+                version: "${nodejs_version}"
       
     - name: company-cli
       install:
@@ -366,21 +368,27 @@ template:
         install:
           - provider: mise
             mise:
-              packages: [node@lts]
+              tools:
+                - tool: node
+                  version: lts
         
       - name: "python"
         condition: "primary_language == 'python'"
         install:
           - provider: mise
             mise:
-              packages: [python@3.11]
+              tools:
+                - tool: python
+                  version: "3.11"
         
       - name: "go"
         condition: "primary_language == 'go'"
         install:
           - provider: mise
             mise:
-              packages: [go@latest]
+              tools:
+                - tool: go
+                  version: latest
         
     databases:
       - name: "postgresql"

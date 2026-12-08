@@ -4,41 +4,90 @@
 [![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
 [![Mise](https://img.shields.io/badge/Mise-Dev%20Tools-FF6B6B?logo=rust)](https://mise.jdx.dev/)
 
-Multi-language development tool version manager plugin for DevEx. Provides seamless version management for Node.js, Python, Ruby, Go, Java, and other development tools with project-specific configurations.
+This plugin owns [mise](https://mise.jdx.dev/) for DevEx. It installs mise, installs
+and removes the tools catalog entries ask for, and passes your mise settings to
+mise. The DevEx CLI does not handle mise itself. It sends each catalog item to this
+plugin.
 
-## 🚀 Features
+## What it does
 
-- **🔧 Multi-Language Support**: Node.js, Python, Ruby, Go, Java, PHP, and more
-- **📁 Project Configurations**: .mise.toml files for team consistency
-- **🚀 Fast Installation**: Precompiled binaries and optimized builds
-- **🔄 Auto-Switching**: Automatic version switching based on project
-- **📦 Plugin Ecosystem**: Extensive plugin library for tools and languages
-- **⚡ Shell Integration**: Smart PATH management and completion
+- **Installs mise.** `ensure-installed` runs mise's signed
+  [mise.run installer](https://mise.jdx.dev/installing-mise.html) into
+  `~/.local/bin` and sets up bash, zsh and fish activation. `install` runs the same
+  step first when mise is missing, so one call can install mise and then the tools.
+- **Batches tools.** One `install` call runs one `mise use` per config scope for every
+  item in the request. Uninstall, is-installed and upgrade also handle the whole request
+  together instead of one mise run per tool.
+- **Installs runtime libraries.** An item can name the shared libraries its tools need
+  (`runtime_deps`). The plugin installs the missing ones with the system package
+  manager before mise runs, and the `devex setup` plan shows them.
 
-## 🚀 Quick Start
+## Catalog items
 
-```bash
-# Install development tools
-devex install node@20 python@3.12 go@1.21
+A catalog install option with `provider: mise` lists its tools:
 
-# Set global versions
-devex package-manager mise use --global node@20
-
-# Install project dependencies
-devex package-manager mise install
-
-# List available versions
-devex package-manager mise list-all node
+```yaml
+install:
+  - provider: mise
+    mise:
+      tools:
+        - tool: node
+          version: lts
+        - tool: "@moonshot-ai/kimi-code"
+          version: latest
+          backend: npm
+      runtime_deps:
+        - library: libatomic.so.1
+          os: linux
+          packages:
+            apt: libatomic1
+            dnf: libatomic
+            zypper: libatomic1
 ```
 
-## 🚀 Platform Support
+| Field | Meaning |
+| --- | --- |
+| `tools[].tool` | The tool name, as mise knows it. |
+| `tools[].version` | The version, such as `lts`, `latest` or `"3.12"`. Quote versions that look like numbers. |
+| `tools[].backend` | The mise backend: `aqua`, `cargo`, `github`, `go`, `npm`, `pipx` or `ubi`. Leave it out for mise's default. |
+| `tools[].backend_options` | Backend options, written into the spec as `[key=value]`. |
+| `tools[].keep_on_uninstall` | Leave this tool installed when the app is removed, for a runtime other apps share. |
+| `global` | `false` installs into the project's mise config instead of the global one. Defaults to `true`. |
+| `runtime_deps` | Shared libraries to install with the system package manager when they are missing. |
 
-- **Cross-Platform**: Linux, macOS, Windows (WSL)
-- **Ubuntu**: 18.04+, 20.04+, 22.04+, 24.04+
-- **Debian**: 10+, 11+, 12+
-- **Fedora**: 35+, 36+, 37+, 38+, 39+, 40+
-- **Arch Linux**: Rolling release
-- **macOS**: 10.15+, 11+, 12+, 13+, 14+
+Run `devex plugin schema package-manager-mise` for the full schema.
+
+## Settings
+
+Settings go under `plugins.package-manager-mise` in `plugins.yaml`:
+
+```yaml
+plugins:
+  package-manager-mise:
+    settings:              # passed to mise as MISE_* environment variables
+      experimental: true
+      jobs: 4
+    write_targets:
+      tools: ~/work/mise.toml   # write tools here instead of ~/.config/mise/config.toml
+    trusted_config_paths:
+      - ~/work
+    shell_activation: false     # skip shell activation during ensure-installed
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `settings` | mise settings. Each key becomes `MISE_<KEY>`. Keys may contain only letters, digits, underscores and dots. |
+| `write_targets.tools` | The mise config file that installs and removals write to. |
+| `trusted_config_paths` | Paths mise trusts, passed as `MISE_TRUSTED_CONFIG_PATHS`. |
+| `shell_activation` | Set up shell activation during `ensure-installed`. Defaults to `true`. |
+
+`devex config validate` checks the block against the plugin's schema. An unknown
+field or a value of the wrong type fails there. The plugin rejects a malformed
+`settings` key before it runs mise.
+
+## Platform support
+
+Linux and macOS. Windows is not supported, because mise.run is a POSIX shell script.
 
 ## 📄 License
 

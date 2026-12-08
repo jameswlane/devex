@@ -56,14 +56,16 @@ default: false
 install:
   - provider: mise
     mise:
-      packages: [example-tool@latest]
-      options:
-        uninstall_command: example-tool
+      tools:
+        - tool: example-tool
+          version: latest
 ```
+
+A `mise` section lists `tools`, each with a `tool`, an optional `version` and an optional `backend` (`aqua`, `cargo`, `github`, `go`, `npm`, `pipx` or `ubi`). Quote versions that look like numbers, such as `"3.12"`. `runtime_deps` names shared libraries the tools need and the system package that provides each one, and the `devex setup` plan shows them. The `package-manager-mise` plugin installs mise itself when it is missing, then installs every mise tool in the run with one `mise use`. See the [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-mise) for every field.
 
 An application can declare shared top-level fields — `depends_on`, `conflicts`, `hooks` (`pre_install` / `post_install`), `verify` (`binary`), `system_requirements`, `config_files`, `themes`, and `sandbox_prerequisites` — and individual install options can declare `id`, `official`, `scope`, `self_updating`, or option-level overrides of those shared fields (where `depends_on` unions with the top-level list, and other overrides replace the top-level value for that option). Follow a shipped application with the same provider when adding these fields.
 
-`depends_on` names other catalog applications, by name or package identifier. `devex install` installs each missing one, and its own dependencies, before the application that needs it, and `--dry-run` lists them in the plan. A dependency is skipped when DevEx already tracks it, when its `verify.binary`, its name, or its single package is found on `PATH`, or when it is a mise tool that the application's own mise packages already install (an npm agent's `node@24` covers `Node.js`). Entries that name no catalog application stay native package names for the package manager. `devex update` and `devex upgrade` never add dependencies.
+`depends_on` names other catalog applications, by name or package identifier. `devex install` installs each missing one, and its own dependencies, before the application that needs it, and `--dry-run` lists them in the plan. A dependency is skipped when DevEx already tracks it, or when its `verify.binary`, its name, or its single package is found on `PATH`. An option that installs its own runtime through mise lists that runtime in its `tools` instead of depending on another application. Entries that name no catalog application stay native package names for the package manager. `devex update` and `devex upgrade` never add dependencies.
 
 ### Third-party APT repositories and debconf preseeds
 
@@ -116,7 +118,12 @@ install:
     platforms: [linux, macos]
     official: true
     mise:
-      packages: [node@lts, "npm:@moonshot-ai/kimi-code@latest"]
+      tools:
+        - tool: node
+          version: lts
+        - tool: "@moonshot-ai/kimi-code"
+          version: latest
+          backend: npm
 ```
 
 ### Configuring Default Channel Preferences

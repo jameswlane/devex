@@ -45,6 +45,27 @@ tap-qualified (`user/tap/package`) with a matching item `tap`, which is what
 trusts that package on install. To use short names from a tap you trust, run
 `brew trust <user>/<tap>` yourself.
 
+For mise, `settings` passes mise settings to mise as `MISE_*` environment
+variables, `write_targets.tools` names the mise config file installs and removals
+write to, `trusted_config_paths` lists paths mise trusts, and `shell_activation:
+false` skips shell activation when the plugin installs mise:
+
+```yaml
+plugins:
+  package-manager-mise:
+    settings:
+      experimental: true
+    write_targets:
+      tools: ~/work/mise.toml
+    trusted_config_paths:
+      - ~/work
+    shell_activation: false
+```
+
+`devex config validate` rejects an unknown field or a value of the wrong type.
+The plugin rejects a `settings` key with characters other than letters, digits,
+underscores and dots before it runs mise.
+
 ## Reading a plugin's schema
 
 ```bash

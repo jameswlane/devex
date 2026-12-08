@@ -277,7 +277,9 @@ name: node
 install:
   - provider: mise
     mise:
-      packages: ["node@${nodejs_version}"]
+      tools:
+        - tool: node
+          version: "${nodejs_version}"
 ```
 
 **Solutions:**
