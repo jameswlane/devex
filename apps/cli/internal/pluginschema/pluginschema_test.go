@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -198,9 +199,13 @@ var _ = Describe("Plugin-owned schemas", func() {
 
 		It("serves only cached schemas from a cache-only store, without running the plugin", func() {
 			binaryDir := GinkgoT().TempDir()
+			binaryName := "devex-plugin-" + plugin
+			if runtime.GOOS == "windows" {
+				binaryName += ".exe"
+			}
 			source.plugins[plugin] = sdk.PluginMetadata{
 				PluginInfo: sdk.PluginInfo{Name: plugin, Version: "1.0.0", APIVersion: sdk.APIVersion},
-				Path:       writeBinary(binaryDir, "devex-plugin-"+plugin, "v1 binary"),
+				Path:       writeBinary(binaryDir, binaryName, "v1 binary"),
 			}
 			cached := pluginschema.NewCachedStore(home, binaryDir)
 
@@ -217,7 +222,7 @@ var _ = Describe("Plugin-owned schemas", func() {
 			Expect(source.fetches).To(Equal(1))
 
 			// A replaced binary is not described by the cached schema.
-			writeBinary(binaryDir, "devex-plugin-"+plugin, "v2 binary, rebuilt")
+			writeBinary(binaryDir, binaryName, "v2 binary, rebuilt")
 			_, err = cached.Load(ctx, plugin)
 			Expect(err).To(MatchError(pluginschema.ErrUnavailable))
 			_, err = cached.Load(ctx, "package-manager-absent")
