@@ -16,9 +16,10 @@ install:
     depends_on:
       - mise
     mise:
-      packages: ['aqua:aaif-goose/goose@1.61.1']
-      options:
-        uninstall_command: aqua:aaif-goose/goose
+      tools:
+        - tool: aaif-goose/goose
+          backend: aqua
+          version: '1.61.1'
   - provider: brew
     platforms: [macos]
     official: true

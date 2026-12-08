@@ -44,11 +44,15 @@ install:
     platforms: [linux, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@kilocode/cli@latest']
-      options:
-        uninstall_command: npm:@kilocode/cli
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@kilocode/cli'
+          backend: npm
+          version: latest
   # Official install docs: https://github.com/Kilo-Org/kilocode#installation
   - provider: brew
     platforms: [linux, macos]
@@ -71,8 +75,12 @@ install:
     platforms: [macos]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@kilocode/cli@latest']
-      options:
-        uninstall_command: npm:@kilocode/cli
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@kilocode/cli'
+          backend: npm
+          version: latest

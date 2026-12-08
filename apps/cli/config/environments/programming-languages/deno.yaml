@@ -7,6 +7,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [deno@latest]
-      options:
-        uninstall_command: deno
+      tools:
+        - tool: deno
+          version: latest

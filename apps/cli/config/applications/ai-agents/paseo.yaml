@@ -12,8 +12,6 @@ install:
   - provider: mise
     platforms: [linux]
     official: true
-    depends_on:
-      - Node.js
     hooks:
       post_install:
         - scope: user
@@ -21,10 +19,16 @@ install:
             set -eu
             echo "Paseo CLI and daemon installed via mise (binds to 127.0.0.1:6767 by default; no service was enabled)."
             echo "Start the daemon with: paseo (or 'paseo daemon start' / 'paseo daemon run')."
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:@getpaseo/cli@latest']
-      options:
-        uninstall_command: npm:@getpaseo/cli
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@getpaseo/cli'
+          backend: npm
+          version: latest
   - provider: brew
     platforms: [macos]
     official: true

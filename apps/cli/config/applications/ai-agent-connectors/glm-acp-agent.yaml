@@ -5,8 +5,6 @@ category: AI Agent Connectors
 default: false
 desktop_environments:
   - all
-depends_on:
-  - Node.js
 verify:
   binary: glm-acp-agent
 install:
@@ -17,7 +15,13 @@ install:
   - provider: mise
     platforms: [linux, macos]
     official: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:glm-acp-agent@latest']
-      options:
-        uninstall_command: npm:glm-acp-agent
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: glm-acp-agent
+          backend: npm
+          version: latest

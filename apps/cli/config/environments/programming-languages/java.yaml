@@ -7,6 +7,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [java@latest]
-      options:
-        uninstall_command: java
+      tools:
+        - tool: java
+          version: latest

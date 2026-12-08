@@ -7,6 +7,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [zig@latest]
-      options:
-        uninstall_command: zig
+      tools:
+        - tool: zig
+          version: latest

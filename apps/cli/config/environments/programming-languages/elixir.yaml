@@ -8,6 +8,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [elixir@latest]
-      options:
-        uninstall_command: elixir
+      tools:
+        - tool: elixir
+          version: latest

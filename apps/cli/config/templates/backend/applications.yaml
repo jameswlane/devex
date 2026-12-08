@@ -36,7 +36,9 @@ applications:
     install:
       - provider: mise
         mise:
-          packages: [kubectl@1.37]
+          tools:
+            - tool: kubectl
+              version: '1.37'
   - name: helm
     category: container
     description: Kubernetes package manager
@@ -44,7 +46,9 @@ applications:
     install:
       - provider: mise
         mise:
-          packages: [helm@4]
+          tools:
+            - tool: helm
+              version: '4'
   # Database Systems
   - name: postgresql
     category: database

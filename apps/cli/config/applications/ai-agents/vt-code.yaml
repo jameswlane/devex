@@ -42,6 +42,7 @@ install:
     depends_on:
       - mise
     mise:
-      packages: ['github:vinhnx/VTCode@latest']
-      options:
-        uninstall_command: github:vinhnx/VTCode
+      tools:
+        - tool: vinhnx/VTCode
+          backend: github
+          version: latest

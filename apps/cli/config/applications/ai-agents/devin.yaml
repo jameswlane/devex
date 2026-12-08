@@ -21,11 +21,15 @@ install:
     platforms: [linux, macos, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:devin@latest']
-      options:
-        uninstall_command: npm:devin
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: devin
+          backend: npm
+          version: latest
   # Official install script: https://docs.devin.ai/cli. Unpinned: Cognition
   # updates install.sh on release and publishes no checksum for the script.
   # It verifies the bundle tarball's SHA-256 from static.devin.ai's manifest,

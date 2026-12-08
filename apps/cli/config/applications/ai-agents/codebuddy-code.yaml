@@ -31,11 +31,15 @@ install:
     platforms: [linux, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@tencent-ai/codebuddy-code@latest']
-      options:
-        uninstall_command: npm:@tencent-ai/codebuddy-code
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@tencent-ai/codebuddy-code'
+          backend: npm
+          version: latest
   - provider: brew
     platforms: [linux, macos]
     official: true
@@ -48,8 +52,12 @@ install:
     platforms: [macos]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@tencent-ai/codebuddy-code@latest']
-      options:
-        uninstall_command: npm:@tencent-ai/codebuddy-code
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@tencent-ai/codebuddy-code'
+          backend: npm
+          version: latest

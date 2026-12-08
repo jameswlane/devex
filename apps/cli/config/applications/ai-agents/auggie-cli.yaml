@@ -4,8 +4,6 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-depends_on:
-  - Node.js
 install:
   # mise installs npm:@augmentcode/auggie without sudo npm -g. Node is installed
   # in the same mise call because the npm backend needs it.
@@ -20,7 +18,13 @@ install:
   - provider: mise
     platforms: [linux, macos, windows]
     official: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:@augmentcode/auggie@latest']
-      options:
-        uninstall_command: npm:@augmentcode/auggie
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@augmentcode/auggie'
+          backend: npm
+          version: latest

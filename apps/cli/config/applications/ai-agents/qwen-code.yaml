@@ -35,11 +35,15 @@ install:
     platforms: [linux, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@qwen-code/qwen-code@latest']
-      options:
-        uninstall_command: npm:@qwen-code/qwen-code
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@qwen-code/qwen-code'
+          backend: npm
+          version: latest
   # Homebrew core formula, maintained outside QwenLM; Qwen tells brew users
   # to run `brew upgrade`, so it does not update itself.
   - provider: brew
@@ -50,8 +54,12 @@ install:
     platforms: [macos]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@qwen-code/qwen-code@latest']
-      options:
-        uninstall_command: npm:@qwen-code/qwen-code
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@qwen-code/qwen-code'
+          backend: npm
+          version: latest

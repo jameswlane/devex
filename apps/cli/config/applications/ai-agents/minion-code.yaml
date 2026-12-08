@@ -22,6 +22,12 @@ install:
     platforms: [linux, macos, windows]
     official: true
     mise:
-      packages: [uv@latest, 'pipx:minion-code[python=3.12]@latest']
-      options:
-        uninstall_command: pipx:minion-code
+      tools:
+        - tool: uv
+          version: latest
+          keep_on_uninstall: true
+        - tool: minion-code
+          backend: pipx
+          backend_options:
+            python: '3.12'
+          version: latest

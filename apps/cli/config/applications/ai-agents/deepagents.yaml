@@ -25,6 +25,12 @@ install:
     platforms: [linux, macos]
     official: true
     mise:
-      packages: [uv@latest, 'pipx:deepagents-code[python=3.14]@latest']
-      options:
-        uninstall_command: pipx:deepagents-code
+      tools:
+        - tool: uv
+          version: latest
+          keep_on_uninstall: true
+        - tool: deepagents-code
+          backend: pipx
+          backend_options:
+            python: '3.14'
+          version: latest

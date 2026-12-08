@@ -4,8 +4,6 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-depends_on:
-  - Node.js
 install:
   # mise installs npm:@ibm/bob without sudo npm -g. Node is installed in the
   # same mise call because the npm backend needs it (@ibm/bob requires Node >= 22.15).
@@ -21,7 +19,13 @@ install:
   - provider: mise
     platforms: [linux, macos, windows]
     official: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:@ibm/bob@latest']
-      options:
-        uninstall_command: npm:@ibm/bob
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@ibm/bob'
+          backend: npm
+          version: latest

@@ -17,6 +17,12 @@ install:
     platforms: [linux, macos, windows]
     official: true
     mise:
-      packages: [uv@latest, 'pipx:aider-chat[python=3.12]@latest']
-      options:
-        uninstall_command: pipx:aider-chat
+      tools:
+        - tool: uv
+          version: latest
+          keep_on_uninstall: true
+        - tool: aider-chat
+          backend: pipx
+          backend_options:
+            python: '3.12'
+          version: latest

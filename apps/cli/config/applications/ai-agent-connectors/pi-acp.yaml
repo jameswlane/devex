@@ -6,7 +6,6 @@ default: false
 desktop_environments:
   - all
 depends_on:
-  - Node.js
   - Pi
 verify:
   binary: pi-acp
@@ -18,7 +17,13 @@ install:
   - provider: mise
     platforms: [linux, macos]
     official: true
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:pi-acp@latest']
-      options:
-        uninstall_command: npm:pi-acp
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: pi-acp
+          backend: npm
+          version: latest

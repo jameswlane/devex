@@ -37,8 +37,12 @@ install:
     platforms: [linux, macos, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@xai-official/grok@latest']
-      options:
-        uninstall_command: npm:@xai-official/grok
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@xai-official/grok'
+          backend: npm
+          version: latest

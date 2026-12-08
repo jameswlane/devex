@@ -17,11 +17,15 @@ install:
     platforms: [linux, macos]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:autohand-cli@latest']
-      options:
-        uninstall_command: npm:autohand-cli
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: autohand-cli
+          backend: npm
+          version: latest
   - provider: brew
     platforms: [linux, macos]
     official: true
@@ -41,8 +45,12 @@ install:
     platforms: [windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:autohand-cli@latest']
-      options:
-        uninstall_command: npm:autohand-cli
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: autohand-cli
+          backend: npm
+          version: latest

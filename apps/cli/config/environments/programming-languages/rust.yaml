@@ -7,6 +7,6 @@ depends_on:
 install:
   - provider: mise
     mise:
-      packages: [rust@latest]
-      options:
-        uninstall_command: rust
+      tools:
+        - tool: rust
+          version: latest

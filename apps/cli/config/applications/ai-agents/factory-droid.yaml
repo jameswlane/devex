@@ -40,8 +40,12 @@ install:
     platforms: [linux, macos, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:droid@latest']
-      options:
-        uninstall_command: npm:droid
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: droid
+          backend: npm
+          version: latest

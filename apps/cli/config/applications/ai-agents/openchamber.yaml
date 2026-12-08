@@ -13,8 +13,6 @@ install:
   - provider: mise
     platforms: [linux]
     official: true
-    depends_on:
-      - Node.js
     hooks:
       post_install:
         - scope: user
@@ -23,10 +21,16 @@ install:
             echo "OpenChamber installed via mise (binds to 127.0.0.1:3000 by default; no service was enabled)."
             echo "Start it manually with: openchamber"
             echo "To opt in to a user startup service later: openchamber startup enable"
+    depends_on:
+      - mise
     mise:
-      packages: [node@24, 'npm:@openchamber/web@latest']
-      options:
-        uninstall_command: npm:@openchamber/web
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@openchamber/web'
+          backend: npm
+          version: latest
   - provider: brew
     platforms: [macos]
     official: true

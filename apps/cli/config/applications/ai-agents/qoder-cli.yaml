@@ -37,8 +37,12 @@ install:
     platforms: [linux, macos, windows]
     official: true
     depends_on:
-      - Node.js
+      - mise
     mise:
-      packages: [node@24, 'npm:@qoder-ai/qodercli@latest']
-      options:
-        uninstall_command: npm:@qoder-ai/qodercli
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: '@qoder-ai/qodercli'
+          backend: npm
+          version: latest
