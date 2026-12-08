@@ -241,7 +241,7 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 		resolved, chErr := m.resolvePlanApp(app, false)
 		resolvedSelected = append(resolvedSelected, resolvedAgent{app: resolved, err: chErr})
 		opt := m.platformOption(resolved)
-		dependencies.add(resolved.Name, opt.DependsOn)
+		dependencies.add(resolved.Name, opt)
 		appKey := strings.ToLower(strings.TrimSpace(resolved.Name))
 		for _, prereqName := range opt.SandboxPrerequisites {
 			key := strings.ToLower(strings.TrimSpace(prereqName))
@@ -259,7 +259,7 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 				prereqErrs[key] = prereqErr
 				// A prerequisite's own declared prerequisites are planned first too.
 				if prereqErr == nil {
-					dependencies.add(resolvedPrereq.Name, m.platformOption(resolvedPrereq).DependsOn)
+					dependencies.add(resolvedPrereq.Name, m.platformOption(resolvedPrereq))
 				}
 			}
 			prereqRequesters[key] = append(prereqRequesters[key], resolved.Name)

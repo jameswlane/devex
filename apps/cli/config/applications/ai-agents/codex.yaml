@@ -31,8 +31,6 @@ install:
   # binaries. A community channel, not one OpenAI documents.
   - provider: mise
     platforms: [linux]
-    depends_on:
-      - mise
     sandbox_prerequisites:
       - Bubblewrap
     mise:
@@ -50,8 +48,6 @@ install:
   - provider: mise
     platforms: [windows]
     official: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: node

@@ -6,9 +6,11 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// planDependencies collects the prerequisite tools that selected items declare
-// in their YAML dependencies. A prerequisite is a catalog app that installs
-// through a plugin step (install_method: plugin), such as a version manager.
+// planDependencies collects the prerequisite tools that selected items need:
+// the tools their provider requires (mise for mise tools, Docker for
+// containers), installed however the catalog installs them on this platform,
+// and declared dependencies whose catalog app installs through a plugin step
+// (provider: plugin).
 // Programming languages are walked through but never added: a language is the
 // user's own choice on the Languages screen, so an AI agent that depends on a
 // language pulls in that language's prerequisites, not the language itself.
@@ -54,14 +56,14 @@ func dependencyKey(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
 }
 
-// languageDependencies returns a configured language's declared dependencies.
-func (m *SetupModel) languageDependencies(name string) []string {
+// languageOption returns a configured language's install option for this platform.
+func (m *SetupModel) languageOption(name string) types.InstallOption {
 	for _, language := range m.languageEntries() {
 		if strings.EqualFold(language.Name, name) {
-			return m.platformOption(language).DependsOn
+			return m.platformOption(language)
 		}
 	}
-	return nil
+	return types.InstallOption{}
 }
 
 // platformOption is app's install option for the platform setup runs on.
@@ -77,15 +79,16 @@ func (m *SetupModel) platformOption(app types.CrossPlatformApp) types.InstallOpt
 	return opt
 }
 
-// add records the prerequisites that requester's dependencies reach.
-func (d *planDependencies) add(requester string, dependencies []string) {
-	d.walk(requester, []string{requester}, dependencies, map[string]bool{})
+// add records the prerequisites that requester's install option reaches.
+func (d *planDependencies) add(requester string, opt types.InstallOption) {
+	d.walk(requester, []string{requester}, opt, map[string]bool{})
 }
 
-// walk records the prerequisites dependencies reach. requester is named in
-// the plan's reason; every item in chain must wait for what is found.
-func (d *planDependencies) walk(requester string, chain []string, dependencies []string, visiting map[string]bool) {
-	for _, name := range dependencies {
+// walk records the prerequisites opt's dependencies reach. requester is named
+// in the plan's reason; every item in chain must wait for what is found.
+func (d *planDependencies) walk(requester string, chain []string, from types.InstallOption, visiting map[string]bool) {
+	providerTools := types.ProviderRequirements(from.Provider)
+	for _, name := range from.DependsOn {
 		key := dependencyKey(name)
 		if key == "" || visiting[key] {
 			continue
@@ -97,17 +100,17 @@ func (d *planDependencies) walk(requester string, chain []string, dependencies [
 		visiting[key] = true
 		opt := d.m.platformOption(app)
 		if d.languages[key] {
-			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), opt.DependsOn, visiting)
+			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), opt, visiting)
 			continue
 		}
-		if opt.Provider != types.InstallMethodPlugin {
+		if opt.Provider != types.InstallMethodPlugin && !containsFold(providerTools, name) {
 			continue
 		}
 		if d.m.system.detectedPlatform.OS != "" && !isCompatibleWithPlatform(app, d.m.system.detectedPlatform) {
 			continue
 		}
 		// A prerequisite's own prerequisites install before it.
-		d.walk(app.Name, []string{app.Name}, opt.DependsOn, visiting)
+		d.walk(app.Name, []string{app.Name}, opt, visiting)
 		if _, planned := d.requesters[key]; !planned {
 			d.order = append(d.order, key)
 		}

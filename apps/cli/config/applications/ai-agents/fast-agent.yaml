@@ -4,8 +4,6 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
-depends_on:
-  - mise
 install:
   # Official install docs: https://fast-agent.ai/ and https://github.com/evalstate/fast-agent
   # PyPI package: https://pypi.org/project/fast-agent-mcp/ (requires Python >=3.12,<3.16).

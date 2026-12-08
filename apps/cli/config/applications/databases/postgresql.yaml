@@ -2,8 +2,6 @@ name: PostgreSQL
 description: PostgreSQL relational database system
 category: Databases
 default: false
-depends_on:
-  - docker
 install:
   - provider: docker
     docker:

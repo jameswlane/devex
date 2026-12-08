@@ -37,8 +37,6 @@ install:
   - provider: mise
     platforms: [linux, macos]
     self_updating: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: vercel-labs/fx

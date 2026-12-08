@@ -2,8 +2,6 @@ name: MongoDB
 description: MongoDB document database
 category: Databases
 default: false
-depends_on:
-  - docker
 install:
   - provider: docker
     docker:

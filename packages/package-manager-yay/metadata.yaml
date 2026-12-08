@@ -27,9 +27,7 @@ provides:
   - yay
 roles:
   - package-manager
-requires:
-  - git
-  - base-devel
+requires: []
 schemas: []
 # Dependencies & Conflicts
 dependencies:

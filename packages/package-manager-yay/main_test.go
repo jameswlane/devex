@@ -73,7 +73,10 @@ var _ = Describe("Native yay operations", func() {
 		Expect(info.Name).To(Equal("package-manager-yay"))
 		Expect(info.Provides).To(Equal([]string{"yay"}))
 		Expect(info.Roles).To(Equal([]string{"package-manager"}))
-		Expect(info.Requires).To(Equal([]string{"git", "base-devel"}))
+		// requires names DevEx catalog apps that install a provider's own tool
+		// (#862). git and base-devel are native build packages that the
+		// install command checks for itself.
+		Expect(info.Requires).To(BeEmpty())
 		Expect(info.SupportsDescribe).To(BeTrue())
 
 		commands := info.Commands

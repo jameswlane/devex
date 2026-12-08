@@ -21,8 +21,6 @@ install:
     platforms: [linux, windows]
     official: true
     self_updating: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: stakpak/agent
@@ -40,8 +38,6 @@ install:
     platforms: [macos]
     official: true
     self_updating: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: stakpak/agent

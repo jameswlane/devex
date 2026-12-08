@@ -37,7 +37,8 @@ provides:
   - docker
 roles:
   - package-manager
-requires: []
+requires:
+  - docker
 schemas: []
 # Dependencies & Conflicts
 dependencies: []

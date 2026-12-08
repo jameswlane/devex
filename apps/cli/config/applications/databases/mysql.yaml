@@ -1,8 +1,6 @@
 name: MySQL
 description: MySQL relational database management system
 category: Databases
-depends_on:
-  - docker
 install:
   - provider: docker
     docker:

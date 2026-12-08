@@ -3,7 +3,6 @@ description: A functional programming language for scalable and maintainable app
 category: Programming Languages
 default: false
 depends_on:
-  - mise
   - erlang
 install:
   - provider: mise

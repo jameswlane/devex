@@ -21,8 +21,6 @@ install:
             echo "OpenChamber installed via mise (binds to 127.0.0.1:3000 by default; no service was enabled)."
             echo "Start it manually with: openchamber"
             echo "To opt in to a user startup service later: openchamber startup enable"
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: node

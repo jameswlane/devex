@@ -43,8 +43,6 @@ install:
   - provider: mise
     platforms: [windows]
     official: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: herdr

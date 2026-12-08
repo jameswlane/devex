@@ -52,7 +52,7 @@ func (m *SetupModel) installPlan() []planItem {
 		dependencies := m.newPlanDependencies()
 		for _, language := range languages {
 			name := catalogName(m.system.languageNames, language)
-			dependencies.add(name, m.languageDependencies(name))
+			dependencies.add(name, m.languageOption(name))
 		}
 		plan = append(plan, dependencies.items("languages: ", existing)...)
 		for _, app := range m.getLanguageApps() {
@@ -63,7 +63,7 @@ func (m *SetupModel) installPlan() []planItem {
 	if databases := m.getDatabaseApps(); len(databases) > 0 {
 		dependencies := m.newPlanDependencies()
 		for _, app := range databases {
-			dependencies.add(app.Name, m.platformOption(app).DependsOn)
+			dependencies.add(app.Name, m.platformOption(app))
 		}
 		plan = append(plan, dependencies.items("databases: ", existing)...)
 		for _, app := range databases {

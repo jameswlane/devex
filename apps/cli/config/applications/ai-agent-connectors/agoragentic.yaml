@@ -15,8 +15,6 @@ install:
   - provider: mise
     platforms: [linux, macos]
     official: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: node

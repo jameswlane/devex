@@ -2,8 +2,6 @@ name: Zig
 description: ''
 category: Programming Languages
 default: false
-depends_on:
-  - mise
 install:
   - provider: mise
     mise:

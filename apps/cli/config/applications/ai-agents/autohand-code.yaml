@@ -16,8 +16,6 @@ install:
   - provider: mise
     platforms: [linux, macos]
     official: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: node
@@ -44,8 +42,6 @@ install:
   - provider: mise
     platforms: [windows]
     official: true
-    depends_on:
-      - mise
     mise:
       tools:
         - tool: node
