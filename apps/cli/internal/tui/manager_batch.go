@@ -550,9 +550,8 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 			si.recordLifecycle(name, false)
 		}
 		opt := group[0].SelectedOption().WithPackages(packages)
-		joined := strings.Join(packages, " ")
 		err = state.AuditTargetsStep(ctx, targets, "install-batch", func() error {
-			return si.executePackageManagerInstall(ctx, group[0], &opt, joined)
+			return installPackagesWithPlugin(installers.WithItemScope(ctx, opt.Scope), manager, "", opt.Packages(), nil)
 		})
 		if ctx.Err() != nil {
 			return ctx.Err()

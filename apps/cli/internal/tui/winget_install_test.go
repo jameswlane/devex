@@ -82,6 +82,12 @@ var _ = Describe("Interactive winget install", func() {
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 
+	It("sends a dnf package list to the dnf plugin instead of running dnf (#865)", func() {
+		Expect(install(types.InstallOption{Provider: "dnf", Config: map[string]any{"packages": []string{"plocate"}}})).To(Succeed())
+		Expect(requests).To(Equal([]request{{method: "dnf", packages: []string{"plocate"}, deadline: true}}))
+		Expect(executor.GetCommands()).To(BeEmpty())
+	})
+
 	It("keeps a newly declared provider's install scope (#865)", func() {
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"}}))
 		var scope string
