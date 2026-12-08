@@ -263,9 +263,12 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-// Lookup returns the provider a plugin manifest declares under name.
+// Lookup returns the provider a plugin manifest declares under name. The
+// name must match exactly (apt, not APT): installs dispatch provider X to
+// plugin package-manager-X, so a spelling that only matches case-folded
+// would validate and then find no plugin.
 func Lookup(name string) (Provider, bool) {
-	p, ok := current()[normalize(name)]
+	p, ok := current()[strings.TrimSpace(name)]
 	return p, ok
 }
 

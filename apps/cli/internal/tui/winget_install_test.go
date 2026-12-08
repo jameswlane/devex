@@ -81,6 +81,12 @@ var _ = Describe("Interactive winget install", func() {
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 
+	It("keeps a newly declared provider's install scope (#865)", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"}}))
+		Expect(install(types.InstallOption{Provider: "fakepm", Scope: "user", Config: map[string]any{"packages": []string{"fake-tool"}}})).To(Succeed())
+		Expect(requests).To(Equal([]request{{method: "fakepm", packages: []string{"fake-tool"}, options: []string{"--scope=user"}, deadline: true}}))
+	})
+
 	It("still runs a script method's command", func() {
 		Expect(install(types.InstallOption{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "echo hi"}}})).To(Succeed())
 		Expect(executor.GetCommands()).To(ContainElement(ContainSubstring("echo hi")))

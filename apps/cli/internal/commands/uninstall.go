@@ -25,6 +25,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -1163,7 +1164,14 @@ func providerToolUsers(repo types.Repository, settings config.CrossPlatformSetti
 		} else if receipt, ok := inventory.ReadReceipt(repo, tracked.Name); ok {
 			method = receipt.Manager
 		}
-		if containsFoldString(types.ProviderRequirements(method), tool) {
+		required := types.ProviderRequirements(method)
+		if !providers.Known() {
+			// With no plugin metadata the provider's requirements are
+			// unknown, not empty: hold a tool while apps still install
+			// through the provider of the same name (mise, docker).
+			required = []string{method}
+		}
+		if containsFoldString(required, tool) {
 			users = append(users, tracked.Name)
 		}
 	}

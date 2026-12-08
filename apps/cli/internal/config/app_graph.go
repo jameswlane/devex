@@ -68,6 +68,12 @@ func InstallMethodSupportsPlatform(method, platform string) bool {
 	if !ok {
 		return false
 	}
+	if len(provider.Platforms) == 0 {
+		// An installed plugin whose registry entry is not cached reports no
+		// platforms (--plugin-info has none); it runs here, so do not
+		// restrict it.
+		return true
+	}
 	switch platform {
 	case "":
 		return true

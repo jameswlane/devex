@@ -33,6 +33,10 @@ var _ = Describe("Providers from the plugin registry (#865)", func() {
 		DeferCleanup(viper.Reset)
 		home = GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
+		// The loader reads the process environment; the seeded cache is
+		// written under ProfileEnv(home), which sets neither override.
+		GinkgoT().Setenv("XDG_CACHE_HOME", "")
+		GinkgoT().Setenv("DEVEX_CACHE_DIR", "")
 		requests.Store(0)
 		// A package-manager plugin the CLI has never heard of.
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

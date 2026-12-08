@@ -175,6 +175,13 @@ var _ = Describe("Provider requirements (#862)", func() {
 			Expect(out.String()).NotTo(ContainSubstring("Would uninstall mise"))
 		})
 
+		It("keeps mise while Node.js installs through it even with no plugin metadata", func() {
+			DeferCleanup(providers.PinForTesting())
+			err := run(true, "--app", "mise")
+			Expect(err).To(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("mise is still used to install Node.js"))
+		})
+
 		It("removes Docker after PostgreSQL when both go in one command", func() {
 			Expect(run(true, "--apps", "Docker,PostgreSQL")).To(Succeed(), out.String())
 			text := out.String()

@@ -16,7 +16,10 @@ export function apiVersionNumber(
 	apiVersion: string | null | undefined,
 ): number | null {
 	if (!apiVersion || !/^\d+$/.test(apiVersion.trim())) return null;
-	return Number.parseInt(apiVersion.trim(), 10);
+	const version = Number.parseInt(apiVersion.trim(), 10);
+	// Clients decode api_version into an integer; a larger value would
+	// break the whole registry response for them.
+	return Number.isSafeInteger(version) ? version : null;
 }
 
 export function providerMetadata(row: {

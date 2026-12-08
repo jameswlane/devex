@@ -62,6 +62,14 @@ var _ = Describe("Application graph validation", func() {
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{onMac})).To(ContainElement(HaveField("Message", ContainSubstring(`install method "fakepm" is incompatible with macos`))))
 	})
 
+	It("does not restrict an installed provider whose manifest names no platforms", func() {
+		// --plugin-info reports no platforms, so a plugin installed while its
+		// registry entry is not cached declares none.
+		DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{Name: "localpm", Plugin: "package-manager-localpm"}))
+		Expect(config.InstallMethodSupportsPlatform("localpm", "linux")).To(BeTrue())
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{linuxApp("tool", "localpm", "tool")})).To(BeEmpty())
+	})
+
 	It("rejects methods incompatible with the declared platform while accepting offline options", func() {
 		bad := types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"git"}}}}}
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{bad})).To(ContainElement(And(HaveField("Field", "install[0].provider"), HaveField("Message", ContainSubstring("incompatible")))))
