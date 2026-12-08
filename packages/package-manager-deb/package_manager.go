@@ -135,7 +135,8 @@ func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 			return nil, err
 		}
 		pin := sdk.PinOf(item.URL, v)
-		if item.URL == "" || !pin.IsPinned() {
+		// A local .deb named on the command line is installed as asked.
+		if item.URL == "" {
 			reinstall = append(reinstall, item)
 			continue
 		}
@@ -146,6 +147,17 @@ func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 				return nil, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
 			}
 			installed = installed && ok
+		}
+		// Upgrade never installs an absent package. An unpinned URL is
+		// mutable (for example releases/latest), so fetching it again is the
+		// upgrade.
+		if !installed {
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusNotInstalled})
+			continue
+		}
+		if !pin.IsPinned() {
+			reinstall = append(reinstall, item)
+			continue
 		}
 		decision, err := sdk.DecideArtifactUpgrade(pluginName, item.itemID(), pin, installed)
 		if err != nil {

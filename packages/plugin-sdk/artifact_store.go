@@ -32,9 +32,23 @@ type ArtifactDownloader func(ctx context.Context, source, destination string) er
 
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// A plugin command running as root (a system-scope install or upgrade) keeps
+// its artifacts and pins in root-owned system directories. It never writes
+// into the invoking user's home, whose directories that user controls.
+const (
+	systemArtifactCacheDir = "/var/cache/devex/artifacts"
+	systemArtifactStateDir = "/var/lib/devex/artifacts"
+)
+
+// runningAsRoot reports whether this process is root on Unix.
+var runningAsRoot = func() bool { return os.Geteuid() == 0 }
+
 // artifactCacheDir is where verified artifacts pinned by SHA256 are kept, one
 // file per digest. Tests point it at a temporary directory.
 var artifactCacheDir = func() (string, error) {
+	if runningAsRoot() {
+		return systemArtifactCacheDir, nil
+	}
 	paths, err := ResolvePaths()
 	if err != nil {
 		return "", err
@@ -45,6 +59,9 @@ var artifactCacheDir = func() (string, error) {
 // artifactStateDir is where providers record the artifact pin each item was
 // installed from.
 var artifactStateDir = func() (string, error) {
+	if runningAsRoot() {
+		return systemArtifactStateDir, nil
+	}
 	paths, err := ResolvePaths()
 	if err != nil {
 		return "", err
@@ -140,9 +157,7 @@ func storeCachedArtifact(source, cached string) {
 	if closeErr := tmp.Close(); copyErr != nil || closeErr != nil {
 		return
 	}
-	if os.Rename(tmp.Name(), cached) == nil {
-		giveArtifactPathToInvokingUser(cached)
-	}
+	_ = os.Rename(tmp.Name(), cached)
 }
 
 // ArtifactPin identifies the artifact an item was installed from.
@@ -190,11 +205,7 @@ func RecordArtifactPin(plugin, item string, pin ArtifactPin) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return err
-	}
-	giveArtifactPathToInvokingUser(path)
-	return nil
+	return os.WriteFile(path, data, 0o600)
 }
 
 // InstalledArtifactPin returns the pin recorded for an item. ok is false when

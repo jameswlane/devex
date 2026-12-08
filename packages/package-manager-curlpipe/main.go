@@ -56,9 +56,12 @@ func NewCurlpipePlugin() *CurlpipePlugin {
 				Usage:       "Report per-item installation status",
 			},
 			{
-				Name:            sdk.CommandUpgrade,
-				Description:     "Reinstall pinned artifacts whose catalog pin changed and re-run unpinned scripts",
-				Usage:           "Upgrade items to the catalog's pinned artifact or the vendor's latest release",
+				Name:        sdk.CommandUpgrade,
+				Description: "Reinstall pinned artifacts whose catalog pin changed and re-run unpinned scripts",
+				Usage:       "Upgrade items to the catalog's pinned artifact or the vendor's latest release",
+				// Upgrade reinstalls what install installed, with the same
+				// authority; DevEx ran curlpipe upgrades as install before.
+				Privilege:       sysPriv,
 				ScopePrivileges: scopePrivs,
 			},
 			{

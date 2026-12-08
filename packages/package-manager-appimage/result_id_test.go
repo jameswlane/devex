@@ -34,4 +34,15 @@ var _ = Describe("AppImage result ids", func() {
 		Expect(resp.Results[0].Item).To(Equal("LM Studio"))
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
 	})
+
+	It("does not install an absent AppImage on upgrade, even when its URL is unpinned", func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
+		item := AppimageItem{PackagesItem: sdk.PackagesItem{ID: "LM Studio"}, URL: "https://example.test/latest/LM-Studio.AppImage", InstalledBinary: "LM-Studio.AppImage"}
+		resp, err := sdktest.RunProvider(context.Background(), NewAppimagePlugin(), sdktest.NewRequest(sdk.CommandUpgrade).Item(item).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Item).To(Equal("LM Studio"))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+	})
 })

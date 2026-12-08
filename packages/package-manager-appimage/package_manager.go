@@ -201,13 +201,19 @@ func (p *AppimagePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 	var reinstall []AppimageItem
 	for i, spec := range specs {
 		pin := sdk.PinOf(spec.downloadURL, spec.verification)
-		if !pin.IsPinned() {
-			reinstall = append(reinstall, items[i])
-			continue
-		}
 		installed, err := p.isAppImageInstalled(spec.binaryName)
 		if err != nil {
 			return nil, err
+		}
+		// Upgrade never installs an absent AppImage. An unpinned URL is
+		// mutable, so fetching it again is the upgrade.
+		if !installed {
+			results = append(results, sdk.Result{Item: spec.id, Status: sdk.StatusNotInstalled})
+			continue
+		}
+		if !pin.IsPinned() {
+			reinstall = append(reinstall, items[i])
+			continue
 		}
 		decision, err := sdk.DecideArtifactUpgrade(pluginName, spec.id, pin, installed)
 		if err != nil {

@@ -98,16 +98,35 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		DeferCleanup(installers.DisableTestMode)
 	})
 
-	It("keeps download providers out of combined installs so each item keeps its install scope", func() {
-		download := func(name, provider string) types.CrossPlatformApp {
-			return types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{
-				Provider: provider,
-				Scope:    "user",
-				Config:   map[string]any{"url": "https://example.invalid/" + name},
-			}}}
+	download := func(name, provider string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{Name: name, Category: "Tools", Description: name, Install: []types.InstallOption{{
+			Provider: provider,
+			Scope:    "user",
+			Config:   map[string]any{"url": "https://example.invalid/" + name},
+		}}}
+	}
+
+	It("installs download providers per app so each item keeps its install scope", func() {
+		apps := []types.CrossPlatformApp{download("one", "curlpipe"), download("two", "curlpipe"), download("three", "deb"), download("four", "deb")}
+		si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+		DeferCleanup(si.cancel)
+		Expect(si.preparePackageRun(context.Background(), apps, apps, GinkgoT().TempDir())).To(Succeed())
+		for _, call := range recorded {
+			Expect(call.req.Command).NotTo(Equal(sdk.CommandInstall), call.provider)
 		}
-		apps := []types.CrossPlatformApp{download("one", "curlpipe"), download("two", "curlpipe"), download("three", "deb"), download("four", "appimage"), providerApp("jq", "apt", "jq")}
-		Expect(structuredProviders(context.Background(), apps)).To(Equal([]string{"apt"}))
+	})
+
+	It("asks download providers whether their apps are installed", func() {
+		apps := []types.CrossPlatformApp{download("one", "curlpipe"), download("three", "deb"), download("four", "appimage")}
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			ids := reqItemIDs(req)
+			results := make([]sdk.Result, 0, len(ids))
+			for _, id := range ids {
+				results = append(results, sdk.Result{Item: id, Status: sdk.StatusInstalled})
+			}
+			return sdk.Response{Results: results}, nil
+		}
+		Expect(InstalledApps(context.Background(), apps)).To(SatisfyAll(HaveKey("one"), HaveKey("three"), HaveKey("four")))
 	})
 
 	It("installs a run whose apt apps can all batch in one plugin call without a preparation call, and maps per-item outcomes", func() {

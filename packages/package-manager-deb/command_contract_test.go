@@ -179,6 +179,16 @@ var _ = Describe("DEB command contracts", func() {
 		Expect(*downloads).To(BeZero())
 	})
 
+	It("does not install an absent package on upgrade, even when its URL is unpinned", func() {
+		downloads := serve([]byte("package"))
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}", "tool"}, sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching tool\n"})
+		resp, err := sdktest.RunProvider(context.Background(), plugin, urlItem(sdk.CommandUpgrade, "https://example.test/latest/tool.deb", ""))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+		Expect(*downloads).To(BeZero())
+		Expect(recorder.Calls("dpkg")).To(BeEmpty())
+	})
+
 	It("upgrades a pinned package only when the catalog pin changes", func() {
 		v1, v2 := []byte("package v1"), []byte("package v2")
 		d1, d2 := fmt.Sprintf("%x", sha256.Sum256(v1)), fmt.Sprintf("%x", sha256.Sum256(v2))
