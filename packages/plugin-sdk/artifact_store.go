@@ -140,7 +140,9 @@ func storeCachedArtifact(source, cached string) {
 	if closeErr := tmp.Close(); copyErr != nil || closeErr != nil {
 		return
 	}
-	_ = os.Rename(tmp.Name(), cached)
+	if os.Rename(tmp.Name(), cached) == nil {
+		giveArtifactPathToInvokingUser(cached)
+	}
 }
 
 // ArtifactPin identifies the artifact an item was installed from.
@@ -188,7 +190,11 @@ func RecordArtifactPin(plugin, item string, pin ArtifactPin) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return err
+	}
+	giveArtifactPathToInvokingUser(path)
+	return nil
 }
 
 // InstalledArtifactPin returns the pin recorded for an item. ok is false when

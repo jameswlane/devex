@@ -98,6 +98,18 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		DeferCleanup(installers.DisableTestMode)
 	})
 
+	It("keeps download providers out of combined installs so each item keeps its install scope", func() {
+		download := func(name, provider string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{
+				Provider: provider,
+				Scope:    "user",
+				Config:   map[string]any{"url": "https://example.invalid/" + name},
+			}}}
+		}
+		apps := []types.CrossPlatformApp{download("one", "curlpipe"), download("two", "curlpipe"), download("three", "deb"), download("four", "appimage"), providerApp("jq", "apt", "jq")}
+		Expect(structuredProviders(context.Background(), apps)).To(Equal([]string{"apt"}))
+	})
+
 	It("installs a run whose apt apps can all batch in one plugin call without a preparation call, and maps per-item outcomes", func() {
 		apps := []types.CrossPlatformApp{
 			providerAppWithSources("GitHub CLI", "apt", []string{"gh"}, []map[string]any{

@@ -188,7 +188,6 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	}
 	targets := make([]installTarget, 0, len(items))
 	totalSources := 0
-	hasVerification := false
 
 	for _, item := range items {
 		sources := item.installSources()
@@ -199,17 +198,15 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		if err != nil {
 			return nil, err
 		}
-		if len(v.Arguments()) > 0 {
-			hasVerification = true
+		// Verification describes one artifact, so a verified item names one.
+		if len(v.Arguments()) > 0 && len(sources) != 1 {
+			return nil, fmt.Errorf("verification metadata for %s requires exactly one artifact", item.itemID())
 		}
 		totalSources += len(sources)
 		targets = append(targets, installTarget{item: item, sources: sources, verification: v})
 	}
 	if totalSources == 0 {
 		return nil, fmt.Errorf("no packages specified")
-	}
-	if hasVerification && totalSources != 1 {
-		return nil, fmt.Errorf("verification metadata requires exactly one artifact")
 	}
 
 	if cc.Options.DryRun {

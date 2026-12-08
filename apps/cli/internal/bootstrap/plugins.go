@@ -708,6 +708,10 @@ func (b *PluginBootstrap) RunPluginWithIO(ctx context.Context, pluginName string
 // RunPluginWithOptions executes a v2 plugin request with caller-owned streams,
 // environment overrides, and working directory.
 func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	// Download providers fetch through the SDK artifact cache, which honours
+	// the root --offline and --no-cache flags on every request.
+	req.Options.Offline = req.Options.Offline || viper.GetBool("offline")
+	req.Options.NoCache = req.Options.NoCache || viper.GetBool("no-cache")
 	if !interaction.IsInteractiveMode() {
 		ctx = sdk.WithUnattended(ctx)
 		req.Options.Unattended = true

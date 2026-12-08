@@ -118,6 +118,23 @@ var _ = Describe("DEB command contracts", func() {
 		return &count
 	}
 
+	It("plans a batch mixing a pinned and an unpinned package, since verification is per item", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).Items(
+			main.DebItem{
+				PackagesItem: sdk.PackagesItem{ID: "pinned", Packages: []string{"pinned"}},
+				URL:          "https://example.test/pinned.deb",
+				Verification: sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("x")))},
+			},
+			main.DebItem{
+				PackagesItem: sdk.PackagesItem{ID: "unpinned", Packages: []string{"unpinned"}},
+				URL:          "https://example.test/unpinned.deb",
+			},
+		).DryRun(true).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(2))
+	})
+
 	It("installs a SHA256-pinned package from the artifact cache without downloading", func() {
 		content, err := os.ReadFile(file)
 		Expect(err).NotTo(HaveOccurred())

@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -99,6 +100,12 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			return err
 		}
 		prefs := channels.PreferencesFromViper()
+		// Upgrade can move an app to a new download URL, so it answers to the
+		// same organization policy as install.
+		policy, err := security.LoadOrgPolicy(settings.HomeDir)
+		if err != nil {
+			return err
+		}
 		var unresolved []error
 		resolvedApps := make([]types.CrossPlatformApp, 0, len(apps))
 		for _, app := range apps {
@@ -114,6 +121,10 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			}
 			if resolveErr != nil {
 				unresolved = append(unresolved, resolveErr)
+				continue
+			}
+			if policyErr := policy.CheckApp(resolved); policyErr != nil {
+				unresolved = append(unresolved, fmt.Errorf("%s: %w", app.Name, policyErr))
 				continue
 			}
 			resolvedApps = append(resolvedApps, resolved)

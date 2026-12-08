@@ -34,6 +34,15 @@ func (i AppimageItem) binaryName() string {
 	return i.ID
 }
 
+// resultID is the id a result answers: the request item's id, or its
+// binary name when the request named none.
+func (i AppimageItem) resultID() string {
+	if i.ID != "" {
+		return i.ID
+	}
+	return i.binaryName()
+}
+
 func (i AppimageItem) effectiveValues() []string {
 	if name := i.binaryName(); name != "" {
 		return []string{name}
@@ -310,9 +319,12 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var names []string
+	var names, ids []string
 	for _, item := range items {
-		names = append(names, item.effectiveValues()...)
+		for _, name := range item.effectiveValues() {
+			names = append(names, name)
+			ids = append(ids, item.resultID())
+		}
 	}
 	if len(names) == 0 {
 		return nil, fmt.Errorf("no AppImage names specified")
@@ -326,9 +338,9 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 
 	if cc.Options.DryRun {
 		results := make([]sdk.Result, 0, len(names))
-		for _, name := range names {
+		for i, name := range names {
 			results = append(results, sdk.Result{
-				Item:   name,
+				Item:   ids[i],
 				Status: sdk.StatusPlanned,
 				Changes: []sdk.Change{{
 					Kind:   "appimage",
@@ -344,18 +356,18 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 
 	var failures []error
 	results := make([]sdk.Result, 0, len(names))
-	for _, binaryName := range names {
+	for i, binaryName := range names {
 		if err := p.removeAppImage(binaryName); err != nil {
 			wrapped := fmt.Errorf("failed to remove AppImage %s: %w", binaryName, err)
 			failures = append(failures, wrapped)
 			results = append(results, sdk.Result{
-				Item:   binaryName,
+				Item:   ids[i],
 				Status: sdk.StatusFailed,
 				Error:  wrapped.Error(),
 			})
 		} else {
 			results = append(results, sdk.Result{
-				Item:   binaryName,
+				Item:   ids[i],
 				Status: sdk.StatusRemoved,
 				Changes: []sdk.Change{{
 					Kind:   "appimage",
@@ -461,9 +473,12 @@ func (p *AppimagePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandCo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var names []string
+	var names, ids []string
 	for _, item := range items {
-		names = append(names, item.effectiveValues()...)
+		for _, name := range item.effectiveValues() {
+			names = append(names, name)
+			ids = append(ids, item.resultID())
+		}
 	}
 	if len(names) == 0 {
 		return nil, fmt.Errorf("no AppImage name specified")
@@ -476,16 +491,16 @@ func (p *AppimagePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandCo
 	}
 
 	results := make([]sdk.Result, 0, len(names))
-	for _, binaryName := range names {
+	for i, binaryName := range names {
 		installed, err := p.isAppImageInstalled(binaryName)
 		if err != nil {
 			return results, fmt.Errorf("failed to check whether AppImage %s is installed: %w", binaryName, err)
 		}
 		if installed {
 			p.logger.Printf("AppImage %s is installed\n", binaryName)
-			results = append(results, sdk.Result{Item: binaryName, Status: sdk.StatusInstalled})
+			results = append(results, sdk.Result{Item: ids[i], Status: sdk.StatusInstalled})
 		} else {
-			results = append(results, sdk.Result{Item: binaryName, Status: sdk.StatusNotInstalled})
+			results = append(results, sdk.Result{Item: ids[i], Status: sdk.StatusNotInstalled})
 		}
 	}
 	return results, nil

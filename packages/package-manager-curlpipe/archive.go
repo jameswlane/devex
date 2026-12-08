@@ -60,7 +60,15 @@ func validateReleaseArchive(r resolvedCurlpipe) error {
 	if r.destination == "" || !filepath.IsAbs(r.destination) {
 		return fmt.Errorf("release archive for %s needs an absolute destination, got %q", r.id, r.destination)
 	}
-	if r.installedBinary != "" && (strings.ContainsAny(r.installedBinary, `/\`) || r.installedBinary == "." || r.installedBinary == "..") {
+	// A file name installs that one archive member into destination. A path
+	// names where a fully extracted archive puts the executable, inside
+	// destination.
+	if strings.ContainsAny(r.installedBinary, `/\`) {
+		clean := filepath.Clean(r.installedBinary)
+		if !filepath.IsAbs(clean) || !strings.HasPrefix(clean, filepath.Clean(r.destination)+string(filepath.Separator)) {
+			return fmt.Errorf("installed_binary for %s must be a file name or an absolute path inside %s, got %q", r.id, r.destination, r.installedBinary)
+		}
+	} else if r.installedBinary == "." || r.installedBinary == ".." {
 		return fmt.Errorf("installed_binary for %s must be a file name, got %q", r.id, r.installedBinary)
 	}
 	if r.extractPath != "" {
@@ -135,7 +143,7 @@ func installReleaseArchive(ctx context.Context, cc *sdk.CommandContext, r resolv
 		prefix = path.Clean(r.extractPath)
 	}
 	wantBinary := ""
-	if r.installedBinary != "" {
+	if r.installedBinary != "" && !strings.ContainsAny(r.installedBinary, `/\`) {
 		wantBinary = path.Join(prefix, r.installedBinary)
 	}
 	binaryEntry := ""

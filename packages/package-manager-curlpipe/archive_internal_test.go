@@ -160,7 +160,12 @@ var _ = Describe("curlpipe release archives", func() {
 		nested := item(url, hex.EncodeToString(make([]byte, 32)))
 		nested.InstalledBinary = "bin/tool"
 		_, err = run(sdk.CommandInstall, nested)
-		Expect(err).To(MatchError(ContainSubstring("must be a file name")))
+		Expect(err).To(MatchError(ContainSubstring("must be a file name or an absolute path inside")))
+
+		outside := item(url, hex.EncodeToString(make([]byte, 32)))
+		outside.InstalledBinary = "/usr/bin/tool"
+		_, err = run(sdk.CommandInstall, outside)
+		Expect(err).To(MatchError(ContainSubstring("must be a file name or an absolute path inside")))
 		Expect(downloads).To(BeEmpty())
 	})
 
@@ -193,6 +198,25 @@ var _ = Describe("curlpipe release archives", func() {
 		Expect(filepath.Join(destination, "bin", "devex-fixture-tool")).To(BeAnExistingFile())
 		Expect(filepath.Join(destination, "lib", "runtime.so")).To(BeAnExistingFile())
 		Expect(filepath.Join(destination, "other")).NotTo(BeAnExistingFile())
+	})
+
+	It("finds a nested archive's executable by its installed_binary path when it is not on PATH", func() {
+		archive, digest := buildArchive(map[string]string{
+			"tool-linux-x86_64/bin/devex-fixture-tool": "#!/bin/sh\n",
+			"tool-linux-x86_64/lib/runtime.so":         "lib",
+		})
+		url := "https://github.com/example/tool/releases/download/v1/tool.tar.gz"
+		fixtures[url] = archive
+		it := item(url, digest)
+		it.InstalledBinary = filepath.Join(destination, "tool-linux-x86_64", "bin", "devex-fixture-tool")
+
+		_, err := run(sdk.CommandInstall, it)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(it.InstalledBinary).To(BeAnExistingFile())
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		resp, err := run(sdk.CommandIsInstalled, it)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.MissingItems()).To(BeEmpty())
 	})
 
 	It("upgrades only when the catalog pin changes", func() {

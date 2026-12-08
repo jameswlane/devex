@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/spf13/viper"
-
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
@@ -680,10 +678,6 @@ func markProviderNoResults(err error) error {
 }
 
 func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecutor, pluginName string, req sdk.Request, quiet bool) (sdk.Response, error) {
-	// Download providers fetch through the SDK artifact cache, which honours
-	// the root --offline and --no-cache flags.
-	req.Options.Offline = req.Options.Offline || viper.GetBool("offline")
-	req.Options.NoCache = req.Options.NoCache || viper.GetBool("no-cache")
 	validReq, validIndices, failed, err := ValidateProviderRequest(ctx, executor, pluginName, req)
 	if err != nil {
 		return sdk.Response{}, markProviderNoResults(err)

@@ -266,11 +266,17 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 }
 
 // structuredProviders lists, in first-seen order, the providers of apps whose
-// selected option is dispatched as a structured protocol v2 item.
+// selected option is dispatched as a structured protocol v2 item. Download
+// providers stay per app: each item carries its own install scope, which a
+// combined request cannot.
 func structuredProviders(ctx context.Context, apps []types.CrossPlatformApp) []string {
 	var providers []string
 	for _, app := range apps {
 		opt := app.SelectedOption()
+		switch opt.Provider {
+		case "curlpipe", "deb", "appimage":
+			continue
+		}
 		if slices.Contains(providers, opt.Provider) || !installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) {
 			continue
 		}
