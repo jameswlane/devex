@@ -16,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -196,6 +197,13 @@ var _ = Describe("Provider requirements (#862)", func() {
 			text := out.String()
 			Expect(text).To(ContainSubstring("Would uninstall Docker"))
 			Expect(strings.Index(text, "Would uninstall PostgreSQL")).To(BeNumerically("<", strings.Index(text, "Would uninstall Docker")), text)
+		})
+
+		It("reads a tracked app's provider from its receipt when no definition resolves", func() {
+			Expect(repo.AddApp("Retired Container")).To(Succeed())
+			Expect(repo.Set(inventory.ReceiptKey("Retired Container"), `{"manager":"docker"}`)).To(Succeed())
+			Expect(run(true, "--apps", "Docker,PostgreSQL")).To(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("Docker is still used to install Retired Container"))
 		})
 
 		It("removes Docker anyway with --force", func() {

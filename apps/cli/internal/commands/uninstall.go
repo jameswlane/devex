@@ -651,7 +651,12 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if providerTools[strings.ToLower(app.Name)] && !force {
 			// An application that used this tool may have failed to uninstall,
 			// including a selected one that has no tracking row.
-			users := providerToolUsers(repo, opts.settings, app.Name, nil)
+			users, err := providerToolUsers(repo, opts.settings, app.Name, nil)
+			if err != nil {
+				fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
+				failures = append(failures, err)
+				continue
+			}
 			for _, other := range appsToUninstall {
 				if !removed[strings.ToLower(other.Name)] && !strings.EqualFold(other.Name, app.Name) &&
 					containsFoldString(types.ProviderRequirements(other.InstallMethod), app.Name) && !containsFoldString(users, other.Name) {
@@ -1142,11 +1147,10 @@ rm -rf -- /var/lib/docker /var/lib/containerd`})
 // skip, that install through a provider requiring tool (Node.js through mise
 // needs mise). Tracking rows hold only names, so each app's provider comes
 // from its saved definition or the catalog.
-func providerToolUsers(repo types.Repository, settings config.CrossPlatformSettings, tool string, skip map[string]bool) []string {
+func providerToolUsers(repo types.Repository, settings config.CrossPlatformSettings, tool string, skip map[string]bool) ([]string, error) {
 	installed, err := repo.ListApps()
 	if err != nil {
-		log.Warn("Failed to list installed apps to check provider tools", "error", err)
-		return nil
+		return nil, fmt.Errorf("cannot check which applications still use %s: %w", tool, err)
 	}
 	var users []string
 	for _, tracked := range installed {
@@ -1156,12 +1160,14 @@ func providerToolUsers(repo types.Repository, settings config.CrossPlatformSetti
 		method := tracked.InstallMethod
 		if resolved, err := resolveUninstallApp(repo, settings, tracked.Name); err == nil {
 			method = resolved.InstallMethod
+		} else if receipt, ok := inventory.ReadReceipt(repo, tracked.Name); ok {
+			method = receipt.Manager
 		}
 		if containsFoldString(types.ProviderRequirements(method), tool) {
 			users = append(users, tracked.Name)
 		}
 	}
-	return users
+	return users, nil
 }
 
 func containsFoldString(values []string, value string) bool {
@@ -1191,7 +1197,11 @@ func holdProviderTools(repo types.Repository, settings config.CrossPlatformSetti
 	var kept, last []types.AppConfig
 	var held []error
 	for _, app := range apps {
-		users := providerToolUsers(repo, settings, app.Name, removing)
+		users, err := providerToolUsers(repo, settings, app.Name, removing)
+		if err != nil && !force {
+			held = append(held, err)
+			continue
+		}
 		usedInRun := false
 		for _, other := range apps {
 			usedInRun = usedInRun || (!strings.EqualFold(other.Name, app.Name) && containsFoldString(types.ProviderRequirements(other.InstallMethod), app.Name))
