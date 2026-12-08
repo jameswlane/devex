@@ -24,11 +24,10 @@ install:
             set -eu
             echo "Herdr installed to $HOME/.local/bin/herdr (runs over a local Unix socket on demand)."
             echo "Start a session with: herdr (detach with Ctrl+b q; stop with 'herdr server stop')."
-    verify:
-      binary: herdr
     curlpipe:
+      url: https://herdr.dev/install.sh
+      installed_binary: herdr
       options:
-        url: https://herdr.dev/install.sh
         uninstall_command: |
           set -eu
           if [ -x "$HOME/.local/bin/herdr" ]; then

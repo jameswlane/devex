@@ -15,7 +15,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -117,14 +116,17 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 					continue
 				}
 				label := opt.OptionID()
-				if opt.DownloadURL() != "" && installers.IsReleaseArchive(opt.DownloadURL()) {
-					Expect(hexSHA256.MatchString(opt.Verification().SHA256)).To(BeTrue(), "%s (%s) release archive must pin a 64-hex sha256", name, label)
-					Expect(opt.Destination()).To(HavePrefix("/"), "%s (%s) release archive must declare an absolute destination", name, label)
+				if strings.HasPrefix(opt.DownloadURL(), "https://github.com/") {
+					verification, _ := opt.Config["verification"].(map[string]any)
+					sha, _ := verification["sha256"].(string)
+					Expect(hexSHA256.MatchString(sha)).To(BeTrue(), "%s (%s) release archive must pin a 64-hex sha256", name, label)
+					destination, _ := opt.Config["destination"].(string)
+					Expect(destination).To(HavePrefix("/"), "%s (%s) release archive must declare an absolute destination", name, label)
 				} else if opt.DownloadURL() != "" {
 					Expect(opt.Scope).To(Equal("user"), "%s (%s) script curlpipe must use scope: user", name, label)
 					Expect(opt.DownloadURL()).To(HavePrefix("https://"), "%s (%s) curlpipe must use HTTPS url", name, label)
 				}
-				Expect(opt.InstalledBinary()).NotTo(BeEmpty(), "%s (%s) curlpipe must declare verify.binary", name, label)
+				Expect(opt.InstalledBinary()).NotTo(BeEmpty(), "%s (%s) curlpipe must declare installed_binary", name, label)
 				Expect(opt.UninstallCommand()).NotTo(BeEmpty(), "%s (%s) curlpipe must declare uninstall_command", name, label)
 			}
 		}
@@ -165,7 +167,9 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 
 			if wantMethod == "deb" {
 				Expect(resolved.DownloadURL()).To(HavePrefix("https://"), name)
-				Expect(hexSHA256.MatchString(resolved.Verification().SHA256)).To(BeTrue(), "%s .deb must pin verification.sha256", name)
+				verification, _ := resolved.Config["verification"].(map[string]any)
+				sha, _ := verification["sha256"].(string)
+				Expect(hexSHA256.MatchString(sha)).To(BeTrue(), "%s .deb must pin verification.sha256", name)
 				Expect(resolved.UninstallCommand()).To(Equal(resolved.InstallCommand()), name)
 			}
 			if wantMethod == "mise" {
@@ -386,6 +390,6 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 		Expect(ok).To(BeTrue())
 		Expect(resolved.Provider).To(Equal("deb"))
 		Expect(resolved.DownloadURL()).To(ContainSubstring("arm64.deb"))
-		Expect(hexSHA256.MatchString(resolved.Verification().SHA256)).To(BeTrue())
+		Expect(hexSHA256.MatchString(optionSHA256(resolved))).To(BeTrue())
 	})
 })

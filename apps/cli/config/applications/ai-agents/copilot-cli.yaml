@@ -14,15 +14,14 @@ install:
     official: true
     scope: user
     self_updating: true
-    verify:
-      binary: copilot
     # Linux local sandboxing uses the bubblewrap backend (bwrap >= 0.5.0):
     # https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/about-cloud-and-local-sandboxes
     sandbox_prerequisites:
       - Bubblewrap
     curlpipe:
+      url: https://raw.githubusercontent.com/github/copilot-cli/main/install.sh
+      installed_binary: copilot
       options:
-        url: https://raw.githubusercontent.com/github/copilot-cli/main/install.sh
         uninstall_command: rm -f "$HOME/.local/bin/copilot"
   - provider: brew
     platforms: [macos]

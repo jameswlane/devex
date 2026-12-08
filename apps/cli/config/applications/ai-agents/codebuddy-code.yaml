@@ -21,11 +21,10 @@ install:
     official: true
     scope: user
     self_updating: true
-    verify:
-      binary: codebuddy
     curlpipe:
+      url: https://www.codebuddy.cn/cli/install.sh
+      installed_binary: codebuddy
       options:
-        url: https://www.codebuddy.cn/cli/install.sh
         uninstall_command: rm -f "$HOME/.local/bin/codebuddy" && rm -rf "$HOME/.local/share/codebuddy"
   - provider: mise
     platforms: [linux, windows]

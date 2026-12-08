@@ -773,7 +773,7 @@ func estimateInstallTime(method string) time.Duration {
 
 // getInstallLocation determines where the app will be installed
 func getInstallLocation(opt types.InstallOption) string {
-	if dest := opt.Destination(); dest != "" {
+	if dest, _ := opt.Config["destination"].(string); dest != "" {
 		return dest
 	}
 

@@ -39,10 +39,10 @@ install:
     self_updating: true
     deb:
       packages: [kiro]
+      url: https://prod.download.desktop.kiro.dev/releases/stable/linux-x64/signed/1.4.154/deb/kiro-ide-1.4.154-stable-linux-x64.deb
+      verification:
+        sha256: 72c8aaa43e9fe70866486f5914c4a9db0574071ac0be75cc1217e3d3fa2493f6
       options:
-        url: https://prod.download.desktop.kiro.dev/releases/stable/linux-x64/signed/1.4.154/deb/kiro-ide-1.4.154-stable-linux-x64.deb
-        verification:
-          sha256: 72c8aaa43e9fe70866486f5914c4a9db0574071ac0be75cc1217e3d3fa2493f6
         uninstall_command: kiro
   - provider: deb
     platforms: [debian/arm64, ubuntu/arm64]
@@ -50,8 +50,8 @@ install:
     self_updating: true
     deb:
       packages: [kiro]
+      url: https://prod.download.desktop.kiro.dev/releases/stable/linux-arm64/signed/1.4.154/deb/kiro-ide-1.4.154-stable-linux-arm64.deb
+      verification:
+        sha256: 75d39ed5b0988a41513d9462ecad60399a96552eff417c64e1c2f2649390e7a3
       options:
-        url: https://prod.download.desktop.kiro.dev/releases/stable/linux-arm64/signed/1.4.154/deb/kiro-ide-1.4.154-stable-linux-arm64.deb
-        verification:
-          sha256: 75d39ed5b0988a41513d9462ecad60399a96552eff417c64e1c2f2649390e7a3
         uninstall_command: kiro

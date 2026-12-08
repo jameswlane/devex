@@ -28,8 +28,9 @@ install:
     scope: user
     self_updating: true
     curlpipe:
+      url: https://fx.sh/setup.sh
+      installed_binary: fx
       options:
-        url: https://fx.sh/setup.sh
         uninstall_command: rm -f "$HOME/.local/bin/fx"
   # Community channel via mise's GitHub backend (explicitly github:vercel-labs/fx,
   # not bare `fx`, which resolves to aqua:antonmedv/fx, the JSON viewer).

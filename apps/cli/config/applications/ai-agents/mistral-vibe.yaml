@@ -4,6 +4,8 @@ category: AI Coding Agents
 default: false
 desktop_environments:
   - all
+verify:
+  binary: vibe
 install:
   # Official install docs: https://github.com/mistralai/mistral-vibe#readme and
   # https://docs.mistral.ai/vibe/code/overview (PyPI: https://pypi.org/project/mistral-vibe/).
@@ -42,7 +44,5 @@ install:
           version: latest
   - provider: brew
     platforms: [linux, macos]
-    verify:
-      binary: vibe
     brew:
       packages: [mistral-vibe]

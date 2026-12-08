@@ -8,6 +8,7 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -66,8 +67,8 @@ func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[strin
 	slots := make(chan struct{}, 4)
 	for _, app := range apps {
 		opt := app.SelectedOption()
-		if opt.Verify.Binary != "" {
-			if installers.BinaryInstalled(opt) {
+		if opt.InstalledBinary() != "" {
+			if presence.BinaryInstalled(opt) {
 				mu.Lock()
 				result[app.Name] = true
 				mu.Unlock()

@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,69 +102,6 @@ func DefaultInstallerConfig() InstallerConfig {
 		HTTPTimeout:          30 * time.Second,
 		FailOnDatabaseErrors: false, // By default, don't fail on DB errors
 	}
-}
-
-var (
-	// trustedDomains are the only domains allowed for curl pipe installations
-	// SECURITY: This allowlist prevents execution of arbitrary remote scripts
-	trustedDomains = []string{
-		"mise.run",
-		"mise.jdx.dev",
-		"get.docker.com",
-		"download.docker.com",
-		"raw.githubusercontent.com", // For official GitHub-hosted scripts only
-		"claude.ai",
-		"opencode.ai",
-		"code.kimi.com",
-		"chatgpt.com",
-		"zed.dev",
-		"herdr.dev",
-		"t3.codes",
-		"www.codebuddy.cn",
-		"app.factory.ai",
-		"x.ai",
-		"qoder.com",
-		"qwen-code-assets.oss-cn-hangzhou.aliyuncs.com",
-		"ai.snowflake.com",
-		"ampcode.com",
-		"autohand.ai",
-		"cli.devin.ai",
-		"cli.kiro.dev",
-		"cursor.com",
-		"dev.meta.ai",
-		"fx.sh",
-		"harnlang.com",
-		"junie.jetbrains.com",
-		"kilo.ai",
-	}
-)
-
-// validateDownloadURL validates that a URL is from a trusted domain
-// SECURITY: This prevents arbitrary remote script execution
-func validateDownloadURL(urlStr string) error {
-	if urlStr == "" {
-		return fmt.Errorf("empty URL not allowed")
-	}
-
-	parsedURL, err := url.Parse(urlStr)
-	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
-	}
-
-	// Only allow HTTPS URLs
-	if parsedURL.Scheme != "https" {
-		return fmt.Errorf("only HTTPS URLs are allowed, got: %s", parsedURL.Scheme)
-	}
-
-	// Check if domain is in trusted list
-	hostname := parsedURL.Hostname()
-	for _, trustedDomain := range trustedDomains {
-		if hostname == trustedDomain {
-			return nil
-		}
-	}
-
-	return fmt.Errorf("domain %s is not in trusted domains list", hostname)
 }
 
 // validateTempPath validates that a path is safe for temporary file operations
@@ -1067,14 +1002,16 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	if batchErr := si.batch.errorFor(app.Name); batchErr != nil {
 		return batchErr
 	}
-	downloadURL := opt.DownloadURL()
-	// User-scope scripts go through the curlpipe plugin, which runs them as
-	// the invoking user even when DevEx itself is elevated. Release archives
-	// keep the archive installer, as on the plain install path, and
-	// hook-driven definitions install through their own hooks.
-	userScript := opt.Provider == "curlpipe" && opt.Scope == "user" && !installers.IsReleaseArchive(downloadURL) && !opt.IsHookDrivenCurlpipe()
+	// Hook-driven curlpipe definitions install through their own hooks.
+	if opt.IsHookDrivenCurlpipe() {
+		si.sendLog("INFO", fmt.Sprintf("Installing %s via install hooks", app.Name))
+		return nil
+	}
+	// Download providers (curlpipe, deb, appimage) and every other structured
+	// provider install through their plugin, which owns the download,
+	// verification and installed-binary check.
 	structuredProvider := installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config)
-	if structuredProvider || opt.Provider == "deb" || opt.Provider == "appimage" || opt.Provider == "winget" || userScript {
+	if structuredProvider || opt.Provider == "winget" {
 		timeout := si.config.InstallationTimeout
 		if timeout <= 0 {
 			timeout = DefaultInstallerConfig().InstallationTimeout
@@ -1086,6 +1023,7 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 			if err != nil {
 				return err
 			}
+			req.Options.Scope = opt.Scope
 			if si.batch.has(si.batch.refreshedProviders, opt.Provider) {
 				settingsRaw, marshalErr := marshalRequestSettings(map[string]any{"skip_update": true})
 				if marshalErr != nil {
@@ -1096,20 +1034,9 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 			_, err = runProviderRequest(ctx, opt.Provider, req)
 			return err
 		}
-		if opt.Provider == "winget" {
-			// winget has no shell form here: the plugin resolves the package
-			// ID and --scope, as on the plain install path.
-			return installPackagesWithPlugin(ctx, opt.Provider, "", opt.Packages(), opt.Flags())
-		}
-		return installers.InstallArtifact(ctx, types.AppConfig{
-			InstallMethod: opt.Provider,
-			InstallScope:  opt.Scope,
-			SelfUpdating:  opt.SelfUpdating,
-			DownloadURL:   downloadURL,
-			Packages:      opt.Packages(),
-			Options:       opt.Flags(),
-			Verification:  opt.Verification(),
-		})
+		// winget has no shell form here: the plugin resolves the package
+		// ID and --scope, as on the plain install path.
+		return installPackagesWithPlugin(ctx, opt.Provider, "", opt.Packages(), opt.Flags())
 	}
 	if opt.Provider == types.InstallMethodPlugin {
 		command := opt.InstallCommand()
@@ -1123,8 +1050,8 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		return runPluginCommand(pluginCtx, command)
 	}
 	switch opt.Provider {
-	case "curlpipe":
-		return si.executeCurlPipeInstall(ctx, app, opt)
+	case "curlpipe", "deb", "appimage":
+		return fmt.Errorf("%s option for %s has no url", opt.Provider, app.Name)
 	case "docker":
 		return si.executeDockerInstall(ctx, app, opt)
 	case "dnf", "yum", "pacman", "zypper", "brew", "apk", "emerge", "eopkg", "flatpak", "snap", "xbps", "yay":
@@ -1207,223 +1134,6 @@ func (si *StreamingInstaller) executePackageManagerInstall(ctx context.Context, 
 
 	si.sendLog("INFO", fmt.Sprintf("Installing %s using %s...", app.Name, packageManager))
 	return si.executeCommandStream(ctx, installCmd)
-}
-
-// executeCurlPipeInstall handles curl pipe installations with security validation
-// SECURITY: Now validates URLs against trusted domains before execution
-func (si *StreamingInstaller) executeCurlPipeInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
-	if opt.IsHookDrivenCurlpipe() {
-		si.sendLog("INFO", fmt.Sprintf("Installing %s via install hooks", app.Name))
-		return nil
-	}
-	downloadURL := opt.DownloadURL()
-	// Release archives use the archive installer's own source policy.
-	if installers.IsReleaseArchive(downloadURL) {
-		si.sendLog("INFO", fmt.Sprintf("Installing release archive %s", downloadURL))
-		return installers.InstallReleaseArchive(ctx, releaseArchiveConfig(app, opt))
-	}
-
-	// SECURITY: Validate URL before attempting download
-	if err := validateDownloadURL(downloadURL); err != nil {
-		si.sendLog("ERROR", fmt.Sprintf("URL validation failed for %s: %v", app.Name, err))
-		return fmt.Errorf("URL validation failed: %w", err)
-	}
-
-	si.sendLog("INFO", fmt.Sprintf("Downloading from validated URL: %s", downloadURL))
-
-	// SECURITY ENHANCEMENT: Download-validate-execute pattern instead of direct pipe
-	return si.downloadValidateExecute(ctx, app.Name, downloadURL, opt.Verification())
-}
-
-// downloadValidateExecute implements a safer alternative to curl pipe
-// SECURITY: Downloads script first, validates content, then executes
-func (si *StreamingInstaller) downloadValidateExecute(ctx context.Context, appName, downloadURL string, metadata ...sdk.ArtifactVerification) error {
-	// Create temporary file for script
-	tmpFile, err := si.createTempScript()
-	if err != nil {
-		si.sendLog("ERROR", fmt.Sprintf("Failed to create temporary script file: %v", err))
-		return fmt.Errorf("failed to create temp file: %w", err)
-	}
-	defer si.cleanupTempScript(tmpFile)
-
-	verification := sdk.ArtifactVerification{}
-	if len(metadata) > 0 {
-		verification = metadata[0]
-	}
-	prepared, cleanup, err := installers.PrepareArtifact(ctx, downloadURL, verification)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	if prepared.CachedPath != "" {
-		if err := sdk.CopyCachedArtifact(ctx, prepared.CachedPath, tmpFile); err != nil {
-			return err
-		}
-	} else if err := si.downloadScript(ctx, downloadURL, tmpFile); err != nil {
-		return fmt.Errorf("failed to download script: %w", err)
-	}
-	if si.config.MaxScriptSize > 0 {
-		info, err := os.Stat(tmpFile)
-		if err != nil {
-			return err
-		}
-		if info.Size() > si.config.MaxScriptSize {
-			return fmt.Errorf("script exceeds maximum allowed size of %d bytes", si.config.MaxScriptSize)
-		}
-	}
-	verified, err := sdk.VerifyArtifact(ctx, tmpFile, verification)
-	if err != nil {
-		return fmt.Errorf("download integrity verification failed: %w", err)
-	}
-	si.sendLog("INFO", fmt.Sprintf("Download verification: checksum=%t signature=%t (false means skipped)", verified.ChecksumVerified, verified.SignatureVerified))
-	// Validate script content for basic safety
-	if err := si.validateCachedScript(ctx, appName, downloadURL, tmpFile, verification); err != nil {
-		si.sendLog("ERROR", fmt.Sprintf("Script validation failed: %v", err))
-		return fmt.Errorf("script validation failed: %w", err)
-	}
-
-	// Execute validated script
-	si.sendLog("INFO", fmt.Sprintf("Executing validated script for %s", appName))
-	command := fmt.Sprintf("bash %s", tmpFile)
-	return si.executeCommandStream(ctx, command)
-}
-
-// createTempScript creates a temporary script file with proper permissions
-func (si *StreamingInstaller) createTempScript() (string, error) {
-	tmpFile, err := createSecureTempFile("", "devex-install-*.sh")
-	if err != nil {
-		return "", err
-	}
-
-	// Set execute permissions (in addition to the secure 0600 already set)
-	// #nosec G302 -- Script files need execute permissions
-	if err := os.Chmod(tmpFile.Name(), 0700); err != nil {
-		if closeErr := tmpFile.Close(); closeErr != nil {
-			log.Warn("Failed to close temp file during cleanup", "error", closeErr)
-		}
-		if removeErr := os.Remove(tmpFile.Name()); removeErr != nil {
-			log.Warn("Failed to remove temp file during cleanup", "error", removeErr)
-		}
-		return "", fmt.Errorf("failed to set execute permissions: %w", err)
-	}
-
-	fileName := tmpFile.Name()
-	if closeErr := tmpFile.Close(); closeErr != nil {
-		log.Warn("Failed to close temp file", "error", closeErr)
-	}
-	return fileName, nil
-}
-
-// downloadScript downloads a script from URL to a file
-func (si *StreamingInstaller) downloadScript(ctx context.Context, downloadURL, filepath string) error {
-	si.sendLog("INFO", "Downloading installation script...")
-
-	// Create HTTP client with timeout
-	client := &http.Client{
-		Timeout: si.config.HTTPTimeout,
-	}
-
-	req, err := http.NewRequestWithContext(ctx, "GET", downloadURL, nil)
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("failed to download script: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download failed with status: %s", resp.Status)
-	}
-
-	// Create/open file for writing
-	// #nosec G302 -- Script files need execute permissions
-	file, err := os.OpenFile(filepath, os.O_WRONLY|os.O_TRUNC, 0700)
-	if err != nil {
-		return fmt.Errorf("failed to open temp file: %w", err)
-	}
-	defer file.Close()
-
-	// Copy content with size limit (prevent DoS)
-	_, err = io.CopyN(file, resp.Body, si.config.MaxScriptSize)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("failed to write script: %w", err)
-	}
-
-	si.sendLog("INFO", "Script downloaded successfully")
-	return nil
-}
-
-// validateScriptContent performs basic validation on downloaded scripts
-// SECURITY: Checks for obvious malicious patterns
-func (si *StreamingInstaller) validateScriptContent(filepath string) error {
-	si.sendLog("INFO", "Validating script content...")
-
-	content, err := os.ReadFile(filepath)
-	if err != nil {
-		return fmt.Errorf("failed to read script: %w", err)
-	}
-
-	scriptContent := string(content)
-
-	// Check for dangerous patterns
-	dangerousContentPatterns := []string{
-		"rm -rf /",
-		"dd if=/dev/zero",
-		"format c:",
-		"mkfs.",
-		"fdisk",
-		"/etc/passwd",
-		"/etc/shadow",
-		"curl.*|.*sh",   // Nested curl pipes
-		"wget.*|.*sh",   // Nested wget pipes
-		":(){ :|:& };:", // Fork bomb
-		"chmod 777 /",   // Dangerous permissions
-		"chown root /",  // Dangerous ownership changes
-		"> /dev/sd",     // Writing to disk devices
-		"cryptsetup",    // Disk encryption tools
-		"parted",        // Partition manipulation
-		"mount /dev",    // Mounting devices
-		"/dev/tcp",      // Network backdoors
-	}
-
-	for _, pattern := range dangerousContentPatterns {
-		if strings.Contains(strings.ToLower(scriptContent), strings.ToLower(pattern)) {
-			return fmt.Errorf("script contains potentially dangerous pattern: %s", pattern)
-		}
-	}
-
-	// Basic sanity checks
-	if len(scriptContent) == 0 {
-		return fmt.Errorf("script is empty")
-	}
-
-	if int64(len(content)) > si.config.MaxScriptSize {
-		return fmt.Errorf("script is too large: %d bytes (max: %d)", len(content), si.config.MaxScriptSize)
-	}
-
-	// Check for shebang (optional but good practice)
-	if !strings.HasPrefix(scriptContent, "#!") {
-		si.sendLog("WARN", "Script does not start with shebang - may not be a shell script")
-	}
-
-	si.sendLog("INFO", "Script validation passed")
-	return nil
-}
-
-// cleanupTempScript removes temporary script file
-func (si *StreamingInstaller) cleanupTempScript(filepath string) {
-	if filepath == "" {
-		return
-	}
-
-	if err := os.Remove(filepath); err != nil {
-		si.sendLog("WARN", fmt.Sprintf("Failed to cleanup temp script %s: %v", filepath, err))
-	} else {
-		si.sendLog("DEBUG", fmt.Sprintf("Cleaned up temp script: %s", filepath))
-	}
 }
 
 // executeCommands executes a list of install commands with context cancellation support
@@ -2045,16 +1755,4 @@ func (si *StreamingInstaller) checkAndInstallDependencies(_ context.Context, _ t
 	// re-detect the platform and log three placeholder lines for every app; the
 	// hook stays so callers keep a single place to add real dependency checks.
 	return nil
-}
-
-// releaseArchiveConfig carries the fields a release archive install needs.
-func releaseArchiveConfig(app types.CrossPlatformApp, opt *types.InstallOption) types.AppConfig {
-	return types.AppConfig{
-		BaseConfig:      types.BaseConfig{Name: app.Name},
-		InstallMethod:   opt.Provider,
-		DownloadURL:     opt.DownloadURL(),
-		Verification:    opt.Verification(),
-		InstallDir:      opt.Destination(),
-		InstalledBinary: opt.Verify.Binary,
-	}
 }

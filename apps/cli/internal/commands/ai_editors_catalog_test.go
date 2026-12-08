@@ -151,7 +151,7 @@ var _ = Describe("AI Code Editors catalog", func() {
 				for _, rawOpt := range app.Install {
 					opt := app.ResolvedOption(rawOpt)
 					if opt.Provider == "deb" {
-						Expect(opt.Verification().SHA256).To(MatchRegexp(`^[0-9a-f]{64}$`), name)
+						Expect(opt.Config["verification"]).To(HaveKeyWithValue("sha256", MatchRegexp(`^[0-9a-f]{64}$`)), name)
 					}
 				}
 			}

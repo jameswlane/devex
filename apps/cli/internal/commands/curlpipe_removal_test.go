@@ -20,7 +20,7 @@ import (
 var _ = Describe("Inline curlpipe removal", func() {
 	It("returns the typed manual-removal error with the application name", func() {
 		app := types.CrossPlatformApp{Name: "neovim", Install: []types.InstallOption{{
-			Provider: "curlpipe", Config: map[string]any{"options": map[string]any{"url": "https://example.com/install.sh"}},
+			Provider: "curlpipe", Config: map[string]any{"url": "https://example.com/install.sh"},
 		}}}
 		err := uninstallApplication(&cobra.Command{}, app, nil)
 		var manual *sdk.ManualRemovalRequiredError

@@ -287,7 +287,7 @@ func main() {
 				Provider:     "curlpipe",
 				Scope:        "user",
 				SelfUpdating: true,
-				Config:       map[string]any{"options": map[string]any{"url": "https://claude.ai/install.sh"}},
+				Config:       map[string]any{"url": "https://claude.ai/install.sh"},
 			}},
 		}
 		settings.Terminal.Utilities = append(settings.Terminal.Utilities, claude)

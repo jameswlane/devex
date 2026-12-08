@@ -8,7 +8,6 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"gopkg.in/yaml.v3"
 )
 
@@ -59,11 +58,15 @@ type InstallOption struct {
 	SelfUpdating         bool               `mapstructure:"self_updating" yaml:"self_updating,omitempty" json:"self_updating,omitempty"`
 	DependsOn            []string           `mapstructure:"depends_on" yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
 	Hooks                Hooks              `mapstructure:"hooks" yaml:"hooks,omitempty" json:"hooks,omitempty"`
-	Verify               Verify             `mapstructure:"verify" yaml:"verify,omitempty" json:"verify,omitempty"`
 	SystemRequirements   SystemRequirements `mapstructure:"system_requirements" yaml:"system_requirements,omitempty" json:"system_requirements,omitempty"`
 	ConfigFiles          []ConfigFile       `mapstructure:"config_files" yaml:"config_files,omitempty" json:"config_files,omitempty"`
 	Themes               []Theme            `mapstructure:"themes" yaml:"themes,omitempty" json:"themes,omitempty"`
 	SandboxPrerequisites []string           `mapstructure:"sandbox_prerequisites" yaml:"sandbox_prerequisites,omitempty" json:"sandbox_prerequisites,omitempty"`
+
+	// Verify is the app-level verify block, filled by ResolvedOption. An
+	// install option does not declare its own: download providers name the
+	// executable they install as installed_binary in their provider section.
+	Verify Verify `mapstructure:"-" yaml:"-" json:"-"`
 
 	// Config holds the provider-owned section decoded from the YAML key named
 	// after Provider (for example `apt:`, `brew:`, `curlpipe:`).
@@ -79,7 +82,6 @@ var installOptionBaseKeys = map[string]bool{
 	"self_updating":         true,
 	"depends_on":            true,
 	"hooks":                 true,
-	"verify":                true,
 	"system_requirements":   true,
 	"config_files":          true,
 	"themes":                true,
@@ -95,7 +97,6 @@ type rawInstallOption struct {
 	SelfUpdating         bool               `yaml:"self_updating,omitempty"`
 	DependsOn            []string           `yaml:"depends_on,omitempty"`
 	Hooks                Hooks              `yaml:"hooks,omitempty"`
-	Verify               Verify             `yaml:"verify,omitempty"`
 	SystemRequirements   SystemRequirements `yaml:"system_requirements,omitempty"`
 	ConfigFiles          []ConfigFile       `yaml:"config_files,omitempty"`
 	Themes               []Theme            `yaml:"themes,omitempty"`
@@ -164,7 +165,6 @@ func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
 		SelfUpdating:         raw.SelfUpdating,
 		DependsOn:            raw.DependsOn,
 		Hooks:                raw.Hooks,
-		Verify:               raw.Verify,
 		SystemRequirements:   raw.SystemRequirements,
 		ConfigFiles:          raw.ConfigFiles,
 		Themes:               raw.Themes,
@@ -243,7 +243,6 @@ func (opt InstallOption) MarshalYAML() (any, error) {
 		SelfUpdating:         opt.SelfUpdating,
 		DependsOn:            opt.DependsOn,
 		Hooks:                opt.Hooks,
-		Verify:               opt.Verify,
 		SystemRequirements:   opt.SystemRequirements,
 		ConfigFiles:          opt.ConfigFiles,
 		Themes:               opt.Themes,
@@ -405,38 +404,10 @@ func (opt InstallOption) UninstallCommand() string {
 	return stringValue(opt.optionsMap(), "uninstall_command")
 }
 
-// DownloadURL returns options.url from the provider section.
+// DownloadURL returns the url field of the provider section: the artifact a
+// download provider (curlpipe, deb, appimage) fetches.
 func (opt InstallOption) DownloadURL() string {
-	return stringValue(opt.optionsMap(), "url")
-}
-
-// ExtractPath returns options.extract_path from the provider section.
-func (opt InstallOption) ExtractPath() string {
-	return stringValue(opt.optionsMap(), "extract_path")
-}
-
-// Destination returns options.destination from the provider section.
-func (opt InstallOption) Destination() string {
-	return stringValue(opt.optionsMap(), "destination")
-}
-
-// SetDestination returns a copy of opt with options.destination set to dest
-// without mutating the original provider config map.
-func (opt InstallOption) SetDestination(dest string) InstallOption {
-	copied := opt
-	cfg := make(map[string]any, len(opt.Config)+1)
-	for k, v := range opt.Config {
-		cfg[k] = v
-	}
-	oldOpts := opt.optionsMap()
-	newOpts := make(map[string]any, len(oldOpts)+1)
-	for k, v := range oldOpts {
-		newOpts[k] = v
-	}
-	newOpts["destination"] = dest
-	cfg["options"] = newOpts
-	copied.Config = cfg
-	return copied
+	return stringValue(opt.Config, "url")
 }
 
 // CleanupFiles returns options.cleanup_files from the provider section.
@@ -448,8 +419,13 @@ func (opt InstallOption) CleanupFiles() []string {
 	return stringSliceValue(opts["cleanup_files"])
 }
 
-// InstalledBinary returns opt.Verify.Binary.
+// InstalledBinary returns the executable that shows the app is present: the
+// provider section's installed_binary (which download providers check in
+// is-installed and upgrade) or else the app-level verify.binary.
 func (opt InstallOption) InstalledBinary() string {
+	if binary := stringValue(opt.Config, "installed_binary"); binary != "" {
+		return binary
+	}
 	return opt.Verify.Binary
 }
 
@@ -511,33 +487,6 @@ func MapHasNonEmptyKey(config map[string]any, key string) bool {
 
 func hasProviderSources(config map[string]any) bool {
 	return MapHasSources(config)
-}
-
-// Verification returns options.verification from the provider section.
-func (opt InstallOption) Verification() sdk.ArtifactVerification {
-	opts := opt.optionsMap()
-	if opts == nil {
-		return sdk.ArtifactVerification{}
-	}
-	raw, ok := opts["verification"]
-	if !ok || raw == nil {
-		return sdk.ArtifactVerification{}
-	}
-	if v, ok := raw.(sdk.ArtifactVerification); ok {
-		return v
-	}
-	if v, ok := raw.(*sdk.ArtifactVerification); ok && v != nil {
-		return *v
-	}
-	data, err := yaml.Marshal(raw)
-	if err != nil {
-		return sdk.ArtifactVerification{}
-	}
-	var v sdk.ArtifactVerification
-	if err := yaml.Unmarshal(data, &v); err != nil {
-		return sdk.ArtifactVerification{}
-	}
-	return v
 }
 
 // IsHookDrivenCurlpipe reports whether this option uses curlpipe purely as a

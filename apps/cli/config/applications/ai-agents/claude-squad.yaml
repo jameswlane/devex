@@ -28,14 +28,13 @@ install:
             for tool in tmux git gh; do
               command -v "$tool" >/dev/null 2>&1 || echo "Claude Squad needs $tool at runtime: run 'devex install tmux git \"GitHub CLI\"'."
             done
-    verify:
-      binary: claude-squad
     curlpipe:
+      url: https://github.com/smtg-ai/claude-squad/releases/download/v1.0.20/claude-squad_1.0.20_linux_amd64.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: 42574a4e1700119774f21fb4ced45df4fb1e0bde74a2132e7bca537b050c4863
+      installed_binary: claude-squad
       options:
-        url: https://github.com/smtg-ai/claude-squad/releases/download/v1.0.20/claude-squad_1.0.20_linux_amd64.tar.gz
-        destination: /usr/local/bin
-        verification:
-          sha256: 42574a4e1700119774f21fb4ced45df4fb1e0bde74a2132e7bca537b050c4863
         uninstall_command: |
           set -eu
           SUDO=""
@@ -58,14 +57,13 @@ install:
             for tool in tmux git gh; do
               command -v "$tool" >/dev/null 2>&1 || echo "Claude Squad needs $tool at runtime: run 'devex install tmux git \"GitHub CLI\"'."
             done
-    verify:
-      binary: claude-squad
     curlpipe:
+      url: https://github.com/smtg-ai/claude-squad/releases/download/v1.0.20/claude-squad_1.0.20_linux_arm64.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: 9139d192d77f4d35209f7e6c81beb64264dd78f86933f6b2ef35574b7a8c7102
+      installed_binary: claude-squad
       options:
-        url: https://github.com/smtg-ai/claude-squad/releases/download/v1.0.20/claude-squad_1.0.20_linux_arm64.tar.gz
-        destination: /usr/local/bin
-        verification:
-          sha256: 9139d192d77f4d35209f7e6c81beb64264dd78f86933f6b2ef35574b7a8c7102
         uninstall_command: |
           set -eu
           SUDO=""

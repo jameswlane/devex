@@ -52,7 +52,7 @@ var _ = Describe("Local model runtimes", func() {
 			Expect(app.Default).To(BeFalse())
 			DeferCleanup(types.PinCatalogOSForTesting("linux"))
 			linuxOpt := app.SelectedOption()
-			Expect(linuxOpt.Verify.Binary).To(Equal("/usr/local/bin/ollama"))
+			Expect(linuxOpt.InstalledBinary()).To(Equal("/usr/local/bin/ollama"))
 			Expect(linuxOpt.DownloadURL()).NotTo(ContainSubstring("install.sh"))
 			Expect(linuxOpt.InstallCommand()).NotTo(ContainSubstring("install.sh"))
 			Expect(linuxOpt.Hooks.PostInstall).NotTo(BeEmpty())

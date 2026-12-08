@@ -44,7 +44,7 @@ var _ = Describe("Installed binary detection", func() {
 		writeExecutable(pathDir, "mise", 0o755)
 		app := scriptApp(types.InstallOption{
 			Verify: types.Verify{Binary: "mise"},
-			Config: map[string]any{"options": map[string]any{"url": "https://mise.run"}},
+			Config: map[string]any{"url": "https://mise.run"},
 		})
 		Expect(InstalledApps(context.Background(), []types.CrossPlatformApp{app})).To(HaveKey("tool"))
 	})
@@ -55,7 +55,7 @@ var _ = Describe("Installed binary detection", func() {
 		Expect(InstalledApps(context.Background(), []types.CrossPlatformApp{app})).To(HaveKey("tool"))
 	})
 
-	It("checks the app's destination and declared path entries", func() {
+	It("checks the option's installed_binary path and declared path entries", func() {
 		appImageName := "Tool.AppImage"
 		if runtime.GOOS == "windows" {
 			appImageName = "Tool.exe"
@@ -64,8 +64,7 @@ var _ = Describe("Installed binary detection", func() {
 		writeExecutable(filepath.Join(home, "opt", "tool", "bin"), "nvim", 0o755)
 		appimage := scriptApp(types.InstallOption{
 			Provider: "appimage",
-			Verify:   types.Verify{Binary: appImageName},
-			Config:   map[string]any{"options": map[string]any{"destination": "~/Applications/"}},
+			Config:   map[string]any{"installed_binary": "~/Applications/" + appImageName},
 		})
 		tarball := scriptApp(types.InstallOption{
 			Verify: types.Verify{Binary: "nvim"},
@@ -97,7 +96,7 @@ var _ = Describe("Installed binary detection", func() {
 
 	It("leaves script apps without a declared executable in the plan", func() {
 		writeExecutable(pathDir, "tool", 0o755)
-		app := scriptApp(types.InstallOption{Config: map[string]any{"options": map[string]any{"url": "https://example.com/install.sh"}}})
+		app := scriptApp(types.InstallOption{Config: map[string]any{"url": "https://example.com/install.sh"}})
 		Expect(InstalledApps(context.Background(), []types.CrossPlatformApp{app})).NotTo(HaveKey("tool"))
 	})
 })

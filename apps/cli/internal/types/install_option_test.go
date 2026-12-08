@@ -193,9 +193,9 @@ install:
 			app := types.CrossPlatformApp{
 				Name: "tool",
 				Install: []types.InstallOption{
-					{Provider: "curlpipe", Platforms: []string{"linux/amd64"}, Config: map[string]any{"options": map[string]any{"url": "https://example.invalid/amd64.tar.gz"}}},
-					{Provider: "curlpipe", Platforms: []string{"linux/arm64"}, Config: map[string]any{"options": map[string]any{"url": "https://example.invalid/arm64.tar.gz"}}},
-					{Provider: "curlpipe", Platforms: []string{"macos"}, Config: map[string]any{"options": map[string]any{"url": "https://example.invalid/macos.sh"}}},
+					{Provider: "curlpipe", Platforms: []string{"linux/amd64"}, Config: map[string]any{"url": "https://example.invalid/amd64.tar.gz"}},
+					{Provider: "curlpipe", Platforms: []string{"linux/arm64"}, Config: map[string]any{"url": "https://example.invalid/arm64.tar.gz"}},
+					{Provider: "curlpipe", Platforms: []string{"macos"}, Config: map[string]any{"url": "https://example.invalid/macos.sh"}},
 				},
 			}
 			Expect(app.Validate()).To(Succeed())
@@ -244,7 +244,7 @@ install:
 						ConfigFiles:          []types.ConfigFile{{Source: "opt.conf", Destination: "~/.editor-opt"}},
 						Themes:               []types.Theme{{Name: "light"}},
 						SandboxPrerequisites: []string{"socat"},
-						Config:               map[string]any{"options": map[string]any{"url": "https://example.invalid/editor.tar.gz"}},
+						Config:               map[string]any{"url": "https://example.invalid/editor.tar.gz"},
 					},
 				},
 			}
@@ -284,16 +284,13 @@ install:
           uri: https://example.invalid
           suites: [stable]
           components: [main]
+      url: https://example.invalid/sample.tar.gz
+      installed_binary: sample
       options:
         flags: [--user]
         uninstall_command: sample-rm
-        url: https://example.invalid/sample.tar.gz
         tap: example/tap
-        extract_path: /opt/sample
-        destination: /tmp/sample.tar.gz
         cleanup_files: [/tmp/sample.tar.gz]
-        verification:
-          sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 `
 			var app types.CrossPlatformApp
 			Expect(yaml.Unmarshal([]byte(raw), &app)).To(Succeed())
@@ -302,16 +299,9 @@ install:
 			Expect(opt.Flags()).To(Equal([]string{"--user"}))
 			Expect(opt.UninstallCommand()).To(Equal("sample-rm"))
 			Expect(opt.DownloadURL()).To(Equal("https://example.invalid/sample.tar.gz"))
-			Expect(opt.ExtractPath()).To(Equal("/opt/sample"))
-			Expect(opt.Destination()).To(Equal("/tmp/sample.tar.gz"))
+			Expect(opt.InstalledBinary()).To(Equal("sample"))
 			Expect(opt.CleanupFiles()).To(Equal([]string{"/tmp/sample.tar.gz"}))
-			Expect(opt.Verification().SHA256).To(Equal("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
 			Expect(opt.HasProviderSources()).To(BeTrue())
-
-			// SetDestination returns a copy without mutating the original.
-			updated := opt.SetDestination("/var/tmp/other.tar.gz")
-			Expect(updated.Destination()).To(Equal("/var/tmp/other.tar.gz"))
-			Expect(opt.Destination()).To(Equal("/tmp/sample.tar.gz"))
 		})
 	})
 

@@ -22,8 +22,9 @@ install:
       - Bubblewrap
       - socat
     curlpipe:
+      url: https://claude.ai/install.sh
+      installed_binary: claude
       options:
-        url: https://claude.ai/install.sh
         uninstall_command: rm -f "$HOME/.local/bin/claude" && rm -rf "$HOME/.local/share/claude"
   - provider: brew
     platforms: [macos]

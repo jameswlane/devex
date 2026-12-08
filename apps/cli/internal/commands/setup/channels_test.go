@@ -34,7 +34,7 @@ func channelSetupSettings(homeDir string) config.CrossPlatformSettings {
 						Platforms: []string{"linux"},
 						Official:  true,
 						Scope:     "user",
-						Config:    map[string]any{"options": map[string]any{"url": "https://code.kimi.com/kimi-code/install.sh"}},
+						Config:    map[string]any{"url": "https://code.kimi.com/kimi-code/install.sh"},
 					},
 					{
 						Provider:  "mise",
@@ -179,7 +179,7 @@ var _ = Describe("Setup TUI Install Channels", func() {
 				Official:             true,
 				Scope:                "user",
 				SandboxPrerequisites: []string{"Kimi Code"},
-				Config:               map[string]any{"options": map[string]any{"url": "https://example.invalid/install.sh"}},
+				Config:               map[string]any{"url": "https://example.invalid/install.sh"},
 			}},
 		})
 		model := NewSetupModel(repo, settings, plat)

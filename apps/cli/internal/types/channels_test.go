@@ -29,13 +29,13 @@ var _ = Describe("Application install channels", func() {
 						Provider:  "curlpipe",
 						Official:  true,
 						Platforms: []string{"linux/amd64"},
-						Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/squad_amd64.tar.gz"}},
+						Config:    map[string]any{"url": "https://example.invalid/squad_amd64.tar.gz"},
 					},
 					{
 						Provider:  "curlpipe",
 						Official:  true,
 						Platforms: []string{"linux/arm64"},
-						Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/squad_arm64.tar.gz"}},
+						Config:    map[string]any{"url": "https://example.invalid/squad_arm64.tar.gz"},
 					},
 					{
 						Provider:  "mise",
@@ -101,7 +101,7 @@ var _ = Describe("Application install channels", func() {
 					Provider:  "curlpipe",
 					Official:  true,
 					Platforms: []string{"linux"},
-					Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/install.sh"}},
+					Config:    map[string]any{"url": "https://example.invalid/install.sh"},
 				},
 				{
 					Provider:  "mise",

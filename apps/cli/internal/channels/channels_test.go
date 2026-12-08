@@ -37,7 +37,7 @@ var _ = Describe("Channel resolution", func() {
 					Provider:  "curlpipe",
 					Official:  true,
 					Platforms: []string{"linux"},
-					Config:    map[string]any{"options": map[string]any{"url": "https://code.kimi.com/kimi-code/install.sh"}},
+					Config:    map[string]any{"url": "https://code.kimi.com/kimi-code/install.sh"},
 				},
 				{
 					Provider:  "mise",
@@ -297,35 +297,6 @@ var _ = Describe("Channel resolution", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(found).To(BeTrue())
 			Expect(definition.SelectedOption().InstallCommand()).To(Equal("old-git"))
-		})
-
-		It("fills a destination the catalog added after the saved definition was recorded (#653)", func() {
-			agent := func(destination string) types.CrossPlatformApp {
-				opts := map[string]any{"url": "https://example.com/install.sh"}
-				if destination != "" {
-					opts["destination"] = destination
-				}
-				return types.CrossPlatformApp{
-					Name:   "Agent",
-					Verify: types.Verify{Binary: "agent"},
-					Install: []types.InstallOption{{
-						Provider:  "curlpipe",
-						Official:  true,
-						Platforms: []string{"linux"},
-						Config:    map[string]any{"options": opts},
-					}},
-				}
-			}
-			repo := mocks.NewMockRepository()
-			data, err := json.Marshal(agent(""))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(repo.Set("installed-app-definition:agent", string(data))).To(Succeed())
-			Expect(repo.Set(inventory.ReceiptKey("Agent"), `{"manager":"curlpipe","channel":"curlpipe"}`)).To(Succeed())
-
-			definition, found, err := channels.StatusDefinition(repo, agent("~/.agent/bin"), true, "Agent")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(found).To(BeTrue())
-			Expect(definition.SelectedOption().Destination()).To(Equal("~/.agent/bin"))
 		})
 
 		It("reports a recorded channel that neither the saved definition nor the catalog has as unresolved (M4)", func() {

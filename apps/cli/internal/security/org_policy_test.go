@@ -149,12 +149,12 @@ var _ = Describe("Organization policy", func() {
 			app := types.CrossPlatformApp{Name: "app", Install: []types.InstallOption{{
 				Provider: "curlpipe",
 				Hooks:    types.Hooks{PreInstall: []types.InstallCommand{{Shell: "echo allowed"}}},
-				Config:   map[string]any{"options": map[string]any{"url": "https://packages.example/app/install.sh"}},
+				Config:   map[string]any{"url": "https://packages.example/app/install.sh"},
 			}}}
 			Expect(policy.CheckApp(app)).To(Succeed())
-			app.Install[0].Config = map[string]any{"options": map[string]any{"url": "https://packages.example/blocked/install.sh"}}
+			app.Install[0].Config = map[string]any{"url": "https://packages.example/blocked/install.sh"}
 			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.deny")))
-			app.Install[0].Config = map[string]any{"options": map[string]any{"url": "https://evil.example/install.sh"}}
+			app.Install[0].Config = map[string]any{"url": "https://evil.example/install.sh"}
 			Expect(policy.CheckApp(app)).To(MatchError(ContainSubstring("sources.allow")))
 			Expect(policy.CheckHook("echo forbidden", sdk.ScopeUser)).To(MatchError(ContainSubstring("security.deny_commands")))
 			Expect(policy.CheckHook("echo ok", sdk.ScopeSystem)).To(MatchError(ContainSubstring("privilege.max_scope")))

@@ -4,6 +4,10 @@ category: Dependency
 default: false
 desktop_environments:
   - all
+# RHEL and CentOS ship curl-minimal, which conflicts with the full curl
+# package; an existing curl executable satisfies the dependency.
+verify:
+  binary: curl
 install:
   - provider: apt
     platforms: [debian, ubuntu]
@@ -15,10 +19,6 @@ install:
   - provider: dnf
     platforms: [fedora, centos, rhel]
     official: true
-    # RHEL and CentOS ship curl-minimal, which conflicts with the full curl
-    # package; an existing curl executable satisfies the dependency.
-    verify:
-      binary: curl
     dnf:
       packages: [curl]
       options:

@@ -12,33 +12,29 @@ install:
   - provider: curlpipe
     platforms: [debian@<13/amd64, ubuntu@<25.10/amd64, linux/amd64]
     official: true
-    verify:
-      binary: lazygit
     system_requirements:
       git_version: '>=2.0'
       required_commands:
         - git
     curlpipe:
-      options:
-        url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_x86_64.tar.gz
-        destination: /usr/local/bin
-        verification:
-          sha256: 0a23f429a95f0d09db298b3c291536d818de066aa5a85c255806f0490ff6656b
+      url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_x86_64.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: 0a23f429a95f0d09db298b3c291536d818de066aa5a85c255806f0490ff6656b
+      installed_binary: lazygit
   - provider: curlpipe
     platforms: [debian@<13/arm64, ubuntu@<25.10/arm64, linux/arm64]
     official: true
-    verify:
-      binary: lazygit
     system_requirements:
       git_version: '>=2.0'
       required_commands:
         - git
     curlpipe:
-      options:
-        url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_arm64.tar.gz
-        destination: /usr/local/bin
-        verification:
-          sha256: ac0b48237f3d0283813e7154ec063237e519532feb0470c0881a1793ee78fd42
+      url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_arm64.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: ac0b48237f3d0283813e7154ec063237e519532feb0470c0881a1793ee78fd42
+      installed_binary: lazygit
   - provider: apt
     platforms: [debian@>=13, ubuntu@>=25.10]
     official: true

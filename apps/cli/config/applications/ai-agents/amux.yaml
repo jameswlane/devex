@@ -93,6 +93,7 @@ install:
               echo "On a systemd host, enable it with: systemctl --user enable --now amux-server.service"
             fi
     curlpipe:
+      installed_binary: amux-server-rs
       options:
         uninstall_command: |
           set -eu
@@ -153,6 +154,7 @@ install:
             echo "amux built and installed to $bin_dir/amux-server-rs and $bin_dir/amux-rs."
             echo "Run it with: $bin_dir/amux-server-rs (binds 127.0.0.1:8824 unless you set AMUX_RS_BIND)."
     curlpipe:
+      installed_binary: amux-server-rs
       options:
         uninstall_command: |
           set -eu

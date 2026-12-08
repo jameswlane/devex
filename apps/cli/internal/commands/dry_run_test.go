@@ -257,7 +257,7 @@ var _ = Describe("Mutation-free command previews", func() {
 			Name: "preview-app",
 			Install: []types.InstallOption{{
 				Provider: "curlpipe",
-				Config:   map[string]any{"options": map[string]any{"url": "https://example.com/install.sh"}},
+				Config:   map[string]any{"url": "https://example.com/install.sh"},
 			}},
 		})
 		Expect(err).NotTo(HaveOccurred())

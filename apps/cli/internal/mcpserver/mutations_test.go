@@ -389,7 +389,7 @@ var _ = Describe("MCP mutating tools", func() {
 							Provider:  "curlpipe",
 							Official:  true,
 							Platforms: []string{"linux"},
-							Config:    map[string]any{"options": map[string]any{"url": "https://example.invalid/codex.sh"}},
+							Config:    map[string]any{"url": "https://example.invalid/codex.sh"},
 						},
 						{
 							Provider:  "mise",

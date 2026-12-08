@@ -133,7 +133,7 @@ var _ = Describe("Application graph validation", func() {
 	It("validates that sandbox_prerequisites resolve to catalog applications", func() {
 		bwrap := linuxApp("Bubblewrap", "apt", "bubblewrap")
 		agent := linuxApp("Claude Code", "curlpipe", "")
-		agent.Install[0].Config = map[string]any{"options": map[string]any{"url": "https://claude.ai/install.sh"}}
+		agent.Install[0].Config = map[string]any{"url": "https://claude.ai/install.sh"}
 		agent.Install[0].SandboxPrerequisites = []string{"Bubblewrap", "missing-prereq", "", "Claude Code"}
 
 		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{bwrap, agent})

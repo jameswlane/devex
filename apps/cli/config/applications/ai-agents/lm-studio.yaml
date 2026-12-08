@@ -10,20 +10,17 @@ install:
     official: true
     deb:
       packages: [lm-studio]
+      url: https://lmstudio.ai/download/latest/linux/x64?format=deb
       options:
-        url: https://lmstudio.ai/download/latest/linux/x64?format=deb
         uninstall_command: lm-studio
   - provider: appimage
     platforms: [linux/amd64]
     official: true
-    verify:
-      binary: LM-Studio.AppImage
     appimage:
-      packages: ['https://lmstudio.ai/download/latest/linux/x64', LM-Studio.AppImage]
+      url: https://lmstudio.ai/download/latest/linux/x64
+      installed_binary: LM-Studio.AppImage
+      gui: true
       options:
-        flags: [--gui]
-        url: https://lmstudio.ai/download/latest/linux/x64
-        destination: ~/Applications/
         uninstall_command: LM-Studio.AppImage
   - provider: brew
     platforms: [macos]

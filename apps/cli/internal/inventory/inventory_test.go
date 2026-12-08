@@ -386,7 +386,7 @@ var _ = Describe("Inventory", func() {
 			repo = fakeRepo{apps: []string{"fastfetch"}, definitions: map[string]types.CrossPlatformApp{
 				"fastfetch": {Name: "fastfetch", Install: []types.InstallOption{{
 					Provider: "deb", Platforms: []string{"linux"},
-					Config: map[string]any{"packages": []string{"fastfetch"}, "options": map[string]any{"url": "https://example.invalid/fastfetch.deb"}},
+					Config: map[string]any{"packages": []string{"fastfetch"}, "url": "https://example.invalid/fastfetch.deb"},
 				}}},
 			}}
 			result, err := inventory.Build(context.Background(), repo, options)

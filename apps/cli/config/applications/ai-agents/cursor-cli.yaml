@@ -41,8 +41,9 @@ install:
               esac
             fi
     curlpipe:
+      url: https://cursor.com/install
+      installed_binary: cursor-agent
       options:
-        url: https://cursor.com/install
         uninstall_command: case "$(readlink "$HOME/.local/bin/agent" 2>/dev/null || true)" in "$HOME"/.local/share/cursor-agent/*) rm -f "$HOME/.local/bin/agent" || exit 1 ;; esac; rm -f "$HOME/.local/bin/cursor-agent" && rm -rf "$HOME/.local/share/cursor-agent"
   # Community Homebrew cask: https://formulae.brew.sh/cask/cursor-cli
   - provider: brew

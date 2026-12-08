@@ -21,11 +21,10 @@ install:
     official: true
     scope: user
     self_updating: true
-    verify:
-      binary: droid
     curlpipe:
+      url: https://app.factory.ai/cli
+      installed_binary: droid
       options:
-        url: https://app.factory.ai/cli
         uninstall_command: rm -f "$HOME/.local/bin/droid"
   - provider: brew
     platforms: [macos]

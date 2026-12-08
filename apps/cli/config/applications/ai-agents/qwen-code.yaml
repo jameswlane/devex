@@ -23,11 +23,10 @@ install:
     official: true
     scope: user
     self_updating: true
-    verify:
-      binary: qwen
     curlpipe:
+      url: https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh
+      installed_binary: qwen
       options:
-        url: https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh
         uninstall_command: rm -f "$HOME/.local/bin/qwen" && rm -rf "$HOME/.local/lib/qwen-code"
   # QwenLM documents a native PowerShell installer for Windows; DevEx's curlpipe runs scripts with bash, so Windows uses the
   # vendor's npm package through mise.

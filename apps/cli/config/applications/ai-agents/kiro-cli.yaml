@@ -31,8 +31,9 @@ install:
     scope: user
     self_updating: true
     curlpipe:
+      url: https://cli.kiro.dev/install
+      installed_binary: kiro-cli
       options:
-        url: https://cli.kiro.dev/install
         uninstall_command: rm -f "$HOME/.local/bin/kiro-cli" "$HOME/.local/bin/kiro-cli-chat"
   # Community Homebrew cask: https://formulae.brew.sh/cask/kiro-cli
   - provider: brew

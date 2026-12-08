@@ -156,7 +156,7 @@ var _ = Describe("Desktop application selection", func() {
 				Provider:  "curlpipe",
 				Platforms: []string{"linux"},
 				Scope:     "user",
-				Config:    map[string]any{"options": map[string]any{"url": "https://zed.dev/install.sh"}},
+				Config:    map[string]any{"url": "https://zed.dev/install.sh"},
 			}},
 		}
 		windsurf := types.CrossPlatformApp{

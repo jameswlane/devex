@@ -13,8 +13,8 @@ install:
         - shell: export PATH=$PATH:/usr/bin:/usr/local/bin && hash -r
     deb:
       packages: [fastfetch]
+      url: https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb
       options:
-        url: https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb
         uninstall_command: fastfetch
   - provider: deb
     platforms: [debian@>=11/arm64, ubuntu@>=20.04/arm64]
@@ -24,8 +24,8 @@ install:
         - shell: export PATH=$PATH:/usr/bin:/usr/local/bin && hash -r
     deb:
       packages: [fastfetch]
+      url: https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-aarch64.deb
       options:
-        url: https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-aarch64.deb
         uninstall_command: fastfetch
   - provider: apt
     platforms: [debian@>=13]

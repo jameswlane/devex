@@ -9,6 +9,7 @@ install:
   - provider: deb
     platforms: [linux]
     deb:
-      packages: ['https://proton.me/download/mail/linux/1.2.4/ProtonMail-desktop-beta.deb']
+      packages: [protonmail-desktop-beta]
+      url: https://proton.me/download/mail/linux/1.2.4/ProtonMail-desktop-beta.deb
       options:
         uninstall_command: sudo apt remove protonmail-desktop-beta

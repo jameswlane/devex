@@ -192,7 +192,7 @@ type maintenanceGroupKey struct {
 
 func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]packageMaintenanceOperation, []string, []error) {
 	grouped := map[maintenanceGroupKey][]string{}
-	structured := map[string][]json.RawMessage{}
+	structured := map[maintenanceGroupKey][]json.RawMessage{}
 	var skipped []string
 	var failures []error
 	for _, app := range apps {
@@ -207,7 +207,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			supported = true
 		case "apk", "emerge":
 			supported = action == "update"
-		case "snap", "nixpkgs", "mas", "mise", "curlpipe":
+		case "snap", "nixpkgs", "mas", "mise", "curlpipe", "deb", "appimage":
 			supported = action == "upgrade"
 		}
 		if !supported {
@@ -218,21 +218,31 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			grouped[maintenanceGroupKey{manager: opt.Provider}] = nil
 			continue
 		}
+		if opt.IsHookDrivenCurlpipe() {
+			failures = append(failures, fmt.Errorf("%s: install hooks have no upgrade step; reinstall it with devex install", app.Name))
+			continue
+		}
 		if opt.Provider != "apt" && types.HasStructuredProviderFields(opt.Config) {
 			raw, err := installers.BuildProviderItem(app.Name, opt.Config)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 				continue
 			}
+			// Download providers decide from the artifact pin whether the
+			// catalog entry changed and reinstall only then.
 			key := maintenanceGroupKey{manager: opt.Provider}
+			if opt.Scope == "user" {
+				key.scope = "--user"
+			}
 			grouped[key] = append(grouped[key], app.Name)
-			structured[opt.Provider] = append(structured[opt.Provider], raw)
+			structured[key] = append(structured[key], raw)
+			continue
+		}
+		if opt.Provider == "curlpipe" || opt.Provider == "deb" || opt.Provider == "appimage" {
+			failures = append(failures, fmt.Errorf("%s: the %s option has no url to upgrade from", app.Name, opt.Provider))
 			continue
 		}
 		packages, scope, err := maintenancePackages(opt)
-		if opt.Provider == "curlpipe" {
-			packages, scope, err = reinstallTargets(opt)
-		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 			continue
@@ -267,11 +277,6 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 	plan := make([]packageMaintenanceOperation, 0, len(keys))
 	for _, key := range keys {
 		command := action
-		if key.manager == "curlpipe" && action == "upgrade" {
-			// Install scripts fetch the newest release, so running the
-			// script again is the vendor's documented upgrade.
-			command = sdk.CommandInstall
-		}
 		args := []string{command}
 		scope := ""
 		if key.scope != "" {
@@ -297,7 +302,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			packages: pkgs,
 			scope:    scope,
 			args:     args,
-			items:    structured[key.manager],
+			items:    structured[key],
 		})
 	}
 	return plan, skipped, failures
@@ -366,33 +371,6 @@ func maintenancePackages(opt types.InstallOption) ([]string, string, error) {
 	default:
 		return request.Packages, "", nil
 	}
-}
-
-// reinstallTargets names what a curlpipe upgrade acts on: the install script
-// URL. A script pinned by checksum would install the same release again, and a
-// hook-driven entry has no script to run, so both are refused.
-func reinstallTargets(opt types.InstallOption) ([]string, string, error) {
-	if opt.IsHookDrivenCurlpipe() {
-		return nil, "", fmt.Errorf("install hooks have no upgrade step; reinstall it with devex install")
-	}
-	if viper.GetBool("offline") {
-		return nil, "", fmt.Errorf("rerunning the install script needs the network; retry without --offline")
-	}
-	if len(opt.Verification().Arguments()) > 0 {
-		return nil, "", fmt.Errorf("the install script is pinned by checksum; upgrade it by updating the catalog entry")
-	}
-	target := opt.DownloadURL()
-	if target == "" {
-		target = strings.TrimSpace(opt.InstallCommand())
-	}
-	if target == "" || strings.ContainsAny(target, " \t") {
-		return nil, "", fmt.Errorf("no single install script URL configured")
-	}
-	scope := ""
-	if opt.Scope == "user" {
-		scope = "--user"
-	}
-	return []string{target}, scope, nil
 }
 
 // maintenanceNativeCommands documents the audited plugin contracts.

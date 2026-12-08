@@ -24,6 +24,7 @@ install:
     scope: user
     self_updating: true
     curlpipe:
+      url: https://ai.snowflake.com/static/cc-scripts/install.sh
+      installed_binary: cortex
       options:
-        url: https://ai.snowflake.com/static/cc-scripts/install.sh
         uninstall_command: rm -f "$HOME/.local/bin/cortex" && rm -rf "$HOME/.local/share/cortex"
