@@ -111,7 +111,7 @@ var _ = Describe("Add dependency planning", func() {
 	It("rejects invalid methods in resolved dependencies", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor", "git"), app("git")}
 		settings.ApplicationOverrides[1].Install[0].Provider = "typo"
-		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("unknown install method")))
+		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring(`unknown provider "typo"`)))
 		unchanged()
 	})
 	It("rejects cycles before changing files or history", func() {

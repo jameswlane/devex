@@ -1,0 +1,115 @@
+package providers_test
+
+import (
+	"os"
+	"path/filepath"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+func manifest(name, kind string, platforms []string, provides, roles, requires []string) sdk.PluginMetadata {
+	return sdk.PluginMetadata{
+		PluginInfo: sdk.PluginInfo{Name: name, Provides: provides, Roles: roles, Requires: requires},
+		Platforms:  platforms,
+		Type:       kind,
+	}
+}
+
+var _ = Describe("Providers from plugin manifests (#865)", func() {
+	It("derives providers from package-manager manifests only", func() {
+		index := map[string]sdk.PluginMetadata{
+			"package-manager-fakepm": manifest("package-manager-fakepm", "package-manager", []string{"linux", "darwin"}, []string{"FakePM"}, []string{"system-packages"}, []string{"fakepm-cli"}),
+			"desktop-gnome":          manifest("desktop-gnome", "desktop", []string{"linux"}, []string{"gnome"}, []string{"desktop"}, nil),
+		}
+		built := providers.Build(index, nil)
+		Expect(built).To(HaveLen(1))
+		Expect(built["fakepm"]).To(Equal(providers.Provider{
+			Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux", "macos"},
+			Roles: []string{"system-packages"}, Requires: []string{"fakepm-cli"},
+		}))
+	})
+
+	It("lets an installed plugin's declarations win and keeps the registry's for what it leaves out", func() {
+		index := map[string]sdk.PluginMetadata{
+			"package-manager-mise": manifest("package-manager-mise", "package-manager", []string{"linux", "macos", "windows"}, []string{"mise"}, []string{"runtimes"}, []string{"mise"}),
+		}
+		// --plugin-info reports no type or platforms; an older release no requires.
+		installed := map[string]sdk.PluginMetadata{
+			"package-manager-mise":  manifest("package-manager-mise", "", nil, []string{"mise"}, []string{"runtimes", "js-packages"}, nil),
+			"package-manager-local": manifest("package-manager-local", "", nil, []string{"local"}, nil, nil),
+		}
+		built := providers.Build(index, installed)
+		Expect(built["mise"].Roles).To(Equal([]string{"runtimes", "js-packages"}))
+		Expect(built["mise"].Requires).To(Equal([]string{"mise"}))
+		Expect(built["mise"].Platforms).To(Equal([]string{"linux", "macos", "windows"}))
+		Expect(built).To(HaveKey("local"), "a plugin only installed locally still provides")
+	})
+
+	It("takes a provider only from the plugin its name dispatches to", func() {
+		index := map[string]sdk.PluginMetadata{
+			"package-manager-foo": manifest("package-manager-foo", "package-manager", []string{"linux"}, []string{"foo", "bar"}, nil, nil),
+		}
+		// --plugin-info reports no type, so a tool plugin's provides must not
+		// become install providers.
+		installed := map[string]sdk.PluginMetadata{
+			"tool-git": manifest("tool-git", "", nil, []string{"git"}, nil, nil),
+		}
+		built := providers.Build(index, installed)
+		Expect(built).To(HaveKey("foo"))
+		Expect(built).NotTo(HaveKey("bar"), "installs would dispatch bar to package-manager-bar")
+		Expect(built).NotTo(HaveKey("git"))
+	})
+
+	It("names an unknown provider and the known ones", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Platforms: []string{"linux"}}))
+		_, ok := providers.Lookup("chocolatey")
+		Expect(ok).To(BeFalse())
+		Expect(providers.Unknown("chocolatey")).To(MatchError(`unknown provider "chocolatey": no plugin manifest declares it; known providers: apt`))
+		_, ok = providers.Lookup("APT")
+		Expect(ok).To(BeFalse(), "installs would look for package-manager-APT")
+
+		Expect(providers.Known()).To(BeTrue())
+		DeferCleanup(providers.PinForTesting())
+		Expect(providers.Known()).To(BeFalse(), "no manifest declares a provider")
+	})
+
+	It("reads the index once, through the loader, on the first lookup", func() {
+		calls := 0
+		providers.SetIndexLoader(func() (map[string]sdk.PluginMetadata, error) {
+			calls++
+			return map[string]sdk.PluginMetadata{
+				"package-manager-fakepm": manifest("package-manager-fakepm", "package-manager", []string{"linux"}, []string{"fakepm"}, []string{"system-packages"}, nil),
+			}, nil
+		})
+		DeferCleanup(func() { providers.SetIndexLoader(nil); providers.SetIndex(nil) })
+		Expect(providers.Names()).To(Equal([]string{"fakepm"}))
+		Expect(providers.HasRole("fakepm", "System-Packages")).To(BeTrue())
+		Expect(providers.WithRole("system-packages")).To(Equal([]string{"fakepm"}))
+		Expect(calls).To(Equal(1))
+	})
+
+	It("reads metadata.yaml files as manifests", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(dir, "package-manager-fakepm"), 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "package-manager-fakepm", "metadata.yaml"), []byte(`name: package-manager-fakepm
+type: package-manager
+api_version: 2
+platforms:
+  linux: {distros: []}
+  darwin: {distros: []}
+provides: [fakepm]
+roles: [system-packages]
+requires: [fakepm-cli]
+`), 0o600)).To(Succeed())
+		manifests, err := providers.ReadMetadataDir(dir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(providers.Build(manifests, nil)).To(HaveKeyWithValue("fakepm", providers.Provider{
+			Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux", "macos"},
+			Roles: []string{"system-packages"}, Requires: []string{"fakepm-cli"},
+		}))
+	})
+})

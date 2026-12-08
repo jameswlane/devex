@@ -120,6 +120,12 @@ model Plugin {
   // Plugin SDK metadata
   sdkVersion    String?  @db.VarChar(50) // Compatible SDK version
   apiVersion    String?  @db.VarChar(50) // Plugin API version
+  // Provider metadata from metadata.yaml: the install providers the plugin
+  // provides, the stack roles they fill and the catalog apps that install
+  // their own tool. The CLI reads providers from these, not from a list.
+  provides      String[] @default([])
+  roles         String[] @default([])
+  requires      String[] @default([])
   dependencies  String[] @default([])    // Plugin dependencies
   conflicts     String[] @default([])    // Conflicting plugins
 
@@ -162,6 +168,9 @@ model PluginVersion {
   commitSha    String?  @db.VarChar(64)
   sdkVersion   String?  @db.VarChar(50)
   apiVersion   String?  @db.VarChar(50)
+  provides     String[] @default([])
+  roles        String[] @default([])
+  requires     String[] @default([])
   source       String   @default("webhook") @db.VarChar(20) // webhook | sync
   publishedAt  DateTime @default(now())
   createdAt    DateTime @default(now())

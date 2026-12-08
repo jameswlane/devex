@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -95,7 +96,10 @@ var _ = Describe("Provider requirements (#862)", func() {
 
 	It("takes the requirement from the provider, not from the catalog entry", func() {
 		pin("linux", ubuntu)
-		DeferCleanup(types.PinProviderRequirementsForTesting(map[string][]string{}))
+		// A mise plugin whose manifest requires nothing.
+		DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{
+			Name: "mise", Plugin: "package-manager-mise", Platforms: []string{"linux", "macos", "windows"}, Roles: []string{"runtimes"},
+		}))
 		Expect(selection("Node.js")).To(Equal([]string{"Node.js"}))
 	})
 
@@ -140,27 +144,6 @@ var _ = Describe("Provider requirements (#862)", func() {
 		}
 	})
 
-	It("mirrors the first-party plugins' manifest requires", func() {
-		packages := filepath.Join("..", "..", "..", "..", "packages")
-		manifests, err := filepath.Glob(filepath.Join(packages, "package-manager-*", "metadata.yaml"))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(manifests).NotTo(BeEmpty())
-		declared := map[string][]string{}
-		for _, path := range manifests {
-			data, err := os.ReadFile(path)
-			Expect(err).NotTo(HaveOccurred())
-			var manifest struct {
-				Requires []string `yaml:"requires"`
-			}
-			Expect(yaml.Unmarshal(data, &manifest)).To(Succeed(), path)
-			if len(manifest.Requires) > 0 {
-				provider := strings.TrimPrefix(filepath.Base(filepath.Dir(path)), "package-manager-")
-				declared[provider] = manifest.Requires
-			}
-		}
-		Expect(types.ProviderRequirementsForTesting()).To(Equal(declared))
-	})
-
 	Describe("uninstall", func() {
 		var (
 			repo *mocks.MockRepository
@@ -190,6 +173,28 @@ var _ = Describe("Provider requirements (#862)", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(out.String()).To(ContainSubstring("mise is still used to install Node.js"))
 			Expect(out.String()).NotTo(ContainSubstring("Would uninstall mise"))
+		})
+
+		It("keeps mise while Node.js installs through it even with no plugin metadata", func() {
+			DeferCleanup(providers.PinForTesting())
+			err := run(true, "--app", "mise")
+			Expect(err).To(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("mise is still used to install Node.js"))
+		})
+
+		It("keeps mise when the cached metadata describes other providers but not mise", func() {
+			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Platforms: []string{"linux"}}))
+			err := run(true, "--app", "mise")
+			Expect(err).To(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("mise is still used to install Node.js"))
+		})
+
+		It("removes Docker after PostgreSQL in one run with no plugin metadata", func() {
+			DeferCleanup(providers.PinForTesting())
+			Expect(run(true, "--apps", "Docker,PostgreSQL")).To(Succeed(), out.String())
+			text := out.String()
+			Expect(text).To(ContainSubstring("Would uninstall Docker"))
+			Expect(strings.Index(text, "Would uninstall PostgreSQL")).To(BeNumerically("<", strings.Index(text, "Would uninstall Docker")), text)
 		})
 
 		It("removes Docker after PostgreSQL when both go in one command", func() {
@@ -222,6 +227,16 @@ var _ = Describe("Provider requirements (#862)", func() {
 		})
 
 		It("keeps Docker when a selected container without a tracking row fails to uninstall", func() {
+			Expect(repo.DeleteApp("PostgreSQL")).To(Succeed())
+			installer := &containerFailingInstaller{}
+			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return installer }))
+			Expect(run(false, "--apps", "Docker,PostgreSQL", "--keep-config", "--keep-data")).To(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("Docker is still used to install PostgreSQL"), out.String())
+			Expect(installer.calls).To(HaveLen(1), "only the container removal ran: %v", installer.calls)
+		})
+
+		It("keeps Docker when a selected untracked container fails to uninstall with no plugin metadata", func() {
+			DeferCleanup(providers.PinForTesting())
 			Expect(repo.DeleteApp("PostgreSQL")).To(Succeed())
 			installer := &containerFailingInstaller{}
 			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return installer }))

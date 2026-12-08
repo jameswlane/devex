@@ -34,9 +34,9 @@ var _ = Describe("Dynamic desktop installation", func() {
 		GinkgoT().Setenv("XDG_CACHE_HOME", GinkgoT().TempDir())
 		GinkgoT().Setenv("XDG_STATE_HOME", GinkgoT().TempDir())
 		settings = config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{
-			{Name: "editor", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "true"}}}}},
-			{Name: "browser", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "true"}}}}},
-			{Name: "unselected", Default: true, Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": "false"}}}}},
+			{Name: "editor", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "true"}}}}},
+			{Name: "browser", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "true"}}}}},
+			{Name: "unselected", Default: true, Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "false"}}}}},
 		}}
 		action = &types.StepAction{Type: types.ActionTypeInstall, Params: map[string]interface{}{"install_desktop_apps": "{{.selected_desktop_apps}}"}}
 		state = &types.SetupState{Answers: map[string]interface{}{"selected_desktop_apps": []interface{}{"editor", "browser", "editor"}}}

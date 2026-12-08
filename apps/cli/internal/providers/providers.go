@@ -1,0 +1,325 @@
+// Package providers knows the install providers plugins declare. A provider
+// (apt, mise, ...) exists only because a plugin manifest lists it under
+// `provides`; the CLI keeps no list of its own. Manifests come from the
+// cached registry index and from installed plugins, so adding a provider
+// plugin to the registry makes it usable in catalog entries with no CLI
+// change.
+package providers
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+// OS families a provider can support, as catalog platform keys use them.
+const (
+	Linux   = "linux"
+	MacOS   = "macos"
+	Windows = "windows"
+)
+
+// PackageManagerType is the plugin type whose provides are install providers.
+const PackageManagerType = "package-manager"
+
+// PluginPrefix starts the name of every provider plugin: the CLI dispatches
+// provider apt to plugin package-manager-apt.
+const PluginPrefix = PackageManagerType + "-"
+
+// Provider is one install provider and what its plugin's manifest declares.
+type Provider struct {
+	// Name is the value catalog entries use in `provider:`.
+	Name string
+	// Plugin is the plugin whose manifest provides it.
+	Plugin string
+	// Platforms are the OS families (linux, macos, windows) it supports.
+	Platforms []string
+	// Roles are the stack roles (system-packages, runtimes, ...) it fills.
+	Roles []string
+	// Requires are the catalog apps that install the provider's own tool.
+	Requires []string
+}
+
+// Supports reports whether the provider supports an OS family.
+func (p Provider) Supports(osFamily string) bool {
+	return slices.Contains(p.Platforms, osFamily)
+}
+
+// IndexLoader returns plugin manifests: the cached registry index, fetched
+// first when nothing is cached and the CLI may use the network.
+type IndexLoader func() (map[string]sdk.PluginMetadata, error)
+
+var state struct {
+	mu        sync.RWMutex
+	loader    IndexLoader
+	loaded    bool
+	index     map[string]sdk.PluginMetadata
+	installed map[string]sdk.PluginMetadata
+	catalog   map[string]Provider
+	pinned    map[string]Provider
+}
+
+// SetIndexLoader sets how the registry index is read. The plugin bootstrap
+// sets it; the index is read once, on the first lookup.
+func SetIndexLoader(loader IndexLoader) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.loader = loader
+	state.loaded = false
+	state.catalog = nil
+}
+
+// SetIndex replaces the registry index, for example after the plugin
+// bootstrap fetched a newer one.
+func SetIndex(index map[string]sdk.PluginMetadata) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.index = index
+	state.loaded = true
+	state.catalog = nil
+}
+
+// Refresh sets the index loader and the installed manifests together, so no
+// lookup builds providers from one without the other.
+func Refresh(loader IndexLoader, installed map[string]sdk.PluginMetadata) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.loader = loader
+	state.loaded = false
+	state.installed = installed
+	state.catalog = nil
+}
+
+// SetInstalled records the manifests of the plugins installed on this
+// machine. An installed plugin's manifest wins over its registry entry.
+func SetInstalled(installed map[string]sdk.PluginMetadata) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.installed = installed
+	state.catalog = nil
+}
+
+// PinForTesting replaces every provider with providers until the returned
+// function restores the previous state.
+func PinForTesting(providers ...Provider) func() {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	previous := state.pinned
+	pinned := make(map[string]Provider, len(providers))
+	for _, p := range providers {
+		pinned[normalize(p.Name)] = p
+	}
+	state.pinned = pinned
+	return func() {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.pinned = previous
+	}
+}
+
+func current() map[string]Provider {
+	state.mu.RLock()
+	if state.pinned != nil {
+		defer state.mu.RUnlock()
+		return state.pinned
+	}
+	if state.catalog != nil {
+		defer state.mu.RUnlock()
+		return state.catalog
+	}
+	state.mu.RUnlock()
+
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.pinned != nil {
+		return state.pinned
+	}
+	if state.catalog != nil {
+		return state.catalog
+	}
+	if !state.loaded && state.loader != nil {
+		// A failed load leaves the index empty; lookups then report each
+		// provider as unknown by name.
+		index, _ := state.loader()
+		state.index = index
+	}
+	state.loaded = true
+	state.catalog = Build(state.index, state.installed)
+	return state.catalog
+}
+
+// Build derives providers from registry manifests and installed manifests.
+// Each declaration an installed plugin makes replaces its registry entry's.
+// One it leaves out (an installed release older than the declaration, or
+// platforms, which --plugin-info does not report) keeps the registry's, so
+// plans are the same before and after a provider's plugin is downloaded.
+func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
+	merged := make(map[string]sdk.PluginMetadata, len(index)+len(installed))
+	for name, metadata := range index {
+		merged[pluginName(name, metadata)] = metadata
+	}
+	for name, metadata := range installed {
+		name = pluginName(name, metadata)
+		if registry, ok := merged[name]; ok {
+			if metadata.Type == "" {
+				metadata.Type = registry.Type
+			}
+			metadata.Platforms = orElse(metadata.Platforms, registry.Platforms)
+			metadata.Provides = orElse(metadata.Provides, registry.Provides)
+			metadata.Roles = orElse(metadata.Roles, registry.Roles)
+			metadata.Requires = orElse(metadata.Requires, registry.Requires)
+		}
+		merged[name] = metadata
+	}
+
+	out := map[string]Provider{}
+	for _, name := range sortedKeys(merged) {
+		metadata := merged[name]
+		// Desktop and tool plugins provide things too (gnome, git), but only a
+		// package manager installs catalog entries.
+		if metadata.Type != "" && metadata.Type != PackageManagerType {
+			continue
+		}
+		platforms := osFamilies(metadata.Platforms)
+		for _, provided := range metadata.Provides {
+			key := normalize(provided)
+			// Installs dispatch provider X to plugin package-manager-X, so a
+			// plugin provides only the name its own plugin name carries. This
+			// also keeps tool and desktop plugins, whose --plugin-info reports
+			// no type, from declaring install providers.
+			if key == "" || normalize(name) != PluginPrefix+key {
+				continue
+			}
+			out[key] = Provider{
+				Name:      key,
+				Plugin:    name,
+				Platforms: platforms,
+				Roles:     clean(metadata.Roles),
+				Requires:  clean(metadata.Requires),
+			}
+		}
+	}
+	return out
+}
+
+func orElse(values, fallback []string) []string {
+	if len(values) > 0 {
+		return values
+	}
+	return fallback
+}
+
+func pluginName(key string, metadata sdk.PluginMetadata) string {
+	if metadata.Name != "" {
+		return metadata.Name
+	}
+	return key
+}
+
+// osFamilies maps manifest platform names to catalog OS families.
+func osFamilies(platforms []string) []string {
+	var out []string
+	for _, platform := range platforms {
+		family := strings.ToLower(strings.TrimSpace(platform))
+		if family == "darwin" {
+			family = MacOS
+		}
+		if family != Linux && family != MacOS && family != Windows {
+			continue
+		}
+		if !slices.Contains(out, family) {
+			out = append(out, family)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func clean(values []string) []string {
+	var out []string
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value != "" && !slices.Contains(out, value) {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+func normalize(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// Lookup returns the provider a plugin manifest declares under name. The
+// name must match exactly (apt, not APT): installs dispatch provider X to
+// plugin package-manager-X, so a spelling that only matches case-folded
+// would validate and then find no plugin.
+func Lookup(name string) (Provider, bool) {
+	p, ok := current()[strings.TrimSpace(name)]
+	return p, ok
+}
+
+// Names returns every known provider, sorted.
+func Names() []string {
+	return sortedKeys(current())
+}
+
+// Known reports whether any plugin manifest declares a provider. With no
+// registry index yet (a first run offline, or an index fetched before the
+// registry served provides) nothing does, and provider checks cannot tell a
+// real provider from a typo, so callers skip them instead of rejecting every
+// provider; installs still dispatch each provider to its plugin.
+func Known() bool {
+	return len(current()) > 0
+}
+
+// Unknown returns the error for a provider no manifest declares.
+func Unknown(name string) error {
+	return fmt.Errorf("unknown provider %q: no plugin manifest declares it; known providers: %s", name, strings.Join(Names(), ", "))
+}
+
+// Roles returns the roles provider's plugin declares.
+func Roles(provider string) []string {
+	p, _ := Lookup(provider)
+	return append([]string(nil), p.Roles...)
+}
+
+// HasRole reports whether provider's plugin declares role.
+func HasRole(provider, role string) bool {
+	role = normalize(role)
+	return slices.ContainsFunc(Roles(provider), func(r string) bool {
+		return normalize(r) == role
+	})
+}
+
+// WithRole returns the providers whose plugins declare role, sorted.
+func WithRole(role string) []string {
+	var out []string
+	for _, name := range Names() {
+		if HasRole(name, role) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// Requirements returns the catalog apps that install provider's own tool
+// (mise for the mise provider). They are installed before anything that
+// provider installs.
+func Requirements(provider string) []string {
+	p, _ := Lookup(provider)
+	return append([]string(nil), p.Requires...)
+}

@@ -34,15 +34,6 @@ const (
 	CategoryLanguages   = "Programming Languages"
 )
 
-// Installer method identifiers
-const (
-	InstallerAPT      = "apt"
-	InstallerBrew     = "brew"
-	InstallerFlatpak  = "flatpak"
-	InstallerDocker   = "docker"
-	InstallerCurlpipe = "curlpipe"
-)
-
 // Database images and configurations
 const (
 	PostgreSQLImage = "postgres:16"

@@ -12,6 +12,7 @@ import { REGISTRY_CONFIG } from "@/lib/config";
 import { createApiError, logDatabaseError } from "@/lib/logger";
 import { PLUGIN_LIST_ORDER } from "@/lib/plugin-order";
 import { extractTagsFromType } from "@/lib/plugin-tags";
+import { providerMetadata } from "@/lib/plugins/provider-metadata";
 import { pluginReleaseTag } from "@/lib/plugins/release-tag";
 import { attachReleaseTags } from "@/lib/plugins/release-tags";
 import { prisma } from "@/lib/prisma";
@@ -36,6 +37,11 @@ interface PluginMetadata {
 	status: string;
 	supports: Record<string, unknown>;
 	release_tag?: string;
+	// Provider metadata from metadata.yaml (#865)
+	api_version: number | null;
+	provides: string[];
+	roles: string[];
+	requires: string[];
 	requirements?: {
 		os_version?: string;
 		arch?: string[];
@@ -270,6 +276,7 @@ async function transformPluginToMetadata(
 			(version === "latest"
 				? undefined
 				: pluginReleaseTag(normalizedName, version)),
+		...providerMetadata(plugin),
 		requirements: requirements,
 	};
 }

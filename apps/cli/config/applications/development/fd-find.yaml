@@ -82,25 +82,11 @@ install:
       packages: [fd]
       options:
         uninstall_command: fd
-  - provider: cargo
-    platforms: [linux]
-    official: true
-    cargo:
-      packages: [fd-find]
-      options:
-        uninstall_command: fd-find
   - provider: brew
     platforms: [macos]
     official: true
     brew:
       packages: [fd]
-  - provider: macports
-    platforms: [macos]
-    official: true
-    macports:
-      packages: [fd]
-      options:
-        uninstall_command: fd
   - provider: winget
     platforms: [windows]
     official: true
@@ -108,17 +94,3 @@ install:
       packages: [sharkdp.fd]
       options:
         uninstall_command: sharkdp.fd
-  - provider: chocolatey
-    platforms: [windows]
-    official: true
-    chocolatey:
-      packages: [fd]
-      options:
-        uninstall_command: fd
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    scoop:
-      packages: [fd]
-      options:
-        uninstall_command: fd

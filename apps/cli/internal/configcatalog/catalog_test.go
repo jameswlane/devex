@@ -23,6 +23,12 @@ func TestConfigCatalog(t *testing.T) {
 	RunSpecs(t, "Shipped configuration catalog")
 }
 
+// Providers come from plugin manifests; specs read the repository's own
+// (packages/*/metadata.yaml), never a registry cache or the network.
+var _ = BeforeEach(func() {
+	DeferCleanup(testhelper.PinFirstPartyProviders())
+})
+
 var _ = Describe("Shipped configuration validation", func() {
 	var root string
 	write := func(path, text string) {

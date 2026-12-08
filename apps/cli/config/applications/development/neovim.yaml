@@ -290,16 +290,6 @@ install:
               - ~/.config/nvim/lazy-lock.json
     brew:
       packages: [neovim]
-  - provider: macports
-    platforms: [macos]
-    official: true
-    hooks:
-      pre_install:
-        - shell: sudo port selfupdate
-    macports:
-      packages: [neovim]
-      options:
-        uninstall_command: neovim
   - provider: curlpipe
     platforms: [macos/arm64]
     official: true
@@ -351,23 +341,6 @@ install:
       packages: [Neovim.Neovim]
       options:
         uninstall_command: Neovim.Neovim
-  - provider: chocolatey
-    platforms: [windows]
-    official: true
-    chocolatey:
-      packages: [neovim]
-      options:
-        uninstall_command: neovim
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    hooks:
-      pre_install:
-        - shell: scoop bucket add main
-    scoop:
-      packages: [neovim]
-      options:
-        uninstall_command: neovim
   - provider: curlpipe
     platforms: [windows]
     official: true

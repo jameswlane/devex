@@ -111,6 +111,8 @@ describe("GET /api/v1/plugins/[id]/versions/[version]", () => {
 		expect(body).toEqual({
 			plugin: plugin.name,
 			...versionDetail,
+			// "1.0.0" is not an integer protocol version.
+			api_version: null,
 			publishedAt: versionDetail.publishedAt.toISOString(),
 			meta: expect.any(Object),
 		});

@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -113,7 +114,8 @@ func toStringKeyedMap(raw any) (map[string]any, bool) {
 }
 
 // Validate reports a role entry whose provider does not declare that role.
-// official and native are valid for any role.
+// official and native are valid for any role. While no plugin manifest
+// declares any provider, roles cannot be checked and every entry is accepted.
 func (s Stack) Validate() error {
 	roles := make([]string, 0, len(s.Roles))
 	for role := range s.Roles {
@@ -126,13 +128,18 @@ func (s Stack) Validate() error {
 		if selector == SelectorOfficial || selector == SelectorNative {
 			continue
 		}
+		// Checked only once a named provider needs it, so a stack of
+		// official and native never waits on the registry index.
+		if !providers.Known() {
+			return nil
+		}
 		if types.ProviderHasRole(selector, role) {
 			continue
 		}
-		providers := types.ProvidersWithRole(role)
+		declaring := types.ProvidersWithRole(role)
 		hint := "no provider declares it"
-		if len(providers) > 0 {
-			hint = "providers that declare it: " + strings.Join(providers, ", ")
+		if len(declaring) > 0 {
+			hint = "providers that declare it: " + strings.Join(declaring, ", ")
 		}
 		errs = append(errs, fmt.Sprintf("stack.%s: provider %q does not declare the %q role (%s; or use official or native)", role, selector, role, hint))
 	}

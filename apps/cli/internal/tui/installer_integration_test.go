@@ -252,7 +252,7 @@ func TestStreamingInstaller_Integration(t *testing.T) {
 			Name:        "test-echo",
 			Description: "Test echo command",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'Installing test-echo'"}},
 			}},
@@ -261,7 +261,7 @@ func TestStreamingInstaller_Integration(t *testing.T) {
 			Name:        "test-whoami",
 			Description: "Test whoami command",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "whoami"}},
 			}},
@@ -297,7 +297,7 @@ func TestStreamingInstaller_CommandValidationIntegration(t *testing.T) {
 			Name:        "dangerous-app",
 			Description: "App with dangerous command",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "rm -rf / && echo 'hacked'"}},
 			}},
@@ -331,7 +331,7 @@ func TestStreamingInstaller_ContextCancellationIntegration(t *testing.T) {
 			Name:        "test-app",
 			Description: "Simple test app",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'should not execute'"}},
 			}},
@@ -368,7 +368,7 @@ func TestStreamingInstaller_RepositoryError(t *testing.T) {
 			Name:        "test-app",
 			Description: "Test application",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'test'"}},
 			}},
@@ -395,7 +395,7 @@ func TestStreamingInstaller_PrePostInstallCommands(t *testing.T) {
 			Name:        "complex-app",
 			Description: "App with pre/post install commands",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'main install'"}},
 				Hooks: types.Hooks{
@@ -438,7 +438,7 @@ func TestStreamingInstaller_SleepCommand(t *testing.T) {
 			Name:        "sleep-app",
 			Description: "App with sleep command",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'before sleep'"}},
 				Hooks: types.Hooks{
@@ -482,7 +482,7 @@ func TestStreamingInstaller_SleepCancellation(t *testing.T) {
 			Name:        "simple-app",
 			Description: "Simple test app",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'test'"}},
 			}},
@@ -522,7 +522,7 @@ func TestStreamingInstaller_MultipleAppsWithErrors(t *testing.T) {
 			Name:        "good-app-1",
 			Description: "First good app",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'good app 1'"}},
 			}},
@@ -531,7 +531,7 @@ func TestStreamingInstaller_MultipleAppsWithErrors(t *testing.T) {
 			Name:        "bad-app",
 			Description: "App with bad command",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "rm -rf /"}}, // Should be blocked
 			}},
@@ -540,7 +540,7 @@ func TestStreamingInstaller_MultipleAppsWithErrors(t *testing.T) {
 			Name:        "good-app-2",
 			Description: "Second good app",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'good app 2'"}},
 			}},
@@ -613,7 +613,7 @@ func TestStreamingInstaller_ConcurrentInstallations(t *testing.T) {
 					Name:        fmt.Sprintf("concurrent-app-%d", index),
 					Description: fmt.Sprintf("Concurrent test app %d", index),
 					Install: []types.InstallOption{{
-						Provider:  "generic",
+						Provider:  "script",
 						Platforms: []string{"linux"},
 						Config:    map[string]any{"options": map[string]any{"command": fmt.Sprintf("echo 'concurrent install %d'", index)}},
 					}},
@@ -652,7 +652,7 @@ func TestStreamingInstaller_LargeNumberOfApps(t *testing.T) {
 			Name:        fmt.Sprintf("bulk-app-%d", i),
 			Description: fmt.Sprintf("Bulk test app %d", i),
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": fmt.Sprintf("echo 'bulk install %d'", i)}},
 			}},
@@ -693,7 +693,7 @@ func BenchmarkStreamingInstaller_SingleApp(b *testing.B) {
 			Name:        "benchmark-app",
 			Description: "Benchmark test app",
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'benchmark'"}},
 			}},
@@ -720,7 +720,7 @@ func BenchmarkStreamingInstaller_MultipleApps(b *testing.B) {
 			Name:        fmt.Sprintf("benchmark-app-%d", i),
 			Description: fmt.Sprintf("Benchmark test app %d", i),
 			Install: []types.InstallOption{{
-				Provider:  "generic",
+				Provider:  "script",
 				Platforms: []string{"linux"},
 				Config:    map[string]any{"options": map[string]any{"command": fmt.Sprintf("echo 'benchmark %d'", i)}},
 			}},

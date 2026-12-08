@@ -42,7 +42,7 @@ var _ = Describe("Validation before mutation", func() {
 
 	It("rejects an unsupported added method before creating configuration or undo state", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "broken", Install: []types.InstallOption{{Provider: "aptt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"broken"}}}}}}
-		Expect(addSpecificApp("broken", settings, false)).To(MatchError(ContainSubstring("unknown install method")))
+		Expect(addSpecificApp("broken", settings, false)).To(MatchError(ContainSubstring(`unknown provider "aptt"`)))
 		entries, err := os.ReadDir(settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entries).To(BeEmpty())

@@ -279,7 +279,7 @@ configure_ssh: false`,
 
 				Expect(err).To(MatchError(ContainSubstring("validation failed")))
 				Expect(output).To(ContainSubstring("dependency cycle: A -> B -> A"))
-				Expect(output).To(ContainSubstring(`unknown install method "aptt"`))
+				Expect(output).To(ContainSubstring(`unknown provider "aptt"`))
 			})
 
 			It("detects content errors in nested application files", func() {

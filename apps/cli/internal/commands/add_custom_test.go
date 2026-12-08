@@ -179,7 +179,7 @@ var _ = Describe("Add custom applications", func() {
 			unchanged()
 		},
 		Entry("typo", "linux", "aptt", "unknown install method", "apt"),
-		Entry("planned but without a plugin", "windows", "chocolatey", "planned but has no plugin", "mise"),
+		Entry("no plugin provides it", "windows", "chocolatey", `unknown install method "chocolatey"`, "mise"),
 		Entry("plugin for another platform", "macos", "pacman", "not available on this platform", "brew"),
 		Entry("download methods need verification", "linux", "curlpipe", "checksum verification", "apt"),
 	)
@@ -354,7 +354,7 @@ var _ = Describe("Add custom applications", func() {
 		It("re-asks after an unsupported method and lists the choices", func() {
 			stdin = "d\n\nlinux\nchocolatey\napt\nmytool\n\n\ny\n"
 			Expect(execute("mytool", "--custom")).To(Succeed())
-			Expect(diagnostics.String()).To(And(ContainSubstring("planned but has no plugin"), ContainSubstring("supported methods")))
+			Expect(diagnostics.String()).To(And(ContainSubstring(`unknown install method "chocolatey"`), ContainSubstring("supported methods")))
 		})
 
 		It("gives up after repeated invalid answers", func() {

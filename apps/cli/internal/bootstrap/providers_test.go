@@ -1,0 +1,126 @@
+package bootstrap_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+var _ = Describe("Providers from the plugin registry (#865)", func() {
+	var (
+		home     string
+		requests atomic.Int32
+		app      types.CrossPlatformApp
+	)
+
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		// The loader reads the process environment; the seeded cache is
+		// written under ProfileEnv(home), which sets neither override.
+		GinkgoT().Setenv("XDG_CACHE_HOME", "")
+		GinkgoT().Setenv("DEVEX_CACHE_DIR", "")
+		requests.Store(0)
+		// A package-manager plugin the CLI has never heard of.
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/registry" {
+				http.NotFound(w, r)
+				return
+			}
+			requests.Add(1)
+			_ = json.NewEncoder(w).Encode(sdk.PluginRegistry{Plugins: map[string]sdk.PluginMetadata{
+				"package-manager-fakepm": {
+					PluginInfo: sdk.PluginInfo{
+						Name: "package-manager-fakepm", APIVersion: sdk.APIVersion,
+						Provides: []string{"fakepm"}, Roles: []string{"system-packages"}, Requires: []string{"fakepm-cli"},
+					},
+					Platforms: []string{"linux"},
+					Type:      "package-manager",
+				},
+			}})
+		}))
+		DeferCleanup(server.Close)
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", server.URL)
+		bootstrap.ReloadProvidersForTesting()
+		DeferCleanup(bootstrap.ReloadProvidersForTesting)
+		app = types.CrossPlatformApp{Name: "Fake Tool", Install: []types.InstallOption{{
+			Provider: "fakepm", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"fake-tool"}},
+		}}}
+	})
+
+	It("makes a provider plugin added to the registry usable in catalog entries with no CLI change", func() {
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(BeEmpty())
+		Expect(config.ClassifyInstallMethod("fakepm")).To(Equal(config.MethodSupported))
+		Expect(types.ProviderHasRole("fakepm", "system-packages")).To(BeTrue())
+		Expect(app.ResolvedOption(app.Install[0]).DependsOn).To(Equal([]string{"fakepm-cli"}))
+
+		onMac := app
+		onMac.Install = []types.InstallOption{{Provider: "fakepm", Platforms: []string{"macos"}, Config: app.Install[0].Config}}
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{onMac})).To(ContainElement(HaveField("Message", ContainSubstring("incompatible with macos"))))
+
+		Expect(requests.Load()).To(Equal(int32(1)), "the index is read once")
+		var written []string
+		Expect(filepath.Walk(home, func(path string, _ os.FileInfo, err error) error {
+			if err == nil && path != home {
+				written = append(written, path)
+			}
+			return err
+		})).To(Succeed())
+		Expect(written).To(BeEmpty(), "reading providers writes no plugin state")
+	})
+
+	It("reads the registry again when the cached index is stale, and falls back to it when the registry cannot be read", func() {
+		path, err := testhelper.SeedProviderIndex(testhelper.ProfileEnv(home))
+		Expect(err).NotTo(HaveOccurred())
+		data, err := os.ReadFile(path) //nolint:gosec // test cache path
+		Expect(err).NotTo(HaveOccurred())
+		var cached sdk.PluginRegistry
+		Expect(json.Unmarshal(data, &cached)).To(Succeed())
+		cached.LastUpdated = time.Now().Add(-2 * time.Hour)
+		data, err = json.Marshal(cached)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(path, data, 0o600)).To(Succeed())
+
+		bootstrap.ReloadProvidersForTesting()
+		Expect(config.ClassifyInstallMethod("fakepm")).To(Equal(config.MethodSupported), "a provider published after the cache was written")
+		Expect(requests.Load()).To(Equal(int32(1)))
+
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", "http://127.0.0.1:1")
+		bootstrap.ReloadProvidersForTesting()
+		Expect(config.ClassifyInstallMethod("apt")).To(Equal(config.MethodSupported), "the stale cache still names apt")
+	})
+
+	It("reads providers from the cached index offline, and names a provider it does not declare", func() {
+		viper.Set("offline", true)
+		// With no index no provider can be checked, so none is rejected:
+		// a first run offline still validates and installs through plugins.
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(BeEmpty())
+		Expect(channels.Stack{Roles: map[string]string{"runtimes": "mise"}}.Validate()).To(Succeed())
+		Expect(requests.Load()).To(BeZero())
+
+		_, err := testhelper.SeedProviderIndex(testhelper.ProfileEnv(home))
+		Expect(err).NotTo(HaveOccurred())
+		bootstrap.ReloadProvidersForTesting()
+		Expect(config.ClassifyInstallMethod("apt")).To(Equal(config.MethodSupported))
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(ContainElement(HaveField("Message",
+			And(ContainSubstring(`unknown provider "fakepm"`), ContainSubstring("known providers: apk")))))
+		Expect(requests.Load()).To(BeZero())
+	})
+})

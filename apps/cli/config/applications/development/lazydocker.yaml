@@ -31,29 +31,6 @@ install:
       packages: [lazydocker]
       options:
         uninstall_command: lazydocker
-  - provider: go
-    platforms: [linux]
-    official: true
-    system_requirements:
-      docker_version: 20.10+
-      go_version: 1.19+
-      min_memory_mb: 512
-      min_disk_space_mb: 100
-      required_services:
-        - docker
-    go:
-      packages: [github.com/jesseduffield/lazydocker@latest]
-      options:
-        uninstall_command: lazydocker
-  - provider: asdf
-    platforms: [linux]
-    hooks:
-      pre_install:
-        - shell: asdf plugin add lazydocker https://github.com/comdotlinux/asdf-lazydocker.git
-    asdf:
-      packages: [lazydocker, latest]
-      options:
-        uninstall_command: lazydocker
   - provider: brew
     platforms: [macos]
     official: true

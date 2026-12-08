@@ -75,25 +75,11 @@ install:
       packages: [ripgrep]
       options:
         uninstall_command: ripgrep
-  - provider: cargo
-    platforms: [linux]
-    official: true
-    cargo:
-      packages: [ripgrep]
-      options:
-        uninstall_command: ripgrep
   - provider: brew
     platforms: [macos]
     official: true
     brew:
       packages: [ripgrep]
-  - provider: macports
-    platforms: [macos]
-    official: true
-    macports:
-      packages: [ripgrep]
-      options:
-        uninstall_command: ripgrep
   - provider: winget
     platforms: [windows]
     official: true
@@ -101,17 +87,3 @@ install:
       packages: [BurntSushi.ripgrep.MSVC]
       options:
         uninstall_command: BurntSushi.ripgrep.MSVC
-  - provider: chocolatey
-    platforms: [windows]
-    official: true
-    chocolatey:
-      packages: [ripgrep]
-      options:
-        uninstall_command: ripgrep
-  - provider: scoop
-    platforms: [windows]
-    official: true
-    scoop:
-      packages: [ripgrep]
-      options:
-        uninstall_command: ripgrep

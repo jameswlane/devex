@@ -25,6 +25,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -659,7 +660,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 			for _, other := range appsToUninstall {
 				if !removed[strings.ToLower(other.Name)] && !strings.EqualFold(other.Name, app.Name) &&
-					containsFoldString(types.ProviderRequirements(other.InstallMethod), app.Name) && !containsFoldString(users, other.Name) {
+					containsFoldString(providerToolRequirements(other.InstallMethod), app.Name) && !containsFoldString(users, other.Name) {
 					users = append(users, other.Name)
 				}
 			}
@@ -1163,11 +1164,22 @@ func providerToolUsers(repo types.Repository, settings config.CrossPlatformSetti
 		} else if receipt, ok := inventory.ReadReceipt(repo, tracked.Name); ok {
 			method = receipt.Manager
 		}
-		if containsFoldString(types.ProviderRequirements(method), tool) {
+		if containsFoldString(providerToolRequirements(method), tool) {
 			users = append(users, tracked.Name)
 		}
 	}
 	return users, nil
+}
+
+// providerToolRequirements returns the tools a provider needs installed. A
+// provider no plugin manifest describes has unknown requirements, not none,
+// so it is taken to need the tool of its own name (mise, docker): uninstall
+// keeps that tool, and removes it last, while apps still use the provider.
+func providerToolRequirements(method string) []string {
+	if _, ok := providers.Lookup(method); ok || strings.TrimSpace(method) == "" {
+		return types.ProviderRequirements(method)
+	}
+	return []string{method}
 }
 
 func containsFoldString(values []string, value string) bool {
@@ -1204,7 +1216,7 @@ func holdProviderTools(repo types.Repository, settings config.CrossPlatformSetti
 		}
 		usedInRun := false
 		for _, other := range apps {
-			usedInRun = usedInRun || (!strings.EqualFold(other.Name, app.Name) && containsFoldString(types.ProviderRequirements(other.InstallMethod), app.Name))
+			usedInRun = usedInRun || (!strings.EqualFold(other.Name, app.Name) && containsFoldString(providerToolRequirements(other.InstallMethod), app.Name))
 		}
 		switch {
 		case len(users) > 0 && !force:

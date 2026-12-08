@@ -53,19 +53,6 @@ install:
       packages: [ulauncher]
       options:
         uninstall_command: ulauncher
-  - provider: makepkg
-    platforms: [arch]
-    official: true
-    hooks:
-      pre_install:
-        - shell: git clone https://aur.archlinux.org/ulauncher.git
-        - shell: cd ulauncher
-      post_install:
-        - shell: makepkg -is
-    makepkg:
-      packages: [ulauncher]
-      options:
-        uninstall_command: ulauncher
   - provider: dnf
     platforms: [fedora]
     official: true

@@ -24,3 +24,9 @@ var _ = BeforeEach(func() {
 	security.SystemOrgPolicyPath = filepath.Join(home, "system-policy.yaml")
 	DeferCleanup(func() { security.SystemOrgPolicyPath = previous })
 })
+
+// Providers come from plugin manifests; specs read the repository's own
+// (packages/*/metadata.yaml), never a registry cache or the network.
+var _ = BeforeEach(func() {
+	DeferCleanup(testhelper.PinFirstPartyProviders())
+})

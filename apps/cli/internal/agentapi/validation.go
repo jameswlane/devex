@@ -22,7 +22,6 @@ const (
 	CategoryInstallMethodUnknown = config.CategoryInstallMethodUnknown
 	CategoryDependencyCycle      = config.CategoryDependencyCycle
 	CategoryDependencyNative     = config.CategoryDependencyNative
-	CategoryInstallMethodPlanned = config.CategoryInstallMethodPlanned
 	CategoryPluginSchema         = config.CategoryPluginSchema
 	CategoryPluginUnvalidated    = config.CategoryPluginUnvalidated
 )

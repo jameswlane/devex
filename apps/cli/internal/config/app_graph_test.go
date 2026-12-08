@@ -5,6 +5,8 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -25,16 +27,47 @@ func linuxApp(name, method, command string, deps ...string) types.CrossPlatformA
 }
 
 var _ = Describe("Application graph validation", func() {
-	It("accepts supported and planned install methods", func() {
+	It("accepts providers plugin manifests declare and rejects the rest by name", func() {
 		apps := []types.CrossPlatformApp{
 			linuxApp("git", "apt", "git"),
-			{Name: "Terminal", Install: []types.InstallOption{{Provider: "chocolatey", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"microsoft-windows-terminal"}}}}},
+			{Name: "Terminal", Install: []types.InstallOption{{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"Microsoft.WindowsTerminal"}}}}},
 		}
 		Expect(config.ValidateApplicationGraph(apps)).To(BeEmpty())
 		Expect(config.ClassifyInstallMethod("apt")).To(Equal(config.MethodSupported))
-		Expect(config.ClassifyInstallMethod("chocolatey")).To(Equal(config.MethodPlanned))
 		Expect(config.ClassifyInstallMethod("winget")).To(Equal(config.MethodSupported))
+		Expect(config.ClassifyInstallMethod("plugin")).To(Equal(config.MethodSupported))
+		Expect(config.ClassifyInstallMethod("chocolatey")).To(Equal(config.MethodUnknown))
 		Expect(config.ClassifyInstallMethod("aptt")).To(Equal(config.MethodUnknown))
+
+		chocolatey := types.CrossPlatformApp{Name: "Terminal", Install: []types.InstallOption{{Provider: "chocolatey", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"microsoft-windows-terminal"}}}}}
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{chocolatey})).To(ContainElement(And(
+			HaveField("Field", "install[0].provider"),
+			HaveField("Message", ContainSubstring(`unknown provider "chocolatey": no plugin manifest declares it`)),
+		)))
+	})
+
+	It("uses a provider a new plugin manifest declares, with its platforms, roles and requires (#865)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{
+			Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"},
+			Roles: []string{"system-packages"}, Requires: []string{"fakepm-cli"},
+		}))
+		app := linuxApp("tool", "fakepm", "tool")
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(BeEmpty())
+		Expect(config.SupportedInstallMethods("linux")).To(ContainElement("fakepm"))
+		Expect(config.SupportedInstallMethods("macos")).NotTo(ContainElement("fakepm"))
+		Expect(types.ProviderHasRole("fakepm", "system-packages")).To(BeTrue())
+		Expect(app.ResolvedOption(app.Install[0]).DependsOn).To(Equal([]string{"fakepm-cli"}))
+
+		onMac := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "fakepm", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"tool"}}}}}
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{onMac})).To(ContainElement(HaveField("Message", ContainSubstring(`install method "fakepm" is incompatible with macos`))))
+	})
+
+	It("does not restrict an installed provider whose manifest names no platforms", func() {
+		// --plugin-info reports no platforms, so a plugin installed while its
+		// registry entry is not cached declares none.
+		DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{Name: "localpm", Plugin: "package-manager-localpm"}))
+		Expect(config.InstallMethodSupportsPlatform("localpm", "linux")).To(BeTrue())
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{linuxApp("tool", "localpm", "tool")})).To(BeEmpty())
 	})
 
 	It("rejects methods incompatible with the declared platform while accepting offline options", func() {
@@ -55,7 +88,7 @@ var _ = Describe("Application graph validation", func() {
 		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{app})
 
 		Expect(errs).To(HaveLen(2))
-		Expect(errs[0].Error()).To(And(ContainSubstring(`unknown install method "aptt"`), ContainSubstring("bat"), ContainSubstring("install[0].provider")))
+		Expect(errs[0].Error()).To(And(ContainSubstring(`unknown provider "aptt"`), ContainSubstring("bat"), ContainSubstring("install[0].provider")))
 		Expect(errs[1].Error()).To(ContainSubstring("install[1].provider"))
 	})
 

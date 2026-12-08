@@ -244,7 +244,7 @@ func (e *mcpExecutor) PlanUninstall(ctx context.Context, names []string, options
 	for _, target := range targets {
 		usedByTarget := false
 		for _, other := range targets {
-			usedByTarget = usedByTarget || (other.Name != target.Name && containsFoldString(types.ProviderRequirements(other.Method), target.Name))
+			usedByTarget = usedByTarget || (other.Name != target.Name && containsFoldString(providerToolRequirements(other.Method), target.Name))
 		}
 		if usedByTarget {
 			tools = append(tools, target)

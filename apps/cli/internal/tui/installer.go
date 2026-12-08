@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/performance"
 	progresspkg "github.com/jameswlane/devex/apps/cli/internal/progress"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -1054,28 +1055,36 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		return fmt.Errorf("%s option for %s has no url", opt.Provider, app.Name)
 	case "docker":
 		return si.executeDockerInstall(ctx, app, opt)
-	case "dnf", "yum", "pacman", "zypper", "brew", "apk", "emerge", "eopkg", "flatpak", "snap", "xbps", "yay":
-		req, err := opt.ResolvePackages()
-		if err != nil {
-			return err
-		}
-		args := strings.Join(append(append([]string{}, req.Options...), req.Packages...), " ")
-		return si.executePackageManagerInstall(ctx, app, opt, args)
+	case "script":
+		return si.executeCommandStream(ctx, opt.InstallCommand())
 	default:
 		if err := unsupportedInstallMethod(opt.Provider); err != nil {
 			return err
 		}
-		// Generic command execution
-		return si.executeCommandStream(ctx, opt.InstallCommand())
+		// Any other provider a plugin manifest declares installs through
+		// that plugin, under the install deadline, as on the plain install
+		// path; only script runs a shell command.
+		timeout := si.config.InstallationTimeout
+		if timeout <= 0 {
+			timeout = DefaultInstallerConfig().InstallationTimeout
+		}
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		command := ""
+		packages := opt.Packages()
+		if len(packages) == 0 {
+			command = opt.InstallCommand()
+		}
+		return installPackagesWithPlugin(installers.WithItemScope(ctx, opt.Scope), opt.Provider, command, packages, opt.Flags())
 	}
 }
 
-// unsupportedInstallMethod rejects a package manager without a plugin
+// unsupportedInstallMethod rejects a method no plugin manifest provides
 // (scoop, chocolatey), so its package name is never run as a shell command;
-// the plain install path rejects it the same way. script keeps the shell path.
+// the plain install path rejects it the same way.
 func unsupportedInstallMethod(method string) error {
-	if method != "script" && config.ClassifyInstallMethod(method) == config.MethodPlanned {
-		return fmt.Errorf("install method '%s' is not supported on this platform", method)
+	if config.ClassifyInstallMethod(method) == config.MethodUnknown {
+		return providers.Unknown(method)
 	}
 	return nil
 }
@@ -1091,49 +1100,6 @@ var installPackagesWithPlugin = func(ctx context.Context, method, command string
 		return fmt.Errorf("required plugin package-manager-%s is unavailable", method)
 	}
 	return plugin.InstallPackages(ctx, command, packages, options)
-}
-
-// executePackageManagerInstall handles package manager installations with intelligent updates
-func (si *StreamingInstaller) executePackageManagerInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption, args string) error {
-	packageManager := opt.Provider
-
-	// Package manager cache updates are now handled by respective package manager plugins
-	si.sendLog("INFO", fmt.Sprintf("Package manager %s cache updates handled by plugins", packageManager))
-
-	// Construct install command based on package manager
-	var installCmd string
-	switch packageManager {
-	case "dnf":
-		installCmd = fmt.Sprintf("sudo -n dnf install -y %s", args)
-	case "yum":
-		installCmd = fmt.Sprintf("sudo -n yum install -y %s", args)
-	case "pacman":
-		installCmd = fmt.Sprintf("sudo -n pacman -S --needed --noconfirm %s", args)
-	case "zypper":
-		installCmd = fmt.Sprintf("sudo -n zypper install -y %s", args)
-	case "brew":
-		installCmd = fmt.Sprintf("brew install %s", args)
-	case "apk":
-		installCmd = fmt.Sprintf("sudo -n apk add %s", args)
-	case "emerge":
-		installCmd = fmt.Sprintf("sudo -n emerge %s", args)
-	case "eopkg":
-		installCmd = fmt.Sprintf("sudo -n eopkg install -y %s", args)
-	case "flatpak":
-		installCmd = fmt.Sprintf("flatpak install -y %s", args)
-	case "snap":
-		installCmd = fmt.Sprintf("sudo -n snap install %s", args)
-	case "xbps":
-		installCmd = fmt.Sprintf("sudo -n xbps-install -y %s", args)
-	case "yay":
-		installCmd = fmt.Sprintf("yay -S --needed --noconfirm --answerdiff=None --answerclean=None %s", args)
-	default:
-		// Fallback to the configured install command
-		installCmd = args
-	}
-
-	si.sendLog("INFO", fmt.Sprintf("Installing %s using %s...", app.Name, packageManager))
-	return si.executeCommandStream(ctx, installCmd)
 }
 
 // executeCommands executes a list of install commands with context cancellation support

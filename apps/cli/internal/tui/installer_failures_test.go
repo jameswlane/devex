@@ -26,9 +26,9 @@ var _ = Describe("Installer failure reporting", func() {
 			okCmd, failCmd = "cmd /c exit 0", "cmd /c exit 1"
 		}
 		apps := []types.CrossPlatformApp{
-			{Name: "first-failure", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": failCmd}}}}},
-			{Name: "success", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": okCmd}}}}},
-			{Name: "second-failure", Install: []types.InstallOption{{Provider: "generic", Config: map[string]any{"options": map[string]any{"command": failCmd}}}}},
+			{Name: "first-failure", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": failCmd}}}}},
+			{Name: "success", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": okCmd}}}}},
+			{Name: "second-failure", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": failCmd}}}}},
 		}
 		err := installer.InstallApps(ctx, apps, config.CrossPlatformSettings{})
 		Expect(err).To(HaveOccurred())
@@ -49,7 +49,7 @@ var _ = Describe("Installer failure reporting", func() {
 			Config:   map[string]any{"packages": []string{"lazydocker", "latest"}},
 			Hooks:    types.Hooks{PreInstall: []types.InstallCommand{{Shell: "echo > " + marker}}},
 		}}}
-		Expect(installer.InstallApp(ctx, app, config.CrossPlatformSettings{})).To(MatchError(ContainSubstring("install method 'asdf' is not supported")))
+		Expect(installer.InstallApp(ctx, app, config.CrossPlatformSettings{})).To(MatchError(ContainSubstring(`unknown provider "asdf"`)))
 		Expect(marker).NotTo(BeAnExistingFile())
 	})
 
@@ -67,7 +67,7 @@ var _ = Describe("Installer failure reporting", func() {
 			okCmd = "cmd /c exit 0"
 		}
 		app := types.CrossPlatformApp{Name: "fd-find", Install: []types.InstallOption{{
-			Provider: "generic",
+			Provider: "script",
 			Config:   map[string]any{"options": map[string]any{"command": okCmd}},
 			Hooks:    types.Hooks{PostInstall: []types.InstallCommand{{Shell: "false"}}},
 		}}}

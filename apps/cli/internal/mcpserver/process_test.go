@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,8 +57,17 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		Expect(err).NotTo(HaveOccurred(), string(output))
 	}, NodeTimeout(5*time.Minute))
 
-	// serve runs the read-only server with the given PATH under an empty home
-	// and checks that it speaks MCP, serves every tool and writes nothing.
+	// seedProviders writes the registry index a machine that has run devex
+	// online keeps, so providers are known (#865), and returns its path.
+	seedProviders := func(env []string) string {
+		path, err := testhelper.SeedProviderIndex(env)
+		Expect(err).NotTo(HaveOccurred())
+		return path
+	}
+
+	// serve runs the read-only server with the given PATH under a home that
+	// holds only the cached registry index, and checks that it speaks MCP,
+	// serves every tool and writes nothing.
 	serve := func(ctx SpecContext, path string, globalFlags ...string) {
 		home := GinkgoT().TempDir()
 		var stderr processLogBuffer
@@ -67,6 +77,7 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 			// An unreachable registry proves the server never contacts it.
 			"DEVEX_PLUGIN_REGISTRY_URL=http://127.0.0.1:9",
 		)
+		seeded := seedProviders(command.Env)
 		if systemRoot := os.Getenv("SYSTEMROOT"); systemRoot != "" {
 			command.Env = append(command.Env, "SYSTEMROOT="+systemRoot)
 		}
@@ -103,8 +114,9 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		Expect(session.Close()).To(Succeed())
 
 		var created []string
-		Expect(filepath.Walk(home, func(path string, _ os.FileInfo, err error) error {
-			if err == nil && path != home {
+		Expect(filepath.Walk(home, func(path string, info os.FileInfo, err error) error {
+			seededParent := info != nil && info.IsDir() && strings.HasPrefix(seeded, path+string(filepath.Separator))
+			if err == nil && path != home && path != seeded && !seededParent {
 				created = append(created, path)
 			}
 			return err
@@ -130,6 +142,7 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		var stderr processLogBuffer
 		command := exec.CommandContext(ctx, binary, "mcp", "serve", "--allow-mutations")
 		command.Env = append(testhelper.ProfileEnv(home), "PATH="+os.Getenv("PATH"), "DEVEX_PLUGIN_REGISTRY_URL=http://127.0.0.1:9", "DEVEX_OFFLINE=true")
+		seedProviders(command.Env)
 		if systemRoot := os.Getenv("SYSTEMROOT"); systemRoot != "" {
 			command.Env = append(command.Env, "SYSTEMROOT="+systemRoot)
 		}

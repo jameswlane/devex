@@ -9,6 +9,7 @@ import type {
 import { platformDocuments } from "./application-platforms";
 import { REGISTRY_CONFIG } from "./config";
 import { logger } from "./logger";
+import { providerMetadata } from "./plugins/provider-metadata";
 import { pluginReleaseTag } from "./plugins/release-tag";
 import { redis } from "./redis";
 import type { RegistryStatsSnapshot } from "./registry-stats";
@@ -61,6 +62,9 @@ type PluginWithExtras = {
 	conflicts: string[];
 	sdkVersion: string | null;
 	apiVersion: string | null;
+	provides: string[];
+	roles: string[];
+	requires: string[];
 	githubUrl: string | null;
 	githubPath: string | null;
 	downloadCount: number;
@@ -398,6 +402,7 @@ export class RegistryTransformationService {
 					>,
 					sdkVersion: plugin.sdkVersion,
 					apiVersion: plugin.apiVersion,
+					...providerMetadata(plugin),
 					release_tag:
 						plugin.releaseTag ??
 						pluginReleaseTag(normalizedName, plugin.version),

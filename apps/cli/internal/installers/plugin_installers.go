@@ -1039,6 +1039,11 @@ func (p *PluginBasedInstaller) InstallPackages(ctx context.Context, command stri
 	if err != nil {
 		return err
 	}
+	// An option's scope (user or system) travels in ctx, as for structured
+	// items; a --scope flag in options wins.
+	if scope := itemScope(ctx); scope != "" && req.Options.Scope == "" {
+		req.Options.Scope = scope
+	}
 	_, err = p.pluginBootstrap.RunPlugin(ctx, "package-manager-"+p.method, req)
 	return err
 }
@@ -1065,7 +1070,7 @@ func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.
 			return plugin.InstallItem(WithItemScope(ctx, app.InstallScope), app.Name, app.ProviderConfig)
 		}
 		if len(app.Packages) > 0 || len(app.Options) > 0 {
-			return plugin.InstallPackages(ctx, app.InstallCommand, app.Packages, app.Options)
+			return plugin.InstallPackages(WithItemScope(ctx, app.InstallScope), app.InstallCommand, app.Packages, app.Options)
 		}
 	}
 	return installer.Install(app.InstallCommand, repo)
@@ -1085,6 +1090,11 @@ func WithItemScope(ctx context.Context, scope string) context.Context {
 func itemScope(ctx context.Context) string {
 	scope, _ := ctx.Value(itemScopeKey{}).(string)
 	return scope
+}
+
+// ItemScopeForTesting returns the scope WithItemScope put in ctx.
+func ItemScopeForTesting(ctx context.Context) string {
+	return itemScope(ctx)
 }
 
 // HasInstalledQuery reports whether the package-manager plugin for method

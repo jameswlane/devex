@@ -250,39 +250,6 @@ func (pd *PlatformDetector) IsSupported() bool {
 	}
 }
 
-// GetInstallerPriority returns the preferred installer order for the current platform
-func GetInstallerPriority() []string {
-	detector := NewPlatformDetector()
-	return detector.GetInstallerPriority()
-}
-
-// GetInstallerPriority returns the installer priority for this platform
-func (pd *PlatformDetector) GetInstallerPriority() []string {
-	switch pd.runtime.GOOS() {
-	case "linux":
-		// Check distribution for package manager preference
-		distro := pd.detectDistribution()
-		switch distro {
-		case "ubuntu", "debian":
-			return []string{"apt", "flatpak", "snap", "mise", "curlpipe", "download"}
-		case "fedora", "rhel", "centos":
-			return []string{"dnf", "rpm", "flatpak", "mise", "curlpipe", "download"}
-		case "arch", "manjaro", "endeavouros", "arcolinux", "garuda":
-			return []string{"pacman", "yay", "flatpak", "mise", "curlpipe", "download"}
-		case "opensuse", "sles", "sled", "opensuse-leap", "opensuse-tumbleweed":
-			return []string{"zypper", "flatpak", "mise", "curlpipe", "download"}
-		default:
-			return []string{"flatpak", "mise", "curlpipe", "download"}
-		}
-	case "darwin":
-		return []string{"brew", "mas", "mise", "curlpipe", "download"}
-	case "windows":
-		return []string{"winget", "chocolatey", "scoop", "mise", "download"}
-	default:
-		return []string{"mise", "curlpipe", "download"}
-	}
-}
-
 // GetSystemPackageManager returns the default system package manager
 func GetSystemPackageManager() string {
 	detector := NewPlatformDetector()

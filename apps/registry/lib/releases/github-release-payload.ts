@@ -266,6 +266,9 @@ export function parseMetadataYaml(
 		...(distributions.length > 0 ? { distributions } : {}),
 		...(sdkVersion !== undefined ? { sdkVersion } : {}),
 		...(apiVersion !== undefined ? { apiVersion } : {}),
+		provides: stringList(parsed.provides),
+		roles: stringList(parsed.roles),
+		requires: stringList(parsed.requires),
 		dependencies: stringList(parsed.dependencies),
 		conflicts: stringList(parsed.conflicts),
 	};

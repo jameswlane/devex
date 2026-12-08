@@ -91,7 +91,7 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(winOpt.Provider).To(Equal("winget"))
 		Expect(winOpt.InstallCommand()).To(Equal("Docker.DockerDesktop"))
 	})
-	DescribeTable("keeps apt for existing catalog applications on Debian/Ubuntu derivative distros", func(name string) {
+	DescribeTable("keeps apt for existing catalog applications on Debian/Ubuntu derivative distros", func(name string, linuxFallback bool) {
 		data, err := os.ReadFile(filepath.Join("..", "..", "config", "applications", "development", name+".yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		var app types.CrossPlatformApp
@@ -105,9 +105,13 @@ var _ = Describe("Docker application catalog", func() {
 			Expect(derivOpt).To(Equal(ubuntuOpt), id)
 		}
 		fallbackOpt, hasFallback := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "unmatched", Architecture: "amd64"})
-		Expect(hasFallback).To(BeTrue(), "unmatched")
-		Expect(fallbackOpt.Provider).NotTo(BeEmpty(), "unmatched")
-	}, Entry("bat", "bat"), Entry("fzf", "fzf"), Entry("ripgrep", "ripgrep"), Entry("eza", "eza"), Entry("fd-find", "fd-find"), Entry("zoxide", "zoxide"), Entry("tldr", "tldr"))
+		// eza, fd and zoxide had only a cargo option for other distros, and no
+		// plugin provides cargo (#865).
+		Expect(hasFallback).To(Equal(linuxFallback), "unmatched")
+		if linuxFallback {
+			Expect(fallbackOpt.Provider).NotTo(BeEmpty(), "unmatched")
+		}
+	}, Entry("bat", "bat", true), Entry("fzf", "fzf", true), Entry("ripgrep", "ripgrep", true), Entry("eza", "eza", false), Entry("fd-find", "fd-find", false), Entry("zoxide", "zoxide", false), Entry("tldr", "tldr", true))
 
 	DescribeTable("preserves curlpipe release-archive primaries on Ubuntu and Debian", func(name, distro, version string) {
 		data, err := os.ReadFile(filepath.Join("..", "..", "config", "applications", "development", name+".yaml"))

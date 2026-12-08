@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -95,27 +96,6 @@ var _ = Describe("Stacks (#864)", func() {
 		repo = mocks.NewMockRepository()
 	})
 
-	It("mirrors the first-party plugins' manifest roles", func() {
-		packages := filepath.Join("..", "..", "..", "..", "packages")
-		manifests, err := filepath.Glob(filepath.Join(packages, "package-manager-*", "metadata.yaml"))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(manifests).NotTo(BeEmpty())
-		declared := map[string][]string{}
-		for _, path := range manifests {
-			data, err := os.ReadFile(path)
-			Expect(err).NotTo(HaveOccurred())
-			var manifest struct {
-				Roles []string `yaml:"roles"`
-			}
-			Expect(yaml.Unmarshal(data, &manifest)).To(Succeed(), path)
-			if len(manifest.Roles) > 0 {
-				provider := strings.TrimPrefix(filepath.Base(filepath.Dir(path)), "package-manager-")
-				declared[provider] = manifest.Roles
-			}
-		}
-		Expect(types.ProviderRolesForTesting()).To(Equal(declared))
-	})
-
 	It("gives every catalog entry one of the starter roles", func() {
 		var paths []string
 		for _, pattern := range []string{
@@ -140,12 +120,13 @@ var _ = Describe("Stacks (#864)", func() {
 		BeforeEach(func() {
 			// The npm, pnpm, GitHub and GitLab providers (#867, #868) are not
 			// released yet; pin the roles their manifests will declare.
-			roles := types.ProviderRolesForTesting()
-			roles["npm"] = []string{"js-packages"}
-			roles["pnpm"] = []string{"js-packages"}
-			roles["github"] = []string{"vcs-host"}
-			roles["gitlab"] = []string{"vcs-host"}
-			DeferCleanup(types.PinProviderRolesForTesting(roles))
+			everywhere := []string{"linux", "macos", "windows"}
+			DeferCleanup(testhelper.PinFirstPartyProviders(
+				providers.Provider{Name: "npm", Plugin: "package-manager-npm", Platforms: everywhere, Roles: []string{"js-packages"}},
+				providers.Provider{Name: "pnpm", Plugin: "package-manager-pnpm", Platforms: everywhere, Roles: []string{"js-packages"}},
+				providers.Provider{Name: "github", Plugin: "tool-github", Platforms: everywhere, Roles: []string{"vcs-host"}},
+				providers.Provider{Name: "gitlab", Plugin: "tool-gitlab", Platforms: everywhere, Roles: []string{"vcs-host"}},
+			))
 
 			writeApp(types.CrossPlatformApp{
 				Name: "Stack Runtime", Description: "fixture", Category: "Programming Languages", Role: "runtimes",

@@ -514,6 +514,11 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 			if opt.Provider != manager || si.batch.has(si.batch.preinstalled, app.Name) {
 				continue
 			}
+			// One request carries one install scope; an app at another
+			// scope installs on its own.
+			if len(group) > 0 && opt.Scope != group[0].SelectedOption().Scope {
+				continue
+			}
 			request, err := opt.ResolvePackages()
 			if err != nil || len(request.Packages) == 0 || len(request.Options) > 0 {
 				continue
@@ -550,9 +555,14 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 			si.recordLifecycle(name, false)
 		}
 		opt := group[0].SelectedOption().WithPackages(packages)
-		joined := strings.Join(packages, " ")
 		err = state.AuditTargetsStep(ctx, targets, "install-batch", func() error {
-			return si.executePackageManagerInstall(ctx, group[0], &opt, joined)
+			timeout := si.config.InstallationTimeout
+			if timeout <= 0 {
+				timeout = DefaultInstallerConfig().InstallationTimeout
+			}
+			batchCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			return installPackagesWithPlugin(installers.WithItemScope(batchCtx, opt.Scope), manager, "", opt.Packages(), nil)
 		})
 		if ctx.Err() != nil {
 			return ctx.Err()

@@ -12,7 +12,9 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -236,7 +238,9 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		Expect(planNames(plan)).To(Equal([]string{"mise", "Go"}))
 		Expect(plan[0].reason).To(Equal("languages: Go"))
 
-		DeferCleanup(types.PinProviderRequirementsForTesting(map[string][]string{}))
+		DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{
+			Name: "mise", Plugin: "package-manager-mise", Platforms: []string{"linux", "macos", "windows"}, Roles: []string{"runtimes"},
+		}))
 		Expect(planNames(model.installPlan())).To(Equal([]string{"Go"}))
 	})
 

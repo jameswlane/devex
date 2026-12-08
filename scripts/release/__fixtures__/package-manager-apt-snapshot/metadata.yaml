@@ -24,6 +24,11 @@ platforms:
 # SDK Compatibility
 sdk_version: "1.0.0"
 api_version: "v1"
+provides:
+  - apt
+roles:
+  - system-packages
+requires: []
 # Dependencies & Conflicts
 dependencies: []
 conflicts: []

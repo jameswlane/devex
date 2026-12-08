@@ -36,7 +36,6 @@ const (
 	CategoryDependencyCycle      Category = "dependency_cycle"
 	CategoryApplicationConflict  Category = "application_conflict"
 	CategoryDependencyNative     Category = "dependency_native"
-	CategoryInstallMethodPlanned Category = "install_method_planned"
 	// CategoryPluginSchema is a section that a plugin's own config schema
 	// rejected.
 	CategoryPluginSchema Category = "plugin_schema"
@@ -238,15 +237,6 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 		}
 		for i, opt := range app.Install {
 			field := fmt.Sprintf("install[%d]", i)
-			if ClassifyInstallMethod(opt.Provider) == MethodPlanned {
-				diagnostics = append(diagnostics, Diagnostic{
-					Severity: SeverityInfo,
-					Category: CategoryInstallMethodPlanned,
-					File:     file,
-					Field:    field + ".provider",
-					Message:  fmt.Sprintf("install method %q is planned; no plugin capability is available yet", opt.Provider),
-				})
-			}
 			for j, dependency := range opt.DependsOn {
 				if !known[strings.ToLower(dependency)] {
 					diagnostics = append(diagnostics, Diagnostic{

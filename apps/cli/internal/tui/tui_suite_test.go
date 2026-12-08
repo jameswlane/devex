@@ -36,3 +36,9 @@ var _ = BeforeEach(func() {
 	viper.Set(state.DBPathConfigKey, filepath.Join(GinkgoT().TempDir(), "state.db"))
 	DeferCleanup(func() { viper.Set(state.DBPathConfigKey, previous) })
 })
+
+// Providers come from plugin manifests; specs read the repository's own
+// (packages/*/metadata.yaml), never a registry cache or the network.
+var _ = BeforeEach(func() {
+	DeferCleanup(testhelper.PinFirstPartyProviders())
+})

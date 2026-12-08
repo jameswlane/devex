@@ -1,6 +1,7 @@
 import type { NextRequest, NextResponse } from "next/server";
 import { safeDatabase, withErrorHandling } from "@/lib/error-handler";
 import { createApiError } from "@/lib/logger";
+import { apiVersionNumber } from "@/lib/plugins/provider-metadata";
 import { prisma } from "@/lib/prisma";
 import {
 	createOptimizedResponse,
@@ -45,6 +46,9 @@ async function handleGetPluginVersion(
 					commitSha: true,
 					sdkVersion: true,
 					apiVersion: true,
+					provides: true,
+					roles: true,
+					requires: true,
 					binaries: true,
 				},
 			}),
@@ -57,7 +61,11 @@ async function handleGetPluginVersion(
 	if (!pluginVersion) return createApiError("Plugin version not found", 404);
 
 	return createOptimizedResponse(
-		{ plugin: plugin.name, ...pluginVersion },
+		{
+			plugin: plugin.name,
+			...pluginVersion,
+			api_version: apiVersionNumber(pluginVersion.apiVersion),
+		},
 		{
 			type: ResponseType.STATIC,
 			headers: {
