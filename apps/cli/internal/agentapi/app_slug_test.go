@@ -17,8 +17,8 @@ var _ = Describe("Application lookup by kebab-case name", func() {
 			HomeDir: GinkgoT().TempDir(),
 			ApplicationOverrides: []types.CrossPlatformApp{
 				{Name: "Claude Code", Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Config: map[string]any{"options": map[string]any{"url": "https://claude.ai/install.sh"}}}}},
-				{Name: "Codex CLI", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"codex@latest"}}}}},
-				{Name: "Node.js", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"node@24"}}}}},
+				{Name: "Codex CLI", Install: []types.InstallOption{{Provider: "brew", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"codex"}}}}},
+				{Name: "Node.js", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "24"}}}}}},
 			},
 		}
 	})
@@ -31,7 +31,7 @@ var _ = Describe("Application lookup by kebab-case name", func() {
 	})
 
 	It("resolves kebab-case names alongside exact names and install commands", func() {
-		apps, err := agentapi.ResolveAppsByName(settings, []string{"claude-code", "Codex-CLI", "node-js", "codex@latest"})
+		apps, err := agentapi.ResolveAppsByName(settings, []string{"claude-code", "Codex-CLI", "node-js", "codex"})
 		Expect(err).NotTo(HaveOccurred())
 		names := make([]string, 0, len(apps))
 		for _, app := range apps {

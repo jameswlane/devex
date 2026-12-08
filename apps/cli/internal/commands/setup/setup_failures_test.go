@@ -100,8 +100,8 @@ var _ = Describe("Setup failure regressions", func() {
 		}
 		apps := model.getLanguageApps()
 		Expect(apps).To(HaveLen(2))
-		Expect(apps[0].SelectedOption().Packages()).To(Equal([]string{"erlang@latest"}))
-		Expect(apps[1].SelectedOption().Packages()).To(Equal([]string{"elixir@latest"}))
+		Expect(apps[0].Name).To(Equal("Erlang"))
+		Expect(apps[1].Name).To(Equal("Elixir"))
 		model.selections.selectedLangs[1] = true
 		Expect(model.getLanguageApps()).To(HaveLen(2))
 		model.selections.selectedLangs = map[int]bool{1: true}

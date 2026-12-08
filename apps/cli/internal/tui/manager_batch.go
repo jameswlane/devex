@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -264,6 +265,59 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 	return si.installProviderBatch(ctx, allApps, batchApps, provider, listsUsable)
 }
 
+// structuredProviders lists, in first-seen order, the providers of apps whose
+// selected option is dispatched as a structured protocol v2 item.
+func structuredProviders(ctx context.Context, apps []types.CrossPlatformApp) []string {
+	var providers []string
+	for _, app := range apps {
+		opt := app.SelectedOption()
+		if slices.Contains(providers, opt.Provider) || !installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) {
+			continue
+		}
+		providers = append(providers, opt.Provider)
+	}
+	return providers
+}
+
+// prepareStructuredBatch installs a structured provider's batch-eligible apps
+// in one plugin install call. Apps with an unfinished in-run prerequisite,
+// pre-install hooks or run conflicts keep per-app scheduling.
+func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApps, allowedApps []types.CrossPlatformApp, provider, homeDir string) error {
+	var candidates []types.CrossPlatformApp
+	for _, app := range allowedApps {
+		opt := app.SelectedOption()
+		if opt.Provider != provider || si.batch.has(si.batch.preinstalled, app.Name) {
+			continue
+		}
+		if app.Validate() != nil || len(opt.Config) == 0 {
+			continue
+		}
+		if err := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
+			continue
+		}
+		candidates = append(candidates, app)
+	}
+	si.batch.mu.Lock()
+	preinstalledSnapshot := copySet(si.batch.preinstalled)
+	si.batch.mu.Unlock()
+	batchApps, _ := providerBatchEligibility(allApps, candidates, preinstalledSnapshot)
+	if len(batchApps) < 2 {
+		return nil
+	}
+	// An approval can expire during an earlier batch; none starts after.
+	policy, err := security.LoadOrgPolicy(homeDir)
+	if err != nil {
+		return err
+	}
+	if err := policy.CheckApproval(ctx); err != nil {
+		return err
+	}
+	if err := AuthorizeInstallation(ctx, batchApps, false); err != nil {
+		return err
+	}
+	return si.installProviderBatch(ctx, allApps, batchApps, provider, false)
+}
+
 // prepareProviderSources sends one add-repository call carrying every
 // candidate, records per-app failures, and reports whether the package lists
 // are usable for installs that skip the refresh. done is true when nothing
@@ -398,9 +452,10 @@ func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps,
 	return nil
 }
 
-// preparePackageRun batches provider requests using per-app eligibility for apt
-// and the existing scheduling barrier check for mise/flatpak. The normal
-// lifecycle still runs each app's config files, themes, and post-install hooks.
+// preparePackageRun batches provider requests using per-app eligibility for
+// apt and every other provider whose plugin takes structured items, and the
+// existing scheduling barrier check for flatpak. The normal lifecycle still
+// runs each app's config files, themes, and post-install hooks.
 func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, allowedApps []types.CrossPlatformApp, homeDir string) error {
 	for name := range InstalledApps(ctx, allowedApps) {
 		if !si.lifecycleUnfinished(name) {
@@ -410,10 +465,18 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 	if err := si.prepareProviderBatch(ctx, allApps, allowedApps, "apt"); err != nil {
 		return err
 	}
+	for _, provider := range structuredProviders(ctx, allowedApps) {
+		if provider == "apt" {
+			continue
+		}
+		if err := si.prepareStructuredBatch(ctx, allApps, allowedApps, provider, homeDir); err != nil {
+			return err
+		}
+	}
 	if hasSchedulingBarrier(allApps) {
 		return nil
 	}
-	for _, manager := range []string{"mise", "flatpak"} {
+	for _, manager := range []string{"flatpak"} {
 		var group []types.CrossPlatformApp
 		var packages, targets []string
 		for _, app := range allowedApps {
@@ -459,9 +522,6 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		opt := group[0].SelectedOption().WithPackages(packages)
 		joined := strings.Join(packages, " ")
 		err = state.AuditTargetsStep(ctx, targets, "install-batch", func() error {
-			if manager == "mise" {
-				return si.executeMiseInstall(ctx, group[0], &opt, joined)
-			}
 			return si.executePackageManagerInstall(ctx, group[0], &opt, joined)
 		})
 		if ctx.Err() != nil {

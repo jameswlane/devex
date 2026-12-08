@@ -37,7 +37,7 @@ var _ = Describe("Default exclusion configuration", func() {
 
 	It("plans only defaults compatible with the detected platform in an automated run", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
-			Name: "everywhere", Default: true, Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"everywhere@latest"}}}},
+			Name: "everywhere", Default: true, Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "everywhere", "version": "latest"}}}}},
 		})
 		model, err := createAutomatedSetupModel(mocks.NewMockRepository(), settings)
 		Expect(err).NotTo(HaveOccurred())

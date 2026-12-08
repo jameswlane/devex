@@ -167,6 +167,11 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.InstallCommand()))
 	case opt.DownloadURL() != "":
 		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.DownloadURL()))
+	case types.HasStructuredProviderFields(opt.Config):
+		// A provider-owned item (mise tools and runtime_deps, say) goes to
+		// the plugin as-is; show it as sent.
+		data, _ := json.Marshal(opt.Config)
+		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, data))
 	}
 	for _, hooks := range [][]types.InstallCommand{opt.Hooks.PreInstall, opt.Hooks.PostInstall} {
 		for _, hook := range hooks {

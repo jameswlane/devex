@@ -351,6 +351,24 @@ func validateCustomPackage(method, pkg string) error {
 	return nil
 }
 
+// customMiseTool splits a mise spec such as "npm:@scope/pkg@1.2" or
+// "go@1.25" into the mise plugin's structured tool fields.
+func customMiseTool(spec string) map[string]any {
+	tool := map[string]any{}
+	rest := spec
+	if backend, id, ok := strings.Cut(spec, ":"); ok {
+		tool["backend"] = backend
+		rest = id
+	}
+	// A leading '@' starts an npm scope, not a version.
+	if i := strings.LastIndex(rest, "@"); i > 0 {
+		tool["version"] = rest[i+1:]
+		rest = rest[:i]
+	}
+	tool["tool"] = rest
+	return tool
+}
+
 // validateCustomHook applies the same install-hook checks that run at install time.
 func validateCustomHook(settings config.CrossPlatformSettings, appName, script string) error {
 	if strings.TrimSpace(script) == "" {
@@ -416,6 +434,11 @@ func buildCustomApp(settings config.CrossPlatformSettings, definition customDefi
 			if parts := strings.Split(input.Package, "/"); len(parts) == 3 {
 				providerConfig["tap"] = map[string]any{"name": parts[0] + "/" + parts[1]}
 			}
+		}
+		if input.Method == "mise" {
+			// The mise plugin takes structured tools, not spec strings, and
+			// removes exactly the tools the item lists.
+			providerConfig = map[string]any{"tools": []any{customMiseTool(input.Package)}}
 		}
 		opt := types.InstallOption{
 			Provider: input.Method,

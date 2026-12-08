@@ -39,7 +39,6 @@ const (
 	InstallerAPT      = "apt"
 	InstallerBrew     = "brew"
 	InstallerFlatpak  = "flatpak"
-	InstallerMise     = "mise"
 	InstallerDocker   = "docker"
 	InstallerCurlpipe = "curlpipe"
 )

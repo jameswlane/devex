@@ -77,14 +77,17 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 				{Name: "MacHelper", Category: "Dependency", Install: []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"mac-helper"}, "options": map[string]any{"uninstall_command": "mac-helper"}}}}},
 				{Name: "Node.js", Category: "Programming Languages", DependsOn: []string{"mise"}, Install: []types.InstallOption{{
 					Provider: "mise", Platforms: []string{"linux"},
-					Config: map[string]any{"packages": []string{"node@lts"}, "options": map[string]any{"uninstall_command": "node"}},
+					Config: map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "lts"}}},
 				}}},
 				apt("mise", "mise"),
 				apt("Claude Squad", "claude-squad", "tmux", "Git", "gh", "MacHelper"),
 				apt("amux", "amux", "tmux", "Rust"),
-				{Name: "Gemini CLI", Category: "AI Coding Agents", DependsOn: []string{"Node.js"}, Install: []types.InstallOption{{
+				{Name: "Gemini CLI", Category: "AI Coding Agents", DependsOn: []string{"mise"}, Install: []types.InstallOption{{
 					Provider: "mise", Platforms: []string{"linux"},
-					Config: map[string]any{"packages": []string{"node@24", "npm:@google/gemini-cli@latest"}, "options": map[string]any{"uninstall_command": "npm:@google/gemini-cli"}},
+					Config: map[string]any{"tools": []any{
+						map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
+						map[string]any{"tool": "@google/gemini-cli", "backend": "npm", "version": "latest"},
+					}},
 				}}},
 				{Name: "Node Tool", Category: "AI Coding Agents", DependsOn: []string{"Node.js"}, Install: []types.InstallOption{{
 					Provider: "apt", Platforms: []string{"linux"},
@@ -184,7 +187,10 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
 			types.CrossPlatformApp{Name: "Wrapped Agent", Category: "AI Coding Agents", Install: []types.InstallOption{{
 				Provider: "mise", Platforms: []string{"linux"},
-				Config: map[string]any{"packages": []string{"node@24", "npm:wrapped-agent@latest"}, "options": map[string]any{"uninstall_command": "npm:wrapped-agent"}},
+				Config: map[string]any{"tools": []any{
+					map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
+					map[string]any{"tool": "wrapped-agent", "backend": "npm", "version": "latest"},
+				}},
 			}}},
 			apt("Wrapper", "wrapper", "Wrapped Agent"),
 		)
@@ -192,12 +198,12 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		Expect(selectNames(nil, "Wrapper")).To(Equal([]string{"Wrapped Agent", "Wrapper"}))
 	})
 
-	It("leaves out a mise tool the dependent's own mise command installs", func() {
+	It("installs mise, not Node.js, before an agent whose own mise call installs Node", func() {
+		Expect(selectNames(nil, "Gemini CLI")).To(Equal([]string{"mise", "Gemini CLI"}))
+		onPath("mise")
 		Expect(selectNames(nil, "Gemini CLI")).To(Equal([]string{"Gemini CLI"}))
-		// Without that, Node.js and its own dependencies install first.
-		Expect(selectNames(nil, "Node Tool")).To(Equal([]string{"mise", "Node.js", "Node Tool"}))
-		onPath("node")
-		Expect(selectNames(nil, "Node Tool")).To(Equal([]string{"Node Tool"}))
+		// An app that names Node.js still gets it.
+		Expect(selectNames(nil, "Node Tool")).To(Equal([]string{"Node.js", "Node Tool"}))
 	})
 
 	It("does not add dependencies for requested-only selections such as update", func() {

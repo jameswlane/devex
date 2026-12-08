@@ -16,7 +16,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -410,7 +409,11 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			Expect(resolved.Provider).To(Equal(wantMethod))
 			Expect(resolved.Scope).To(Equal(wantScope))
 			Expect(resolved.SelfUpdating).To(Equal(wantSelfUpdating))
-			Expect(resolved.UninstallCommand()).To(Equal(wantUninstall))
+			if wantMethod == "mise" {
+				Expect(miseRemovedTools(resolved)).To(Equal(wantUninstall))
+			} else {
+				Expect(resolved.UninstallCommand()).To(Equal(wantUninstall))
+			}
 			Expect(resolved.SandboxPrerequisites).To(Equal(wantSandboxPrereqs))
 
 			switch wantMethod {
@@ -422,13 +425,9 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			case "deb":
 				Expect(resolved.DownloadURL()).To(Equal(wantTarget))
 			case "mise":
-				Expect(resolved.InstallCommand()).To(Equal(wantTarget))
-				packages, err := installers.CatalogPackageArguments("mise", resolved.InstallCommand())
-				Expect(err).NotTo(HaveOccurred())
-				Expect(packages).To(Equal(strings.Fields(wantTarget)))
-				uninstallArgs, err := installers.CatalogPackageArguments("mise", resolved.UninstallCommand())
-				Expect(err).NotTo(HaveOccurred())
-				Expect(uninstallArgs).To(Equal([]string{wantUninstall}))
+				Expect(miseSpecs(resolved)).To(Equal(wantTarget))
+				Expect(resolved.Packages()).To(BeEmpty())
+				Expect(resolved.UninstallCommand()).To(BeEmpty())
 			}
 
 			// On a host without the dependencies, each is installed first (#721).
@@ -441,17 +440,9 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			for _, prereq := range wantSandboxPrereqs {
 				Expect(plan.DependencyOrder).To(ContainElement(prereq))
 			}
-			for _, dep := range wantDeps {
-				if !strings.EqualFold(dep, "Node.js") {
-					continue
-				}
-				if resolved.Provider == "mise" && strings.Contains(resolved.InstallCommand(), "node@") {
-					// The agent's own mise command installs Node.
-					Expect(plan.DependencyOrder).NotTo(ContainElement(dep))
-				} else {
-					// Node.js lists mise, whose catalog entry runs the mise plugin (#757).
-					Expect(plan.DependencyOrder).To(Equal([]string{"mise", dep, name}))
-				}
+			if resolved.Provider == "mise" && strings.Contains(miseSpecs(resolved), "node@") {
+				// The agent's own mise call installs Node.
+				Expect(plan.DependencyOrder).NotTo(ContainElement("Node.js"))
 			}
 
 			var planned *agentapi.PlannedApp
@@ -481,7 +472,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		},
 		Entry("Claude Code", "Claude Code", "curlpipe", "https://claude.ai/install.sh", "user", true, nil, []string{"Bubblewrap", "socat"}, `rm -f "$HOME/.local/bin/claude" && rm -rf "$HOME/.local/share/claude"`),
 		Entry("Codex CLI", "Codex CLI", "curlpipe", "https://chatgpt.com/codex/install.sh", "user", true, nil, []string{"Bubblewrap"}, `rm -f "$HOME/.local/bin/codex" && rm -rf "$HOME/.codex/packages/standalone"`),
-		Entry("Gemini CLI", "Gemini CLI", "mise", "node@24 npm:@google/gemini-cli@latest", "", true, []string{"Node.js"}, nil, "npm:@google/gemini-cli"),
+		Entry("Gemini CLI", "Gemini CLI", "mise", "node@24 npm:@google/gemini-cli@latest", "", true, nil, nil, "npm:@google/gemini-cli"),
 		Entry("GitHub Copilot CLI", "GitHub Copilot CLI", "curlpipe", "https://raw.githubusercontent.com/github/copilot-cli/main/install.sh", "user", true, nil, []string{"Bubblewrap"}, `rm -f "$HOME/.local/bin/copilot"`),
 		Entry("OpenCode", "OpenCode", "curlpipe", "https://opencode.ai/install", "user", true, nil, nil, `rm -f "$HOME/.opencode/bin/opencode"`),
 		Entry("Kimi Code", "Kimi Code", "curlpipe", "https://code.kimi.com/kimi-code/install.sh", "user", false, nil, nil, `rm -f "$HOME/.kimi-code/bin/kimi" "$HOME/.kimi-code/bin/kimi.bak"`),
@@ -490,27 +481,27 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Entry("Minion Code", "Minion Code", "mise", "uv@latest pipx:minion-code[python=3.12]@latest", "", false, []string{"mise"}, nil, "pipx:minion-code"),
 		Entry("Mistral Vibe", "Mistral Vibe", "mise", "uv@latest pipx:mistral-vibe[python=3.14]@latest", "", false, []string{"mise"}, nil, "pipx:mistral-vibe"),
 		Entry("Goose", "Goose", "mise", "aqua:aaif-goose/goose@1.61.1", "", false, []string{"mise"}, nil, "aqua:aaif-goose/goose"),
-		Entry("Auggie CLI", "Auggie CLI", "mise", "node@24 npm:@augmentcode/auggie@latest", "", false, []string{"Node.js"}, nil, "npm:@augmentcode/auggie"),
-		Entry("Bob", "Bob", "mise", "node@24 npm:@ibm/bob@latest", "", false, []string{"Node.js"}, nil, "npm:@ibm/bob"),
-		Entry("Cline", "Cline", "mise", "node@24 npm:cline@latest", "", false, []string{"Node.js"}, nil, "npm:cline"),
+		Entry("Auggie CLI", "Auggie CLI", "mise", "node@24 npm:@augmentcode/auggie@latest", "", false, nil, nil, "npm:@augmentcode/auggie"),
+		Entry("Bob", "Bob", "mise", "node@24 npm:@ibm/bob@latest", "", false, nil, nil, "npm:@ibm/bob"),
+		Entry("Cline", "Cline", "mise", "node@24 npm:cline@latest", "", false, nil, nil, "npm:cline"),
 		Entry("Codebuddy Code", "Codebuddy Code", "curlpipe", "https://www.codebuddy.cn/cli/install.sh", "user", true, nil, nil, `rm -f "$HOME/.local/bin/codebuddy" && rm -rf "$HOME/.local/share/codebuddy"`),
 		Entry("DeepAgents", "DeepAgents", "mise", "uv@latest pipx:deepagents-code[python=3.14]@latest", "", false, []string{"mise"}, nil, "pipx:deepagents-code"),
-		Entry("DimCode", "DimCode", "mise", "node@24 npm:dimcode@latest", "", false, []string{"Node.js"}, nil, "npm:dimcode"),
-		Entry("Dirac", "Dirac", "mise", "node@24 npm:dirac-cli@latest", "", false, []string{"Node.js"}, nil, "npm:dirac-cli"),
+		Entry("DimCode", "DimCode", "mise", "node@24 npm:dimcode@latest", "", false, nil, nil, "npm:dimcode"),
+		Entry("Dirac", "Dirac", "mise", "node@24 npm:dirac-cli@latest", "", false, nil, nil, "npm:dirac-cli"),
 		Entry("Factory Droid", "Factory Droid", "curlpipe", "https://app.factory.ai/cli", "user", true, nil, nil, `rm -f "$HOME/.local/bin/droid"`),
 		Entry("Grok Build", "Grok Build", "curlpipe", "https://x.ai/cli/install.sh", "user", true, nil, nil, `for n in grok agent; do if [ "$(readlink "$HOME/.local/bin/$n" 2>/dev/null || true)" = "$HOME/.grok/bin/$n" ]; then rm -f "$HOME/.local/bin/$n" || exit 1; fi; case "$(readlink "$HOME/.grok/bin/$n" 2>/dev/null || true)" in ../downloads/* | "$HOME"/.grok/downloads/*) rm -f "$HOME/.grok/bin/$n" || exit 1 ;; esac; done; rm -f "$HOME/.config/fish/completions/grok.fish" && rm -rf "$HOME/.grok/downloads" "$HOME/.grok/completions" "$HOME/.grok/docs"`),
-		Entry("MiniMax Code", "MiniMax Code", "mise", "node@24 npm:@minimax-ai/code@latest", "", false, []string{"Node.js"}, nil, "npm:@minimax-ai/code"),
-		Entry("Nova", "Nova", "mise", "node@24 npm:@compass-ai/nova@latest", "", false, []string{"Node.js"}, nil, "npm:@compass-ai/nova"),
-		Entry("Pi", "Pi", "mise", "node@24 npm:@earendil-works/pi-coding-agent@latest", "", false, []string{"Node.js"}, nil, "npm:@earendil-works/pi-coding-agent"),
+		Entry("MiniMax Code", "MiniMax Code", "mise", "node@24 npm:@minimax-ai/code@latest", "", false, nil, nil, "npm:@minimax-ai/code"),
+		Entry("Nova", "Nova", "mise", "node@24 npm:@compass-ai/nova@latest", "", false, nil, nil, "npm:@compass-ai/nova"),
+		Entry("Pi", "Pi", "mise", "node@24 npm:@earendil-works/pi-coding-agent@latest", "", false, nil, nil, "npm:@earendil-works/pi-coding-agent"),
 		Entry("Qoder CLI", "Qoder CLI", "curlpipe", "https://qoder.com/install", "user", true, nil, nil, `rm -f "$HOME/.local/bin/qodercli" && rm -rf "$HOME/.qoder/bin" "$HOME/.qoder/entry"`),
 		Entry("Qwen Code", "Qwen Code", "curlpipe", "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh", "user", true, nil, nil, `rm -f "$HOME/.local/bin/qwen" && rm -rf "$HOME/.local/lib/qwen-code"`),
-		Entry("siGit Code", "siGit Code", "mise", "node@24 npm:@getsigit/sigit[allow_low_downloads=true]@latest", "", false, []string{"Node.js"}, nil, "npm:@getsigit/sigit"),
+		Entry("siGit Code", "siGit Code", "mise", "node@24 npm:@getsigit/sigit[allow_low_downloads=true]@latest", "", false, nil, nil, "npm:@getsigit/sigit"),
 		Entry("Amp", "Amp", "curlpipe", "https://ampcode.com/install.sh", "user", true, nil, nil, `rm -f "$HOME/.local/bin/amp" "$HOME/.amp/bin/amp"`),
-		Entry("Autohand Code", "Autohand Code", "mise", "node@24 npm:autohand-cli@latest", "", false, []string{"Node.js"}, nil, "npm:autohand-cli"),
+		Entry("Autohand Code", "Autohand Code", "mise", "node@24 npm:autohand-cli@latest", "", false, nil, nil, "npm:autohand-cli"),
 		Entry("Cortex Code", "Cortex Code", "curlpipe", "https://ai.snowflake.com/static/cc-scripts/install.sh", "user", true, nil, nil, `rm -f "$HOME/.local/bin/cortex" && rm -rf "$HOME/.local/share/cortex"`),
 		Entry("crow-cli", "crow-cli", "mise", "uv@latest pipx:crow-cli[python=3.13]@latest", "", false, []string{"mise"}, nil, "pipx:crow-cli"),
 		Entry("Cursor CLI", "Cursor CLI", "curlpipe", "https://cursor.com/install", "user", true, nil, nil, `case "$(readlink "$HOME/.local/bin/agent" 2>/dev/null || true)" in "$HOME"/.local/share/cursor-agent/*) rm -f "$HOME/.local/bin/agent" || exit 1 ;; esac; rm -f "$HOME/.local/bin/cursor-agent" && rm -rf "$HOME/.local/share/cursor-agent"`),
-		Entry("Devin", "Devin", "mise", "node@24 npm:devin@latest", "", false, []string{"Node.js"}, nil, "npm:devin"),
+		Entry("Devin", "Devin", "mise", "node@24 npm:devin@latest", "", false, nil, nil, "npm:devin"),
 		Entry("fx", "fx", "curlpipe", "https://fx.sh/setup.sh", "user", true, nil, nil, `rm -f "$HOME/.local/bin/fx"`),
 		Entry("Harn", "Harn", "curlpipe", "https://harnlang.com/install.sh", "user", false, nil, nil, `d="$(cat "$HOME/.harn/devex-install-dir" 2>/dev/null || true)"; if [ -z "$d" ]; then for c in ${XDG_BIN_DIR:+"$XDG_BIN_DIR"} "$HOME/bin" "$HOME/.local/bin" "$HOME/.harn/bin"; do if [ -e "$c/harn" ]; then p="$(CDPATH= cd -P -- "$c" && pwd -P)" || exit 1; if [ -n "$d" ] && [ "$p" != "$dp" ]; then echo "Harn is in both $d and $c, and DevEx did not record which it installed; remove that copy by hand." >&2; exit 1; fi; d="$c"; dp="$p"; fi; done; fi; if [ -n "$d" ]; then rm -f "$d/harn" "$d/harn-dap" "$d/harn-lsp" && rm -rf "$d/harn-licenses" || exit 1; fi; rm -f "$HOME/.harn/devex-install-dir"`),
 		Entry("Junie", "Junie", "curlpipe", "https://junie.jetbrains.com/install.sh", "user", true, nil, nil, `rm -f "$HOME/.local/bin/junie" && rm -rf "$HOME/.local/share/junie"`),
@@ -539,37 +530,37 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Entry("GitHub Copilot CLI updates itself", "GitHub Copilot CLI", "GitHub Copilot CLI manages its own updates; skipped"),
 		Entry("OpenCode updates itself", "OpenCode", "OpenCode manages its own updates; skipped"),
 		Entry("Kimi Code reruns its installer", "Kimi Code", `Plugin invocation: devex-plugin-package-manager-curlpipe "install" "--user" "https://code.kimi.com/kimi-code/install.sh"`),
-		Entry("Aider upgrades through mise", "Aider", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "pipx:aider-chat"`),
-		Entry("Goose upgrades through mise", "Goose", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "aqua:aaif-goose/goose"`),
-		Entry("Auggie CLI upgrades through mise", "Auggie CLI", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:@augmentcode/auggie"`),
-		Entry("Bob upgrades through mise", "Bob", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:@ibm/bob"`),
-		Entry("Cline upgrades through mise", "Cline", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:cline"`),
+		Entry("Aider upgrades through mise", "Aider", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Aider"`),
+		Entry("Goose upgrades through mise", "Goose", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Goose"`),
+		Entry("Auggie CLI upgrades through mise", "Auggie CLI", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Auggie CLI"`),
+		Entry("Bob upgrades through mise", "Bob", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Bob"`),
+		Entry("Cline upgrades through mise", "Cline", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Cline"`),
 		Entry("Codebuddy Code updates itself", "Codebuddy Code", "Codebuddy Code manages its own updates; skipped"),
-		Entry("DeepAgents upgrades through mise", "DeepAgents", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "pipx:deepagents-code"`),
-		Entry("DimCode upgrades through mise", "DimCode", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:dimcode"`),
-		Entry("Dirac upgrades through mise", "Dirac", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:dirac-cli"`),
+		Entry("DeepAgents upgrades through mise", "DeepAgents", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "DeepAgents"`),
+		Entry("DimCode upgrades through mise", "DimCode", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "DimCode"`),
+		Entry("Dirac upgrades through mise", "Dirac", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Dirac"`),
 		Entry("Factory Droid updates itself", "Factory Droid", "Factory Droid manages its own updates; skipped"),
 		Entry("Grok Build updates itself", "Grok Build", "Grok Build manages its own updates; skipped"),
-		Entry("MiniMax Code upgrades through mise", "MiniMax Code", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:@minimax-ai/code"`),
-		Entry("Nova upgrades through mise", "Nova", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:@compass-ai/nova"`),
-		Entry("Pi upgrades through mise", "Pi", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:@earendil-works/pi-coding-agent"`),
+		Entry("MiniMax Code upgrades through mise", "MiniMax Code", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "MiniMax Code"`),
+		Entry("Nova upgrades through mise", "Nova", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Nova"`),
+		Entry("Pi upgrades through mise", "Pi", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Pi"`),
 		Entry("Qoder CLI updates itself", "Qoder CLI", "Qoder CLI manages its own updates; skipped"),
 		Entry("Qwen Code updates itself", "Qwen Code", "Qwen Code manages its own updates; skipped"),
-		Entry("siGit Code upgrades through mise", "siGit Code", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:@getsigit/sigit"`),
+		Entry("siGit Code upgrades through mise", "siGit Code", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "siGit Code"`),
 		Entry("Amp updates itself", "Amp", "Amp manages its own updates; skipped"),
-		Entry("Autohand Code upgrades through mise", "Autohand Code", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:autohand-cli"`),
+		Entry("Autohand Code upgrades through mise", "Autohand Code", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Autohand Code"`),
 		Entry("Cortex Code updates itself", "Cortex Code", "Cortex Code manages its own updates; skipped"),
-		Entry("crow-cli upgrades through mise", "crow-cli", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "pipx:crow-cli"`),
+		Entry("crow-cli upgrades through mise", "crow-cli", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "crow-cli"`),
 		Entry("Cursor CLI updates itself", "Cursor CLI", "Cursor CLI manages its own updates; skipped"),
-		Entry("Devin upgrades through mise", "Devin", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "npm:devin"`),
+		Entry("Devin upgrades through mise", "Devin", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Devin"`),
 		Entry("fx updates itself", "fx", "fx manages its own updates; skipped"),
 		Entry("Harn reruns its installer", "Harn", `Plugin invocation: devex-plugin-package-manager-curlpipe "install" "--user" "https://harnlang.com/install.sh"`),
 		Entry("Junie updates itself", "Junie", "Junie manages its own updates; skipped"),
 		Entry("Kilo reruns its installer", "Kilo", `Plugin invocation: devex-plugin-package-manager-curlpipe "install" "--user" "https://kilo.ai/cli/install"`),
-		Entry("Kimchi upgrades through mise", "Kimchi", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "github:getkimchi/kimchi"`),
+		Entry("Kimchi upgrades through mise", "Kimchi", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Kimchi"`),
 		Entry("Kiro CLI updates itself", "Kiro CLI", "Kiro CLI manages its own updates; skipped"),
 		Entry("Muse Code updates itself", "Muse Code", "Muse Code manages its own updates; skipped"),
-		Entry("Poolside upgrades through mise", "Poolside", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "github:poolsideai/pool"`),
+		Entry("Poolside upgrades through mise", "Poolside", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Poolside"`),
 		Entry("Stakpak updates itself", "Stakpak", "Stakpak manages its own updates; skipped"),
 		Entry("VT Code reruns its installer", "VT Code", `Plugin invocation: devex-plugin-package-manager-curlpipe "install" "--user" "https://raw.githubusercontent.com/vinhnx/vtcode/main/scripts/install.sh"`),
 	)
@@ -590,42 +581,42 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		},
 		Entry("Claude Code", "Claude Code", `curlpipe: rm -f "$HOME/.local/bin/claude" && rm -rf "$HOME/.local/share/claude"`),
 		Entry("Codex CLI", "Codex CLI", `curlpipe: rm -f "$HOME/.local/bin/codex" && rm -rf "$HOME/.codex/packages/standalone"`),
-		Entry("Gemini CLI", "Gemini CLI", "mise: npm:@google/gemini-cli"),
+		Entry("Gemini CLI", "Gemini CLI", "mise: package-manager-mise removes its catalog item"),
 		Entry("GitHub Copilot CLI", "GitHub Copilot CLI", `curlpipe: rm -f "$HOME/.local/bin/copilot"`),
 		Entry("OpenCode", "OpenCode", `curlpipe: rm -f "$HOME/.opencode/bin/opencode"`),
 		Entry("Kimi Code", "Kimi Code", `curlpipe: rm -f "$HOME/.kimi-code/bin/kimi" "$HOME/.kimi-code/bin/kimi.bak"`),
-		Entry("Aider", "Aider", "mise: pipx:aider-chat"),
-		Entry("Goose", "Goose", "mise: aqua:aaif-goose/goose"),
-		Entry("Auggie CLI", "Auggie CLI", "mise: npm:@augmentcode/auggie"),
-		Entry("Bob", "Bob", "mise: npm:@ibm/bob"),
-		Entry("Cline", "Cline", "mise: npm:cline"),
+		Entry("Aider", "Aider", "mise: package-manager-mise removes its catalog item"),
+		Entry("Goose", "Goose", "mise: package-manager-mise removes its catalog item"),
+		Entry("Auggie CLI", "Auggie CLI", "mise: package-manager-mise removes its catalog item"),
+		Entry("Bob", "Bob", "mise: package-manager-mise removes its catalog item"),
+		Entry("Cline", "Cline", "mise: package-manager-mise removes its catalog item"),
 		Entry("Codebuddy Code", "Codebuddy Code", `curlpipe: rm -f "$HOME/.local/bin/codebuddy" && rm -rf "$HOME/.local/share/codebuddy"`),
-		Entry("DeepAgents", "DeepAgents", "mise: pipx:deepagents-code"),
-		Entry("DimCode", "DimCode", "mise: npm:dimcode"),
-		Entry("Dirac", "Dirac", "mise: npm:dirac-cli"),
+		Entry("DeepAgents", "DeepAgents", "mise: package-manager-mise removes its catalog item"),
+		Entry("DimCode", "DimCode", "mise: package-manager-mise removes its catalog item"),
+		Entry("Dirac", "Dirac", "mise: package-manager-mise removes its catalog item"),
 		Entry("Factory Droid", "Factory Droid", `curlpipe: rm -f "$HOME/.local/bin/droid"`),
 		Entry("Grok Build", "Grok Build", `curlpipe: for n in grok agent; do if [ "$(readlink "$HOME/.local/bin/$n" 2>/dev/null || true)" = "$HOME/.grok/bin/$n" ]; then rm -f "$HOME/.local/bin/$n" || exit 1; fi; case "$(readlink "$HOME/.grok/bin/$n" 2>/dev/null || true)" in ../downloads/* | "$HOME"/.grok/downloads/*) rm -f "$HOME/.grok/bin/$n" || exit 1 ;; esac; done; rm -f "$HOME/.config/fish/completions/grok.fish" && rm -rf "$HOME/.grok/downloads" "$HOME/.grok/completions" "$HOME/.grok/docs"`),
-		Entry("MiniMax Code", "MiniMax Code", "mise: npm:@minimax-ai/code"),
-		Entry("Nova", "Nova", "mise: npm:@compass-ai/nova"),
-		Entry("Pi", "Pi", "mise: npm:@earendil-works/pi-coding-agent"),
+		Entry("MiniMax Code", "MiniMax Code", "mise: package-manager-mise removes its catalog item"),
+		Entry("Nova", "Nova", "mise: package-manager-mise removes its catalog item"),
+		Entry("Pi", "Pi", "mise: package-manager-mise removes its catalog item"),
 		Entry("Qoder CLI", "Qoder CLI", `curlpipe: rm -f "$HOME/.local/bin/qodercli" && rm -rf "$HOME/.qoder/bin" "$HOME/.qoder/entry"`),
 		Entry("Qwen Code", "Qwen Code", `curlpipe: rm -f "$HOME/.local/bin/qwen" && rm -rf "$HOME/.local/lib/qwen-code"`),
-		Entry("siGit Code", "siGit Code", "mise: npm:@getsigit/sigit"),
+		Entry("siGit Code", "siGit Code", "mise: package-manager-mise removes its catalog item"),
 		Entry("Amp", "Amp", `curlpipe: rm -f "$HOME/.local/bin/amp" "$HOME/.amp/bin/amp"`),
-		Entry("Autohand Code", "Autohand Code", "mise: npm:autohand-cli"),
+		Entry("Autohand Code", "Autohand Code", "mise: package-manager-mise removes its catalog item"),
 		Entry("Cortex Code", "Cortex Code", `curlpipe: rm -f "$HOME/.local/bin/cortex" && rm -rf "$HOME/.local/share/cortex"`),
-		Entry("crow-cli", "crow-cli", "mise: pipx:crow-cli"),
+		Entry("crow-cli", "crow-cli", "mise: package-manager-mise removes its catalog item"),
 		Entry("Cursor CLI", "Cursor CLI", `curlpipe: case "$(readlink "$HOME/.local/bin/agent" 2>/dev/null || true)" in "$HOME"/.local/share/cursor-agent/*) rm -f "$HOME/.local/bin/agent" || exit 1 ;; esac; rm -f "$HOME/.local/bin/cursor-agent" && rm -rf "$HOME/.local/share/cursor-agent"`),
-		Entry("Devin", "Devin", "mise: npm:devin"),
+		Entry("Devin", "Devin", "mise: package-manager-mise removes its catalog item"),
 		Entry("fx", "fx", `curlpipe: rm -f "$HOME/.local/bin/fx"`),
 		Entry("Harn", "Harn", `curlpipe: d="$(cat "$HOME/.harn/devex-install-dir" 2>/dev/null || true)"; if [ -z "$d" ]; then for c in ${XDG_BIN_DIR:+"$XDG_BIN_DIR"} "$HOME/bin" "$HOME/.local/bin" "$HOME/.harn/bin"; do if [ -e "$c/harn" ]; then p="$(CDPATH= cd -P -- "$c" && pwd -P)" || exit 1; if [ -n "$d" ] && [ "$p" != "$dp" ]; then echo "Harn is in both $d and $c, and DevEx did not record which it installed; remove that copy by hand." >&2; exit 1; fi; d="$c"; dp="$p"; fi; done; fi; if [ -n "$d" ]; then rm -f "$d/harn" "$d/harn-dap" "$d/harn-lsp" && rm -rf "$d/harn-licenses" || exit 1; fi; rm -f "$HOME/.harn/devex-install-dir"`),
 		Entry("Junie", "Junie", `curlpipe: rm -f "$HOME/.local/bin/junie" && rm -rf "$HOME/.local/share/junie"`),
 		Entry("Kilo", "Kilo", `curlpipe: rm -f "$HOME/.kilo/bin/kilo" && rm -rf "$HOME/.kilo/bin/tree-sitter" && case "$(readlink "$HOME/.local/bin/kilo" 2>/dev/null || true)" in */.kilo/bin/kilo) rm -f "$HOME/.local/bin/kilo" ;; esac`),
-		Entry("Kimchi", "Kimchi", "mise: github:getkimchi/kimchi"),
+		Entry("Kimchi", "Kimchi", "mise: package-manager-mise removes its catalog item"),
 		Entry("Kiro CLI", "Kiro CLI", `curlpipe: rm -f "$HOME/.local/bin/kiro-cli" "$HOME/.local/bin/kiro-cli-chat"`),
 		Entry("Muse Code", "Muse Code", `curlpipe: B="$HOME/.local/bin"; [ -d "$B" ] || exit 0; L="$B/.muse-update-lock"; T="$B/.muse-uninstall.$$"; i=0; while :; do rm -rf "$T"; mkdir "$T" && echo "$$" > "$T/pid" || exit 1; if mv "$T" "$L" 2>/dev/null && [ ! -e "$L/.muse-uninstall.$$" ] && [ "$(cat "$L/pid" 2>/dev/null)" = "$$" ]; then break; fi; rm -rf "$L/.muse-uninstall.$$" "$T"; i=$((i + 1)); if [ "$i" -ge "${DEVEX_LOCK_WAIT_SECONDS:-60}" ]; then echo "Muse Code is updating itself; run the uninstall again shortly (if no update is running, remove $L first)." >&2; exit 1; fi; sleep 1; done; rc=0; rm -f "$B/muse" "$B/muse-bin" "$B/muse-bin-"* "$B/.muse-launcher.previous" "$B/.muse-launcher."* "$B/.muse-version" "$B/.muse-release-info.json" "$B/.muse-update-checked-at" "$B/.muse-update-notice" "$B/.muse-update."* "$B/.muse-state" || rc=1; rm -rf "$B/.muse-updater" "$B/.muse-install-lock" || rc=1; rm -rf "$L" || rc=1; exit "$rc"`),
-		Entry("Poolside", "Poolside", "mise: github:poolsideai/pool"),
-		Entry("Stakpak", "Stakpak", "mise: github:stakpak/agent"),
+		Entry("Poolside", "Poolside", "mise: package-manager-mise removes its catalog item"),
+		Entry("Stakpak", "Stakpak", "mise: package-manager-mise removes its catalog item"),
 		Entry("VT Code", "VT Code", `curlpipe: rm -f "$HOME/.local/bin/vtcode"`),
 	)
 
@@ -656,8 +647,8 @@ var _ = Describe("AI Coding Agents catalog", func() {
 				opt, hasOpt := app.SelectedOptionForPlatform(p.osKey, p.det)
 				Expect(hasOpt).To(BeTrue(), "%s (%s)", name, p.label)
 				Expect(opt.Provider).To(Equal("mise"), "%s (%s)", name, p.label)
-				Expect(opt.InstallCommand()).To(Equal(wantInstall), "%s (%s)", name, p.label)
-				Expect(opt.UninstallCommand()).To(Equal(wantUninstall), "%s (%s)", name, p.label)
+				Expect(miseSpecs(opt)).To(Equal(wantInstall), "%s (%s)", name, p.label)
+				Expect(miseRemovedTools(opt)).To(Equal(wantUninstall), "%s (%s)", name, p.label)
 				Expect(opt.SelfUpdating).To(BeFalse(), "%s (%s)", name, p.label)
 				Expect(opt.Official).To(BeTrue(), "%s (%s)", name, p.label)
 				Expect(opt.DependsOn).To(Equal([]string{"mise"}), "%s (%s)", name, p.label)
@@ -698,11 +689,12 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			uninstallCmd.SetErr(&uninstallOut)
 			uninstallCmd.SetArgs([]string{"uninstall", "--app", name, "--dry-run"})
 			Expect(uninstallCmd.Execute()).To(Succeed())
-			Expect(uninstallOut.String()).To(ContainSubstring("Would uninstall " + name + " via mise: " + wantUninstall))
+			Expect(uninstallOut.String()).To(ContainSubstring("Would uninstall " + name + " via mise: package-manager-mise removes its catalog item"))
 			Expect(uninstallOut.String()).NotTo(ContainSubstring("Would remove configuration"))
 			Expect(uninstallOut.String()).NotTo(ContainSubstring("Would remove data"))
 
-			// Upgrade runs `mise upgrade` on the uninstalled tool; mise has no
+			// Upgrade sends the app's mise item, whose plugin runs `mise
+			// upgrade` on the tools uninstall removes; mise has no
 			// metadata refresh, so update reports that explicitly.
 			var upgradeOut bytes.Buffer
 			upgradeCmd := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
@@ -710,7 +702,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			upgradeCmd.SetErr(&upgradeOut)
 			upgradeCmd.SetArgs([]string{"upgrade", name, "--dry-run"})
 			Expect(upgradeCmd.Execute()).To(Succeed(), upgradeOut.String())
-			Expect(upgradeOut.String()).To(ContainSubstring(`Plugin invocation: devex-plugin-package-manager-mise "upgrade" "` + wantUninstall + `"`))
+			Expect(upgradeOut.String()).To(ContainSubstring(`Plugin invocation: devex-plugin-package-manager-mise "upgrade" "` + name + `"`))
 
 			var updateOut bytes.Buffer
 			updateCmd := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)

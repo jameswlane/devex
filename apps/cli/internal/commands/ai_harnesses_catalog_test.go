@@ -169,12 +169,8 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 				Expect(resolved.UninstallCommand()).To(Equal(resolved.InstallCommand()), name)
 			}
 			if wantMethod == "mise" {
-				packages, err := installers.CatalogPackageArguments("mise", resolved.InstallCommand())
-				Expect(err).NotTo(HaveOccurred())
-				Expect(packages).To(Equal(strings.Fields(resolved.InstallCommand())))
-				uninstallArgs, err := installers.CatalogPackageArguments("mise", resolved.UninstallCommand())
-				Expect(err).NotTo(HaveOccurred())
-				Expect(uninstallArgs).To(Equal([]string{resolved.UninstallCommand()}))
+				Expect(miseSpecs(resolved)).NotTo(BeEmpty(), name)
+				Expect(miseRemovedTools(resolved)).NotTo(BeEmpty(), name)
 			}
 
 			// On a host without the dependencies, each is installed first (#721).
@@ -185,7 +181,7 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(ContainElement(name))
 			for _, dep := range wantDeps {
-				if dep == "Node.js" && resolved.Provider == "mise" && strings.Contains(resolved.InstallCommand(), "node@") {
+				if dep == "Node.js" && resolved.Provider == "mise" && strings.Contains(miseSpecs(resolved), "node@") {
 					Expect(plan.DependencyOrder).NotTo(ContainElement(dep), "%s's own mise command installs Node", name)
 					continue
 				}

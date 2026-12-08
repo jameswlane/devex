@@ -123,7 +123,7 @@ var _ = Describe("Channel resolution", func() {
 			Name: "ToolNoOfficial",
 			Install: []types.InstallOption{
 				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool"}}},
-				{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool@latest"}}},
+				{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "tool", "version": "latest"}}}},
 			},
 		}
 
@@ -218,12 +218,12 @@ var _ = Describe("Channel resolution", func() {
 			app := types.CrossPlatformApp{
 				Name: "Tool",
 				Install: []types.InstallOption{
-					{Provider: "mise", Official: true, Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"new-tool@latest"}}},
-					{ID: "mise-fedora", Provider: "mise", Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"old-tool@latest"}}},
+					{Provider: "brew", Official: true, Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"new-tool"}}},
+					{ID: "brew-fedora", Provider: "brew", Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"old-tool"}}},
 				},
 			}
-			Expect(channels.InferRecordedChannel(inventory.Receipt{Manager: "mise", Packages: []string{"old-tool@latest"}}, app)).To(Equal("mise-fedora"))
-			_, _, err := channels.ResolveForInstall(app, channels.Preferences{}, "mise-fedora")
+			Expect(channels.InferRecordedChannel(inventory.Receipt{Manager: "brew", Packages: []string{"old-tool"}}, app)).To(Equal("brew-fedora"))
+			_, _, err := channels.ResolveForInstall(app, channels.Preferences{}, "brew-fedora")
 			Expect(err).To(HaveOccurred())
 		})
 

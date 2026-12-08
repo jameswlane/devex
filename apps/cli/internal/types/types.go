@@ -81,7 +81,8 @@ func (a *AppConfig) Validate() error {
 	if a.InstallMethod == "curlpipe" && a.DownloadURL == "" && !a.IsHookDrivenCurlpipe() {
 		return fmt.Errorf("download URL is required for app %s with install method curlpipe", a.Name)
 	}
-	if a.InstallCommand == "" && len(a.Packages) == 0 && a.InstallMethod != "curlpipe" {
+	// A provider-owned item (mise tools, say) is checked by the plugin's schema.
+	if a.InstallCommand == "" && len(a.Packages) == 0 && a.InstallMethod != "curlpipe" && !HasStructuredProviderFields(a.ProviderConfig) {
 		return fmt.Errorf("install command is required for app %s", a.Name)
 	}
 	return nil

@@ -403,7 +403,7 @@ var _ = Describe("Plain install package batching", func() {
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)
 
-		tool := types.CrossPlatformApp{Name: "tool", Description: "tool test app", Category: "Development", Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"packages": []string{"node"}}, Hooks: types.Hooks{PreInstall: []types.InstallCommand{{Shell: "true"}}}}}}
+		tool := types.CrossPlatformApp{Name: "tool", Description: "tool test app", Category: "Development", Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "node"}}}, Hooks: types.Hooks{PreInstall: []types.InstallCommand{{Shell: "true"}}}}}}
 		dependent := aptApp("bat", "bat")
 		dependent.DependsOn = []string{"tool"}
 		independent := aptApp("fzf", "fzf")

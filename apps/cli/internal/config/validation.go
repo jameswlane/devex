@@ -120,7 +120,9 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 		}
 		return
 	}
-	if len(opt.Packages()) == 0 && !resolved.IsHookDrivenCurlpipe() && ((opt.Provider != "curlpipe" && opt.Provider != "appimage") || opt.DownloadURL() == "") {
+	// A section with provider-owned fields (mise tools, say) is checked by the
+	// provider plugin's item schema instead.
+	if len(opt.Packages()) == 0 && !types.HasStructuredProviderFields(opt.Config) && !resolved.IsHookDrivenCurlpipe() && ((opt.Provider != "curlpipe" && opt.Provider != "appimage") || opt.DownloadURL() == "") {
 		v.addError(filename, field+"."+opt.Provider, "Packages or download URL is required", nil)
 	}
 }

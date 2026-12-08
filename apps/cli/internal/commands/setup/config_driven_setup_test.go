@@ -84,7 +84,7 @@ var _ = Describe("Config-driven setup (#763)", func() {
 			Expect(plan[0].reason).To(Equal("languages: Node.js, Python"))
 			Expect(plan[3].group).To(Equal(planDependency))
 			Expect(plan[3].reason).To(Equal("databases: PostgreSQL"))
-			Expect(plan[1].app.SelectedOption().Packages()).To(Equal([]string{"node@lts"}))
+			Expect(plan[1].app.SelectedOption().Config["tools"]).To(Equal([]any{map[string]any{"tool": "node", "version": "lts"}}))
 			Expect(plan[1].app.SelectedOption().DependsOn).To(ContainElement("mise"))
 		})
 

@@ -84,7 +84,7 @@ var _ = Describe("Application install channels", func() {
 			Name: "tool",
 			Install: []types.InstallOption{
 				{Provider: "dnf", Official: true, Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"tool"}}},
-				{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool@latest"}}},
+				{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "tool", "version": "latest"}}}},
 			},
 		}
 		_, err := app.WithChannel(types.ChannelOfficial)
@@ -187,7 +187,7 @@ var _ = Describe("Application install channels", func() {
 				Name: "tool",
 				Install: []types.InstallOption{
 					{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool"}}},
-					{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool@latest"}}},
+					{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "tool", "version": "latest"}}}},
 				},
 			}
 			official, err := app.WithChannel("official")
@@ -237,7 +237,7 @@ var _ = Describe("Application install channels", func() {
 			macApp := types.CrossPlatformApp{
 				Name: "codex",
 				Install: []types.InstallOption{
-					{Provider: "mise", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"codex@latest"}}},
+					{Provider: "mise", Platforms: []string{"macos"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "codex", "version": "latest"}}}},
 					{
 						Provider:  "brew",
 						Platforms: []string{"macos"},

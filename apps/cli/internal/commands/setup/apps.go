@@ -215,7 +215,7 @@ func isDesktopApp(app types.CrossPlatformApp) bool {
 }
 
 func hasInstallTarget(opt types.InstallOption) bool {
-	return opt.Provider != "" && (opt.InstallCommand() != "" || opt.DownloadURL() != "" || len(opt.Packages()) > 0 || opt.IsHookDrivenCurlpipe())
+	return opt.Provider != "" && (opt.InstallCommand() != "" || opt.DownloadURL() != "" || len(opt.Packages()) > 0 || opt.IsHookDrivenCurlpipe() || types.HasStructuredProviderFields(opt.Config))
 }
 
 func isCompatibleWithPlatform(app types.CrossPlatformApp, detectedPlatform platform.DetectionResult) bool {

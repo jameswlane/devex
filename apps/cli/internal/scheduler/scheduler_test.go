@@ -95,7 +95,7 @@ var _ = Describe("Scheduling", func() {
 	})
 	It("orders apps after dependencies named by name or install command (#721)", func() {
 		apps := []types.CrossPlatformApp{
-			{Name: "Claude Squad", DependsOn: []string{"gh", "tmux", "claude-squad"}, Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"claude-squad"}}}}},
+			{Name: "Claude Squad", DependsOn: []string{"gh", "tmux", "claude-squad"}, Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "claude-squad"}}}}}},
 			{Name: "GitHub CLI", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gh"}}}}},
 			{Name: "tmux", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tmux"}}}}},
 		}

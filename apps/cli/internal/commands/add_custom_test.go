@@ -99,6 +99,7 @@ var _ = Describe("Add custom applications", func() {
 		winOpt, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows"})
 		Expect(ok).To(BeTrue())
 		Expect(winOpt.Provider).To(Equal("mise"))
+		Expect(winOpt.Config).To(Equal(map[string]any{"tools": []any{map[string]any{"tool": "mytool"}}}))
 		Expect(app.Install).To(HaveLen(3))
 		Expect(output.String()).To(ContainSubstring("Added: mytool"))
 
@@ -114,7 +115,9 @@ var _ = Describe("Add custom applications", func() {
 		Expect(apps).To(HaveLen(1))
 		Expect(apps[0].Install).To(HaveLen(1))
 		Expect(apps[0].Install[0].Platforms).To(BeEmpty())
-		Expect(apps[0].Install[0].Packages()).To(Equal([]string{"tool@1.2"}))
+		Expect(apps[0].Install[0].Config).To(Equal(map[string]any{
+			"tools": []any{map[string]any{"tool": "tool", "version": "1.2"}},
+		}))
 	})
 
 	It("rejects all_platforms methods that do not run on every platform", func() {
