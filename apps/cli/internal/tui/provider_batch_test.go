@@ -116,6 +116,43 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		}
 	})
 
+	It("batches flatpak apps only with apps at the same install scope (#865)", func() {
+		type batch struct {
+			scope    string
+			packages []string
+		}
+		var batches []batch
+		original := installPackagesWithPlugin
+		installPackagesWithPlugin = func(ctx context.Context, method, _ string, packages, _ []string) error {
+			batches = append(batches, batch{scope: installers.ItemScopeForTesting(ctx), packages: packages})
+			return nil
+		}
+		DeferCleanup(func() { installPackagesWithPlugin = original })
+		flatpak := func(name, scope string) types.CrossPlatformApp {
+			app := providerApp(name, "flatpak", "org.example."+name)
+			app.Category, app.Description = "Tools", name
+			app.Install[0].Scope = scope
+			return app
+		}
+		run := func(apps ...types.CrossPlatformApp) *StreamingInstaller {
+			batches = nil
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+			DeferCleanup(si.cancel)
+			Expect(si.preparePackageRun(context.Background(), apps, apps, GinkgoT().TempDir())).To(Succeed())
+			return si
+		}
+
+		si := run(flatpak("one", "user"), flatpak("two", "system"), flatpak("three", "user"))
+		Expect(batches).To(Equal([]batch{{scope: "user", packages: []string{"org.example.one", "org.example.three"}}}))
+		Expect(si.batch.batchInstalled).NotTo(HaveKey("two"))
+
+		// The first app sets the batch scope; the user apps then install
+		// on their own, each at its own scope.
+		si = run(flatpak("two", "system"), flatpak("one", "user"), flatpak("three", "user"))
+		Expect(batches).To(BeEmpty())
+		Expect(si.batch.batchInstalled).To(BeEmpty())
+	})
+
 	It("asks download providers whether their apps are installed", func() {
 		apps := []types.CrossPlatformApp{download("one", "curlpipe"), download("three", "deb"), download("four", "appimage")}
 		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {

@@ -117,9 +117,6 @@ func toStringKeyedMap(raw any) (map[string]any, bool) {
 // official and native are valid for any role. While no plugin manifest
 // declares any provider, roles cannot be checked and every entry is accepted.
 func (s Stack) Validate() error {
-	if !providers.Known() {
-		return nil
-	}
 	roles := make([]string, 0, len(s.Roles))
 	for role := range s.Roles {
 		roles = append(roles, role)
@@ -130,6 +127,11 @@ func (s Stack) Validate() error {
 		selector := s.Roles[role]
 		if selector == SelectorOfficial || selector == SelectorNative {
 			continue
+		}
+		// Checked only once a named provider needs it, so a stack of
+		// official and native never waits on the registry index.
+		if !providers.Known() {
+			return nil
 		}
 		if types.ProviderHasRole(selector, role) {
 			continue

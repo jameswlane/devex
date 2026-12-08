@@ -514,6 +514,11 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 			if opt.Provider != manager || si.batch.has(si.batch.preinstalled, app.Name) {
 				continue
 			}
+			// One request carries one install scope; an app at another
+			// scope installs on its own.
+			if len(group) > 0 && opt.Scope != group[0].SelectedOption().Scope {
+				continue
+			}
 			request, err := opt.ResolvePackages()
 			if err != nil || len(request.Packages) == 0 || len(request.Options) > 0 {
 				continue

@@ -23,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -143,6 +144,27 @@ var _ = Describe("MCP executor", func() {
 	}
 
 	It("plans a provider's tool after the approved applications that install through it (#862)", func() {
+		track("Docker", types.InstallOption{Provider: types.InstallMethodPlugin, Config: map[string]any{
+			"packages": []string{"package-manager-docker", "ensure-installed"},
+			"options":  map[string]any{"uninstall_command": "package-manager-docker remove-engine"},
+		}})
+		track("PostgreSQL", types.InstallOption{Provider: "docker", Config: map[string]any{
+			"packages": []string{"postgres:16"},
+			"options":  map[string]any{"uninstall_command": "postgres16"},
+		}})
+
+		targets, err := executor.PlanUninstall(ctx, []string{"Docker", "PostgreSQL"}, mcpserver.UninstallOptions{})
+
+		Expect(err).NotTo(HaveOccurred())
+		names := make([]string, 0, len(targets))
+		for _, target := range targets {
+			names = append(names, target.Name)
+		}
+		Expect(names).To(Equal([]string{"PostgreSQL", "Docker"}))
+	})
+
+	It("plans Docker last when no plugin manifest declares a provider (#865)", func() {
+		DeferCleanup(providers.PinForTesting())
 		track("Docker", types.InstallOption{Provider: types.InstallMethodPlugin, Config: map[string]any{
 			"packages": []string{"package-manager-docker", "ensure-installed"},
 			"options":  map[string]any{"uninstall_command": "package-manager-docker remove-engine"},
