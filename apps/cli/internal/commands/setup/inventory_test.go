@@ -9,6 +9,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -72,6 +73,18 @@ var _ = Describe("Completion change inventory", func() {
 
 		model.selections.skipDefaultApps = true
 		Expect(model.renderChangeInventory()).To(ContainSubstring("Skipped by your choice (3): bat, gh, plocate"))
+	})
+
+	It("does not list a declined default as skipped when the vcs-host still needs it", func() {
+		DeferCleanup(providers.PinForTesting(
+			providers.Provider{Name: "apt", Plugin: "package-manager-apt", Platforms: []string{providers.Linux}, Roles: []string{"system-packages"}},
+			providers.Provider{Name: "github", Plugin: "tool-github", Platforms: []string{providers.Linux}, Roles: []string{"vcs-host"}, Requires: []string{"gh"}},
+		))
+		model.selections.skipDefaultApps = true
+		model.selections.stack.Roles = map[string]string{"vcs-host": "github"}
+		inventory := model.renderChangeInventory()
+		Expect(inventory).To(ContainSubstring("Skipped by your choice (2): bat, plocate"))
+		Expect(inventory).To(MatchRegexp(`Not run \(\d+\): [^\n]*\bgh\b`))
 	})
 
 	It("keeps the first outcome recorded for an app", func() {

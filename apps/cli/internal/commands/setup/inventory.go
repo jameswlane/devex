@@ -40,7 +40,9 @@ func (m *SetupModel) renderChangeInventory() string {
 		recorded[result.Name] = result
 	}
 	groups := map[tui.AppOutcome][]string{}
+	planned := map[string]bool{}
 	for _, app := range m.buildAppList() {
+		planned[app.Name] = true
 		result, ok := recorded[app.Name]
 		switch {
 		case ok:
@@ -70,7 +72,8 @@ func (m *SetupModel) renderChangeInventory() string {
 	}
 	var declined []string
 	for _, app := range m.getDefaultApps() {
-		if m.selections.skipDefaultApps || m.selections.excludedDefaults[app.Name] {
+		// A declined default that something else requires was planned anyway.
+		if !planned[app.Name] && (m.selections.skipDefaultApps || m.selections.excludedDefaults[app.Name]) {
 			declined = append(declined, app.Name)
 		}
 	}
