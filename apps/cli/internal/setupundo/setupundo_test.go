@@ -192,11 +192,16 @@ var _ = Describe("Setup undo", func() {
 		})
 	})
 
-	Context("Git identity", func() {
+	Context("Git configuration", func() {
 		It("sends only validated keys to the restorer and continues after errors", func() {
 			changes := []setupundo.Change{
 				{Kind: setupundo.KindGitConfig, Key: "user.name", Value: "-c alias.x=!evil"},
 				{Kind: setupundo.KindGitConfig, Key: "alias.review", Value: "!evil"},
+				{Kind: setupundo.KindGitConfig, Key: "alias.bad_name", Unset: true},
+				{Kind: setupundo.KindGitConfig, Key: "alias.2fast", Unset: true},
+				{Kind: setupundo.KindGitConfig, Key: "pull.other", Unset: true},
+				{Kind: setupundo.KindGitConfig, Key: "alias.Test-2", Unset: true},
+				{Kind: setupundo.KindGitConfig, Key: "pull.ff", Unset: true},
 				{Kind: setupundo.KindGitConfig, Key: "user.email", Unset: true},
 			}
 			var calls []string
@@ -208,7 +213,7 @@ var _ = Describe("Setup undo", func() {
 				return nil
 			})
 			Expect(err).To(MatchError(And(ContainSubstring("plugin failed"), ContainSubstring("not undoable"))))
-			Expect(calls).To(Equal([]string{"user.email::true", "user.name:-c alias.x=!evil:false"}))
+			Expect(calls).To(Equal([]string{"user.email::true", "pull.ff::true", "alias.Test-2::true", "user.name:-c alias.x=!evil:false"}))
 			Expect(runner.calls).To(BeEmpty())
 		})
 	})

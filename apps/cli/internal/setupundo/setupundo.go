@@ -45,11 +45,12 @@ const (
 const kreadUnset = "__devex_unset__"
 
 var (
-	gitKeys        = []string{"user.name", "user.email"}
-	gsettingsName  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$`)
-	gsettingsKey   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	kconfigFile    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	kconfigSegment = regexp.MustCompile(`^[^-\x00\n][^\x00\n]*$`)
+	gitIdentityKeys = []string{"user.name", "user.email"}
+	gitSetupKey     = regexp.MustCompile(`^(pull\.(rebase|ff)|alias\.[a-zA-Z][a-zA-Z0-9-]*)$`)
+	gsettingsName   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$`)
+	gsettingsKey    = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	kconfigFile     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	kconfigSegment  = regexp.MustCompile(`^[^-\x00\n][^\x00\n]*$`)
 )
 
 // Change is one undoable system change and the state to restore.
@@ -193,7 +194,10 @@ func DesktopChanges(ctx context.Context, run Runner, plan [][]string) ([]Change,
 func validate(change Change) error {
 	switch change.Kind {
 	case KindGitConfig:
-		if !slices.Contains(gitKeys, change.Key) {
+		// Setup only creates missing aliases and pull settings. History must
+		// never supply a replacement command for an alias.
+		removeSetting := change.Unset && change.Value == "" && gitSetupKey.MatchString(change.Key)
+		if !slices.Contains(gitIdentityKeys, change.Key) && !removeSetting {
 			return fmt.Errorf("git key %q is not undoable", change.Key)
 		}
 	case KindGSettings:
@@ -252,7 +256,7 @@ func Decode(value any) ([]Change, error) {
 	return changes, nil
 }
 
-// GitRestorer delegates a validated identity record to tool-git.
+// GitRestorer delegates a validated Git configuration record to tool-git.
 type GitRestorer func(ctx context.Context, key, value string, unset bool) error
 
 // Restore undoes changes newest first and discards informational messages.

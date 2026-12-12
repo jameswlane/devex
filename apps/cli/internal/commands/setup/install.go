@@ -249,7 +249,9 @@ func (m *SetupModel) handleGitConfiguration(ctx context.Context, plugins *bootst
 		cfg.Name, cfg.Email = "", ""
 		req := sdk.NewRequest("setup")
 		req.Settings, _ = sdk.MarshalSettings(cfg)
-		if err := runConfigurationPlugin(ctx, plugins, gitplugin.Name, req); err != nil {
+		result, err := runPluginStep(ctx, plugins, gitplugin.Name, req)
+		m.recordPluginStep(result)
+		if err != nil {
 			return err
 		}
 	}

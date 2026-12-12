@@ -38,7 +38,7 @@ var _ = Describe("Setup undo record", func() {
 		}
 		global := filepath.Join(home, "gitconfig")
 		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", global)
-		Expect(os.WriteFile(global, []byte("[user]\n name = Old Name\n[core]\n excludesfile = /missing-ignore-file\n"), 0600)).To(Succeed())
+		Expect(os.WriteFile(global, []byte("[user]\n name = Old Name\n[core]\n excludesfile = /missing-ignore-file\n[alias]\n co = commit-old\n"), 0600)).To(Succeed())
 		plugins, err := bootstrap.NewPluginBootstrap(true)
 		Expect(err).NotTo(HaveOccurred())
 		dir := plugins.GetManager().GetPluginDir()
@@ -75,11 +75,11 @@ var _ = Describe("Setup undo record", func() {
 		_, err = managed.Apply(bashrc, []string{"export CLICOLOR=1"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(model.handleGitConfiguration(ctx, plugins)).To(Succeed())
-		Expect(model.systemUndo.changes).To(HaveLen(2))
 		Expect(gitplugin.ReadIdentity(ctx)).To(Equal(gitplugin.Identity{Name: "New Name", Email: "new@example.com", NameSet: true, EmailSet: true}))
 		configured, err := os.ReadFile(global)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(configured)).To(And(ContainSubstring("co = checkout"), ContainSubstring("rebase = true")))
+		Expect(string(configured)).To(And(ContainSubstring("co = commit-old"), ContainSubstring("br = branch"),
+			ContainSubstring("ci = commit"), ContainSubstring("st = status"), ContainSubstring("rebase = true")))
 		model.finishSystemUndo()
 
 		var undoLine string
@@ -97,7 +97,11 @@ var _ = Describe("Setup undo record", func() {
 		result, err := undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Success).To(BeTrue())
-		Expect(result.Message).To(Equal("Restored 3 setup changes"))
+		restored, err := os.ReadFile(global)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(restored)).To(ContainSubstring("co = commit-old"))
+		Expect(string(restored)).NotTo(MatchRegexp(`(?m)^\s*(br|ci|st|rebase)\s*=`))
+		Expect(result.Message).To(Equal("Restored 7 setup changes"))
 
 		data, err := os.ReadFile(bashrc)
 		Expect(err).NotTo(HaveOccurred())
