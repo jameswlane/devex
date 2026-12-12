@@ -14,6 +14,13 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// errKeyScope reports a GitHub token without the admin:public_key scope.
+var errKeyScope = errors.New("missing admin:public_key scope")
+
+func (h account) refreshCommand() string {
+	return "gh auth refresh --hostname " + h.host + " --scopes admin:public_key"
+}
+
 type publicKey struct {
 	ID    int64  `json:"id"`
 	Key   string `json:"key"`
@@ -40,7 +47,15 @@ func (h account) listKeys(ctx context.Context) ([]publicKey, error) {
 	}
 	// gh's non-TTY output is tab-separated: title, full public key,
 	// creation time, numeric ID, key type. TTY output truncates key bodies.
-	data, err := h.command(ctx, "ssh-key", "list").Output()
+	// gh only warns when one of its two key lists fails, and can still exit
+	// 0, so a missing scope is detected from its scope suggestion.
+	var warnings bytes.Buffer
+	cmd := h.command(ctx, "ssh-key", "list")
+	cmd.Stderr = &warnings
+	data, err := cmd.Output()
+	if strings.Contains(warnings.String(), `"admin:public_key" scope`) || strings.Contains(warnings.String(), `"read:public_key" scope`) {
+		return nil, errKeyScope
+	}
 	if err != nil {
 		return nil, fmt.Errorf("gh ssh-key list failed: %w", err)
 	}
@@ -104,6 +119,9 @@ func (h account) upload(ctx context.Context, path, title string, report *Report)
 	}
 	body := keyBody(string(ssh.MarshalAuthorizedKey(key)))
 	id, err := h.findKey(ctx, body)
+	if errors.Is(err, errKeyScope) {
+		return fmt.Errorf("gh on %s cannot manage SSH keys: run `%s`, then rerun devex setup", h.host, h.refreshCommand())
+	}
 	if err != nil {
 		return err
 	}

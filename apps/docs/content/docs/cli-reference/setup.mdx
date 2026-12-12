@@ -194,7 +194,9 @@ CLI on PATH and checks sign-in for each [configured host](/docs/configuration/pl
 If needed, `gh auth login` or `glab auth login` runs directly in your terminal.
 On Linux you can select or generate a key on the Git screen. Setup uploads
 only the public key and skips it when it already exists on the account.
-Setup also configures a host-specific Git credential helper for HTTPS.
+If an existing `gh` session lacks the `admin:public_key` scope, setup runs
+`gh auth refresh` to add it. Setup also configures a host-specific Git
+credential helper for HTTPS.
 
 With `--non-interactive`, `DEVEX_UNATTENDED=1`, `CI=true` or no terminal, setup
 continues for signed-in hosts. For each signed-out host the summary gives

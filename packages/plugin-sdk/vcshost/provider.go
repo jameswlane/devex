@@ -215,6 +215,9 @@ func (h account) auth(ctx context.Context, protocol string, interactive, uploadK
 	signedIn := func() bool { return h.command(ctx, "auth", "status", "--hostname", h.host).Run() == nil }
 	if signedIn() {
 		report.Changes = append(report.Changes, h.host+": already signed in (unchanged)")
+		if h.service == GitHub && uploadKey {
+			return h.ensureKeyScope(ctx, interactive, report)
+		}
 		return nil
 	}
 	if ctx.Err() != nil {
@@ -252,4 +255,27 @@ func (h account) auth(ctx context.Context, protocol string, interactive, uploadK
 		report.Changes = append(report.Changes, fmt.Sprintf("%s: signed in. Undo leaves this session active. Sign out manually with %s auth logout --hostname %s", h.host, h.service.binary(), h.host))
 		return nil
 	})
+}
+
+// A session from a plain `gh auth login` lacks admin:public_key. Ask gh to
+// add it on the terminal, or name the command when nobody can answer.
+func (h account) ensureKeyScope(ctx context.Context, interactive bool, report *Report) error {
+	if _, err := h.listKeys(ctx); !errors.Is(err, errKeyScope) {
+		// Other list failures surface with the upload itself.
+		return nil
+	}
+	if !interactive {
+		report.NextStep = fmt.Sprintf("%s: allow SSH key upload with `%s`, then rerun devex setup", h.host, h.refreshCommand())
+		return nil
+	}
+	cmd := h.command(ctx, "auth", "refresh", "--hostname", h.host, "--scopes", "admin:public_key")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stdout
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("gh auth refresh failed for %s: %w", h.host, err)
+	}
+	if _, err := h.listKeys(ctx); errors.Is(err, errKeyScope) {
+		return fmt.Errorf("gh on %s still lacks the admin:public_key scope after refresh", h.host)
+	}
+	report.Changes = append(report.Changes, h.host+": added the admin:public_key scope to the gh session")
+	return nil
 }

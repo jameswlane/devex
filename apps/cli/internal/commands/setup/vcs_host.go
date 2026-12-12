@@ -82,7 +82,7 @@ func (m *SetupModel) configureVCSHost(ctx context.Context, plugins configuration
 		if host != "" {
 			req.Settings, _ = sdk.MarshalSettings(vcshost.Settings{Hosts: []string{host}})
 		}
-		if command == "ssh-key" || (command == "auth" && m.git.sshMode != "") {
+		if command == "ssh-key" || ((command == "auth" || command == "auth-status") && m.git.sshMode != "") {
 			payload := vcshost.Item{ID: host}
 			if command == "ssh-key" {
 				payload.Path = m.git.sshPath + ".pub"

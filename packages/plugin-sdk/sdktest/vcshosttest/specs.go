@@ -39,7 +39,15 @@ case "$1 $2" in
  'auth setup-git')
    git config --global --replace-all "credential.https://$host.helper" ""
    git config --global --add "credential.https://$host.helper" '!gh auth git-credential' ;;
+ 'auth refresh')
+   test -t 0 && test -t 1 || exit 7
+   : > "$HOME/refreshed" ;;
  'ssh-key list')
+   if test -f "$HOME/scopeless" && ! test -f "$HOME/refreshed"; then
+     echo 'warning:  HTTP 404: Not Found' >&2
+     echo 'This API operation needs the "admin:public_key" scope. To request it, run:  gh auth refresh -h github.com -s admin:public_key' >&2
+     exit 0
+   fi
    if test -f "$HOME/upload"; then
      if test -n "${GH_HOST:-}"; then
        printf 'first key\t%s old-comment\t2026-10-01\t89\tauthentication\n' "$PUBLIC"
@@ -130,6 +138,38 @@ func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
 		if binary == "gh" {
 			gomega.Expect(calls()).To(gomega.ContainSubstring("--skip-ssh-key --scopes admin:public_key"))
 		}
+	})
+	ginkgo.Context("when a GitHub session lacks the admin:public_key scope", func() {
+		ginkgo.BeforeEach(func() {
+			if binary != "gh" {
+				ginkgo.Skip("GitHub scopes only")
+			}
+			gomega.Expect(os.WriteFile(filepath.Join(home, "session"), nil, 0600)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(filepath.Join(home, "scopeless"), nil, 0600)).To(gomega.Succeed())
+			item.UploadKey = true
+		})
+		ginkgo.It("refreshes the scope on a terminal", func(ctx ginkgo.SpecContext) {
+			terminal()
+			report := success(ctx, "auth")
+			gomega.Expect(report.Changes).To(gomega.ContainElement(gomega.ContainSubstring("admin:public_key scope")))
+			gomega.Expect(calls()).To(gomega.ContainSubstring("auth refresh --hostname " + host + " --scopes admin:public_key"))
+		})
+		ginkgo.It("names the refresh command when unattended", func(ctx ginkgo.SpecContext) {
+			report := success(sdk.WithUnattended(ctx), "auth-status")
+			gomega.Expect(report.NextStep).To(gomega.ContainSubstring("gh auth refresh --hostname " + host + " --scopes admin:public_key"))
+			gomega.Expect(calls()).NotTo(gomega.ContainSubstring("auth refresh"))
+		})
+		ginkgo.It("explains the missing scope instead of uploading", func(ctx ginkgo.SpecContext) {
+			item = vcshost.Item{Path: filepath.Join(home, "id.pub")}
+			public, _, err := ed25519.GenerateKey(rand.Reader)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			key, err := ssh.NewPublicKey(public)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(os.WriteFile(item.Path, ssh.MarshalAuthorizedKey(key), 0600)).To(gomega.Succeed())
+			_, err = run(ctx, "ssh-key")
+			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("gh auth refresh --hostname " + host)))
+			gomega.Expect(calls()).NotTo(gomega.ContainSubstring("ssh-key add"))
+		})
 	})
 	ginkgo.DescribeTable("rejects unsuccessful login", func(ctx ginkgo.SpecContext, mode string) {
 		terminal()
