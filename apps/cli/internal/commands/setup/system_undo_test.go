@@ -25,6 +25,12 @@ import (
 
 var _ = Describe("Setup undo record", func() {
 	It("records shell rc and Git identity changes that devex undo reverses", func(ctx SpecContext) {
+		// Build with the caller's Go caches: under the temp HOME, Go would
+		// download modules into read-only files that the cleanup cannot remove.
+		goEnv, err := exec.CommandContext(ctx, "go", "env", "GOPATH", "GOMODCACHE", "GOCACHE").Output()
+		Expect(err).NotTo(HaveOccurred())
+		goPaths := strings.Fields(string(goEnv))
+		Expect(goPaths).To(HaveLen(3))
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "DEVEX_DATA_DIR", "DEVEX_CONFIG_DIR"} {
@@ -39,6 +45,7 @@ var _ = Describe("Setup undo record", func() {
 		Expect(os.MkdirAll(dir, 0750)).To(Succeed())
 		cmd := exec.CommandContext(ctx, "go", "build", "-o", filepath.Join(dir, "devex-plugin-tool-git"), ".")
 		cmd.Dir = filepath.Join(setupRepoRoot(), "packages/tool-git")
+		cmd.Env = append(os.Environ(), "GOPATH="+goPaths[0], "GOMODCACHE="+goPaths[1], "GOCACHE="+goPaths[2])
 		out, err := cmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(out))
 		readGlobalGitIdentity = gitplugin.ReadIdentity
