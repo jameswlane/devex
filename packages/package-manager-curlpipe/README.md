@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
 [![Curl](https://img.shields.io/badge/Curl-Direct%20Install-073551?logo=curl)](https://curl.se/)
 
-Direct download installation plugin for DevEx. Provides secure installation of applications via curl with automatic script execution, checksum verification, and cross-platform compatibility for tools with install scripts.
+Direct download installation plugin for DevEx. Downloads vendor install scripts and pinned release archives with `curl`, verifies checksums or signatures, and runs Bash scripts on Linux and macOS or PowerShell scripts on Windows.
 
 ## 🚀 Features
 
@@ -18,21 +18,24 @@ Direct download installation plugin for DevEx. Provides secure installation of a
 ## 🚀 Quick Start
 
 ```bash
-# Install tools with installation scripts
-devex install rustup nodejs deno
+# Install a catalog app that uses a vendor install script
+devex install mise
 
-# Install specific binary releases
-devex package-manager curlpipe install https://github.com/user/repo/releases/latest
+# Preview a script from a trusted domain before running it
+devex plugin run package-manager-curlpipe preview https://mise.run/powershell
 
-# Install a user-scoped script without sudo
-devex package-manager curlpipe install --user https://claude.ai/install.sh
+# List trusted domains
+devex plugin run package-manager-curlpipe list-trusted
 
-# Verify download integrity
-devex package-manager curlpipe verify checksum.sha256
-
-# List installation methods
-devex package-manager curlpipe list-methods
+# Validate a script URL against the trusted-domain allowlist
+devex plugin run package-manager-curlpipe validate-url https://mise.run/powershell
 ```
+
+## Script Execution by Platform
+
+- **Linux and macOS:** downloads the script with `curl` to a `.sh` temp file and runs `bash <script>`. Catalog `uninstall_command` entries run with `sh -c`.
+- **Windows:** downloads the script with System32 `curl.exe` to a `.ps1` temp file and runs `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>`. Catalog `uninstall_command` entries run with `powershell.exe -NoProfile -NonInteractive -Command`.
+- **Platform separation:** catalog `curlpipe` options must declare explicit `platforms` and cannot mix `windows` with POSIX platforms, so POSIX scripts never reach PowerShell and PowerShell scripts never reach `bash`. The plugin also rejects `.sh` URLs on Windows and `.ps1` URLs on Linux/macOS.
 
 ## 🔧 Configuration
 
@@ -60,12 +63,9 @@ whatever the plugin is.
 
 ## 🚀 Platform Support
 
-- **Cross-Platform**: Linux, macOS, Windows (WSL)
-- **Linux**: All distributions with curl and bash/sh
-- **Ubuntu**: 18.04+, 20.04+, 22.04+, 24.04+
-- **Debian**: 10+, 11+, 12+
-- **Fedora**: 35+, 36+, 37+, 38+, 39+, 40+
-- **macOS**: 10.15+, 11+, 12+, 13+, 14+
+- **Linux**: All distributions with `curl` and `bash`
+- **macOS**: 10.15+ with `curl` and `bash`
+- **Windows**: Windows 10 (1803+) and Windows 11 with System32 `curl.exe` and Windows PowerShell 5.1+
 
 ## 📄 License
 

@@ -57,6 +57,8 @@ Each plugin owns its own configuration schema — see
 
 ### Package Manager Plugins
 - **Linux**: apt, dnf, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb
+- **macOS**: brew, mas (experimental)
+- **Windows**: winget (experimental), curlpipe (PowerShell scripts), mise
 - **Universal**: flatpak, snap, appimage, mise, docker, pip, curlpipe
 - **Cross-platform**: brew (macOS/Linux)
 - **Nix**: nixpkgs, nixflake
@@ -502,15 +504,17 @@ git commit -m "feat!: redesign configuration system"
 
 ### Operating Systems
 - **Linux**: Ubuntu, Debian, Fedora, CentOS, Arch, openSUSE, Gentoo, Void, Alpine
-- **macOS**: Intel and Apple Silicon support
-- **Windows**: Native Windows support (planned)
+- **macOS**: Intel and Apple Silicon support (experimental)
+- **Windows**: Experimental native support (`winget`, PowerShell `curlpipe` scripts, `mise`); Chocolatey and Scoop planned
 
 ### Package Managers
 - **Linux**: apt, dnf, pacman, yay, zypper, emerge, eopkg, xbps, apk
+- **macOS**: brew, mas (experimental)
+- **Windows**: winget (experimental)
 - **Universal**: flatpak, snap, appimage, docker, pip, mise
 - **Cross-platform**: brew (macOS/Linux)
 - **Nix**: nixpkgs, nixflake
-- **Binary**: curlpipe, rpm, deb
+- **Binary & Scripts**: curlpipe (Bash on Linux/macOS, PowerShell on Windows), rpm, deb
 
 ### Desktop Environments
 - **GNOME**, **KDE Plasma**, **XFCE**, **MATE**, **Cinnamon**

@@ -170,13 +170,13 @@ All five editors declare `desktop_environments: [graphical]`. On headless Linux 
 
 Uninstalling an APT-backed editor removes the package, and `package-manager-apt` removes any DevEx-owned deb822 source file under `/etc/apt/sources.list.d/` (only when unshared and unchanged), any DevEx-owned `.pref` pin under `/etc/apt/preferences.d/`, and its keyring under `/etc/apt/keyrings/` (only when unchanged and no remaining source file references it).
 
-| Editor | Linux | Notes | Uninstall removes |
-| --- | --- | --- | --- |
-| Antigravity | Pinned Antigravity IDE `2.8.0` tarball (`amd64`/`arm64`, SHA-256 verified) unpacked into `/opt/antigravity-ide` by a system `post_install` hook | Google's apt repository only carries v1.x and there is no `.deb` or AppImage for 2.x; refuses to replace paths DevEx did not create; not self-updating on Linux | `/opt/antigravity-ide`, `/usr/local/bin/antigravity-ide` and `/usr/share/applications/antigravity-ide.desktop` when DevEx created them |
-| Cursor | `apt cursor` (signed `downloads.cursor.com` repo, `amd64`/`arm64`) | Official signed APT repository with pinned GPG fingerprint; preseeds `cursor/add-cursor-repo=false` via `apt.debconf` | `cursor` package, `/etc/apt/sources.list.d/cursor.sources`, `/etc/apt/keyrings/cursor.gpg` (when created by DevEx) |
-| Kiro | `deb kiro` (pinned `1.4.154` `.deb`, `amd64`/`arm64`, SHA-256 verified; Ubuntu 24.04+, Debian 13+ or Linux Mint 22+) | No vendor apt repository; the package adds no apt source; refuses older Ubuntu and Debian releases before installing; self-updating | `kiro` package |
-| Windsurf | `apt devin-desktop` (signed `windsurf-stable.codeiumdata.com` repo, `amd64` only) | Renamed by the vendor to Devin Desktop; unsupported on `linux/arm64` | `devin-desktop` package, `/etc/apt/sources.list.d/windsurf.sources`, `/etc/apt/keyrings/windsurf.gpg` (when created by DevEx) |
-| Zed | `curlpipe --user` (`https://zed.dev/install.sh`) | Self-updating (`devex` skips); installs `~/.local/zed.app`, `~/.local/bin/zed`, and `dev.zed.Zed.desktop` | `~/.local/zed.app`, `~/.local/bin/zed`, `~/.local/share/applications/dev.zed.Zed.desktop` |
+| Editor | Linux | Windows | Notes | Uninstall removes |
+| --- | --- | --- | --- | --- |
+| Antigravity | Pinned Antigravity IDE `2.8.0` tarball (`amd64`/`arm64`, SHA-256 verified) unpacked into `/opt/antigravity-ide` by a system `post_install` hook | `winget Google.AntigravityIDE` (user scope) | On Linux, Google's apt repository only carries v1.x and there is no `.deb` or AppImage for 2.x; refuses to replace paths DevEx did not create; not self-updating on Linux | `/opt/antigravity-ide`, `/usr/local/bin/antigravity-ide` and `/usr/share/applications/antigravity-ide.desktop` on Linux; winget package on Windows |
+| Cursor | `apt cursor` (signed `downloads.cursor.com` repo, `amd64`/`arm64`) | Unsupported | Official signed APT repository with pinned GPG fingerprint; preseeds `cursor/add-cursor-repo=false` via `apt.debconf` | `cursor` package, `/etc/apt/sources.list.d/cursor.sources`, `/etc/apt/keyrings/cursor.gpg` (when created by DevEx) |
+| Kiro | `deb kiro` (pinned `1.4.154` `.deb`, `amd64`/`arm64`, SHA-256 verified; Ubuntu 24.04+, Debian 13+ or Linux Mint 22+) | Unsupported | No vendor apt repository; the package adds no apt source; refuses older Ubuntu and Debian releases before installing; self-updating | `kiro` package |
+| Windsurf | `apt devin-desktop` (signed `windsurf-stable.codeiumdata.com` repo, `amd64` only) | Unsupported | Renamed by the vendor to Devin Desktop; unsupported on `linux/arm64` | `devin-desktop` package, `/etc/apt/sources.list.d/windsurf.sources`, `/etc/apt/keyrings/windsurf.gpg` (when created by DevEx) |
+| Zed | `curlpipe --user` (`https://zed.dev/install.sh`) | Unsupported | Self-updating (`devex` skips); installs `~/.local/zed.app`, `~/.local/bin/zed`, and `dev.zed.Zed.desktop` | `~/.local/zed.app`, `~/.local/bin/zed`, `~/.local/share/applications/dev.zed.Zed.desktop` |
 
 ## AI Agent Connectors
 
@@ -261,7 +261,7 @@ Removing a pattern removes only the pattern itself, as `zypper remove -t pattern
 
 ### Plugin steps
 
-`provider: plugin` installs an app by running a plugin's own command. `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it:
+`provider: plugin` installs an app by running a plugin's own command. `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) by default with `winget` (`jdx.mise`) as an alternative channel:
 
 ```yaml
 verify:
@@ -270,9 +270,28 @@ install:
   - id: curlpipe
     provider: plugin
     platforms: [linux, macos]
+    official: true
     plugin:
       packages: [package-manager-mise, ensure-installed]
+  - provider: curlpipe
+    platforms: [windows]
+    official: true
+    scope: user
+    curlpipe:
+      url: https://mise.run/powershell
+      installed_binary: mise
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [jdx.mise]
+      options:
+        flags: [--scope=user]
+        uninstall_command: jdx.mise
 ```
+
+Every `curlpipe` install option must declare explicit `platforms` and cannot mix `windows` with POSIX platforms (`linux`, `macos`, or Linux distributions). On Windows, `curlpipe` runs downloaded scripts and `uninstall_command` through Windows PowerShell; on Linux and macOS it uses `bash` and `sh`.
+
+The `Optional Apps` category includes `Tailscale` (`https://tailscale.com/install.sh` on Linux, `brew --cask tailscale-app` on macOS, and machine-scope `winget Tailscale.Tailscale` on Windows). DevEx installs Tailscale without signing in.
 
 Set `verify.binary` so `devex status` and `devex setup` can tell whether the app is already present. Removal needs an explicit `plugin.options.uninstall_command` in the same form; without one, DevEx reports that the app must be removed manually instead of running the install command again. When a plugin can preview a command, the `devex setup` Confirmation screen shows the changes it will make.
 

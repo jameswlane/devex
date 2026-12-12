@@ -1,14 +1,16 @@
 ---
 title: Windows Support
-description: winget is an experimental native Windows package manager; Chocolatey and Scoop are planned. WSL uses Linux support levels.
+description: Native Windows support through winget and PowerShell install scripts (curlpipe); Chocolatey and Scoop are planned. WSL uses Linux support levels.
 ---
 
 # Windows Support
 
 Native Windows package management is **experimental** through the
-[winget plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget).
-Chocolatey and Scoop are **planned**: Windows entries that use those methods
-describe intended installers, not working ones.
+[winget plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
+and the
+[curlpipe plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-curlpipe)
+for vendor PowerShell scripts. Chocolatey and Scoop are **planned**: Windows
+entries that use those methods describe intended installers, not working ones.
 
 ## Prepare Windows
 
@@ -137,11 +139,40 @@ install:
       packages: [BurntSushi.ripgrep.MSVC]
 ```
 
-Add `flags: [--scope, machine]` under `winget.options` (for example
+Add `flags: [--scope=machine]` under `winget.options` (for example
 with `packages: [Docker.DockerDesktop]`) to install machine-wide. The
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
 lists every native command, the winget result codes DevEx interprets, and the
 opt-in smoke test that installs and removes a real package.
+
+## PowerShell install scripts (`curlpipe`)
+
+On Windows, `package-manager-curlpipe` runs vendor PowerShell install scripts.
+It downloads the script with Windows' built-in `curl.exe`, applies the same
+trusted-domain allowlist and checksum or signature verification used on Linux
+and macOS, saves the file with a `.ps1` extension, and runs:
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>
+```
+
+Catalog `uninstall_command` entries for Windows `curlpipe` apps run through
+`powershell.exe -NoProfile -NonInteractive -Command`. Every `curlpipe` catalog
+option must declare explicit `platforms` that separate `windows` from POSIX
+platforms, so POSIX scripts never reach PowerShell and PowerShell scripts never
+reach `bash`.
+
+## Shipped Windows catalog apps
+
+Common workstation apps with native Windows options:
+
+| Application | Default channel | Scope | Notes |
+| --- | --- | --- | --- |
+| `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. Mise tools such as `Node.js` plan `mise` first. `winget` (`jdx.mise`) is available via `--channel winget`. |
+| Antigravity | `winget` (`Google.AntigravityIDE`) | User | Runs from a regular terminal. |
+| Visual Studio Code | `winget` (`Microsoft.VisualStudioCode`) | User | Runs from a regular terminal. |
+| Google Chrome | `winget` (`Google.Chrome`) | Machine | Machine-only installer. Run from an elevated terminal (**Run as administrator**), or DevEx fails. |
+| Tailscale | `winget` (`Tailscale.Tailscale`) | Machine | Machine-only installer. Run from an elevated terminal (**Run as administrator**), or DevEx fails. Sign in from the Tailscale app after install. |
 
 ## Planned managers
 
