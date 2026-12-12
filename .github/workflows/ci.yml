@@ -172,7 +172,7 @@ jobs:
           # and a stale GOROOT makes the two toolchains collide.
           GOROOT: ""
         with:
-          go-version-input: "1.26.11"
+          go-version-input: "1.26.12"
           repo-checkout: false
           go-package: ./...
           work-dir: apps/cli
@@ -251,7 +251,7 @@ jobs:
           # and a stale GOROOT makes the two toolchains collide.
           GOROOT: ""
         with:
-          go-version-input: "1.26.11"
+          go-version-input: "1.26.12"
           repo-checkout: false
           go-package: ./...
           work-dir: packages/plugin-sdk
