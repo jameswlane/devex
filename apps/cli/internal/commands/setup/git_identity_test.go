@@ -2,6 +2,8 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -11,21 +13,27 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // Keep every spec in this suite independent of the developer's real git config.
 var _ = BeforeEach(func() {
 	original := readGlobalGitIdentity
-	readGlobalGitIdentity = func(context.Context) (string, string) { return "", "" }
+	readGlobalGitIdentity = func(context.Context) (gitplugin.Identity, error) { return gitplugin.Identity{}, nil }
 	DeferCleanup(func() { readGlobalGitIdentity = original })
 })
 
 var _ = Describe("Existing git identity", func() {
 	useIdentity := func(name, email string) {
-		readGlobalGitIdentity = func(context.Context) (string, string) { return name, email }
+		readGlobalGitIdentity = func(context.Context) (gitplugin.Identity, error) {
+			return gitplugin.Identity{Name: name, Email: email}, nil
+		}
 	}
 
 	advanceFromTheme := func() *SetupModel {
@@ -100,9 +108,9 @@ var _ = Describe("Existing git identity", func() {
 
 	It("does not read git config more than once", func() {
 		calls := 0
-		readGlobalGitIdentity = func(context.Context) (string, string) {
+		readGlobalGitIdentity = func(context.Context) (gitplugin.Identity, error) {
 			calls++
-			return "", ""
+			return gitplugin.Identity{}, nil
 		}
 		model := advanceFromTheme()
 		model.step = StepTheme
@@ -116,7 +124,9 @@ var _ = Describe("Automated git identity", func() {
 	BeforeEach(func() { viper.Reset(); DeferCleanup(viper.Reset) })
 	DescribeTable("fills only missing global identity fields",
 		func(existingName, existingEmail, expectedName, expectedEmail string) {
-			readGlobalGitIdentity = func(context.Context) (string, string) { return existingName, existingEmail }
+			readGlobalGitIdentity = func(context.Context) (gitplugin.Identity, error) {
+				return gitplugin.Identity{Name: existingName, Email: existingEmail}, nil
+			}
 			viper.Set("setup.git.name", "Setup User")
 			viper.Set("setup.git.email", "setup@example.com")
 			model, err := createAutomatedSetupModel(mocks.NewMockRepository(), config.CrossPlatformSettings{})
@@ -130,6 +140,14 @@ var _ = Describe("Automated git identity", func() {
 		Entry("name only", "Existing User", "", "Existing User", "setup@example.com"),
 		Entry("email only", "", "existing@example.com", "Setup User", "existing@example.com"),
 	)
+	It("uses system identity defaults after existing values and automated inputs", func(ctx SpecContext) {
+		model := SetupModel{}
+		model.settings.Dotfiles.Git = []types.GitConfig{{Name: "Default", Email: "default@example.com"}}
+		viper.Set("setup.git.name", "Requested")
+		model.loadAutomatedGitIdentity(ctx)
+		Expect(model.git.gitFullName).To(Equal("Requested"))
+		Expect(model.git.gitEmail).To(Equal("default@example.com"))
+	})
 	It("does not invent an identity when no inputs are supplied", func() {
 		model, err := createAutomatedSetupModel(mocks.NewMockRepository(), config.CrossPlatformSettings{})
 		Expect(err).NotTo(HaveOccurred())
@@ -147,12 +165,33 @@ var _ = Describe("Automated git identity", func() {
 		err := ConfigureAutomatedGit(context.Background(), mocks.NewMockRepository(), config.CrossPlatformSettings{})
 		Expect(err).To(MatchError(ContainSubstring("setup completed with 1 errors:")))
 		Expect(err).To(MatchError(ContainSubstring("Git configuration:")))
-		Expect(err).To(MatchError(ContainSubstring("tool-git plugin is not installed")))
+		Expect(err).To(MatchError(ContainSubstring("plugin tool-git is not installed")))
 	})
 	It("keeps an existing complete identity without requiring a plugin", func() {
-		readGlobalGitIdentity = func(context.Context) (string, string) { return "Existing User", "existing@example.com" }
+		readGlobalGitIdentity = func(context.Context) (gitplugin.Identity, error) {
+			return gitplugin.Identity{Name: "Existing User", Email: "existing@example.com"}, nil
+		}
 		viper.Set("setup.git.name", "Replacement User")
 		viper.Set("setup.git.email", "replacement@example.com")
 		Expect(ConfigureAutomatedGit(context.Background(), nil, config.CrossPlatformSettings{})).To(Succeed())
+	})
+})
+
+var _ = Describe("Git identity changes", func() {
+	It("records only the plugin's successful writes when a later key fails", func(ctx SpecContext) {
+		model := SetupModel{}
+		run := configurationExecutorFunc(func(_ context.Context, plugin string, req sdk.Request, _ sdk.PluginRunOptions) (sdk.Response, error) {
+			Expect(plugin).To(Equal("tool-git"))
+			Expect(req.Command).To(Equal("identity"))
+			Expect(req.Items).To(HaveLen(1))
+			Expect(req.Items[0]).To(MatchJSON(`{"id":"set","packages":["set"]}`))
+			Expect(req.Settings).To(MatchJSON(`{"name":"New","email":"user@example.com"}`))
+			data := json.RawMessage(`{"changes":["Global Git user.name set"],"undo":[{"kind":"git-config","key":"user.name","value":"Old"},{"kind":"created-file","path":"/unrelated"}]}`)
+			return sdk.Response{Results: []sdk.Result{{Status: sdk.StatusFailed, Error: "cannot set email", Data: data}}}, errors.New("cannot set email")
+		})
+		err := model.applyGitConfiguration(ctx, run, "New", "user@example.com")
+		Expect(err).To(MatchError(ContainSubstring("cannot set email")))
+		Expect(model.systemUndo.changes).To(Equal([]setupundo.Change{{Kind: setupundo.KindGitConfig, Key: "user.name", Value: "Old"}}))
+		Expect(model.installation.getChanges()).To(Equal([]string{"Global Git user.name set"}))
 	})
 })

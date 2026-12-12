@@ -123,6 +123,12 @@ func (m *SetupModel) renderInstallPlan() string {
 		}
 		b.WriteString("\n")
 	}
+	for _, cfg := range m.settings.Dotfiles.Git {
+		if len(cfg.Aliases) > 0 || cfg.Settings.Pull.Rebase != nil || cfg.Settings.Pull.FastForward != nil {
+			b.WriteString("  • Apply missing Git aliases and pull settings from system/git.yaml. Existing values are kept.\n")
+			break
+		}
+	}
 	b.WriteString(m.renderSSHPreview())
 	b.WriteString("\n")
 

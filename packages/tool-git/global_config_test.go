@@ -118,10 +118,7 @@ var _ = Describe("Global Git configuration", func() {
 		It("sets only the requested user identity by default", func() {
 			req := sdktest.NewRequest("setup").
 				Settings(map[string]any{
-					"parameters": map[string]any{
-						"git_full_name": "N",
-						"git_email":     "E",
-					},
+					"name": "N", "email": "E",
 				}).Build()
 			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
@@ -135,10 +132,7 @@ var _ = Describe("Global Git configuration", func() {
 			req := sdktest.NewRequest("setup").
 				Settings(map[string]any{
 					"defaults": true,
-					"parameters": map[string]any{
-						"git_full_name": "N",
-						"git_email":     "E",
-					},
+					"name":     "N", "email": "E",
 				}).Build()
 			output := sdktest.CaptureStdout(GinkgoT(), func() {
 				_, err := sdktest.RunProvider(context.Background(), plugin, req)

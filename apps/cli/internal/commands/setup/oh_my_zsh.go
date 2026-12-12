@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -128,51 +129,52 @@ var runOhMyZshStep = func(ctx context.Context, plugins *bootstrap.PluginBootstra
 	if err != nil {
 		return pluginStepResult{}, err
 	}
+	return runPluginStep(ctx, plugins, step.plugin, req)
+}
+
+func runPluginStep(ctx context.Context, plugins configurationPluginExecutor, plugin string, req sdk.Request) (pluginStepResult, error) {
 	var stdout, stderr bytes.Buffer
-	resp, runErr := plugins.RunPluginWithOptions(ctx, step.plugin, req, sdk.PluginRunOptions{
+	resp, runErr := plugins.RunPluginWithOptions(ctx, plugin, req, sdk.PluginRunOptions{
 		IO: sdk.OperationIO{Stdout: &stdout, Stderr: &stderr},
 	})
 	// A failed step still reports what it created, so undo can remove it.
-	var data map[string]any
+	var data json.RawMessage
 	for _, res := range resp.Results {
 		if len(res.Data) > 0 {
-			_ = json.Unmarshal(res.Data, &data)
+			data = res.Data
 			break
 		}
 	}
-	result, decodeErr := decodePluginStepResult(data)
+	result, decodeErr := decodePluginStepResult(plugin, data)
 	if runErr != nil {
-		return result, fmt.Errorf("%s %s failed: %w; %s", step.plugin, step.command, runErr, strings.TrimSpace(stderr.String()))
+		return result, fmt.Errorf("%s %s failed: %w; %s", plugin, req.Command, runErr, strings.TrimSpace(stderr.String()))
 	}
 	if resErr := resp.Err(); resErr != nil {
-		return result, fmt.Errorf("%s %s failed: %w", step.plugin, step.command, resErr)
+		return result, fmt.Errorf("%s %s failed: %w", plugin, req.Command, resErr)
 	}
 	return result, decodeErr
 }
 
 // pluginUndoKinds are the undo records a plugin step may hand to setup.
 // `devex undo` checks each one again before it removes anything.
-var pluginUndoKinds = map[string]bool{
-	setupundo.KindCreatedFile: true,
-	setupundo.KindOhMyZsh:     true,
+var pluginUndoKinds = map[string]string{
+	setupundo.KindCreatedFile: ohMyZshPlugin,
+	setupundo.KindOhMyZsh:     ohMyZshPlugin,
+	setupundo.KindGitConfig:   gitplugin.Name,
 }
 
 // decodePluginStepResult reads a step's `changes` and `undo` result data.
-func decodePluginStepResult(data map[string]interface{}) (pluginStepResult, error) {
+func decodePluginStepResult(plugin string, data json.RawMessage) (pluginStepResult, error) {
 	var decoded struct {
 		Changes []string           `json:"changes"`
 		Undo    []setupundo.Change `json:"undo"`
 	}
-	encoded, err := json.Marshal(data)
-	if err == nil {
-		err = json.Unmarshal(encoded, &decoded)
-	}
-	if err != nil {
+	if err := json.Unmarshal(data, &decoded); err != nil {
 		return pluginStepResult{}, fmt.Errorf("read plugin step result: %w", err)
 	}
 	result := pluginStepResult{changes: decoded.Changes}
 	for _, change := range decoded.Undo {
-		if !pluginUndoKinds[change.Kind] {
+		if pluginUndoKinds[change.Kind] != plugin {
 			log.Warn("Ignoring an undo record a plugin step may not create", "kind", change.Kind)
 			continue
 		}
@@ -188,12 +190,16 @@ func (m *SetupModel) applyOhMyZsh(ctx context.Context, plugins *bootstrap.Plugin
 		return nil
 	}
 	result, err := runOhMyZshStep(ctx, plugins, *step)
-	for _, change := range result.changes {
-		m.installation.addChange(displayText(change))
-	}
-	m.systemUndo.changes = append(m.systemUndo.changes, result.undo...)
+	m.recordPluginStep(result)
 	if err != nil {
 		return fmt.Errorf("set up Oh My Zsh: %w", err)
 	}
 	return nil
+}
+
+func (m *SetupModel) recordPluginStep(result pluginStepResult) {
+	for _, change := range result.changes {
+		m.installation.addChange(displayText(change))
+	}
+	m.systemUndo.changes = append(m.systemUndo.changes, result.undo...)
 }

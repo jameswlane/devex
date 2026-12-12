@@ -16,7 +16,7 @@ func (p *GitPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, it
 	}
 
 	// Validate all incoming settings and item fields before running git.
-	if err := p.validateValues(settings.Name, settings.Email, settings.GitFullName, settings.GitEmail); err != nil {
+	if err := p.validateValues(settings.Name, settings.Email); err != nil {
 		return nil, err
 	}
 	for _, item := range items {

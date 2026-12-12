@@ -1097,9 +1097,7 @@ func checkAppConfiguration(ctx context.Context, app *types.AppConfig) bool {
 		return cmd.Run() == nil
 
 	case "git":
-		// Check if Git has user.name configured
-		cmd := exec.CommandContext(ctx, "git", "config", "--global", "--get", "user.name")
-		return cmd.Run() == nil
+		return status.RunHealthCheck(ctx, app) == "healthy"
 
 	case "node", "nodejs":
 		// Check if npm is accessible

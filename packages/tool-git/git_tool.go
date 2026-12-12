@@ -11,31 +11,36 @@ import (
 
 // GitItem is a typed per-item payload accepted by tool-git commands.
 type GitItem struct {
-	ID       string   `json:"id,omitempty"`
-	Packages []string `json:"packages,omitempty"`
-	Name     string   `json:"name,omitempty"`
-	Email    string   `json:"email,omitempty"`
-	Alias    string   `json:"alias,omitempty"`
-	Command  string   `json:"command,omitempty"`
-	Key      string   `json:"key,omitempty"`
-	Value    string   `json:"value,omitempty"`
+	Unset     bool     `json:"unset,omitempty"`
+	ID        string   `json:"id,omitempty"`
+	Packages  []string `json:"packages,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	Email     string   `json:"email,omitempty"`
+	Alias     string   `json:"alias,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	Key       string   `json:"key,omitempty"`
+	Value     string   `json:"value,omitempty"`
+	Installed string   `json:"installed,omitempty"`
 }
 
 // GitSettings holds provider-wide settings for tool-git commands.
 type GitSettings struct {
-	Name        string            `json:"name,omitempty"`
-	Email       string            `json:"email,omitempty"`
-	GitFullName string            `json:"git_full_name,omitempty"`
-	GitEmail    string            `json:"git_email,omitempty"`
-	Defaults    bool              `json:"defaults,omitempty"`
-	Mode        string            `json:"mode,omitempty"`
-	Path        string            `json:"path,omitempty"`
-	Apply       bool              `json:"apply,omitempty"`
-	Alias       string            `json:"alias,omitempty"`
-	Command     string            `json:"command,omitempty"`
-	Aliases     map[string]string `json:"aliases,omitempty"`
-	Config      map[string]any    `json:"config,omitempty"`
-	Parameters  map[string]any    `json:"parameters,omitempty"`
+	sdk.SettingsBase
+	Settings struct {
+		Pull struct {
+			Rebase      *bool `json:"rebase,omitempty"`
+			FastForward *bool `json:"fast_forward,omitempty"`
+		} `json:"pull,omitempty"`
+	} `json:"settings,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	Email    string            `json:"email,omitempty"`
+	Defaults bool              `json:"defaults,omitempty"`
+	Mode     string            `json:"mode,omitempty"`
+	Path     string            `json:"path,omitempty"`
+	Apply    bool              `json:"apply,omitempty"`
+	Alias    string            `json:"alias,omitempty"`
+	Command  string            `json:"command,omitempty"`
+	Aliases  map[string]string `json:"aliases,omitempty"`
 }
 
 // GitPlugin implements the Git configuration plugin over protocol v2.
@@ -46,6 +51,8 @@ type GitPlugin struct {
 
 func (p *GitPlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[GitItem, GitSettings](info)
+	prov.Handle("identity", p.handleIdentity)
+	prov.Handle("excludes-file", p.handleExcludesFile)
 	prov.Handle("ssh", p.handleSSH)
 	prov.Handle("config", p.handleConfig)
 	prov.Handle("aliases", p.handleAliases)
@@ -64,6 +71,14 @@ func (p *GitPlugin) Info() sdk.PluginInfo {
 	return p.BasePlugin.Info()
 }
 
+// Schema exposes the typed item and settings definitions over protocol v2.
+func (p *GitPlugin) Schema() map[string]any {
+	if p.provider == nil {
+		p.initProvider(p.BasePlugin.Info())
+	}
+	return p.provider.Schema()
+}
+
 // ExecuteRequest dispatches a protocol v2 request through the typed provider.
 func (p *GitPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
 	if err := p.validateCommand(req.Command); err != nil {
@@ -72,6 +87,7 @@ func (p *GitPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter
 	if p.provider == nil {
 		p.initProvider(p.BasePlugin.Info())
 	}
+	req.Options.StrictSettings = true
 	return p.provider.ExecuteRequest(ctx, req, emitter)
 }
 
@@ -105,7 +121,30 @@ func (p *GitPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		Actions:       []sdk.PlannedAction{},
 	}
 	switch targetCommand {
+	case "identity":
+		plan, err := identityPlan(items, settings)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, change := range plan {
+			action := "Set"
+			if change.Unset {
+				action = "Unset"
+			}
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{Kind: sdk.ActionFile, Target: "git config --global " + change.Key, Scope: sdk.ScopeUser, Detail: action + " global Git " + change.Key})
+		}
+		desc.AlreadySatisfied = len(plan) == 0
+		return desc, nil
 	case "config", "setup":
+		if targetCommand == "setup" {
+			pairs, err := p.setupSettings(settings)
+			if err != nil {
+				return sdk.Description{}, err
+			}
+			for _, pair := range pairs {
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{Kind: sdk.ActionFile, Target: "git config --global " + pair.name, Scope: sdk.ScopeUser, Detail: "Set missing global Git " + pair.name})
+			}
+		}
 		fullName, email := p.resolveSetupIdentity(items, settings)
 		if fullName != "" {
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
@@ -123,7 +162,7 @@ func (p *GitPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 				Detail: fmt.Sprintf("Set global Git user.email to %s", email),
 			})
 		}
-		if settings.Defaults || boolFromMap(settings.Config, "defaults") || boolFromMap(settings.Parameters, "defaults") {
+		if settings.Defaults {
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionFile,
 				Target: "git config --global (defaults)",

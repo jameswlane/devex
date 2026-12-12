@@ -33,13 +33,16 @@ provides:
 roles:
   - vcs
 requires: []
-schemas: []
+schemas:
+  - item
+  - settings
 # Dependencies & Conflicts
 dependencies: []
 conflicts: []
 # Capabilities
 supports:
   git_configuration: true
+  identity: true
   user_setup: true
   ssh_keys: true
   gpg_signing: true

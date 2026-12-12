@@ -327,34 +327,26 @@ func (ae *ActionExecutor) configureShell(ctx context.Context, shell interface{},
 	return ae.executePluginWithSetup(ctx, "tool-shell", "setup", params, state)
 }
 
-// configureGit configures Git with user information
-func (ae *ActionExecutor) configureGit(ctx context.Context, gitConfig interface{}, state *types.SetupState) error {
-	// Convert git config to parameters
-	var params map[string]interface{}
-
-	switch v := gitConfig.(type) {
-	case map[string]interface{}:
-		params = v
-	case string:
-		// If it's a string, it might be a variable reference
-		if name, ok := state.Answers["git_full_name"].(string); ok {
-			if email, ok := state.Answers["git_email"].(string); ok {
-				params = map[string]interface{}{
-					"name":  name,
-					"email": email,
-				}
-			}
-		}
-	default:
-		return fmt.Errorf("invalid git configuration format")
+// configureGit uses the same typed plugin requests and undo history as interactive setup.
+func (ae *ActionExecutor) configureGit(ctx context.Context, enabled any, state *types.SetupState) error {
+	configure, ok := enabled.(bool)
+	if !ok {
+		return fmt.Errorf("configure_git must be a boolean")
 	}
-
-	if params == nil {
-		return fmt.Errorf("failed to resolve git configuration parameters")
+	if !configure {
+		return nil
 	}
-
-	// Execute tool-git plugin
-	return ae.executePluginWithSetup(ctx, "tool-git", "setup", params, state)
+	if ae.pluginBootstrap == nil {
+		return fmt.Errorf("plugin bootstrap is unavailable; initialize plugins before running setup actions")
+	}
+	model := SetupModel{settings: ae.settings}
+	if state != nil {
+		model.git.gitFullName, _ = state.Answers["git_full_name"].(string)
+		model.git.gitEmail, _ = state.Answers["git_email"].(string)
+	}
+	model.loadGitIdentity(ctx)
+	defer model.finishSystemUndo()
+	return model.handleGitConfiguration(ctx, ae.pluginBootstrap)
 }
 
 // executePluginWithSetup executes a plugin using the v2 request/response protocol.

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 )
 
 func (m *SetupModel) renderSSHPreview() string {
@@ -42,12 +44,7 @@ func (m *SetupModel) applyGitConfiguration(ctx context.Context, manager configur
 		m.installation.addChange(fmt.Sprintf("Git identity kept: %s <%s>", name, email))
 		return nil
 	}
-	// Record the previous identity even if the plugin fails partway; restoring
-	// an unchanged key is harmless.
-	m.systemUndo.changes = append(m.systemUndo.changes, m.captureGitIdentity(ctx, name, email)...)
-	if err := runConfigurationPlugin(ctx, manager, "tool-git", gitConfigurationRequest(name, email)); err != nil {
-		return err
-	}
-	m.installation.addChange(fmt.Sprintf("Git identity set: %s <%s>", name, email))
-	return nil
+	result, err := runPluginStep(ctx, manager, gitplugin.Name, gitConfigurationRequest(name, email))
+	m.recordPluginStep(result)
+	return err
 }

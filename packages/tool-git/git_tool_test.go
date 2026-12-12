@@ -2,7 +2,6 @@ package main_test
 
 import (
 	"context"
-	"encoding/json"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -63,10 +62,7 @@ var _ = Describe("Git Tool", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "git")
 			req := sdktest.NewRequest("setup").
 				Settings(map[string]any{
-					"parameters": map[string]any{
-						"git_full_name": "Ada Lovelace",
-						"git_email":     "ada@example.com",
-					},
+					"name": "Ada Lovelace", "email": "ada@example.com",
 				}).Build()
 
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
@@ -77,11 +73,7 @@ var _ = Describe("Git Tool", func() {
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(resp.Results[0].Changes).To(HaveLen(2))
 
-			var data map[string]any
-			Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
-			Expect(data["user_name"]).To(Equal("Ada Lovelace"))
-			Expect(data["user_email"]).To(Equal("ada@example.com"))
-			Expect(data["configured"]).To(BeTrue())
+			Expect(resp.Results[0].Data).To(MatchJSON(`{"changes":[],"undo":[]}`))
 			Expect(recorder.Calls("git")).To(Equal([]sdktest.Call{
 				{Args: []string{"config", "--global", "user.name", "Ada Lovelace"}},
 				{Args: []string{"config", "--global", "user.email", "ada@example.com"}},

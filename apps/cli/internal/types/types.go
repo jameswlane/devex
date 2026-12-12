@@ -196,16 +196,18 @@ type DockItem struct {
 
 // GitConfig represents Git configuration settings and aliases.
 type GitConfig struct {
-	Aliases  map[string]string `mapstructure:"aliases" yaml:"aliases"`
+	Name     string            `mapstructure:"name" yaml:"name,omitempty" json:"name"`
+	Email    string            `mapstructure:"email" yaml:"email,omitempty" json:"email"`
+	Aliases  map[string]string `mapstructure:"aliases" yaml:"aliases" json:"aliases,omitempty"`
 	Settings struct {
-		Pull Pull `mapstructure:"pull" yaml:"pull"`
-	} `mapstructure:"settings" yaml:"settings"`
+		Pull Pull `mapstructure:"pull" yaml:"pull" json:"pull,omitempty"`
+	} `mapstructure:"settings" yaml:"settings" json:"settings,omitempty"`
 }
 
 // Pull defines Git pull settings.
 type Pull struct {
-	Rebase      bool `mapstructure:"rebase" yaml:"rebase"`
-	FastForward bool `mapstructure:"fast_forward" yaml:"fast_forward"`
+	Rebase      *bool `mapstructure:"rebase" yaml:"rebase" json:"rebase,omitempty"`
+	FastForward *bool `mapstructure:"fast_forward" yaml:"fast_forward" json:"fast_forward,omitempty"`
 }
 
 // Repository defines data storage operations

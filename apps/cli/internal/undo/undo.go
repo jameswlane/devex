@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
@@ -228,7 +229,7 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		if err != nil {
 			return result, fmt.Errorf("find home directory for setup undo: %w", err)
 		}
-		messages, restoreErr := setupundo.RestoreWithMessages(context.Background(), setupundo.ExecRunner, home, changes)
+		messages, restoreErr := setupundo.RestoreWithMessages(context.Background(), setupundo.ExecRunner, home, changes, gitplugin.Restore)
 		result.RestoredFrom = "setup changes"
 		result.Message = fmt.Sprintf("Restored %d setup changes", len(changes))
 		if restoreErr != nil {
