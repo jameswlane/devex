@@ -840,17 +840,15 @@ func (opt InstallOption) SupportedArchitectures() []string {
 	return arches
 }
 
-// OptionsDisjointOnPlatforms reports whether two options sharing the same
-// provider can never match the same host because every pair of their platform
-// specs targets either a different OS family or a different explicit
+// OptionsDisjointOnPlatforms reports whether two options can never match the
+// same host because every pair of their platform specs targets either a
+// different OS family or, for options sharing a provider, a different explicit
 // architecture.
 func OptionsDisjointOnPlatforms(a, b InstallOption) bool {
-	if !strings.EqualFold(strings.TrimSpace(a.Provider), strings.TrimSpace(b.Provider)) {
-		return false
-	}
 	if len(a.Platforms) == 0 || len(b.Platforms) == 0 {
 		return false
 	}
+	sameProvider := strings.EqualFold(strings.TrimSpace(a.Provider), strings.TrimSpace(b.Provider))
 	specsA := make([]PlatformSpec, 0, len(a.Platforms))
 	for _, raw := range a.Platforms {
 		spec, err := ParsePlatformSpec(raw)
@@ -872,7 +870,7 @@ func OptionsDisjointOnPlatforms(a, b InstallOption) bool {
 			if sa.OSFamily() != sb.OSFamily() {
 				continue
 			}
-			if sa.Arch != "" && sb.Arch != "" && sa.Arch != sb.Arch {
+			if sameProvider && sa.Arch != "" && sb.Arch != "" && sa.Arch != sb.Arch {
 				continue
 			}
 			return false

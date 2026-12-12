@@ -118,8 +118,11 @@ func (p *CurlpipePlugin) ExecuteScriptFromURL(ctx context.Context, scriptURL str
 	if err := p.ValidateScriptURL(scriptURL); err != nil {
 		return fmt.Errorf("invalid URL '%s': %w", scriptURL, err)
 	}
+	if err := validateScriptPlatform(scriptURL); err != nil {
+		return err
+	}
 
-	tempFile, err := os.CreateTemp("", "curlpipe-exec-*.sh")
+	tempFile, err := os.CreateTemp("", scriptTempPattern("curlpipe-exec"))
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
@@ -154,8 +157,15 @@ func (p *CurlpipePlugin) ExecuteScriptFromURL(ctx context.Context, scriptURL str
 
 	p.logger.Printf("Script content validated successfully, proceeding with execution\n")
 
-	// Execute the validated script using bash with the file path
-	if err := sdk.ExecCommandWithContext(ctx, true, "bash", tempFile.Name()); err != nil {
+	// Execute the validated script with the platform interpreter.
+	interp, args := scriptInterpreter(tempFile.Name())
+	if targetOS == "windows" {
+		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, interp, args...); err != nil {
+			return fmt.Errorf("failed to execute script: %w", err)
+		}
+		return nil
+	}
+	if err := sdk.ExecCommandWithContext(ctx, true, interp, args...); err != nil {
 		return fmt.Errorf("failed to execute script: %w", err)
 	}
 
