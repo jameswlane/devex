@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	"github.com/jameswlane/devex/packages/plugin-sdk/vcshost"
 )
 
@@ -37,10 +38,15 @@ case "$1 $2" in
    esac
    : > "$HOME/session" ;;
  'auth setup-git')
+   if test -n "${SETUP_FAIL:-}"; then git config --global "credential.https://$host.helper" store; exit 5; fi
    git config --global --replace-all "credential.https://$host.helper" ""
    git config --global --add "credential.https://$host.helper" '!gh auth git-credential' ;;
  'auth refresh')
    test -t 0 && test -t 1 || exit 7
+   if test -n "${REFRESH_HELPER:-}"; then
+     git config --global --replace-all "credential.https://$host.helper" ""
+     git config --global --add "credential.https://$host.helper" '!gh auth git-credential'
+   fi
    : > "$HOME/refreshed" ;;
  'ssh-key list')
    if test -f "$HOME/scopeless" && ! test -f "$HOME/refreshed"; then
@@ -60,6 +66,7 @@ case "$1 $2" in
    test "$4" = --title
    test "$5" = "My machine"
    if test -n "${RACE:-}"; then echo "Public key already exists on your account" >&2; exit 0; fi
+   if test -n "${READ_ONLY:-}"; then echo 'This API operation needs the "admin:public_key" scope. To request it, run:  gh auth refresh -h github.com -s admin:public_key' >&2; exit 1; fi
    : > "$HOME/upload" ;;
  'ssh-key delete') test "$3" = 89 ;;
  *) exit 4 ;;
@@ -81,7 +88,7 @@ func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
 		for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR"} {
 			t.Setenv(name, home)
 		}
-		for _, name := range []string{"GH_HOST", "GITLAB_HOST", "DEVEX_UNATTENDED", "CI", "LOGIN", "RACE"} {
+		for _, name := range []string{"GH_HOST", "GITLAB_HOST", "DEVEX_UNATTENDED", "CI", "LOGIN", "RACE", "REFRESH_HELPER", "SETUP_FAIL", "READ_ONLY"} {
 			t.Setenv(name, "")
 		}
 		t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
@@ -154,6 +161,13 @@ func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
 			gomega.Expect(report.Changes).To(gomega.ContainElement(gomega.ContainSubstring("admin:public_key scope")))
 			gomega.Expect(calls()).To(gomega.ContainSubstring("auth refresh --hostname " + host + " --scopes admin:public_key"))
 		})
+		ginkgo.It("records Git helpers that the refresh configures", func(ctx ginkgo.SpecContext) {
+			terminal()
+			ginkgo.GinkgoT().Setenv("REFRESH_HELPER", "1")
+			report := success(ctx, "auth")
+			gomega.Expect(report.Undo).NotTo(gomega.BeEmpty())
+			gomega.Expect(report.Undo[0].Host).To(gomega.Equal(host))
+		})
 		ginkgo.It("names the refresh command when unattended", func(ctx ginkgo.SpecContext) {
 			report := success(sdk.WithUnattended(ctx), "auth-status")
 			gomega.Expect(report.NextStep).To(gomega.ContainSubstring("gh auth refresh --hostname " + host + " --scopes admin:public_key"))
@@ -170,6 +184,43 @@ func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
 			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("gh auth refresh --hostname " + host)))
 			gomega.Expect(calls()).NotTo(gomega.ContainSubstring("ssh-key add"))
 		})
+	})
+	ginkgo.It("explains a read-only key scope when the upload fails", func(ctx ginkgo.SpecContext) {
+		if binary != "gh" {
+			ginkgo.Skip("GitHub scopes only")
+		}
+		public, _, err := ed25519.GenerateKey(rand.Reader)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		key, err := ssh.NewPublicKey(public)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		item.Path = filepath.Join(home, "id.pub")
+		gomega.Expect(os.WriteFile(item.Path, ssh.MarshalAuthorizedKey(key), 0600)).To(gomega.Succeed())
+		settings.SSHKeyTitle = "My machine"
+		ginkgo.GinkgoT().Setenv("READ_ONLY", "1")
+		_, err = run(ctx, "ssh-key")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("gh auth refresh --hostname " + host)))
+	})
+	ginkgo.It("keeps the undo record of a partly failed itemless setup-git", func(ctx ginkgo.SpecContext) {
+		if binary != "gh" {
+			ginkgo.Skip("glab writes helpers itself")
+		}
+		ginkgo.GinkgoT().Setenv("SETUP_FAIL", "1")
+		req := sdk.NewRequest("setup-git")
+		req.Settings, _ = sdk.MarshalSettings(settings)
+		resp, _ := sdktest.RunProvider(ctx, plugin, req)
+		gomega.Expect(resp.Results).To(gomega.HaveLen(1))
+		var report vcshost.Report
+		gomega.Expect(json.Unmarshal(resp.Results[0].Data, &report)).To(gomega.Succeed())
+		gomega.Expect(report.Undo).To(gomega.HaveLen(1))
+	})
+	ginkgo.It("accepts the quoted helper gh writes for a path with spaces", func(ctx ginkgo.SpecContext) {
+		key := "credential.https://" + host + ".helper"
+		self, err := exec.LookPath(binary)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(exec.CommandContext(ctx, "git", "config", "--global", "--replace-all", key, "").Run()).To(gomega.Succeed())
+		gomega.Expect(exec.CommandContext(ctx, "git", "config", "--global", "--add", key, "!'"+self+"' auth git-credential").Run()).To(gomega.Succeed())
+		_, err = run(ctx, "setup-git")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	})
 	ginkgo.DescribeTable("rejects unsuccessful login", func(ctx ginkgo.SpecContext, mode string) {
 		terminal()

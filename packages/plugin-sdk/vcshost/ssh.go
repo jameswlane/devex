@@ -140,6 +140,10 @@ func (h account) upload(ctx context.Context, path, title string, report *Report)
 		cmd.Stderr = &diagnostic
 	}
 	if err := cmd.Run(); err != nil {
+		// A session that can only read keys lists them but cannot add one.
+		if strings.Contains(diagnostic.String(), `public_key" scope`) {
+			return fmt.Errorf("gh on %s cannot upload SSH keys: run `%s`, then rerun devex setup", h.host, h.refreshCommand())
+		}
 		return fmt.Errorf("upload SSH key to %s: %w", h.host, err)
 	}
 	if strings.Contains(diagnostic.String(), "Public key already exists") {

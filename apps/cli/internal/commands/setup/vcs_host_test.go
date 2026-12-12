@@ -131,6 +131,14 @@ var _ = Describe("vcs-host setup", func() {
 		Expect(calls).To(Equal([]string{"ensure-installed", "auth-status"}))
 		Expect(model.renderSetupHints()).To(ContainSubstring("sign in with gh auth login, then rerun devex setup"))
 	})
+	It("runs no host step in a dry run", func(ctx SpecContext) {
+		selectHost("github")
+		model.git.sshMode = "existing"
+		viper.Set("dry-run", true)
+		Expect(model.configureVCSHost(ctx, executor)).To(Succeed())
+		Expect(calls).To(BeEmpty())
+		Expect(model.systemUndo.changes).To(BeEmpty())
+	})
 	It("stops before authentication when verification fails", func(ctx SpecContext) {
 		selectHost("github")
 		fail := configurationExecutorFunc(func(_ context.Context, _ string, req sdk.Request, _ sdk.PluginRunOptions) (sdk.Response, error) {

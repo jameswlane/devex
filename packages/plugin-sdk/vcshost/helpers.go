@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Undo contains no command line, credential or key material. The digest binds
@@ -57,7 +58,17 @@ func (h account) ownHelper(values []string) bool {
 		return false
 	}
 	path, err := exec.LookPath(h.service.binary())
-	return err == nil && (values[1] == "!"+path+" auth git-credential" || values[1] == "!"+h.service.binary()+" auth git-credential")
+	if err != nil {
+		return false
+	}
+	// gh wraps an executable path that contains a space, $ or backslash in
+	// single quotes, without escaping it.
+	for _, exe := range []string{path, "'" + path + "'", h.service.binary()} {
+		if values[1] == "!"+exe+" auth git-credential" {
+			return true
+		}
+	}
+	return false
 }
 
 // Login may configure Git itself. Snapshot around both commands, including
@@ -79,8 +90,12 @@ func (h account) withHelpers(ctx context.Context, report *Report, run func() err
 		before[host] = values
 	}
 	runErr := run()
+	// Snapshot even after cancellation, so a helper the run changed keeps
+	// its undo record.
+	snapshot, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	for _, host := range hosts {
-		after, err := helpers(ctx, host)
+		after, err := helpers(snapshot, host)
 		if err != nil {
 			runErr = errors.Join(runErr, err)
 			continue

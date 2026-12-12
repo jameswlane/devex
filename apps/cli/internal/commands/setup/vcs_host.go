@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/spf13/viper"
 	"golang.org/x/term"
 
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
@@ -69,6 +70,11 @@ var hostTerminal = func(ctx context.Context) bool {
 func (m *SetupModel) configureVCSHost(ctx context.Context, plugins configurationPluginExecutor) error {
 	name := m.vcsHostName()
 	if name == "" {
+		return nil
+	}
+	if viper.GetBool("dry-run") {
+		// A preview never signs in, uploads keys or writes Git settings.
+		m.installation.addChange("Dry run: " + name + " host setup not run")
 		return nil
 	}
 	provider, ok := providers.VCSHost(name)

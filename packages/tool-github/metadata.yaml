@@ -4,7 +4,7 @@ type: tool
 description: GitHub sign-in, SSH keys and Git credential setup for DevEx
 version: 0.1.0
 author: DevEx Team
-license: MIT
+license: Apache-2.0
 # Repository Information
 repository: https://github.com/jameswlane/devex
 directory: packages/tool-github

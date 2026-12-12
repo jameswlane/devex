@@ -174,6 +174,10 @@ func (p *Plugin) run(ctx context.Context, cc *sdk.CommandContext, items []Item, 
 		id := host
 		if len(items) == 1 {
 			id = items[0].ID
+		} else if err != nil {
+			// The SDK reports an itemless failure under the empty ID. Use it
+			// so the failure keeps this result's report and undo records.
+			id = ""
 		}
 		results = append(results, result(id, report, err))
 		if err != nil {
@@ -268,14 +272,17 @@ func (h account) ensureKeyScope(ctx context.Context, interactive bool, report *R
 		report.NextStep = fmt.Sprintf("%s: allow SSH key upload with `%s`, then rerun devex setup", h.host, h.refreshCommand())
 		return nil
 	}
-	cmd := h.command(ctx, "auth", "refresh", "--hostname", h.host, "--scopes", "admin:public_key")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stdout
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("gh auth refresh failed for %s: %w", h.host, err)
-	}
-	if _, err := h.listKeys(ctx); errors.Is(err, errKeyScope) {
-		return fmt.Errorf("gh on %s still lacks the admin:public_key scope after refresh", h.host)
-	}
-	report.Changes = append(report.Changes, h.host+": added the admin:public_key scope to the gh session")
-	return nil
+	// Refresh can offer to configure Git credentials, so record helpers too.
+	return h.withHelpers(ctx, report, func() error {
+		cmd := h.command(ctx, "auth", "refresh", "--hostname", h.host, "--scopes", "admin:public_key")
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stdout
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("gh auth refresh failed for %s: %w", h.host, err)
+		}
+		if _, err := h.listKeys(ctx); errors.Is(err, errKeyScope) {
+			return fmt.Errorf("gh on %s still lacks the admin:public_key scope after refresh", h.host)
+		}
+		report.Changes = append(report.Changes, h.host+": added the admin:public_key scope to the gh session")
+		return nil
+	})
 }
