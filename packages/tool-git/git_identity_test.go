@@ -45,10 +45,28 @@ var _ = Describe("Global Git identity and settings", func() {
 	}
 	It("distinguishes an empty value from a missing key and never writes during get", func() {
 		write("[user]\n name =\n")
-		resp, err := run(identity("get"))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.Results[0].Data).To(MatchJSON(`{"name":"","email":"","name_set":true,"email_set":false}`))
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			resp, err := run(identity("get"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Data).To(MatchJSON(`{"name":"","email":"","name_set":true,"email_set":false}`))
+			resp, err = run(sdk.NewRequest("excludes-file"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Data).To(MatchJSON(`{"path":""}`))
+		})
+		Expect(output).To(Equal("user.name: \nuser.email: (unset)\ncore.excludesfile: (unset)\n"))
 		Expect(contents()).To(Equal("[user]\n name =\n"))
+	})
+	It("prints the global identity and excludes file while retaining structured results", func() {
+		write("[user]\n name = Ada Lovelace\n[core]\n excludesfile = /tmp/my ignores\n")
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			resp, err := run(identity("get"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Data).To(MatchJSON(`{"name":"Ada Lovelace","email":"","name_set":true,"email_set":false}`))
+			resp, err = run(sdk.NewRequest("excludes-file"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Data).To(MatchJSON(`{"path":"/tmp/my ignores"}`))
+		})
+		Expect(output).To(Equal("user.name: Ada Lovelace\nuser.email: (unset)\ncore.excludesfile: /tmp/my ignores\n"))
 	})
 	It("fails closed when Git cannot read the previous state", func() {
 		write("[invalid\n")
@@ -93,6 +111,20 @@ var _ = Describe("Global Git identity and settings", func() {
 		}
 		Expect(global).NotTo(BeAnExistingFile())
 	})
+	It("only removes valid setup settings and refuses to remove multiple values", func() {
+		write("[alias]\n Test-2 = status\n Test-2 = branch\n[pull]\n ff = false\n")
+		_, err := run(restore("alias.Test-2", "", true))
+		Expect(err).To(MatchError(ContainSubstring("now has several values")))
+		_, err = run(restore("pull.ff", "", true))
+		Expect(err).NotTo(HaveOccurred())
+		for _, key := range []string{"alias.", "alias.2test", "alias.a.b", "alias.bad_name", "pull.other"} {
+			_, err = run(restore(key, "", true))
+			Expect(err).To(HaveOccurred(), key)
+		}
+		_, err = run(restore("alias.review", "!sh", false))
+		Expect(err).To(HaveOccurred())
+		Expect(contents()).To(Equal("[alias]\n Test-2 = status\n Test-2 = branch\n"))
+	})
 	It("describes a user-scoped edit and respects dry run", func() {
 		req := identity("set", "--name=Ada", "--dry-run")
 		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
@@ -122,9 +154,43 @@ var _ = Describe("Global Git identity and settings", func() {
 	It("sets explicit false without overwriting existing aliases or populating omitted keys", func() {
 		write("[alias]\n co = switch\n")
 		req := sdktest.NewRequest("setup").Settings(map[string]any{"aliases": map[string]string{"co": "checkout", "st": "status"}, "settings": map[string]any{"pull": map[string]any{"rebase": false}}}).Build()
-		_, err := run(req)
+		resp, err := run(req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(contents()).To(And(ContainSubstring("co = switch"), ContainSubstring("st = status"), ContainSubstring("rebase = false"), Not(ContainSubstring("ff ="))))
+		Expect(resp.Results[0].Data).To(MatchJSON(`{
+			"changes":["Global Git alias.st set","Global Git pull.rebase set"],
+			"undo":[
+				{"kind":"git-config","description":"Global Git alias.st","key":"alias.st","unset":true},
+				{"kind":"git-config","description":"Global Git pull.rebase","key":"pull.rebase","unset":true}
+			]}`))
+		repeated, err := run(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repeated.Results[0].Data).To(MatchJSON(`{"changes":[],"undo":[]}`))
+	})
+	It("plans missing settings without creating undo records on dry run", func() {
+		req := sdktest.NewRequest("setup").Settings(main.GitSettings{Aliases: map[string]string{"st": "status"}}).DryRun(true).Build()
+		resp, err := run(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[0].Data).To(MatchJSON(`{"changes":[],"undo":[]}`))
+		Expect(global).NotTo(BeAnExistingFile())
+	})
+	It("reports earlier setup writes when a later setting fails", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "git")
+		for _, key := range []string{"alias.br", "pull.ff"} {
+			recorder.Script("git", []string{"config", "--global", "--get", key}, sdktest.Response{ExitCode: 1})
+		}
+		recorder.Script("git", []string{"config", "--global", "pull.ff", "true"}, sdktest.Response{ExitCode: 4})
+		req := sdk.NewRequest("setup")
+		req.Settings = json.RawMessage(`{"aliases":{"br":"branch"},"settings":{"pull":{"fast_forward":true}}}`)
+		resp, err := run(req)
+		Expect(err).To(MatchError(ContainSubstring("configure pull.ff")))
+		Expect(resp.Results).NotTo(BeEmpty())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+		Expect(resp.Results[0].Data).To(MatchJSON(`{
+			"changes":["Global Git alias.br set"],
+			"undo":[{"kind":"git-config","description":"Global Git alias.br","key":"alias.br","unset":true}]
+		}`))
 	})
 	DescribeTable("validates settings before writing", func(settings string) {
 		req := sdk.NewRequest("setup")

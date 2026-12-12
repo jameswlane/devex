@@ -65,6 +65,7 @@ func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, ite
 		return nil, err
 	}
 	result := sdk.Result{Item: "git", Status: sdk.StatusInstalled}
+	report := newGitConfigReport()
 	if cc.Options.DryRun {
 		result.Status = sdk.StatusPlanned
 	} else {
@@ -86,11 +87,16 @@ func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, ite
 		if !cc.Options.DryRun {
 			changed, err := p.setGlobalConfigIfUnset(ctx, pair.name, pair.command)
 			if err != nil {
-				return nil, fmt.Errorf("configure %s: %w", pair.name, err)
+				err = fmt.Errorf("configure %s: %w", pair.name, err)
+				result.Status = sdk.StatusFailed
+				result.Error = err.Error()
+				result.Data, _ = json.Marshal(report)
+				return []sdk.Result{result}, err
 			}
 			if !changed {
 				continue
 			}
+			report.record(identityChange{Kind: "git-config", Description: "Global Git " + pair.name, Key: pair.name, Unset: true}, "set")
 		}
 		add(pair.name)
 	}
@@ -102,9 +108,17 @@ func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, ite
 		}
 		add("defaults")
 	}
+	var data any = report
 	if !cc.Options.DryRun {
 		cc.Progress("git", "Git configured successfully", 100)
-		result.Data, _ = json.Marshal(map[string]any{"user_name": name, "user_email": email, "configured": true})
+		// Preserve the original result fields for standalone setup callers.
+		if len(pairs) == 0 || name != "" || email != "" || settings.Defaults {
+			data = map[string]any{
+				"user_name": name, "user_email": email, "configured": true,
+				"changes": report.Changes, "undo": report.Undo,
+			}
+		}
 	}
+	result.Data, _ = json.Marshal(data)
 	return []sdk.Result{result}, nil
 }

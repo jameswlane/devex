@@ -10,7 +10,7 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// A restore item carries exactly one identity key. Its value may be empty,
+// A restore item carries exactly one Git key. Its value may be empty,
 // or contain whitespace that must survive the round trip through history.
 type identityChange struct {
 	Kind        string `json:"kind"`
@@ -18,6 +18,20 @@ type identityChange struct {
 	Key         string `json:"key"`
 	Value       string `json:"value,omitempty"`
 	Unset       bool   `json:"unset,omitempty"`
+}
+
+type gitConfigReport struct {
+	Changes []string         `json:"changes"`
+	Undo    []identityChange `json:"undo"`
+}
+
+func newGitConfigReport() gitConfigReport {
+	return gitConfigReport{Changes: []string{}, Undo: []identityChange{}}
+}
+
+func (r *gitConfigReport) record(previous identityChange, action string) {
+	r.Changes = append(r.Changes, previous.Description+" "+action)
+	r.Undo = append(r.Undo, previous)
 }
 
 func gitExited(err error, status int) bool {
@@ -36,13 +50,21 @@ func readGlobal(ctx context.Context, key string) (string, bool, error) {
 	return "", false, fmt.Errorf("read global Git %s: %w", key, err)
 }
 
+func printGlobal(key, value string, set bool) {
+	if !set {
+		value = "(unset)"
+	}
+	fmt.Printf("%s: %s\n", key, value)
+}
+
 func (p *GitPlugin) handleExcludesFile(ctx context.Context, _ *sdk.CommandContext, _ []GitItem, _ GitSettings) ([]sdk.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.GetTimeout("shell"))
 	defer cancel()
-	path, _, err := readGlobal(ctx, "core.excludesfile")
+	path, set, err := readGlobal(ctx, "core.excludesfile")
 	if err != nil {
 		return nil, err
 	}
+	printGlobal("core.excludesfile", path, set)
 	data, _ := json.Marshal(map[string]string{"path": path})
 	return []sdk.Result{{Item: "excludes-file", Status: sdk.StatusInstalled, Data: data}}, nil
 }
@@ -65,7 +87,11 @@ func identityPlan(items []GitItem, settings GitSettings) ([]identityChange, erro
 		if item.Unset && item.Value != "" {
 			return nil, fmt.Errorf("cannot unset a Git identity key and provide a value")
 		}
-		if item.Key != "user.name" && item.Key != "user.email" {
+		// Aliases and pull settings are only created when absent. Their
+		// restore records can remove a key, never write an alias command.
+		alias, isAlias := strings.CutPrefix(item.Key, "alias.")
+		removeSetting := item.Unset && (item.Key == "pull.rebase" || item.Key == "pull.ff" || (isAlias && aliasKey.MatchString(alias)))
+		if item.Key != "user.name" && item.Key != "user.email" && !removeSetting {
 			return nil, fmt.Errorf("invalid Git identity key %q", item.Key)
 		}
 		return []identityChange{{Key: item.Key, Value: item.Value, Unset: item.Unset}}, nil
@@ -99,14 +125,13 @@ func (p *GitPlugin) handleIdentity(ctx context.Context, cc *sdk.CommandContext, 
 		if err != nil {
 			return nil, err
 		}
+		printGlobal("user.name", name, nameSet)
+		printGlobal("user.email", email, emailSet)
 		data, _ := json.Marshal(map[string]any{"name": name, "email": email, "name_set": nameSet, "email_set": emailSet})
 		return []sdk.Result{{Item: "get", Status: sdk.StatusInstalled, Data: data}}, nil
 	}
 	result := sdk.Result{Item: "set", Status: sdk.StatusInstalled}
-	report := struct {
-		Changes []string         `json:"changes"`
-		Undo    []identityChange `json:"undo"`
-	}{Changes: []string{}, Undo: []identityChange{}}
+	report := newGitConfigReport()
 	for _, change := range plan {
 		action := "set"
 		if change.Unset {
@@ -125,8 +150,7 @@ func (p *GitPlugin) handleIdentity(ctx context.Context, cc *sdk.CommandContext, 
 			if !changed {
 				continue
 			}
-			report.Undo = append(report.Undo, previous)
-			report.Changes = append(report.Changes, "Global Git "+change.Key+" "+action)
+			report.record(previous, action)
 		}
 		result.Changes = append(result.Changes, sdk.Change{Kind: "git-config", Action: action, Name: change.Key})
 	}
