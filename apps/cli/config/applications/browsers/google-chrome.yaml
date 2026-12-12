@@ -40,12 +40,14 @@ install:
     brew:
       packages: [google-chrome]
       cask: true
-  # Machine-only installer. DevEx fails without an elevated terminal.
+  # Machine-only installer. No --scope: from a regular terminal winget raises
+  # the UAC prompt itself, so it installs alongside user-scope apps. A
+  # --scope=machine run needs an elevated terminal, where DevEx refuses
+  # user-scope installs.
   - provider: winget
     platforms: [windows]
     official: true
     winget:
       packages: [Google.Chrome]
       options:
-        flags: [--scope=machine]
         uninstall_command: Google.Chrome
