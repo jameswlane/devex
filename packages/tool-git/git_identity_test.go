@@ -111,14 +111,61 @@ var _ = Describe("Global Git identity and settings", func() {
 		}
 		Expect(global).NotTo(BeAnExistingFile())
 	})
+	remove := func(key, installed string) sdk.Request {
+		return sdktest.NewRequest("identity").Item(main.GitItem{ID: "set", Key: key, Unset: true, Installed: installed}).Build()
+	}
+	It("preserves later edits and only removes unchanged aliases on repeated undo", func() {
+		write("[alias]\n st = status --short\n br = branch\n")
+		for range 2 {
+			resp, err := run(remove("alias.st", "status"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(contents()).To(ContainSubstring("st = status --short"))
+			Expect(resp.Results[0].Changes).To(BeEmpty())
+			Expect(resp.Results[0].Data).To(MatchJSON(`{"changes":[],"undo":[],"message":"Preserved global Git alias.st because it changed after setup"}`))
+			resp, err = run(remove("alias.br", "branch"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(contents()).NotTo(ContainSubstring("br ="))
+			Expect(string(resp.Results[0].Data)).NotTo(ContainSubstring("Preserved"))
+		}
+	})
+	It("keeps a pull setting changed after setup and reports a missing key as a no-op", func() {
+		write("[pull]\n rebase = false\n")
+		resp, err := run(remove("pull.rebase", "true"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(contents()).To(Equal("[pull]\n rebase = false\n"))
+		Expect(string(resp.Results[0].Data)).To(ContainSubstring("Preserved global Git pull.rebase"))
+		resp, err = run(remove("pull.ff", "true"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Data).To(MatchJSON(`{"changes":[],"undo":[]}`))
+	})
+	It("reports an unset failure without claiming the user edited the setting", func() {
+		write("[alias]\n st = status\n")
+		Expect(os.WriteFile(global+".lock", nil, 0600)).To(Succeed())
+		resp, err := run(remove("alias.st", "status"))
+		Expect(err).To(MatchError(ContainSubstring("update global Git alias.st")))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+		Expect(contents()).To(ContainSubstring("st = status"))
+	})
+	It("rejects malformed removal records before touching Git", func() {
+		for _, req := range []sdk.Request{
+			remove("alias.st", ""), remove("alias.st", "a\x00b"), remove("pull.ff", "true\n"),
+			remove("user.name", "Ada"),
+			sdktest.NewRequest("identity").Item(main.GitItem{ID: "set", Key: "alias.st", Installed: "status", Value: "!sh"}).Build(),
+			sdktest.NewRequest("identity").Item(main.GitItem{ID: "set", Key: "alias.st", Unset: true, Installed: "status", Value: "!sh"}).Build(),
+		} {
+			_, err := run(req)
+			Expect(err).To(HaveOccurred())
+		}
+		Expect(global).NotTo(BeAnExistingFile())
+	})
 	It("only removes valid setup settings and refuses to remove multiple values", func() {
 		write("[alias]\n Test-2 = status\n Test-2 = branch\n[pull]\n ff = false\n")
-		_, err := run(restore("alias.Test-2", "", true))
+		_, err := run(remove("alias.Test-2", "branch"))
 		Expect(err).To(MatchError(ContainSubstring("now has several values")))
-		_, err = run(restore("pull.ff", "", true))
+		_, err = run(remove("pull.ff", "false"))
 		Expect(err).NotTo(HaveOccurred())
 		for _, key := range []string{"alias.", "alias.2test", "alias.a.b", "alias.bad_name", "pull.other"} {
-			_, err = run(restore(key, "", true))
+			_, err = run(remove(key, "status"))
 			Expect(err).To(HaveOccurred(), key)
 		}
 		_, err = run(restore("alias.review", "!sh", false))
@@ -160,8 +207,8 @@ var _ = Describe("Global Git identity and settings", func() {
 		Expect(resp.Results[0].Data).To(MatchJSON(`{
 			"changes":["Global Git alias.st set","Global Git pull.rebase set"],
 			"undo":[
-				{"kind":"git-config","description":"Global Git alias.st","key":"alias.st","unset":true},
-				{"kind":"git-config","description":"Global Git pull.rebase","key":"pull.rebase","unset":true}
+				{"kind":"git-config","description":"Global Git alias.st","key":"alias.st","unset":true,"installed":"status"},
+				{"kind":"git-config","description":"Global Git pull.rebase","key":"pull.rebase","unset":true,"installed":"false"}
 			]}`))
 		repeated, err := run(req)
 		Expect(err).NotTo(HaveOccurred())
@@ -189,7 +236,7 @@ var _ = Describe("Global Git identity and settings", func() {
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
 		Expect(resp.Results[0].Data).To(MatchJSON(`{
 			"changes":["Global Git alias.br set"],
-			"undo":[{"kind":"git-config","description":"Global Git alias.br","key":"alias.br","unset":true}]
+			"undo":[{"kind":"git-config","description":"Global Git alias.br","key":"alias.br","unset":true,"installed":"branch"}]
 		}`))
 	})
 	DescribeTable("validates settings before writing", func(settings string) {

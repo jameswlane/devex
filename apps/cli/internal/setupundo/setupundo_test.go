@@ -196,24 +196,34 @@ var _ = Describe("Setup undo", func() {
 		It("sends only validated keys to the restorer and continues after errors", func() {
 			changes := []setupundo.Change{
 				{Kind: setupundo.KindGitConfig, Key: "user.name", Value: "-c alias.x=!evil"},
-				{Kind: setupundo.KindGitConfig, Key: "alias.review", Value: "!evil"},
-				{Kind: setupundo.KindGitConfig, Key: "alias.bad_name", Unset: true},
-				{Kind: setupundo.KindGitConfig, Key: "alias.2fast", Unset: true},
-				{Kind: setupundo.KindGitConfig, Key: "pull.other", Unset: true},
-				{Kind: setupundo.KindGitConfig, Key: "alias.Test-2", Unset: true},
-				{Kind: setupundo.KindGitConfig, Key: "pull.ff", Unset: true},
+				{Kind: setupundo.KindGitConfig, Key: "alias.review", Value: "!evil", Installed: "status"},
+				{Kind: setupundo.KindGitConfig, Key: "alias.review", Value: "!evil", Unset: true, Installed: "status"},
+				{Kind: setupundo.KindGitConfig, Key: "alias.bad_name", Unset: true, Installed: "status"},
+				{Kind: setupundo.KindGitConfig, Key: "alias.2fast", Unset: true, Installed: "status"},
+				{Kind: setupundo.KindGitConfig, Key: "pull.other", Unset: true, Installed: "true"},
+				{Kind: setupundo.KindGitConfig, Key: "alias.st", Unset: true},
+				{Kind: setupundo.KindGitConfig, Key: "alias.st", Unset: true, Installed: "a\x00b"},
+				{Kind: setupundo.KindGitConfig, Key: "pull.ff", Unset: true, Installed: "true\n"},
+				{Kind: setupundo.KindGitConfig, Key: "user.name", Unset: true, Installed: "Ada"},
+				{Kind: setupundo.KindGitConfig, Key: "alias.Test-2", Unset: true, Installed: "status"},
+				{Kind: setupundo.KindGitConfig, Key: "pull.ff", Unset: true, Installed: "false"},
 				{Kind: setupundo.KindGitConfig, Key: "user.email", Unset: true},
 			}
-			var calls []string
-			_, err := setupundo.RestoreWithMessages(ctx, runner.run, home, changes, func(_ context.Context, key, value string, unset bool) error {
-				calls = append(calls, fmt.Sprintf("%s:%s:%t", key, value, unset))
+			var calls []setupundo.Change
+			_, err := setupundo.RestoreWithMessages(ctx, runner.run, home, changes, func(_ context.Context, key, value, installed string, unset bool) (string, error) {
+				calls = append(calls, setupundo.Change{Key: key, Value: value, Installed: installed, Unset: unset})
 				if unset {
-					return fmt.Errorf("plugin failed")
+					return "", fmt.Errorf("plugin failed")
 				}
-				return nil
+				return "", nil
 			})
 			Expect(err).To(MatchError(And(ContainSubstring("plugin failed"), ContainSubstring("not undoable"))))
-			Expect(calls).To(Equal([]string{"user.email::true", "pull.ff::true", "alias.Test-2::true", "user.name:-c alias.x=!evil:false"}))
+			Expect(calls).To(Equal([]setupundo.Change{
+				{Key: "user.email", Unset: true},
+				{Key: "pull.ff", Unset: true, Installed: "false"},
+				{Key: "alias.Test-2", Unset: true, Installed: "status"},
+				{Key: "user.name", Value: "-c alias.x=!evil"},
+			}))
 			Expect(runner.calls).To(BeEmpty())
 		})
 	})

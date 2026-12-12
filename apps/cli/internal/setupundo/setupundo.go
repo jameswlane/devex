@@ -75,6 +75,8 @@ type Change struct {
 	Group  string `json:"group,omitempty"`
 	Value  string `json:"value,omitempty"`
 	Unset  bool   `json:"unset,omitempty"`
+	// Installed guards removal of aliases and pull settings created by setup.
+	Installed string `json:"installed,omitempty"`
 }
 
 // ShellRCPaths returns the rc files setup and its plugins may manage.
@@ -196,8 +198,10 @@ func validate(change Change) error {
 	case KindGitConfig:
 		// Setup only creates missing aliases and pull settings. History must
 		// never supply a replacement command for an alias.
-		removeSetting := change.Unset && change.Value == "" && gitSetupKey.MatchString(change.Key)
-		if !slices.Contains(gitIdentityKeys, change.Key) && !removeSetting {
+		identity := slices.Contains(gitIdentityKeys, change.Key) && change.Installed == ""
+		removeSetting := change.Unset && change.Value == "" && gitSetupKey.MatchString(change.Key) &&
+			change.Installed != "" && !strings.ContainsAny(change.Installed, "\x00\r\n")
+		if !identity && !removeSetting {
 			return fmt.Errorf("git key %q is not undoable", change.Key)
 		}
 	case KindGSettings:
@@ -257,7 +261,7 @@ func Decode(value any) ([]Change, error) {
 }
 
 // GitRestorer delegates a validated Git configuration record to tool-git.
-type GitRestorer func(ctx context.Context, key, value string, unset bool) error
+type GitRestorer func(ctx context.Context, key, value, installed string, unset bool) (string, error)
 
 // Restore undoes changes newest first and discards informational messages.
 func Restore(ctx context.Context, run Runner, home string, changes []Change) error {
@@ -265,7 +269,7 @@ func Restore(ctx context.Context, run Runner, home string, changes []Change) err
 	return err
 }
 
-// RestoreWithMessages undoes changes newest first and returns paths preserved
+// RestoreWithMessages undoes changes newest first and returns messages
 // for the user. Shell rc changes may only target the rc files under home. Every
 // restore is idempotent, so a partly failed undo can be retried; restore keeps
 // going after a failure and returns every failure.
@@ -276,13 +280,14 @@ func RestoreWithMessages(ctx context.Context, run Runner, home string, changes [
 	for i := len(changes) - 1; i >= 0; i-- {
 		change := changes[i]
 		var err error
+		var message string
 		switch change.Kind {
 		case KindGitConfig:
 			if err = validate(change); err == nil {
 				if restoreGit == nil {
 					err = errors.New("tool-git restorer unavailable")
 				} else {
-					err = restoreGit(ctx, change.Key, change.Value, change.Unset)
+					message, err = restoreGit(ctx, change.Key, change.Value, change.Installed, change.Unset)
 				}
 			}
 		case KindShellRC:
@@ -296,13 +301,12 @@ func RestoreWithMessages(ctx context.Context, run Runner, home string, changes [
 		case KindCreatedFile:
 			err = restoreCreatedFile(home, change)
 		case KindOhMyZsh:
-			var message string
 			message, err = restoreOhMyZsh(home, change)
-			if message != "" {
-				messages = append(messages, message)
-			}
 		default:
 			err = restoreSetting(ctx, run, change)
+		}
+		if message != "" {
+			messages = append(messages, message)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("restore %s: %w", change.Description, err))

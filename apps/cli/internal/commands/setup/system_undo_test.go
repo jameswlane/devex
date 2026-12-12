@@ -90,7 +90,8 @@ var _ = Describe("Setup undo record", func() {
 		}
 		Expect(undoLine).NotTo(BeEmpty(), "changes: %v", model.installation.getChanges())
 
-		// A DevEx configuration edit made after setup must survive the undo.
+		// Later edits to both Git and DevEx configuration must survive undo.
+		Expect(exec.CommandContext(ctx, "git", "config", "--global", "alias.st", "status --short").Run()).To(Succeed())
 		configFile := filepath.Join(devexpaths.ForHome(home).Config, "config", "applications.yaml")
 		Expect(os.WriteFile(configFile, []byte("later-user-edit\n"), 0o600)).To(Succeed())
 
@@ -100,8 +101,9 @@ var _ = Describe("Setup undo record", func() {
 		restored, err := os.ReadFile(global)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(restored)).To(ContainSubstring("co = commit-old"))
-		Expect(string(restored)).NotTo(MatchRegexp(`(?m)^\s*(br|ci|st|rebase)\s*=`))
-		Expect(result.Message).To(Equal("Restored 7 setup changes"))
+		Expect(string(restored)).To(ContainSubstring("st = status --short"))
+		Expect(string(restored)).NotTo(MatchRegexp(`(?m)^\s*(br|ci|rebase)\s*=`))
+		Expect(result.Message).To(Equal("Restored 7 setup changes\nPreserved global Git alias.st because it changed after setup"))
 
 		data, err := os.ReadFile(bashrc)
 		Expect(err).NotTo(HaveOccurred())

@@ -11,15 +11,16 @@ import (
 
 // GitItem is a typed per-item payload accepted by tool-git commands.
 type GitItem struct {
-	Unset    bool     `json:"unset,omitempty"`
-	ID       string   `json:"id,omitempty"`
-	Packages []string `json:"packages,omitempty"`
-	Name     string   `json:"name,omitempty"`
-	Email    string   `json:"email,omitempty"`
-	Alias    string   `json:"alias,omitempty"`
-	Command  string   `json:"command,omitempty"`
-	Key      string   `json:"key,omitempty"`
-	Value    string   `json:"value,omitempty"`
+	Unset     bool     `json:"unset,omitempty"`
+	ID        string   `json:"id,omitempty"`
+	Packages  []string `json:"packages,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	Email     string   `json:"email,omitempty"`
+	Alias     string   `json:"alias,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	Key       string   `json:"key,omitempty"`
+	Value     string   `json:"value,omitempty"`
+	Installed string   `json:"installed,omitempty"`
 }
 
 // GitSettings holds provider-wide settings for tool-git commands.

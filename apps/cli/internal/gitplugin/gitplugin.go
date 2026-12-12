@@ -69,12 +69,20 @@ func ExcludesFile(ctx context.Context) (string, error) {
 	return data.Path, err
 }
 
-func Restore(ctx context.Context, key, value string, unset bool) error {
+func Restore(ctx context.Context, key, value, installed string, unset bool) (string, error) {
 	req := sdk.NewRequest("identity")
-	item, err := sdk.MarshalItem(map[string]any{"id": "set", "key": key, "value": value, "unset": unset})
+	fields := map[string]any{"id": "set", "key": key, "value": value, "unset": unset}
+	if installed != "" {
+		fields["installed"] = installed
+	}
+	item, err := sdk.MarshalItem(fields)
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Items = []json.RawMessage{item}
-	return runInstalled(ctx, req, nil)
+	var report struct {
+		Message string `json:"message"`
+	}
+	err = runInstalled(ctx, req, &report)
+	return report.Message, err
 }

@@ -96,7 +96,7 @@ func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, ite
 			if !changed {
 				continue
 			}
-			report.record(identityChange{Kind: "git-config", Description: "Global Git " + pair.name, Key: pair.name, Unset: true}, "set")
+			report.record(identityChange{Kind: "git-config", Description: "Global Git " + pair.name, Key: pair.name, Unset: true, Installed: pair.command}, "set")
 		}
 		add(pair.name)
 	}
@@ -108,17 +108,9 @@ func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, ite
 		}
 		add("defaults")
 	}
-	var data any = report
 	if !cc.Options.DryRun {
 		cc.Progress("git", "Git configured successfully", 100)
-		// Preserve the original result fields for standalone setup callers.
-		if len(pairs) == 0 || name != "" || email != "" || settings.Defaults {
-			data = map[string]any{
-				"user_name": name, "user_email": email, "configured": true,
-				"changes": report.Changes, "undo": report.Undo,
-			}
-		}
 	}
-	result.Data, _ = json.Marshal(data)
+	result.Data, _ = json.Marshal(report)
 	return []sdk.Result{result}, nil
 }
