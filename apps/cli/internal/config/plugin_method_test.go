@@ -26,7 +26,7 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 		settings = config.CrossPlatformSettings{HomeDir: home}
 	})
 
-	It("ships a mise entry that installs through the mise plugin", func() {
+	It("installs mise through the plugin on Linux and macOS and winget on Windows", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
 		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
@@ -46,8 +46,12 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 			Expect(opt.InstallCommand()).To(Equal("package-manager-mise ensure-installed"))
 			Expect(opt.Verify.Binary).To(Equal("mise"))
 		}
-		_, ok := mise.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
-		Expect(ok).To(BeFalse())
+		win, ok := mise.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
+		Expect(ok).To(BeTrue())
+		Expect(win.Provider).To(Equal("winget"))
+		Expect(win.InstallCommand()).To(Equal("jdx.mise"))
+		Expect(win.Verify.Binary).To(Equal("mise"))
+		Expect(win.SelfUpdating).To(BeFalse())
 	})
 
 	It("has every mise-installed entry reach the mise entry through its dependencies", func() {

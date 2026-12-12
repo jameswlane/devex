@@ -10,12 +10,12 @@ setup_hint: "Check mise with 'mise doctor', and list its tools with 'mise list'.
 verify:
   binary: mise
 install:
-  # The mise plugin owns installing mise: `ensure-installed` runs mise's signed
+  # On Linux and macOS the mise plugin installs mise: `ensure-installed` runs mise's signed
   # mise.run installer (https://mise.jdx.dev/installing-mise.html) into
   # ~/.local/bin as the user and sets up bash, zsh and fish activation. The mise
   # plugin's manifest `requires: [mise]`, so every plan that installs a tool
-  # through mise installs this entry first. Windows is omitted: mise.run is a
-  # POSIX shell script.
+  # through mise installs this entry first. Windows uses winget below because
+  # mise.run requires a POSIX shell.
   #
   # The channel is named curlpipe because that is the channel earlier DevEx
   # versions recorded when setup ran the same mise.run script directly; the
@@ -27,3 +27,11 @@ install:
     self_updating: true
     plugin:
       packages: [package-manager-mise, ensure-installed]
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [jdx.mise]
+      options:
+        flags: [--scope=user]
+        uninstall_command: jdx.mise

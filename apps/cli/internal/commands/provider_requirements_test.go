@@ -94,6 +94,25 @@ var _ = Describe("Provider requirements (#862)", func() {
 		Expect(strings.Index(out.String(), "Would install mise")).To(BeNumerically("<", strings.Index(out.String(), "Would install Node.js")), out.String())
 	})
 
+	It("plans winget mise before Node.js on Windows without the POSIX bootstrap", func() {
+		pin("windows", windows)
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Node.js"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"mise", "Node.js"}))
+		Expect(plan.Apps[0].Method).To(Equal("winget"))
+		Expect(plan.Apps[0].Channel).To(Equal("winget"))
+		Expect(plan.Apps[1].Method).To(Equal("mise"))
+
+		opt := catalogApp("mise").SelectedOption()
+		Expect(opt.Official).To(BeTrue())
+		Expect(opt.Hooks.IsEmpty()).To(BeTrue())
+		request, err := opt.ResolvePackages()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(request.Packages).To(Equal([]string{"jdx.mise"}))
+		Expect(request.Options).To(Equal([]string{"--scope=user"}))
+		Expect(opt.UninstallCommand()).To(Equal("jdx.mise"))
+	})
+
 	It("takes the requirement from the provider, not from the catalog entry", func() {
 		pin("linux", ubuntu)
 		// A mise plugin whose manifest requires nothing.

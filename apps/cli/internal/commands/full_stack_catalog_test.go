@@ -3,12 +3,14 @@ package commands_test
 import (
 	"context"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -64,10 +66,6 @@ var _ = Describe("Full-stack catalog applications", func() {
 
 			app, ok := byName[strings.ToLower(ref)]
 			Expect(ok).To(BeTrue(), "embedded catalog must include %s", ref)
-			_, hasMac := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
-			Expect(hasMac).To(BeFalse())
-			_, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
-			Expect(hasWin).To(BeFalse())
 
 			validator := security.NewCommandValidatorWithConfig(security.SecurityLevelModerate, nil)
 			for _, distro := range []string{"debian", "ubuntu"} {
@@ -109,6 +107,96 @@ var _ = Describe("Full-stack catalog applications", func() {
 		Entry("Visual Studio Code", "Visual Studio Code", "code", "code", "https://packages.microsoft.com/repos/code"),
 		Entry("Google Chrome", "Google Chrome", "google-chrome-stable", "google-chrome", "https://dl.google.com/linux/chrome/deb/"),
 		Entry("Firefox Developer Edition", "Firefox Developer Edition", "firefox-devedition", "firefox-devedition", "https://packages.mozilla.org/apt"),
+	)
+
+	It("keeps Firefox Developer Edition limited to Linux", func() {
+		for _, goos := range []string{"darwin", "windows"} {
+			_, ok := byName["firefox developer edition"].SelectedOptionForPlatform(goos, platform.DetectionResult{OS: goos, Architecture: "amd64"})
+			Expect(ok).To(BeFalse(), goos)
+		}
+	})
+
+	DescribeTable("plans native packages without Linux hooks or prerequisites",
+		func(goos, name, provider, pkg, scope string) {
+			DeferCleanup(types.PinCatalogOSForTesting(goos))
+			DeferCleanup(types.PinCatalogArchForTesting("amd64"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: goos, Architecture: "amd64"}))
+			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.DependencyOrder).To(Equal([]string{name}))
+			Expect(plan.Apps[0].Method).To(Equal(provider))
+			Expect(plan.Apps[0].Dependencies).To(BeEmpty())
+			opt := byName[strings.ToLower(name)].SelectedOption()
+			Expect(opt.Official).To(BeTrue())
+			Expect(opt.Hooks.IsEmpty()).To(BeTrue())
+			request, err := opt.ResolvePackages()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(request.Packages).To(Equal([]string{pkg}))
+			if provider == "winget" {
+				Expect(request.Options).To(Equal([]string{"--scope=" + scope}))
+				Expect(opt.UninstallCommand()).To(Equal(pkg))
+			} else {
+				Expect(opt.Config).To(HaveKeyWithValue("cask", true))
+			}
+		},
+		Entry("Antigravity IDE on Windows", "windows", "Antigravity", "winget", "Google.AntigravityIDE", "user"),
+		Entry("VS Code on Windows", "windows", "Visual Studio Code", "winget", "Microsoft.VisualStudioCode", "user"),
+		Entry("Chrome on Windows", "windows", "Google Chrome", "winget", "Google.Chrome", "machine"),
+		Entry("Tailscale on Windows", "windows", "Tailscale", "winget", "Tailscale.Tailscale", "machine"),
+		Entry("VS Code on macOS", "darwin", "Visual Studio Code", "brew", "visual-studio-code", ""),
+		Entry("Chrome on macOS", "darwin", "Google Chrome", "brew", "google-chrome", ""),
+		Entry("Tailscale on macOS", "darwin", "Tailscale", "brew", "tailscale-app", ""),
+	)
+
+	It("plans the Tailscale system installer on Linux and leaves login to the user", func() {
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Tailscale"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"Tailscale"}))
+		Expect(plan.Apps[0].Method).To(Equal("curlpipe"))
+		opt := byName["tailscale"].SelectedOption()
+		Expect(opt.Official).To(BeTrue())
+		Expect(opt.Scope).To(BeEmpty())
+		Expect(opt.DownloadURL()).To(Equal("https://tailscale.com/install.sh"))
+		Expect(opt.InstalledBinary()).To(Equal("tailscale"))
+		Expect(opt.Hooks.IsEmpty()).To(BeTrue())
+		Expect(opt.InstallCommand()).To(BeEmpty())
+	})
+
+	DescribeTable("removes only the Tailscale package on Linux",
+		func(manager, args string) {
+			if runtime.GOOS == "windows" {
+				Skip("Linux uninstall scripts require a POSIX shell")
+			}
+			bin := GinkgoT().TempDir()
+			stub := func(name, script string) {
+				Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755)).To(Succeed())
+			}
+			stub("id", "echo 1000")
+			stub("sudo", `echo "$*"`)
+			if manager != "" {
+				stub(manager, "exit 1")
+			}
+			cmd := exec.CommandContext(context.Background(), "sh", "-c", byName["tailscale"].SelectedOption().UninstallCommand())
+			cmd.Env = []string{"PATH=" + bin}
+			output, err := cmd.CombinedOutput()
+			if manager == "" {
+				Expect(err).To(HaveOccurred())
+				Expect(string(output)).To(ContainSubstring("package manager"))
+				return
+			}
+			Expect(err).NotTo(HaveOccurred(), "%s", output)
+			Expect(strings.TrimSpace(string(output))).To(Equal(manager + " " + args))
+		},
+		Entry("Debian", "apt-get", "remove -y tailscale"),
+		Entry("openSUSE", "zypper", "--non-interactive remove tailscale"),
+		Entry("Fedora", "dnf", "remove -y tailscale"),
+		Entry("CentOS", "yum", "remove -y tailscale"),
+		Entry("Arch", "pacman", "-R --noconfirm tailscale"),
+		Entry("Alpine", "apk", "del tailscale"),
+		Entry("Photon", "tdnf", "remove -y tailscale"),
+		Entry("Void", "xbps-remove", "-y tailscale"),
+		Entry("Gentoo", "emerge", "--unmerge --ask=n net-vpn/tailscale"),
+		Entry("reports an unsupported package manager", "", ""),
 	)
 
 	It("rejects non-amd64 architectures before running apt for Google Chrome", func() {

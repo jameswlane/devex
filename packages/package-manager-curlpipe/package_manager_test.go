@@ -65,21 +65,24 @@ var _ = Describe("Curlpipe Package Manager", func() {
 				Items(
 					sdk.PackagesItem{ID: "https://get.docker.com", Packages: []string{"https://get.docker.com"}},
 					sdk.PackagesItem{ID: "https://claude.ai/install.sh", Packages: []string{"https://claude.ai/install.sh"}, Options: map[string]any{"user": true}},
+					sdk.PackagesItem{ID: "https://tailscale.com/install.sh", Packages: []string{"https://tailscale.com/install.sh"}},
 				).
 				DryRun(true).
 				Build()
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results).To(HaveLen(3))
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+			Expect(resp.Results[2].Status).To(Equal(sdk.StatusPlanned))
 
 			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(desc.Validate()).To(Succeed())
-			Expect(desc.Actions).To(HaveLen(2))
+			Expect(desc.Actions).To(HaveLen(3))
 			Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
 			Expect(desc.Actions[1].Scope).To(Equal(sdk.ScopeUser))
+			Expect(desc.Actions[2].Scope).To(Equal(sdk.ScopeSystem))
 			Expect(recorder.Calls("curl")).To(BeEmpty())
 			Expect(recorder.Calls("bash")).To(BeEmpty())
 		})
