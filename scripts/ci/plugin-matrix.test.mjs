@@ -149,6 +149,8 @@ describe("command line", () => {
 			"package-manager-winget",
 			"package-manager-yay",
 			"package-manager-yum",
+			"tool-github",
+			"tool-gitlab",
 		]) {
 			assert.ok(selected.includes(plugin), `${plugin} is selected`);
 		}

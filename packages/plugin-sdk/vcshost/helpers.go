@@ -1,0 +1,149 @@
+package vcshost
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+)
+
+// Undo contains no command line, credential or key material. The digest binds
+// restoration to the exact state this run left on the account or in Git.
+type Undo struct {
+	Service  Service  `json:"service"`
+	Host     string   `json:"host"`
+	KeyID    int64    `json:"key_id,omitempty"`
+	Previous []string `json:"previous,omitempty"`
+	Digest   string   `json:"digest"`
+}
+
+func digest(value any) string {
+	data, _ := json.Marshal(value)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func helperKey(host string) string { return "credential.https://" + host + ".helper" }
+
+func helpers(ctx context.Context, host string) ([]string, error) {
+	data, err := exec.CommandContext(ctx, "git", "config", "--global", "--null", "--get-all", helperKey(host)).Output()
+	if err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read Git credential helpers for %s: %w", host, err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00"), nil
+}
+
+// Never copy arbitrary helper scripts or arguments into history. They can
+// embed secrets and could turn edited history into executable shell code.
+func safeHelpers(values []string) bool {
+	for _, value := range values {
+		switch value {
+		case "", "store", "cache", "osxkeychain", "manager", "manager-core", "libsecret", "wincred", "!glab auth git-credential", "!gh auth git-credential":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (h account) ownHelper(values []string) bool {
+	if len(values) != 2 || values[0] != "" {
+		return false
+	}
+	path, err := exec.LookPath(h.service.binary())
+	return err == nil && (values[1] == "!"+path+" auth git-credential" || values[1] == "!"+h.service.binary()+" auth git-credential")
+}
+
+// Login may configure Git itself. Snapshot around both commands, including
+// failed commands that wrote only part of the helper chain.
+func (h account) withHelpers(ctx context.Context, report *Report, run func() error) error {
+	hosts := []string{h.host}
+	if h.service == GitHub && h.host == "github.com" {
+		hosts = append(hosts, "gist.github.com")
+	}
+	before := map[string][]string{}
+	for _, host := range hosts {
+		values, err := helpers(ctx, host)
+		if err != nil {
+			return err
+		}
+		if !safeHelpers(values) && !h.ownHelper(values) {
+			return fmt.Errorf("refusing to overwrite a custom credential helper for %s that cannot be safely recorded for undo", host)
+		}
+		before[host] = values
+	}
+	runErr := run()
+	for _, host := range hosts {
+		after, err := helpers(ctx, host)
+		if err != nil {
+			runErr = errors.Join(runErr, err)
+			continue
+		}
+		if slices.Equal(before[host], after) {
+			continue
+		}
+		report.Changes = append(report.Changes, "Configured Git credentials for "+host)
+		if safeHelpers(before[host]) {
+			report.Undo = append(report.Undo, Undo{Service: h.service, Host: host, Previous: before[host], Digest: digest(after)})
+		} else {
+			report.Changes = append(report.Changes, "Previous custom helper for "+host+" cannot be restored automatically")
+		}
+	}
+	return runErr
+}
+
+func writeHelpers(ctx context.Context, host string, values []string) error {
+	key := helperKey(host)
+	if len(values) == 0 {
+		return exec.CommandContext(ctx, "git", "config", "--global", "--unset-all", key).Run()
+	}
+	for i, value := range values {
+		op := "--add"
+		if i == 0 {
+			op = "--replace-all"
+		}
+		if err := exec.CommandContext(ctx, "git", "config", "--global", op, key, value).Run(); err != nil {
+			return fmt.Errorf("write credential helper for %s: %w", host, err)
+		}
+	}
+	return nil
+}
+
+func (h account) setupGit(ctx context.Context) error {
+	if h.service == GitHub {
+		if err := h.command(ctx, "auth", "setup-git", "--hostname", h.host).Run(); err != nil {
+			return fmt.Errorf("gh auth setup-git failed for %s: %w", h.host, err)
+		}
+		return nil
+	}
+	// glab's --setup-git-credential-helper is a login flag. Configure the
+	// same host-specific chain for existing sessions without another login.
+	return writeHelpers(ctx, h.host, []string{"", "!glab auth git-credential"})
+}
+
+func (u Undo) Valid() bool {
+	return (u.Service == GitHub || u.Service == GitLab) && validHost(u.Host) && u.KeyID >= 0 && len(u.Digest) == 64 && safeHelpers(u.Previous)
+}
+
+func (s Service) restore(ctx context.Context, u Undo) error {
+	if !u.Valid() || u.Service != s {
+		return errors.New("invalid vcs-host undo record")
+	}
+	if u.KeyID != 0 {
+		return (account{service: s, host: u.Host}).removeKey(ctx, u)
+	}
+	current, err := helpers(ctx, u.Host)
+	if err != nil || slices.Equal(current, u.Previous) {
+		return err
+	}
+	if digest(current) != u.Digest {
+		return fmt.Errorf("credential helper for %s changed since setup; leaving it intact", u.Host)
+	}
+	return writeHelpers(ctx, u.Host, u.Previous)
+}

@@ -43,7 +43,9 @@ function importsSdktest(dir) {
 		} else if (
 			entry.isFile() &&
 			entry.name.endsWith("_test.go") &&
-			fs.readFileSync(target, "utf8").includes(SDKTEST_IMPORT)
+			/"github\.com\/jameswlane\/devex\/packages\/plugin-sdk\/sdktest["/]/.test(
+				fs.readFileSync(target, "utf8"),
+			)
 		) {
 			return true;
 		}
