@@ -1,0 +1,140 @@
+package main_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	main "github.com/jameswlane/devex/packages/tool-git"
+)
+
+var _ = Describe("Global Git identity and settings", func() {
+	var plugin *main.GitPlugin
+	var global string
+	BeforeEach(func() {
+		home := GinkgoT().TempDir()
+		for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"} {
+			GinkgoT().Setenv(key, home)
+		}
+		global = filepath.Join(home, "gitconfig")
+		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", global)
+		plugin = main.NewGitPlugin()
+	})
+	write := func(contents string) { Expect(os.WriteFile(global, []byte(contents), 0600)).To(Succeed()) }
+	contents := func() string {
+		data, err := os.ReadFile(global)
+		Expect(err).NotTo(HaveOccurred())
+		return string(data)
+	}
+	run := func(req sdk.Request) (sdk.Response, error) {
+		return sdktest.RunProvider(context.Background(), plugin, req)
+	}
+	identity := func(args ...string) sdk.Request {
+		req, err := sdk.RequestFromArgs("identity", args)
+		Expect(err).NotTo(HaveOccurred())
+		return req
+	}
+	restore := func(key, value string, unset bool) sdk.Request {
+		return sdktest.NewRequest("identity").Item(main.GitItem{ID: "set", Key: key, Value: value, Unset: unset}).Settings(main.GitSettings{Email: "ignored@example.com"}).Build()
+	}
+	It("distinguishes an empty value from a missing key and never writes during get", func() {
+		write("[user]\n name =\n")
+		resp, err := run(identity("get"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Data).To(MatchJSON(`{"name":"","email":"","name_set":true,"email_set":false}`))
+		Expect(contents()).To(Equal("[user]\n name =\n"))
+	})
+	It("fails closed when Git cannot read the previous state", func() {
+		write("[invalid\n")
+		for _, req := range []sdk.Request{identity("get"), identity("set", "--name=New"), sdk.NewRequest("excludes-file")} {
+			_, err := run(req)
+			Expect(err).To(MatchError(ContainSubstring("read global Git")))
+		}
+		Expect(contents()).To(Equal("[invalid\n"))
+	})
+	It("returns only actual changes and restores one key at a time, including unset", func() {
+		write("[user]\n name = Old\n")
+		req := identity("set", "--name=New", "--email=new@example.com")
+		resp, err := run(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Data).To(MatchJSON(`{"changes":["Global Git user.name set","Global Git user.email set"],"undo":[{"kind":"git-config","description":"Global Git user.name","key":"user.name","value":"Old"},{"kind":"git-config","description":"Global Git user.email","key":"user.email","unset":true}]}`))
+		repeated, err := run(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repeated.Results[0].Changes).To(BeEmpty())
+		Expect(repeated.Results[0].Data).To(MatchJSON(`{"changes":[],"undo":[]}`))
+		for _, req := range []sdk.Request{restore("user.email", "", true), restore("user.email", "", true), restore("user.name", "-c test (team)", false)} {
+			_, err := run(req)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		resp, err = run(identity("get"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Data).To(MatchJSON(`{"name":"-c test (team)","email":"","name_set":true,"email_set":false}`))
+	})
+	It("keeps successful undo records on partial failure and refuses to unset multiple values", func() {
+		write("[user]\n email = one@example.org\n email = two@example.org\n")
+		resp, err := run(identity("set", "--name=New", "--email=x@example.com"))
+		Expect(err).To(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+		Expect(resp.Results[0].Data).To(MatchJSON(`{"changes":["Global Git user.name set"],"undo":[{"kind":"git-config","description":"Global Git user.name","key":"user.name","unset":true}]}`))
+		_, err = run(restore("user.email", "", true))
+		Expect(err).To(MatchError(ContainSubstring("now has several values")))
+		Expect(contents()).To(And(ContainSubstring("one@example.org"), ContainSubstring("two@example.org"), ContainSubstring("name = New")))
+	})
+	It("refuses unrelated keys and missing operands", func() {
+		for _, req := range []sdk.Request{restore("core.editor", "sh", false), restore("user.name", "bad", true), identity("set"), identity("bad"), identity()} {
+			_, err := run(req)
+			Expect(err).To(HaveOccurred())
+		}
+		Expect(global).NotTo(BeAnExistingFile())
+	})
+	It("describes a user-scoped edit and respects dry run", func() {
+		req := identity("set", "--name=Ada", "--dry-run")
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(HaveLen(1))
+		Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
+		Expect(desc.Actions[0].Target).To(ContainSubstring("user.name"))
+		resp, err := run(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(global).NotTo(BeAnExistingFile())
+	})
+	It("publishes typed settings for identity, aliases and pull policy", func() {
+		Expect(plugin.Info().Schemas).To(ConsistOf("item", "settings"))
+		resp, err := run(sdk.NewRequest(sdk.CommandSchema))
+		Expect(err).NotTo(HaveOccurred())
+		var schema sdk.ConfigSchema
+		Expect(json.Unmarshal(resp.Results[0].Data, &schema)).To(Succeed())
+		props := schema.Properties.Settings["properties"].(map[string]any)
+		Expect(props).To(HaveKey("name"))
+		Expect(props).To(HaveKey("email"))
+		Expect(props["aliases"]).To(HaveKeyWithValue("additionalProperties", HaveKeyWithValue("type", "string")))
+		Expect(props["settings"]).To(HaveKeyWithValue("properties", HaveKeyWithValue("pull", HaveKeyWithValue("properties", HaveKeyWithValue("rebase", HaveKeyWithValue("type", "boolean"))))))
+		Expect(props).NotTo(HaveKey("config"))
+		Expect(props).NotTo(HaveKey("parameters"))
+	})
+	It("sets explicit false without overwriting existing aliases or populating omitted keys", func() {
+		write("[alias]\n co = switch\n")
+		req := sdktest.NewRequest("setup").Settings(map[string]any{"aliases": map[string]string{"co": "checkout", "st": "status"}, "settings": map[string]any{"pull": map[string]any{"rebase": false}}}).Build()
+		_, err := run(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(contents()).To(And(ContainSubstring("co = switch"), ContainSubstring("st = status"), ContainSubstring("rebase = false"), Not(ContainSubstring("ff ="))))
+	})
+	DescribeTable("validates settings before writing", func(settings string) {
+		req := sdk.NewRequest("setup")
+		req.Settings = json.RawMessage(settings)
+		_, err := run(req)
+		Expect(err).To(HaveOccurred())
+		Expect(global).NotTo(BeAnExistingFile())
+	}, Entry("invalid alias", `{"name":"Ada","aliases":{"a":"status","bad alias":"checkout"}}`),
+		Entry("shell alias", `{"aliases":{"bad":"!sh"}}`),
+		Entry("invalid pull setting", `{"settings":{"pull":{"rebase":5}}}`),
+		Entry("unrecognized setting", `{"settings":{"core":{"editor":"sh"}}}`),
+		Entry("legacy wrapper", `{"parameters":{"git_full_name":"Ada"}}`))
+})

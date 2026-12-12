@@ -1,0 +1,164 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+// A restore item carries exactly one identity key. Its value may be empty,
+// or contain whitespace that must survive the round trip through history.
+type identityChange struct {
+	Kind        string `json:"kind"`
+	Description string `json:"description"`
+	Key         string `json:"key"`
+	Value       string `json:"value,omitempty"`
+	Unset       bool   `json:"unset,omitempty"`
+}
+
+func gitExited(err error, status int) bool {
+	var exit interface{ ExitCode() int }
+	return errors.As(err, &exit) && exit.ExitCode() == status
+}
+
+func readGlobal(ctx context.Context, key string) (string, bool, error) {
+	out, err := sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--get", key)
+	if err == nil {
+		return strings.TrimSuffix(out, "\n"), true, nil
+	}
+	if gitExited(err, 1) && ctx.Err() == nil {
+		return "", false, nil
+	}
+	return "", false, fmt.Errorf("read global Git %s: %w", key, err)
+}
+
+func (p *GitPlugin) handleExcludesFile(ctx context.Context, _ *sdk.CommandContext, _ []GitItem, _ GitSettings) ([]sdk.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.GetTimeout("shell"))
+	defer cancel()
+	path, _, err := readGlobal(ctx, "core.excludesfile")
+	if err != nil {
+		return nil, err
+	}
+	data, _ := json.Marshal(map[string]string{"path": path})
+	return []sdk.Result{{Item: "excludes-file", Status: sdk.StatusInstalled, Data: data}}, nil
+}
+
+func identityPlan(items []GitItem, settings GitSettings) ([]identityChange, error) {
+	if len(items) != 1 {
+		return nil, fmt.Errorf("identity requires get or set")
+	}
+	item := items[0]
+	switch item.ID {
+	case "get":
+		return nil, nil
+	case "set":
+		// Resolve the requested fields below.
+	default:
+		return nil, fmt.Errorf("identity requires get or set")
+	}
+	// Restoring a single key must never pick up the other key from provider defaults.
+	if item.Key != "" {
+		if item.Unset && item.Value != "" {
+			return nil, fmt.Errorf("cannot unset a Git identity key and provide a value")
+		}
+		if item.Key != "user.name" && item.Key != "user.email" {
+			return nil, fmt.Errorf("invalid Git identity key %q", item.Key)
+		}
+		return []identityChange{{Key: item.Key, Value: item.Value, Unset: item.Unset}}, nil
+	}
+	var changes []identityChange
+	if settings.Name != "" {
+		changes = append(changes, identityChange{Key: "user.name", Value: settings.Name})
+	}
+	if settings.Email != "" {
+		changes = append(changes, identityChange{Key: "user.email", Value: settings.Email})
+	}
+	if len(changes) == 0 || item.Unset {
+		return nil, fmt.Errorf("identity set requires name, email or an identity key to restore")
+	}
+	return changes, nil
+}
+
+func (p *GitPlugin) handleIdentity(ctx context.Context, cc *sdk.CommandContext, items []GitItem, settings GitSettings) ([]sdk.Result, error) {
+	plan, err := identityPlan(items, settings)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, p.GetTimeout("shell"))
+	defer cancel()
+	if items[0].ID == "get" {
+		name, nameSet, err := readGlobal(ctx, "user.name")
+		if err != nil {
+			return nil, err
+		}
+		email, emailSet, err := readGlobal(ctx, "user.email")
+		if err != nil {
+			return nil, err
+		}
+		data, _ := json.Marshal(map[string]any{"name": name, "email": email, "name_set": nameSet, "email_set": emailSet})
+		return []sdk.Result{{Item: "get", Status: sdk.StatusInstalled, Data: data}}, nil
+	}
+	result := sdk.Result{Item: "set", Status: sdk.StatusInstalled}
+	report := struct {
+		Changes []string         `json:"changes"`
+		Undo    []identityChange `json:"undo"`
+	}{Changes: []string{}, Undo: []identityChange{}}
+	for _, change := range plan {
+		action := "set"
+		if change.Unset {
+			action = "unset"
+		}
+		if cc.Options.DryRun {
+			result.Status = sdk.StatusPlanned
+		} else {
+			previous, changed, writeErr := change.apply(ctx)
+			if writeErr != nil {
+				err = writeErr
+				result.Status = sdk.StatusFailed
+				result.Error = err.Error()
+				break
+			}
+			if !changed {
+				continue
+			}
+			report.Undo = append(report.Undo, previous)
+			report.Changes = append(report.Changes, "Global Git "+change.Key+" "+action)
+		}
+		result.Changes = append(result.Changes, sdk.Change{Kind: "git-config", Action: action, Name: change.Key})
+	}
+	result.Data, _ = json.Marshal(report)
+	return []sdk.Result{result}, err
+}
+
+func (change identityChange) apply(ctx context.Context) (identityChange, bool, error) {
+	key := change.Key
+	value, set, err := readGlobal(ctx, key)
+	if err != nil || (!set && change.Unset) || (set && !change.Unset && value == change.Value) {
+		return identityChange{}, false, err
+	}
+	previous := identityChange{Kind: "git-config", Description: "Global Git " + key, Key: key, Value: value, Unset: !set}
+	if change.Unset {
+		_, err = sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--unset", key)
+		// Status 5 can mean a concurrent removal or several values. Never delete all.
+		if gitExited(err, 5) {
+			_, check := sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--get-all", key)
+			if gitExited(check, 1) && ctx.Err() == nil {
+				return identityChange{}, false, nil
+			}
+			if check != nil {
+				return identityChange{}, false, fmt.Errorf("check remaining Git %s values: %w", key, check)
+			}
+			return identityChange{}, false, fmt.Errorf("global Git %s now has several values; review them with git config --global --get-all %s and remove unwanted entries before retrying", key, key)
+		}
+	} else {
+		_, err = sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--", key, change.Value)
+	}
+	if err != nil {
+		return identityChange{}, false, fmt.Errorf("update global Git %s: %w", key, err)
+	}
+	return previous, true, nil
+}

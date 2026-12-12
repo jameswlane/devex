@@ -4,130 +4,107 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-func stringFromMap(m map[string]any, key string) string {
-	if m == nil {
-		return ""
-	}
-	if v, ok := m[key].(string); ok {
-		return strings.TrimSpace(v)
-	}
-	return ""
-}
-
-func boolFromMap(m map[string]any, key string) bool {
-	if m == nil {
-		return false
-	}
-	if v, ok := m[key].(bool); ok {
-		return v
-	}
-	return false
-}
-
-func (p *GitPlugin) resolveSetupIdentity(items []GitItem, settings GitSettings) (fullName, email string) {
-	for _, candidate := range []string{
-		settings.GitFullName,
-		settings.Name,
-		stringFromMap(settings.Parameters, "git_full_name"),
-		stringFromMap(settings.Config, "name"),
-	} {
-		if strings.TrimSpace(candidate) != "" {
-			fullName = strings.TrimSpace(candidate)
-			break
-		}
-	}
-	for _, candidate := range []string{
-		settings.GitEmail,
-		settings.Email,
-		stringFromMap(settings.Parameters, "git_email"),
-		stringFromMap(settings.Config, "email"),
-	} {
-		if strings.TrimSpace(candidate) != "" {
-			email = strings.TrimSpace(candidate)
-			break
-		}
-	}
+func (p *GitPlugin) resolveSetupIdentity(items []GitItem, settings GitSettings) (string, string) {
+	name, email := strings.TrimSpace(settings.Name), strings.TrimSpace(settings.Email)
 	if len(items) > 0 {
-		if fullName == "" && strings.TrimSpace(items[0].Name) != "" {
-			fullName = strings.TrimSpace(items[0].Name)
+		if name == "" {
+			name = strings.TrimSpace(items[0].Name)
 		}
-		if email == "" && strings.TrimSpace(items[0].Email) != "" {
+		if email == "" {
 			email = strings.TrimSpace(items[0].Email)
 		}
 	}
-	return fullName, email
+	return name, email
 }
 
-// handleSetup configures Git user identity and optional recommended defaults via protocol v2.
+var aliasKey = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*$`)
+
+// Validate the entire block before writing even the first setting. The shared
+// configuration supplies defaults, so existing aliases and pull policy win.
+func (p *GitPlugin) setupSettings(settings GitSettings) ([]aliasPair, error) {
+	var pairs []aliasPair
+	for _, name := range slices.Sorted(maps.Keys(settings.Aliases)) {
+		command := settings.Aliases[name]
+		if !aliasKey.MatchString(name) || strings.TrimSpace(command) == "" || strings.HasPrefix(strings.TrimSpace(command), "!") || strings.ContainsAny(command, "\r\n\x00") {
+			return nil, fmt.Errorf("invalid Git alias %q", name)
+		}
+		if err := p.validateValues(command); err != nil {
+			return nil, err
+		}
+		pairs = append(pairs, aliasPair{name: "alias." + name, command: command})
+	}
+	pull := settings.Settings.Pull
+	if pull.Rebase != nil {
+		pairs = append(pairs, aliasPair{name: "pull.rebase", command: strconv.FormatBool(*pull.Rebase)})
+	}
+	if pull.FastForward != nil {
+		pairs = append(pairs, aliasPair{name: "pull.ff", command: strconv.FormatBool(*pull.FastForward)})
+	}
+	return pairs, nil
+}
+
 func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, items []GitItem, settings GitSettings) ([]sdk.Result, error) {
 	if err := p.ensureGitAvailable(); err != nil {
 		return nil, err
 	}
-
-	fullName, email := p.resolveSetupIdentity(items, settings)
-	if err := p.validateValues(fullName, email); err != nil {
+	name, email := p.resolveSetupIdentity(items, settings)
+	if err := p.validateValues(name, email); err != nil {
 		return nil, err
 	}
-	if fullName == "" || email == "" {
-		return nil, fmt.Errorf("git configuration requires both name and email")
+	pairs, err := p.setupSettings(settings)
+	if err != nil {
+		return nil, err
 	}
-
-	applyDefaults := settings.Defaults ||
-		boolFromMap(settings.Config, "defaults") ||
-		boolFromMap(settings.Parameters, "defaults")
-
+	result := sdk.Result{Item: "git", Status: sdk.StatusInstalled}
 	if cc.Options.DryRun {
-		changes := []sdk.Change{
-			{Kind: "git-config", Action: "set", Name: "user.name"},
-			{Kind: "git-config", Action: "set", Name: "user.email"},
+		result.Status = sdk.StatusPlanned
+	} else {
+		cc.Progress("git", "Configuring Git...", 10)
+		if err := p.SetUserConfig(ctx, name, email); err != nil {
+			return nil, fmt.Errorf("failed to set user config: %w", err)
 		}
-		if applyDefaults {
-			changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "defaults"})
+	}
+	add := func(key string) {
+		result.Changes = append(result.Changes, sdk.Change{Kind: "git-config", Action: "set", Name: key})
+	}
+	if name != "" {
+		add("user.name")
+	}
+	if email != "" {
+		add("user.email")
+	}
+	for _, pair := range pairs {
+		if !cc.Options.DryRun {
+			changed, err := p.setGlobalConfigIfUnset(ctx, pair.name, pair.command)
+			if err != nil {
+				return nil, fmt.Errorf("configure %s: %w", pair.name, err)
+			}
+			if !changed {
+				continue
+			}
 		}
-		return []sdk.Result{{
-			Item:    "git",
-			Status:  sdk.StatusPlanned,
-			Changes: changes,
-		}}, nil
+		add(pair.name)
 	}
-
-	cc.Progress("git", "Configuring Git...", 10)
-	cc.Progress("git", "Setting user configuration...", 30)
-
-	if err := p.SetUserConfig(ctx, fullName, email); err != nil {
-		return nil, fmt.Errorf("failed to set user config: %w", err)
-	}
-
-	changes := []sdk.Change{
-		{Kind: "git-config", Action: "set", Name: "user.name"},
-		{Kind: "git-config", Action: "set", Name: "user.email"},
-	}
-
-	if applyDefaults {
-		cc.Progress("git", "Applying sensible defaults...", 60)
-		if err := p.SetSensibleDefaults(ctx); err != nil {
-			return nil, fmt.Errorf("failed to set defaults: %w", err)
+	if settings.Defaults {
+		if !cc.Options.DryRun {
+			if err := p.SetSensibleDefaults(ctx); err != nil {
+				return nil, fmt.Errorf("failed to set defaults: %w", err)
+			}
 		}
-		changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "defaults"})
+		add("defaults")
 	}
-
-	cc.Progress("git", "Git configured successfully", 100)
-
-	payload, _ := json.Marshal(map[string]any{
-		"user_name":  fullName,
-		"user_email": email,
-		"configured": true,
-	})
-
-	return []sdk.Result{{
-		Item:    "git",
-		Status:  sdk.StatusInstalled,
-		Changes: changes,
-		Data:    payload,
-	}}, nil
+	if !cc.Options.DryRun {
+		cc.Progress("git", "Git configured successfully", 100)
+		result.Data, _ = json.Marshal(map[string]any{"user_name": name, "user_email": email, "configured": true})
+	}
+	return []sdk.Result{result}, nil
 }

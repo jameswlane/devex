@@ -19,8 +19,19 @@ func NewGitPlugin() *GitPlugin {
 		Provides:    []string{"git"},
 		Roles:       []string{"vcs"},
 		Requires:    []string{},
-		Schemas:     []string{},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
+			{
+				Name:        "identity",
+				Description: "Read or update the global Git identity with undo records",
+				Usage:       "identity get | identity set [--name=NAME] [--email=EMAIL]",
+				Flags:       map[string]string{"name": "Global user name", "email": "Global user email"},
+			},
+			{
+				Name:        "excludes-file",
+				Description: "Read the global Git excludes file path",
+				Usage:       "excludes-file",
+			},
 			{
 				Name:        "ssh",
 				Description: "Preview SSH key generation or display an existing public key",
@@ -57,7 +68,7 @@ func NewGitPlugin() *GitPlugin {
 			{
 				Name:        "setup",
 				Description: "Configure Git via setup protocol",
-				Usage:       "Configure Git user information during setup; --defaults also applies missing recommended settings",
+				Usage:       "Apply Git identity, aliases and pull settings; --defaults also applies missing recommended settings",
 				Flags: map[string]string{
 					"defaults": "Apply recommended global settings without overwriting existing values",
 				},

@@ -63,10 +63,7 @@ var _ = Describe("Git Tool", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "git")
 			req := sdktest.NewRequest("setup").
 				Settings(map[string]any{
-					"parameters": map[string]any{
-						"git_full_name": "Ada Lovelace",
-						"git_email":     "ada@example.com",
-					},
+					"name": "Ada Lovelace", "email": "ada@example.com",
 				}).Build()
 
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
