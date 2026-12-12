@@ -54,3 +54,6 @@ func SetNativeELFMachine(machine elf.Machine) func() {
 	nativeELFMachine = machine
 	return func() { nativeELFMachine = previous }
 }
+
+// AddUserBinToPath exposes the PATH repair for installers' directories to tests.
+func AddUserBinToPath() { addUserBinToPath() }

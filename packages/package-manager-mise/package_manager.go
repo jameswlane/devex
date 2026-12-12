@@ -234,19 +234,42 @@ func (m *MisePlugin) checkAvailable() error {
 	return nil
 }
 
-// addUserBinToPath prepends ~/.local/bin to PATH when mise is installed there
-// but is not already reachable on PATH.
+// addUserBinToPath prepends the directory an installer put mise in when mise
+// is installed there but not yet reachable on PATH: ~/.local/bin for mise.run,
+// and on Windows winget's per-user Links directory, which winget adds to the
+// user PATH only for new terminals.
 func addUserBinToPath() {
 	if sdk.CommandExists("mise") {
 		return
 	}
+	dir := miseInstallDir()
+	if dir == "" {
+		return
+	}
+	_ = os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// miseInstallDir returns the directory holding an installed mise that PATH
+// may not include yet, or "" when there is none.
+func miseInstallDir() string {
+	if targetOS == "windows" {
+		local := os.Getenv("LOCALAPPDATA")
+		if local == "" {
+			return ""
+		}
+		links := filepath.Join(local, "Microsoft", "WinGet", "Links")
+		if info, err := os.Stat(filepath.Join(links, "mise.exe")); err != nil || info.IsDir() {
+			return ""
+		}
+		return links
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return
+		return ""
 	}
 	userBin := filepath.Join(home, ".local", "bin")
 	if info, err := os.Stat(filepath.Join(userBin, "mise")); err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
-		return
+		return ""
 	}
-	_ = os.Setenv("PATH", userBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return userBin
 }
