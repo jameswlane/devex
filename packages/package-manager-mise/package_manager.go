@@ -236,8 +236,8 @@ func (m *MisePlugin) checkAvailable() error {
 
 // addUserBinToPath prepends the directory an installer put mise in when mise
 // is installed there but not yet reachable on PATH: ~/.local/bin for mise.run,
-// and on Windows winget's per-user Links directory, which winget adds to the
-// user PATH only for new terminals.
+// and on Windows winget's per-user Links or package directory, which winget
+// adds to the user PATH only for new terminals.
 func addUserBinToPath() {
 	if sdk.CommandExists("mise") {
 		return
@@ -257,11 +257,19 @@ func miseInstallDir() string {
 		if local == "" {
 			return ""
 		}
-		links := filepath.Join(local, "Microsoft", "WinGet", "Links")
-		if info, err := os.Stat(filepath.Join(links, "mise.exe")); err != nil || info.IsDir() {
-			return ""
+		// winget links portable packages into Links, or, when it can't create
+		// the link, puts the package's own bin directory on PATH instead.
+		winget := filepath.Join(local, "Microsoft", "WinGet")
+		dirs := []string{filepath.Join(winget, "Links")}
+		if pkgs, err := filepath.Glob(filepath.Join(winget, "Packages", "jdx.mise_*", "mise", "bin")); err == nil {
+			dirs = append(dirs, pkgs...)
 		}
-		return links
+		for _, dir := range dirs {
+			if info, err := os.Stat(filepath.Join(dir, "mise.exe")); err == nil && !info.IsDir() {
+				return dir
+			}
+		}
+		return ""
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

@@ -36,6 +36,16 @@ var _ = Describe("mise on Windows (#917)", func() {
 		Expect(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0]).To(Equal(links))
 	})
 
+	It("finds mise in winget's package directory when winget put that on PATH instead of a link", func() {
+		bin := filepath.Join(local, "Microsoft", "WinGet", "Packages", "jdx.mise_Microsoft.Winget.Source_8wekyb3d8bbwe", "mise", "bin")
+		Expect(os.MkdirAll(bin, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(bin, "mise.exe"), nil, 0o644)).To(Succeed())
+
+		main.AddUserBinToPath()
+
+		Expect(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0]).To(Equal(bin))
+	})
+
 	It("leaves PATH alone when winget has not installed mise", func() {
 		before := os.Getenv("PATH")
 		main.AddUserBinToPath()
