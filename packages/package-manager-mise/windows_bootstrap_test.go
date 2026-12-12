@@ -15,15 +15,34 @@ import (
 )
 
 var _ = Describe("mise on Windows (#917)", func() {
-	var local string
+	var (
+		home  string
+		local string
+	)
 
 	BeforeEach(func() {
 		DeferCleanup(main.SetTargetOS("windows"))
+		home = GinkgoT().TempDir()
 		local = GinkgoT().TempDir()
 		GinkgoT().Setenv("LOCALAPPDATA", local)
-		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
-		// The PATH this process started with, before winget installed mise.
+		GinkgoT().Setenv("HOME", home)
+		GinkgoT().Setenv("USERPROFILE", home)
+		// The PATH this process started with, before mise was installed.
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+	})
+
+	It("finds mise in ~/.local/bin when installed by mise.run/powershell and prefers it over winget", func() {
+		userBin := filepath.Join(home, ".local", "bin")
+		Expect(os.MkdirAll(userBin, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(userBin, "mise.exe"), nil, 0o644)).To(Succeed())
+
+		links := filepath.Join(local, "Microsoft", "WinGet", "Links")
+		Expect(os.MkdirAll(links, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(links, "mise.exe"), nil, 0o644)).To(Succeed())
+
+		main.AddUserBinToPath()
+
+		Expect(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0]).To(Equal(userBin))
 	})
 
 	It("finds mise in winget's Links directory when PATH predates the install", func() {

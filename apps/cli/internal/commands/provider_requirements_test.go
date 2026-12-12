@@ -94,23 +94,37 @@ var _ = Describe("Provider requirements (#862)", func() {
 		Expect(strings.Index(out.String(), "Would install mise")).To(BeNumerically("<", strings.Index(out.String(), "Would install Node.js")), out.String())
 	})
 
-	It("plans winget mise before Node.js on Windows without the POSIX bootstrap", func() {
+	It("plans PowerShell curlpipe mise before Node.js on Windows and keeps winget selectable", func() {
 		pin("windows", windows)
 		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Node.js"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.DependencyOrder).To(Equal([]string{"mise", "Node.js"}))
-		Expect(plan.Apps[0].Method).To(Equal("winget"))
-		Expect(plan.Apps[0].Channel).To(Equal("winget"))
+		Expect(plan.Apps[0].Method).To(Equal("curlpipe"))
+		Expect(plan.Apps[0].Channel).To(Equal("curlpipe"))
 		Expect(plan.Apps[1].Method).To(Equal("mise"))
 
-		opt := catalogApp("mise").SelectedOption()
+		miseApp := catalogApp("mise")
+		opt := miseApp.SelectedOption()
 		Expect(opt.Official).To(BeTrue())
+		Expect(opt.Scope).To(Equal("user"))
 		Expect(opt.Hooks.IsEmpty()).To(BeTrue())
-		request, err := opt.ResolvePackages()
+		Expect(opt.DownloadURL()).To(Equal("https://mise.run/powershell"))
+		Expect(opt.InstalledBinary()).To(Equal("mise"))
+		Expect(opt.UninstallCommand()).To(And(
+			ContainSubstring(`$HOME\.local\bin\mise.exe`),
+			ContainSubstring(`$HOME\.local\bin\mise-shim.exe`),
+		))
+
+		wingetApp, err := miseApp.WithChannel("winget")
+		Expect(err).NotTo(HaveOccurred())
+		alt := wingetApp.SelectedOption()
+		Expect(alt.Provider).To(Equal("winget"))
+		Expect(alt.Official).To(BeFalse())
+		request, err := alt.ResolvePackages()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(request.Packages).To(Equal([]string{"jdx.mise"}))
 		Expect(request.Options).To(Equal([]string{"--scope=user"}))
-		Expect(opt.UninstallCommand()).To(Equal("jdx.mise"))
+		Expect(alt.UninstallCommand()).To(Equal("jdx.mise"))
 	})
 
 	It("takes the requirement from the provider, not from the catalog entry", func() {

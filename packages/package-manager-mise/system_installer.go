@@ -184,14 +184,15 @@ func (m *MisePlugin) ensureInstalled(ctx context.Context, changes *sdk.Changes, 
 		return nil
 	}
 
-	// mise.run is a POSIX script. On Windows the catalog installs mise with
-	// winget before any mise tool, so never fall back to it there.
+	// mise.run is a POSIX script. On Windows the catalog installs mise through
+	// its PowerShell installer (or winget alternative) before any mise tool, so
+	// never fall back to the POSIX installer there.
 	if targetOS == "windows" {
 		if changes.Describing() {
-			changes.Note("mise isn't installed; DevEx installs it with winget (jdx.mise) before mise tools")
+			changes.Note("mise isn't installed; DevEx installs it before mise tools on Windows")
 			return nil
 		}
-		return fmt.Errorf("mise is not installed or not on PATH; install it with 'devex install mise' (winget jdx.mise), then open a new terminal and retry")
+		return fmt.Errorf("mise is not installed or not on PATH; install it with 'devex install mise', then open a new terminal and retry")
 	}
 
 	if !changes.Describing() {

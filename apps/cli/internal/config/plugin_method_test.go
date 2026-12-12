@@ -26,7 +26,7 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 		settings = config.CrossPlatformSettings{HomeDir: home}
 	})
 
-	It("installs mise through the plugin on Linux and macOS and winget on Windows", func() {
+	It("installs mise through the plugin on Linux and macOS and PowerShell curlpipe on Windows (with winget alternative)", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
 		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
@@ -48,10 +48,26 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 		}
 		win, ok := mise.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
 		Expect(ok).To(BeTrue())
-		Expect(win.Provider).To(Equal("winget"))
-		Expect(win.InstallCommand()).To(Equal("jdx.mise"))
+		Expect(win.Provider).To(Equal("curlpipe"))
+		Expect(win.Official).To(BeTrue())
+		Expect(win.Scope).To(Equal("user"))
+		Expect(win.DownloadURL()).To(Equal("https://mise.run/powershell"))
+		Expect(win.InstalledBinary()).To(Equal("mise"))
 		Expect(win.Verify.Binary).To(Equal("mise"))
-		Expect(win.SelfUpdating).To(BeFalse())
+		Expect(win.UninstallCommand()).To(And(
+			ContainSubstring(`$HOME\.local\bin\mise.exe`),
+			ContainSubstring(`$HOME\.local\bin\mise-shim.exe`),
+		))
+
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "windows", Architecture: "amd64"}))
+		altApp, err := mise.WithChannel("winget")
+		Expect(err).NotTo(HaveOccurred())
+		alt := altApp.SelectedOption()
+		Expect(alt.Provider).To(Equal("winget"))
+		Expect(alt.Official).To(BeFalse())
+		Expect(alt.InstallCommand()).To(Equal("jdx.mise"))
+		Expect(alt.UninstallCommand()).To(Equal("jdx.mise"))
 	})
 
 	It("has every mise-installed entry reach the mise entry through its dependencies", func() {

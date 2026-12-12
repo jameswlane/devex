@@ -14,8 +14,7 @@ install:
   # mise.run installer (https://mise.jdx.dev/installing-mise.html) into
   # ~/.local/bin as the user and sets up bash, zsh and fish activation. The mise
   # plugin's manifest `requires: [mise]`, so every plan that installs a tool
-  # through mise installs this entry first. Windows uses winget below because
-  # mise.run requires a POSIX shell.
+  # through mise installs this entry first.
   #
   # The channel is named curlpipe because that is the channel earlier DevEx
   # versions recorded when setup ran the same mise.run script directly; the
@@ -27,9 +26,25 @@ install:
     self_updating: true
     plugin:
       packages: [package-manager-mise, ensure-installed]
-  - provider: winget
+  # On Windows, mise's recommended installer is its PowerShell script
+  # (https://mise.run/powershell), which verifies SHA-256, installs mise.exe
+  # and mise-shim.exe into ~\.local\bin, and adds that directory to the user
+  # PATH. Uninstall removes only those binaries; do not run `mise implode`,
+  # because it also deletes the user's installed tools.
+  - provider: curlpipe
     platforms: [windows]
     official: true
+    scope: user
+    curlpipe:
+      url: https://mise.run/powershell
+      installed_binary: mise
+      options:
+        uninstall_command: |
+          # Remove only the mise binaries; do not run `mise implode`, which deletes installed tools.
+          Remove-Item -Force -ErrorAction SilentlyContinue "$HOME\.local\bin\mise.exe", "$HOME\.local\bin\mise-shim.exe"
+  # Alternative Windows channel: winget package jdx.mise.
+  - provider: winget
+    platforms: [windows]
     winget:
       packages: [jdx.mise]
       options:

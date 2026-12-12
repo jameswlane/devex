@@ -235,9 +235,10 @@ func (m *MisePlugin) checkAvailable() error {
 }
 
 // addUserBinToPath prepends the directory an installer put mise in when mise
-// is installed there but not yet reachable on PATH: ~/.local/bin for mise.run,
-// and on Windows winget's per-user Links or package directory, which winget
-// adds to the user PATH only for new terminals.
+// is installed there but not yet reachable on PATH: ~/.local/bin for mise.run
+// (and mise.run/powershell on Windows), and on Windows winget's per-user Links
+// or package directory, which installers add to the user PATH only for new
+// terminals.
 func addUserBinToPath() {
 	if sdk.CommandExists("mise") {
 		return
@@ -253,16 +254,20 @@ func addUserBinToPath() {
 // may not include yet, or "" when there is none.
 func miseInstallDir() string {
 	if targetOS == "windows" {
-		local := os.Getenv("LOCALAPPDATA")
-		if local == "" {
-			return ""
+		var dirs []string
+		// mise's PowerShell installer puts mise.exe in ~\.local\bin and updates
+		// the user PATH only for new terminals. Check it before winget dirs.
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			dirs = append(dirs, filepath.Join(home, ".local", "bin"))
 		}
-		// winget links portable packages into Links, or, when it can't create
-		// the link, puts the package's own bin directory on PATH instead.
-		winget := filepath.Join(local, "Microsoft", "WinGet")
-		dirs := []string{filepath.Join(winget, "Links")}
-		if pkgs, err := filepath.Glob(filepath.Join(winget, "Packages", "jdx.mise_*", "mise", "bin")); err == nil {
-			dirs = append(dirs, pkgs...)
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			// winget links portable packages into Links, or, when it can't create
+			// the link, puts the package's own bin directory on PATH instead.
+			winget := filepath.Join(local, "Microsoft", "WinGet")
+			dirs = append(dirs, filepath.Join(winget, "Links"))
+			if pkgs, err := filepath.Glob(filepath.Join(winget, "Packages", "jdx.mise_*", "mise", "bin")); err == nil {
+				dirs = append(dirs, pkgs...)
+			}
 		}
 		for _, dir := range dirs {
 			if info, err := os.Stat(filepath.Join(dir, "mise.exe")); err == nil && !info.IsDir() {
