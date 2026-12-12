@@ -153,7 +153,7 @@ var _ = Describe("Oh My Zsh undo records", func() {
 		Expect(path).To(BeADirectory())
 
 		Expect(os.WriteFile(filepath.Join(path, setupundo.OhMyZshMarker), []byte(setupundo.OhMyZshMarkerContent(revision)), 0o600)).To(Succeed())
-		messages, err := setupundo.RestoreWithMessages(context.Background(), nil, home, []setupundo.Change{change})
+		messages, err := setupundo.RestoreWithMessages(context.Background(), nil, home, []setupundo.Change{change}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(path).NotTo(BeADirectory())
 		asides, globErr := filepath.Glob(path + ".devex-undo-*")

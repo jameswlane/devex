@@ -118,6 +118,7 @@ func createAutomatedSetupModel(repo types.Repository, settings config.CrossPlatf
 }
 
 func (m *SetupModel) loadAutomatedGitIdentity(ctx context.Context) {
+	m.git.automated = true
 	m.loadGitIdentity(ctx)
 	// Automated inputs only fill missing fields; existing identity always wins.
 	if m.git.gitFullName == "" {
@@ -126,6 +127,7 @@ func (m *SetupModel) loadAutomatedGitIdentity(ctx context.Context) {
 	if m.git.gitEmail == "" {
 		m.git.gitEmail = strings.TrimSpace(viper.GetString("setup.git.email"))
 	}
+	m.fillGitDefaults()
 }
 
 // printAutomatedSetupPlan displays the planned installation to the user
@@ -378,6 +380,7 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 	pluginBootstrap, err := model.initializePlugins(ctx)
 	if err == nil {
 		err = model.handleGitConfiguration(ctx, pluginBootstrap)
+		model.finishSystemUndo()
 	}
 	if err != nil {
 		model.installation.addError(fmt.Sprintf("Git configuration: %v", err))

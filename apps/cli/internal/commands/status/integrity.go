@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -55,14 +56,12 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 			issues = append(issues, "Git configuration file missing (~/.gitconfig)")
 		}
 
-		// Check global .gitignore if configured
-		cmd := exec.CommandContext(ctx, "git", "config", "--global", "--get", "core.excludesfile")
-		if output, err := cmd.Output(); err == nil {
-			gitignorePath := strings.TrimSpace(string(output))
-			if gitignorePath != "" {
-				if _, err := os.Stat(gitignorePath); err != nil {
-					issues = append(issues, fmt.Sprintf("Global gitignore file missing: %s", gitignorePath))
-				}
+		path, err := gitplugin.ExcludesFile(ctx)
+		if err != nil {
+			issues = append(issues, err.Error())
+		} else if path != "" {
+			if _, err := os.Stat(path); err != nil {
+				issues = append(issues, fmt.Sprintf("Global gitignore file missing: %s", path))
 			}
 		}
 

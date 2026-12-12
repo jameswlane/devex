@@ -44,12 +44,6 @@ const (
 // kreadUnset marks a KDE key that had no value before setup wrote it.
 const kreadUnset = "__devex_unset__"
 
-// Git exit statuses: --get finds no value, --unset finds no key.
-const (
-	gitGetMissing   = 1
-	gitUnsetMissing = 5
-)
-
 var (
 	gitKeys        = []string{"user.name", "user.email"}
 	gsettingsName  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$`)
@@ -141,42 +135,13 @@ func (s RCSnapshot) Changes() []Change {
 	return changes
 }
 
-// Runner runs one command and returns its standard output. Tests replace it;
-// errors carrying an exit status must implement ExitCode() int.
+// Runner runs one command and returns its standard output. Tests replace it.
 type Runner func(ctx context.Context, argv []string) (string, error)
 
 // ExecRunner runs argv without a shell.
 func ExecRunner(ctx context.Context, argv []string) (string, error) {
 	output, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output() //nolint:gosec // argv is built by this package from validated fields
 	return string(output), err
-}
-
-func exitCode(err error) (int, bool) {
-	var coder interface{ ExitCode() int }
-	if errors.As(err, &coder) {
-		return coder.ExitCode(), true
-	}
-	return 0, false
-}
-
-// GitConfigChange reads a global Git identity key before setup changes it. Only
-// Git's "no value" status counts as unset; any other failure means the earlier
-// state is unknown, and the error says the key cannot be undone.
-func GitConfigChange(ctx context.Context, run Runner, key string) (Change, error) {
-	if !slices.Contains(gitKeys, key) {
-		return Change{}, fmt.Errorf("git key %q is not undoable", key)
-	}
-	change := Change{Kind: KindGitConfig, Description: "Global Git " + key, Key: key}
-	value, err := run(ctx, []string{"git", "config", "--global", "--get", key})
-	if err == nil {
-		change.Value = strings.TrimRight(value, "\n")
-		return change, nil
-	}
-	if code, ok := exitCode(err); ok && code == gitGetMissing && ctx.Err() == nil {
-		change.Unset = true
-		return change, nil
-	}
-	return Change{}, fmt.Errorf("read global Git %s: %w", key, err)
 }
 
 // DesktopChanges reads every setting a desktop plan writes before the plan is
@@ -254,19 +219,16 @@ func restoreCommand(change Change) ([]string, error) {
 		return nil, err
 	}
 	switch change.Kind {
-	case KindGitConfig:
-		if change.Unset {
-			return []string{"git", "config", "--global", "--unset", change.Key}, nil
-		}
-		return []string{"git", "config", "--global", "--", change.Key, change.Value}, nil
 	case KindGSettings:
 		return []string{"gsettings", "set", change.Schema, change.Key, change.Value}, nil
-	default: // KindKConfig
+	case KindKConfig:
 		argv := []string{"kwriteconfig5", "--file", change.File, "--group", change.Group, "--key", change.Key}
 		if change.Unset {
 			return append(argv, "--delete"), nil
 		}
 		return append(argv, "--", change.Value), nil
+	default:
+		return nil, fmt.Errorf("not a desktop setting: %s", change.Kind)
 	}
 }
 
@@ -290,9 +252,12 @@ func Decode(value any) ([]Change, error) {
 	return changes, nil
 }
 
+// GitRestorer delegates a validated identity record to tool-git.
+type GitRestorer func(ctx context.Context, key, value string, unset bool) error
+
 // Restore undoes changes newest first and discards informational messages.
 func Restore(ctx context.Context, run Runner, home string, changes []Change) error {
-	_, err := RestoreWithMessages(ctx, run, home, changes)
+	_, err := RestoreWithMessages(ctx, run, home, changes, nil)
 	return err
 }
 
@@ -300,7 +265,7 @@ func Restore(ctx context.Context, run Runner, home string, changes []Change) err
 // for the user. Shell rc changes may only target the rc files under home. Every
 // restore is idempotent, so a partly failed undo can be retried; restore keeps
 // going after a failure and returns every failure.
-func RestoreWithMessages(ctx context.Context, run Runner, home string, changes []Change) ([]string, error) {
+func RestoreWithMessages(ctx context.Context, run Runner, home string, changes []Change, restoreGit GitRestorer) ([]string, error) {
 	allowed := ShellRCPaths(home)
 	var messages []string
 	var errs []error
@@ -308,6 +273,14 @@ func RestoreWithMessages(ctx context.Context, run Runner, home string, changes [
 		change := changes[i]
 		var err error
 		switch change.Kind {
+		case KindGitConfig:
+			if err = validate(change); err == nil {
+				if restoreGit == nil {
+					err = errors.New("tool-git restorer unavailable")
+				} else {
+					err = restoreGit(ctx, change.Key, change.Value, change.Unset)
+				}
+			}
 		case KindShellRC:
 			// Exact match: a path spelled with ".." or through another
 			// directory never reaches the filesystem.
@@ -340,15 +313,6 @@ func restoreSetting(ctx context.Context, run Runner, change Change) error {
 		return err
 	}
 	_, err = run(ctx, argv)
-	if code, ok := exitCode(err); ok && change.Kind == KindGitConfig && change.Unset && code == gitUnsetMissing {
-		// Status 5 means either "no such key" or "several values". Only the
-		// first is done; several values need the user to choose.
-		_, getErr := run(ctx, []string{"git", "config", "--global", "--get-all", change.Key})
-		if getCode, ok := exitCode(getErr); ok && getCode == gitGetMissing {
-			return nil
-		}
-		return fmt.Errorf("global Git %s now has several values; remove the ones you don't want with git config --global --unset-all %s", change.Key, change.Key)
-	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
 	}

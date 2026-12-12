@@ -61,7 +61,12 @@ var _ = Describe("Setup failure regressions", func() {
 			if info.Name == "tool-git" {
 				gitReq := gitConfigurationRequest("Setup User", "setup@example.com")
 				Expect(commands).To(ContainElement(gitReq.Command))
-				GinkgoT().Setenv("GIT_CONFIG_GLOBAL", filepath.Join(GinkgoT().TempDir(), "gitconfig"))
+				home := GinkgoT().TempDir()
+				testhelper.SetProfileEnv(GinkgoT(), home)
+				for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"} {
+					GinkgoT().Setenv(key, filepath.Join(home, key))
+				}
+				GinkgoT().Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, "gitconfig"))
 				manager := sdk.NewExecutableManager(GinkgoT().TempDir())
 				Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
 				Expect(runConfigurationPlugin(ctx, managerExecutor{manager}, info.Name, gitReq)).To(Succeed())

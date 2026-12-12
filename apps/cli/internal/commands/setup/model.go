@@ -86,9 +86,11 @@ type GitConfiguration struct {
 	gitInputActive bool // true when editing a field
 
 	// The global git identity found when setup reached the Git step.
-	identityLoaded bool
-	existingName   string
-	existingEmail  string
+	identityLoaded  bool
+	identityUnknown bool
+	automated       bool
+	existingName    string
+	existingEmail   string
 }
 
 // InstallationState tracks the current installation progress and errors

@@ -3,15 +3,20 @@
 package setup
 
 import (
-	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -19,19 +24,55 @@ import (
 )
 
 var _ = Describe("Setup undo record", func() {
-	It("records shell rc and Git identity changes that devex undo reverses", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "git")
-		recorder.Script("git", []string{"config", "--global", "--get", "user.name"}, sdktest.Response{Stdout: "Old Name\n"})
-		recorder.Script("git", []string{"config", "--global", "--get", "user.email"}, sdktest.Response{ExitCode: 1})
-		home := os.Getenv("HOME")
+	It("records shell rc and Git identity changes that devex undo reverses", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "DEVEX_DATA_DIR", "DEVEX_CONFIG_DIR"} {
+			GinkgoT().Setenv(key, filepath.Join(home, key))
+		}
+		global := filepath.Join(home, "gitconfig")
+		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", global)
+		Expect(os.WriteFile(global, []byte("[user]\n name = Old Name\n[core]\n excludesfile = /missing-ignore-file\n"), 0600)).To(Succeed())
+		plugins, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		dir := plugins.GetManager().GetPluginDir()
+		Expect(os.MkdirAll(dir, 0750)).To(Succeed())
+		cmd := exec.CommandContext(ctx, "go", "build", "-o", filepath.Join(dir, "devex-plugin-tool-git"), ".")
+		cmd.Dir = filepath.Join(setupRepoRoot(), "packages/tool-git")
+		out, err := cmd.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+		readGlobalGitIdentity = gitplugin.ReadIdentity
+		app := &types.AppConfig{}
+		app.Name = "git"
+		Expect(status.RunHealthCheck(ctx, app)).To(Equal("healthy"))
+		Expect(status.CheckFileIntegrity(ctx, app)).To(ContainElement("Global gitignore file missing: /missing-ignore-file"))
 		bashrc := filepath.Join(home, ".bashrc")
 		Expect(os.WriteFile(bashrc, []byte("export EDITOR=vim\n"), 0o600)).To(Succeed())
 
 		model := &SetupModel{settings: config.CrossPlatformSettings{HomeDir: home}}
-		model.beginSystemUndo()
-		_, err := managed.Apply(bashrc, []string{"export CLICOLOR=1"})
+		model.loadGitIdentity(ctx)
+		Expect(model.git.gitFullName).To(Equal("Old Name"))
+		Expect(model.git.gitEmail).To(BeEmpty())
+		model.git.gitFullName = "New Name"
+		model.git.gitEmail = "new@example.com"
+		configDir := filepath.Join(home, "source")
+		Expect(os.MkdirAll(filepath.Join(configDir, "system"), 0750)).To(Succeed())
+		raw, err := os.ReadFile(filepath.Join(setupRepoRoot(), "apps/cli/config/system/git.yaml"))
 		Expect(err).NotTo(HaveOccurred())
-		model.systemUndo.changes = append(model.systemUndo.changes, model.captureGitIdentity(context.Background(), "New Name", "new@example.com")...)
+		Expect(os.WriteFile(filepath.Join(configDir, "system", "git.yaml"), raw, 0600)).To(Succeed())
+		model.settings, err = config.LoadConfigDirs(ctx, home, []string{configDir}, config.FileApplicationLoader{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(model.settings.Dotfiles.Git).To(HaveLen(1))
+		Expect(model.renderInstallPlan()).To(ContainSubstring("missing Git aliases and pull settings"))
+		model.beginSystemUndo()
+		_, err = managed.Apply(bashrc, []string{"export CLICOLOR=1"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(model.handleGitConfiguration(ctx, plugins)).To(Succeed())
+		Expect(model.systemUndo.changes).To(HaveLen(2))
+		Expect(gitplugin.ReadIdentity(ctx)).To(Equal(gitplugin.Identity{Name: "New Name", Email: "new@example.com", NameSet: true, EmailSet: true}))
+		configured, err := os.ReadFile(global)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(configured)).To(And(ContainSubstring("co = checkout"), ContainSubstring("rebase = true")))
 		model.finishSystemUndo()
 
 		var undoLine string
@@ -46,7 +87,6 @@ var _ = Describe("Setup undo record", func() {
 		configFile := filepath.Join(devexpaths.ForHome(home).Config, "config", "applications.yaml")
 		Expect(os.WriteFile(configFile, []byte("later-user-edit\n"), 0o600)).To(Succeed())
 
-		recorder.Reset()
 		result, err := undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Success).To(BeTrue())
@@ -58,15 +98,46 @@ var _ = Describe("Setup undo record", func() {
 		edited, err := os.ReadFile(configFile)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(edited)).To(Equal("later-user-edit\n"))
-		calls := recorder.Calls("git")
-		restores := make([][]string, 0, len(calls))
-		for _, call := range calls {
-			restores = append(restores, call.Args)
-		}
-		Expect(restores).To(ConsistOf(
-			[]string{"config", "--global", "--", "user.name", "Old Name"},
-			[]string{"config", "--global", "--unset", "user.email"},
-		))
+		Expect(gitplugin.ReadIdentity(ctx)).To(Equal(gitplugin.Identity{Name: "Old Name", NameSet: true}))
+
+		// The bundled dynamic action is a boolean. Only Git answers belong on the wire.
+		action := types.StepAction{Type: types.ActionTypeConfigure, Params: map[string]any{"configure_git": true}}
+		state := types.SetupState{Answers: map[string]any{"git_full_name": "Dynamic", "git_email": "d@example.com", "unrelated": make(chan int)}}
+		executor := ActionExecutor{settings: model.settings, pluginBootstrap: plugins}
+		Expect(executor.Execute(ctx, &action, &state)).To(Succeed())
+		Expect(gitplugin.ReadIdentity(ctx)).To(Equal(gitplugin.Identity{Name: "Dynamic", Email: "d@example.com", NameSet: true, EmailSet: true}))
+
+		// A preview can run before installation. Retrying the read during automated
+		// setup must keep an identity that was invisible at preview time.
+		retry := SetupModel{git: GitConfiguration{automated: true, identityUnknown: true, gitFullName: "Default", gitEmail: "default@example.com"}}
+		Expect(retry.handleGitConfiguration(ctx, plugins)).To(Succeed())
+		Expect(retry.systemUndo.changes).To(BeEmpty())
+		Expect(gitplugin.ReadIdentity(ctx)).To(Equal(gitplugin.Identity{Name: "Dynamic", Email: "d@example.com", NameSet: true, EmailSet: true}))
+	})
+
+	It("reports unavailable and outdated providers without running an old command", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", home)
+		dir := filepath.Join(home, "plugins")
+		Expect(os.MkdirAll(dir, 0750)).To(Succeed())
+		app := &types.AppConfig{}
+		app.Name = "Git"
+		Expect(status.RunHealthCheck(ctx, app)).To(ContainSubstring("tool-git is not installed"))
+		Expect(status.CheckFileIntegrity(ctx, app)).To(ContainElement(ContainSubstring("tool-git is not installed")))
+		stub := `#!/bin/sh
+if [ "$1" = "--plugin-info" ]; then
+ echo '{"api_version":2,"name":"tool-git","version":"0.4.1","commands":[{"name":"setup"}]}'
+else
+ exit 1
+fi
+`
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-tool-git"), []byte(stub), 0700)).To(Succeed())
+		Expect(status.RunHealthCheck(ctx, app)).To(ContainSubstring("older than the required 0.5.0"))
+		plugins, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		model := SetupModel{git: GitConfiguration{gitFullName: "User"}}
+		Expect(model.handleGitConfiguration(ctx, plugins)).To(MatchError(ContainSubstring("older than the required 0.5.0")))
 	})
 
 	It("records nothing when setup changed no system settings or files", func() {

@@ -193,51 +193,23 @@ var _ = Describe("Setup undo", func() {
 	})
 
 	Context("Git identity", func() {
-		It("records a previous value, or unset only when Git reports no value", func() {
-			runner.outputs["git config --global --get user.name"] = "Ada Lovelace\n"
-			runner.errs["git config --global --get user.email"] = exitStatusError(1)
-
-			name, err := setupundo.GitConfigChange(ctx, runner.run, "user.name")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(name).To(Equal(setupundo.Change{Kind: setupundo.KindGitConfig, Description: "Global Git user.name", Key: "user.name", Value: "Ada Lovelace"}))
-			email, err := setupundo.GitConfigChange(ctx, runner.run, "user.email")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(email.Unset).To(BeTrue())
-
-			Expect(setupundo.Restore(ctx, runner.run, home, []setupundo.Change{name, email})).To(Succeed())
-			Expect(runner.calls[2:]).To(Equal([][]string{
-				{"git", "config", "--global", "--unset", "user.email"},
-				{"git", "config", "--global", "--", "user.name", "Ada Lovelace"},
-			}))
-		})
-
-		It("refuses to guess the earlier state when reading it fails", func() {
-			runner.errs["git config --global --get user.name"] = exitStatusError(128)
-			_, err := setupundo.GitConfigChange(ctx, runner.run, "user.name")
-			Expect(err).To(MatchError(ContainSubstring("read global Git user.name")))
-
-			runner.errs["git config --global --get user.name"] = fmt.Errorf("exec: git: not found")
-			_, err = setupundo.GitConfigChange(ctx, runner.run, "user.name")
-			Expect(err).To(HaveOccurred())
-
-			cancelled, cancel := context.WithCancel(ctx)
-			cancel()
-			runner.errs["git config --global --get user.name"] = exitStatusError(1)
-			_, err = setupundo.GitConfigChange(cancelled, runner.run, "user.name")
-			Expect(err).To(HaveOccurred())
-		})
-
-		It("treats unsetting an already missing key as done, so undo can be retried", func() {
-			runner.errs["git config --global --unset user.email"] = exitStatusError(5)
-			runner.errs["git config --global --get-all user.email"] = exitStatusError(1)
-			Expect(setupundo.Restore(ctx, runner.run, home, []setupundo.Change{{Kind: setupundo.KindGitConfig, Description: "e", Key: "user.email", Unset: true}})).To(Succeed())
-		})
-
-		It("reports a conflict when Git refuses to unset a key that now has several values", func() {
-			runner.errs["git config --global --unset user.email"] = exitStatusError(5)
-			runner.outputs["git config --global --get-all user.email"] = "one@example.com\ntwo@example.com\n"
-			err := setupundo.Restore(ctx, runner.run, home, []setupundo.Change{{Kind: setupundo.KindGitConfig, Description: "e", Key: "user.email", Unset: true}})
-			Expect(err).To(MatchError(ContainSubstring("now has several values")))
+		It("sends only validated keys to the restorer and continues after errors", func() {
+			changes := []setupundo.Change{
+				{Kind: setupundo.KindGitConfig, Key: "user.name", Value: "-c alias.x=!evil"},
+				{Kind: setupundo.KindGitConfig, Key: "alias.review", Value: "!evil"},
+				{Kind: setupundo.KindGitConfig, Key: "user.email", Unset: true},
+			}
+			var calls []string
+			_, err := setupundo.RestoreWithMessages(ctx, runner.run, home, changes, func(_ context.Context, key, value string, unset bool) error {
+				calls = append(calls, fmt.Sprintf("%s:%s:%t", key, value, unset))
+				if unset {
+					return fmt.Errorf("plugin failed")
+				}
+				return nil
+			})
+			Expect(err).To(MatchError(And(ContainSubstring("plugin failed"), ContainSubstring("not undoable"))))
+			Expect(calls).To(Equal([]string{"user.email::true", "user.name:-c alias.x=!evil:false"}))
+			Expect(runner.calls).To(BeEmpty())
 		})
 	})
 
@@ -291,7 +263,6 @@ var _ = Describe("Setup undo", func() {
 				{Kind: setupundo.KindGSettings, Description: "option", Schema: "--schemadir=/tmp", Key: "x"},
 				{Kind: setupundo.KindKConfig, Description: "path", File: "/etc/passwd", Group: "g", Key: "k"},
 				{Kind: setupundo.KindKConfig, Description: "flag", File: "kdeglobals", Group: "--delete", Key: "k"},
-				{Kind: setupundo.KindGitConfig, Description: "dash value", Key: "user.name", Value: "-c alias.x=!evil"},
 			})
 			Expect(err).To(MatchError(And(
 				ContainSubstring(`unknown change kind "command"`),
@@ -300,7 +271,6 @@ var _ = Describe("Setup undo", func() {
 				ContainSubstring("invalid KDE setting"),
 			)))
 			Expect(runner.calls).To(Equal([][]string{
-				{"git", "config", "--global", "--", "user.name", "-c alias.x=!evil"},
 				{"gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "'default'"},
 			}))
 		})

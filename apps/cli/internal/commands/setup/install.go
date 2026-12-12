@@ -11,10 +11,12 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
+	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // foregroundInstallation lets Bubble Tea release its terminal while the nested installer runs.
@@ -212,40 +214,45 @@ func (m *SetupModel) handleDesktopConfiguration(ctx context.Context, pluginBoots
 	return m.applyDesktopPreview(ctx, pluginBootstrap)
 }
 
-// handleGitConfiguration sets up Git using tool-git plugin
-// Uses plugin only if Git configuration (name, email) is provided
-func (m *SetupModel) handleGitConfiguration(ctx context.Context, pluginBootstrap *bootstrap.PluginBootstrap) error {
-	// Check if git configuration is provided
-	gitName := strings.TrimSpace(m.git.gitFullName)
-	gitEmail := strings.TrimSpace(m.git.gitEmail)
-
-	if gitName == "" && gitEmail == "" && m.git.sshMode == "" {
-		log.Debug("No Git configuration provided, skipping git setup")
+// handleGitConfiguration applies shared defaults independently of identity edits.
+func (m *SetupModel) handleGitConfiguration(ctx context.Context, plugins *bootstrap.PluginBootstrap) error {
+	name, email := strings.TrimSpace(m.git.gitFullName), strings.TrimSpace(m.git.gitEmail)
+	configs := m.settings.Dotfiles.Git
+	if len(configs) == 0 && m.git.sshMode == "" && ((name == "" && email == "") || m.gitIdentityUnchanged()) {
+		if m.gitIdentityUnchanged() {
+			m.installation.addChange(fmt.Sprintf("Git identity kept: %s <%s>", name, email))
+		}
 		return nil
 	}
-	if m.gitIdentityUnchanged() && m.git.sshMode == "" {
-		log.Info("Keeping the existing global Git identity", "name", gitName, "email", gitEmail)
-		m.installation.addChange(fmt.Sprintf("Git identity kept: %s <%s>", gitName, gitEmail))
-		return nil
+	if _, err := plugins.EnsurePluginVersionWithContext(ctx, gitplugin.Name, gitplugin.MinVersion); err != nil {
+		return err
 	}
-
-	// Check if tool-git plugin is available
-	manager := pluginBootstrap.GetManager()
-	installedPlugins := manager.ListPluginsWithContext(ctx)
-
-	_, exists := installedPlugins["tool-git"]
-	if !exists {
-		return fmt.Errorf("tool-git plugin is not installed; rerun devex setup")
+	// Automation may have previewed before tool-git was installed. Never let a
+	// missing preview turn into permission to replace the user's existing identity.
+	if m.git.automated && m.git.identityUnknown {
+		identity, err := readGlobalGitIdentity(ctx)
+		if err != nil {
+			return err
+		}
+		if identity.NameSet {
+			name = ""
+		}
+		if identity.EmailSet {
+			email = ""
+		}
 	}
-
-	log.Info("Configuring Git using tool-git plugin", "name", gitName, "email", gitEmail)
-
-	// Execute tool-git plugin with user configuration
-	if err := m.applyGitConfiguration(ctx, pluginBootstrap, gitName, gitEmail); err != nil {
-		return fmt.Errorf("failed to configure git using tool-git plugin: %w", err)
+	if err := m.applyGitConfiguration(ctx, plugins, name, email); err != nil {
+		return fmt.Errorf("configure Git: %w", err)
 	}
-
-	log.Info("Git configuration completed successfully", "name", gitName, "email", gitEmail)
+	for _, cfg := range configs {
+		// Identity is handled exclusively by identity set, including its undo data.
+		cfg.Name, cfg.Email = "", ""
+		req := sdk.NewRequest("setup")
+		req.Settings, _ = sdk.MarshalSettings(cfg)
+		if err := runConfigurationPlugin(ctx, plugins, gitplugin.Name, req); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -54,9 +55,11 @@ func checkDockerHealth(ctx context.Context) string {
 }
 
 func checkGitHealth(ctx context.Context) string {
-	// Check if Git is properly configured
-	cmd := exec.CommandContext(ctx, "git", "config", "--global", "--get", "user.name")
-	if err := cmd.Run(); err != nil {
+	identity, err := gitplugin.ReadIdentity(ctx)
+	if err != nil {
+		return err.Error()
+	}
+	if !identity.NameSet || strings.TrimSpace(identity.Name) == "" {
 		return "Git config not found"
 	}
 	return "healthy"

@@ -37,18 +37,9 @@ func (b *configurationOutput) String() string {
 }
 
 func gitConfigurationRequest(name, email string) sdk.Request {
-	settings := map[string]any{}
-	if name != "" {
-		settings["name"] = name
-	}
-	if email != "" {
-		settings["email"] = email
-	}
-	req := sdk.NewRequest("config")
-	if len(settings) > 0 {
-		raw, _ := sdk.MarshalSettings(settings)
-		req.Settings = raw
-	}
+	req, _ := sdk.RequestFromArgs("identity", []string{"set"})
+	// Explicitly clear omitted defaults so a one-key edit stays a one-key edit.
+	req.Settings, _ = sdk.MarshalSettings(map[string]string{"name": name, "email": email})
 	return req
 }
 

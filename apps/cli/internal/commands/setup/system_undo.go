@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
@@ -37,25 +35,6 @@ func (m *SetupModel) beginSystemUndo() {
 	if home := m.homeDir(); home != "" {
 		m.systemUndo.rc = setupundo.SnapshotShellRC(setupundo.ShellRCPaths(home))
 	}
-}
-
-// captureGitIdentity records the global Git identity keys setup is about to set.
-func (m *SetupModel) captureGitIdentity(ctx context.Context, name, email string) []setupundo.Change {
-	var changes []setupundo.Change
-	for key, value := range map[string]string{"user.name": name, "user.email": email} {
-		if value == "" {
-			continue
-		}
-		change, err := setupundo.GitConfigChange(ctx, systemUndoRunner, key)
-		if err != nil {
-			log.Warn("Git identity change cannot be undone", "key", key, "error", err)
-			m.installation.addChange(fmt.Sprintf("Global Git %s cannot be undone: %v", key, err))
-			continue
-		}
-		changes = append(changes, change)
-	}
-	slices.SortFunc(changes, func(a, b setupundo.Change) int { return strings.Compare(a.Key, b.Key) })
-	return changes
 }
 
 // captureDesktopSettings records the current value of every setting the

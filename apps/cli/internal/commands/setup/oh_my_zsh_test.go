@@ -314,15 +314,13 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Err()).To(MatchError("oh-my-zsh: disk full"))
 		Expect(resp.Results).To(HaveLen(1))
-		var data map[string]any
-		Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
-		decoded, err := decodePluginStepResult(data)
+		decoded, err := decodePluginStepResult(ohMyZshPlugin, resp.Results[0].Data)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(decoded.undo).To(HaveLen(1))
 	})
 
 	It("accepts only clone and created-file undo records from the plugin", func() {
-		decoded, err := decodePluginStepResult(map[string]interface{}{
+		data, err := json.Marshal(map[string]interface{}{
 			"changes": []interface{}{"one"},
 			"undo": []interface{}{
 				map[string]interface{}{"kind": "oh-my-zsh", "path": "/home/dev/.oh-my-zsh", "value": strings.Repeat("b", 40)},
@@ -331,6 +329,8 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 			},
 		})
 
+		Expect(err).NotTo(HaveOccurred())
+		decoded, err := decodePluginStepResult(ohMyZshPlugin, data)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(decoded.changes).To(Equal([]string{"one"}))
 		Expect(decoded.undo).To(Equal([]setupundo.Change{
