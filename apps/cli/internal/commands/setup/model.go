@@ -78,6 +78,7 @@ type UISelections struct {
 
 // GitConfiguration holds Git-specific configuration state
 type GitConfiguration struct {
+	hostHints      []string
 	sshMode        string // empty means skip; generate or existing is explicit opt-in
 	sshPath        string
 	gitFullName    string

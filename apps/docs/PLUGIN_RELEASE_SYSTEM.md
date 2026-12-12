@@ -153,7 +153,7 @@ mv apps/cli/package.json.tmp apps/cli/package.json
 ### Tool Plugins
 
 - **Platforms**: Cross-platform (Windows, macOS, Linux)
-- **Examples**: `tool-git`, `tool-shell`, `tool-stackdetector`
+- **Examples**: `tool-git`, `tool-github`, `tool-gitlab`, `tool-shell`, `tool-stackdetector`
 - **Output**: `devex-plugin-tool-{name}` binary
 - **Tag Pattern**: `@devex/tool-{name}@*`
 

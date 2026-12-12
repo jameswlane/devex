@@ -215,8 +215,10 @@ func (ae *ActionExecutor) installPlanned(ctx context.Context, model *SetupModel,
 	if len(apps) == 0 {
 		return nil
 	}
-	if shell, ok := state.Answers["selected_shell"].(string); ok {
-		ctx = shellrc.WithShell(ctx, shell)
+	if state != nil {
+		if shell, ok := state.Answers["selected_shell"].(string); ok {
+			ctx = shellrc.WithShell(ctx, shell)
+		}
 	}
 	return ae.installApps(ctx, apps, ae.repo, ae.settings)
 }
@@ -339,7 +341,19 @@ func (ae *ActionExecutor) configureGit(ctx context.Context, enabled any, state *
 	if ae.pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap is unavailable; initialize plugins before running setup actions")
 	}
-	model := SetupModel{settings: ae.settings}
+	model := ae.planningModel(ctx)
+	model.selections.stack = configuredStack()
+	if model.vcsHostName() != "" {
+		out := ae.out
+		if out == nil {
+			out = os.Stdout
+		}
+		fmt.Fprint(out, model.hostPreview())
+		if err := ae.installPlanned(ctx, model, state); err != nil {
+			return err
+		}
+		defer model.printHostResults(out)
+	}
 	if state != nil {
 		model.git.gitFullName, _ = state.Answers["git_full_name"].(string)
 		model.git.gitEmail, _ = state.Answers["git_email"].(string)

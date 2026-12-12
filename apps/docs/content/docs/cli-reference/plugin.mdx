@@ -21,6 +21,14 @@ devex plugin registry
 devex plugin schema package-manager-brew
 ```
 
+## Git host plugins
+
+Use [setup](/docs/cli-reference/setup#git-hosting) to run `tool-github` or
+`tool-gitlab` with the CLI it requires. Inspect their settings with
+`devex plugin schema tool-github` or `devex plugin schema tool-gitlab`.
+Both provide `ensure-installed`, `auth-status`, `auth`, `ssh-key`, `setup-git`
+and a guarded `undo` operation.
+
 ## List and inspect
 
 `list` shows each installed plugin's name, installed version, executable path, latest registry version, and whether a newer version is available. `--format json` returns an array with `name`, `version`, `path`, `latest_version`, and `update_available` fields. Empty installations return `[]`. If the registry is unavailable, listing still succeeds and reports the latest version as `unknown`, with a warning on stderr. Registry results may come from the SDK cache.

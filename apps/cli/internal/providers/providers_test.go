@@ -113,3 +113,25 @@ requires: [fakepm-cli]
 		}))
 	})
 })
+
+var _ = Describe("vcs-host manifest routing", func() {
+	It("keeps tool roles separate from catalog installers, including installed manifests without a type", func() {
+		index := map[string]sdk.PluginMetadata{
+			"tool-github":         manifest("tool-github", "tool", nil, []string{"github"}, []string{"vcs-host"}, []string{"GitHub CLI"}),
+			"package-manager-apt": manifest("package-manager-apt", "package-manager", nil, []string{"apt"}, []string{"system-packages"}, nil),
+		}
+		installed := map[string]sdk.PluginMetadata{"tool-gitlab": manifest("tool-gitlab", "", nil, []string{"gitlab", "apt"}, []string{"vcs-host"}, []string{"GitLab CLI"})}
+		built := providers.Build(index, installed)
+		DeferCleanup(providers.PinForTesting(built["github"], built["gitlab"], built["apt"]))
+		Expect(providers.WithRole("vcs-host")).To(Equal([]string{"github", "gitlab"}))
+		Expect(providers.Names()).To(Equal([]string{"apt"}))
+		for _, name := range []string{"github", "gitlab"} {
+			p, ok := providers.VCSHost(name)
+			Expect(ok).To(BeTrue())
+			Expect(p.Plugin).To(Equal("tool-" + name))
+			_, ok = providers.Lookup(name)
+			Expect(ok).To(BeFalse())
+		}
+		Expect(providers.Requirements("gitlab")).To(Equal([]string{"GitLab CLI"}))
+	})
+})

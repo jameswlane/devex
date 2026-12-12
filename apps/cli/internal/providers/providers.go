@@ -1,4 +1,4 @@
-// Package providers knows the install providers plugins declare. A provider
+// Package providers knows the install and setup providers plugins declare. A provider
 // (apt, mise, ...) exists only because a plugin manifest lists it under
 // `provides`; the CLI keeps no list of its own. Manifests come from the
 // cached registry index and from installed plugins, so adding a provider
@@ -26,11 +26,11 @@ const (
 // PackageManagerType is the plugin type whose provides are install providers.
 const PackageManagerType = "package-manager"
 
-// PluginPrefix starts the name of every provider plugin: the CLI dispatches
+// PluginPrefix starts the name of every installation provider plugin: the CLI dispatches
 // provider apt to plugin package-manager-apt.
 const PluginPrefix = PackageManagerType + "-"
 
-// Provider is one install provider and what its plugin's manifest declares.
+// Provider is one provider and what its plugin's manifest declares.
 type Provider struct {
 	// Name is the value catalog entries use in `provider:`.
 	Name string
@@ -179,19 +179,18 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 	out := map[string]Provider{}
 	for _, name := range sortedKeys(merged) {
 		metadata := merged[name]
-		// Desktop and tool plugins provide things too (gnome, git), but only a
-		// package manager installs catalog entries.
-		if metadata.Type != "" && metadata.Type != PackageManagerType {
-			continue
-		}
 		platforms := osFamilies(metadata.Platforms)
 		for _, provided := range metadata.Provides {
 			key := normalize(provided)
-			// Installs dispatch provider X to plugin package-manager-X, so a
-			// plugin provides only the name its own plugin name carries. This
-			// also keeps tool and desktop plugins, whose --plugin-info reports
-			// no type, from declaring install providers.
-			if key == "" || normalize(name) != PluginPrefix+key {
+			if key == "" {
+				continue
+			}
+			// Installed --plugin-info may omit Type. Require an exact
+			// plugin name in either case and keep the namespaces separate.
+			install := (metadata.Type == "" || metadata.Type == PackageManagerType) && normalize(name) == PluginPrefix+key
+			tool := (metadata.Type == "" || metadata.Type == "tool") && normalize(name) == "tool-"+key &&
+				slices.Contains(metadata.Roles, "vcs-host")
+			if !install && (!tool || out[key].Name != "") {
 				continue
 			}
 			out[key] = Provider{
@@ -269,12 +268,21 @@ func sortedKeys[V any](m map[string]V) []string {
 // would validate and then find no plugin.
 func Lookup(name string) (Provider, bool) {
 	p, ok := current()[strings.TrimSpace(name)]
+	if strings.HasPrefix(p.Plugin, "tool-") {
+		return Provider{}, false
+	}
 	return p, ok
 }
 
-// Names returns every known provider, sorted.
+// VCSHost resolves a setup-only tool without making it a catalog installer.
+func VCSHost(name string) (Provider, bool) {
+	p, ok := current()[name]
+	return p, ok && p.Plugin == "tool-"+name && slices.Contains(p.Roles, "vcs-host")
+}
+
+// Names returns every install provider, sorted.
 func Names() []string {
-	return sortedKeys(current())
+	return slices.DeleteFunc(sortedKeys(current()), func(name string) bool { _, ok := Lookup(name); return !ok })
 }
 
 // Known reports whether any plugin manifest declares a provider. With no
@@ -293,7 +301,7 @@ func Unknown(name string) error {
 
 // Roles returns the roles provider's plugin declares.
 func Roles(provider string) []string {
-	p, _ := Lookup(provider)
+	p := current()[strings.TrimSpace(provider)]
 	return append([]string(nil), p.Roles...)
 }
 
@@ -308,7 +316,7 @@ func HasRole(provider, role string) bool {
 // WithRole returns the providers whose plugins declare role, sorted.
 func WithRole(role string) []string {
 	var out []string
-	for _, name := range Names() {
+	for _, name := range sortedKeys(current()) {
 		if HasRole(name, role) {
 			out = append(out, name)
 		}
@@ -320,6 +328,6 @@ func WithRole(role string) []string {
 // (mise for the mise provider). They are installed before anything that
 // provider installs.
 func Requirements(provider string) []string {
-	p, _ := Lookup(provider)
+	p := current()[strings.TrimSpace(provider)]
 	return append([]string(nil), p.Requires...)
 }

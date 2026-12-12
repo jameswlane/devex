@@ -130,6 +130,7 @@ func (m *SetupModel) renderInstallPlan() string {
 		}
 	}
 	b.WriteString(m.renderSSHPreview())
+	b.WriteString(m.hostPreview())
 	b.WriteString("\n")
 
 	fmt.Fprintf(&b, "Total: %d apps to install", toInstall)
@@ -222,6 +223,13 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 func (m *SetupModel) renderSetupHints() string {
 	var b strings.Builder
 	seen := make(map[string]bool)
+	for _, hint := range m.git.hostHints {
+		if len(seen) == 0 {
+			b.WriteString("Next steps:\n")
+		}
+		seen[hint] = true
+		fmt.Fprintf(&b, "• %s\n", hint)
+	}
 	for _, item := range m.installPlan() {
 		hint := strings.TrimSpace(item.app.SetupHint)
 		if hint == "" || seen[hint] {

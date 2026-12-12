@@ -114,7 +114,7 @@ func toStringKeyedMap(raw any) (map[string]any, bool) {
 }
 
 // Validate reports a role entry whose provider does not declare that role.
-// official and native are valid for any role. While no plugin manifest
+// official and native are install selectors. While no plugin manifest
 // declares any provider, roles cannot be checked and every entry is accepted.
 func (s Stack) Validate() error {
 	roles := make([]string, 0, len(s.Roles))
@@ -125,7 +125,7 @@ func (s Stack) Validate() error {
 	var errs []string
 	for _, role := range roles {
 		selector := s.Roles[role]
-		if selector == SelectorOfficial || selector == SelectorNative {
+		if role != "vcs-host" && (selector == SelectorOfficial || selector == SelectorNative) {
 			continue
 		}
 		// Checked only once a named provider needs it, so a stack of
@@ -141,7 +141,10 @@ func (s Stack) Validate() error {
 		if len(declaring) > 0 {
 			hint = "providers that declare it: " + strings.Join(declaring, ", ")
 		}
-		errs = append(errs, fmt.Sprintf("stack.%s: provider %q does not declare the %q role (%s; or use official or native)", role, selector, role, hint))
+		if role != "vcs-host" {
+			hint += "; or use official or native"
+		}
+		errs = append(errs, fmt.Sprintf("stack.%s: provider %q does not declare the %q role (%s)", role, selector, role, hint))
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%s", strings.Join(errs, "\n"))

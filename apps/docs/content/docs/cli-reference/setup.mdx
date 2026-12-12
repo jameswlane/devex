@@ -184,6 +184,23 @@ The setup command includes:
   </Step>
 </Steps>
 
+## Git hosting
+
+Select `github` or `gitlab` for `vcs-host` in the Stack step, or leave it unset
+to skip this step. Setup includes the required CLI in the installation plan,
+even with `--no-defaults`. After local Git configuration, setup checks the
+CLI on PATH and checks sign-in for each [configured host](/docs/configuration/plugins#git-hosts).
+
+If needed, `gh auth login` or `glab auth login` runs directly in your terminal.
+On Linux you can select or generate a key on the Git screen. Setup uploads
+only the public key and skips it when it already exists on the account.
+Setup also configures a host-specific Git credential helper for HTTPS.
+
+With `--non-interactive`, `DEVEX_UNATTENDED=1`, `CI=true` or no terminal, setup
+continues for signed-in hosts. For each signed-out host the summary gives
+the login command to run before retrying `devex setup`. A dry run only
+previews the steps.
+
 ## Examples
 
 ### Basic Setup
@@ -454,8 +471,11 @@ Undo restores:
 - each GNOME (`gsettings`) or KDE (`kwriteconfig5`) setting setup changed, put
   back to its previous value. A KDE key that had no value is deleted.
 
-Undo does not uninstall applications (use `devex uninstall`), and it never
-deletes an SSH key that setup created.
+For Git hosting, undo restores previous helper entries if they still match
+the setup result. It removes a remote SSH key only when setup added it and
+its ID and key body still match. Keep the host CLI signed in until undo
+finishes. Sign out manually with `gh auth logout` or `glab auth logout`.
+Local SSH files and installed apps remain in place.
 
 ## Related Commands
 

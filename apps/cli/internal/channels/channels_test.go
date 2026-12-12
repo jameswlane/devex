@@ -217,11 +217,11 @@ var _ = Describe("Channel resolution", func() {
 		})
 
 		It("rejects a provider that does not declare the role", func() {
-			stack, err := channels.ParseStack(map[string]any{"runtimes": "apt", "vcs-host": "github"})
+			stack, err := channels.ParseStack(map[string]any{"runtimes": "apt", "vcs-host": "apt"})
 			Expect(err).NotTo(HaveOccurred())
 			err = stack.Validate()
 			Expect(err).To(MatchError(ContainSubstring(`stack.runtimes: provider "apt" does not declare the "runtimes" role (providers that declare it: mise; or use official or native)`)))
-			Expect(err).To(MatchError(ContainSubstring(`stack.vcs-host: provider "github" does not declare the "vcs-host" role (no provider declares it; or use official or native)`)))
+			Expect(err).To(MatchError(ContainSubstring(`stack.vcs-host: provider "apt" does not declare the "vcs-host" role (providers that declare it: github, gitlab)`)))
 		})
 
 		It("rejects malformed entries", func() {

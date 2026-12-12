@@ -216,6 +216,13 @@ func (m *SetupModel) handleDesktopConfiguration(ctx context.Context, pluginBoots
 
 // handleGitConfiguration applies shared defaults independently of identity edits.
 func (m *SetupModel) handleGitConfiguration(ctx context.Context, plugins *bootstrap.PluginBootstrap) error {
+	if err := m.configureLocalGit(ctx, plugins); err != nil {
+		return err
+	}
+	return m.configureVCSHost(ctx, plugins)
+}
+
+func (m *SetupModel) configureLocalGit(ctx context.Context, plugins *bootstrap.PluginBootstrap) error {
 	name, email := strings.TrimSpace(m.git.gitFullName), strings.TrimSpace(m.git.gitEmail)
 	configs := m.settings.Dotfiles.Git
 	if len(configs) == 0 && m.git.sshMode == "" && ((name == "" && email == "") || m.gitIdentityUnchanged()) {
