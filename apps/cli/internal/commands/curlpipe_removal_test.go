@@ -110,7 +110,7 @@ var _ = Describe("Inline curlpipe removal", func() {
 		Expect(recorder.Calls("powershell.exe")).To(Equal([]sdktest.Call{{
 			Args: []string{
 				"-NoProfile", "-NonInteractive", "-Command",
-				"Remove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + body,
+				windowsPowerShellModulePathReset + "\nRemove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + body,
 			},
 			ElevationRequested: false,
 		}}))
@@ -122,11 +122,16 @@ var _ = Describe("Inline curlpipe removal", func() {
 		Expect(recorder.Calls("powershell.exe")).To(Equal([]sdktest.Call{{
 			Args: []string{
 				"-NoProfile", "-NonInteractive", "-Command",
-				"$env:DEVEX_UNINSTALL_KEEP_DATA = '1'\n" + body,
+				windowsPowerShellModulePathReset + "\n$env:DEVEX_UNINSTALL_KEEP_DATA = '1'\n" + body,
 			},
 			ElevationRequested: false,
 		}}))
 		Expect(recorder.Calls("sh")).To(BeEmpty())
+	})
+
+	It("resets PSModulePath to the machine value before a Windows uninstall_command runs", func() {
+		Expect(windowsPowerShellModulePathReset).To(Equal(
+			"$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')"))
 	})
 
 	It("runs Windows non-user-scope uninstall_command through powershell.exe (#961)", func() {
@@ -144,7 +149,7 @@ var _ = Describe("Inline curlpipe removal", func() {
 		Expect(recorder.Calls("powershell.exe")).To(Equal([]sdktest.Call{{
 			Args: []string{
 				"-NoProfile", "-NonInteractive", "-Command",
-				"Remove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + body,
+				windowsPowerShellModulePathReset + "\nRemove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + body,
 			},
 			ElevationRequested: false,
 		}}))

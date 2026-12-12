@@ -350,6 +350,19 @@ func scriptInterpreter(scriptPath string) (string, []string) {
 	return "bash", []string{scriptPath}
 }
 
+// resetWindowsPowerShellModulePath drops a PSModulePath inherited from the
+// caller before powershell.exe (Windows PowerShell 5.1) runs a script. When
+// DevEx starts from a PowerShell 7 terminal, PSModulePath lists PowerShell 7's
+// module folders first; Windows PowerShell then loads modules it cannot use and
+// built-in commands such as Get-FileHash fail. Without the variable, Windows
+// PowerShell builds its own default module path. The plugin process runs one
+// request, so changing its environment affects only the script it starts.
+func resetWindowsPowerShellModulePath() {
+	if targetOS == "windows" {
+		_ = os.Unsetenv("PSModulePath")
+	}
+}
+
 // validateScriptPlatform rejects script URLs whose file extension belongs to
 // the other shell family so a POSIX .sh script is never handed to PowerShell
 // and a .ps1 script is never handed to bash.
@@ -393,6 +406,7 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 
 	interp, args := scriptInterpreter(tempPath)
+	resetWindowsPowerShellModulePath()
 	if r.userScope {
 		if targetOS != "windows" {
 			// #nosec G302 -- public install script must be readable by the invoking user

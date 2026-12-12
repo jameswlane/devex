@@ -159,6 +159,7 @@ func (p *CurlpipePlugin) ExecuteScriptFromURL(ctx context.Context, scriptURL str
 
 	// Execute the validated script with the platform interpreter.
 	interp, args := scriptInterpreter(tempFile.Name())
+	resetWindowsPowerShellModulePath()
 	if targetOS == "windows" {
 		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, interp, args...); err != nil {
 			return fmt.Errorf("failed to execute script: %w", err)

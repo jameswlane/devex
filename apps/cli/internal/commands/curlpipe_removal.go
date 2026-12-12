@@ -46,6 +46,10 @@ type providerItemRemover interface {
 	UninstallItem(ctx context.Context, appName string, providerConfig map[string]any) (sdk.Response, error)
 }
 
+// windowsPowerShellModulePathReset replaces an inherited PSModulePath with the
+// machine value before a curlpipe uninstall command runs in powershell.exe.
+const windowsPowerShellModulePathReset = "$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')"
+
 // uninstallConfiguredApplication removes app. keepData is exported to curlpipe
 // uninstall shells as DEVEX_UNINSTALL_KEEP_DATA=1 so they can keep user data
 // (for example Ollama's model store) when --keep-data is set.
@@ -66,6 +70,10 @@ func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, in
 			} else {
 				app.UninstallCommand = "Remove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + app.UninstallCommand
 			}
+			// A PSModulePath inherited from a PowerShell 7 terminal makes
+			// Windows PowerShell load modules it cannot use, so built-in
+			// commands such as Remove-Item fail. Use the machine module path.
+			app.UninstallCommand = windowsPowerShellModulePathReset + "\n" + app.UninstallCommand
 			shell = "powershell.exe"
 			args = []string{"-NoProfile", "-NonInteractive", "-Command", app.UninstallCommand}
 		} else {

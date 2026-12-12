@@ -29,6 +29,24 @@ var _ = Describe("Windows PowerShell script execution (#961)", func() {
 		plugin = main.NewCurlpipePlugin()
 	})
 
+	It("drops a PSModulePath inherited from PowerShell 7 before powershell.exe runs", func() {
+		GinkgoT().Setenv("PSModulePath", `C:\Program Files\PowerShell\7\Modules`)
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Scope("user").
+			Item(main.CurlpipeItem{
+				DownloadItemBase: sdk.DownloadItemBase{ID: "mise"},
+				URL:              "https://mise.run/powershell",
+				InstalledBinary:  "mise",
+			}).
+			Build()
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("powershell.exe")).To(HaveLen(1))
+		_, inherited := os.LookupEnv("PSModulePath")
+		Expect(inherited).To(BeFalse())
+	})
+
 	It("saves the script with a .ps1 suffix and runs powershell.exe at user scope", func() {
 		const scriptURL = "https://mise.run/powershell"
 		req := sdktest.NewRequest(sdk.CommandInstall).
