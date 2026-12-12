@@ -138,6 +138,9 @@ var _ = Describe("Full-stack catalog applications", func() {
 			} else {
 				Expect(opt.Config).To(HaveKeyWithValue("cask", true))
 			}
+			if name == "Antigravity" || name == "Tailscale" {
+				Expect(opt.Verify.Binary).To(BeEmpty(), "%s on %s must probe %s instead of a Linux binary", name, goos, provider)
+			}
 		},
 		Entry("Antigravity IDE on Windows", "windows", "Antigravity", "winget", "Google.AntigravityIDE", "user"),
 		Entry("VS Code on Windows", "windows", "Visual Studio Code", "winget", "Microsoft.VisualStudioCode", "user"),

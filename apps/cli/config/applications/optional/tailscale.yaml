@@ -7,8 +7,6 @@ default: false
 desktop_environments:
   - all
 setup_hint: "Sign in from the Tailscale app or run 'sudo tailscale up' on Linux."
-verify:
-  binary: tailscale
 install:
   # The vendor script installs the distribution package and starts tailscaled.
   # Leave authentication and network membership to the user.

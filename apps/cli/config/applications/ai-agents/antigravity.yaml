@@ -6,8 +6,6 @@ role: desktop-apps
 default: false
 desktop_environments:
   - graphical
-verify:
-  binary: antigravity-ide
 install:
   # Google ships the standalone Antigravity IDE for Linux only as a tarball:
   # its signed apt repository is historical (v1.x) and there is no .deb or
