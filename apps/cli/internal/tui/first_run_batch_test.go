@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -31,6 +33,10 @@ var _ = Describe("Batching on a first run, before the provider plugin is install
 		DeferCleanup(viper.Reset)
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
+		// Keep ambient XDG paths from moving the plugin fixture out of home.
+		for _, key := range []string{"DATA", "CONFIG", "CACHE", "STATE"} {
+			GinkgoT().Setenv("DEVEX_"+key+"_DIR", filepath.Join(home, strings.ToLower(key)))
+		}
 		Expect(os.MkdirAll(sdk.PathsForHome(home).Plugins(), 0o750)).To(Succeed())
 
 		// A registry serving package-manager-zbrew, which declares the item

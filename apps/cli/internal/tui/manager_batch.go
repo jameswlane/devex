@@ -513,6 +513,14 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		}
 	}
 	for _, provider := range paths[installers.BatchItemsWithSources] {
+		// An approval can expire during an earlier batch; none starts after.
+		policy, err := security.LoadOrgPolicy(homeDir)
+		if err != nil {
+			return err
+		}
+		if err := policy.CheckApproval(ctx); err != nil {
+			return err
+		}
 		if err := si.prepareProviderBatch(ctx, allApps, allowedApps, provider); err != nil {
 			return err
 		}
