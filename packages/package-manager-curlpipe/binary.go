@@ -24,6 +24,26 @@ func binaryInstalled(name, destination string) bool {
 	var dirs []string
 	if home, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
+		dirs = append(dirs, filepath.Join(home, ".local", "share", name, "bin"), filepath.Join(home, ".local", "share", name))
+		if targetOS == "darwin" {
+			dirs = append(dirs, filepath.Join(home, "Library", name, "bin"), filepath.Join(home, "Library", name))
+		}
+		if targetOS == "windows" {
+			dirs = append(dirs, filepath.Join(home, "AppData", "Local", name, "bin"), filepath.Join(home, "AppData", "Local", name))
+		}
+	}
+	if xdgData := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdgData != "" {
+		dirs = append(dirs, filepath.Join(xdgData, name, "bin"), filepath.Join(xdgData, name))
+	}
+	if targetOS == "windows" {
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			dirs = append(dirs, filepath.Join(localAppData, name, "bin"), filepath.Join(localAppData, name))
+		}
+	}
+	if name == "pnpm" {
+		if pnpmHome := strings.TrimSpace(os.Getenv("PNPM_HOME")); pnpmHome != "" {
+			dirs = append(dirs, filepath.Join(pnpmHome, "bin"), pnpmHome)
+		}
 	}
 	if destination != "" {
 		dirs = append(dirs, expandHome(destination))

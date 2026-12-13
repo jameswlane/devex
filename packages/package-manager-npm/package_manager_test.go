@@ -1,0 +1,363 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+)
+
+var _ = Describe("package-manager-npm", func() {
+	var (
+		recorder *sdktest.Recorder
+		plugin   *NPMPlugin
+	)
+
+	BeforeEach(func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), "npm")
+		plugin = NewNPMPlugin()
+	})
+
+	Describe("manifest and schema", func() {
+		It("declares npm for the js-packages role requiring Node.js", func() {
+			info := plugin.Info()
+			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
+			Expect(info.Name).To(Equal("package-manager-npm"))
+			Expect(info.Provides).To(Equal([]string{"npm"}))
+			Expect(info.Roles).To(Equal([]string{"js-packages"}))
+			Expect(info.Requires).To(Equal([]string{"Node.js"}))
+			Expect(info.Schemas).To(ConsistOf("item", "settings"))
+			Expect(info.SupportsDescribe).To(BeTrue())
+		})
+
+		It("emits strict item and settings schemas with x-devex-source on registry", func() {
+			doc := plugin.Schema()
+			props := doc["properties"].(map[string]any)
+
+			itemSchema := props["item"].(map[string]any)
+			Expect(itemSchema["additionalProperties"]).To(BeFalse())
+			Expect(itemSchema["required"]).To(ContainElement("package"))
+			itemProps := itemSchema["properties"].(map[string]any)
+			Expect(itemProps).To(HaveKey("package"))
+			Expect(itemProps).To(HaveKey("version"))
+
+			settingsSchema := props["settings"].(map[string]any)
+			Expect(settingsSchema["additionalProperties"]).To(BeFalse())
+			settingsProps := settingsSchema["properties"].(map[string]any)
+			registryProp := settingsProps["registry"].(map[string]any)
+			Expect(registryProp[sdk.AnnotationSource]).To(Equal("url"))
+			Expect(settingsProps).To(HaveKey("global_dir"))
+
+			// Also verify the schema command emits the same structure over the wire.
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			var wireDoc map[string]any
+			Expect(json.Unmarshal(resp.Results[0].Data, &wireDoc)).To(Succeed())
+			wireProps := wireDoc["properties"].(map[string]any)
+			wireSettings := wireProps["settings"].(map[string]any)["properties"].(map[string]any)
+			wireRegistry := wireSettings["registry"].(map[string]any)
+			Expect(wireRegistry[sdk.AnnotationSource]).To(Equal("url"))
+		})
+	})
+
+	Describe("install", func() {
+		It("runs npm install -g with default latest version without sudo", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal("TypeScript"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"prefix", "-g"}},
+				{Args: []string{"install", "-g", "typescript@latest"}},
+			}))
+			Expect(recorder.Calls("sudo")).To(BeEmpty())
+		})
+
+		It("honors pinned version, registry, and global_dir", func() {
+			globalDir := filepath.Join(GinkgoT().TempDir(), "npm-global")
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Gemini CLI"}, Package: "@google/gemini-cli", Version: "0.2.1"}).
+				Settings(NPMSettings{
+					Registry:  "https://registry.example.test",
+					GlobalDir: globalDir,
+				}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"install", "-g", "--registry", "https://registry.example.test", "--prefix", globalDir, "@google/gemini-cli@0.2.1"}},
+			}))
+			Expect(recorder.Calls("sudo")).To(BeEmpty())
+		})
+
+		It("fails with an actionable error when the global prefix is not writable", func() {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				Skip("chmod 0555 writability test requires a non-root POSIX user")
+			}
+			roPrefix := GinkgoT().TempDir()
+			libDir := filepath.Join(roPrefix, "lib", "node_modules")
+			Expect(os.MkdirAll(libDir, 0o755)).To(Succeed())
+			Expect(os.Chmod(libDir, 0o555)).To(Succeed())
+			DeferCleanup(func() { _ = os.Chmod(libDir, 0o755) })
+
+			recorder.Script("npm", []string{"prefix", "-g"}, sdktest.Response{Stdout: roPrefix + "\n"})
+
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				Build()
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("global_dir"))
+			Expect(err.Error()).To(ContainSubstring("mise"))
+			// Must abort before calling npm install -g and never escalate to sudo.
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"prefix", "-g"}},
+			}))
+			Expect(recorder.Calls("sudo")).To(BeEmpty())
+		})
+
+		It("wraps EACCES errors with an actionable message without escalating", func() {
+			recorder.Script("npm", []string{"install", "-g", "typescript@latest"}, sdktest.Response{
+				ExitCode: 243,
+				Stderr:   "npm error code EACCES\nnpm error permission denied, mkdir '/usr/lib/node_modules/typescript'\n",
+			})
+
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				Build()
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("global_dir"))
+			Expect(err.Error()).To(ContainSubstring("mise"))
+			Expect(recorder.Calls("sudo")).To(BeEmpty())
+		})
+	})
+
+	Describe("uninstall", func() {
+		It("runs npm uninstall -g with exact package names and optional global_dir", func() {
+			globalDir := filepath.Join(GinkgoT().TempDir(), "npm-global")
+			req := sdktest.NewRequest(sdk.CommandUninstall).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Gemini CLI"}, Package: "@google/gemini-cli"}).
+				Settings(NPMSettings{GlobalDir: globalDir}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusRemoved))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"uninstall", "-g", "--prefix", globalDir, "typescript", "@google/gemini-cli"}},
+			}))
+			Expect(recorder.Calls("sudo")).To(BeEmpty())
+		})
+	})
+
+	Describe("upgrade", func() {
+		It("upgrades named items to latest or their pinned version", func() {
+			req := sdktest.NewRequest(sdk.CommandUpgrade).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Biome"}, Package: "@biomejs/biome", Version: "1.9.4"}).
+				Settings(NPMSettings{Registry: "https://registry.example.test"}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"prefix", "-g"}},
+				{Args: []string{"install", "-g", "--registry", "https://registry.example.test", "typescript@latest", "@biomejs/biome@1.9.4"}},
+			}))
+		})
+
+		It("runs npm update -g when upgrading all global packages", func() {
+			req := sdktest.NewRequest(sdk.CommandUpgrade).
+				Settings(NPMSettings{Registry: "https://registry.example.test"}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"prefix", "-g"}},
+				{Args: []string{"update", "-g", "--registry", "https://registry.example.test"}},
+			}))
+		})
+	})
+
+	Describe("is-installed and JSON parsing", func() {
+		It("parses npm ls -g --json --depth=0 for scoped and unscoped packages", func() {
+			recorder.Script("npm", []string{"ls", "-g", "--json", "--depth=0"}, sdktest.Response{
+				Stdout: `{"dependencies":{"typescript":{"version":"5.8.3"},"@google/gemini-cli":{"version":"0.2.1"}}}`,
+			})
+
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Gemini CLI"}, Package: "@google/gemini-cli", Version: "0.2.1"}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Pinned Mismatch"}, Package: "typescript", Version: "4.9.5"}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Missing"}, Package: "eslint"}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "TypeScript", Status: sdk.StatusInstalled, Version: "5.8.3"},
+				{Item: "Gemini CLI", Status: sdk.StatusInstalled, Version: "0.2.1"},
+				{Item: "Pinned Mismatch", Status: sdk.StatusNotInstalled},
+				{Item: "Missing", Status: sdk.StatusNotInstalled},
+			}))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"ls", "-g", "--json", "--depth=0"}},
+			}))
+		})
+
+		It("lists globally installed packages via npm ls -g --json --depth=0", func() {
+			recorder.Script("npm", []string{"ls", "-g", "--json", "--depth=0"}, sdktest.Response{
+				Stdout: `{"dependencies":{"typescript":{"version":"5.8.3"}}}`,
+			})
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandList).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "npm", Status: sdk.StatusInstalled}}))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"ls", "-g", "--json", "--depth=0"}},
+			}))
+		})
+
+		It("treats an ENOENT global prefix as no packages installed", func() {
+			globalDir := filepath.Join(GinkgoT().TempDir(), "fresh-prefix")
+			recorder.Script("npm", []string{"ls", "-g", "--json", "--depth=0", "--prefix", globalDir}, sdktest.Response{
+				ExitCode: 254,
+				Stdout:   `{"error":{"code":"ENOENT","summary":"no such file or directory"}}`,
+			})
+
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				Settings(NPMSettings{GlobalDir: globalDir}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "TypeScript", Status: sdk.StatusNotInstalled},
+			}))
+		})
+	})
+
+	Describe("ensure-installed", func() {
+		It("installs only packages not already reported by npm ls -g --json --depth=0", func() {
+			recorder.Script("npm", []string{"ls", "-g", "--json", "--depth=0"}, sdktest.Response{
+				Stdout: `{"dependencies":{"typescript":{"version":"5.8.3"}}}`,
+			})
+
+			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Gemini CLI"}, Package: "@google/gemini-cli"}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(resp.Results[0].Version).To(Equal("5.8.3"))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"ls", "-g", "--json", "--depth=0"}},
+				{Args: []string{"prefix", "-g"}},
+				{Args: []string{"install", "-g", "@google/gemini-cli@latest"}},
+			}))
+		})
+
+		It("reports npm already installed when invoked with no items", func() {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "npm", Status: sdk.StatusAlreadyInstalled}}))
+		})
+	})
+
+	Describe("dry-run and describe", func() {
+		It("does not execute npm on dry-run", func() {
+			for _, command := range []string{sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUninstall, sdk.CommandUpgrade} {
+				req := sdktest.NewRequest(command).
+					Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+					DryRun(true).
+					Build()
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred(), command)
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			}
+			Expect(recorder.Calls("npm")).To(BeEmpty())
+			Expect(recorder.Calls("sudo")).To(BeEmpty())
+		})
+
+		It("describes planned actions without executing npm", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				Build()
+
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Plugin).To(Equal("package-manager-npm"))
+			Expect(desc.Actions).To(HaveLen(1))
+			Expect(desc.Actions[0].Target).To(Equal("typescript@latest"))
+			Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
+			Expect(recorder.Calls("npm")).To(BeEmpty())
+		})
+	})
+
+	Describe("validation", func() {
+		It("rejects invalid package names, registry URLs, and path traversal without calling npm", func() {
+			badItems := []NPMItem{
+				{Package: "-rf"},
+				{Package: "../escape"},
+				{Package: "ts;rm -rf /"},
+				{Package: "typescript", Version: "1.0;evil"},
+			}
+			for _, item := range badItems {
+				req := sdktest.NewRequest(sdk.CommandInstall).Item(item).Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).To(HaveOccurred())
+			}
+
+			badSettings := []NPMSettings{
+				{Registry: "ftp://registry.example.test"},
+				{Registry: "--inject"},
+				{GlobalDir: "/tmp/../etc"},
+			}
+			for _, s := range badSettings {
+				req := sdktest.NewRequest(sdk.CommandInstall).
+					Item(NPMItem{Package: "typescript"}).
+					Settings(s).
+					Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).To(HaveOccurred())
+			}
+
+			Expect(recorder.Calls("npm")).To(BeEmpty())
+		})
+	})
+})

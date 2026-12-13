@@ -1,0 +1,59 @@
+# Plugin Metadata for npm Package Manager
+name: package-manager-npm
+type: package-manager
+description: npm package manager for installing global JavaScript packages
+version: 0.1.0
+author: DevEx Team
+license: Apache-2.0
+# Repository Information
+repository: https://github.com/jameswlane/devex
+directory: packages/package-manager-npm
+# Platform Support
+platforms:
+  linux:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+  darwin:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+  windows:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+# SDK Compatibility
+sdk_version: "1.0.0"
+api_version: 2
+# Protocol v2 Manifest
+provides:
+  - npm
+roles:
+  - js-packages
+requires:
+  - Node.js
+schemas:
+  - item
+  - settings
+# Dependencies & Conflicts
+dependencies: []
+conflicts: []
+# Capabilities
+supports:
+  install: true
+  uninstall: true
+  update: true
+  list: true
+# Priority (lower number = higher priority)
+priority: 25
+# Tags for discovery
+tags:
+  - package-manager
+  - npm
+  - javascript
+  - nodejs
+  - js-packages
+  - cross-platform

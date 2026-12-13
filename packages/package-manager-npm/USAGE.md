@@ -1,0 +1,33 @@
+# Using package-manager-npm
+
+Inspect the plugin's item and settings schemas with:
+
+```sh
+devex plugin schema package-manager-npm
+```
+
+## Catalog item section
+
+```yaml
+- provider: npm
+  platforms: [linux, macos, windows]
+  npm:
+    package: typescript
+    version: latest # optional, defaults to latest
+```
+
+## Settings
+
+- `registry` (`x-devex-source: url`): Custom npm registry URL passed via `--registry`.
+- `global_dir`: Global installation prefix passed via `--prefix` and `npm_config_prefix`.
+
+## Commands
+
+- `ensure-installed`: Installs missing global packages, or checks that `npm` is available when given no items.
+- `install`: Runs `npm install -g <package>@<version>`.
+- `uninstall`: Runs `npm uninstall -g <package>`.
+- `upgrade`: Installs `<package>@<version>` (default `latest`), or runs `npm update -g` when given no items.
+- `is-installed`: Parses `npm ls -g --json --depth=0` and reports per-item status.
+- `list`: Lists top-level globally installed npm packages.
+- `describe`: Returns planned actions without executing `npm`.
+- `schema`: Emits JSON Schemas for items and settings.
