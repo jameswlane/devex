@@ -244,7 +244,7 @@ func (f *FlatpakInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCon
 
 			cc.Progress(item.itemID(), fmt.Sprintf("Installing %s...", appID), 50)
 			f.logger.Printf("Installing %s...\n", appID)
-			if err := sdk.ExecCommandWithContext(ctx, useSudo, "flatpak", unattendedFlatpakArgs(cc, installCmd)...); err != nil {
+			if err := execScopedFlatpak(ctx, useSudo, unattendedFlatpakArgs(cc, installCmd)...); err != nil {
 				return results, fmt.Errorf("failed to install %s: %w", appID, err)
 			}
 		}
@@ -297,7 +297,7 @@ func (f *FlatpakInstaller) installScope(ctx context.Context) (string, bool) {
 	if err != nil || hasRemoteName(system, "flathub") {
 		return "--system", true
 	}
-	user, err := sdk.ExecCommandOutputWithContext(ctx, "flatpak", "remote-list", "--user", "--columns=name")
+	user, err := scopedFlatpakOutput(ctx, false, "remote-list", "--user", "--columns=name")
 	if err == nil && hasRemoteName(user, "flathub") {
 		return "--user", false
 	}
