@@ -139,7 +139,7 @@ devex status [flags]
 
 ### Channel Drift
 
-When an installed application's recorded channel differs from the channel your `channels:` or `stack:` configuration in `$DEVEX_CONFIG_DIR/config.yaml` would choose now (see [Stack & Channels](/configuration/stack)), `devex status` adds a drift issue and changes a `healthy` application's status to `warning`:
+When an installed application's recorded channel differs from the channel your `channels:` or `stack:` configuration in `$DEVEX_CONFIG_DIR/config.yaml` would choose now (see [Stack & Channels](/configuration/stack)), `devex status` adds a drift issue to that application. The application's status stays as the installation check found it (usually `healthy`); with `--fix`, a `healthy` application with a drift issue is shown as `warning`:
 
 ```text
   • Installed through channel "apt", but your stack config now chooses "snap"; to switch, run 'devex uninstall --app "Ghostty"', then 'devex install "Ghostty"'
@@ -147,7 +147,7 @@ When an installed application's recorded channel differs from the channel your `
 
 When a per-application `channels:` entry overrides the recorded channel, the message says `your channels config now chooses "<channel>"` instead of `your stack config`.
 
-Unlike other issue details (which require `--verbose`), channel drift lines are always printed under the application in default table output because switching channels requires explicit user action. In `--format json` and `--format yaml` output, the drift message is included in the application's `issues` list alongside its recorded `channel`. If an application's recorded channel can no longer be resolved at all, `devex status` reports `Recorded install channel cannot be resolved: <reason>` instead of checking drift.
+Unlike other issue details (which require `--verbose`), channel drift lines are always printed under the application in table output, because only you can switch the channel. With `--format json` or `--format yaml` (without `--fix`), the drift message is in the application's `issues` list next to its recorded `channel`. If an application's recorded channel can no longer be resolved, `devex status` reports the issue `Recorded install channel cannot be resolved: <reason>` instead of checking drift; in table output that detail is shown with `--verbose`.
 
 ### Category-Specific Status
 
