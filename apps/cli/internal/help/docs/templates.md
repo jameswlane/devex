@@ -144,7 +144,7 @@ Supported condition helpers:
 - `exists(value)`
 - `platform(os)`
 - `has_resource(step_id)`
-- `command_exists("name")`: takes a quoted command name (not an input reference). True when `name` is found on `PATH` at plan time, or (on non-Windows hosts, for bare command names) in `/usr/local/sbin`, `/usr/sbin`, or `/sbin`. Recorded probe results are saved with the run and replayed by `devex runs resume` so host changes made during an interrupted run do not invalidate its plan fingerprint.
+- `command_exists("name")`: takes a quoted command name (not an input reference). True when `name` is found on `PATH` at plan time, or (on non-Windows hosts, for bare command names) in `/usr/local/sbin`, `/usr/sbin`, or `/sbin`. Recorded probe results are saved with the run and replayed by `devex runs resume`, so a command the interrupted run installed itself does not invalidate its plan fingerprint. If the live host would no longer plan a step that has not run yet, resume refuses and asks for a new install.
 - boolean operators: `&&`, `||`, `!`
 
 Interpolation supports:

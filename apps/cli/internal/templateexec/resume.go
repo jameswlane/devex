@@ -48,7 +48,14 @@ func (r *ExecutionRuntime) resumeSteps(ctx context.Context, plan templates.Execu
 	if run.Status == state.RunStatusSucceeded {
 		return nil, fmt.Errorf("run %s already succeeded", id)
 	}
-	ops, err := r.Store.ListOperationsByRun(ctx, id)
+	return CompletedSteps(ctx, r.Store, id)
+}
+
+// CompletedSteps reports, by step ID, whether run id completed that step. A
+// rolled-back step counts as not completed.
+func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map[string]bool, error) {
+	completed := map[string]bool{}
+	ops, err := store.ListOperationsByRun(ctx, id)
 	if err != nil {
 		return nil, err
 	}

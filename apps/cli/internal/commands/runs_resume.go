@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -97,6 +98,9 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 		if fingerprint != run.Fingerprint {
 			return fmt.Errorf("configuration/plan fingerprint differs from run %s; restore the original configuration and answers or start a new install", run.ID)
 		}
+		if err := checkReplayedProbes(cmd.Context(), store, run, planner, source, *plan, templates.PlanOptions{Action: run.Action, InputOptions: templates.InputResolverOptions{Answers: answers, AnswerFiles: answerFiles, NonInteractive: true}}); err != nil {
+			return err
+		}
 		resumeProvider := provider
 		if provider == nil || provider() == nil {
 			pb, err := bootstrap.NewPluginBootstrap(viper.GetBool("skip-plugin-download") || viper.GetBool("offline"))
@@ -123,4 +127,34 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 	cmd.Flags().StringArrayVar(&answers, "answer", nil, "Original template answers (key=value)")
 	cmd.Flags().StringArrayVar(&answerFiles, "answer-file", nil, "Files containing original template answers")
 	return cmd
+}
+
+// checkReplayedProbes refuses a resume when the host changed under a step that
+// has not run yet. The plan is replayed with the run's recorded command_exists
+// results so a run that installed a command itself can still resume; but a
+// pending step that the live host would no longer plan (for example a Docker
+// install step after the user installed another Docker engine) must not run.
+func checkReplayedProbes(ctx context.Context, store state.StateStore, run *state.TemplateRun, planner templates.TemplatePlanner, source string, replayed templates.ExecutionPlan, opts templates.PlanOptions) error {
+	if len(run.CommandProbes) == 0 {
+		return nil
+	}
+	planner.LookPath = resumeCommandLookPath
+	live, err := planner.Plan(ctx, source, opts)
+	if err != nil {
+		return err
+	}
+	livePlanned := make(map[string]bool, len(live.Steps))
+	for _, step := range live.Steps {
+		livePlanned[step.ID] = true
+	}
+	completed, err := templateexec.CompletedSteps(ctx, store, run.ID)
+	if err != nil {
+		return err
+	}
+	for _, step := range replayed.Steps {
+		if !livePlanned[step.ID] && !completed[step.ID] {
+			return fmt.Errorf("the host changed since run %s started: step %s has not run and would no longer be planned (a command its condition checks is now present or gone); start a new install instead of resuming", run.ID, step.ID)
+		}
+	}
+	return nil
 }
