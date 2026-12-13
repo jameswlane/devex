@@ -70,7 +70,7 @@ underscores and dots before it runs mise.
 
 The `package-manager-npm` and `package-manager-pnpm` plugins implement the
 `js-packages` role for global JavaScript CLIs on Linux and macOS. Select `npm` or `pnpm` under
-`stack.js-packages` in [your stack](/docs/configuration#stack-roles): `npm`
+`stack.js-packages` in [your stack](/configuration/stack): `npm`
 requires the `Node.js` catalog entry (shipping with your chosen Node runtime)
 and `pnpm` requires the `pnpm` catalog entry (installed with pnpm's official
 standalone installer) plus `Node.js`, because the CLIs it installs run on
@@ -100,7 +100,7 @@ Node.js runtime such as `mise`.
 ## Git hosts
 
 The `tool-github` and `tool-gitlab` plugins implement the `vcs-host` role.
-Only the provider selected in [your stack](/docs/configuration#stack-roles) runs.
+Only the provider selected in [your stack](/configuration/stack) runs.
 
 ```yaml
 plugins:
@@ -132,7 +132,7 @@ The schema has two sections:
 Plugins answer the same schema directly, which is useful when writing one:
 
 ```bash
-~/.devex/plugins/devex-plugin-package-manager-brew --schema
+~/.local/share/devex/plugins/devex-plugin-package-manager-brew --schema
 devex plugin run package-manager-brew schema
 ```
 
@@ -270,5 +270,8 @@ devex plugin run package-manager-brew install --no-auto-update=false ripgrep
 ```
 
 For paths, precedence and the rest of the configuration tree, see the
-[configuration overview](/configuration). For validation categories and
-severities, see [configuration validation](/configuration/validation).
+[configuration overview](/configuration). For role-based provider selection, see
+[stack and channels](/configuration/stack). For validation categories and
+severities, see [configuration validation](/configuration/validation). For
+authoring a plugin that publishes its own schema, see
+[writing a provider plugin](/guides/plugin-authoring).

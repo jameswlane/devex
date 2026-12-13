@@ -1,0 +1,83 @@
+---
+title: Stack & Channels
+description: Choose which provider installs each role's applications with stack and per-app channels configuration.
+---
+
+# Stack & Channels
+
+`stack:` and `channels:` in `$DEVEX_CONFIG_DIR/config.yaml` (normally `~/.config/devex/config.yaml`) control which install option DevEx picks when an application offers more than one channel on your platform.
+
+```yaml
+# ~/.config/devex/config.yaml
+stack:
+  runtimes: mise
+  js-packages: pnpm
+  desktop-apps: flatpak
+  vcs-host: github
+  default: [official]
+
+channels:
+  kimi-code: mise
+  neovim: apt-ppa # Requires an Ubuntu platform match (Ubuntu or Ubuntu-based distributions); errors on other platforms when resolving Neovim
+```
+
+## How `stack:` works
+
+Catalog applications can declare an optional `role` (for example `runtimes` for Node.js or `desktop-apps` for Ghostty), and provider plugins declare the `roles` they can fill in their manifest. Applications without a `role` skip `stack.<role>` and fall through to `stack.default` and catalog order.
+
+Each key under `stack:` maps one role to one selector, except `default`, which holds an ordered fallback list:
+
+- **A provider name** (for example `mise`, `npm`, `pnpm`, `flatpak`, `snap`, `brew`): selects an option whose provider matches that name. The provider's plugin manifest must declare that role.
+- **`official`**: selects the option marked `official: true`.
+- **`native`**: selects an option whose provider declares the `system-packages` role (your platform's own package manager, such as `apt`, `dnf`, `pacman`, `brew`, or `winget`).
+- **`default: [...]`**: an ordered list (or comma-separated string) of selectors tried in order for applications with no matching role entry or no available option for their role's provider.
+
+### Starter roles
+
+The shipped catalog uses seven starter roles:
+
+| Role | Purpose | Typical selectors |
+| --- | --- | --- |
+| `system-packages` | OS-level CLI packages and libraries | `native`, `apt`, `dnf`, `pacman`, `brew`, `winget`, `official` |
+| `desktop-apps` | Graphical desktop applications | `official`, `native`, `flatpak`, `snap`, `brew`, `appimage`, `winget` |
+| `runtimes` | Language runtimes (Node.js, Python, Go, Ruby, etc.) | `mise`, `native`, `official` |
+| `js-packages` | Global JavaScript CLIs (TypeScript, AI coding agents, etc.) | `npm`, `pnpm`, `official` |
+| `python-packages` | Global Python CLIs | `pip`, `official` |
+| `vcs-host` | Git hosting setup during `devex setup` | `github`, `gitlab` (not a catalog install provider) |
+| `shell` | Shell setup tools | `official`, `native` |
+
+Roles are plain strings: custom or third-party provider plugins can declare additional roles (see [Writing a Provider Plugin](/guides/plugin-authoring#roles-and-stacks)).
+
+### JavaScript packages (`js-packages`)
+
+On Linux and macOS, set `stack.js-packages` to `npm` or `pnpm` to install global JavaScript CLIs through `package-manager-npm` or `package-manager-pnpm`. The catalog does not offer these options on Windows yet ([#985](https://github.com/jameswlane/devex/issues/985)), so apps on Windows fall back to `stack.default`. Choosing `npm` automatically requires the `Node.js` catalog entry (installed through your `runtimes` provider); choosing `pnpm` automatically requires `pnpm` and `Node.js`. Configure custom registries or global directories under [plugin settings](/configuration/plugins#javascript-packages).
+
+### Git hosts (`vcs-host`)
+
+Set `stack.vcs-host` to `github` or `gitlab` to select which host plugin `devex setup` configures, or omit it to skip host configuration. Neither name is a catalog install provider, and `official`/`native` do not apply to `vcs-host`. Configure enterprise or self-managed hostnames under [plugin settings](/configuration/plugins#git-hosts).
+
+## Channel resolution precedence
+
+During `devex install`, DevEx chooses an application's channel in descending priority:
+
+1. `--channel <name>` CLI flag or `DEVEX_CHANNEL` environment variable
+2. Per-application `channels:` entry in `config.yaml` (matches app name, lowercased hyphenated slug, or single package name)
+3. `stack.<role>` for the application's `role`
+4. `stack.default` selectors, tried in order
+5. Recorded installed channel (when the app is already installed and no explicit preference matched)
+6. Catalog default (the first matching option for your platform)
+
+For maintenance commands (`devex update`, `devex upgrade`, `devex uninstall`, and `devex status`), the recorded installed channel takes precedence over configured preferences so DevEx always acts on what is actually installed.
+
+## Validation, fallbacks, and drift
+
+- **Role validation**: When provider manifests are loaded (typically from the cached registry index, or after plugin bootstrap loads installed manifests), DevEx validates every named provider in `stack.<role>` against them before running. Naming a provider that does not declare that role fails with an error listing valid providers (plus `official` and `native` for install roles). At startup with no cached registry index (for example on a first offline run, or an index without `provides` metadata), install-role validation can be skipped even when provider plugins are installed locally (and `vcs-host` validation is skipped when no manifest declares the `vcs-host` role); named selectors are accepted without role validation in those cases.
+- **Fallback notes**: If an application has no option for its role's configured provider on your platform, DevEx falls back to `stack.default` and records a plan warning (`<App> has no <provider> option for the <role> role here; falling back to stack.default`).
+- **Status drift**: If you change `stack:` or `channels:` after installing an application, `devex status` reports the difference and prints the exact uninstall/install commands to switch channels.
+- **Init profiles**: `devex init --profile <name>` and the Stack screen in `devex setup` write the `stack:` section to `config.yaml` while preserving `channels:` and other keys.
+
+## Related documentation
+
+- [Plugin settings](/configuration/plugins) — configure per-plugin options under `plugins:`
+- [Applications configuration](/configuration/applications) — defining install channels and provider sections
+- [Writing a Provider Plugin](/guides/plugin-authoring) — declaring `provides`, `roles`, and `requires` in your own plugin

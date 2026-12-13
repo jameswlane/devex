@@ -1,7 +1,7 @@
 # DevEx Desktop Budgie Plugin
 
 [![License](https://img.shields.io/github/license/jameswlane/devex)](https://github.com/jameswlane/devex/blob/main/LICENSE)
-[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/plugins/desktop-budgie)
+[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-budgie)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
 A DevEx plugin for configuring and managing the Budgie desktop environment, providing elegant and modern desktop configuration with Solus project innovation.
@@ -288,7 +288,7 @@ Optional Commands:
 
 ### Building the Plugin
 ```bash
-cd packages/plugins/desktop-budgie
+cd packages/desktop-budgie
 
 # Build plugin binary
 task build
@@ -309,10 +309,9 @@ type BudgiePlugin struct {
     *sdk.BasePlugin
 }
 
-// Core interface implementation
-func (p *BudgiePlugin) Execute(command string, args []string) error
-func (p *BudgiePlugin) GetInfo() sdk.PluginInfo
-func (p *BudgiePlugin) IsCompatible() bool
+// Protocol v2 sdk.RequestHandler implementation
+func (p *BudgiePlugin) Info() sdk.PluginInfo
+func (p *BudgiePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error)
 ```
 
 ### Testing

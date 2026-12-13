@@ -44,71 +44,71 @@ inheritance:
       priority: 100
 ```
 
-### Conditional Configuration
+### Platform- and Profile-Scoped Applications
 
-Use conditions to apply configurations based on context:
+Scope install options by OS, distribution, or architecture using `install[].platforms`, and separate project- or profile-specific applications into environment/profile tiers under `$DEVEX_CONFIG_DIR/config/environments/<profile>/applications/`:
 
 ```yaml
-applications:
-  development:
-    - name: xcode
-      description: "Apple's IDE for iOS development"
-      condition:
-        platform: "darwin"
-        project_type: "mobile"
-      install:
-        - provider: mas
-          platforms: [macos]
-          mas:
-            packages: ["497799835"]
-        
-    - name: android-studio
-      description: "Android development IDE"
-      condition:
-        project_type: "mobile"
-      install:
-        - provider: flatpak
-          platforms: [linux]
-          flatpak:
-            packages: [com.google.AndroidStudio]
-        - provider: brew
-          platforms: [macos]
-          brew:
-            packages: [android-studio]
-            options:
-              flags: [--cask]
+# ~/.config/devex/config/environments/mobile/applications/development/xcode.yaml
+name: xcode
+description: "Apple's IDE for iOS development"
+category: "Development Tools"
+default: false
+install:
+  - provider: mas
+    platforms: [macos]
+    mas:
+      packages: ["497799835"]
 ```
 
-### Dynamic Variables
+```yaml
+# ~/.config/devex/config/environments/mobile/applications/development/android-studio.yaml
+name: android-studio
+description: "Android development IDE"
+category: "Development Tools"
+default: false
+install:
+  - provider: flatpak
+    platforms: [linux]
+    flatpak:
+      packages: [com.google.AndroidStudio]
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [android-studio]
+      cask: true
+```
 
-Use variables in configurations for flexibility:
+### Environment-Specific Overrides
+
+The catalog loader does not perform custom `${variable}` substitution in application YAML. To vary tool versions or internal URLs across environments, place concrete per-application overrides in the corresponding tier under `$DEVEX_CONFIG_DIR/config/environments/<env>/applications/` (or `$DEVEX_TEAM_CONFIG_DIR/environments/<env>/applications/`):
 
 ```yaml
-# ~/.devex/variables.yaml
-variables:
-  nodejs_version: "18.17.0"
-  python_version: "3.11.5"
-  company_domain: "company.com"
-  team_name: "frontend"
+# ~/.config/devex/config/environments/work/applications/development/node.yaml
+name: Node.js
+description: "Pinned Node.js runtime for work projects"
+category: "Programming Languages"
+role: runtimes
+default: false
+install:
+  - provider: mise
+    mise:
+      tools:
+        - tool: node
+          version: "22"
+```
 
-# Referenced in application definitions
-applications:
-  development:
-    - name: node
-      install:
-        - provider: mise
-          mise:
-            tools:
-              - tool: node
-                version: "${nodejs_version}"
-      
-    - name: company-cli
-      install:
-        - provider: curlpipe
-          platforms: [linux, macos]
-          curlpipe:
-            options:
-              url: "https://cli.${company_domain}/install.sh"
+```yaml
+# ~/.config/devex/config/environments/work/applications/development/company-cli.yaml
+name: company-cli
+description: "Internal company CLI"
+category: "Development Tools"
+default: false
+install:
+  - provider: curlpipe
+    platforms: [linux, macos]
+    curlpipe:
+      url: "https://cli.company.com/install.sh"
 ```
 
 ## Custom Application Definitions
@@ -155,45 +155,34 @@ applications:
                   user_name: "${USER}"
 ```
 
-### Source-Based Installation
+### Custom Application with Hooks and Config Files
 
-Install applications from source with custom build logic:
+Store custom applications as one file per app under `$DEVEX_CONFIG_DIR/config/applications/<category>/<app>.yaml`:
 
 ```yaml
-applications:
-  development:
-    - name: neovim-nightly
-      description: "Neovim built from source (latest)"
-      category: "Editors"
-      
-      source:
-        git_repo: "https://github.com/neovim/neovim.git"
-        branch: "master"
-        shallow_clone: true
-        
-      build:
-        dependencies:
-          linux: ["cmake", "build-essential", "libtool-bin"]
-          macos: ["cmake", "ninja"]
-          
-        configure_command: "make CMAKE_BUILD_TYPE=Release"
-        build_command: "make -j$(nproc)"
-        install_command: "sudo make install"
-        
-        # Custom build flags
-        environment:
-          CMAKE_INSTALL_PREFIX: "/usr/local"
-          CMAKE_BUILD_TYPE: "Release"
-          
-      validation:
-        - command: "nvim --version"
-          expected_pattern: "NVIM v0\\."
-          
-      post_install:
-        - shell: "mkdir -p ~/.config/nvim"
-        - file:
-            source: "~/.devex/assets/nvim/init.lua"
-            destination: "~/.config/nvim/init.lua"
+# ~/.config/devex/config/applications/custom/neovim-custom.yaml
+name: neovim-custom
+description: "Neovim with custom configuration"
+category: "Editors"
+role: system-packages
+default: false
+verify:
+  binary: nvim
+config_files:
+  - source: "~/.config/devex/assets/nvim/init.lua"
+    destination: "~/.config/nvim/init.lua"
+hooks:
+  post_install:
+    - shell: "nvim --version"
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [neovim]
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [neovim]
 ```
 
 ## Advanced Theme System
@@ -739,49 +728,51 @@ devex config test --dry-run
 
 ### Enterprise Development Environment
 
-```yaml
-# ~/.devex/enterprise/complete-setup.yaml
-# Enterprise-grade development environment with security and compliance
+Store shared enterprise applications as individual YAML files under `$DEVEX_TEAM_CONFIG_DIR/applications/` (with `default: true` for standard team tools) and enforce allow/deny rules in `/etc/devex/policy.yaml` or `$DEVEX_TEAM_CONFIG_DIR/policy.yaml`:
 
-applications:
-  security:
-    - name: company-vpn
-      install:
-        - provider: curlpipe
-          platforms: [linux, macos]
-          curlpipe:
-            options:
-              url: "https://vpn.company.com/install"
-      required: true
-      
-    - name: security-agent
-      install:
-        - provider: curlpipe
-          platforms: [linux, macos]
-          curlpipe:
-            options:
-              url: "https://security.company.com/agent"
-      required: true
-      
-  development:
-    - name: approved-ide
-      install:
-        - id: vscode
-          provider: apt
-          platforms: [debian, ubuntu]
-          apt:
-            packages: [code]
-        - id: secure-ide
-          provider: flatpak
-          platforms: [linux]
-          flatpak:
-            packages: [com.company.SecureIDE]
-          
-compliance:
-  soc2: true
-  iso27001: true
-  audit_logging: true
-  encryption_at_rest: true
+```yaml
+# ~/.config/devex/team/applications/security/company-vpn.yaml
+name: company-vpn
+description: "Corporate VPN client"
+category: "Security"
+default: true
+install:
+  - provider: curlpipe
+    platforms: [linux, macos]
+    curlpipe:
+      url: "https://vpn.company.com/install"
+```
+
+```yaml
+# ~/.config/devex/team/applications/security/security-agent.yaml
+name: security-agent
+description: "Endpoint security agent"
+category: "Security"
+default: true
+install:
+  - provider: curlpipe
+    platforms: [linux, macos]
+    curlpipe:
+      url: "https://security.company.com/agent"
+```
+
+```yaml
+# ~/.config/devex/team/applications/development/approved-ide.yaml
+name: approved-ide
+description: "Organization-approved IDE"
+category: "Development Tools"
+default: true
+install:
+  - id: vscode
+    provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [code]
+  - id: secure-ide
+    provider: flatpak
+    platforms: [linux]
+    flatpak:
+      packages: [com.company.SecureIDE]
 ```
 
 <Cards>

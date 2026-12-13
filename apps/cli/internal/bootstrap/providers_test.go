@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -121,6 +122,39 @@ var _ = Describe("Providers from the plugin registry (#865)", func() {
 		Expect(config.ClassifyInstallMethod("apt")).To(Equal(config.MethodSupported))
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(ContainElement(HaveField("Message",
 			And(ContainSubstring(`unknown provider "fakepm"`), ContainSubstring("known providers: apk")))))
+		Expect(requests.Load()).To(BeZero())
+	})
+
+	It("recognizes a locally installed provider plugin before bootstrap initializes", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX shell fixture")
+		}
+		_, err := testhelper.SeedProviderIndex(testhelper.ProfileEnv(home))
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoT().Setenv("DEVEX_SKIP_PLUGIN_DOWNLOAD", "true")
+
+		pluginDir := sdk.PathsForHome(home).Plugins()
+		Expect(os.MkdirAll(pluginDir, 0o755)).To(Succeed())
+		pluginPath := filepath.Join(pluginDir, "devex-plugin-package-manager-localpm")
+		script := `#!/bin/sh
+if [ "$1" = "--plugin-info" ]; then
+  printf '{"api_version":2,"name":"package-manager-localpm","version":"0.1.0","description":"local","provides":["localpm"],"roles":["local-tools"],"schemas":["item","settings"],"commands":[]}'
+fi
+`
+		Expect(os.WriteFile(pluginPath, []byte(script), 0o755)).To(Succeed())
+
+		bootstrap.ReloadProvidersForTesting()
+		localApp := types.CrossPlatformApp{
+			Name: "Local Tool",
+			Role: "local-tools",
+			Install: []types.InstallOption{{
+				Provider: "localpm",
+				Config:   map[string]any{"packages": []string{"local-tool"}},
+			}},
+		}
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{localApp})).To(BeEmpty())
+		Expect(config.ClassifyInstallMethod("localpm")).To(Equal(config.MethodSupported))
+		Expect(types.ProviderHasRole("localpm", "local-tools")).To(BeTrue())
 		Expect(requests.Load()).To(BeZero())
 	})
 })

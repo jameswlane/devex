@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 // providerIndexTimeout bounds the one registry fetch a lookup may make when
@@ -24,6 +28,37 @@ const providerIndexMaxAge = time.Hour
 
 func init() {
 	providers.SetIndexLoader(loadProviderIndex)
+	providers.SetInstalledLoader(loadInstalledProviders)
+}
+
+func envBool(name string) bool {
+	v, ok := os.LookupEnv(name)
+	if !ok {
+		return false
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(v))
+	return err == nil && b
+}
+
+// loadInstalledProviders reads manifests from plugin binaries already present
+// in the user's plugin directory without creating directories or downloading
+// anything. This lets locally built provider plugins validate and install
+// before PluginBootstrap.Initialize runs.
+func loadInstalledProviders() (map[string]sdk.PluginMetadata, error) {
+	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return nil, err
+	}
+	dirs := devexpaths.ForHome(identity.HomeDir)
+	pluginDir := dirs.ReadPath(dirs.Plugins())
+	if _, err := os.Stat(pluginDir); err != nil {
+		return nil, nil
+	}
+	mgr := sdk.NewExecutableManager(pluginDir)
+	mgr.SetPluginFilter(security.PluginFilter(identity.HomeDir))
+	ctx, cancel := context.WithTimeout(context.Background(), providerIndexTimeout)
+	defer cancel()
+	return mgr.ListPluginsWithContext(ctx), nil
 }
 
 // loadProviderIndex returns the plugin manifests providers are read from: the
@@ -42,6 +77,7 @@ func loadProviderIndex() (map[string]sdk.PluginMetadata, error) {
 	cached := readCachedRegistry(cacheDir)
 	usable := len(providers.Build(cached.Plugins, nil)) > 0
 	if viper.GetBool("offline") || viper.GetBool("skip-plugin-download") ||
+		envBool("DEVEX_OFFLINE") || envBool("DEVEX_SKIP_PLUGIN_DOWNLOAD") ||
 		(usable && time.Since(cached.LastUpdated) < providerIndexMaxAge) {
 		return cached.Plugins, nil
 	}

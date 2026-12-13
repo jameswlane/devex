@@ -12,9 +12,9 @@ DevEx uses a modern, cross-platform configuration system that automatically dete
 DevEx follows the XDG Base Directory Specification for configuration storage:
 
 - **Default configs**: `~/.local/share/devex/config/`
-- **User overrides**: `~/.devex/`
+- **User overrides**: `~/.config/devex/config/`
 
-The system loads default configurations first, then applies any user overrides from the `~/.devex/` directory.
+The system loads default configurations first, then applies any user overrides from the `~/.config/devex/config/` directory.
 
 ## Configuration Files Overview
 
@@ -119,9 +119,8 @@ DevEx supports multiple installation methods per platform:
 name: "Node.js LTS"
 description: "JavaScript runtime environment"
 category: "Programming Languages"
+role: runtimes
 default: true
-depends_on:
-  - mise
 install:
   - provider: mise
     mise:
@@ -135,8 +134,7 @@ install:
 name: "Python 3.11"
 description: "Python programming language"
 category: "Programming Languages"
-depends_on:
-  - mise
+role: runtimes
 hooks:
   post_install:
     - shell: "pip install --upgrade pip"
@@ -152,12 +150,9 @@ install:
 ```yaml
 # environments/fonts/jetbrains-mono.yaml
 name: "JetBrains Mono"
-description: "A typeface for developers"
 method: "url"
 url: "https://download.jetbrains.com/fonts/JetBrainsMono-2.304.zip"
 destination: "~/.local/share/fonts/"
-post_install:
-  - shell: "fc-cache -fv"
 ```
 
 ### Programming Language Management

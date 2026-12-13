@@ -469,10 +469,9 @@ type XFCEPlugin struct {
     *sdk.BasePlugin
 }
 
-// Core interface implementation
-func (p *XFCEPlugin) Execute(command string, args []string) error
-func (p *XFCEPlugin) GetInfo() sdk.PluginInfo
-func (p *XFCEPlugin) IsCompatible() bool
+// Protocol v2 sdk.RequestHandler implementation
+func (p *XFCEPlugin) Info() sdk.PluginInfo
+func (p *XFCEPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error)
 ```
 
 ### Testing

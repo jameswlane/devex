@@ -1,7 +1,7 @@
 # DevEx Desktop GNOME Plugin
 
 [![License](https://img.shields.io/github/license/jameswlane/devex)](https://github.com/jameswlane/devex/blob/main/LICENSE)
-[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/plugins/desktop-gnome)
+[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-gnome)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
 A DevEx plugin for configuring and managing the GNOME desktop environment, providing comprehensive configuration management for the modern, elegant GNOME Shell experience.
@@ -454,7 +454,7 @@ Optional Commands:
 
 ### Building the Plugin
 ```bash
-cd packages/plugins/desktop-gnome
+cd packages/desktop-gnome
 
 # Build plugin binary
 task build
@@ -475,10 +475,9 @@ type GNOMEPlugin struct {
     *sdk.BasePlugin
 }
 
-// Core interface implementation
-func (p *GNOMEPlugin) Execute(command string, args []string) error
-func (p *GNOMEPlugin) GetInfo() sdk.PluginInfo
-func (p *GNOMEPlugin) IsCompatible() bool
+// Protocol v2 sdk.RequestHandler implementation
+func (p *GNOMEPlugin) Info() sdk.PluginInfo
+func (p *GNOMEPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error)
 ```
 
 ### Testing

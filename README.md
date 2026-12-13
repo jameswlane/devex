@@ -12,8 +12,8 @@ This is a modern monorepo containing:
 - **🔧 CLI Tool** (`apps/cli/`) - Enterprise Go CLI with Cobra + Viper architecture
 - **🌐 Website** (`apps/web/`) - Marketing site at [devex.sh](https://devex.sh)
 - **📚 Documentation** (`apps/docs/`) - Technical documentation with MDX
-- **🔌 Plugin System** (`packages/plugins/`) - 36 modular plugins for package managers and desktop environments
-- **📦 Shared SDK** (`packages/shared/`) - Common plugin development framework
+- **🔌 Plugin System** (`packages/package-manager-*`, `packages/desktop-*`, `packages/tool-*`, `packages/system-setup`) - Modular Go plugins for package managers, desktop environments, and tools
+- **📦 Shared SDK** (`packages/plugin-sdk/`) - Common plugin development framework and `sdktest` harness
 
 ## ✨ Key Features
 
@@ -249,21 +249,20 @@ prettier --write "**/*.{yaml,md}"
 devex/
 ├── apps/
 │   ├── cli/                    # DevEx CLI tool (Go)
-│   │   ├── cmd/               # Cobra command definitions
-│   │   ├── pkg/               # Public packages
-│   │   ├── internal/          # Private application code
+│   │   ├── cmd/               # Entry point (main.go)
+│   │   ├── internal/          # Application packages (commands, config, installers, providers, ...)
 │   │   ├── config/            # Default YAML configurations
 │   │   └── Taskfile.yml       # CLI-specific tasks
 │   ├── web/                   # Marketing website (Next.js)
-│   └── docs/                  # Documentation site (MDX)
+│   ├── docs/                  # Documentation site (Fumadocs + MDX)
+│   ├── registry/              # Plugin registry API (Next.js + Prisma)
+│   └── get/                   # Static installation scripts
 ├── packages/
-│   ├── plugins/               # Plugin system (36 plugins)
-│   │   ├── package-manager-*/ # Package manager plugins
-│   │   ├── desktop-*/         # Desktop environment plugins
-│   │   ├── tool-*/           # Development tool plugins
-│   │   └── system-setup/     # System configuration plugin
-│   └── shared/
-│       └── plugin-sdk/       # Common plugin development framework
+│   ├── plugin-sdk/            # Common plugin development framework & sdktest
+│   ├── package-manager-*/     # Package manager plugins
+│   ├── desktop-*/             # Desktop environment plugins
+│   ├── tool-*/                # Development tool plugins
+│   └── system-setup/          # System configuration plugin
 ├── scripts/                   # Build and release automation
 ├── .github/                   # GitHub Actions workflows
 ├── lefthook.yml              # Git hooks configuration

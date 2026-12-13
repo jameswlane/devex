@@ -1,7 +1,7 @@
 # DevEx Desktop COSMIC Plugin
 
 [![License](https://img.shields.io/github/license/jameswlane/devex)](https://github.com/jameswlane/devex/blob/main/LICENSE)
-[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/plugins/desktop-cosmic)
+[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-cosmic)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
 A DevEx plugin for configuring and managing the COSMIC desktop environment, providing next-generation desktop experience from System76 built on Rust and modern technologies.
@@ -366,7 +366,7 @@ Optional Components:
 
 ### Building the Plugin
 ```bash
-cd packages/plugins/desktop-cosmic
+cd packages/desktop-cosmic
 
 # Build plugin binary
 task build
@@ -387,10 +387,9 @@ type CosmicPlugin struct {
     *sdk.BasePlugin
 }
 
-// Core interface implementation
-func (p *CosmicPlugin) Execute(command string, args []string) error
-func (p *CosmicPlugin) GetInfo() sdk.PluginInfo
-func (p *CosmicPlugin) IsCompatible() bool
+// Protocol v2 sdk.RequestHandler implementation
+func (p *CosmicPlugin) Info() sdk.PluginInfo
+func (p *CosmicPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error)
 ```
 
 ### Testing
