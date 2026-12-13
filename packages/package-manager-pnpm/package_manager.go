@@ -676,11 +676,15 @@ func isPackageSatisfied(installed map[string]string, pkg, version string) bool {
 	if !ok {
 		return false
 	}
-	if version == "" || version == "latest" {
+	if !exactVersionRegex.MatchString(version) {
+		// A range or dist-tag was resolved by the package manager at install
+		// time; whatever it installed satisfies it.
 		return true
 	}
-	return got == version
+	return got == strings.TrimPrefix(version, "v")
 }
+
+var exactVersionRegex = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$`)
 
 func buildPNPMArgs(subcommand string, settings PNPMSettings, includeRegistry bool, extra ...string) []string {
 	args := []string{subcommand, "-g"}
@@ -691,6 +695,15 @@ func buildPNPMArgs(subcommand string, settings PNPMSettings, includeRegistry boo
 	}
 	if dir := strings.TrimSpace(settings.GlobalDir); dir != "" {
 		args = append(args, "--global-dir", expandHomePath(dir))
+	}
+	if subcommand == "add" {
+		// pnpm skips dependency build scripts unless approved. The user asked
+		// for these packages, so their own postinstall scripts (Junie's
+		// launcher, for example) run as they would under npm.
+		for _, spec := range extra {
+			name, _ := splitPackageSpec(spec, "")
+			args = append(args, "--allow-build="+name)
+		}
 	}
 	args = append(args, extra...)
 	return args
@@ -724,6 +737,7 @@ func defaultPNPMHome() string {
 
 func (p *PNPMPlugin) ensurePNPMAvailable(settings PNPMSettings) error {
 	if _, err := exec.LookPath("pnpm"); err == nil {
+		ensureNodeOnPath()
 		return nil
 	}
 	var candidates []string
@@ -738,11 +752,43 @@ func (p *PNPMPlugin) ensurePNPMAvailable(settings PNPMSettings) error {
 		if hasExecutable(dir, "pnpm") {
 			prependToProcessPath([]string{dir})
 			if _, err := exec.LookPath("pnpm"); err == nil {
+				ensureNodeOnPath()
 				return nil
 			}
 		}
 	}
 	return fmt.Errorf("pnpm is not available on this system; install pnpm first (for example: devex install pnpm)")
+}
+
+// ensureNodeOnPath adds mise's shims when node is not on PATH yet, as right
+// after DevEx installed Node.js with mise in the same run: package lifecycle
+// scripts (Junie's postinstall, for example) run node.
+func ensureNodeOnPath() {
+	if _, err := exec.LookPath("node"); err == nil {
+		return
+	}
+	var dirs []string
+	if dir := strings.TrimSpace(os.Getenv("MISE_DATA_DIR")); dir != "" {
+		dirs = append(dirs, filepath.Join(dir, "shims"))
+	}
+	if runtime.GOOS == "windows" {
+		if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
+			dirs = append(dirs, filepath.Join(local, "mise", "shims"))
+		}
+	} else {
+		if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+			dirs = append(dirs, filepath.Join(xdg, "mise", "shims"))
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs, filepath.Join(home, ".local", "share", "mise", "shims"))
+		}
+	}
+	for _, dir := range dirs {
+		if hasExecutable(dir, "node") {
+			prependToProcessPath([]string{dir})
+			return
+		}
+	}
 }
 
 func prependToProcessPath(dirs []string) {
@@ -859,12 +905,19 @@ func (p *PNPMPlugin) runPNPMOutput(ctx context.Context, settings PNPMSettings, a
 
 func buildPNPMEnv(settings PNPMSettings) []string {
 	var overrides []string
+	home := strings.TrimSpace(os.Getenv("PNPM_HOME"))
 	if dir := strings.TrimSpace(settings.GlobalDir); dir != "" {
-		overrides = append(overrides, "PNPM_HOME="+expandHomePath(dir))
-	} else if strings.TrimSpace(os.Getenv("PNPM_HOME")) == "" {
-		if home := defaultPNPMHome(); home != "" {
+		home = expandHomePath(dir)
+		overrides = append(overrides, "PNPM_HOME="+home)
+	} else if home == "" {
+		if home = defaultPNPMHome(); home != "" {
 			overrides = append(overrides, "PNPM_HOME="+home)
 		}
+	}
+	if home != "" {
+		// pnpm refuses global installs (ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH)
+		// unless its global bin directory, $PNPM_HOME/bin, is on PATH.
+		overrides = append(overrides, "PATH="+filepath.Join(home, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	return mergeEnv(os.Environ(), overrides)
 }

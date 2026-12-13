@@ -79,7 +79,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(resp.Results[0].Item).To(Equal("TypeScript"))
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
-				{Args: []string{"add", "-g", "typescript@latest"}},
+				{Args: []string{"add", "-g", "--allow-build=typescript", "typescript@latest"}},
 			}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})
@@ -99,7 +99,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(resp.Results).To(HaveLen(1))
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
-				{Args: []string{"add", "-g", "--registry", "https://registry.example.test", "--global-dir", globalDir, "@google/gemini-cli@0.2.1"}},
+				{Args: []string{"add", "-g", "--registry", "https://registry.example.test", "--global-dir", globalDir, "--allow-build=@google/gemini-cli", "@google/gemini-cli@0.2.1"}},
 			}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})
@@ -122,6 +122,15 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(err.Error()).To(ContainSubstring("global_dir"))
 			Expect(recorder.Calls("pnpm")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
+		})
+	})
+
+	Describe("environment", func() {
+		It("puts the global_dir bin directory on PATH so pnpm accepts global installs", func() {
+			globalDir := filepath.Join(GinkgoT().TempDir(), "pnpm-global")
+			env := buildPNPMEnv(PNPMSettings{GlobalDir: globalDir})
+			Expect(env).To(ContainElement("PNPM_HOME=" + globalDir))
+			Expect(env).To(ContainElement(HavePrefix("PATH=" + filepath.Join(globalDir, "bin") + string(os.PathListSeparator))))
 		})
 	})
 
@@ -160,7 +169,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
-				{Args: []string{"add", "-g", "--registry", "https://registry.example.test", "typescript@latest", "@biomejs/biome@1.9.4"}},
+				{Args: []string{"add", "-g", "--registry", "https://registry.example.test", "--allow-build=typescript", "--allow-build=@biomejs/biome", "typescript@latest", "@biomejs/biome@1.9.4"}},
 			}))
 		})
 
@@ -190,6 +199,7 @@ var _ = Describe("package-manager-pnpm", func() {
 				Item(PNPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
 				Item(PNPMItem{ItemBase: sdk.ItemBase{ID: "Gemini CLI"}, Package: "@google/gemini-cli", Version: "0.2.1"}).
 				Item(PNPMItem{ItemBase: sdk.ItemBase{ID: "Pinned Mismatch"}, Package: "typescript", Version: "4.9.5"}).
+				Item(PNPMItem{ItemBase: sdk.ItemBase{ID: "Range"}, Package: "typescript", Version: "^5"}).
 				Item(PNPMItem{ItemBase: sdk.ItemBase{ID: "Missing"}, Package: "eslint"}).
 				Build()
 
@@ -199,6 +209,7 @@ var _ = Describe("package-manager-pnpm", func() {
 				{Item: "TypeScript", Status: sdk.StatusInstalled, Version: "5.8.3"},
 				{Item: "Gemini CLI", Status: sdk.StatusInstalled, Version: "0.2.1"},
 				{Item: "Pinned Mismatch", Status: sdk.StatusNotInstalled},
+				{Item: "Range", Status: sdk.StatusInstalled, Version: "5.8.3"},
 				{Item: "Missing", Status: sdk.StatusNotInstalled},
 			}))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
@@ -257,7 +268,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
 				{Args: []string{"ls", "-g", "--json"}},
-				{Args: []string{"add", "-g", "@google/gemini-cli@latest"}},
+				{Args: []string{"add", "-g", "--allow-build=@google/gemini-cli", "@google/gemini-cli@latest"}},
 			}))
 		})
 

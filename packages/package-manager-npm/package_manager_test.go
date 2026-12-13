@@ -217,6 +217,7 @@ var _ = Describe("package-manager-npm", func() {
 				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
 				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Gemini CLI"}, Package: "@google/gemini-cli", Version: "0.2.1"}).
 				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Pinned Mismatch"}, Package: "typescript", Version: "4.9.5"}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Range"}, Package: "typescript", Version: "^5"}).
 				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "Missing"}, Package: "eslint"}).
 				Build()
 
@@ -226,6 +227,7 @@ var _ = Describe("package-manager-npm", func() {
 				{Item: "TypeScript", Status: sdk.StatusInstalled, Version: "5.8.3"},
 				{Item: "Gemini CLI", Status: sdk.StatusInstalled, Version: "0.2.1"},
 				{Item: "Pinned Mismatch", Status: sdk.StatusNotInstalled},
+				{Item: "Range", Status: sdk.StatusInstalled, Version: "5.8.3"},
 				{Item: "Missing", Status: sdk.StatusNotInstalled},
 			}))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{

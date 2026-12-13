@@ -672,11 +672,15 @@ func isPackageSatisfied(installed map[string]string, pkg, version string) bool {
 	if !ok {
 		return false
 	}
-	if version == "" || version == "latest" {
+	if !exactVersionRegex.MatchString(version) {
+		// A range or dist-tag was resolved by the package manager at install
+		// time; whatever it installed satisfies it.
 		return true
 	}
-	return got == version
+	return got == strings.TrimPrefix(version, "v")
 }
+
+var exactVersionRegex = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$`)
 
 func buildNPMArgs(subcommand string, settings NPMSettings, includeRegistry bool, extra ...string) []string {
 	args := []string{subcommand, "-g"}
