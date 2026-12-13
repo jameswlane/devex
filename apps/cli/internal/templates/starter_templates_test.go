@@ -289,11 +289,16 @@ var _ = Describe("Shipped lifecycle templates", func() {
 				HaveField("Plugin", "package-manager-mise"),
 				HaveField("Command", "ensure-installed"),
 			))
-			for tool, spec := range map[string]string{"kubectl": "kubectl@1.37", "helm": "helm@4"} {
+			for tool, version := range map[string]string{"kubectl": "1.37", "helm": "4"} {
 				step := plannedStep(plan, tool)
 				Expect(step.DependsOn).To(Equal([]string{"ensure-mise"}))
 				Expect(step.Request.Plugin).To(Equal("package-manager-mise"))
-				Expect(step.Request.Args).To(Equal([]string{spec}))
+				// The mise plugin takes structured tools, never a packages list.
+				Expect(step.Request.Args).To(BeEmpty())
+				Expect(step.App.ProviderConfig).NotTo(HaveKey("packages"))
+				Expect(step.App.ProviderConfig).To(HaveKeyWithValue("tools", ConsistOf(
+					And(HaveKeyWithValue("tool", tool), HaveKeyWithValue("version", version)),
+				)))
 			}
 		})
 
