@@ -398,7 +398,7 @@ func (d *DockerInstaller) startDockerService(ctx context.Context, changes *sdk.C
 		runDir = systemdRunDir
 	}
 	if _, err := os.Stat(runDir); err != nil {
-		if d.commandExistsInSystemDirs("service") {
+		if sdk.CommandExists("service") {
 			return changes.Do(sdk.PlannedAction{
 				Kind:   sdk.ActionService,
 				Target: "docker",

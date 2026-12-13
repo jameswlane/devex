@@ -1037,6 +1037,18 @@ var _ = Describe("Template Runtime Planner", func() {
 		Expect(windowsFound).To(BeFalse())
 	})
 
+	It("rejects command_exists with an input reference so no input value is saved as a probe", func() {
+		probed := false
+		_, err := templates.EvaluateCondition(`command_exists(inputs.tool)`, templates.EvaluationContext{
+			Inputs:         map[string]any{"tool": "secret-tool"},
+			System:         map[string]string{"os": "linux"},
+			LookPath:       noCommandsOnPath,
+			OnCommandProbe: func(string, bool) { probed = true },
+		})
+		Expect(err).To(MatchError(ContainSubstring("command_exists takes a quoted command name")))
+		Expect(probed).To(BeFalse())
+	})
+
 	It("replays recorded command_exists probes and delegates unrecorded commands to the fallback", func() {
 		fallbackCalls := []string{}
 		fallback := func(file string) (string, error) {

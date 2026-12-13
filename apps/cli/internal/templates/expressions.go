@@ -179,6 +179,11 @@ func (p *conditionParser) parseFunction() (bool, error) {
 		if p.peek() == "" {
 			return false, fmt.Errorf("missing closing parenthesis for %s", name)
 		}
+		if name == "command_exists" && !strings.HasPrefix(p.peek(), "\"") {
+			// Probe results are saved with the run, so only a literal command
+			// name may be probed: never an input value, which may be sensitive.
+			return false, fmt.Errorf("command_exists takes a quoted command name, such as command_exists(\"dockerd\")")
+		}
 		arg, err := p.parseValue()
 		if err != nil {
 			return false, err
