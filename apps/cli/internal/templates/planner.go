@@ -173,9 +173,12 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 			continue
 		}
 
-		plannedStep, err := p.planStep(ctx, step, evalCtx, opts.ValidatePlugins)
+		plannedStep, include, err := p.planStep(ctx, step, evalCtx, opts.ValidatePlugins)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to plan step '%s': %w", step.ID, err)
+		}
+		if !include {
+			continue
 		}
 		planned = append(planned, plannedStep)
 	}
@@ -298,9 +301,9 @@ func (p *TemplatePlanner) systemFacts() map[string]string {
 	return facts
 }
 
-func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, error) {
+func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, bool, error) {
 	if err := validateOnError(step.OnError); err != nil {
-		return PlannedStep{}, err
+		return PlannedStep{}, false, err
 	}
 	result := PlannedStep{
 		Idempotent: step.Idempotent,
@@ -329,7 +332,7 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			MinPluginVersion: step.Plugin.MinVersion,
 		}
 		if err := validatePlannedPluginRequest(result.Request); err != nil {
-			return result, err
+			return result, false, err
 		}
 	case step.Shell != nil:
 		result.Type = StepTypeShell
@@ -341,7 +344,7 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			WorkingDir: interpolateString(step.Shell.WorkingDir, evalCtx),
 		}
 		if err := validatePlannedShellRequest(result.Request); err != nil {
-			return result, err
+			return result, false, err
 		}
 	case step.File != nil:
 		result.Type = StepTypeFile
@@ -356,7 +359,7 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			},
 		}
 		if err := validatePlannedFileRequest(result.Request); err != nil {
-			return result, err
+			return result, false, err
 		}
 	case step.Service != nil:
 		result.Type = StepTypeService
@@ -366,7 +369,7 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			Args:    []string{interpolateString(step.Service.Name, evalCtx)},
 		}
 		if err := validatePlannedServiceRequest(result.Request); err != nil {
-			return result, err
+			return result, false, err
 		}
 	case step.Group != nil:
 		result.Type = StepTypeGroup
@@ -378,16 +381,16 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			},
 		}
 	default:
-		return result, fmt.Errorf("step has no action")
+		return result, false, fmt.Errorf("step has no action")
 	}
 
 	if validatePlugins && stepTypeRequiresPlugin(result.Type) && result.Request.Plugin != "" && p.PluginAvailable != nil && !p.PluginAvailable(ctx, result.Request.Plugin) {
-		return result, fmt.Errorf("plugin '%s' is not available", result.Request.Plugin)
+		return result, false, fmt.Errorf("plugin '%s' is not available", result.Request.Plugin)
 	}
-	return result, nil
+	return result, true, nil
 }
 
-func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, step TemplateStepSpec, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, error) {
+func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, step TemplateStepSpec, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, bool, error) {
 	result.Type = StepTypeApp
 	action := step.App
 
@@ -395,14 +398,20 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 	switch {
 	case action.Ref != "":
 		if p.AppResolver == nil {
-			return result, fmt.Errorf("app resolver is required for app ref '%s'", action.Ref)
+			return result, false, fmt.Errorf("app resolver is required for app ref '%s'", action.Ref)
 		}
 		resolved, err := p.AppResolver.ResolveTemplateApp(action.Ref)
 		if err != nil {
-			return result, err
+			return result, false, err
 		}
 		if resolved == nil {
-			return result, fmt.Errorf("app ref '%s' resolved to nil", action.Ref)
+			return result, false, fmt.Errorf("app ref '%s' resolved to nil", action.Ref)
+		}
+		// A catalog app whose install options do not match this host platform
+		// resolves with an empty InstallMethod; skip the step so platform-specific
+		// fallbacks (such as a following plugin step) can still run.
+		if strings.TrimSpace(resolved.InstallMethod) == "" {
+			return PlannedStep{}, false, nil
 		}
 		app = resolved
 	case action.App != nil:
@@ -419,7 +428,7 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 	}
 	if err := app.Validate(); err != nil {
-		return result, err
+		return result, false, err
 	}
 
 	command := action.Command
@@ -441,16 +450,19 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		switch result.Request.Command {
 		case "install":
 		case "remove", "uninstall":
-			return result, &sdk.ManualRemovalRequiredError{Applications: []string{app.Name}}
+			return result, false, &sdk.ManualRemovalRequiredError{Applications: []string{app.Name}}
 		default:
-			return result, fmt.Errorf("app %s installs through a plugin step and supports only the install command, not %q", app.Name, result.Request.Command)
+			return result, false, fmt.Errorf("app %s installs through a plugin step and supports only the install command, not %q", app.Name, result.Request.Command)
 		}
 		name, args, err := types.ParsePluginCommand(app.InstallCommand)
 		if err != nil {
-			return result, err
+			return result, false, err
 		}
 		plugin = name
 		result.Request.Plugin, result.Request.Command, result.Request.Args = name, args[0], args[1:]
+		if minVer := types.PluginCommandMinVersion(app.InstallCommand); minVer != "" {
+			result.Request.MinPluginVersion = minVer
+		}
 	} else if len(result.Request.Args) == 0 {
 		if app.InstallCommand != "" {
 			result.Request.Args = splitInstallCommand(app.InstallCommand)
@@ -459,15 +471,15 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 	}
 	if err := ValidateStructuredStepArgs(result); err != nil {
-		return result, err
+		return result, false, err
 	}
 	if err := validatePlannedAppRequest(result.Request); err != nil {
-		return result, err
+		return result, false, err
 	}
 	if validatePlugins && p.PluginAvailable != nil && !p.PluginAvailable(ctx, plugin) {
-		return result, fmt.Errorf("plugin '%s' is not available", plugin)
+		return result, false, fmt.Errorf("plugin '%s' is not available", plugin)
 	}
-	return result, nil
+	return result, true, nil
 }
 
 // StepProvider returns the package-manager provider name for step when it

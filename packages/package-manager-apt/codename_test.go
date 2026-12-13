@@ -272,6 +272,7 @@ var _ = Describe("APT suite {codename} token resolution", func() {
 	})
 
 	It("accepts {codename} and rejects unknown tokens in ValidateAPTSource, and documents it in the schema", func() {
+		writeOSRelease("VERSION_CODENAME=noble\n")
 		valid := main.APTSource{
 			Name:           "docker",
 			URI:            "https://download.docker.com/linux/ubuntu",

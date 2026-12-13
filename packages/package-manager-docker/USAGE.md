@@ -60,7 +60,8 @@ devex install docker
 ```
 
 - **Debian and Ubuntu (and derivatives):** `devex install docker` installs `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, and `docker-compose-plugin` through `package-manager-apt` using Docker's deb822 repository and fingerprint-pinned signing key, and adds the invoking non-root user to the `docker` group in a `scope: system` `post_install` hook. `docker-ce`'s package maintainer script creates the `docker` group and enables/starts `docker.service`.
-- **Fedora, RHEL, Arch Linux, and openSUSE:** `devex install docker` runs `package-manager-docker ensure-installed --add-user`, which installs Docker Engine from Docker's dnf repository (or the distribution's packages on Arch/openSUSE), enables and starts `docker.service`, and adds the invoking non-root user to the `docker` group.
+- **Fedora, RHEL, and Arch Linux:** `devex install docker` runs `package-manager-docker ensure-installed --add-user`, which installs Docker Engine from Docker's dnf repository (or the distribution's packages on Arch Linux), enables and starts `docker.service`, and adds the invoking non-root user to the `docker` group.
+- **openSUSE:** `Docker` has no catalog option on openSUSE; run `package-manager-docker ensure-installed --add-user` directly (shipped lifecycle templates skip the catalog step and fall through to this plugin step, which installs via `zypper`, enables and starts `docker.service`, and adds the invoking non-root user to the `docker` group).
 
 Log out and back in afterwards to use `docker` without sudo.
 

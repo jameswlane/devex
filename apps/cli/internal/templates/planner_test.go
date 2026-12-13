@@ -601,7 +601,7 @@ var _ = Describe("Template Runtime Planner", func() {
 	})
 
 	It("plans built-in database lifecycle requests with non-interactive answers", func() {
-		planner := templates.TemplatePlanner{Manager: manager}
+		planner := templates.TemplatePlanner{Manager: manager, AppResolver: dockerTestAppResolver()}
 		inputs := templates.InputResolverOptions{
 			Answers: []string{
 				"databases=postgres,redis,mysql",
@@ -665,7 +665,7 @@ var _ = Describe("Template Runtime Planner", func() {
 	})
 
 	It("plans built-in factorio server lifecycle requests with non-interactive answers", func() {
-		planner := templates.TemplatePlanner{Manager: manager}
+		planner := templates.TemplatePlanner{Manager: manager, AppResolver: dockerTestAppResolver()}
 		inputs := templates.InputResolverOptions{
 			Answers:        []string{"container_name=devex-factorio", "server_port=34197"},
 			NonInteractive: true,
@@ -715,7 +715,7 @@ var _ = Describe("Template Runtime Planner", func() {
 	})
 
 	It("plans built-in server stack compose lifecycle requests with non-interactive answers", func() {
-		planner := templates.TemplatePlanner{Manager: manager}
+		planner := templates.TemplatePlanner{Manager: manager, AppResolver: dockerTestAppResolver()}
 		inputs := templates.InputResolverOptions{
 			Answers:        []string{"project_name=devex-server", "compose_file=docker-compose.yml"},
 			NonInteractive: true,

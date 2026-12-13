@@ -89,16 +89,23 @@ inputs:
     validation: *port
 lifecycle:
   install:
+    - id: docker-catalog
+      order: 5
+      description: Install Docker Engine from the DevEx catalog
+      if: (contains(inputs.components, "jupyter") || contains(inputs.components, "mlflow")) && platform("linux")
+      app:
+        ref: Docker
     - id: docker-engine
       order: 10
-      description: Install Docker Engine from the DevEx catalog and add the user to the docker group
+      depends_on:
+        - docker-catalog
+      description: Install Docker Engine from the system package manager and add the user to the docker group
       if: (contains(inputs.components, "jupyter") || contains(inputs.components, "mlflow")) && platform("linux")
-      shell:
-        command: devex
+      plugin:
+        name: package-manager-docker
+        command: ensure-installed
         args:
-          - install
-          - Docker
-          - --non-interactive
+          - --add-user
     - id: jupyter
       order: 20
       depends_on:

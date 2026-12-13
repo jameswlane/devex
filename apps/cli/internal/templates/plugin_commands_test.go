@@ -193,6 +193,13 @@ var _ = Describe("Shipped plugin commands", func() {
 				}
 				req.Options.DryRun = true
 				_, err = sdk.RunBinary(context.Background(), binary, req, nil, sdk.PluginRunOptions{Env: runEnv})
+				if err != nil && plugin == "package-manager-docker" && step.command == sdk.CommandEnsureInstalled &&
+					strings.Contains(err.Error(), "docker engine on Debian and Ubuntu is installed through the apt provider") {
+					// On Debian/Ubuntu without Docker installed yet, the preceding
+					// docker-catalog step owns installation via package-manager-apt,
+					// so ensure-installed intentionally refuses a fresh engine install.
+					continue
+				}
 				Expect(err).NotTo(HaveOccurred(), "dry run of %s %s %v (%s)", plugin, step.command, step.args, step.source)
 			}
 		}

@@ -239,14 +239,19 @@ inputs:
     required: true
 lifecycle:
   install:
+    - id: docker-catalog
+      order: 5
+      app:
+        ref: Docker
     - id: docker-engine
       order: 10
-      shell:
-        command: devex
+      depends_on:
+        - docker-catalog
+      plugin:
+        name: package-manager-docker
+        command: ensure-installed
         args:
-          - install
-          - Docker
-          - --non-interactive
+          - --add-user
     - id: postgres
       order: 20
       if: contains(inputs.databases, "postgres")

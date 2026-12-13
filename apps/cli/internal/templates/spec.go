@@ -649,6 +649,7 @@ func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error
 			ProviderConfig:     opt.Config,
 			CleanupFiles:       opt.CleanupFiles(),
 			Conflicts:          cross.Conflicts,
+			Verify:             opt.Verify,
 			SystemRequirements: opt.SystemRequirements,
 		})
 	}

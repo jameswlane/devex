@@ -112,8 +112,7 @@ fingerprint-pinned signing key, joining the single `apt-get update` batch;
 non-root user to the `docker` group. On Fedora, RHEL, and Arch Linux, the Docker
 plugin installs Docker Engine (`package-manager-docker ensure-installed
 --add-user`), following Docker's documented dnf install or Arch's own packages.
-The confirmation lists everything it will do, and if Docker is already installed
-and reachable, setup skips Docker. Each database runs as a container bound to
+The confirmation screen lists the `apt` package names and the post-install hook on Debian and Ubuntu (it does not list the deb822 repository or keyring actions), or the plugin's own action preview on Fedora, RHEL, and Arch Linux. If the `docker` executable already exists on `PATH`, setup treats Docker as installed and skips it (without checking whether the daemon is running or reachable). Each database runs as a container bound to
 `127.0.0.1` (`postgres16`, `mysql8`, `redis`, `mongodb`), defined by its
 `docker:` section in `config/applications/databases/`. If a container with that
 name already exists, setup leaves it as it is. Until you log out and back in,

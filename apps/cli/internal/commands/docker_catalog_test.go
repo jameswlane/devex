@@ -18,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -298,6 +299,49 @@ var _ = Describe("Docker application catalog", func() {
 
 		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(filepath.Join(bin, binary)))))
 	}, Entry("docker.io's CLI", "docker"), Entry("a daemon without the CLI", "dockerd"))
+
+	It("reports kept Docker data when structured apt uninstall reports all-absent while another Docker engine remains", func() {
+		if runtime.GOOS != "linux" {
+			Skip("Linux Docker Engine data")
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}))
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin)
+		homeDir := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), homeDir)
+
+		repo := mocks.NewMockRepository()
+		Expect(repo.AddApp("Docker")).To(Succeed())
+		recorder := &recordingProviderItemInstaller{
+			uninstallResp: sdk.Response{Results: []sdk.Result{{
+				Item:   "Docker",
+				Status: sdk.StatusNotInstalled,
+			}}},
+		}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(_ context.Context, method string) types.BaseInstaller {
+			if method == "apt" {
+				return recorder
+			}
+			return nil
+		}))
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context) error {
+			Fail("Docker data cleanup must not run while docker is still installed")
+			return nil
+		}))
+
+		settings := config.CrossPlatformSettings{
+			HomeDir:              homeDir,
+			ApplicationOverrides: []types.CrossPlatformApp{docker},
+		}
+		cmd := commands.NewUninstallCmd(repo, settings)
+		cmd.SetArgs([]string{"--app", "Docker", "--force", "--remove-docker-data"})
+		err := cmd.ExecuteContext(context.Background())
+
+		Expect(recorder.uninstallCalls).To(Equal(1))
+		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(filepath.Join(bin, "docker")))))
+	})
 
 	It("warns when Docker data removal does not apply to the selected application", func() {
 		repo := mocks.NewMockRepository()

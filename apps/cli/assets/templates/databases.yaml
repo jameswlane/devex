@@ -50,16 +50,23 @@ inputs:
     required: true
 lifecycle:
   install:
-    - id: docker-engine
-      order: 10
+    - id: docker-catalog
+      order: 5
       # yamllint disable-line rule:line-length
       if: contains(inputs.databases, "postgres") || contains(inputs.databases, "redis") || contains(inputs.databases, "mysql")
-      shell:
-        command: devex
+      app:
+        ref: Docker
+    - id: docker-engine
+      order: 10
+      depends_on:
+        - docker-catalog
+      # yamllint disable-line rule:line-length
+      if: contains(inputs.databases, "postgres") || contains(inputs.databases, "redis") || contains(inputs.databases, "mysql")
+      plugin:
+        name: package-manager-docker
+        command: ensure-installed
         args:
-          - install
-          - Docker
-          - --non-interactive
+          - --add-user
     - id: postgres
       order: 20
       depends_on:

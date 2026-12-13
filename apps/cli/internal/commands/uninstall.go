@@ -762,11 +762,13 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 		}
 
-		if installed && removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
+		if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
 			if remaining := remainingDockerEngine(); remaining != "" {
 				failures = append(failures, fmt.Errorf("%s: Docker data was kept: %s is still installed after the uninstall, so another Docker engine (such as docker.io) may own /var/lib/docker; remove it, then delete /var/lib/docker and /var/lib/containerd yourself", app.Name, remaining))
-			} else if err := removeDockerDataFiles(ctx); err != nil {
-				failures = append(failures, fmt.Errorf("%s: packages removed but Docker data cleanup failed: %w; retry with sudo rm -rf -- /var/lib/docker /var/lib/containerd", app.Name, err))
+			} else if installed {
+				if err := removeDockerDataFiles(ctx); err != nil {
+					failures = append(failures, fmt.Errorf("%s: packages removed but Docker data cleanup failed: %w; retry with sudo rm -rf -- /var/lib/docker /var/lib/containerd", app.Name, err))
+				}
 			}
 		}
 		removed[strings.ToLower(app.Name)] = true

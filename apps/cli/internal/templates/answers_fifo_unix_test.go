@@ -48,7 +48,7 @@ var _ = Describe("Answers from a stream", func() {
 
 		planner := templates.TemplatePlanner{
 			Manager:     templates.NewTemplateManager(GinkgoT().TempDir()),
-			AppResolver: testAppResolver{},
+			AppResolver: dockerTestAppResolver(),
 			System:      map[string]string{"os": "linux"},
 		}
 		plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
@@ -57,6 +57,6 @@ var _ = Describe("Answers from a stream", func() {
 		})
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(stepIDs(plan)).To(Equal([]string{"docker-engine", "postgres", "redis"}))
+		Expect(stepIDs(plan)).To(Equal([]string{"docker-catalog", "docker-engine", "postgres", "redis"}))
 	})
 })

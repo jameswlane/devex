@@ -299,6 +299,9 @@ func (e PluginStepExecutor) effectivePluginSettings(pluginName string) map[strin
 }
 
 func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templates.PlannedStep) (Compensation, error) {
+	if appStepAlreadyInstalled(step) {
+		return Compensation{Kind: "noop"}, nil
+	}
 	manual := Compensation{Kind: "manual", Manual: "Inspect changes from " + step.ID + "; package dependencies, hooks and external effects require manual recovery"}
 	if step.Request.Plugin != "package-manager-apt" || step.Request.Command != "install" || len(step.Request.Args) != 1 || !aptPackageName.MatchString(step.Request.Args[0]) {
 		return manual, nil

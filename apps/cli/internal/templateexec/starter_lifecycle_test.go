@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
-	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -14,23 +15,15 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-type recordingShellExecutor struct {
-	mu    sync.Mutex
-	calls [][]string
-	order *[]string
-}
+type staticAppResolver map[string]*types.AppConfig
 
-func (r *recordingShellExecutor) ExecuteStep(_ context.Context, step templates.PlannedStep) (map[string]any, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.calls = append(r.calls, append([]string{step.Request.Command}, step.Request.Args...))
-	if r.order != nil {
-		*r.order = append(*r.order, step.ID)
-	}
-	return map[string]any{"status": "ok"}, nil
+func (r staticAppResolver) ResolveTemplateApp(ref string) (*types.AppConfig, error) {
+	return r[ref], nil
 }
 
 // The shipped starters run end to end against a recording plugin executor and
@@ -40,23 +33,36 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 	var (
 		store    *state.BoltStore
 		plugins  *recordingPluginExecutor
-		shells   *recordingShellExecutor
-		runtime  *templateexec.ExecutionRuntime
+		execRT   *templateexec.ExecutionRuntime
+		pathDir  string
 		planWith func(id string, action templates.LifecycleAction, goos string, answers []string, known map[string]templates.ResourceDeclaration) templates.ExecutionPlan
 	)
 
 	BeforeEach(func() {
+		homeDir := GinkgoT().TempDir()
+		pathDir = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), homeDir)
+		GinkgoT().Setenv("PATH", pathDir)
+
 		var err error
 		store, err = state.OpenBoltStore(filepath.Join(GinkgoT().TempDir(), "state.db"), 0o600)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(store.Close)
 		plugins = &recordingPluginExecutor{}
-		shells = &recordingShellExecutor{}
-		runtime = templateexec.NewExecutionRuntime(store, plugins)
-		runtime.Executors[templates.StepTypeShell] = shells
+		execRT = templateexec.NewExecutionRuntime(store, plugins)
+		dockerApp := &types.AppConfig{
+			BaseConfig:    types.BaseConfig{Name: "Docker", Category: "Development Tools"},
+			InstallMethod: "apt",
+			Packages:      []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
+			Verify:        types.Verify{Binary: "docker"},
+			ProviderConfig: map[string]any{
+				"packages": []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
+			},
+		}
 		planWith = func(id string, action templates.LifecycleAction, goos string, answers []string, known map[string]templates.ResourceDeclaration) templates.ExecutionPlan {
 			planner := templates.TemplatePlanner{
 				Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
+				AppResolver:     staticAppResolver{"Docker": dockerApp},
 				PluginAvailable: func(context.Context, string) bool { return true },
 				System:          map[string]string{"os": goos},
 			}
@@ -73,8 +79,7 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 
 	execute := func(plan templates.ExecutionPlan) *templateexec.ExecutionResult {
 		plugins.calls = nil
-		shells.calls = nil
-		result, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{Concurrency: 4})
+		result, err := execRT.Execute(context.Background(), plan, templateexec.ExecuteOptions{Concurrency: 4})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.StepsExecuted).To(Equal(len(plan.Steps)))
 		return result
@@ -119,14 +124,14 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 	}
 
 	It("runs the data science containers and maintains the recorded image", func() {
-		var stepOrder []string
-		shells.order = &stepOrder
 		install := execute(planWith("data-science", templates.LifecycleInstall, "linux", []string{"components=jupyter,mlflow", "notebook_stack=datascience", "jupyter_port=9999"}, nil))
-		Expect(shells.calls).To(Equal([][]string{{"devex", "install", "Docker", "--non-interactive"}}))
-		Expect(stepOrder).To(Equal([]string{"docker-engine"}), "Docker Engine must be installed from the catalog before any container starts")
-		Expect(callsOf()).To(ContainElement(
+		Expect(callsOf()).To(ContainElements(
+			[]string{"package-manager-apt", "install", "Docker"},
+			[]string{"package-manager-docker", "ensure-installed", "add_user=true"},
 			[]string{"package-manager-docker", "install", "quay.io/jupyter/datascience-notebook:lab-4.6.6", "detach=true", "name=devex-jupyter", "port=127.0.0.1:9999:8888", "restart=unless-stopped", "volume=devex-jupyter-work:/home/jovyan/work"},
 		))
+		Expect(callsOf()[0]).To(Equal([]string{"package-manager-apt", "install", "Docker"}), "Docker catalog install must run before the readiness step")
+		Expect(callsOf()[1]).To(Equal([]string{"package-manager-docker", "ensure-installed", "add_user=true"}), "Docker Engine must be ready before any container starts")
 		known := recorded(install.RunID)
 		Expect(known).To(HaveKey("jupyter"))
 		Expect(known).To(HaveKey("mlflow"))
@@ -149,6 +154,18 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 			[]string{"package-manager-docker", "uninstall", "devex-mlflow", "force=true"},
 			[]string{"package-manager-docker", "uninstall", "devex-jupyter", "force=true"},
 		))
+	})
+
+	It("skips the Docker catalog step when docker is already on PATH and falls through to the plugin readiness step", func() {
+		binary := "docker"
+		if runtime.GOOS == "windows" {
+			binary = "docker.exe"
+		}
+		Expect(os.WriteFile(filepath.Join(pathDir, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+
+		execute(planWith("data-science", templates.LifecycleInstall, "linux", []string{"components=jupyter"}, nil))
+		Expect(callsOf()).NotTo(ContainElement([]string{"package-manager-apt", "install", "Docker"}))
+		Expect(callsOf()[0]).To(Equal([]string{"package-manager-docker", "ensure-installed", "add_user=true"}))
 	})
 
 	It("installs and removes the pinned DevOps tools through mise", func() {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 
@@ -435,7 +436,28 @@ func (e PluginStepExecutor) isStructuredCatalogStep(ctx context.Context, step te
 	return installers.UsesStructuredProviderItemForExecutor(ctx, e.PluginExecutor, provider, step.App.ProviderConfig)
 }
 
+func appStepAlreadyInstalled(step templates.PlannedStep) bool {
+	if step.Type != templates.StepTypeApp || step.App == nil {
+		return false
+	}
+	isInstall := step.Request.Command == sdk.CommandInstall ||
+		step.Request.Command == sdk.CommandEnsureInstalled ||
+		step.App.InstallMethod == types.InstallMethodPlugin
+	if !isInstall {
+		return false
+	}
+	opt := types.InstallOption{
+		Verify: step.App.Verify,
+		Config: step.App.ProviderConfig,
+		Hooks:  types.Hooks{PostInstall: step.App.PostInstall},
+	}
+	return presence.BinaryInstalled(opt)
+}
+
 func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
+	if appStepAlreadyInstalled(step) {
+		return map[string]any{"skipped": "already installed"}, nil
+	}
 	if e.PluginExecutor == nil {
 		return nil, fmt.Errorf("plugin executor is required")
 	}

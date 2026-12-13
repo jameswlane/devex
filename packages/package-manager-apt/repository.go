@@ -478,7 +478,7 @@ func (a *APTInstaller) validateAndDedupeSources(sources []APTSource, defaultArch
 		if err != nil {
 			return nil, err
 		}
-		if err := a.validateAPTSource(src, false); err != nil {
+		if err := a.validateAPTSource(src); err != nil {
 			return nil, err
 		}
 		if existing, ok := seen[src.Name]; ok {
