@@ -42,6 +42,7 @@ const (
 
 type TemplateRun struct {
 	Fingerprint      string                  `json:"fingerprint,omitempty"`
+	CommandProbes    map[string]bool         `json:"command_probes,omitempty"`
 	ResumeOf         string                  `json:"resume_of,omitempty"`
 	Source           string                  `json:"source,omitempty"`
 	ApplicationNames []string                `json:"application_names,omitempty"`

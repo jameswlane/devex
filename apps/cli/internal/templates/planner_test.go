@@ -1001,6 +1001,68 @@ var _ = Describe("Template Runtime Planner", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stepIDs(presentPlan)).To(Equal([]string{"when-present"}))
 		Expect(plannedStep(presentPlan, "when-present").DependsOn).To(BeEmpty())
+		Expect(absentPlan.CommandProbes).To(Equal(map[string]bool{"dockerd": false}))
+		Expect(presentPlan.CommandProbes).To(Equal(map[string]bool{"dockerd": true}))
+	})
+
+	It("finds executables in injected system binary directories after LookPath fails, except on Windows", func() {
+		sbinDir := GinkgoT().TempDir()
+		dockerdPath := filepath.Join(sbinDir, "dockerd")
+		Expect(os.WriteFile(dockerdPath, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		nonExecPath := filepath.Join(sbinDir, "not-exec")
+		Expect(os.WriteFile(nonExecPath, []byte("plain file\n"), 0o644)).To(Succeed())
+
+		found, err := templates.EvaluateCondition(`command_exists("dockerd")`, templates.EvaluationContext{
+			System:           map[string]string{"os": "linux"},
+			LookPath:         noCommandsOnPath,
+			SystemBinaryDirs: []string{sbinDir},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+
+		notExec, err := templates.EvaluateCondition(`command_exists("not-exec")`, templates.EvaluationContext{
+			System:           map[string]string{"os": "linux"},
+			LookPath:         noCommandsOnPath,
+			SystemBinaryDirs: []string{sbinDir},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(notExec).To(BeFalse())
+
+		windowsFound, err := templates.EvaluateCondition(`command_exists("dockerd")`, templates.EvaluationContext{
+			System:           map[string]string{"os": "windows"},
+			LookPath:         noCommandsOnPath,
+			SystemBinaryDirs: []string{sbinDir},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(windowsFound).To(BeFalse())
+	})
+
+	It("replays recorded command_exists probes and delegates unrecorded commands to the fallback", func() {
+		fallbackCalls := []string{}
+		fallback := func(file string) (string, error) {
+			fallbackCalls = append(fallbackCalls, file)
+			if file == "git" || file == "dockerd" {
+				return "/usr/sbin/" + file, nil
+			}
+			return "", exec.ErrNotFound
+		}
+
+		replay := templates.ReplayLookPath(map[string]bool{
+			"dockerd": false,
+			"podman":  true,
+		}, fallback)
+
+		_, err := replay("dockerd")
+		Expect(err).To(MatchError(exec.ErrNotFound))
+
+		gotPodman, err := replay("podman")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gotPodman).To(Equal("podman"))
+
+		gotGit, err := replay("git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gotGit).To(Equal("/usr/sbin/git"))
+		Expect(fallbackCalls).To(Equal([]string{"git"}))
 	})
 })
 

@@ -2,16 +2,93 @@ package templates
 
 import (
 	"fmt"
+	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
+// defaultSystemBinaryDirs lists standard Unix system binary directories that a
+// non-root user's PATH often omits (for example /usr/sbin/dockerd from
+// Debian's docker.io package).
+var defaultSystemBinaryDirs = []string{"/usr/local/sbin", "/usr/sbin", "/sbin"}
+
 type EvaluationContext struct {
-	Inputs    map[string]any
-	Resources map[string]ResourceDeclaration
-	System    map[string]string
-	LookPath  func(file string) (string, error)
+	Inputs           map[string]any
+	Resources        map[string]ResourceDeclaration
+	System           map[string]string
+	LookPath         func(file string) (string, error)
+	SystemBinaryDirs []string
+	OnCommandProbe   func(name string, exists bool)
+}
+
+// DefaultLookPath resolves file on PATH and, on non-Windows hosts, falls back
+// to the standard system binary directories (/usr/local/sbin, /usr/sbin, /sbin)
+// for bare command names.
+func DefaultLookPath(file string) (string, error) {
+	return lookupCommand(file, nil, nil, "")
+}
+
+// ReplayLookPath returns a LookPath function that replays recorded
+// command_exists results and delegates unrecorded names to fallback (or
+// DefaultLookPath when fallback is nil).
+func ReplayLookPath(recorded map[string]bool, fallback func(string) (string, error)) func(string) (string, error) {
+	if fallback == nil {
+		fallback = DefaultLookPath
+	}
+	if len(recorded) == 0 {
+		return fallback
+	}
+	snapshot := maps.Clone(recorded)
+	return func(file string) (string, error) {
+		if exists, ok := snapshot[file]; ok {
+			if exists {
+				return file, nil
+			}
+			return "", exec.ErrNotFound
+		}
+		return fallback(file)
+	}
+}
+
+func lookupCommand(name string, lookPath func(string) (string, error), fallbackDirs []string, systemOS string) (string, error) {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+		if fallbackDirs == nil {
+			fallbackDirs = defaultSystemBinaryDirs
+		}
+	}
+	if found, err := lookPath(name); err == nil {
+		return found, nil
+	}
+	if runtime.GOOS == "windows" || systemOS == "windows" || len(fallbackDirs) == 0 || hasPathSeparator(name) {
+		return "", exec.ErrNotFound
+	}
+	for _, dir := range fallbackDirs {
+		if dir == "" {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		if isExecutableFile(candidate) {
+			return candidate, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
+func hasPathSeparator(name string) bool {
+	return strings.ContainsAny(name, `/\`) || name == "." || name == ".."
+}
+
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	return info.Mode().Perm()&0o111 != 0
 }
 
 func EvaluateCondition(expr string, ctx EvaluationContext) (bool, error) {
@@ -241,12 +318,12 @@ func evalFunction(name string, args []any, ctx EvaluationContext) (bool, error) 
 		if name == "" {
 			return false, nil
 		}
-		lookPath := ctx.LookPath
-		if lookPath == nil {
-			lookPath = exec.LookPath
+		_, err := lookupCommand(name, ctx.LookPath, ctx.SystemBinaryDirs, ctx.System["os"])
+		found := err == nil
+		if ctx.OnCommandProbe != nil {
+			ctx.OnCommandProbe(name, found)
 		}
-		_, err := lookPath(name)
-		return err == nil, nil
+		return found, nil
 	default:
 		return false, fmt.Errorf("unsupported condition function '%s'", name)
 	}

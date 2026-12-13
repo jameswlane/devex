@@ -31,6 +31,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		installer := NewDockerPlugin()
 		installer.osReleasePath = path
 		installer.systemdRunDir = GinkgoT().TempDir()
+		installer.systemBinaryDirs = []string{}
 		return installer
 	}
 

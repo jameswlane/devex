@@ -4,12 +4,45 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+// defaultSystemBinaryDirs lists standard Unix system binary directories that a
+// non-root user's PATH often omits (for example /usr/sbin/dockerd from
+// Debian's docker.io package).
+var defaultSystemBinaryDirs = []string{"/usr/local/sbin", "/usr/sbin", "/sbin"}
+
+// commandExistsInSystemDirs reports whether name is found on PATH or, on
+// non-Windows hosts, in the standard system binary directories
+// (/usr/local/sbin, /usr/sbin, /sbin) for bare command names.
+func (d *DockerInstaller) commandExistsInSystemDirs(name string) bool {
+	if sdk.CommandExists(name) {
+		return true
+	}
+	if runtime.GOOS == "windows" || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	dirs := d.systemBinaryDirs
+	if dirs == nil {
+		dirs = defaultSystemBinaryDirs
+	}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
+}
 
 // handleEnsureInstalled installs Docker Engine if not present (or installs containers if items are provided).
 func (d *DockerInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
@@ -66,7 +99,7 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 	}
 	// A host with only the Docker CLI (such as docker-ce-cli) has no dockerd
 	// to start, so it gets the engine installed.
-	if d.isDockerAvailable() && sdk.CommandExists("dockerd") {
+	if d.isDockerAvailable() && d.commandExistsInSystemDirs("dockerd") {
 		if !describing {
 			d.logger.Printf("Docker is installed but daemon is not running. Starting Docker service...\n")
 		}
@@ -81,7 +114,11 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 			}
 			return nil
 		}
-		if !d.waitForDockerDaemon(ctx) {
+		wait := d.waitForDaemon
+		if wait == nil {
+			wait = d.waitForDockerDaemon
+		}
+		if !wait(ctx) {
 			return fmt.Errorf("docker is installed but its daemon did not start; check `systemctl status docker` and `journalctl -u docker`")
 		}
 		d.logger.Success("Docker service started successfully")
@@ -361,7 +398,7 @@ func (d *DockerInstaller) startDockerService(ctx context.Context, changes *sdk.C
 		runDir = systemdRunDir
 	}
 	if _, err := os.Stat(runDir); err != nil {
-		if sdk.CommandExists("service") {
+		if d.commandExistsInSystemDirs("service") {
 			return changes.Do(sdk.PlannedAction{
 				Kind:   sdk.ActionService,
 				Target: "docker",

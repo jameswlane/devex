@@ -14,6 +14,8 @@ import (
 	"github.com/spf13/viper"
 )
 
+var resumeCommandLookPath func(string) (string, error)
+
 func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider) *cobra.Command {
 	var source string
 	var answers, answerFiles []string
@@ -79,7 +81,11 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 			return err
 		}
 		manager := templates.NewTemplateManager(home)
-		planner := templates.TemplatePlanner{Manager: manager, AppResolver: templates.NewAppResolver(settings.GetApplicationByName)}
+		planner := templates.TemplatePlanner{
+			Manager:     manager,
+			AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
+			LookPath:    templates.ReplayLookPath(run.CommandProbes, resumeCommandLookPath),
+		}
 		plan, err := planner.Plan(cmd.Context(), source, templates.PlanOptions{Action: run.Action, InputOptions: templates.InputResolverOptions{Answers: answers, AnswerFiles: answerFiles, NonInteractive: true}})
 		if err != nil {
 			return err

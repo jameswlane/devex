@@ -727,6 +727,42 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 		Expect(engineStep.Request.Args).To(Equal([]string{"--add-user"}))
 	})
 
+	It("skips docker-catalog on Debian when LookPath misses PATH but dockerd exists in an sbin directory", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:           "linux",
+			Distribution: "debian",
+			Version:      "12",
+			Architecture: "amd64",
+		}))
+
+		sbinDir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(sbinDir, "dockerd"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+
+		settings := loadEmbeddedDockerSettings()
+
+		planner := templates.TemplatePlanner{
+			Manager:          templates.NewTemplateManager(GinkgoT().TempDir()),
+			AppResolver:      templates.NewAppResolver(settings.GetApplicationByName),
+			PluginAvailable:  allPluginsAvailable,
+			System:           map[string]string{"os": "linux"},
+			LookPath:         noCommandsOnPath,
+			SystemBinaryDirs: []string{sbinDir},
+		}
+		plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
+			Action:          templates.LifecycleInstall,
+			InputOptions:    templates.InputResolverOptions{Answers: []string{"databases=postgres"}, NonInteractive: true},
+			ValidatePlugins: true,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(plan)).To(Equal([]string{"docker-engine", "postgres"}))
+		Expect(plan.SkippedSteps).To(BeEmpty())
+		Expect(plan.CommandProbes).To(Equal(map[string]bool{"dockerd": true}))
+
+		engineStep := plannedStep(plan, "docker-engine")
+		Expect(engineStep.DependsOn).To(BeEmpty())
+	})
+
 	It("omits the optional catalog step with a visible note and keeps docker-engine on pinned openSUSE", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{

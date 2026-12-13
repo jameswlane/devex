@@ -23,6 +23,7 @@ var _ = Describe("Docker Engine apt-family handling", func() {
 		installer := NewDockerPlugin()
 		installer.osReleasePath = release
 		installer.systemdRunDir = GinkgoT().TempDir()
+		installer.systemBinaryDirs = []string{}
 		return installer
 	}
 
@@ -56,6 +57,71 @@ var _ = Describe("Docker Engine apt-family handling", func() {
 			ContainSubstring("apt provider"),
 			ContainSubstring("without `dockerd`"),
 			ContainSubstring("sudo apt-get install docker-ce"),
+		)))
+		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+	})
+
+	It("starts a stopped Debian Docker engine when dockerd exists only in an sbin directory", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "docker", "systemctl", "id", "getent", "groupadd", "usermod")
+		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
+		recorder.Script("id", []string{"-nG", "devex-test-user"}, sdktest.Response{Stdout: "devex-test-user sudo\n"})
+
+		sbinDir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(sbinDir, "dockerd"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+
+		installer := newInstaller(writeRelease("ID=debian\nVERSION_CODENAME=bookworm\n"))
+		installer.systemBinaryDirs = []string{sbinDir}
+
+		desc, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(true))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(Equal([]sdk.PlannedAction{
+			{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"},
+			{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add devex-test-user to the group"},
+		}))
+
+		installer.waitForDaemon = func(ctx context.Context) bool {
+			recorder.Script("docker", []string{"info"}, sdktest.Response{})
+			return installer.isDockerDaemonRunning(ctx)
+		}
+
+		_, err = sdktest.RunProvider(context.Background(), installer, ensureInstalledReq(true))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		Expect(recorder.Calls("systemctl")).To(Equal([]sdktest.Call{{Args: []string{"enable", "--now", "docker.service"}, ElevationRequested: true}}))
+	})
+
+	It("ignores a non-executable dockerd file in an sbin directory", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "docker")
+		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
+
+		sbinDir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(sbinDir, "dockerd"), []byte("not executable\n"), 0o644)).To(Succeed())
+
+		installer := newInstaller(writeRelease("ID=debian\nVERSION_CODENAME=bookworm\n"))
+		installer.systemBinaryDirs = []string{sbinDir}
+
+		_, err := sdktest.RunProvider(context.Background(), installer, ensureInstalledReq(true))
+		Expect(err).To(MatchError(And(
+			ContainSubstring("apt provider"),
+			ContainSubstring("without `dockerd`"),
+		)))
+		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+	})
+
+	It("recognizes an sbin dockerd during remove-engine when docker-ce is not installed", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query")
+		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching docker-ce\n"})
+
+		sbinDir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(sbinDir, "dockerd"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+
+		installer := newInstaller(writeRelease("ID=debian\nVERSION_CODENAME=bookworm\n"))
+		installer.systemBinaryDirs = []string{sbinDir}
+
+		_, err := sdktest.RunProvider(context.Background(), installer, sdktest.NewRequest("remove-engine").Build())
+		Expect(err).To(MatchError(And(
+			ContainSubstring("dockerd is installed, but docker-ce"),
+			ContainSubstring("docker.io"),
 		)))
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})

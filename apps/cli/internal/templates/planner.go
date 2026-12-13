@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"runtime"
@@ -60,6 +61,7 @@ type ExecutionPlan struct {
 	CreatedAt       time.Time       `json:"created_at" yaml:"created_at"`
 	RawInputs       map[string]any  `json:"-" yaml:"-"`
 	SensitiveValues []string        `json:"-" yaml:"-"`
+	CommandProbes   map[string]bool `json:"-" yaml:"-"`
 }
 
 // SkippedStep records a step omitted during planning and why.
@@ -111,8 +113,15 @@ type TemplatePlanner struct {
 	// and runtime.GOARCH; tests use it to plan for other platforms.
 	System map[string]string
 	// LookPath overrides exec.LookPath for command_exists(...) conditions.
-	// When nil, exec.LookPath is used on the CLI's PATH.
+	// When nil, exec.LookPath is used on the CLI's PATH followed on non-Windows
+	// hosts by standard system binary directories (/usr/local/sbin, /usr/sbin,
+	// /sbin).
 	LookPath func(file string) (string, error)
+	// SystemBinaryDirs overrides the non-Windows system binary directories
+	// searched after LookPath for command_exists(...) conditions. When nil,
+	// default directories are searched only when LookPath is also nil, keeping
+	// injected LookPath overrides hermetic.
+	SystemBinaryDirs []string
 }
 
 type PlanOptions struct {
@@ -176,11 +185,21 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		now = p.Now
 	}
 
+	var commandProbes map[string]bool
+	recordCommandProbe := func(name string, exists bool) {
+		if commandProbes == nil {
+			commandProbes = make(map[string]bool)
+		}
+		commandProbes[name] = exists
+	}
+
 	evalCtx := EvaluationContext{
-		Inputs:    inputs,
-		Resources: opts.KnownResources,
-		System:    p.systemFacts(),
-		LookPath:  p.LookPath,
+		Inputs:           inputs,
+		Resources:        opts.KnownResources,
+		System:           p.systemFacts(),
+		LookPath:         p.LookPath,
+		SystemBinaryDirs: p.SystemBinaryDirs,
+		OnCommandProbe:   recordCommandProbe,
 	}
 
 	planned := make([]PlannedStep, 0, len(steps))
@@ -227,6 +246,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		Steps:           planned,
 		SkippedSteps:    skippedSteps,
 		CreatedAt:       createdAt,
+		CommandProbes:   commandProbes,
 	}, nil
 }
 
@@ -273,7 +293,13 @@ func (p *TemplatePlanner) requiredInputsOnlyUsedBySkippedSteps(ctx context.Conte
 		// The real resolution reports the error.
 		return nil
 	}
-	evalCtx := EvaluationContext{Inputs: inputs, Resources: resources, System: p.systemFacts(), LookPath: p.LookPath}
+	evalCtx := EvaluationContext{
+		Inputs:           inputs,
+		Resources:        resources,
+		System:           p.systemFacts(),
+		LookPath:         p.LookPath,
+		SystemBinaryDirs: p.SystemBinaryDirs,
+	}
 
 	var running, skipped []TemplateStepSpec
 	for _, step := range steps {
@@ -960,6 +986,7 @@ func cloneExecutionPlan(source ExecutionPlan) ExecutionPlan {
 	clone.Inputs = cloneAnyMap(source.Inputs)
 	clone.RawInputs = cloneAnyMap(source.RawInputs)
 	clone.SensitiveValues = append([]string(nil), source.SensitiveValues...)
+	clone.CommandProbes = maps.Clone(source.CommandProbes)
 	clone.Steps = make([]PlannedStep, len(source.Steps))
 	for index, step := range source.Steps {
 		clone.Steps[index] = clonePlannedStep(step)

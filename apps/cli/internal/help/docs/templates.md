@@ -144,7 +144,7 @@ Supported condition helpers:
 - `exists(value)`
 - `platform(os)`
 - `has_resource(step_id)`
-- `command_exists(name)`: true when `name` is found on `PATH` at plan time
+- `command_exists(name)`: true when `name` is found on `PATH` at plan time, or (on non-Windows hosts, for bare command names) in `/usr/local/sbin`, `/usr/sbin`, or `/sbin`. Recorded probe results are saved with the run and replayed by `devex runs resume` so host changes made during an interrupted run do not invalidate its plan fingerprint.
 - boolean operators: `&&`, `||`, `!`
 
 Interpolation supports:

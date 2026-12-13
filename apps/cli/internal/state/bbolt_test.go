@@ -596,6 +596,50 @@ func TestConfiguredDBPathUsesConventionalViperEnvOverride(t *testing.T) {
 	}
 }
 
+func TestBoltStoreRunCommandProbesAndLegacyRecord(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+
+	run := TemplateRun{
+		ID:              "run-with-probes",
+		TemplateID:      "databases",
+		TemplateVersion: "1.0.0",
+		Action:          templates.LifecycleInstall,
+		Fingerprint:     "hmac-sha256:abc",
+		CommandProbes:   map[string]bool{"dockerd": false},
+		Status:          RunStatusFailed,
+		StartedAt:       time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
+	}
+	if err := store.CreateRun(ctx, run); err != nil {
+		t.Fatalf("CreateRun() error = %v", err)
+	}
+	got, err := store.GetRun(ctx, "run-with-probes")
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if len(got.CommandProbes) != 1 || got.CommandProbes["dockerd"] {
+		t.Fatalf("GetRun().CommandProbes = %#v, want map[dockerd:false]", got.CommandProbes)
+	}
+
+	// Records persisted before command_probes existed must still load cleanly.
+	legacyJSON := `{"fingerprint":"hmac-sha256:legacy","id":"run-legacy","template_id":"databases","template_version":"1.0.0","action":"install","plan":{"id":"plan-legacy","template_id":"databases","action":"install","steps":[]},"status":"failed","started_at":"2026-01-01T12:00:00Z"}`
+	if err := store.db.Update(func(tx *bbolt.Tx) error {
+		return tx.Bucket(runsBucket).Put([]byte("run-legacy"), []byte(legacyJSON))
+	}); err != nil {
+		t.Fatalf("seed legacy record error = %v", err)
+	}
+	legacy, err := store.GetRun(ctx, "run-legacy")
+	if err != nil {
+		t.Fatalf("GetRun(legacy) error = %v", err)
+	}
+	if legacy.Fingerprint != "hmac-sha256:legacy" {
+		t.Fatalf("legacy.Fingerprint = %q, want hmac-sha256:legacy", legacy.Fingerprint)
+	}
+	if legacy.CommandProbes != nil {
+		t.Fatalf("legacy.CommandProbes = %#v, want nil", legacy.CommandProbes)
+	}
+}
+
 func runIDs(runs []TemplateRun) []string {
 	ids := make([]string, 0, len(runs))
 	for _, run := range runs {
