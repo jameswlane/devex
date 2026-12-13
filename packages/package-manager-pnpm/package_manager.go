@@ -787,7 +787,8 @@ func miseShimDirs(goos string, getenv func(string) string, home string) []string
 
 // ensureNodeOnPath adds mise's shims when node is not on PATH yet, as right
 // after DevEx installed Node.js with mise in the same run: package lifecycle
-// scripts (Junie's postinstall, for example) run node.
+// scripts (Junie's postinstall, for example) run node. It appends the shims
+// so a mise pnpm shim there never replaces the pnpm already found.
 func ensureNodeOnPath() {
 	if _, err := exec.LookPath("node"); err == nil {
 		return
@@ -796,9 +797,17 @@ func ensureNodeOnPath() {
 	dirs := miseShimDirs(runtime.GOOS, os.Getenv, home)
 	for _, dir := range dirs {
 		if hasExecutable(dir, "node") {
-			prependToProcessPath([]string{dir})
+			appendToProcessPath(dir)
 			return
 		}
+	}
+}
+
+func appendToProcessPath(dir string) {
+	if current := os.Getenv("PATH"); current != "" {
+		_ = os.Setenv("PATH", current+string(os.PathListSeparator)+dir)
+	} else {
+		_ = os.Setenv("PATH", dir)
 	}
 }
 

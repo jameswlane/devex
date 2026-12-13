@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 
@@ -345,6 +346,31 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(recorder.Calls("pnpm")).To(BeEmpty())
 		})
 	})
+	Describe("node discovery", func() {
+		It("adds mise's node without replacing the pnpm already on PATH", func() {
+			if runtime.GOOS == "windows" {
+				Skip("uses POSIX executable stubs")
+			}
+			stub := func(dir, name string) string {
+				Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+				path := filepath.Join(dir, name)
+				Expect(os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o700)).To(Succeed()) //nolint:gosec // test executable
+				return path
+			}
+			standalone := filepath.Join(GinkgoT().TempDir(), "pnpm-home")
+			shims := filepath.Join(GinkgoT().TempDir(), "shims")
+			want := stub(standalone, "pnpm")
+			stub(shims, "pnpm")
+			node := stub(shims, "node")
+			GinkgoT().Setenv("PATH", standalone)
+			GinkgoT().Setenv("MISE_SHIMS_DIR", shims)
+
+			Expect((&PNPMPlugin{}).ensurePNPMAvailable(PNPMSettings{})).To(Succeed())
+			Expect(exec.LookPath("pnpm")).To(Equal(want))
+			Expect(exec.LookPath("node")).To(Equal(node))
+		})
+	})
+
 	Describe("mise shim lookup", func() {
 		env := func(vars map[string]string) func(string) string {
 			return func(key string) string { return vars[key] }
