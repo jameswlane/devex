@@ -92,6 +92,39 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 		Expect(calls).To(Equal(1))
 	})
 
+	It("reads installed manifests only when the index does not declare a provider, and only once", func() {
+		installedCalls := 0
+		providers.SetIndexLoader(func() (map[string]sdk.PluginMetadata, error) {
+			return map[string]sdk.PluginMetadata{
+				"package-manager-fakepm": manifest("package-manager-fakepm", "package-manager", []string{"linux"}, []string{"fakepm"}, []string{"system-packages"}, nil),
+			}, nil
+		})
+		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+			installedCalls++
+			return map[string]sdk.PluginMetadata{
+				"package-manager-localpm": manifest("package-manager-localpm", "", nil, []string{"localpm"}, []string{"local-tools"}, nil),
+			}, nil
+		})
+		DeferCleanup(func() {
+			providers.SetInstalledLoader(nil)
+			providers.SetIndexLoader(nil)
+			providers.SetIndex(nil)
+			providers.SetInstalled(nil)
+		})
+
+		_, ok := providers.Lookup("fakepm")
+		Expect(ok).To(BeTrue())
+		Expect(providers.HasRole("fakepm", "system-packages")).To(BeTrue())
+		Expect(installedCalls).To(BeZero(), "a provider the index declares never runs the installed plugins")
+
+		Expect(providers.WithRole("local-tools")).To(Equal([]string{"localpm"}))
+		_, ok = providers.Lookup("localpm")
+		Expect(ok).To(BeTrue())
+		_, ok = providers.Lookup("typo")
+		Expect(ok).To(BeFalse())
+		Expect(installedCalls).To(Equal(1))
+	})
+
 	It("reads metadata.yaml files as manifests", func() {
 		dir := GinkgoT().TempDir()
 		Expect(os.MkdirAll(filepath.Join(dir, "package-manager-fakepm"), 0o750)).To(Succeed())

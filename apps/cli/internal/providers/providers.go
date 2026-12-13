@@ -165,13 +165,40 @@ func current() map[string]Provider {
 		state.index = index
 	}
 	state.loaded = true
-	if !state.installedLoaded && state.installedLoader != nil {
-		installed, _ := state.installedLoader()
-		state.installed = installed
-	}
-	state.installedLoaded = true
 	state.catalog = Build(state.index, state.installed)
 	return state.catalog
+}
+
+// find returns the provider declared under name. Before the plugin bootstrap
+// has reported the installed plugins, a name the registry index does not
+// declare may belong to a plugin installed only locally, so a miss reads the
+// installed manifests once and looks again. Names the index declares never
+// pay for running the installed plugins.
+func find(name string) (Provider, bool) {
+	p, ok := current()[name]
+	if ok || !loadInstalled() {
+		return p, ok
+	}
+	p, ok = current()[name]
+	return p, ok
+}
+
+// loadInstalled reads the installed manifests through the installed loader
+// unless they are already known. It reports whether the catalog changed.
+func loadInstalled() bool {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.pinned != nil || state.installedLoaded || state.installedLoader == nil {
+		return false
+	}
+	state.installedLoaded = true
+	installed, _ := state.installedLoader()
+	if len(installed) == 0 {
+		return false
+	}
+	state.installed = installed
+	state.catalog = nil
+	return true
 }
 
 // Build derives providers from registry manifests and installed manifests.
@@ -289,7 +316,7 @@ func sortedKeys[V any](m map[string]V) []string {
 // plugin package-manager-X, so a spelling that only matches case-folded
 // would validate and then find no plugin.
 func Lookup(name string) (Provider, bool) {
-	p, ok := current()[strings.TrimSpace(name)]
+	p, ok := find(strings.TrimSpace(name))
 	if strings.HasPrefix(p.Plugin, "tool-") {
 		return Provider{}, false
 	}
@@ -298,7 +325,7 @@ func Lookup(name string) (Provider, bool) {
 
 // VCSHost resolves a setup-only tool without making it a catalog installer.
 func VCSHost(name string) (Provider, bool) {
-	p, ok := current()[name]
+	p, ok := find(name)
 	return p, ok && p.Plugin == "tool-"+name && slices.Contains(p.Roles, "vcs-host")
 }
 
@@ -325,7 +352,7 @@ func Unknown(name string) error {
 
 // Roles returns the roles provider's plugin declares.
 func Roles(provider string) []string {
-	p := current()[strings.TrimSpace(provider)]
+	p, _ := find(strings.TrimSpace(provider))
 	return append([]string(nil), p.Roles...)
 }
 
@@ -339,6 +366,14 @@ func HasRole(provider, role string) bool {
 
 // WithRole returns the providers whose plugins declare role, sorted.
 func WithRole(role string) []string {
+	out := withRole(role)
+	if len(out) == 0 && loadInstalled() {
+		out = withRole(role)
+	}
+	return out
+}
+
+func withRole(role string) []string {
 	var out []string
 	for _, name := range sortedKeys(current()) {
 		if HasRole(name, role) {
