@@ -160,7 +160,7 @@ export function Hero() {
 				Choose GitHub or GitLab in <code>devex setup</code> to sign in, register
 				a public SSH key on Linux and configure Git credentials, or set{" "}
 				<code>stack.js-packages</code> to <code>npm</code> or <code>pnpm</code>{" "}
-				for global JavaScript CLIs.
+				for global JavaScript CLIs on Linux and macOS.
 			</p>
 		</section>
 	);

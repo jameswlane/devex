@@ -744,11 +744,14 @@ func findMiseShimsWithNPM() []string {
 }
 
 // miseShimDirs lists where mise keeps its shims, in mise's own order:
-// MISE_DATA_DIR, then XDG_DATA_HOME/mise on every platform, then the
-// platform default (%LOCALAPPDATA%\mise on Windows, ~/.local/share/mise
-// elsewhere).
+// MISE_SHIMS_DIR, then the shims dir under MISE_DATA_DIR, XDG_DATA_HOME/mise
+// on every platform, and the platform default (%LOCALAPPDATA%\mise on
+// Windows, ~/.local/share/mise elsewhere).
 func miseShimDirs(goos string, getenv func(string) string, home string) []string {
 	var dirs []string
+	if dir := strings.TrimSpace(getenv("MISE_SHIMS_DIR")); dir != "" {
+		dirs = append(dirs, dir)
+	}
 	if dir := strings.TrimSpace(getenv("MISE_DATA_DIR")); dir != "" {
 		dirs = append(dirs, filepath.Join(dir, "shims"))
 	}

@@ -49,7 +49,7 @@ stack:
   vcs-host: github
 ```
 
-Set `js-packages` to `npm` or `pnpm` to install global JavaScript CLIs (such as TypeScript or AI coding agents) through `package-manager-npm` or `package-manager-pnpm`. Choosing `npm` requires the `Node.js` catalog entry (installed through your configured `runtimes` provider); choosing `pnpm` installs `pnpm` via its official standalone installer and also needs `Node.js`, because the CLIs it installs run on `node`. Configure custom registries or global directories under [plugin settings](/docs/configuration/plugins#javascript-packages).
+On Linux and macOS, set `js-packages` to `npm` or `pnpm` to install global JavaScript CLIs (such as TypeScript or AI coding agents) through `package-manager-npm` or `package-manager-pnpm`. The catalog doesn't offer these options on Windows yet ([#985](https://github.com/jameswlane/devex/issues/985)), so apps there keep their other channels. Choosing `npm` requires the `Node.js` catalog entry (installed through your configured `runtimes` provider); choosing `pnpm` installs `pnpm` via its official standalone installer and also needs `Node.js`, because the CLIs it installs run on `node`. Configure custom registries or global directories under [plugin settings](/docs/configuration/plugins#javascript-packages).
 
 Use `github` or `gitlab`, or omit `vcs-host` to skip host configuration.
 Neither name is a catalog install provider. Use [plugin settings](/docs/configuration/plugins#git-hosts)

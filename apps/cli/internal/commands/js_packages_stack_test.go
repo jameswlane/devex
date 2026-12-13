@@ -81,6 +81,15 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 
 		homeDir = GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), homeDir)
+		// ProfileEnv leaves XDG_* alone; point them at this spec's home too, so
+		// specs neither share nor overwrite a real config.yaml.
+		GinkgoT().Setenv("XDG_CONFIG_HOME", filepath.Join(homeDir, ".config"))
+		GinkgoT().Setenv("XDG_DATA_HOME", filepath.Join(homeDir, ".local", "share"))
+		GinkgoT().Setenv("XDG_CACHE_HOME", filepath.Join(homeDir, ".cache"))
+		GinkgoT().Setenv("XDG_STATE_HOME", filepath.Join(homeDir, ".local", "state"))
+		for _, kind := range []string{"CONFIG", "DATA", "CACHE", "STATE"} {
+			GinkgoT().Setenv("DEVEX_"+kind+"_DIR", "")
+		}
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		GinkgoT().Setenv("PNPM_HOME", "")
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")

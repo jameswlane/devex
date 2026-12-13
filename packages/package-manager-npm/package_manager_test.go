@@ -381,6 +381,14 @@ var _ = Describe("package-manager-npm", func() {
 			}))
 		})
 
+		It("checks MISE_SHIMS_DIR before the data dirs", func() {
+			Expect(miseShimDirs("linux", env(map[string]string{"MISE_SHIMS_DIR": "S", "MISE_DATA_DIR": "D"}), "H")).To(Equal([]string{
+				"S",
+				filepath.Join("D", "shims"),
+				filepath.Join("H", ".local", "share", "mise", "shims"),
+			}))
+		})
+
 		It("falls back to the profile's AppData on Windows without LOCALAPPDATA", func() {
 			Expect(miseShimDirs("windows", env(nil), "H")).To(Equal([]string{
 				filepath.Join("H", "AppData", "Local", "mise", "shims"),
