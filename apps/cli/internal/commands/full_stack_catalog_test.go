@@ -133,11 +133,7 @@ var _ = Describe("Full-stack catalog applications", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(request.Packages).To(Equal([]string{pkg}))
 			if provider == "winget" {
-				if scope == "" {
-					Expect(request.Options).To(BeEmpty())
-				} else {
-					Expect(request.Options).To(Equal([]string{"--scope=" + scope}))
-				}
+				Expect(request.Options).To(Equal([]string{"--scope=" + scope}))
 				Expect(opt.UninstallCommand()).To(Equal(pkg))
 			} else {
 				Expect(opt.Config).To(HaveKeyWithValue("cask", true))
@@ -148,8 +144,8 @@ var _ = Describe("Full-stack catalog applications", func() {
 		},
 		Entry("Antigravity IDE on Windows", "windows", "Antigravity", "winget", "Google.AntigravityIDE", "user"),
 		Entry("VS Code on Windows", "windows", "Visual Studio Code", "winget", "Microsoft.VisualStudioCode", "user"),
-		Entry("Chrome on Windows", "windows", "Google Chrome", "winget", "Google.Chrome", ""),
-		Entry("Tailscale on Windows", "windows", "Tailscale", "winget", "Tailscale.Tailscale", ""),
+		Entry("Chrome on Windows", "windows", "Google Chrome", "winget", "Google.Chrome", "machine"),
+		Entry("Tailscale on Windows", "windows", "Tailscale", "winget", "Tailscale.Tailscale", "machine"),
 		Entry("VS Code on macOS", "darwin", "Visual Studio Code", "brew", "visual-studio-code", ""),
 		Entry("Chrome on macOS", "darwin", "Google Chrome", "brew", "google-chrome", ""),
 		Entry("Tailscale on macOS", "darwin", "Tailscale", "brew", "tailscale-app", ""),

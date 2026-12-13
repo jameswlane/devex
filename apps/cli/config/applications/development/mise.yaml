@@ -41,7 +41,8 @@ install:
       options:
         uninstall_command: |
           # Remove only the mise binaries; do not run `mise implode`, which deletes installed tools.
-          Remove-Item -Force -ErrorAction SilentlyContinue "$HOME\.local\bin\mise.exe", "$HOME\.local\bin\mise-shim.exe"
+          # Skip a binary that is already gone; report one that cannot be removed.
+          "$HOME\.local\bin\mise.exe", "$HOME\.local\bin\mise-shim.exe" | Where-Object { Test-Path $_ } | Remove-Item -Force -ErrorAction Stop
   # Alternative Windows channel: winget package jdx.mise.
   - provider: winget
     platforms: [windows]

@@ -93,6 +93,15 @@ Visual Studio Code and Google Chrome ship official options across Linux, macOS, 
 devex install "Visual Studio Code" "Google Chrome" --non-interactive
 ```
 
+On Windows, DevEx runs user-scope and machine-scope `winget` packages from different terminals, so install them in two runs:
+
+```powershell
+# Regular terminal
+devex install "Visual Studio Code" --non-interactive
+# Terminal opened with Run as administrator
+devex install "Google Chrome" --non-interactive
+```
+
 ## Smoke procedure
 
 Run this on a fresh Debian 12 or Ubuntu 24.04 VM. It needs `curl`, `git` and `unzip`, and sudo for the APT and Docker steps.

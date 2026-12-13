@@ -49,14 +49,12 @@ install:
     brew:
       packages: [tailscale-app]
       cask: true
-  # Machine-only installer. No --scope: from a regular terminal winget raises
-  # the UAC prompt itself, so it installs alongside user-scope apps. A
-  # --scope=machine run needs an elevated terminal, where DevEx refuses
-  # user-scope installs.
+  # Machine-only installer. DevEx fails without an elevated terminal.
   - provider: winget
     platforms: [windows]
     official: true
     winget:
       packages: [Tailscale.Tailscale]
       options:
+        flags: [--scope=machine]
         uninstall_command: Tailscale.Tailscale
