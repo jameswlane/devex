@@ -172,7 +172,7 @@ Run 'devex setup' to begin the guided installation process.`,
 				log.Info("Running in non-interactive automated mode")
 				if viper.IsSet("applications") {
 					installErr := executeInstallWithChannelPolicy(ctx, nil, nil, strings.TrimSpace(viper.GetString("channel")), true, verbose, viper.GetBool("dry-run"), repo, settings, cmd.OutOrStdout(), nil)
-					if installErr != nil || viper.GetBool("dry-run") {
+					if installErr != nil {
 						return installErr
 					}
 					if err := ctx.Err(); err != nil {

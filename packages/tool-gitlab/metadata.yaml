@@ -1,0 +1,51 @@
+# Plugin Metadata for GitLab
+name: tool-gitlab
+type: tool
+description: GitLab sign-in, SSH keys and Git credential setup for DevEx
+version: 0.1.0
+author: DevEx Team
+license: Apache-2.0
+# Repository Information
+repository: https://github.com/jameswlane/devex
+directory: packages/tool-gitlab
+# Platform Support
+platforms:
+  linux:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+  darwin:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+  windows:
+    distros: []
+    architectures:
+      - amd64
+# SDK Compatibility
+sdk_version: "1.0.0"
+api_version: 2
+# Protocol v2 Manifest
+provides:
+  - gitlab
+roles:
+  - vcs-host
+requires:
+  - GitLab CLI
+schemas:
+  - item
+  - settings
+# Dependencies & Conflicts
+dependencies: []
+conflicts: []
+supports:
+  auth: true
+  ssh_keys: true
+  git_credentials: true
+priority: 80
+tags:
+  - tool
+  - gitlab
+  - vcs

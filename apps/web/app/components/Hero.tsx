@@ -156,6 +156,10 @@ export function Hero() {
 				The installer will automatically detect your platform and install the
 				appropriate tools
 			</p>
+			<p className="mt-2 text-sm text-gray-600">
+				Choose GitHub or GitLab in <code>devex setup</code> to sign in, register
+				a public SSH key on Linux and configure Git credentials.
+			</p>
 		</section>
 	);
 }

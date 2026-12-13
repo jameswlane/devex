@@ -1,0 +1,18 @@
+# Using tool-gitlab
+
+Run `devex setup --dry-run` to inspect the plan. Use `devex setup` to apply it.
+
+1. `ensure-installed` checks for `glab` after catalog installation.
+2. `auth` checks `glab auth status`, then runs `glab auth login` on the terminal
+   only when necessary and verifies the result. GitLab CLI manages credentials.
+3. `ssh-key` compares the selected public key with account keys before upload.
+   The default title is `DevEx`.
+4. `setup-git` configures the HTTPS helper chain with `!glab auth git-credential` for each signed-in host.
+
+Unattended setup uses `auth-status` alone to check sign-in. If a host needs
+a login, run `glab auth login --hostname HOST` and repeat setup.
+
+Use the reported `devex undo` command while signed in. It removes keys added
+by that run and restores unchanged Git helper entries. Setup refuses to save
+arbitrary helper scripts that could contain credentials. Local keys remain.
+To sign out, run `glab auth logout --hostname HOST`.

@@ -83,6 +83,7 @@ func (m *SetupModel) installPlan() []planItem {
 	for _, item := range plan {
 		existing[dependencyKey(item.app.Name)] = true
 	}
+	plan = append(plan, m.hostRequirements(existing)...)
 	agentDeps, agentItems := m.expandAIAgentPlanItems(existing)
 	plan = append(plan, agentDeps...)
 	plan = append(plan, agentItems...)

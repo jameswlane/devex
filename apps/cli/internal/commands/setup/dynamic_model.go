@@ -291,7 +291,7 @@ func (m *DynamicSetupModel) CompletionError() error { return m.err }
 // executeAction executes an action asynchronously
 func (m *DynamicSetupModel) executeAction(step *types.SetupStep) tea.Cmd {
 	// Release the wizard terminal before the shared installation TUI takes over.
-	if step.Action != nil && step.Action.Type == types.ActionTypeInstall {
+	if step.Action != nil && (step.Action.Type == types.ActionTypeInstall || (step.Action.Type == types.ActionTypeConfigure && step.Action.Params["configure_git"] == true)) {
 		var actionErr error
 		return tea.Exec(&foregroundInstallation{run: func() {
 			actionErr = m.actionExecutor.Execute(m.ctx, step.Action, m.executor.GetState())

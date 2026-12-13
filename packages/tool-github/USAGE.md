@@ -1,0 +1,18 @@
+# Using tool-github
+
+Run `devex setup --dry-run` to inspect the plan. Use `devex setup` to apply it.
+
+1. `ensure-installed` checks for `gh` after catalog installation.
+2. `auth` checks `gh auth status`, then runs `gh auth login` on the terminal
+   only when necessary and verifies the result. GitHub CLI manages credentials.
+3. `ssh-key` compares the selected public key with account keys before upload.
+   The default title is `DevEx`.
+4. `setup-git` runs `gh auth setup-git --hostname HOST` for each signed-in host.
+
+Unattended setup uses `auth-status` alone to check sign-in. If a host needs
+a login, run `gh auth login --hostname HOST` and repeat setup.
+
+Use the reported `devex undo` command while signed in. It removes keys added
+by that run and restores unchanged Git helper entries. Setup refuses to save
+arbitrary helper scripts that could contain credentials. Local keys remain.
+To sign out, run `gh auth logout --hostname HOST`.

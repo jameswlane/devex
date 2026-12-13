@@ -46,6 +46,12 @@ func stackRows(settings config.CrossPlatformSettings) []stackRow {
 	}
 	var rows []stackRow
 	for _, role := range types.StarterRoles {
+		if role == "vcs-host" {
+			if hosts := types.ProvidersWithRole(role); len(hosts) > 0 {
+				rows = append(rows, stackRow{role: role, choices: append([]string{""}, hosts...)})
+			}
+			continue
+		}
 		if len(offered[role]) == 0 {
 			continue
 		}
@@ -149,6 +155,9 @@ func (m *SetupModel) renderStack() string {
 			cursor = cursorStyle.Render(">")
 		}
 		choice := stackChoiceLabel(m.selections.stack.Roles[row.role])
+		if row.role == "vcs-host" && m.selections.stack.Roles[row.role] == "" {
+			choice = "skip host setup"
+		}
 		s += fmt.Sprintf("%s %-16s %s\n", cursor, row.role, selectedStyle.Render(choice))
 	}
 	if len(m.selections.stack.Default) > 0 {

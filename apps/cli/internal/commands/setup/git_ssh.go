@@ -10,6 +10,12 @@ import (
 )
 
 func (m *SetupModel) renderSSHPreview() string {
+	if m.vcsHostName() != "" && m.git.sshMode != "" {
+		if m.git.sshMode == "generate" {
+			return fmt.Sprintf("  • SSH: create UNENCRYPTED Ed25519 key %s (0600) and %s.pub (0644); parent directory must exist with mode 0700; never overwrite files. Run ssh-add yourself.\n", m.git.sshPath, m.git.sshPath)
+		}
+		return fmt.Sprintf("  • SSH: select existing key %s; require safe permissions. Run ssh-add yourself.\n", m.git.sshPath)
+	}
 	switch m.git.sshMode {
 	case "generate":
 		return fmt.Sprintf("  • SSH: create UNENCRYPTED Ed25519 key %s (0600) and %s.pub (0644); parent directory must exist with mode 0700; never overwrite files.\n  • No SSH config changes or agent startup; register the public key with your Git host, then ssh-add the private key yourself.\n", m.git.sshPath, m.git.sshPath)

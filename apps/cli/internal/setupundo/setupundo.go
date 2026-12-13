@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
+	"github.com/jameswlane/devex/packages/plugin-sdk/vcshost"
 )
 
 // MetadataKey is the undo operation metadata key holding encoded changes.
@@ -33,6 +34,7 @@ const Operation = "setup"
 
 // Change kinds.
 const (
+	KindVCSHost     = "vcs-host"
 	KindShellRC     = "shell-rc"
 	KindCreatedFile = "created-file"
 	KindOhMyZsh     = "oh-my-zsh"
@@ -55,8 +57,9 @@ var (
 
 // Change is one undoable system change and the state to restore.
 type Change struct {
-	Kind        string `json:"kind"`
-	Description string `json:"description"`
+	HostChange  *vcshost.Undo `json:"host_change,omitempty"`
+	Kind        string        `json:"kind"`
+	Description string        `json:"description"`
 	// Shell rc: the managed block before setup ran.
 	Path    string   `json:"path,omitempty"`
 	Existed bool     `json:"existed,omitempty"`
@@ -282,6 +285,8 @@ func RestoreWithMessages(ctx context.Context, run Runner, home string, changes [
 		var err error
 		var message string
 		switch change.Kind {
+		case KindVCSHost:
+			err = restoreHost(ctx, change.HostChange)
 		case KindGitConfig:
 			if err = validate(change); err == nil {
 				if restoreGit == nil {

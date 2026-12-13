@@ -36,6 +36,22 @@ Files under `applications/` contain one cross-platform application at the YAML r
 
 See [applications](/configuration/applications), [environment](/configuration/environment), [system](/configuration/system), and [desktop](/configuration/desktop) for file examples. `plugins.yaml` holds one block per plugin, in the schema that plugin owns; see [plugin settings](/configuration/plugins).
 
+## Stack roles
+
+The Stack screen in `devex setup` saves your provider choices in `config.yaml`.
+Install roles such as `runtimes` choose among the channels an application offers.
+The optional `vcs-host` role selects a Git hosting service for [setup](/docs/cli-reference/setup#git-hosting).
+
+```yaml
+stack:
+  runtimes: mise
+  vcs-host: github
+```
+
+Use `github` or `gitlab`, or omit `vcs-host` to skip host configuration.
+Neither name is a catalog install provider. Use [plugin settings](/docs/configuration/plugins#git-hosts)
+to select enterprise or self-managed servers.
+
 ## Configuration priority
 
 Configuration tiers load from lowest to highest priority:

@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -74,6 +75,7 @@ func createAutomatedSetupModel(repo types.Repository, settings config.CrossPlatf
 
 		// User selections
 		selections: UISelections{
+			stack:            configuredStack(),
 			skipDefaultApps:  viper.GetBool("no-defaults"),
 			excludedDefaults: excludedDefaults,
 			selectedShell:    defaultShellIdx,
@@ -174,7 +176,9 @@ func printAutomatedSetupCompletion(model *SetupModel) {
 }
 
 // IsInteractiveMode is retained for callers of the setup package.
-func IsInteractiveMode() bool { return interaction.IsInteractiveMode() }
+func IsInteractiveMode() bool {
+	return interaction.IsInteractiveMode() && (configuredStack().Roles["vcs-host"] == "" || hostTerminal(context.Background()))
+}
 
 // RunAutomatedSetup runs a non-interactive setup with sensible defaults
 func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) error {
@@ -366,20 +370,54 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 // ConfigureAutomatedGit applies requested Git identity after an explicit application
 // list, which otherwise uses the plain install flow without shell configuration.
 func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) error {
-	if strings.TrimSpace(viper.GetString("setup.git.name")) == "" && strings.TrimSpace(viper.GetString("setup.git.email")) == "" {
+	identity := strings.TrimSpace(viper.GetString("setup.git.name")) != "" || strings.TrimSpace(viper.GetString("setup.git.email")) != ""
+	host := configuredStack().Roles["vcs-host"] != ""
+	if !host && (!identity || viper.GetBool("dry-run")) {
 		return nil
 	}
 	model, err := createAutomatedSetupModel(repo, settings)
 	if err != nil {
 		return err
 	}
-	model.loadAutomatedGitIdentity(ctx)
-	if (model.git.gitFullName == "" && model.git.gitEmail == "") || model.gitIdentityUnchanged() {
+	model.git.automated = true
+	var apps []types.CrossPlatformApp
+	if host {
+		plan := model.hostRequirements(map[string]bool{})
+		if err := joinPlanChannelErrors(plan); err != nil {
+			return err
+		}
+		apps = planApps(plan)
+		for _, app := range apps {
+			fmt.Println("Required by vcs-host:", app.Name)
+		}
+		fmt.Print(model.hostPreview())
+		if viper.GetBool("dry-run") {
+			return nil
+		}
+		defer model.printHostResults(os.Stdout)
+	}
+	if identity {
+		model.loadAutomatedGitIdentity(ctx)
+		identity = (model.git.gitFullName != "" || model.git.gitEmail != "") && !model.gitIdentityUnchanged()
+	}
+	if !identity && !host {
 		return nil
 	}
 	pluginBootstrap, err := model.initializePlugins(ctx)
+	if err == nil && len(apps) > 0 {
+		installed := tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
+		var failures []string
+		failures, err = installAutomatedApps(ctx, apps, installed, model.installation.outcomeRecorder(), settings, repo)
+		if err == nil && len(failures) > 0 {
+			err = fmt.Errorf("vcs-host prerequisites: %s", strings.Join(failures, ", "))
+		}
+	}
 	if err == nil {
-		err = model.handleGitConfiguration(ctx, pluginBootstrap)
+		if identity {
+			err = model.handleGitConfiguration(ctx, pluginBootstrap)
+		} else {
+			err = model.configureVCSHost(ctx, pluginBootstrap)
+		}
 		model.finishSystemUndo()
 	}
 	if err != nil {

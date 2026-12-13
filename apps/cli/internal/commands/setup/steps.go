@@ -83,7 +83,8 @@ func (m *SetupModel) nextStep() (*SetupModel, tea.Cmd) {
 		// Skip the Git step when git already has a global name and email;
 		// 'p' from Confirmation still opens it, pre-filled, to change them.
 		m.loadExistingGitIdentity()
-		if m.hasCompleteExistingIdentity() {
+		// The host step opens the Git screen for its SSH key, which is Linux-only.
+		if m.hasCompleteExistingIdentity() && (m.vcsHostName() == "" || m.system.detectedPlatform.OS != "linux") {
 			m.step = StepConfirmation
 		} else {
 			m.step = StepGitConfig

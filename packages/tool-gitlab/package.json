@@ -1,0 +1,45 @@
+{
+	"name": "@devex/tool-gitlab",
+	"private": true,
+	"version": "0.1.0",
+	"description": "GitLab sign-in, SSH keys and Git credential setup for DevEx",
+	"main": "main.go",
+	"scripts": {
+		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-tool-gitlab .",
+		"dev": "node ../../scripts/turbo/go-task.mjs go build -race -o devex-plugin-tool-gitlab .",
+		"test": "node ../../scripts/turbo/go-task.mjs go test ./...",
+		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners",
+		"download": "node ../../scripts/turbo/go-task.mjs go mod download",
+		"mod": "node ../../scripts/turbo/go-task.mjs go mod tidy",
+		"vulncheck": "node ../../scripts/turbo/go-task.mjs vulncheck"
+	},
+	"keywords": [
+		"gitlab",
+		"git",
+		"vcs"
+	],
+	"author": "DevEx Team",
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/jameswlane/devex",
+		"directory": "packages/tool-gitlab"
+	},
+	"devex": {
+		"plugin": {
+			"type": "tool",
+			"platforms": [
+				"linux",
+				"darwin",
+				"windows"
+			],
+			"dependencies": [],
+			"priority": 80,
+			"supports": {
+				"auth": true,
+				"ssh_keys": true,
+				"git_credentials": true
+			}
+		}
+	}
+}
