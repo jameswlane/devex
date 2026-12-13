@@ -7,7 +7,7 @@ Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb
 
 ## Features
 
-- **Batched package installation**: Installs multiple items in one `apt-get update` (when needed) and one `apt-get install -y`, falling back to per-item retries without re-updating if the combined transaction fails.
+- **Batched package installation**: Declares the `batch-install` capability in `--plugin-info` and installs multiple items in one `apt-get update` (when needed) and one `apt-get install -y`, falling back to per-item retries without re-updating if the combined transaction fails.
 - **Deb822 sources and pinned keyrings**: Writes `/etc/apt/sources.list.d/<name>.sources` (`Types: deb`, `URIs`, `Suites`, `Components`, `Architectures`, `Signed-By`), resolving `{codename}` in `suites` from `/etc/os-release` (`UBUNTU_CODENAME` first, falling back to `VERSION_CODENAME`), binary keyrings to `/etc/apt/keyrings/<name>.gpg` (`0644`) verified against a required 40-hex-char primary OpenPGP fingerprint, and optional `/etc/apt/preferences.d/<name>.pref` pins.
 - **Pre-existing source and keyring protection**: Scans `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.{list,sources}` before writing, skips unmanaged repositories for the same URI, verifies pre-existing unmanaged keyrings against `key_fingerprint` before trusting them, and rejects duplicate DevEx-owned URI+suite entries under different `name`s.
 - **Debconf preseeding**: Applies item `debconf` lines through `debconf-set-selections` before installing packages.

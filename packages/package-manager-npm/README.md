@@ -3,7 +3,9 @@
 Choose `npm` for the `js-packages` role to install global JavaScript CLIs with
 `npm install -g`. Its manifest requires the
 [**Node.js** catalog entry](../../apps/cli/config/environments/programming-languages/node.js.yaml),
-because `npm` ships with the Node.js runtime selected by your stack.
+because `npm` ships with the Node.js runtime selected by your stack, and its
+`--plugin-info` manifest declares `batch-install` so multiple npm apps install
+in one call.
 
 ```yaml
 stack:

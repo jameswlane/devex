@@ -20,17 +20,18 @@ A provider plugin advertises its manifest in two places:
 
 ```go
 info := sdk.PluginInfo{
-	APIVersion:  sdk.APIVersion, // 2
-	Name:        "package-manager-sample",
-	Version:     version,
-	Description: "Sample provider plugin demonstrating protocol v2, schemas, and roles",
-	Author:      "DevEx Team",
-	Repository:  "https://github.com/jameswlane/devex",
-	Tags:        []string{"sample", "example", "package-manager"},
-	Provides:    []string{"sample"},
-	Roles:       []string{"sample-tools"},
-	Requires:    []string{},
-	Schemas:     []string{"item", "settings"},
+	APIVersion:   sdk.APIVersion, // 2
+	Name:         "package-manager-sample",
+	Version:      version,
+	Description:  "Sample provider plugin demonstrating protocol v2, schemas, and roles",
+	Author:       "DevEx Team",
+	Repository:   "https://github.com/jameswlane/devex",
+	Tags:         []string{"sample", "example", "package-manager"},
+	Provides:     []string{"sample"},
+	Roles:        []string{"sample-tools"},
+	Requires:     []string{},
+	Schemas:      []string{"item", "settings"},
+	Capabilities: []string{sdk.CapabilityBatchInstall},
 	Commands: []sdk.PluginCommand{
 		{
 			Name:        sdk.CommandInstall,
@@ -53,11 +54,25 @@ info := sdk.PluginInfo{
 | `roles` | Stack roles this provider can fill (for example `["system-packages"]`, `["runtimes"]`, or a custom role like `["sample-tools"]`). |
 | `requires` | Catalog application names that install this provider's own tool before anything using the provider installs (for example `["mise"]` or `["Node.js"]`). |
 | `schemas` | Config schemas the plugin publishes (`["item", "settings"]`). Advertising `"item"` tells the CLI to dispatch catalog options as structured protocol v2 items. |
+| `capabilities` | Optional behaviors the plugin supports beyond its command list, such as `batch-install` (`sdk.CapabilityBatchInstall`). Lives only in `sdk.PluginInfo` (`--plugin-info`), not `metadata.yaml`. |
 | `commands` | Supported commands (`name`, `description`, `usage`, optional `flags`, `privilege`, and `scope_privileges`). |
 | `timeouts` | Optional `sdk.TimeoutConfig` overrides (`default`, `install`, `update`, `upgrade`, `search`, `network`, `build`, `shell`). |
 | `supports_describe` | Set automatically to `true` by `Provider.Info()` when a describe handler is registered via `HandleDescribe`. |
 
 Each command can declare a `Privilege` (`sdk.ScopeUser` or `sdk.ScopeSystem`) and optional `ScopePrivileges` overrides keyed by request scope (`"user"`, `"system"`, `"machine"`). Never infer privilege from the plugin name; declare it on every command.
+
+#### Batching installs (`batch-install`)
+
+Declaring `sdk.CapabilityBatchInstall` (`"batch-install"`) in `PluginInfo.Capabilities` tells the CLI that your `install` command accepts several items (or packages) in one request and reports a result for each, so DevEx may combine multiple apps' installs into a single call. Leave `batch-install` out when each item needs its own request (for example, a per-item install scope, as with the download providers `curlpipe`, `deb`, and `appimage`). `capabilities` is advertised only through `sdk.PluginInfo` (`--plugin-info`), not in `metadata.yaml`.
+
+The CLI (`installers.ProviderBatchPath`, used by `apps/cli/internal/tui/manager_batch.go`) chooses how to batch a provider's apps from what its plugin declares rather than from provider names:
+
+1. **`batch-install` + `"item"` schema + `add-repository` (`sdk.CommandAddRepository`)**: when some apps in the run must install per app, one `add-repository` call writes every app's package sources first, then one combined `install` call runs (sent `skip_update: true` when the package lists are usable) — today: `apt`.
+2. **`batch-install` + `"item"` schema**: one combined structured `install` call (`mise`, `brew`, `npm`, `pnpm`).
+3. **`batch-install` without the `"item"` schema**: one combined `install` of package names, only when the run has no scheduling barrier, grouped by install scope (`flatpak`).
+4. **No `batch-install`**: every app installs on its own (`curlpipe`, `deb`, `appimage`, and all other plugins).
+
+If a provider's plugin is not installed yet, the CLI installs it first to read its `--plugin-info` manifest, so the first run batches the same way later runs do. Per-app eligibility rules (pre-install hooks, run conflicts, and unfinished in-run dependencies) still apply.
 
 ### Repository manifest (`metadata.yaml`)
 
@@ -111,7 +126,7 @@ tags:
   - package-manager
 ```
 
-`platforms.<os>.architectures` drives the GoReleaser build matrix and per-platform registry artifact selection. When validating catalog options against a provider's manifest, the CLI only compares OS families (`linux`, `macos`, `windows`); to constrain an install option by architecture in catalog YAML, use `install[].platforms` entries with an architecture suffix (such as `linux/amd64` or `macos/arm64`). `priority` breaks ties when multiple plugins compete (lower numbers win). Keep `provides`, `roles`, `requires`, and `schemas` in sync between `metadata.yaml` and `sdk.PluginInfo`.
+`platforms.<os>.architectures` drives the GoReleaser build matrix and per-platform registry artifact selection. When validating catalog options against a provider's manifest, the CLI only compares OS families (`linux`, `macos`, `windows`); to constrain an install option by architecture in catalog YAML, use `install[].platforms` entries with an architecture suffix (such as `linux/amd64` or `macos/arm64`). `priority` breaks ties when multiple plugins compete (lower numbers win). Keep `provides`, `roles`, `requires`, and `schemas` in sync between `metadata.yaml` and `sdk.PluginInfo`. (`capabilities` lives only in `sdk.PluginInfo`, not `metadata.yaml`.)
 
 ## Protocol v2: transport, requests, and responses
 
@@ -188,7 +203,7 @@ Never call `os.Exit` inside a handler. Return `([]sdk.Result, error)` and let `s
 
 ### Standard commands
 
-The SDK defines eight standard command constants (`sdk.Command*`):
+The SDK defines nine standard command constants (`sdk.Command*`):
 
 | Constant | Command name | Purpose |
 | --- | --- | --- |
@@ -200,6 +215,7 @@ The SDK defines eight standard command constants (`sdk.Command*`):
 | `sdk.CommandList` | `list` | List installed items. |
 | `sdk.CommandDescribe` | `describe` | Preview what `target_command` would change without mutating state. Handled automatically when `HandleDescribe` is registered. |
 | `sdk.CommandSchema` | `schema` | Emit the provider's JSON Schema document. Handled automatically by `sdk.Provider`. |
+| `sdk.CommandAddRepository` | `add-repository` | Write package sources (repositories and signing keys) for every request item before an install. Combined with `batch-install` and the `"item"` schema, lets the CLI prepare sources in one call and pass `skip_update: true` to `install`. |
 
 Plugins may also declare domain-specific commands (for example `update` for refreshing package indexes, or `search`).
 
@@ -480,7 +496,7 @@ install:
       packages: [package-manager-mise, ensure-installed]
 ```
 
-When batching two or more apps for a structured provider (`apps/cli/internal/tui/manager_batch.go`), DevEx treats a qualifying bootstrap app as already satisfied **without calling `ensure-installed` first**, so the provider's batched `install` handler must ensure its own underlying tool is available before installing items. A bootstrap app only qualifies if it uses `provider: plugin` with `package-manager-<provider> ensure-installed`, meets its `system_requirements`, and declares no `depends_on` or `hooks.pre_install` (at either app or option level). Likewise, candidate apps only join the combined batch when they have no `hooks.pre_install` (app or option level), no `conflicts` with another app in the run, and no other unfinished in-run `depends_on` prerequisites; apps that do not qualify fall back to per-app scheduling.
+Batching a structured provider (`apps/cli/internal/tui/manager_batch.go`) requires declaring `batch-install` (`sdk.CapabilityBatchInstall`) in `sdk.PluginInfo`. When batching two or more apps for such a provider, DevEx treats a qualifying bootstrap app as already satisfied **without calling `ensure-installed` first**, so the provider's batched `install` handler must ensure its own underlying tool is available before installing items. A bootstrap app only qualifies if it uses `provider: plugin` with `package-manager-<provider> ensure-installed`, meets its `system_requirements`, and declares no `depends_on` or `hooks.pre_install` (at either app or option level). Likewise, candidate apps only join the combined batch when they have no `hooks.pre_install` (app or option level), no `conflicts` with another app in the run, and no other unfinished in-run `depends_on` prerequisites; apps that do not qualify fall back to per-app scheduling.
 
 ## Testing with `sdktest`
 

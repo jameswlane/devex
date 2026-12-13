@@ -22,7 +22,7 @@ DevEx communicates with standalone plugin executables (`devex-plugin-<name>`) us
 
 ### Transport
 
-- **Manifest and schema inspection**: `<plugin> --plugin-info` prints the plugin's `sdk.PluginInfo` JSON manifest (`api_version: 2`, `provides`, `roles`, `requires` (catalog app names that install the plugin's own tool, which DevEx plans before any option using the provider; names that aren't catalog apps count as native packages and are left out of plans), `schemas`, `commands`, `supports_describe`, privilege declarations, and metadata) to stdout. `<plugin> --schema` prints the generated JSON Schema document to stdout.
+- **Manifest and schema inspection**: `<plugin> --plugin-info` prints the plugin's `sdk.PluginInfo` JSON manifest (`api_version: 2`, `provides`, `roles`, `requires` (catalog app names that install the plugin's own tool, which DevEx plans before any option using the provider; names that aren't catalog apps count as native packages and are left out of plans), `schemas`, `capabilities`, `commands`, `supports_describe`, privilege declarations, and metadata) to stdout. `<plugin> --schema` prints the generated JSON Schema document to stdout.
 - **Request/response files**: For every command run, the CLI creates a private temporary run directory (`0700`) with two `0600` files — `request.json` and an empty `events.ndjson` — and invokes:
   ```sh
   <plugin> --request <dir>/request.json --response <dir>/events.ndjson
@@ -93,8 +93,15 @@ Standard protocol v2 commands (`sdk.Command*`):
 - `list` (`sdk.CommandList`)
 - `describe` (`sdk.CommandDescribe`)
 - `schema` (`sdk.CommandSchema`)
+- `add-repository` (`sdk.CommandAddRepository`): writes package sources (repositories and signing keys) for every request item before an install. Combined with `sdk.CapabilityBatchInstall` and the `"item"` schema, this lets the CLI prepare every app's sources in one call and send `skip_update: true` to `install`.
 
 Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `package-manager-docker` adds `pull`, `restart`, `remove-engine`, `compose`, and others; package managers with a separate index refresh step add `update`).
+
+### Capabilities
+
+`PluginInfo.Capabilities` (JSON `capabilities`, printed only by `--plugin-info` and not present in `metadata.yaml`) lists optional behaviors a plugin supports beyond its command list:
+
+- `batch-install` (`sdk.CapabilityBatchInstall`): declares that `install` accepts several items (or packages) in one request and reports a result for each, so the CLI may combine several apps' installs into one call. Plugins whose items each need their own request (such as download providers with a per-item install scope) leave it out. The CLI picks its batch path from `Capabilities`, the `"item"` schema, and `sdk.CommandAddRepository` rather than from provider names.
 
 Download-verifying plugins read a catalog item's structured `verification` field and apply any integrity keys in `item.Options` over it with `sdk.VerificationFromOptions`. See [DOWNLOAD_VERIFICATION.md](DOWNLOAD_VERIFICATION.md).
 
