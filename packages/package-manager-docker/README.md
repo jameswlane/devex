@@ -31,6 +31,19 @@ devex plugin run package-manager-docker pull node:20
 devex plugin run package-manager-docker status
 ```
 
+## Docker as a prerequisite
+
+The plugin's manifest declares `requires: [docker]`, so DevEx plans the `docker`
+catalog entry before any `provider: docker` option (databases such as `postgresql`
+and `redis`) and skips it when Docker is already installed. That entry installs
+Docker Engine through this plugin on Linux, and Docker Desktop through `brew` on
+macOS and `winget` on Windows. Don't list `docker` in a container entry's
+`depends_on`: `devex config validate` rejects it. `depends_on: [docker]` is only for
+apps that use Docker without installing through this provider, such as LazyDocker.
+`devex uninstall --app Docker` keeps Docker while tracked container apps still use
+it. Removing them in the same command removes Docker after they are removed
+successfully. `--force` removes Docker anyway.
+
 ## 🔧 Configuration
 
 This plugin owns its configuration schema. Read it with:

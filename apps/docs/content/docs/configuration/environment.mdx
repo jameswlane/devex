@@ -26,8 +26,6 @@ name: Go
 description: Go programming language
 category: Programming Languages
 default: false
-depends_on:
-  - mise
 install:
   - provider: mise
     mise:
@@ -35,6 +33,8 @@ install:
         - tool: go
           version: latest
 ```
+
+Don't add `depends_on: [mise]`: the mise plugin's manifest requires `mise`, so DevEx installs it first by itself, and `devex config validate` rejects the redundant entry.
 
 Languages and shell applications appear in `devex list available` alongside the application catalog.
 

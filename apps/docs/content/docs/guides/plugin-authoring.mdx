@@ -457,7 +457,9 @@ Roles:    []string{"runtimes"},
 Requires: []string{"mise"},
 ```
 
-When DevEx resolves any catalog install option using `provider: mise`, it automatically prepends `requires` (`mise`) to the option's `depends_on` list (skipping self-dependency on the `mise` app itself). Catalog entries must not duplicate the required tool in `depends_on`; `devex config validate` reports redundant entries as errors.
+When DevEx resolves any catalog install option using `provider: mise`, it automatically prepends `requires` (`mise`) to the option's `depends_on` list (skipping self-dependency on the `mise` app itself). Catalog entries must not duplicate the required tool in `depends_on`; `devex config validate` reports redundant entries as errors. Plans show the required tool as a prerequisite and skip it when it is already installed, and `devex uninstall` keeps it while tracked applications still install through your provider unless `--force` is passed.
+
+`requires` lists catalog application names. A name that isn't a catalog application is treated as a native package and left out of plans, so list only tools a catalog entry can install.
 
 The required catalog application itself typically bootstraps the tool using `provider: plugin` and your plugin's `ensure-installed` command:
 

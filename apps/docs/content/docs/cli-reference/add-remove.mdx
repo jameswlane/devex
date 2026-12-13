@@ -511,6 +511,8 @@ The command processes all requested applications and returns a nonzero exit code
 
 Category names match case-insensitively against resolved application definitions, so use the full category name, such as "Development Tools". Category selection skips applications known to belong to another category. If a tracked application's definition cannot be resolved and its category is unknown, the command warns and leaves it installed without failing the category operation. Restore its saved definition or pass its original configuration to resolve it, or select it explicitly with `--app` to diagnose the error. Resolution failures for applications known to belong to the requested category still return a nonzero exit code.
 
+`devex uninstall` keeps a provider's own tool (mise, Docker) while tracked applications still install through that provider, and names them: `mise is still used to install Node.js, Go; uninstall them first or in the same command, or pass --force`. Removing the tool in the same command as the applications that use it removes the tool after they are removed successfully; if one of them fails, the tool stays. `--force` removes the tool anyway.
+
 Currently, `--cascade` allows noncritical dependency conflicts but does not add dependent applications to the removal list. Select dependents explicitly with `--apps` when removing them. `--remove-orphans` runs the package manager's orphan cleanup after at least one successful removal.
 
 For structured APT-backed applications, `devex uninstall` delegates removal and cleanup directly to `package-manager-apt` (so partially installed multi-package applications still remove remaining packages and clean up owned files) and prints each non-package `removed` or `skipped` change reported by the plugin. The plugin removes a DevEx-owned `/etc/apt/sources.list.d/<name>.sources` file, `/etc/apt/preferences.d/<name>.pref` pin, and `/etc/apt/keyrings/<name>.gpg` keyring only when no other tracked item owns the file, its content hash still matches what DevEx wrote, and (for keyrings) no remaining APT source file references it. Pre-existing files that DevEx did not create are never deleted.
@@ -583,8 +585,6 @@ Both add and remove commands modify your configuration files:
     description: "JavaScript runtime"
     category: "Programming Languages"
     default: true
-    depends_on:
-      - mise
     install:
       - provider: mise
         mise:

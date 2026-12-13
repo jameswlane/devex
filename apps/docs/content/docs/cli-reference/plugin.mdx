@@ -40,6 +40,15 @@ Use [setup](/docs/cli-reference/setup#git-hosting) to run `tool-github` or
 Both provide `ensure-installed`, `auth-status`, `auth`, `ssh-key`, `setup-git`
 and a guarded `undo` operation.
 
+## Provider tools
+
+A provider plugin's manifest lists the catalog apps that install its own tool in
+`requires`: `package-manager-mise` requires `mise`, and `package-manager-docker`
+requires `docker`. DevEx plans that tool before any catalog option using the
+provider, so catalog entries don't list it in `depends_on`. See
+[`requires`](/guides/plugin-authoring#requires-and-implicit-ensure-installed)
+for plugin authors.
+
 ## List and inspect
 
 `list` shows each installed plugin's name, installed version, executable path, latest registry version, and whether a newer version is available. `--format json` returns an array with `name`, `version`, `path`, `latest_version`, and `update_available` fields. Empty installations return `[]`. If the registry is unavailable, listing still succeeds and reports the latest version as `unknown`, with a warning on stderr. Registry results may come from the SDK cache.
