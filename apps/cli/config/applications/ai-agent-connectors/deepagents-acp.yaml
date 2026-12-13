@@ -24,11 +24,3 @@ install:
         - tool: deepagents-acp
           backend: npm
           version: latest
-  - provider: npm
-    platforms: [linux, macos]
-    npm:
-      package: deepagents-acp
-  - provider: pnpm
-    platforms: [linux, macos]
-    pnpm:
-      package: deepagents-acp

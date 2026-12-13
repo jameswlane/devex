@@ -29,11 +29,3 @@ install:
         - tool: dirac-cli
           backend: npm
           version: latest
-  - provider: npm
-    platforms: [linux, macos, windows]
-    npm:
-      package: dirac-cli
-  - provider: pnpm
-    platforms: [linux, macos, windows]
-    pnpm:
-      package: dirac-cli

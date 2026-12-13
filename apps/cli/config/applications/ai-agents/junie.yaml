@@ -56,11 +56,3 @@ install:
         - tool: '@jetbrains/junie'
           backend: npm
           version: latest
-  - provider: npm
-    platforms: [linux, macos, windows]
-    npm:
-      package: '@jetbrains/junie'
-  - provider: pnpm
-    platforms: [linux, macos, windows]
-    pnpm:
-      package: '@jetbrains/junie'

@@ -26,11 +26,3 @@ install:
         - tool: '@agentclientprotocol/claude-agent-acp'
           backend: npm
           version: latest
-  - provider: npm
-    platforms: [linux, macos]
-    npm:
-      package: '@agentclientprotocol/claude-agent-acp'
-  - provider: pnpm
-    platforms: [linux, macos]
-    pnpm:
-      package: '@agentclientprotocol/claude-agent-acp'

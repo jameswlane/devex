@@ -28,11 +28,3 @@ install:
         - tool: '@ibm/bob'
           backend: npm
           version: latest
-  - provider: npm
-    platforms: [linux, macos, windows]
-    npm:
-      package: '@ibm/bob'
-  - provider: pnpm
-    platforms: [linux, macos, windows]
-    pnpm:
-      package: '@ibm/bob'

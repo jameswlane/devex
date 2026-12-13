@@ -65,11 +65,3 @@ install:
             apt: libatomic1
             dnf: libatomic
             zypper: libatomic1
-  - provider: npm
-    platforms: [linux, macos, windows]
-    npm:
-      package: '@openai/codex'
-  - provider: pnpm
-    platforms: [linux, macos, windows]
-    pnpm:
-      package: '@openai/codex'
