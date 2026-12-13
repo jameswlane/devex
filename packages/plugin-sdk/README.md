@@ -163,9 +163,20 @@ func NewMyPlugin() *sdk.Provider[MyItem, MySettings] {
 		results := make([]sdk.Result, 0, len(items))
 		for _, item := range items {
 			results = append(results, sdk.Result{
-				Item:   item.ID,
-				Status: sdk.StatusInstalled,
+				Item:    item.ID,
+				Status:  sdk.StatusInstalled,
 				Changes: []sdk.Change{{Kind: "package", Action: "installed", Name: item.ID}},
+			})
+		}
+		return results, nil
+	})
+	p.Handle(sdk.CommandUninstall, func(ctx context.Context, cc *sdk.CommandContext, items []MyItem, settings MySettings) ([]sdk.Result, error) {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:    item.ID,
+				Status:  sdk.StatusRemoved,
+				Changes: []sdk.Change{{Kind: "package", Action: "removed", Name: item.ID}},
 			})
 		}
 		return results, nil
@@ -235,7 +246,7 @@ type ExampleSettings struct {
 | --- | --- |
 | `required` | The field is listed in the schema's `required`. Nothing is required unless it says so. The CLI applies it to a complete section; a settings block and a command's flags are partial, so it checks their names and types and leaves a missing required setting to you. |
 | `source` or `source=<kind>` | Emits `x-devex-source: <kind>` (default `url`). The value names something the plugin will trust: a URL, repository, tap, remote or signing key. DevEx lists them and checks them against organization `sources` policy without knowing your fields. A trusted value you leave unannotated is invisible to that policy. |
-| `secret` | Emits `x-devex-secret: true`. The CLI never prints the value in a plan, a log, an error or `devex config show`. |
+| `secret` | Emits `x-devex-secret: true`. The CLI redacts the value in `devex config show`, plugin command logs, setup command previews, and schema-validation errors. It does not redact plugin stdout/stderr, progress messages, or handler errors, so never print secrets from a plugin. |
 | `description=<text>` | Sets the field's `description`. |
 | `enum=a\|b\|c` | Sets the field's `enum`. |
 
@@ -268,7 +279,7 @@ Use the [`sdktest`](sdktest/README.md) package:
 
 Callers inspect `resp.MissingItems()` for absent item IDs. Never report a failed query as `not_installed`, and do not call `os.Exit` from a handler — return results and errors and let `sdk.Serve` write the response stream and choose the exit status.
 
-When invoked via `devex plugin run <plugin> is-installed <pkg>...`, the CLI exits non-zero if `resp.MissingItems()` is non-empty so shell conditionals continue to work.
+When invoked via `devex plugin run <plugin> is-installed <pkg>...`, the CLI exits non-zero if `resp.MissingItems()` is non-empty so shell conditionals continue to work. Note that `devex status` and uninstall pre-checks currently probe `is-installed` only for providers on the CLI's hardcoded `HasInstalledQuery` list (`apps/cli/internal/installers/plugin_installers.go`); new providers fall back to `verify.binary` / `installed_binary` or report `unknown` until [#926](https://github.com/jameswlane/devex/issues/926) moves installed-query discovery to plugin manifests.
 
 ## Authoring and releasing a plugin
 

@@ -101,12 +101,6 @@ func NewSampleProvider() *sdk.Provider[SampleItem, SampleSettings] {
 				Privilege:   userScope,
 			},
 			{
-				Name:        sdk.CommandUpgrade,
-				Description: "Upgrade installed packages",
-				Usage:       "Upgrade requested packages or all installed packages",
-				Privilege:   userScope,
-			},
-			{
 				Name:        sdk.CommandList,
 				Description: "List installed packages",
 				Usage:       "List packages currently installed by this provider",
@@ -132,7 +126,6 @@ func NewSampleProvider() *sdk.Provider[SampleItem, SampleSettings] {
 	p.Handle(sdk.CommandInstall, handleInstall)
 	p.Handle(sdk.CommandUninstall, handleUninstall)
 	p.Handle(sdk.CommandIsInstalled, handleIsInstalled)
-	p.Handle(sdk.CommandUpgrade, handleUpgrade)
 	p.Handle(sdk.CommandList, handleList)
 	p.HandleDescribe(handleDescribe)
 	return p
@@ -360,44 +353,6 @@ func handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []Sample
 			status = sdk.StatusNotInstalled
 		}
 		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Changes: changes})
-	}
-	return results, nil
-}
-
-func handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []SampleItem, settings SampleSettings) ([]sdk.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(items) == 0 {
-		if cc.Options.DryRun {
-			return []sdk.Result{{Item: "sample", Status: sdk.StatusPlanned}}, nil
-		}
-		return []sdk.Result{{Item: "sample", Status: sdk.StatusUpgraded}}, nil
-	}
-	if err := validateItems(items); err != nil {
-		return nil, err
-	}
-	dir := markerDir(settings)
-	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		ch := effectiveChannel(item)
-		src := effectiveSource(item, settings)
-		var changes []sdk.Change
-		for _, pkg := range item.effectivePackages() {
-			if cc.Options.DryRun {
-				changes = append(changes, sdk.Change{Kind: "package", Action: "upgrade", Name: pkg})
-				continue
-			}
-			if err := writeMarker(dir, packageRecord{Package: pkg, Channel: ch, Source: src}); err != nil {
-				return results, err
-			}
-			changes = append(changes, sdk.Change{Kind: "package", Action: "upgraded", Name: pkg, Version: ch})
-		}
-		status := sdk.StatusUpgraded
-		if cc.Options.DryRun {
-			status = sdk.StatusPlanned
-		}
-		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Version: ch, Changes: changes})
 	}
 	return results, nil
 }

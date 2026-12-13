@@ -103,7 +103,6 @@ conflicts: []
 supports:
   install: true
   uninstall: true
-  upgrade: true
   list: true
 priority: 50
 tags:
@@ -112,7 +111,7 @@ tags:
   - package-manager
 ```
 
-`platforms.<os>.architectures` drives both the GoReleaser build matrix and the platform constraints the CLI checks in catalog YAML. `priority` breaks ties when multiple plugins compete (lower numbers win). Keep `provides`, `roles`, `requires`, and `schemas` in sync between `metadata.yaml` and `sdk.PluginInfo`.
+`platforms.<os>.architectures` drives the GoReleaser build matrix and per-platform registry artifact selection. When validating catalog options against a provider's manifest, the CLI only compares OS families (`linux`, `macos`, `windows`); to constrain an install option by architecture in catalog YAML, use `install[].platforms` entries with an architecture suffix (such as `linux/amd64` or `macos/arm64`). `priority` breaks ties when multiple plugins compete (lower numbers win). Keep `provides`, `roles`, `requires`, and `schemas` in sync between `metadata.yaml` and `sdk.PluginInfo`.
 
 ## Protocol v2: transport, requests, and responses
 
@@ -206,7 +205,7 @@ Plugins may also declare domain-specific commands (for example `update` for refr
 
 #### The `is-installed` contract
 
-`is-installed` must distinguish three outcomes so `devex status`, uninstall, and dependency checks behave reliably:
+`is-installed` must distinguish three outcomes so direct probes, uninstall pre-checks, and status queries for supported providers behave reliably:
 
 | Outcome | Handler returns | Status |
 | --- | --- | --- |
@@ -214,7 +213,9 @@ Plugins may also declare domain-specific commands (for example `update` for refr
 | Query succeeded and item is absent | `sdk.Result{Item: id, Status: sdk.StatusNotInstalled}`, `nil` | `not_installed` (exit `0`) |
 | Query itself failed (tool missing, lock error, bad input) | non-nil error (or `sdk.StatusFailed`) | `failed` (non-zero exit) |
 
-Never report a failed query as `not_installed`. Callers inspect `resp.MissingItems()` for absent items; `devex plugin run <plugin> is-installed <pkg>` exits non-zero when `MissingItems()` is non-empty.
+Never report a failed query as `not_installed`. Callers inspect `resp.MissingItems()` for absent items; `devex plugin run <plugin> is-installed <pkg>` works for any plugin that advertises `is-installed` and exits non-zero when `MissingItems()` is non-empty.
+
+**Current CLI limit**: `devex status` (and uninstall pre-checks) currently only probe `is-installed` for providers on the hardcoded `HasInstalledQuery` list in `apps/cli/internal/installers/plugin_installers.go`. New or third-party providers fall back to `verify.binary` / `installed_binary` or report `unknown` in `devex status` until [#926](https://github.com/jameswlane/devex/issues/926) moves installed-query discovery to plugin manifests.
 
 ## Implementing `sdk.Provider` and `sdk.PackagesItem`
 
@@ -255,7 +256,6 @@ func NewSampleProvider() *sdk.Provider[SampleItem, SampleSettings] {
 	p.Handle(sdk.CommandInstall, handleInstall)
 	p.Handle(sdk.CommandUninstall, handleUninstall)
 	p.Handle(sdk.CommandIsInstalled, handleIsInstalled)
-	p.Handle(sdk.CommandUpgrade, handleUpgrade)
 	p.Handle(sdk.CommandList, handleList)
 	p.HandleDescribe(handleDescribe)
 	return p
@@ -353,10 +353,15 @@ Every `sdk.Provider[Item, Settings]` generates a JSON Schema 2020-12 document au
 
 The generated document has two sections under `properties`:
 
-- `item`: validates the `<provider>:` block inside a catalog install option.
-- `settings`: validates the `plugins.<name>:` block in user config and flags on plugin commands.
+- `item`: validates the `<provider>:` block inside a catalog install option during `devex config validate` (when the plugin is installed) and before structured catalog dispatch.
+- `settings`: validates the `plugins.<name>:` block in user config and flags on catalog or template `provider: plugin` steps during `devex config validate`, as well as effective settings before structured catalog dispatch.
 
-Struct fields follow their `json` tags. Every struct becomes an object with `additionalProperties: false`, so typos are caught during `devex config validate` and before dispatch. Embedded structs are flattened just like `encoding/json`. The CLI caches each schema under `~/.cache/devex/plugin-schemas`, keyed by plugin name, version, and binary SHA-256 checksum.
+Struct fields follow their `json` tags. Every struct becomes an object with `additionalProperties: false`, and embedded structs are flattened just like `encoding/json`. The CLI caches each schema under `~/.cache/devex/plugin-schemas`, keyed by plugin name, version, and binary SHA-256 checksum.
+
+Know where schema validation is skipped or replaced by typed decoding:
+
+- **Unavailable schemas in `devex config validate`**: catalog provider sections and catalog/template plugin-step flags are skipped if the plugin is not installed yet, declares no matching schema section, or is older than a step's `@minVersion` pin. User `plugins.<name>` blocks whose schema cannot be read are reported as unvalidated warnings rather than errors.
+- **Manual `devex plugin run`**: the CLI does not run JSON Schema validation (such as `enum` checks) on manual `devex plugin run` flags. Instead, it sets `strict_settings: true` and relies on `sdk.Provider`'s typed Go JSON decoding (`DisallowUnknownFields`, plus `"true"`/`"false"` boolean coercion), so handlers should still validate constraints such as allowed enum values themselves.
 
 ### The `devex` struct tag
 
@@ -374,30 +379,32 @@ Annotate struct fields with comma-separated `devex:"..."` directives (because pa
 
 When an organization policy (`/etc/devex/policy.yaml` or `$DEVEX_TEAM_CONFIG_DIR/policy.yaml`) defines `sources.allow` or `sources.deny` rules:
 
-1. DevEx walks every catalog item section and every effective `plugins.<name>` settings block using the plugin's schema.
-2. Every non-empty string (or string list element) on a field marked `x-devex-source` is checked against the policy's `sources` rules during planning and again before dispatch.
+1. `OrgPolicy.CheckApp` walks only the application's **selected** install option (`SelectedOption()`, not unselected options), and `OrgPolicy.CheckPluginSettings` walks the effective `plugins.<name>` settings of the selected plugin, using that plugin's schema.
+2. Every non-empty string (or string list element) on a field marked `x-devex-source` is checked against the policy's `sources` rules during planning and before plugin execution (`RunPlugin` / `devex plugin run`).
 3. For `url` and `key` kinds, values without `://` (such as bare package names or local file paths) name nothing remote and are skipped.
-4. **Fail-closed**: if the policy has source rules and the plugin's schema cannot be read, DevEx refuses the section instead of guessing.
-5. Dry-run JSON plans also report the `package_sources` effect whenever a section carries an `x-devex-source` value.
+4. **Fail-closed**: if the policy has source rules and the plugin's schema cannot be read for a non-empty section, DevEx refuses the section instead of guessing.
+5. In the agent plan builder (`apps/cli/internal/agentapi`, used for JSON/MCP dry-run plans), planned apps also report the `package_sources` effect whenever the selected option or effective settings for the selected plugin carry an `x-devex-source` value.
 
 Leave no URL, repository, tap, remote, or signing key unannotated: an unannotated source is invisible to organization policy.
 
 ### How the CLI acts on `x-devex-secret`
 
-Any field marked `x-devex-secret: true` is replaced with `[redacted]` everywhere DevEx displays or records configuration:
+The CLI replaces fields marked `x-devex-secret: true` with `[redacted]` in the configuration, command, and validation surfaces it renders:
 
 - `devex config show` redacts secret fields in `plugins.<name>`. If the plugin's schema cannot be read, DevEx redacts the entire block (`RedactAll`).
-- Install logs redact secret inline flags (`--token=[redacted]`). If the schema cannot be read yet, logs redact every inline flag value.
-- Dry-run plans redact known secret flags once the plugin schema is available.
+- Install logs (`RedactCommand`) redact secret inline flags (`--token=[redacted]`). If the schema cannot be read yet, logs redact every inline flag value.
+- Setup command previews (`RedactKnownSecrets`) redact known secret flags once the plugin schema is available.
 - Schema validation errors on a secret field report only its shape (`expected string, got [redacted]`) and never descend into secret children or echo the value.
+
+`x-devex-secret` does **not** redact arbitrary plugin stdout/stderr, `cc.Progress` messages (which the SDK mirrors to stderr), or error strings returned by handlers. Keep secrets out of all plugin output, progress messages, and returned errors.
 
 ### CLI-owned settings (`x-devex-cli`)
 
-`enabled` from `sdk.SettingsBase` is automatically emitted with `"x-devex-cli": true`. When a user sets `enabled: false` under `plugins.<name>`, the CLI refuses to run commands on that plugin (while still allowing `--plugin-info` and `schema`), strips `enabled` before sending `Request.Settings`, and rejects `--enabled` as a command flag.
+`enabled` from `sdk.SettingsBase` is automatically emitted with `"x-devex-cli": true`. When a user sets `enabled: false` under `plugins.<name>` in configuration, the CLI refuses to run commands on that plugin (while still allowing `--plugin-info` and `schema`) and strips `enabled` before sending `Request.Settings`. In catalog or template `provider: plugin` steps, `devex config validate` rejects `--enabled` as an unsupported flag. In manual `devex plugin run`, however, the CLI strips `--enabled` from the request instead of honoring or rejecting it, so `--enabled=false` on the command line is ignored and does not disable the plugin.
 
 ## Roles and stacks
 
-Catalog applications declare a `role:` (such as `runtimes`, `js-packages`, `desktop-apps`, or `system-packages`), and provider plugins declare the `roles:` they can fill in their manifest.
+Catalog applications can declare an optional `role:` (such as `runtimes`, `js-packages`, `desktop-apps`, or `system-packages`), and provider plugins declare the `roles:` they can fill in their manifest.
 
 The seven starter roles used by the shipped catalog are:
 
@@ -429,7 +436,7 @@ When DevEx resolves which install option to use for an application, it checks in
 4. `stack.default` fallback list, tried in order
 5. Recorded channel (for already-installed apps when no explicit preference matched) or the catalog's first matching option for the platform
 
-During startup validation, DevEx checks every named provider in `stack.<role>` against the plugin manifests. Naming a provider that does not declare that role fails with the list of providers that do. When an app has no option for its role's configured provider on the current host, DevEx falls back to `stack.default` and emits a plan warning explaining why.
+During startup validation, when applicable plugin manifests are available (from the cached registry index or locally installed plugins), DevEx checks every named provider in `stack.<role>` against them; naming a provider that does not declare that role fails with the list of providers that do. When no applicable manifests are available yet (for example on a first offline run without a cached registry index or installed plugins), named selectors are accepted without role validation. When an app has no option for its role's configured provider on the current host, DevEx falls back to `stack.default` and emits a plan warning explaining why.
 
 ## `requires` and implicit `ensure-installed`
 
@@ -470,7 +477,7 @@ install:
       packages: [package-manager-mise, ensure-installed]
 ```
 
-When installing a batch of apps for a structured provider, DevEx recognizes a bootstrap app whose only step is `package-manager-<provider> ensure-installed` and allows the provider's batch to proceed once the plugin ensures its own tool.
+When batching two or more apps for a structured provider (`apps/cli/internal/tui/manager_batch.go`), DevEx treats a qualifying bootstrap app as already satisfied **without calling `ensure-installed` first**, so the provider's batched `install` handler must ensure its own underlying tool is available before installing items. A bootstrap app only qualifies if it uses `provider: plugin` with `package-manager-<provider> ensure-installed`, meets its `system_requirements`, and declares no `depends_on` or `hooks.pre_install` (at either app or option level). Likewise, candidate apps only join the combined batch when they have no `hooks.pre_install` (app or option level), no `conflicts` with another app in the run, and no other unfinished in-run `depends_on` prerequisites; apps that do not qualify fall back to per-app scheduling.
 
 ## Testing with `sdktest`
 
@@ -478,22 +485,29 @@ Use `github.com/jameswlane/devex/packages/plugin-sdk/sdktest` with Ginkgo and Go
 
 ### In-process provider tests and native command fakes
 
-`sdktest.NewRecorder(GinkgoT(), "mytool")` creates an isolated temp `HOME`, XDG directories, fake `sudo`, and a fake-only `PATH`, and installs an allowlist on `sdk.NewCommandContext` so tests never reach real package managers or the live host:
+Initialize your provider directly to test request decoding, settings handling, and result events in-process with `sdktest.RunProvider` (for plugins that shell out to native tools like `apt-get` or `brew`, also create `recorder := sdktest.NewRecorder(GinkgoT(), "mytool")` in `BeforeEach` to isolate `HOME`/XDG/`PATH` and stub native commands):
 
 ```go
-var recorder *sdktest.Recorder
+var (
+	plugin     *sdk.Provider[SampleItem, SampleSettings]
+	installDir string
+)
 
 BeforeEach(func() {
-	recorder = sdktest.NewRecorder(GinkgoT(), "mytool")
+	plugin = NewSampleProvider()
+	installDir = filepath.Join(GinkgoT().TempDir(), "markers")
 })
 
-It("installs packages and forwards settings", func() {
+It("installs packages and applies settings", func() {
 	req := sdktest.NewRequest(sdk.CommandInstall).
 		Item(SampleItem{
 			PackagesItem: sdk.PackagesItem{ID: "widget", Packages: []string{"widget"}},
 			Channel:      "beta",
 		}).
-		Settings(SampleSettings{Mirror: "https://packages.example.com"}).
+		Settings(SampleSettings{
+			Mirror:     "https://packages.example.com",
+			InstallDir: installDir,
+		}).
 		Build()
 
 	resp, err := sdktest.RunProvider(context.Background(), plugin, req)
@@ -501,6 +515,14 @@ It("installs packages and forwards settings", func() {
 	res, ok := resp.ResultFor("widget")
 	Expect(ok).To(BeTrue())
 	Expect(res.Status).To(Equal(sdk.StatusInstalled))
+
+	rawMarker, err := os.ReadFile(filepath.Join(installDir, "widget.json"))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(string(rawMarker)).To(MatchJSON(`{
+		"package": "widget",
+		"channel": "beta",
+		"source": "https://packages.example.com"
+	}`))
 })
 ```
 
@@ -510,10 +532,10 @@ Key `sdktest` helpers:
 - `sdktest.RunProvider(ctx, handler, req)` and `sdktest.RunProviderWithIO(...)` — execute a `sdk.RequestHandler` in-process over a real temporary `--request`/`--response` file pair.
 - `sdktest.DescribeProvider(ctx, handler, req)` — runs `describe` in-process (`dry_run: true`, `unattended: true`) and validates the returned `sdk.Description`.
 - `sdktest.PluginInfo(ctx, binaryPath)` and `sdktest.RunBinary(ctx, binaryPath, req, opts)` — test a compiled plugin executable out-of-process.
-- `sdktest.CommandNames(info)` — asserts your test suite covers every command advertised in `PluginInfo.Commands`.
-- `recorder.Script(cmd, argv, resp)`, `recorder.Fallback(cmd, resp)`, `recorder.Calls(cmd)`, `recorder.CaptureStdin(cmd, argv)` — stub native tool outputs and verify exact argv and elevation (`ElevationRequested`).
+- `sdktest.CommandNames(info)` — returns the advertised command names from `PluginInfo.Commands` in declaration order (`[]string`), for asserting your test suite covers every advertised command (for example `Expect(sdktest.CommandNames(info)).To(ConsistOf(...))`).
+- `sdktest.NewRecorder(GinkgoT(), "mytool")` with `recorder.Script(cmd, argv, resp)`, `recorder.Fallback(cmd, resp)`, `recorder.Calls(cmd)`, and `recorder.CaptureStdin(cmd, argv)` — creates an isolated temp `HOME`, XDG directories, fake `sudo`, and fake-only `PATH`, installs an allowlist on `sdk.NewCommandContext`, and stubs native tool outputs to verify exact argv and elevation (`ElevationRequested`).
 
-See `packages/plugin-sdk/sample_provider_test.go` for a full Ginkgo suite that compiles `testdata/sample-provider`, validates `--plugin-info` and `--schema`, and exercises every protocol v2 command.
+See `packages/plugin-sdk/sample_provider_test.go` for a full Ginkgo suite that compiles `testdata/sample-provider`, validates `--plugin-info` and `--schema`, checks that settings (`install_dir` and `mirror`) take effect in the written marker file, and exercises every command the sample provider advertises (`ensure-installed`, `install`, `uninstall`, `is-installed`, `list`, `describe`, and `schema`).
 
 ## Testing locally with the DevEx CLI
 

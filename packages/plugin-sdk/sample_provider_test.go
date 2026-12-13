@@ -48,16 +48,11 @@ var _ = Describe("Sample provider plugin", func() {
 		Expect(info.Schemas).To(Equal([]string{"item", "settings"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 
-		commandNames := make([]string, 0, len(info.Commands))
-		for _, cmd := range info.Commands {
-			commandNames = append(commandNames, cmd.Name)
-		}
-		Expect(commandNames).To(ConsistOf(
+		Expect(sdktest.CommandNames(info)).To(ConsistOf(
 			sdk.CommandEnsureInstalled,
 			sdk.CommandInstall,
 			sdk.CommandUninstall,
 			sdk.CommandIsInstalled,
-			sdk.CommandUpgrade,
 			sdk.CommandList,
 			sdk.CommandDescribe,
 			sdk.CommandSchema,
@@ -175,7 +170,15 @@ var _ = Describe("Sample provider plugin", func() {
 		Expect(ok).To(BeTrue())
 		Expect(res.Status).To(Equal(sdk.StatusInstalled))
 		Expect(res.Version).To(Equal("beta"))
-		Expect(filepath.Join(installDir, "widget.json")).To(BeAnExistingFile())
+		markerFile := filepath.Join(installDir, "widget.json")
+		Expect(markerFile).To(BeAnExistingFile())
+		rawMarker, err := os.ReadFile(markerFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(rawMarker)).To(MatchJSON(`{
+			"package": "widget",
+			"channel": "beta",
+			"source": "https://packages.example.com"
+		}`))
 
 		// ensure-installed is idempotent once installed.
 		ensureReq := sdktest.NewRequest(sdk.CommandEnsureInstalled).

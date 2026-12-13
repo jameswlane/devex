@@ -150,13 +150,9 @@ install:
 ```yaml
 # environments/fonts/jetbrains-mono.yaml
 name: "JetBrains Mono"
-description: "A typeface for developers"
 method: "url"
 url: "https://download.jetbrains.com/fonts/JetBrainsMono-2.304.zip"
 destination: "~/.local/share/fonts/"
-hooks:
-  post_install:
-    - shell: "fc-cache -fv"
 ```
 
 ### Programming Language Management

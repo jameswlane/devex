@@ -74,7 +74,7 @@ Configuration tiers load from lowest to highest priority:
 5. User: `~/.config/devex/config/`
 6. User environment: `~/.config/devex/config/environments/<env>/`
 
-The environment is selected from `DEVEX_ENV`, then `ENVIRONMENT`, then `NODE_ENV`, with `dev` as the fallback. Every tier uses the same directory layout. For example, a personal Git override goes in `~/.config/devex/config/applications/development/git.yaml`.
+The environment is selected from `DEVEX_ENV`, then `ENVIRONMENT`, then `NODE_ENV`, then the active profile chosen with `devex profile switch`, with `dev` as the fallback. Every tier uses the same directory layout. For example, a personal Git override goes in `~/.config/devex/config/applications/development/git.yaml`.
 
 Applications with the same case-insensitive `name` replace the lower-priority definition as a whole. The filename and category do not determine identity. A higher tier wins whether it uses a directory file or a supported legacy file. Within one tier, directory definitions override legacy definitions. Prefer one definition per application per tier.
 
