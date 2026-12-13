@@ -1,7 +1,7 @@
 # DevEx Desktop Cinnamon Plugin
 
 [![License](https://img.shields.io/github/license/jameswlane/devex)](https://github.com/jameswlane/devex/blob/main/LICENSE)
-[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/plugins/desktop-cinnamon)
+[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-cinnamon)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
 A DevEx plugin for configuring and managing the Cinnamon desktop environment, providing traditional desktop experience with modern features from Linux Mint.
@@ -350,7 +350,7 @@ Optional Commands:
 
 ### Building the Plugin
 ```bash
-cd packages/plugins/desktop-cinnamon
+cd packages/desktop-cinnamon
 
 # Build plugin binary
 task build
@@ -371,10 +371,9 @@ type CinnamonPlugin struct {
     *sdk.BasePlugin
 }
 
-// Core interface methods
-func (p *CinnamonPlugin) Execute(command string, args []string) error
-func (p *CinnamonPlugin) GetInfo() sdk.PluginInfo
-func (p *CinnamonPlugin) IsCompatible() bool
+// Protocol v2 sdk.RequestHandler implementation
+func (p *CinnamonPlugin) Info() sdk.PluginInfo
+func (p *CinnamonPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error)
 ```
 
 ### Testing

@@ -1,7 +1,7 @@
 # DevEx Desktop LXQt Plugin
 
 [![License](https://img.shields.io/github/license/jameswlane/devex)](https://github.com/jameswlane/devex/blob/main/LICENSE)
-[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/plugins/desktop-lxqt)
+[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-lxqt)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
 A DevEx plugin for configuring and managing the LXQt desktop environment, providing lightweight Qt-based desktop configuration with modern features and efficient resource usage.
@@ -399,7 +399,7 @@ Optional Commands:
 
 ### Building the Plugin
 ```bash
-cd packages/plugins/desktop-lxqt
+cd packages/desktop-lxqt
 
 # Build plugin binary
 task build
@@ -420,10 +420,9 @@ type LXQtPlugin struct {
     *sdk.BasePlugin
 }
 
-// Core interface implementation
-func (p *LXQtPlugin) Execute(command string, args []string) error
-func (p *LXQtPlugin) GetInfo() sdk.PluginInfo
-func (p *LXQtPlugin) IsCompatible() bool
+// Protocol v2 sdk.RequestHandler implementation
+func (p *LXQtPlugin) Info() sdk.PluginInfo
+func (p *LXQtPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error)
 ```
 
 ### Testing

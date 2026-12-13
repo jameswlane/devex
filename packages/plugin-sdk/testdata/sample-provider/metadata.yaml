@@ -1,0 +1,47 @@
+# Sample provider plugin metadata (for documentation and SDK contract tests)
+name: package-manager-sample
+type: package-manager
+description: Sample provider plugin demonstrating protocol v2, schemas, and roles
+version: 0.1.0
+author: DevEx Team
+license: Apache-2.0
+repository: https://github.com/jameswlane/devex
+directory: packages/package-manager-sample
+platforms:
+  linux:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+  darwin:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+  windows:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+sdk_version: "0.1.0"
+api_version: 2
+provides:
+  - sample
+roles:
+  - sample-tools
+requires: []
+schemas:
+  - item
+  - settings
+dependencies: []
+conflicts: []
+supports:
+  install: true
+  uninstall: true
+  upgrade: true
+  list: true
+priority: 50
+tags:
+  - sample
+  - example
+  - package-manager

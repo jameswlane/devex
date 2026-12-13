@@ -75,8 +75,7 @@ applications:
           platforms: [macos]
           brew:
             packages: [android-studio]
-            options:
-              flags: [--cask]
+            cask: true
 ```
 
 ### Dynamic Variables
@@ -107,8 +106,7 @@ applications:
         - provider: curlpipe
           platforms: [linux, macos]
           curlpipe:
-            options:
-              url: "https://cli.${company_domain}/install.sh"
+            url: "https://cli.${company_domain}/install.sh"
 ```
 
 ## Custom Application Definitions
@@ -155,45 +153,34 @@ applications:
                   user_name: "${USER}"
 ```
 
-### Source-Based Installation
+### Custom Application with Hooks and Config Files
 
-Install applications from source with custom build logic:
+Store custom applications as one file per app under `$DEVEX_CONFIG_DIR/config/applications/<category>/<app>.yaml`:
 
 ```yaml
-applications:
-  development:
-    - name: neovim-nightly
-      description: "Neovim built from source (latest)"
-      category: "Editors"
-      
-      source:
-        git_repo: "https://github.com/neovim/neovim.git"
-        branch: "master"
-        shallow_clone: true
-        
-      build:
-        dependencies:
-          linux: ["cmake", "build-essential", "libtool-bin"]
-          macos: ["cmake", "ninja"]
-          
-        configure_command: "make CMAKE_BUILD_TYPE=Release"
-        build_command: "make -j$(nproc)"
-        install_command: "sudo make install"
-        
-        # Custom build flags
-        environment:
-          CMAKE_INSTALL_PREFIX: "/usr/local"
-          CMAKE_BUILD_TYPE: "Release"
-          
-      validation:
-        - command: "nvim --version"
-          expected_pattern: "NVIM v0\\."
-          
-      post_install:
-        - shell: "mkdir -p ~/.config/nvim"
-        - file:
-            source: "~/.devex/assets/nvim/init.lua"
-            destination: "~/.config/nvim/init.lua"
+# ~/.config/devex/config/applications/custom/neovim-custom.yaml
+name: neovim-custom
+description: "Neovim with custom configuration"
+category: "Editors"
+role: system-packages
+default: false
+verify:
+  binary: nvim
+config_files:
+  - source: "~/.config/devex/assets/nvim/init.lua"
+    destination: "~/.config/nvim/init.lua"
+hooks:
+  post_install:
+    - shell: "nvim --version"
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [neovim]
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [neovim]
 ```
 
 ## Advanced Theme System
@@ -750,8 +737,7 @@ applications:
         - provider: curlpipe
           platforms: [linux, macos]
           curlpipe:
-            options:
-              url: "https://vpn.company.com/install"
+            url: "https://vpn.company.com/install"
       required: true
       
     - name: security-agent
@@ -759,8 +745,7 @@ applications:
         - provider: curlpipe
           platforms: [linux, macos]
           curlpipe:
-            options:
-              url: "https://security.company.com/agent"
+            url: "https://security.company.com/agent"
       required: true
       
   development:

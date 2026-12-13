@@ -1,7 +1,7 @@
 # DevEx Desktop MATE Plugin
 
 [![License](https://img.shields.io/github/license/jameswlane/devex)](https://github.com/jameswlane/devex/blob/main/LICENSE)
-[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/plugins/desktop-mate)
+[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-mate)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
 A DevEx plugin for configuring and managing the MATE desktop environment, providing traditional desktop experience with modern functionality based on GNOME 2 principles.
@@ -402,7 +402,7 @@ Optional Commands:
 
 ### Building the Plugin
 ```bash
-cd packages/plugins/desktop-mate
+cd packages/desktop-mate
 
 # Build plugin binary
 task build
@@ -423,10 +423,9 @@ type MATEPlugin struct {
     *sdk.BasePlugin
 }
 
-// Core interface implementation
-func (p *MATEPlugin) Execute(command string, args []string) error
-func (p *MATEPlugin) GetInfo() sdk.PluginInfo
-func (p *MATEPlugin) IsCompatible() bool
+// Protocol v2 sdk.RequestHandler implementation
+func (p *MATEPlugin) Info() sdk.PluginInfo
+func (p *MATEPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error)
 ```
 
 ### Testing

@@ -68,10 +68,11 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
         - name: vscode
           description: "Team standard editor"
           default: true
-          post_install:
-            - shell: "code --install-extension ms-vscode.vscode-typescript-next"
-            - shell: "code --install-extension esbenp.prettier-vscode"
-            - shell: "code --install-extension bradlc.vscode-tailwindcss"
+          hooks:
+            post_install:
+              - shell: "code --install-extension ms-vscode.vscode-typescript-next"
+              - shell: "code --install-extension esbenp.prettier-vscode"
+              - shell: "code --install-extension bradlc.vscode-tailwindcss"
     ```
   </Step>
   

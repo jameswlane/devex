@@ -1,0 +1,626 @@
+---
+title: Writing a Provider Plugin
+description: Build, schema-annotate, test, and release a DevEx protocol v2 provider plugin.
+---
+
+DevEx does not statically link package managers or setup tools into the CLI. Each provider is a standalone Go binary named `devex-plugin-<name>` (`devex-plugin-<name>.exe` on Windows) built on `github.com/jameswlane/devex/packages/plugin-sdk`.
+
+An install provider named `<provider>` in catalog YAML (for example `provider: sample`) dispatches to the plugin binary `devex-plugin-package-manager-<provider>`. Setup-only Git host tools use `tool-<name>` with the `vcs-host` role.
+
+This guide walks through a complete working provider plugin at `packages/plugin-sdk/testdata/sample-provider`. It lives under `testdata/` so `go test ./...` and `golangci-lint` ignore its standalone `package main` inside the SDK module while `go build ./testdata/sample-provider` compiles it directly against the local SDK.
+
+## Plugin manifest
+
+A provider plugin advertises its manifest in two places:
+
+- **At runtime** via `sdk.PluginInfo`, printed as JSON when invoked with `--plugin-info`.
+- **In the repository** via `metadata.yaml`, read by the GoReleaser config generator and the plugin registry.
+
+### Runtime manifest (`sdk.PluginInfo`)
+
+```go
+info := sdk.PluginInfo{
+	APIVersion:  sdk.APIVersion, // 2
+	Name:        "package-manager-sample",
+	Version:     version,
+	Description: "Sample provider plugin demonstrating protocol v2, schemas, and roles",
+	Author:      "DevEx Team",
+	Repository:  "https://github.com/jameswlane/devex",
+	Tags:        []string{"sample", "example", "package-manager"},
+	Provides:    []string{"sample"},
+	Roles:       []string{"sample-tools"},
+	Requires:    []string{},
+	Schemas:     []string{"item", "settings"},
+	Commands: []sdk.PluginCommand{
+		{
+			Name:        sdk.CommandInstall,
+			Description: "Install packages",
+			Usage:       "Install one or more packages",
+			Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+		},
+		// ...other commands
+	},
+}
+```
+
+| Field | Purpose |
+| --- | --- |
+| `api_version` | Protocol version. Must be `sdk.APIVersion` (`2`). `NewProvider` fills this automatically if omitted. |
+| `name` | Plugin name without the `devex-plugin-` prefix. Install providers must use `package-manager-<provider>`. |
+| `version` | Semantic version string (set at build time with `-ldflags "-X main.version=..."`). |
+| `description` | Short summary shown by `devex plugin info`. |
+| `provides` | Catalog provider names this plugin serves (for example `["sample"]`). The CLI keeps no hardcoded provider list; providers exist only because manifests declare them. |
+| `roles` | Stack roles this provider can fill (for example `["system-packages"]`, `["runtimes"]`, or a custom role like `["sample-tools"]`). |
+| `requires` | Catalog application names that install this provider's own tool before anything using the provider installs (for example `["mise"]` or `["Node.js"]`). |
+| `schemas` | Config schemas the plugin publishes (`["item", "settings"]`). Advertising `"item"` tells the CLI to dispatch catalog options as structured protocol v2 items. |
+| `commands` | Supported commands (`name`, `description`, `usage`, optional `flags`, `privilege`, and `scope_privileges`). |
+| `timeouts` | Optional `sdk.TimeoutConfig` overrides (`default`, `install`, `update`, `upgrade`, `search`, `network`, `build`, `shell`). |
+| `supports_describe` | Set automatically to `true` by `Provider.Info()` when a describe handler is registered via `HandleDescribe`. |
+
+Each command can declare a `Privilege` (`sdk.ScopeUser` or `sdk.ScopeSystem`) and optional `ScopePrivileges` overrides keyed by request scope (`"user"`, `"system"`, `"machine"`). Never infer privilege from the plugin name; declare it on every command.
+
+### Repository manifest (`metadata.yaml`)
+
+Each first-party plugin under `packages/<name>/` keeps a `metadata.yaml` whose `name` matches its directory name:
+
+```yaml
+name: package-manager-sample
+type: package-manager
+description: Sample provider plugin demonstrating protocol v2, schemas, and roles
+version: 0.1.0
+author: DevEx Team
+license: Apache-2.0
+repository: https://github.com/jameswlane/devex
+directory: packages/package-manager-sample
+platforms:
+  linux:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+  darwin:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+  windows:
+    distros: []
+    architectures:
+      - amd64
+      - arm64
+sdk_version: "0.1.0"
+api_version: 2
+provides:
+  - sample
+roles:
+  - sample-tools
+requires: []
+schemas:
+  - item
+  - settings
+dependencies: []
+conflicts: []
+supports:
+  install: true
+  uninstall: true
+  upgrade: true
+  list: true
+priority: 50
+tags:
+  - sample
+  - example
+  - package-manager
+```
+
+`platforms.<os>.architectures` drives both the GoReleaser build matrix and the platform constraints the CLI checks in catalog YAML. `priority` breaks ties when multiple plugins compete (lower numbers win). Keep `provides`, `roles`, `requires`, and `schemas` in sync between `metadata.yaml` and `sdk.PluginInfo`.
+
+## Protocol v2: transport, requests, and responses
+
+DevEx communicates with plugin binaries using plugin protocol v2 (`sdk.APIVersion == 2`).
+
+### Transport
+
+- **Manifest handshake**: `<plugin> --plugin-info` prints `sdk.PluginInfo` JSON to stdout.
+- **Schema inspection**: `<plugin> --schema` prints the plugin's JSON Schema document to stdout.
+- **Command execution**: For every command run, the CLI creates a private temporary run directory (`0700`) containing two `0600` files — `request.json` and an empty `events.ndjson` — and invokes:
+
+```sh
+devex-plugin-package-manager-sample --request <dir>/request.json --response <dir>/events.ndjson
+```
+
+Requests do not travel over stdin, and structured responses do not travel over stdout. `stdin`, `stdout`, and `stderr` stay attached to the user's terminal so `sudo` prompts, interactive tools, and live command output work on both Unix and Windows. When running elevated on Unix for a `ScopeUser` command, the SDK chowns the run directory and transport files to the resolved user, and the plugin opens `events.ndjson` with `O_WRONLY|O_APPEND` (without `O_CREATE`) to preserve ownership. The run directory is always removed before `sdk.RunBinary` returns.
+
+### Request JSON (`sdk.Request`)
+
+One request carries one command and any number of items so batching several packages takes a single plugin invocation:
+
+```json
+{
+  "api_version": 2,
+  "command": "install",
+  "target_command": "",
+  "items": [
+    { "id": "sample-widget", "packages": ["widget"], "channel": "beta" }
+  ],
+  "settings": {
+    "mirror": "https://packages.example.com",
+    "token": "super-secret-token"
+  },
+  "environment": {
+    "os": "linux",
+    "distribution": "ubuntu",
+    "version": "24.04",
+    "arch": "amd64",
+    "desktop": "gnome"
+  },
+  "options": {
+    "dry_run": false,
+    "unattended": true,
+    "scope": "user",
+    "offline": false,
+    "no_cache": false,
+    "strict_settings": false
+  }
+}
+```
+
+- `api_version`: must equal `2`. A plugin exits non-zero if a request carries another version.
+- `command`: command name to dispatch.
+- `target_command`: command being previewed when `command` is `"describe"`.
+- `items`: array of raw JSON objects decoded into your provider's `Item` type.
+- `settings`: merged JSON object from `plugins.<name>` in user config and any command-line flags (flags win over config).
+- `environment`: host `{os, distribution, version, arch, desktop}` metadata.
+- `options`: per-call execution options (`dry_run`, `unattended`, `scope`, `offline`, `no_cache`, `strict_settings`). When `unattended` is `true`, the SDK injects `sdk.WithUnattended(ctx)` into the handler context and closes stdin. When `strict_settings` is `true` (used for command-line flag requests), unknown keys in `settings` are rejected.
+
+### Response NDJSON (`sdk.Event` and `sdk.Result`)
+
+The plugin appends one JSON `sdk.Event` per line to `events.ndjson`:
+
+- **Progress event** (`type: "progress"`): `{"type":"progress","item":"sample-widget","message":"Installing widget (beta)","percent":50}`. Non-empty messages are also mirrored to stderr.
+- **Result event** (`type: "result"`): `{"type":"result","item":"sample-widget","status":"installed","version":"beta","changes":[{"kind":"package","action":"installed","name":"widget","version":"beta"}]}`.
+
+Valid `sdk.ResultStatus` values:
+
+`installed`, `already_installed`, `removed`, `not_installed`, `upgraded`, `planned`, `skipped`, `failed`.
+
+Structured mutation records in `changes` (`sdk.Change`) have the fields `{kind, action, name, version, detail}`.
+
+Never call `os.Exit` inside a handler. Return `([]sdk.Result, error)` and let `sdk.Serve` write the result events and choose the exit code. If a plugin exits `0` without emitting a `result` event for every requested item, the SDK synthesizes `failed` results for the missing items and returns an error (`describe` and `schema` are exempt).
+
+### Standard commands
+
+The SDK defines eight standard command constants (`sdk.Command*`):
+
+| Constant | Command name | Purpose |
+| --- | --- | --- |
+| `sdk.CommandEnsureInstalled` | `ensure-installed` | Idempotently ensure requested items (or the provider's own tool when `items` is empty) are installed. |
+| `sdk.CommandInstall` | `install` | Install the requested items. Return `planned` results without mutating state when `cc.Options.DryRun` is `true`. |
+| `sdk.CommandUninstall` | `uninstall` | Remove the requested items. Return `removed` or `not_installed` (or `planned` on dry run). |
+| `sdk.CommandIsInstalled` | `is-installed` | Probe whether each requested item is currently installed. |
+| `sdk.CommandUpgrade` | `upgrade` | Upgrade requested items, or all installed items when `items` is empty. |
+| `sdk.CommandList` | `list` | List installed items. |
+| `sdk.CommandDescribe` | `describe` | Preview what `target_command` would change without mutating state. Handled automatically when `HandleDescribe` is registered. |
+| `sdk.CommandSchema` | `schema` | Emit the provider's JSON Schema document. Handled automatically by `sdk.Provider`. |
+
+Plugins may also declare domain-specific commands (for example `update` for refreshing package indexes, or `search`).
+
+#### The `is-installed` contract
+
+`is-installed` must distinguish three outcomes so `devex status`, uninstall, and dependency checks behave reliably:
+
+| Outcome | Handler returns | Status |
+| --- | --- | --- |
+| Item is installed | `sdk.Result{Item: id, Status: sdk.StatusInstalled}`, `nil` | `installed` (exit `0`) |
+| Query succeeded and item is absent | `sdk.Result{Item: id, Status: sdk.StatusNotInstalled}`, `nil` | `not_installed` (exit `0`) |
+| Query itself failed (tool missing, lock error, bad input) | non-nil error (or `sdk.StatusFailed`) | `failed` (non-zero exit) |
+
+Never report a failed query as `not_installed`. Callers inspect `resp.MissingItems()` for absent items; `devex plugin run <plugin> is-installed <pkg>` exits non-zero when `MissingItems()` is non-empty.
+
+## Implementing `sdk.Provider` and `sdk.PackagesItem`
+
+`sdk.NewProvider[Item, Settings](info)` constructs a typed protocol v2 provider that decodes `Request.Items` into `[]Item` and `Request.Settings` into `Settings`, validates `api_version`, dispatches `schema` and `describe` automatically, and runs your command handlers.
+
+### Base types to embed
+
+- **`sdk.PackagesItem`** (alias for **`sdk.ItemBase`**): carries `ID string`, `Packages []string`, and `Options map[string]any` — the fields the CLI populates on every catalog item. A simple package manager with no extra item fields can use `sdk.PackagesItem` directly as its `Item` type.
+- **`sdk.DownloadItemBase`**: same fields as `sdk.ItemBase`, with `id` and `packages` annotated `x-devex-source: url` for providers that download URLs from `packages` or `id` when no dedicated `url` field is set.
+- **`sdk.SettingsBase`**: carries `Enabled *bool`. Embed it in your `Settings` struct (the SDK also injects `enabled` with `x-devex-cli: true` into every generated settings schema automatically).
+- **`sdk.StringList`**: slice type that unmarshals from either a single JSON string or a JSON array of strings, useful for settings that may also be passed as repeated CLI flags.
+
+### Sample provider implementation
+
+From `packages/plugin-sdk/testdata/sample-provider/main.go`:
+
+```go
+type SampleItem struct {
+	sdk.PackagesItem
+	Channel   string `json:"channel,omitempty" devex:"enum=stable|beta,description=Release channel to install from"`
+	SourceURL string `json:"source_url,omitempty" devex:"source=url,description=Optional mirror URL for package downloads"`
+}
+
+type SampleSettings struct {
+	sdk.SettingsBase
+	Mirror     string `json:"mirror,omitempty" devex:"source=url,description=Default mirror URL for package downloads"`
+	Token      string `json:"token,omitempty" devex:"secret,description=Authentication token for private mirrors"`
+	InstallDir string `json:"install_dir,omitempty" devex:"description=Directory where installed package markers are stored"`
+}
+```
+
+Wire the handlers and serve from `main()`:
+
+```go
+func NewSampleProvider() *sdk.Provider[SampleItem, SampleSettings] {
+	p := sdk.NewProvider[SampleItem, SampleSettings](info)
+	p.Handle(sdk.CommandEnsureInstalled, handleEnsureInstalled)
+	p.Handle(sdk.CommandInstall, handleInstall)
+	p.Handle(sdk.CommandUninstall, handleUninstall)
+	p.Handle(sdk.CommandIsInstalled, handleIsInstalled)
+	p.Handle(sdk.CommandUpgrade, handleUpgrade)
+	p.Handle(sdk.CommandList, handleList)
+	p.HandleDescribe(handleDescribe)
+	return p
+}
+
+func main() {
+	sdk.Serve(NewSampleProvider())
+}
+```
+
+Inside a handler, report live progress with `cc.Progress(itemID, message, percent)`, inspect `cc.Options.DryRun` and `cc.Options.Scope`, and return one `sdk.Result` per item:
+
+```go
+func handleInstall(ctx context.Context, cc *sdk.CommandContext, items []SampleItem, settings SampleSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateItems(items); err != nil {
+		return nil, err
+	}
+	dir := markerDir(settings)
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		pkgs := item.effectivePackages()
+		ch := effectiveChannel(item)
+		src := effectiveSource(item, settings)
+		changes := make([]sdk.Change, 0, len(pkgs))
+		for _, pkg := range pkgs {
+			if cc.Options.DryRun {
+				changes = append(changes, sdk.Change{Kind: "package", Action: "install", Name: pkg})
+				continue
+			}
+			cc.Progress(item.itemID(), fmt.Sprintf("Installing %s (%s)", pkg, ch), 50)
+			if err := writeMarker(dir, packageRecord{Package: pkg, Channel: ch, Source: src}); err != nil {
+				return results, err
+			}
+			changes = append(changes, sdk.Change{Kind: "package", Action: "installed", Name: pkg, Version: ch})
+		}
+		status := sdk.StatusInstalled
+		if cc.Options.DryRun {
+			status = sdk.StatusPlanned
+		}
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  status,
+			Version: ch,
+			Changes: changes,
+		})
+	}
+	return results, nil
+}
+```
+
+### Describing changes before execution
+
+Register `HandleDescribe` so `devex setup` previews and `devex plugin run <name> describe <command>` show planned changes without mutating the machine. Use `sdk.NewChanges(true)` to record `sdk.PlannedAction` items (`ActionPackage`, `ActionRepository`, `ActionService`, `ActionGroup`, `ActionFile`, `ActionDownload`, `ActionShell`) and `sdk.PlannedDownload` entries:
+
+```go
+func handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, items []SampleItem, settings SampleSettings) (sdk.Description, error) {
+	if targetCommand != sdk.CommandInstall && targetCommand != sdk.CommandEnsureInstalled {
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+	changes := sdk.NewChanges(true)
+	dir := markerDir(settings)
+	for _, item := range items {
+		src := effectiveSource(item, settings)
+		for _, pkg := range item.effectivePackages() {
+			present, err := isPackagePresent(dir, pkg)
+			if err != nil {
+				return sdk.Description{}, err
+			}
+			if targetCommand == sdk.CommandEnsureInstalled && present {
+				continue
+			}
+			if src != "" {
+				changes.Download(sdk.PlannedDownload{URL: src})
+			}
+			_ = changes.Do(sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: pkg,
+				Scope:  sdk.ScopeUser,
+				Detail: fmt.Sprintf("install from %s channel", effectiveChannel(item)),
+			}, nil)
+		}
+	}
+	return changes.Description("package-manager-sample", targetCommand, nil), nil
+}
+```
+
+Returning `sdk.ErrDescribeUnsupported` exits with code `3` (`sdk.DescribeUnsupportedExitCode`), telling the CLI to mark that step as not previewed instead of treating it as a failure. If `changes` records no actions or downloads, `changes.Description` automatically sets `already_satisfied: true`.
+
+## Generating JSON schemas and DevEx annotations
+
+Every `sdk.Provider[Item, Settings]` generates a JSON Schema 2020-12 document automatically from its `Item` and `Settings` Go structs using `sdk.SchemaDocument` and `sdk.SchemaOf`. Call `HandleSchema` only if you need a hand-written schema.
+
+The generated document has two sections under `properties`:
+
+- `item`: validates the `<provider>:` block inside a catalog install option.
+- `settings`: validates the `plugins.<name>:` block in user config and flags on plugin commands.
+
+Struct fields follow their `json` tags. Every struct becomes an object with `additionalProperties: false`, so typos are caught during `devex config validate` and before dispatch. Embedded structs are flattened just like `encoding/json`. The CLI caches each schema under `~/.cache/devex/plugin-schemas`, keyed by plugin name, version, and binary SHA-256 checksum.
+
+### The `devex` struct tag
+
+Annotate struct fields with comma-separated `devex:"..."` directives (because parts are comma-separated, descriptions cannot contain commas):
+
+| Directive | Emitted schema | Effect in the CLI |
+| --- | --- | --- |
+| `required` | Adds field name to `required` | Enforced on complete sections (for example nested objects and catalog items). Settings blocks and CLI flags are partial, so the CLI checks names and types and lets your plugin require combined values. |
+| `source` or `source=<kind>` | `"x-devex-source": "<kind>"` (default `"url"`) | Marks a value the plugin will trust (`url`, `repository`, `tap`, `remote`, or `key`). |
+| `secret` | `"x-devex-secret": true` | Marks a credential or token that DevEx must never display. |
+| `description=<text>` | `"description": "<text>"` | Documents the field in `devex plugin schema`. |
+| `enum=a\|b\|c` | `"enum": ["a", "b", "c"]` | Restricts the field to the listed values. |
+
+### How the CLI acts on `x-devex-source`
+
+When an organization policy (`/etc/devex/policy.yaml` or `$DEVEX_TEAM_CONFIG_DIR/policy.yaml`) defines `sources.allow` or `sources.deny` rules:
+
+1. DevEx walks every catalog item section and every effective `plugins.<name>` settings block using the plugin's schema.
+2. Every non-empty string (or string list element) on a field marked `x-devex-source` is checked against the policy's `sources` rules during planning and again before dispatch.
+3. For `url` and `key` kinds, values without `://` (such as bare package names or local file paths) name nothing remote and are skipped.
+4. **Fail-closed**: if the policy has source rules and the plugin's schema cannot be read, DevEx refuses the section instead of guessing.
+5. Dry-run JSON plans also report the `package_sources` effect whenever a section carries an `x-devex-source` value.
+
+Leave no URL, repository, tap, remote, or signing key unannotated: an unannotated source is invisible to organization policy.
+
+### How the CLI acts on `x-devex-secret`
+
+Any field marked `x-devex-secret: true` is replaced with `[redacted]` everywhere DevEx displays or records configuration:
+
+- `devex config show` redacts secret fields in `plugins.<name>`. If the plugin's schema cannot be read, DevEx redacts the entire block (`RedactAll`).
+- Install logs redact secret inline flags (`--token=[redacted]`). If the schema cannot be read yet, logs redact every inline flag value.
+- Dry-run plans redact known secret flags once the plugin schema is available.
+- Schema validation errors on a secret field report only its shape (`expected string, got [redacted]`) and never descend into secret children or echo the value.
+
+### CLI-owned settings (`x-devex-cli`)
+
+`enabled` from `sdk.SettingsBase` is automatically emitted with `"x-devex-cli": true`. When a user sets `enabled: false` under `plugins.<name>`, the CLI refuses to run commands on that plugin (while still allowing `--plugin-info` and `schema`), strips `enabled` before sending `Request.Settings`, and rejects `--enabled` as a command flag.
+
+## Roles and stacks
+
+Catalog applications declare a `role:` (such as `runtimes`, `js-packages`, `desktop-apps`, or `system-packages`), and provider plugins declare the `roles:` they can fill in their manifest.
+
+The seven starter roles used by the shipped catalog are:
+
+- `system-packages` — OS package managers (`apt`, `dnf`, `pacman`, `brew`, `winget`, `apk`, `zypper`, `xbps`, `emerge`, `eopkg`)
+- `desktop-apps` — GUI applications (`flatpak`, `snap`, `brew`, `mas`, `appimage`, `winget`)
+- `runtimes` — Language version managers (`mise`)
+- `js-packages` — Global JavaScript CLI managers (`npm`, `pnpm`)
+- `python-packages` — Python package managers (`pip`)
+- `vcs-host` — Git hosting setup tools (`tool-github`, `tool-gitlab`)
+- `shell` — Shell setup tools
+
+Roles are open strings, so a custom plugin can declare a new role such as `sample-tools` without changing the CLI.
+
+Users configure their preferred provider per role in `$DEVEX_CONFIG_DIR/config.yaml` (see [Stack & Channels](/configuration/stack)):
+
+```yaml
+stack:
+  runtimes: mise
+  js-packages: pnpm
+  sample-tools: sample
+  default: [official]
+```
+
+When DevEx resolves which install option to use for an application, it checks in descending priority:
+
+1. `--channel <name>` CLI flag or `DEVEX_CHANNEL` environment variable
+2. Per-app `channels:` map in `config.yaml`
+3. `stack.<role>` matching the application's `role` (a provider name, `official`, or `native` which matches any provider declaring `system-packages`)
+4. `stack.default` fallback list, tried in order
+5. Recorded channel (for already-installed apps when no explicit preference matched) or the catalog's first matching option for the platform
+
+During startup validation, DevEx checks every named provider in `stack.<role>` against the plugin manifests. Naming a provider that does not declare that role fails with the list of providers that do. When an app has no option for its role's configured provider on the current host, DevEx falls back to `stack.default` and emits a plan warning explaining why.
+
+## `requires` and implicit `ensure-installed`
+
+If your provider installs packages using an underlying tool that may not be present on a fresh machine (for example `mise`, `npm`, or `pnpm`), declare the catalog application that installs that tool in `requires:` on your plugin manifest:
+
+```yaml
+# packages/package-manager-mise/metadata.yaml
+provides: [mise]
+roles: [runtimes]
+requires: [mise]
+```
+
+```go
+// packages/package-manager-mise/main.go
+Provides: []string{"mise"},
+Roles:    []string{"runtimes"},
+Requires: []string{"mise"},
+```
+
+When DevEx resolves any catalog install option using `provider: mise`, it automatically prepends `requires` (`mise`) to the option's `depends_on` list (skipping self-dependency on the `mise` app itself). Catalog entries must not duplicate the required tool in `depends_on`; `devex config validate` reports redundant entries as errors.
+
+The required catalog application itself typically bootstraps the tool using `provider: plugin` and your plugin's `ensure-installed` command:
+
+```yaml
+# apps/cli/config/applications/development/mise.yaml
+name: mise
+description: Development environment manager for programming languages and tools
+category: Development Tools
+role: system-packages
+verify:
+  binary: mise
+install:
+  - id: curlpipe
+    provider: plugin
+    platforms: [linux, macos]
+    official: true
+    plugin:
+      packages: [package-manager-mise, ensure-installed]
+```
+
+When installing a batch of apps for a structured provider, DevEx recognizes a bootstrap app whose only step is `package-manager-<provider> ensure-installed` and allows the provider's batch to proceed once the plugin ensures its own tool.
+
+## Testing with `sdktest`
+
+Use `github.com/jameswlane/devex/packages/plugin-sdk/sdktest` with Ginkgo and Gomega to test both in-process providers and compiled binaries without touching the host machine.
+
+### In-process provider tests and native command fakes
+
+`sdktest.NewRecorder(GinkgoT(), "mytool")` creates an isolated temp `HOME`, XDG directories, fake `sudo`, and a fake-only `PATH`, and installs an allowlist on `sdk.NewCommandContext` so tests never reach real package managers or the live host:
+
+```go
+var recorder *sdktest.Recorder
+
+BeforeEach(func() {
+	recorder = sdktest.NewRecorder(GinkgoT(), "mytool")
+})
+
+It("installs packages and forwards settings", func() {
+	req := sdktest.NewRequest(sdk.CommandInstall).
+		Item(SampleItem{
+			PackagesItem: sdk.PackagesItem{ID: "widget", Packages: []string{"widget"}},
+			Channel:      "beta",
+		}).
+		Settings(SampleSettings{Mirror: "https://packages.example.com"}).
+		Build()
+
+	resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+	Expect(err).NotTo(HaveOccurred())
+	res, ok := resp.ResultFor("widget")
+	Expect(ok).To(BeTrue())
+	Expect(res.Status).To(Equal(sdk.StatusInstalled))
+})
+```
+
+Key `sdktest` helpers:
+
+- `sdktest.NewRequest(command)` — fluent builder (`.Item`, `.Items`, `.Settings`, `.Environment`, `.Options`, `.DryRun`, `.Unattended`, `.Scope`, `.TargetCommand`, `.APIVersion`, `.Build`).
+- `sdktest.RunProvider(ctx, handler, req)` and `sdktest.RunProviderWithIO(...)` — execute a `sdk.RequestHandler` in-process over a real temporary `--request`/`--response` file pair.
+- `sdktest.DescribeProvider(ctx, handler, req)` — runs `describe` in-process (`dry_run: true`, `unattended: true`) and validates the returned `sdk.Description`.
+- `sdktest.PluginInfo(ctx, binaryPath)` and `sdktest.RunBinary(ctx, binaryPath, req, opts)` — test a compiled plugin executable out-of-process.
+- `sdktest.CommandNames(info)` — asserts your test suite covers every command advertised in `PluginInfo.Commands`.
+- `recorder.Script(cmd, argv, resp)`, `recorder.Fallback(cmd, resp)`, `recorder.Calls(cmd)`, `recorder.CaptureStdin(cmd, argv)` — stub native tool outputs and verify exact argv and elevation (`ElevationRequested`).
+
+See `packages/plugin-sdk/sample_provider_test.go` for a full Ginkgo suite that compiles `testdata/sample-provider`, validates `--plugin-info` and `--schema`, and exercises every protocol v2 command.
+
+## Testing locally with the DevEx CLI
+
+DevEx discovers locally installed plugins from its data directory (`$XDG_DATA_HOME/devex/plugins`, or `$DEVEX_DATA_DIR/plugins` when overridden). You can print the exact path with `devex paths` or `go -C packages/plugin-sdk run ./cmd/plugin-path`.
+
+Always test against a temporary `HOME` and XDG directories so you never modify your own environment, and set `DEVEX_SKIP_PLUGIN_DOWNLOAD=true` (plus `--offline`) so the CLI uses only your local binary without contacting the registry:
+
+```bash
+WORK=$(mktemp -d)
+export HOME="$WORK/home"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_STATE_HOME="$HOME/.local/state"
+export XDG_CACHE_HOME="$HOME/.cache"
+export DEVEX_SKIP_PLUGIN_DOWNLOAD=true
+
+mkdir -p "$XDG_CONFIG_HOME/devex/config/applications/custom" "$XDG_DATA_HOME/devex/plugins"
+
+# 1. Build the CLI and install your plugin binary into the plugins directory
+(cd apps/cli && go build -o "$WORK/devex" ./cmd)
+(cd packages/plugin-sdk && go build \
+  -o "$XDG_DATA_HOME/devex/plugins/devex-plugin-package-manager-sample" \
+  ./testdata/sample-provider)
+chmod +x "$XDG_DATA_HOME/devex/plugins/devex-plugin-package-manager-sample"
+
+# 2. Configure the stack, plugin settings, and a custom catalog app
+cat > "$XDG_CONFIG_HOME/devex/config.yaml" <<'EOF'
+stack:
+  sample-tools: sample
+  default: [official]
+EOF
+
+cat > "$XDG_CONFIG_HOME/devex/config/plugins.yaml" <<'EOF'
+plugins:
+  package-manager-sample:
+    mirror: https://packages.example.com
+    token: super-secret-token
+EOF
+
+cat > "$XDG_CONFIG_HOME/devex/config/applications/custom/sample-widget.yaml" <<'EOF'
+name: sample-widget
+description: Sample widget installed by package-manager-sample
+category: Custom Tools
+role: sample-tools
+default: false
+install:
+  - provider: sample
+    sample:
+      packages: [widget]
+      channel: beta
+EOF
+
+# 3. Verify discovery, schema validation, secret redaction, dry-run, install, and uninstall
+"$WORK/devex" plugin list --offline
+"$WORK/devex" plugin schema package-manager-sample
+"$WORK/devex" config validate --offline
+"$WORK/devex" config show --offline
+"$WORK/devex" install sample-widget --dry-run --offline
+"$WORK/devex" install sample-widget --offline --non-interactive
+"$WORK/devex" --offline plugin run package-manager-sample is-installed widget
+"$WORK/devex" uninstall --app sample-widget --offline --non-interactive
+```
+
+When iterating on a first-party plugin inside `packages/<name>/`, `task install:local` builds the plugin and copies it directly into `go -C ../plugin-sdk run ./cmd/plugin-path`.
+
+## Releasing through the registry
+
+First-party plugins live under `packages/<name>/` as independent Go modules and release independently of the CLI.
+
+### 1. Required files in `packages/<name>/`
+
+- `main.go` (defining `var version = "dev"` so GoReleaser can inject the tag version with `-X main.version={{ .Version }}`)
+- `metadata.yaml` (`name` must match the directory name, with `platforms.<os>.architectures` declared)
+- `go.mod` / `go.sum` (using a local `replace github.com/jameswlane/devex/packages/plugin-sdk => ../plugin-sdk`)
+- `Taskfile.yml` (may include `../Taskfile.plugin.yml` for cross-platform `build`, plus `test`, `lint`, `install:local`, and `clean`)
+- `package.json` and `turbo.json` (workspace scripts and Turbo config)
+- `.goreleaser.yml` — **generated, never hand-edited**
+
+### 2. Generate and check the GoReleaser config
+
+`scripts/release/generate-goreleaser.mjs` reads every plugin's `metadata.yaml` and generates `packages/<name>/.goreleaser.yml` with `CGO_ENABLED=0`, `-trimpath`, version ldflags, per-platform `tar.gz`/`zip` archives, raw executables, `checksums.txt`, and keyless cosign signing:
+
+```bash
+pnpm release:generate
+pnpm release:check
+```
+
+Test a local snapshot build from the repository root (snapshot builds need no GoReleaser Pro key):
+
+```bash
+goreleaser check -f packages/<name>/.goreleaser.yml
+goreleaser release --snapshot --clean --skip=sign,verify -f packages/<name>/.goreleaser.yml
+```
+
+### 3. Tagging, building, and publishing to the registry
+
+Plugin release tags follow `packages/<name>/vX.Y.Z`:
+
+1. **Tag**: `.github/workflows/release-components.yml` runs on pushes to `main` touching `packages/**` (or manually via **Actions → release components → Run workflow** with `only` and `dry_run`). It invokes `scripts/release/release-plan.mjs`, which computes the next semantic version from conventional commits touching `packages/<name>/` since the last tag and pushes `packages/<name>/vX.Y.Z`.
+2. **Build and sign**: `.github/workflows/goreleaser.yml` checks out the tag, runs GoReleaser Pro with `packages/<name>/.goreleaser.yml`, signs `checksums.txt` with keyless cosign, publishes the GitHub release (with `make_latest: false`), and runs GoReleaser's `verify` step.
+3. **Sync the registry**: Immediately after GoReleaser finishes, the workflow runs `scripts/release/notify-registry.mjs` against `dist/` and `metadata.yaml`, signing and POSTing the release metadata, platform download URLs, and SHA-256 checksums to `<registry-url>/api/v1/plugins/<name>/releases`. If the webhook fails, the workflow falls back to dispatching `sync-registry-database.yml` for that tag (and a nightly sync repairs any missed releases).
+4. **Smoke test**: `.github/workflows/release-smoke.yml` downloads and verifies the newly published plugin from the registry.
+
+Once synced to `https://registry.devex.sh`, users can install the plugin with `devex plugin install <name>`, and catalog entries using its `provides` name work automatically with no CLI release required.
+
+## Related documentation
+
+- [Plugin settings](/configuration/plugins) — user-side `plugins.yaml`, validation, source policy, and secret redaction
+- [Configuration overview](/configuration) — `stack:` roles, `channels:`, and tier precedence
+- [devex plugin CLI reference](/cli-reference/plugin) — managing, inspecting, and running plugins from the command line

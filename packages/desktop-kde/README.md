@@ -1,7 +1,7 @@
 # DevEx Desktop KDE Plugin
 
 [![License](https://img.shields.io/github/license/jameswlane/devex)](https://github.com/jameswlane/devex/blob/main/LICENSE)
-[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/plugins/desktop-kde)
+[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-kde)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
 A DevEx plugin for configuring and managing the KDE Plasma desktop environment, providing comprehensive customization and management for the most configurable desktop environment available.
@@ -422,7 +422,7 @@ Optional Commands:
 
 ### Building the Plugin
 ```bash
-cd packages/plugins/desktop-kde
+cd packages/desktop-kde
 
 # Build plugin binary
 task build
@@ -443,10 +443,9 @@ type KDEPlugin struct {
     *sdk.BasePlugin
 }
 
-// Core interface implementation
-func (p *KDEPlugin) Execute(command string, args []string) error
-func (p *KDEPlugin) GetInfo() sdk.PluginInfo
-func (p *KDEPlugin) IsCompatible() bool
+// Protocol v2 sdk.RequestHandler implementation
+func (p *KDEPlugin) Info() sdk.PluginInfo
+func (p *KDEPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error)
 ```
 
 ### Testing

@@ -144,11 +144,11 @@ Channel preferences resolve in order from highest to lowest priority:
 
 1. `--channel <name>` CLI flag
 2. `DEVEX_CHANNEL` environment variable
-3. Per-application `channels:` map in `$DEVEX_CONFIG_DIR/config.yaml` (or `~/.devex/config.yaml`)
-4. Global `channel_order:` list in config (for example `[official, mise, brew]`)
-5. The catalog default (the vendor's official channel)
+3. Per-application `channels:` map in `$DEVEX_CONFIG_DIR/config.yaml`
+4. `stack.<role>` matching the application's role, then `stack.default` selectors in `$DEVEX_CONFIG_DIR/config.yaml` (see [Stack & Channels](/configuration/stack))
+5. Recorded installed channel (when already installed and no explicit preference matched), or the catalog default (the first matching option for your platform)
 
-An application DevEx already installed keeps its recorded channel when you give no explicit preference (`--channel`, `DEVEX_CHANNEL`, a `channels:` entry, or a matching `channel_order:` entry), so a later change to the catalog default never moves it. If the recorded channel is no longer offered, `devex install` stops and asks you to uninstall it or pick a channel.
+An application DevEx already installed keeps its recorded channel when you give no explicit preference (`--channel`, `DEVEX_CHANNEL`, a `channels:` entry, or a matching `stack:` entry), so a later change to the catalog default never moves it. If the recorded channel is no longer offered, `devex install` stops and asks you to uninstall it or pick a channel.
 
 Only a plain `devex install` switches an installed application to another channel: it uninstalls the recorded channel first, then installs the selected one, and `--dry-run` describes the switch without running it. `devex setup`, MCP installs, confirmed plans (`--expect-plan`) and `--rollback-on-failure` never switch; they stop before changing anything with `<App> is installed through channel "<old>"; run 'devex uninstall --app "<App>"' first, then install it with --channel <new>`.
 
@@ -392,9 +392,8 @@ install:
 name: "Node.js LTS"
 description: "JavaScript runtime environment"
 category: "Programming Languages"
+role: runtimes
 default: true
-depends_on:
-  - mise
 hooks:
   post_install:
     - shell: "npm install -g yarn pnpm"
@@ -449,17 +448,24 @@ devex install --skip-fonts --skip-themes
 You can add custom pre/post-installation scripts:
 
 ```yaml
-applications:
-  development:
-    - name: custom-tool
-      pre_install:
-        - shell: "echo 'Preparing custom tool installation'"
-        - shell: "mkdir -p /opt/custom-tool"
-      post_install:
-        - shell: "custom-tool --setup"
-        - file: 
-            source: "configs/custom-tool.conf"
-            destination: "~/.config/custom-tool/config"
+# ~/.config/devex/config/applications/custom/custom-tool.yaml
+name: custom-tool
+description: Custom tool with pre/post install hooks
+category: Development Tools
+default: false
+hooks:
+  pre_install:
+    - shell: "echo 'Preparing custom tool installation'"
+  post_install:
+    - shell: "custom-tool --setup"
+config_files:
+  - source: "configs/custom-tool.conf"
+    destination: "~/.config/custom-tool/config"
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [custom-tool]
 ```
 
 ### Environment-Specific Installation

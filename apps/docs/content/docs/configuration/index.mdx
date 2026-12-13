@@ -34,26 +34,34 @@ description: The DevEx configuration tree, precedence, and compatibility
 
 Files under `applications/` contain one cross-platform application at the YAML root. Environment files contain one language, font, or shell definition. System and desktop files contain setting groups. YAML files in nested directories are read in alphabetical path order.
 
-See [applications](/configuration/applications), [environment](/configuration/environment), [system](/configuration/system), and [desktop](/configuration/desktop) for file examples. `plugins.yaml` holds one block per plugin, in the schema that plugin owns; see [plugin settings](/configuration/plugins).
+See [applications](/configuration/applications), [environment](/configuration/environment), [system](/configuration/system), and [desktop](/configuration/desktop) for file examples. `config.yaml` holds your [stack and channel preferences](/configuration/stack), and `plugins.yaml` holds one block per plugin in the schema that plugin owns — see [plugin settings](/configuration/plugins).
 
-## Stack roles
+## Stack and plugins
 
-The Stack screen in `devex setup` saves your provider choices in `config.yaml`.
-Install roles such as `runtimes` and `js-packages` choose among the channels an application offers.
-The optional `vcs-host` role selects a Git hosting service for [setup](/docs/cli-reference/setup#git-hosting).
+Two configuration sections control how DevEx picks and configures providers:
+
+- **`stack:`** (in `$DEVEX_CONFIG_DIR/config.yaml`) maps application roles (`runtimes`, `js-packages`, `desktop-apps`, `system-packages`, `python-packages`, `vcs-host`, `shell`, or custom plugin roles) to providers, `official`, or `native`, with a `default:` fallback list. Per-application overrides live under `channels:` in the same file. See [Stack & Channels](/configuration/stack) for the full precedence rules and role reference.
+- **`plugins:`** (in `plugins.yaml` at any tier, or inside another loaded YAML file) holds provider-wide settings validated against each plugin's own JSON Schema, plus `enabled: false` to disable a plugin. See [Plugin Settings](/configuration/plugins) for examples, `x-devex-source` policy checks, and `x-devex-secret` redaction.
 
 ```yaml
+# ~/.config/devex/config.yaml
 stack:
   runtimes: mise
   js-packages: pnpm
   vcs-host: github
+  default: [official]
 ```
 
-On Linux and macOS, set `js-packages` to `npm` or `pnpm` to install global JavaScript CLIs (such as TypeScript or AI coding agents) through `package-manager-npm` or `package-manager-pnpm`. The catalog doesn't offer these options on Windows yet ([#985](https://github.com/jameswlane/devex/issues/985)), so apps there keep their other channels. Choosing `npm` requires the `Node.js` catalog entry (installed through your configured `runtimes` provider); choosing `pnpm` installs `pnpm` via its official standalone installer and also needs `Node.js`, because the CLIs it installs run on `node`. Configure custom registries or global directories under [plugin settings](/docs/configuration/plugins#javascript-packages).
+```yaml
+# ~/.config/devex/config/plugins.yaml
+plugins:
+  package-manager-mise:
+    shell_activation: false
+  package-manager-pnpm:
+    registry: https://registry.npmjs.org
+```
 
-Use `github` or `gitlab`, or omit `vcs-host` to skip host configuration.
-Neither name is a catalog install provider. Use [plugin settings](/docs/configuration/plugins#git-hosts)
-to select enterprise or self-managed servers.
+The Stack screen in `devex setup` and `devex init --profile <name>` save your `stack:` choices to `config.yaml` while preserving other keys. To author a provider plugin that declares its own roles and config schema, see [Writing a Provider Plugin](/guides/plugin-authoring).
 
 ## Configuration priority
 
@@ -61,12 +69,12 @@ Configuration tiers load from lowest to highest priority:
 
 1. Defaults: `~/.local/share/devex/config/`
 2. Default environment: `~/.local/share/devex/config/environments/<env>/`
-3. Team: `$DEVEX_TEAM_CONFIG_DIR`, or `~/.devex/team/`
+3. Team: `$DEVEX_TEAM_CONFIG_DIR`, or `~/.config/devex/team/`
 4. Team environment: `<team>/environments/<env>/`
-5. User: `~/.devex/config/`
-6. User environment: `~/.devex/config/environments/<env>/`
+5. User: `~/.config/devex/config/`
+6. User environment: `~/.config/devex/config/environments/<env>/`
 
-The environment is selected from `DEVEX_ENV`, then `ENVIRONMENT`, then `NODE_ENV`, with `dev` as the fallback. Every tier uses the same directory layout. For example, a personal Git override goes in `~/.devex/config/applications/development/git.yaml`.
+The environment is selected from `DEVEX_ENV`, then `ENVIRONMENT`, then `NODE_ENV`, with `dev` as the fallback. Every tier uses the same directory layout. For example, a personal Git override goes in `~/.config/devex/config/applications/development/git.yaml`.
 
 Applications with the same case-insensitive `name` replace the lower-priority definition as a whole. The filename and category do not determine identity. A higher tier wins whether it uses a directory file or a supported legacy file. Within one tier, directory definitions override legacy definitions. Prefer one definition per application per tier.
 

@@ -111,9 +111,9 @@ install:
     verify:
       binary: kimi
     curlpipe:
-      options:
-        url: https://code.kimi.com/kimi-code/install.sh
-        destination: ~/.kimi-code/bin
+      url: https://code.kimi.com/kimi-code/install.sh
+      destination: ~/.kimi-code/bin
+      installed_binary: kimi
   - provider: mise
     platforms: [linux, macos]
     official: true
@@ -126,24 +126,24 @@ install:
           backend: npm
 ```
 
-### Configuring Default Channel Preferences
+### Configuring Stack and Channel Preferences
 
-Set persistent channel preferences in `$DEVEX_CONFIG_DIR/config.yaml` (normally `~/.config/devex/config.yaml`, or `~/.devex/config.yaml`):
+Set persistent role-based provider choices and per-application channel overrides in `$DEVEX_CONFIG_DIR/config.yaml` (normally `~/.config/devex/config.yaml`):
 
 ```yaml
-# Per-application channel overrides
+# Role-based provider selection and fallback order
+stack:
+  runtimes: mise
+  js-packages: pnpm
+  default: [official]
+
+# Per-application channel overrides (take precedence over stack)
 channels:
   kimi-code: mise
   neovim: apt-ppa
-
-# Global preference order; first offered and available channel wins
-channel_order:
-  - official
-  - mise
-  - brew
 ```
 
-You can also override preferences for a single invocation with `--channel <name>` (on `devex install` and `devex setup`) or `DEVEX_CHANNEL=<name>`. During interactive `devex setup`, press `c` on a highlighted application to cycle through its available channels.
+See [Stack & Channels](/configuration/stack) for the full precedence rules, starter roles, `official`/`native` selectors, and status drift checks. You can also override preferences for a single invocation with `--channel <name>` (on `devex install` and `devex setup`) or `DEVEX_CHANNEL=<name>`. During interactive `devex setup`, press `c` on a highlighted application to cycle through its available channels.
 
 ## AI Coding Agents
 
@@ -331,7 +331,7 @@ The `Optional Apps` category includes `Tailscale` (`https://tailscale.com/instal
 
 Set `verify.binary` so `devex status` and `devex setup` can tell whether the app is already present. Removal needs an explicit `plugin.options.uninstall_command` in the same form; without one, DevEx reports that the app must be removed manually instead of running the install command again. When a plugin can preview a command, the `devex setup` Confirmation screen shows the changes it will make.
 
-`devex setup` adds these entries to its plan for you: when a selected language, database or AI agent lists one in `depends_on` (directly, or through a language it depends on), the entry is installed first and shown under "Required by your selections". For example, every language installed through mise lists `depends_on: [mise]`, and every database that runs in a container lists `depends_on: [docker]`.
+`devex setup` adds required provider and dependency entries to its plan for you: when a selected application uses a provider whose manifest declares `requires:` (such as `package-manager-mise` requiring `mise`), or lists another entry in `depends_on`, that entry is installed first and shown under "Required by your selections". For example, every language installed through `mise` automatically pulls in `mise` without repeating it in `depends_on`, and every database that runs in a container lists `depends_on: [docker]`.
 
 An entry can also set a top-level `setup_hint`. When `devex setup` plans the app, it shows the hint as a next step on its completion screen, for example `setup_hint: "Check mise with 'mise doctor', and list its tools with 'mise list'."`.
 
