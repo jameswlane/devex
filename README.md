@@ -105,7 +105,7 @@ DevEx follows enterprise patterns and best practices:
 ### Prerequisites
 
 - **Go**: Version 1.26+ (CLI development)
-- **Node.js**: Version 20.9+ (website and docs)
+- **Node.js**: Version 22.15+ (website and docs)
 - **pnpm**: Version 9+ (workspace management)
 - **Task**: Task runner for CLI development
 - **lefthook**: Git hooks (installed via pnpm)

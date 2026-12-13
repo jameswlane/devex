@@ -3,7 +3,7 @@
 	"version": "0.0.0",
 	"private": true,
 	"engines": {
-		"node": ">=20.9.0"
+		"node": "^22.15.0 || >=23.5.0"
 	},
 	"scripts": {
 		"build": "next build",
@@ -11,8 +11,7 @@
 		"start": "next start",
 		"biome:format": "biome format --write",
 		"biome:lint": "biome lint --write",
-		"biome:check": "biome check --write",
-		"postinstall": "fumadocs-mdx"
+		"biome:check": "biome check --write"
 	},
 	"dependencies": {
 		"@vercel/analytics": "^2.0.1",
