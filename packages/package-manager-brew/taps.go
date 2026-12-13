@@ -277,6 +277,11 @@ func normalizeTapRemote(remote string) string {
 	remote = strings.TrimSuffix(strings.TrimRight(remote, "/"), ".git")
 	if u, err := url.Parse(remote); err == nil && u.Host != "" {
 		u.Host = strings.ToLower(u.Host)
+		// GitHub owner and repository names are case-insensitive, and the
+		// fallback remote is built from the lowercased tap key.
+		if u.Host == "github.com" {
+			u.Path = strings.ToLower(u.Path)
+		}
 		return u.String()
 	}
 	return remote

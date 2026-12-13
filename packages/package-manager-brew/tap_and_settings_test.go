@@ -362,6 +362,7 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 			Expect(harness.readOwnedTaps()).To(BeEmpty())
 		},
 			Entry("untaps the expected GitHub repository", "https://github.com/acme/homebrew-tools.git", true),
+			Entry("untaps the expected GitHub repository in another letter case", "https://GitHub.com/Acme/homebrew-Tools", true),
 			Entry("preserves another repository", "https://github.com/other/homebrew-tools", false),
 		)
 
