@@ -59,8 +59,8 @@ Each plugin owns its own configuration schema — see
 - **Linux**: apt, dnf, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb
 - **macOS**: brew, mas (experimental)
 - **Windows**: winget (experimental), curlpipe (PowerShell scripts), mise
-- **Universal**: flatpak, snap, appimage, mise, docker, pip, curlpipe
-- **Cross-platform**: brew (macOS/Linux)
+- **Universal**: flatpak, snap, appimage, mise, docker, pip, npm, pnpm, curlpipe
+- **Cross-platform**: brew (macOS/Linux), npm & pnpm (`stack.js-packages`)
 - **Nix**: nixpkgs, nixflake
 
 ### Desktop Environment Plugins

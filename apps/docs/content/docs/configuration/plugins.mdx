@@ -66,6 +66,33 @@ plugins:
 The plugin rejects a `settings` key with characters other than letters, digits,
 underscores and dots before it runs mise.
 
+## JavaScript packages
+
+The `package-manager-npm` and `package-manager-pnpm` plugins implement the
+`js-packages` role for global JavaScript CLIs. Select `npm` or `pnpm` under
+`stack.js-packages` in [your stack](/docs/configuration#stack-roles): `npm`
+requires the `Node.js` catalog entry (shipping with your chosen Node runtime)
+and `pnpm` requires the `pnpm` catalog entry (installed with pnpm's official
+standalone installer).
+
+```yaml
+plugins:
+  package-manager-npm:
+    registry: https://registry.npmjs.org
+    global_dir: ~/.local
+  package-manager-pnpm:
+    registry: https://registry.npmjs.org
+    global_dir: ~/.local/share/pnpm
+```
+
+`registry` is annotated with `x-devex-source: url` so organization policy can
+allow or deny custom registries. `global_dir` sets the global installation
+prefix (`--prefix` / `npm_config_prefix` for npm; `--global-dir` / `PNPM_HOME`
+for pnpm). Neither plugin ever runs under `sudo`; if npm's global prefix is not
+writable by your user (such as a distro Node.js under `/usr`), DevEx fails with
+an actionable message telling you to configure `global_dir` or use a user-level
+Node.js runtime such as `mise`.
+
 ## Git hosts
 
 The `tool-github` and `tool-gitlab` plugins implement the `vcs-host` role.
@@ -179,7 +206,8 @@ against organization policy, without knowing any plugin's fields. A plugin that
 trusts a value it doesn't annotate hides that value from policy, so annotate
 every field that names something the plugin downloads, adds or trusts. For example, the APT plugin annotates `sources[*].uri` as a
 `repository` and `sources[*].key_url` as a `key`, the Homebrew plugin annotates
-`tap.name` / `taps[*].name` as `tap` and `tap.url` / `taps[*].url` as `url`, and
+`tap.name` / `taps[*].name` as `tap` and `tap.url` / `taps[*].url` as `url`, the
+npm and pnpm plugins annotate `registry` as a `url`, and
 the curlpipe plugin annotates `url` and `signature_url` as URLs.
 
 `x-devex-secret` marks a value that must not be shown. DevEx never prints it in

@@ -158,7 +158,9 @@ export function Hero() {
 			</p>
 			<p className="mt-2 text-sm text-gray-600">
 				Choose GitHub or GitLab in <code>devex setup</code> to sign in, register
-				a public SSH key on Linux and configure Git credentials.
+				a public SSH key on Linux and configure Git credentials, or set{" "}
+				<code>stack.js-packages</code> to <code>npm</code> or <code>pnpm</code>{" "}
+				for global JavaScript CLIs.
 			</p>
 		</section>
 	);
