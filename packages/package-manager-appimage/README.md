@@ -18,17 +18,24 @@ Portable AppImage application management plugin for DevEx. Provides distribution
 ## 🚀 Quick Start
 
 ```bash
-# Install AppImage applications
+# Install catalog AppImage applications
 devex install krita kdenlive obsidian
 
-# Update all AppImages
-devex package-manager appimage update-all
+# Install an AppImage directly (GUI apps install to ~/Applications by default; add --cli for ~/.local/bin)
+devex plugin run package-manager-appimage install nvim --url=https://example.com/nvim.appimage --cli
+
+# Check whether an AppImage is installed
+devex plugin run package-manager-appimage is-installed nvim
+
+# Upgrade or uninstall an AppImage
+devex plugin run package-manager-appimage upgrade nvim --url=https://example.com/nvim.appimage --cli
+devex plugin run package-manager-appimage uninstall nvim
 
 # List installed AppImages
-devex package-manager appimage list
+devex plugin run package-manager-appimage list
 
-# Integrate with desktop
-devex package-manager appimage integrate app.AppImage
+# Validate a download URL
+devex plugin run package-manager-appimage validate-url https://example.com/nvim.appimage
 ```
 
 ## Download URL policy

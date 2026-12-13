@@ -19,16 +19,16 @@ Debian package (.deb) management plugin for DevEx. Provides direct installation 
 
 ```bash
 # Install local .deb packages
-devex package-manager deb install package.deb
+devex plugin run package-manager-deb install package.deb
 
 # Install from URL
-devex package-manager deb install https://example.com/package.deb
+devex plugin run package-manager-deb install https://example.com/package.deb
 
-# Extract package information
-devex package-manager deb info package.deb
+# Show package information
+devex plugin run package-manager-deb info package.deb
 
-# List package contents
-devex package-manager deb contents package.deb
+# List package files
+devex plugin run package-manager-deb list-files package.deb
 ```
 
 ## ⚠️ Error Handling

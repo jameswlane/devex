@@ -1,25 +1,36 @@
 # Docker Package Manager Plugin - Usage Guide
 
-The Docker plugin provides comprehensive container and image management capabilities through DevEx, treating Docker as both a containerization platform and a package manager for containerized applications.
+The Docker plugin (`package-manager-docker`) manages Docker Engine installation, containers, images, and Docker Compose projects over DevEx plugin protocol v2.
 
 ## Table of Contents
 
-- [Installation](#installation)
-- [Basic Usage](#basic-usage)
+- [Operand Syntax](#operand-syntax)
+- [Installation and Verification](#installation-and-verification)
+- [Docker Engine](#docker-engine)
 - [Container Management](#container-management)
 - [Image Management](#image-management)
-- [Docker Compose Integration](#docker-compose-integration)
-- [Development Workflows](#development-workflows)
+- [Docker Compose](#docker-compose)
 - [Configuration](#configuration)
 - [Troubleshooting](#troubleshooting)
 - [Examples](#examples)
 
-## Installation
+## Operand Syntax
+
+Invoke plugin commands through `devex plugin run package-manager-docker <command> [items...] [--flag=value...] [-- command...]`:
+
+- **Inline flag values**: Flag values must be passed inline as `--name=value` (for example `--name=postgres-dev`, `--port=5432:5432`).
+- **Bare flags**: A bare `--flag` means `true` (for example `--detach`, `--all`, `--force`, `--with-volumes`).
+- **Repeated flags**: Repeat a value flag to pass a list (for example multiple `--env=KEY=VAL`, `--port=...`, `--volume=...`, or `--build-arg=KEY=VAL` flags).
+- **Key names**: Dashes in flag names become underscores in the JSON request (`--with-volumes` becomes `with_volumes`, `--no-cache` becomes `no_cache`). Unknown flags are rejected.
+- **Container commands after `--`**: On `install` and `exec` (and `ensure-installed` with image items), words after `--` become the command run inside the container. All other Docker commands refuse words after `--`. For other plugins whose items run no command, words after `--` are treated as additional operands.
+- **Standard inspection commands**: `devex plugin run package-manager-docker schema` prints the plugin's JSON Schema, and `devex plugin run package-manager-docker describe ensure-installed --add-user` prints the planned actions as JSON without changing the system.
+
+## Installation and Verification
 
 ### Prerequisites
 
-- Docker Engine installed on the system
-- User added to the `docker` group (for non-root usage)
+- Docker Engine installed on the system (or installed via `devex install docker` / `ensure-installed`)
+- User added to the `docker` group for non-root usage
 - Docker daemon running
 
 ### Verification
@@ -29,38 +40,44 @@ The Docker plugin provides comprehensive container and image management capabili
 docker --version
 docker info
 
-# Check if Docker plugin is available
+# Check if the Docker plugin is installed
 devex plugin list | grep package-manager-docker
 
-# Test Docker plugin functionality
-devex plugin exec package-manager-docker status
+# Inspect supported commands and schema
+devex plugin info package-manager-docker
+devex plugin run package-manager-docker schema
+
+# Check Docker daemon status
+devex plugin run package-manager-docker status
 ```
 
-### Docker Installation via DevEx
+## Docker Engine
 
-If Docker is not installed, install Docker Engine with DevEx. This runs the
-Docker plugin's `ensure-installed --add-user`:
+If Docker Engine is not installed, `devex install docker` runs the plugin's `ensure-installed --add-user`:
 
 ```bash
 devex install docker
 ```
 
-Log out and back in afterwards to use docker without sudo.
+Log out and back in afterwards to use `docker` without sudo.
 
-## Basic Usage
-
-### Docker Status and Information
+You can also run the engine commands directly:
 
 ```bash
-# Check Docker daemon status
-devex plugin exec package-manager-docker status
+# Check Docker daemon status (or inspect specific containers)
+devex plugin run package-manager-docker status
+devex plugin run package-manager-docker status postgres-dev
+
+# Check whether Docker (or named containers) are installed
+devex plugin run package-manager-docker is-installed
+devex plugin run package-manager-docker is-installed postgres-dev
 
 # Ensure Docker Engine is installed and running, using Docker's documented
 # install for Debian, Ubuntu, Fedora and RHEL (Arch and openSUSE use their own
 # packages); --add-user also adds you to the docker group
 devex plugin run package-manager-docker ensure-installed --add-user
 
-# Preview what ensure-installed would change, as JSON, without changing anything.
+# Preview what ensure-installed would change, as JSON, without changing anything
 devex plugin run package-manager-docker describe ensure-installed --add-user
 
 # Remove the Docker Engine packages, keeping images, containers and volumes.
@@ -71,468 +88,201 @@ devex plugin run package-manager-docker remove-engine
 
 ## Container Management
 
-### Starting and Stopping Containers
+### Creating and Removing Containers
+
+`install` runs a container from an image (detached by default; pass `--detach=false` to run in the foreground). Supported flags are `--name=`, `--port=`, `--env=`, `--volume=`, `--restart=`, `--detach` / `--detach=false`, and `--engine` (when given with no image, delegates to `ensure-installed`). Pass container commands after `--`.
 
 ```bash
-# Start a container
-devex plugin exec package-manager-docker start postgres-dev
+# Create and start a container
+devex plugin run package-manager-docker install postgres:16 \
+  --name=postgres-dev \
+  --env=POSTGRES_DB=devdb \
+  --env=POSTGRES_USER=devuser \
+  --env=POSTGRES_PASSWORD=devpass \
+  --port=5432:5432 \
+  --volume=postgres-data:/var/lib/postgresql/data \
+  --restart=unless-stopped
 
-# Stop a container
-devex plugin exec package-manager-docker stop postgres-dev
+# Start a container with a custom command after --
+devex plugin run package-manager-docker install node:20-alpine \
+  --name=dev-server \
+  --port=3000:3000 \
+  --volume=./app:/app \
+  -- node /app/server.js
+
+# Stop and remove a container
+devex plugin run package-manager-docker uninstall postgres-dev
+
+# Force-remove a container and its associated volumes
+devex plugin run package-manager-docker uninstall postgres-dev --force --with-volumes
+```
+
+### Starting, Stopping, and Restarting Containers
+
+```bash
+# Start a stopped container
+devex plugin run package-manager-docker start postgres-dev
+
+# Stop a running container
+devex plugin run package-manager-docker stop postgres-dev
 
 # Restart a container
-devex plugin exec package-manager-docker restart postgres-dev
+devex plugin run package-manager-docker restart postgres-dev
 ```
 
 ### Listing Containers
 
 ```bash
 # List running containers
-devex plugin exec package-manager-docker list
+devex plugin run package-manager-docker list
 
 # List all containers (running and stopped)
-devex plugin exec package-manager-docker list --all
-
-# List containers with specific filters
-devex plugin exec package-manager-docker list --filter "status=running"
+devex plugin run package-manager-docker list --all
 ```
 
 ### Container Logs and Execution
 
+`logs` accepts one container name with optional `--follow` and `--tail=N`. `exec` takes one container name followed by `--` and the command to run inside it.
+
 ```bash
 # View container logs
-devex plugin exec package-manager-docker logs postgres-dev
+devex plugin run package-manager-docker logs postgres-dev
 
-# Follow logs in real-time
-devex plugin exec package-manager-docker logs --follow postgres-dev
+# Follow logs or limit line count
+devex plugin run package-manager-docker logs postgres-dev --follow --tail=100
 
-# Execute commands in running container
-devex plugin exec package-manager-docker exec postgres-dev /bin/bash
-devex plugin exec package-manager-docker exec postgres-dev psql -U postgres
-```
-
-### Container Lifecycle Management
-
-```bash
-# Install (create and start) a new container (flag values must be inline)
-devex plugin run package-manager-docker install postgres:13 \
-  --name=postgres-dev \
-  --env=POSTGRES_PASSWORD=devpass \
-  --port=5432:5432
-
-# Uninstall (stop and delete) a container (add --with-volumes to remove volumes)
-devex plugin run package-manager-docker uninstall postgres-dev
+# Run a command inside a running container
+devex plugin run package-manager-docker exec postgres-dev -- /bin/bash
+devex plugin run package-manager-docker exec postgres-dev -- psql -U devuser -d devdb
 ```
 
 ## Image Management
 
-### Pulling and Managing Images
+### Pulling, Upgrading, and Pushing Images
 
 ```bash
-# Pull images from Docker Hub
-devex plugin exec package-manager-docker pull postgres:13
-devex plugin exec package-manager-docker pull redis:alpine
-devex plugin exec package-manager-docker pull node:16-alpine
+# Pull images from a registry
+devex plugin run package-manager-docker pull postgres:16
+devex plugin run package-manager-docker pull redis:alpine
+devex plugin run package-manager-docker pull ghcr.io/owner/image:tag
 
-# Pull from specific registry
-devex plugin exec package-manager-docker pull ghcr.io/owner/image:tag
+# Pull updated versions of images
+devex plugin run package-manager-docker upgrade postgres:16 redis:alpine
+
+# Push an image to a registry
+devex plugin run package-manager-docker push registry.example.com/my-app:latest
 ```
 
 ### Listing and Removing Images
 
+`images` supports `--all`, `--filter=`, `--format=`, `--digests`, `--no-trunc`, and `--quiet`. `rmi` supports `--force`.
+
 ```bash
 # List local images
-devex plugin exec package-manager-docker images
+devex plugin run package-manager-docker images
 
-# List images with filters
-devex plugin exec package-manager-docker images --filter "reference=postgres:*"
+# List images with a filter
+devex plugin run package-manager-docker images --filter=reference=postgres:*
 
 # Remove images
-devex plugin exec package-manager-docker rmi old-image:tag
-devex plugin exec package-manager-docker rmi $(docker images -q --filter "dangling=true")
+devex plugin run package-manager-docker rmi old-image:tag
+devex plugin run package-manager-docker rmi old-image:tag --force
 ```
 
 ### Building Images
 
-```bash
-# Build image from Dockerfile
-devex plugin exec package-manager-docker build -t my-app:latest .
-
-# Build with specific Dockerfile
-devex plugin exec package-manager-docker build -t my-app:latest -f Dockerfile.prod .
-
-# Build with build arguments
-devex plugin exec package-manager-docker build \
-  -t my-app:latest \
-  --build-arg NODE_ENV=production \
-  --build-arg VERSION=1.0.0 \
-  .
-```
-
-### Pushing Images
+`build` accepts at most one build context (default `.`) and inline flags `--tag=`, `--file=`, `--context=`, `--build-arg=`, `--target=`, `--no-cache`, and `--pull`.
 
 ```bash
-# Push to Docker Hub
-devex plugin exec package-manager-docker push my-app:latest
+# Build from the current directory
+devex plugin run package-manager-docker build . --tag=my-app:latest
 
-# Push to private registry
-devex plugin exec package-manager-docker push registry.company.com/my-app:latest
+# Build with a specific Dockerfile and build arguments
+devex plugin run package-manager-docker build . \
+  --tag=my-app:latest \
+  --file=Dockerfile.prod \
+  --build-arg=NODE_ENV=production \
+  --build-arg=VERSION=1.0.0 \
+  --no-cache
 ```
 
-## Docker Compose Integration
+## Docker Compose
 
-### Managing Multi-Container Applications
+`compose` runs `docker compose` (falling back to `docker-compose`) with the subcommand words as positional items and optional `--file=`, `--project=` (or `--project-name=`), `--detach`, and `--with-volumes` flags.
 
 ```bash
-# Start services defined in docker-compose.yml
-devex plugin exec package-manager-docker compose up
+# Start services in the background
+devex plugin run package-manager-docker compose up --detach
 
-# Start services in background (detached mode)
-devex plugin exec package-manager-docker compose up -d
+# Start specific services using a custom compose file and project name
+devex plugin run package-manager-docker compose up web database \
+  --file=docker-compose.dev.yml \
+  --project=my-stack \
+  --detach
 
-# Start specific services
-devex plugin exec package-manager-docker compose up web database
+# View service status or logs
+devex plugin run package-manager-docker compose ps
+devex plugin run package-manager-docker compose logs web
 
-# Stop and remove services
-devex plugin exec package-manager-docker compose down
-
-# Stop and remove services with volumes
-devex plugin exec package-manager-docker compose down -v
-```
-
-### Service Management
-
-```bash
-# View service logs
-devex plugin exec package-manager-docker compose logs
-devex plugin exec package-manager-docker compose logs web
-
-# Scale services
-devex plugin exec package-manager-docker compose scale web=3
-devex plugin exec package-manager-docker compose scale worker=2
-
-# Execute commands in services
-devex plugin exec package-manager-docker compose exec web /bin/bash
-devex plugin exec package-manager-docker compose exec database psql -U postgres
-```
-
-### Development Workflows
-
-```bash
-# Start development environment
-devex plugin exec package-manager-docker compose -f docker-compose.dev.yml up -d
-
-# Rebuild services after code changes
-devex plugin exec package-manager-docker compose up --build
-
-# View service status
-devex plugin exec package-manager-docker compose ps
-```
-
-## Development Workflows
-
-### Database Development Environment
-
-#### PostgreSQL Development Setup
-```bash
-# Create PostgreSQL development container
-devex plugin exec package-manager-docker install postgres:13 \
-  --name postgres-dev \
-  --env POSTGRES_DB=devdb \
-  --env POSTGRES_USER=devuser \
-  --env POSTGRES_PASSWORD=devpass \
-  --port 5432:5432 \
-  --volume postgres-data:/var/lib/postgresql/data
-
-# Verify PostgreSQL is running
-devex plugin exec package-manager-docker logs postgres-dev
-
-# Connect to PostgreSQL
-devex plugin exec package-manager-docker exec postgres-dev psql -U devuser -d devdb
-```
-
-#### Redis Development Setup
-```bash
-# Create Redis development container
-devex plugin exec package-manager-docker install redis:alpine \
-  --name redis-dev \
-  --port 6379:6379 \
-  --volume redis-data:/data
-
-# Test Redis connection
-devex plugin exec package-manager-docker exec redis-dev redis-cli ping
-```
-
-#### MySQL Development Setup
-```bash
-# Create MySQL development container
-devex plugin exec package-manager-docker install mysql:8.0 \
-  --name mysql-dev \
-  --env MYSQL_ROOT_PASSWORD=rootpass \
-  --env MYSQL_DATABASE=devdb \
-  --env MYSQL_USER=devuser \
-  --env MYSQL_PASSWORD=devpass \
-  --port 3306:3306 \
-  --volume mysql-data:/var/lib/mysql
-
-# Connect to MySQL
-devex plugin exec package-manager-docker exec mysql-dev mysql -u devuser -p devdb
-```
-
-### Full-Stack Development Environment
-
-#### LAMP Stack with Docker Compose
-```yaml
-# docker-compose.yml
-version: '3.8'
-services:
-  web:
-    build: .
-    ports:
-      - "80:80"
-    volumes:
-      - ./src:/var/www/html
-    depends_on:
-      - database
-  
-  database:
-    image: mysql:8.0
-    environment:
-      MYSQL_ROOT_PASSWORD: rootpass
-      MYSQL_DATABASE: appdb
-      MYSQL_USER: appuser
-      MYSQL_PASSWORD: apppass
-    volumes:
-      - mysql-data:/var/lib/mysql
-    ports:
-      - "3306:3306"
-
-volumes:
-  mysql-data:
-```
-
-```bash
-# Start LAMP development environment
-devex plugin exec package-manager-docker compose up -d
-
-# View logs
-devex plugin exec package-manager-docker compose logs -f web
-
-# Access web container
-devex plugin exec package-manager-docker compose exec web /bin/bash
-```
-
-#### MEAN Stack Setup
-```yaml
-# docker-compose.yml for MEAN stack
-version: '3.8'
-services:
-  mongo:
-    image: mongo:5.0
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: admin
-      MONGO_INITDB_ROOT_PASSWORD: adminpass
-      MONGO_INITDB_DATABASE: appdb
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo-data:/data/db
-  
-  node-app:
-    build: 
-      context: .
-      dockerfile: Dockerfile.dev
-    ports:
-      - "3000:3000"
-    volumes:
-      - .:/app
-      - /app/node_modules
-    depends_on:
-      - mongo
-    environment:
-      - NODE_ENV=development
-      - MONGODB_URI=mongodb://admin:adminpass@mongo:27017/appdb
-
-volumes:
-  mongo-data:
-```
-
-```bash
-# Start MEAN development environment
-devex plugin exec package-manager-docker compose up -d
-
-# Install npm dependencies in container
-devex plugin exec package-manager-docker compose exec node-app npm install
-
-# Run development server
-devex plugin exec package-manager-docker compose exec node-app npm run dev
-```
-
-### Microservices Development
-
-```bash
-# Create network for microservices
-docker network create microservices-net
-
-# Start API gateway
-devex plugin exec package-manager-docker install nginx:alpine \
-  --name api-gateway \
-  --port 80:80 \
-  --network microservices-net
-
-# Start user service
-devex plugin exec package-manager-docker install node:16-alpine \
-  --name user-service \
-  --network microservices-net \
-  --volume ./user-service:/app \
-  --workdir /app \
-  --command "npm run dev"
-
-# Start order service
-devex plugin exec package-manager-docker install node:16-alpine \
-  --name order-service \
-  --network microservices-net \
-  --volume ./order-service:/app \
-  --workdir /app \
-  --command "npm run dev"
+# Stop and remove services (add --with-volumes to remove volumes)
+devex plugin run package-manager-docker compose down
+devex plugin run package-manager-docker compose down --with-volumes
 ```
 
 ## Configuration
 
-### Plugin Configuration
+Inspect the plugin's full configuration schema with:
+
+```bash
+devex plugin schema package-manager-docker
+```
+
+Default settings go under `plugins.package-manager-docker` in `~/.config/devex/config/plugins.yaml`. Flags typed on `devex plugin run` override configured values:
 
 ```yaml
-# ~/.devex/config.yaml
-package_managers:
-  docker:
-    daemon_socket: "/var/run/docker.sock"
-    default_registry: "docker.io"
-    compose_version: "v2"
-    build_context: "."
-    default_network: "bridge"
-    auto_pull_latest: false
-    cleanup_dangling: true
-    timeout: 300
+plugins:
+  package-manager-docker:
+    add_user: true
+    restart: unless-stopped
+    env:
+      - REGISTRY_TOKEN=…
 ```
 
-### Environment Variables
-
-```bash
-# Docker plugin configuration
-export DEVEX_DOCKER_HOST=unix:///var/run/docker.sock
-export DEVEX_DOCKER_REGISTRY=docker.io
-export DEVEX_DOCKER_TIMEOUT=300
-export DEVEX_DOCKER_COMPOSE_VERSION=v2
-export DEVEX_DOCKER_AUTO_PULL=false
-```
-
-### Docker Configuration
-
-```bash
-# Configure Docker daemon (in /etc/docker/daemon.json)
-{
-  "storage-driver": "overlay2",
-  "log-driver": "json-file",
-  "log-opts": {
-    "max-size": "10m",
-    "max-file": "3"
-  },
-  "default-address-pools": [
-    {
-      "base": "172.20.0.0/16",
-      "size": 24
-    }
-  ]
-}
-```
+`image` is annotated `x-devex-source: image` for organization `sources` policy checks. `env`, `build_arg`, and `build_args` are annotated `x-devex-secret` and are redacted from plans, logs, and `devex config show`.
 
 ## Troubleshooting
 
-### Common Issues
+### Docker Daemon Not Running
 
-#### Docker Daemon Not Running
 ```bash
-# Error: Cannot connect to the Docker daemon
-# Solution: Start Docker daemon
 sudo systemctl start docker
 sudo systemctl enable docker
-
-# Check daemon status
-devex plugin exec package-manager-docker status
+devex plugin run package-manager-docker status
 ```
 
-#### Permission Denied
-```bash
-# Error: permission denied while trying to connect to Docker daemon
-# Solution: Add user to docker group
-sudo usermod -aG docker $USER
-newgrp docker
+### Permission Denied
 
-# Verify group membership
+```bash
+sudo usermod -aG docker "$USER"
+newgrp docker
 groups | grep docker
 ```
 
-#### Container Won't Start
-```bash
-# Debug container startup issues
-devex plugin exec package-manager-docker logs container-name
+### Container Won't Start
 
-# Check container configuration
+```bash
+devex plugin run package-manager-docker logs container-name
 docker inspect container-name
-
-# Start with interactive mode for debugging
-docker run -it --rm image-name /bin/bash
 ```
 
-#### Port Conflicts
-```bash
-# Error: port already in use
-# Solution: Find and stop conflicting process
-sudo lsof -i :5432
-sudo kill -9 PID
-
-# Or use different port
-devex plugin exec package-manager-docker install postgres:13 \
-  --port 5433:5432
-```
-
-#### Out of Disk Space
-```bash
-# Clean up unused resources
-docker system prune -a
-
-# Remove unused volumes
-docker volume prune
-
-# Remove unused networks
-docker network prune
-```
-
-### Debug Information
+### Port Conflicts
 
 ```bash
-# Show Docker system information
-docker system info
-docker system df
-
-# Show plugin status
-devex plugin status package-manager-docker
-
-# Generate debug report
-devex debug docker --output docker-debug.log
-```
-
-### Performance Optimization
-
-```bash
-# Optimize Docker performance
-# 1. Use multi-stage builds
-# 2. Minimize layers in Dockerfile
-# 3. Use .dockerignore file
-# 4. Clean up regularly
-
-# Enable Docker BuildKit for faster builds
-export DOCKER_BUILDKIT=1
+# Use a different host port
+devex plugin run package-manager-docker install postgres:16 \
+  --name=postgres-dev \
+  --port=5433:5432 \
+  --env=POSTGRES_PASSWORD=devpass
 ```
 
 ## Examples
@@ -541,108 +291,36 @@ export DOCKER_BUILDKIT=1
 
 ```bash
 #!/bin/bash
-# setup-dev-databases.sh - Set up development databases
+set -euo pipefail
 
 # PostgreSQL
-devex plugin exec package-manager-docker install postgres:13 \
-  --name postgres-dev \
-  --env POSTGRES_DB=devdb \
-  --env POSTGRES_USER=devuser \
-  --env POSTGRES_PASSWORD=devpass \
-  --port 5432:5432 \
-  --volume postgres-data:/var/lib/postgresql/data
+devex plugin run package-manager-docker install postgres:16 \
+  --name=postgres-dev \
+  --env=POSTGRES_DB=devdb \
+  --env=POSTGRES_USER=devuser \
+  --env=POSTGRES_PASSWORD=devpass \
+  --port=5432:5432 \
+  --volume=postgres-data:/var/lib/postgresql/data
 
 # Redis
-devex plugin exec package-manager-docker install redis:alpine \
-  --name redis-dev \
-  --port 6379:6379 \
-  --volume redis-data:/data
+devex plugin run package-manager-docker install redis:alpine \
+  --name=redis-dev \
+  --port=6379:6379 \
+  --volume=redis-data:/data
 
-# MongoDB
-devex plugin exec package-manager-docker install mongo:5.0 \
-  --name mongo-dev \
-  --env MONGO_INITDB_ROOT_USERNAME=admin \
-  --env MONGO_INITDB_ROOT_PASSWORD=adminpass \
-  --port 27017:27017 \
-  --volume mongo-data:/data/db
-
-echo "Development databases started successfully!"
-echo "PostgreSQL: localhost:5432 (devuser/devpass)"
-echo "Redis: localhost:6379"
-echo "MongoDB: localhost:27017 (admin/adminpass)"
-```
-
-### Container Health Monitoring
-
-```bash
-#!/bin/bash
-# monitor-containers.sh - Monitor container health
-
-containers=("postgres-dev" "redis-dev" "mongo-dev")
-
-for container in "${containers[@]}"; do
-    if devex plugin exec package-manager-docker list | grep -q $container; then
-        echo "✅ $container is running"
-        
-        # Show resource usage
-        docker stats $container --no-stream
-    else
-        echo "❌ $container is not running"
-    fi
-done
+# Test Redis connection
+devex plugin run package-manager-docker exec redis-dev -- redis-cli ping
 ```
 
 ### Development Environment Cleanup
 
 ```bash
 #!/bin/bash
-# cleanup-dev-env.sh - Clean up development environment
+set -euo pipefail
 
-# Stop and remove development containers
-containers=("postgres-dev" "redis-dev" "mongo-dev" "nginx-dev")
-
-for container in "${containers[@]}"; do
-    echo "Stopping $container..."
-    devex plugin exec package-manager-docker stop $container 2>/dev/null
-    devex plugin exec package-manager-docker remove $container 2>/dev/null
+for container in postgres-dev redis-dev; do
+  if devex plugin run package-manager-docker is-installed "$container"; then
+    devex plugin run package-manager-docker uninstall "$container" --with-volumes
+  fi
 done
-
-# Clean up unused resources
-echo "Cleaning up unused Docker resources..."
-docker system prune -f
-docker volume prune -f
-docker network prune -f
-
-echo "Development environment cleanup completed!"
 ```
-
-## Best Practices
-
-1. **Use specific image tags**: Avoid `latest` tag in production
-2. **Implement health checks**: Add health checks to containers
-3. **Use multi-stage builds**: Optimize image sizes
-4. **Volume management**: Use named volumes for persistent data
-5. **Network isolation**: Use custom networks for service communication
-6. **Resource limits**: Set memory and CPU limits for containers
-7. **Security scanning**: Regularly scan images for vulnerabilities
-8. **Log management**: Configure proper logging drivers
-9. **Backup strategies**: Implement backup procedures for persistent data
-10. **Documentation**: Document container configurations and dependencies
-
-## Integration with DevEx CLI
-
-The Docker plugin integrates seamlessly with DevEx's main CLI:
-
-```bash
-# Use through DevEx main CLI (if Docker is detected as available package manager)
-devex install postgres:13  # May use Docker plugin for containerized installation
-
-# Direct plugin usage for container management
-devex plugin exec package-manager-docker install postgres:13
-
-# Combined workflow
-devex system detect  # Detects Docker as available
-devex install --package-manager docker postgres:13  # Force Docker usage
-```
-
-For more information about DevEx and other plugins, see the main [USAGE.md](../../USAGE.md) documentation.

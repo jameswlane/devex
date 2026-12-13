@@ -190,7 +190,7 @@ plugin:
   working_dir: /tmp
 ```
 
-At execution time, DevEx turns `command` and `args` into a protocol v2 JSON request (item IDs plus options/settings). Standard plugin commands are `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, and `schema` (replacing the older `remove` and `update` command names).
+At execution time, DevEx turns `command` and `args` into a protocol v2 JSON request (item IDs plus options/settings). Standard plugin commands are `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, and `schema`.
 
 Flag values in `args` must be inline:
 

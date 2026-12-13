@@ -21,14 +21,14 @@ Flatpak universal package manager plugin for DevEx. Provides comprehensive sandb
 # Install applications via DevEx
 devex install org.mozilla.firefox org.gimp.GIMP
 
-# List available applications
-devex package-manager flatpak search editor
+# Search available applications
+devex plugin run package-manager-flatpak search editor
 
-# Update all applications
-devex package-manager flatpak update
+# Upgrade installed applications and runtimes
+devex plugin run package-manager-flatpak upgrade
 
-# Manage permissions
-devex package-manager flatpak permissions org.mozilla.firefox
+# Show application information
+devex plugin run package-manager-flatpak info org.mozilla.firefox
 ```
 
 ## 🚀 Platform Support

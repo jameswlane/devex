@@ -52,11 +52,12 @@ Plugin flag equivalents are inline `--key=value` options: `--artifact-path=`,
 `--signer-fingerprint=`. `ArtifactVerification.Arguments()` emits these inline
 flags; `sdk.ParseFlagArgs` converts them into underscore-keyed options, and
 plugins decode them from a request item's `Options` map with
-`sdk.VerificationFromOptions` (which replaces the removed `ParseVerificationArgs`).
-Supply one artifact per metadata set (AppImage also needs its binary
-name). For AppImage, supply `[<URL>, <binary_name>]` in `appimage.packages`
-(or `<binary_name>` in `packages` alongside `options.url`); its existing install
-location flags remain supported. No shell interpolation is performed for metadata values.
+`sdk.VerificationFromOptions`. Supply one artifact per metadata set (AppImage
+also needs its binary name). For AppImage, set `url` and `installed_binary` in
+the catalog `appimage:` section, or run
+`devex plugin run package-manager-appimage install <name> --url=<url>` with
+optional `--gui` or `--cli`. No shell interpolation is performed for metadata
+values.
 
 Verification happens on downloaded bytes before bash, DEB inspection/dependency
 installation, or publication of an AppImage executable. Failed AppImage updates

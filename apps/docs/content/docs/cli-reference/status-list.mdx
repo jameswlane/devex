@@ -447,7 +447,7 @@ devex detect --format json
 
 ### Plugin protocol
 
-The CLI runs `tool-stackdetector report --format json <directory>` and reads the report from the plugin's stdout; the plugin writes progress to stderr. The report has `project_path`, `technologies` (`name`, `category`, `confidence` 1-10, `description`, `files`), `dependencies`, `project_size`, `recommendations`, `issues` and `summary`.
+The CLI sends `tool-stackdetector` a protocol v2 `report` request with `{"format": "json", "path": "<directory>"}` settings and reads the JSON report from the result's `data` field (falling back to stdout); the plugin writes progress to stderr. You can also run it directly with `devex plugin run tool-stackdetector report --format=json <directory>`. The report has `project_path`, `technologies` (`name`, `category`, `confidence` 1-10, `description`, `files`), `dependencies`, `project_size`, `recommendations`, `issues` and `summary`.
 
 ## Output Formats
 

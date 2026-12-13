@@ -39,17 +39,17 @@ Core system configuration and optimization plugin for DevEx. Provides essential 
 ## 🚀 Quick Start
 
 ```bash
-# Run complete system setup
-devex system-setup configure
+# Check system settings (preview only)
+devex plugin run system-setup configure
 
-# Security hardening
-devex system-setup security --enable-firewall --harden-ssh
+# Apply missing system settings
+devex plugin run system-setup configure --apply
 
-# Performance optimization
-devex system-setup performance --optimize-memory --tune-io
+# Validate system configuration
+devex plugin run system-setup validate
 
-# Install development essentials
-devex system-setup essentials --build-tools --version-control
+# Back up system configuration
+devex plugin run system-setup backup
 ```
 
 ## 🔧 Configuration

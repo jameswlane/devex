@@ -14,6 +14,8 @@ devex plugin search desktop
 devex plugin install tool-stackdetector
 devex plugin info tool-stackdetector
 devex plugin run tool-stackdetector detect --path=.
+devex plugin run package-manager-brew schema
+devex plugin run package-manager-docker describe ensure-installed --add-user
 devex plugin update tool-stackdetector tool-shell
 devex plugin update --all
 devex plugin remove tool-stackdetector
@@ -58,7 +60,9 @@ A run also carries the plugin's block from `plugins:` in your configuration, wit
 the flags you type winning over the configured values. A plugin configured with
 `enabled: false` is refused.
 
-Arguments after `<command>` are converted into a structured protocol v2 JSON request: flag values must be inline (`--key=value` or `-k=value`), a bare `--flag` means `true`, repeated value flags form a list, dashes in keys become underscores (`--with-volumes` becomes `with_volumes`), and positional words become item IDs. Because values must be inline, `--cask docker` sets `cask=true` with item `docker`. Pass `--help` before `--` to print command help without running the plugin.
+Arguments after `<command>` are converted into a structured protocol v2 JSON request: flag values must be inline (`--key=value` or `-k=value`), a bare `--flag` means `true`, repeated value flags form a list, dashes in keys become underscores (`--with-volumes` becomes `with_volumes`), and positional words become item IDs. Because values must be inline, `--cask docker` sets `cask=true` with item `docker`. After an operand, words following `--` become the command that item runs (used by `package-manager-docker` `install` and `exec`); other Docker commands refuse words after `--`, and providers whose items run no command treat them as additional operands. Before any operand, `--` only ends flag parsing. Pass `--help` before `--` to print command help without running the plugin.
+
+`devex plugin run <plugin> schema` and `devex plugin run <plugin> describe <command> [args...]` work for every installed plugin, whether or not `schema` or `describe` is listed in its manifest commands. `describe` exits with status `3` if the plugin does not support describing that command.
 
 DevEx writes the request to a private temporary run directory (`0700`, files `0600`) and invokes `<plugin> --request <dir>/request.json --response <dir>/events.ndjson`. The request is not sent on stdin, so `stdin`, `stdout`, and `stderr` stay attached to your terminal for interactive prompts, sudo elevation, and live output on Unix and Windows. DevEx preserves the child's nonzero exit status and cancels the child when interrupted. `is-installed` exits nonzero when any requested item is absent; `describe` and `schema` print their JSON data to stdout. Use `devex plugin info <name>` to discover supported commands.
 

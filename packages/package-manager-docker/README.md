@@ -22,13 +22,13 @@ Container-based application management plugin for DevEx. Provides isolated devel
 devex install postgres redis nginx
 
 # List running containers
-devex package-manager docker ps
+devex plugin run package-manager-docker list
 
-# Pull latest images
-devex package-manager docker pull node:20
+# Pull an image
+devex plugin run package-manager-docker pull node:20
 
-# Container health monitoring
-devex package-manager docker health
+# Check Docker daemon status
+devex plugin run package-manager-docker status
 ```
 
 ## 🔧 Configuration
