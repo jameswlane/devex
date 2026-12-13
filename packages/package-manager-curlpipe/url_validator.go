@@ -15,6 +15,7 @@ var trustedDomains = []string{
 	"install.python-poetry.org",
 	"mise.jdx.dev",
 	"mise.run",
+	"get.pnpm.io",
 	"get.helm.sh",
 	"install.k3s.io",
 	"get.k3s.io",

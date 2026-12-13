@@ -369,9 +369,13 @@ importers:
 
   packages/package-manager-nixpkgs: {}
 
+  packages/package-manager-npm: {}
+
   packages/package-manager-pacman: {}
 
   packages/package-manager-pip: {}
+
+  packages/package-manager-pnpm: {}
 
   packages/package-manager-rpm: {}
 

@@ -146,7 +146,7 @@ mv apps/cli/package.json.tmp apps/cli/package.json
 ### Package Manager Plugins
 
 - **Platform Specific**: `package-manager-apt` (Linux), `package-manager-brew` (macOS/Linux)
-- **Universal**: `package-manager-docker`, `package-manager-curlpipe`, `package-manager-mise`
+- **Universal**: `package-manager-docker`, `package-manager-curlpipe`, `package-manager-mise`, `package-manager-npm`, `package-manager-pnpm`
 - **Output**: `devex-plugin-package-manager-{name}` binary
 - **Tag Pattern**: `@devex/package-manager-{name}@*`
 

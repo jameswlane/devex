@@ -1,0 +1,47 @@
+{
+	"name": "@devex/package-manager-npm",
+	"private": true,
+	"version": "0.1.0",
+	"description": "npm package manager for installing global JavaScript packages",
+	"main": "main.go",
+	"scripts": {
+		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-package-manager-npm .",
+		"dev": "node ../../scripts/turbo/go-task.mjs dev-build devex-plugin-package-manager-npm .",
+		"test": "node ../../scripts/turbo/go-task.mjs go test ./...",
+		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners",
+		"download": "node ../../scripts/turbo/go-task.mjs go mod download",
+		"mod": "node ../../scripts/turbo/go-task.mjs go mod tidy",
+		"vulncheck": "node ../../scripts/turbo/go-task.mjs vulncheck"
+	},
+	"keywords": [
+		"npm",
+		"javascript",
+		"nodejs",
+		"package-manager"
+	],
+	"author": "DevEx Team",
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/jameswlane/devex",
+		"directory": "packages/package-manager-npm"
+	},
+	"devex": {
+		"plugin": {
+			"type": "package-manager",
+			"platforms": [
+				"linux",
+				"darwin",
+				"windows"
+			],
+			"dependencies": [],
+			"priority": 25,
+			"supports": {
+				"install": true,
+				"uninstall": true,
+				"update": true,
+				"list": true
+			}
+		}
+	}
+}

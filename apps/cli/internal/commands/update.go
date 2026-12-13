@@ -239,7 +239,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			supported = true
 		case "apk", "emerge":
 			supported = action == "update"
-		case "snap", "nixpkgs", "mas", "mise", "curlpipe", "deb", "appimage":
+		case "snap", "nixpkgs", "mas", "mise", "curlpipe", "deb", "appimage", "npm", "pnpm":
 			supported = action == "upgrade"
 		}
 		if !supported {

@@ -1,0 +1,52 @@
+# Upstream: https://pnpm.io/installation (https://github.com/pnpm/pnpm)
+name: pnpm
+description: Fast, disk space efficient package manager for JavaScript
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: pnpm
+install:
+  # Official standalone installer for Linux (https://pnpm.io/installation).
+  # Installs pnpm under $PNPM_HOME (default $XDG_DATA_HOME/pnpm or
+  # ~/.local/share/pnpm) and configures shell activation via `pnpm setup`.
+  - provider: curlpipe
+    platforms: [linux]
+    official: true
+    scope: user
+    curlpipe:
+      url: https://get.pnpm.io/install.sh
+      # pnpm setup links pnpm into $PNPM_HOME/bin, so status finds it before PATH is reloaded.
+      destination: ~/.local/share/pnpm/bin
+      installed_binary: pnpm
+      options:
+        uninstall_command: rm -rf "${PNPM_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/pnpm}"
+  # Official standalone installer for macOS (https://pnpm.io/installation).
+  # Installs pnpm under $PNPM_HOME (default $XDG_DATA_HOME/pnpm or
+  # ~/Library/pnpm) and configures shell activation via `pnpm setup`.
+  - provider: curlpipe
+    platforms: [macos]
+    official: true
+    scope: user
+    curlpipe:
+      url: https://get.pnpm.io/install.sh
+      destination: ~/Library/pnpm/bin
+      installed_binary: pnpm
+      options:
+        uninstall_command: if [ -n "${PNPM_HOME:-}" ]; then rm -rf "$PNPM_HOME"; elif [ -n "${XDG_DATA_HOME:-}" ]; then rm -rf "$XDG_DATA_HOME/pnpm"; else rm -rf "$HOME/Library/pnpm"; fi
+  # Official standalone PowerShell installer for Windows
+  # (https://pnpm.io/installation).
+  - provider: curlpipe
+    platforms: [windows]
+    official: true
+    scope: user
+    curlpipe:
+      url: https://get.pnpm.io/install.ps1
+      destination: ~/AppData/Local/pnpm/bin
+      installed_binary: pnpm
+      options:
+        uninstall_command: |
+          $pnpmHome = if ($env:PNPM_HOME) { $env:PNPM_HOME } elseif ($env:XDG_DATA_HOME) { Join-Path $env:XDG_DATA_HOME 'pnpm' } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'pnpm' } else { Join-Path $HOME 'AppData\Local\pnpm' }
+          if (Test-Path -LiteralPath $pnpmHome) { Remove-Item -LiteralPath $pnpmHome -Recurse -Force -ErrorAction Stop }

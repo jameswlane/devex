@@ -1103,7 +1103,7 @@ func ItemScopeForTesting(ctx context.Context) string {
 // PluginBasedInstaller.IsInstalled cannot tell whether the app is present.
 func HasInstalledQuery(method string) bool {
 	switch method {
-	case "apt", "appimage", "brew", "curlpipe", "deb", "dnf", "flatpak", "mas", "mise", "pacman", "pip", "rpm", "winget", "yum", "zypper":
+	case "apt", "appimage", "brew", "curlpipe", "deb", "dnf", "flatpak", "mas", "mise", "npm", "pacman", "pip", "pnpm", "rpm", "winget", "yum", "zypper":
 		return true
 	default:
 		return false

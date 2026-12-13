@@ -145,6 +145,8 @@ describe("command line", () => {
 			"package-manager-brew",
 			"package-manager-dnf",
 			"package-manager-mas",
+			"package-manager-npm",
+			"package-manager-pnpm",
 			"package-manager-snap",
 			"package-manager-winget",
 			"package-manager-yay",
