@@ -346,7 +346,10 @@ for container in postgres-dev redis-dev; do
     devex plugin run package-manager-docker uninstall "$container" --with-volumes
   fi
 done
+```
 
-# Remove named volumes explicitly if you no longer need their data
+To delete the named volumes and their data as well, run:
+
+```bash
 docker volume rm postgres-data redis-data
 ```

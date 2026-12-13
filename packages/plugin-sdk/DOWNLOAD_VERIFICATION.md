@@ -47,17 +47,18 @@ script checks the mise binary against the checksums it embeds. If mise.run and
 the latest GitHub release briefly disagree during a mise release, the bootstrap
 fails closed; retry a few minutes later.
 
-Callers that build item options (catalog installs and templates via
-`ArtifactVerification.Arguments()`) emit inline `--key=value` options:
-`--artifact-path=`, `--verification-policy=`, `--sha256=`, `--signature-url=`,
-`--public-key=`, and `--signer-fingerprint=`. `sdk.ParseFlagArgs` converts them
-into underscore-keyed options, and plugins decode them from a request item's
-`verification` field or `Options` map with `sdk.VerificationFromOptions`. These
-inline flags are not accepted as CLI settings on
-`devex plugin run package-manager-appimage install` (which only accepts `cli`,
-`gui`, `url`, and `enabled` under strict settings). Supply one artifact per
-metadata set (AppImage also needs its binary name). For a verified AppImage
-install, set the catalog `appimage:` entry's `verification` block:
+Verification metadata travels in a request item's structured `verification`
+field or as underscore keys (`verification_policy`, `sha256`, `signature_url`,
+`public_key`, `signer_fingerprint`) in its `options` map.
+`ArtifactVerification.Arguments()` encodes the metadata as five inline
+`--key=value` flags (`--verification-policy=`, `--sha256=`, `--signature-url=`,
+`--public-key=`, and `--signer-fingerprint=`) for callers that build plugin
+args, and `sdk.VerificationFromOptions` merges the `options` keys over the
+structured `verification` field. Catalog installs pass the structured
+`verification` block directly; AppImage rejects these flags on
+`devex plugin run` and in template args because its settings are only `cli`,
+`gui`, `url`, and `enabled`. For a verified AppImage install, set the catalog
+`appimage:` entry's `verification` block:
 
 ```yaml
 install:
