@@ -31,6 +31,19 @@ devex plugin run package-manager-flatpak upgrade
 devex plugin run package-manager-flatpak info org.mozilla.firefox
 ```
 
+## User and System Installations
+
+By default, Flathub goes into the system installation, using sudo.
+Applications go where Flathub is: the system installation, or your own if only
+it has Flathub. Pass `--user` (or `--scope=user`) to use your own installation:
+
+```bash
+devex plugin run package-manager-flatpak add-flathub --user
+```
+
+Under `sudo`, `--user` commands still run as the user who invoked sudo, so they
+change that user's installation, not root's.
+
 ## 🚀 Platform Support
 
 - **Universal**: All Linux distributions with Flatpak support

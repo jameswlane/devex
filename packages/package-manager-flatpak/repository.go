@@ -30,7 +30,7 @@ func (f *FlatpakInstaller) handleAddFlathub(ctx context.Context, cc *sdk.Command
 
 	f.logger.Printf("Adding Flathub repository...\n")
 
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "flatpak", "remote-list", scopeFlag, "--columns=name")
+	output, err := scopedFlatpakOutput(ctx, useSudo, "remote-list", scopeFlag, "--columns=name")
 	if err != nil {
 		f.logger.Warning("Failed to check existing remotes: %v", err)
 	} else if hasRemoteName(output, "flathub") {
@@ -41,7 +41,7 @@ func (f *FlatpakInstaller) handleAddFlathub(ctx context.Context, cc *sdk.Command
 	flathubURL := "https://dl.flathub.org/repo/flathub.flatpakrepo"
 	installArgs := []string{"remote-add", "--if-not-exists", scopeFlag, "flathub", flathubURL}
 
-	if err := sdk.ExecCommandWithContext(ctx, useSudo, "flatpak", installArgs...); err != nil {
+	if err := execScopedFlatpak(ctx, useSudo, installArgs...); err != nil {
 		return nil, fmt.Errorf("failed to add Flathub repository: %w", err)
 	}
 
