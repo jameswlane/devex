@@ -54,13 +54,15 @@ func (p Provider) Supports(osFamily string) bool {
 type IndexLoader func() (map[string]sdk.PluginMetadata, error)
 
 var state struct {
-	mu        sync.RWMutex
-	loader    IndexLoader
-	loaded    bool
-	index     map[string]sdk.PluginMetadata
-	installed map[string]sdk.PluginMetadata
-	catalog   map[string]Provider
-	pinned    map[string]Provider
+	mu              sync.RWMutex
+	loader          IndexLoader
+	installedLoader IndexLoader
+	loaded          bool
+	installedLoaded bool
+	index           map[string]sdk.PluginMetadata
+	installed       map[string]sdk.PluginMetadata
+	catalog         map[string]Provider
+	pinned          map[string]Provider
 }
 
 // SetIndexLoader sets how the registry index is read. The plugin bootstrap
@@ -70,6 +72,17 @@ func SetIndexLoader(loader IndexLoader) {
 	defer state.mu.Unlock()
 	state.loader = loader
 	state.loaded = false
+	state.catalog = nil
+}
+
+// SetInstalledLoader sets how locally installed plugin manifests are read
+// before PluginBootstrap.Initialize runs (for example during startup
+// configuration loading and `devex config validate`).
+func SetInstalledLoader(loader IndexLoader) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.installedLoader = loader
+	state.installedLoaded = false
 	state.catalog = nil
 }
 
@@ -84,13 +97,16 @@ func SetIndex(index map[string]sdk.PluginMetadata) {
 }
 
 // Refresh sets the index loader and the installed manifests together, so no
-// lookup builds providers from one without the other.
+// lookup builds providers from one without the other. Passing a nil installed
+// map clears the cached installed manifests so the installed loader runs again
+// on the next lookup.
 func Refresh(loader IndexLoader, installed map[string]sdk.PluginMetadata) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.loader = loader
 	state.loaded = false
 	state.installed = installed
+	state.installedLoaded = installed != nil
 	state.catalog = nil
 }
 
@@ -100,6 +116,7 @@ func SetInstalled(installed map[string]sdk.PluginMetadata) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.installed = installed
+	state.installedLoaded = true
 	state.catalog = nil
 }
 
@@ -148,6 +165,11 @@ func current() map[string]Provider {
 		state.index = index
 	}
 	state.loaded = true
+	if !state.installedLoaded && state.installedLoader != nil {
+		installed, _ := state.installedLoader()
+		state.installed = installed
+	}
+	state.installedLoaded = true
 	state.catalog = Build(state.index, state.installed)
 	return state.catalog
 }
