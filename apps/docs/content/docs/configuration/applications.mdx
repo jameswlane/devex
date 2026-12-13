@@ -293,6 +293,8 @@ install:
 
 When `stack.js-packages` is set to `npm`, DevEx selects the `npm` option and installs `Node.js` first; when set to `pnpm`, DevEx selects the `pnpm` option and installs `Node.js` and `pnpm` (via its official standalone installer) first. Both providers run at user level without `sudo`, support `devex upgrade` and `devex uninstall`, and accept `registry` and `global_dir` under `plugins.package-manager-npm` or `plugins.package-manager-pnpm`.
 
+Leave an option out when the package cannot install through it, and say why in a comment. The `npm` and `pnpm` options use the shared `Node.js` runtime (the current LTS), so a package whose `engines.node` excludes it gets neither; Dirac is one. pnpm runs build scripts only for the package you ask for, not for its dependencies, so a package that needs a dependency's native build (MiniMax Code, through `better-sqlite3`) gets no `pnpm` option.
+
 ### Plugin steps
 
 `provider: plugin` installs an app by running a plugin's own command. `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) by default with `winget` (`jdx.mise`) as an alternative channel:

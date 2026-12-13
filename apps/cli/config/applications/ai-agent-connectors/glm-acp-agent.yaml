@@ -24,3 +24,11 @@ install:
         - tool: glm-acp-agent
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: glm-acp-agent
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: glm-acp-agent

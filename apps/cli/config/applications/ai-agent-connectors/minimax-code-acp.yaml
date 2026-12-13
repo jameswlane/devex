@@ -26,3 +26,11 @@ install:
         - tool: '@minimax-ai/code-acp'
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: '@minimax-ai/code-acp'
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: '@minimax-ai/code-acp'

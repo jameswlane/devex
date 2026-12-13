@@ -44,3 +44,11 @@ install:
         - tool: '@qoder-ai/qodercli'
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos, windows]
+    npm:
+      package: '@qoder-ai/qodercli'
+  - provider: pnpm
+    platforms: [linux, macos, windows]
+    pnpm:
+      package: '@qoder-ai/qodercli'
