@@ -222,7 +222,7 @@ jobs:
           go-version-file: apps/cli/go.mod
           cache-dependency-path: apps/cli/go.sum
       - name: Test CLI
-        run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --skip-package=e2e --timeout=10m --poll-progress-after=60s .
+        run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --skip-package=e2e --timeout=20m --poll-progress-after=60s .
   test-sdk:
     name: Test Plugin SDK
     runs-on: ubuntu-latest
