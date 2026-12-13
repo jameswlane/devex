@@ -21,14 +21,14 @@ Python package management plugin for DevEx. Provides comprehensive Python packag
 # Install Python packages
 devex install jupyter pandas numpy
 
-# Create virtual environment
-devex package-manager pip venv create myproject
+# Create a virtual environment
+devex plugin run package-manager-pip create-venv --name=myproject --scope=user
 
-# Install from requirements file
-devex package-manager pip install -r requirements.txt
+# Install from a requirements file
+devex plugin run package-manager-pip install --requirements=requirements.txt
 
 # List installed packages
-devex package-manager pip list
+devex plugin run package-manager-pip list
 ```
 
 ## 🚀 Platform Support

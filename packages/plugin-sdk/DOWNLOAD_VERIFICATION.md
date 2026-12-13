@@ -47,16 +47,35 @@ script checks the mise binary against the checksums it embeds. If mise.run and
 the latest GitHub release briefly disagree during a mise release, the bootstrap
 fails closed; retry a few minutes later.
 
-Plugin flag equivalents are inline `--key=value` options: `--artifact-path=`,
-`--verification-policy=`, `--sha256=`, `--signature-url=`, `--public-key=`, and
-`--signer-fingerprint=`. `ArtifactVerification.Arguments()` emits these inline
-flags; `sdk.ParseFlagArgs` converts them into underscore-keyed options, and
-plugins decode them from a request item's `Options` map with
-`sdk.VerificationFromOptions` (which replaces the removed `ParseVerificationArgs`).
-Supply one artifact per metadata set (AppImage also needs its binary
-name). For AppImage, supply `[<URL>, <binary_name>]` in `appimage.packages`
-(or `<binary_name>` in `packages` alongside `options.url`); its existing install
-location flags remain supported. No shell interpolation is performed for metadata values.
+Verification metadata travels in a request item's structured `verification`
+field or as underscore keys (`verification_policy`, `sha256`, `signature_url`,
+`public_key`, `signer_fingerprint`) in its `options` map.
+`ArtifactVerification.Arguments()` encodes the metadata as five inline
+`--key=value` flags (`--verification-policy=`, `--sha256=`, `--signature-url=`,
+`--public-key=`, and `--signer-fingerprint=`) for callers that build plugin
+args, and `sdk.VerificationFromOptions` merges the `options` keys over the
+structured `verification` field. Catalog installs pass the structured
+`verification` block directly; AppImage rejects these flags on
+`devex plugin run` and in template args because its settings are only `cli`,
+`gui`, `url`, and `enabled`. For a verified AppImage install, set the catalog
+`appimage:` entry's `verification` block:
+
+```yaml
+install:
+  - provider: appimage
+    platforms: [linux/amd64]
+    appimage:
+      url: https://vendor.example/App.AppImage
+      installed_binary: App.AppImage
+      verification:
+        policy: required
+        sha256: <64 hexadecimal characters>
+```
+
+For direct unverified AppImage installs from the CLI, run
+`devex plugin run package-manager-appimage install <name> --url=<url>` with
+optional `--gui` or `--cli`. No shell interpolation is performed for metadata
+values.
 
 Verification happens on downloaded bytes before bash, DEB inspection/dependency
 installation, or publication of an AppImage executable. Failed AppImage updates

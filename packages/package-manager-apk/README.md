@@ -22,13 +22,13 @@ Alpine Package Keeper (APK) plugin for DevEx. Provides lightweight, secure packa
 devex install git curl wget
 
 # Update package index
-devex package-manager apk update
+devex plugin run package-manager-apk update
 
 # Upgrade all packages
-devex package-manager apk upgrade
+devex plugin run package-manager-apk upgrade
 
 # Search for packages
-devex package-manager apk search "text editor"
+devex plugin run package-manager-apk search "text editor"
 ```
 
 ## ⚠️ Error Handling

@@ -22,13 +22,13 @@ Universal snap package management plugin for DevEx. Provides cross-distribution 
 devex install discord code slack
 
 # List installed snaps
-devex package-manager snap list
+devex plugin run package-manager-snap list
 
-# Find packages in store
-devex package-manager snap search "media player"
+# Find packages in the Snap Store
+devex plugin run package-manager-snap search "media player"
 
-# Update all snaps
-devex package-manager snap refresh
+# Upgrade all snaps
+devex plugin run package-manager-snap upgrade
 ```
 
 ## 🚀 Platform Support

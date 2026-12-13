@@ -60,14 +60,14 @@ format for parsing.
 # Install packages via DevEx
 devex install nodejs python3-pip
 
-# Update system
-devex package-manager dnf update
+# Refresh repository metadata
+devex plugin run package-manager-dnf update
 
-# Install package groups
-devex package-manager dnf group-install "Development Tools"
+# Upgrade installed packages
+devex plugin run package-manager-dnf upgrade
 
 # Search packages
-devex package-manager dnf search web server
+devex plugin run package-manager-dnf search --query="web server"
 ```
 
 ## 🔧 Configuration

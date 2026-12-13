@@ -22,7 +22,7 @@ DevEx communicates with standalone plugin executables (`devex-plugin-<name>`) us
 
 ### Transport
 
-- **Manifest handshake**: `<plugin> --plugin-info` is the only argv-only invocation. It prints the plugin's `sdk.PluginInfo` JSON manifest (`api_version: 2`, `commands`, `supports_describe`, privilege declarations, and metadata) to stdout.
+- **Manifest and schema handshakes**: `<plugin> --plugin-info` prints the plugin's `sdk.PluginInfo` JSON manifest (`api_version: 2`, `commands`, `supports_describe`, privilege declarations, and metadata) to stdout, and `<plugin> --schema` prints the plugin's JSON Schema document to stdout.
 - **Request/response files**: For every command run, the CLI creates a private temporary run directory (`0700`) with two `0600` files — `request.json` and an empty `events.ndjson` — and invokes:
   ```sh
   <plugin> --request <dir>/request.json --response <dir>/events.ndjson
@@ -64,7 +64,7 @@ One request carries a single command and any number of items, so installing or c
 - `items`: array of provider-specific JSON objects. Package managers typically use `sdk.PackagesItem` (`{id, packages, options}`).
 - `settings`: optional provider-wide JSON object.
 - `environment`: host `{os, distribution, version, arch, desktop}` metadata.
-- `options`: `{dry_run, unattended, scope}` per-call execution options (`scope` is `"user"`, `"system"`, `"machine"`, or empty).
+- `options`: `{dry_run, unattended, scope, offline, no_cache, strict_settings}` per-call execution options (`scope` is `"user"`, `"system"`, `"machine"`, or empty; `strict_settings` refuses unknown flag keys from command-line invocations).
 
 ### Response format (NDJSON)
 
@@ -81,19 +81,13 @@ Structured mutation records in `changes` (`sdk.Change`) have the shape `{kind, a
 
 If a plugin exits `0` but leaves any requested item without a `result` event, the CLI synthesizes a `failed` result for that item and returns an error (`describe` and `schema` are exempt).
 
-### Standard commands and removed v1 APIs
+### Standard commands
 
 Standard protocol v2 commands (`sdk.Command*`):
 
 - `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, `schema`.
 - Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `package-manager-docker` adds `pull`, `restart`, `remove-engine`, `compose`, and others; package managers with a separate index refresh step add `update`).
-- The old v1 standard commands `remove` and `update` (for package upgrades) are replaced by `uninstall` and `upgrade`.
-
-Removed with no compatibility layer (pre-1.0):
-
-- `PluginSetupInput` / `PluginSetupOutput`
-- `sdk.HandleArgs` and argv command dispatch
-- `ParseVerificationArgs` (replaced by `sdk.VerificationFromOptions`)
+- Download-verifying plugins decode per-item integrity keys from `item.Options` with `sdk.VerificationFromOptions`.
 
 ### Protocol version checks
 
@@ -110,6 +104,8 @@ When CLI callers (`devex plugin run`, templates, and catalog plugin steps) conve
 - Repeating a value flag builds a list.
 - Dashes in flag keys become underscores (`--with-volumes` becomes `with_volumes`).
 - Positional tokens become `PackagesItem` entries.
+- `--dry-run` (boolean) and `--scope=user|system|machine` become `Request.Options` fields (each may be given at most once), and `RequestFromArgs` sets `strict_settings: true` so unknown flags fail.
+- Before any operand, `--` only ends flag parsing and the words after it become operands. After an operand, words after `--` become that item's `command` list; Docker uses them on `install`, `exec`, and `ensure-installed` with image operands, and other Docker commands refuse them. Plugins whose items run no command treat them as extra operands.
 
 ## Writing a plugin with `sdk.Provider`
 

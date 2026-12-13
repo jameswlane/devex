@@ -33,17 +33,14 @@ Shell configuration and management plugin for DevEx. Provides comprehensive setu
 ## 🚀 Quick Start
 
 ```bash
-# Configure default shell
-devex tool shell setup --shell zsh --framework oh-my-zsh
+# Set up a specific shell
+devex plugin run tool-shell setup --shell=zsh
 
-# Install shell plugins
-devex tool shell plugins --install "syntax-highlighting,autosuggestions"
+# View shell configuration status
+devex plugin run tool-shell config
 
-# Set up prompt
-devex tool shell prompt --theme "starship" --style "pastel"
-
-# Configure aliases
-devex tool shell aliases --development --git --system
+# Back up shell configuration files
+devex plugin run tool-shell backup
 ```
 
 ## Oh My Zsh

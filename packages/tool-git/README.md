@@ -43,14 +43,14 @@ devex plugin run tool-git config --name="Your Name" --email="your@email.com" --d
 devex plugin run tool-git ssh --mode=generate --path="$HOME/.ssh/id_devex"
 # Review the preview, then add --apply to consent to an unencrypted key
 
-# Set up GPG signing
-devex tool git gpg --setup-signing --key-id "your-key-id"
-
 # Install recommended aliases that are not already configured
 devex plugin run tool-git aliases --defaults
 
-# Configure development workflow
-devex tool git workflow --enable-hooks --set-editor "code"
+# Show Git configuration status
+devex plugin run tool-git status
+
+# Read global Git identity
+devex plugin run tool-git identity get
 ```
 
 `config` and the setup protocol change only `user.name` and `user.email` by

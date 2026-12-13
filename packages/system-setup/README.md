@@ -39,17 +39,20 @@ Core system configuration and optimization plugin for DevEx. Provides essential 
 ## 🚀 Quick Start
 
 ```bash
-# Run complete system setup
-devex system-setup configure
+# Check system settings (preview only)
+devex plugin run system-setup configure
 
-# Security hardening
-devex system-setup security --enable-firewall --harden-ssh
+# Apply missing system settings (Linux; needs root, otherwise missing settings fail with 'requires root privileges')
+devex plugin run system-setup configure --apply
 
-# Performance optimization
-devex system-setup performance --optimize-memory --tune-io
+# Apply a macOS system setting (finder-hidden-files, developer-mode, or disable-gatekeeper)
+devex plugin run system-setup configure finder-hidden-files --apply
 
-# Install development essentials
-devex system-setup essentials --build-tools --version-control
+# Show OS, architecture and user (does not check settings)
+devex plugin run system-setup validate
+
+# Back up system configuration
+devex plugin run system-setup backup
 ```
 
 ## 🔧 Configuration
