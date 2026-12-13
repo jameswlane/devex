@@ -729,26 +729,45 @@ func prependToProcessPath(dirs []string) {
 }
 
 func findMiseShimsWithNPM() []string {
-	var shimsDirs []string
-	if miseData := strings.TrimSpace(os.Getenv("MISE_DATA_DIR")); miseData != "" {
-		shimsDirs = append(shimsDirs, filepath.Join(miseData, "shims"))
-	}
-	if xdgData := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdgData != "" {
-		shimsDirs = append(shimsDirs, filepath.Join(xdgData, "mise", "shims"))
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		shimsDirs = append(shimsDirs, filepath.Join(home, ".local", "share", "mise", "shims"))
-	}
+	home, _ := os.UserHomeDir()
+	shimsDirs := miseShimDirs(runtime.GOOS, os.Getenv, home)
 	for _, dir := range shimsDirs {
 		if hasExecutable(dir, "npm") {
 			extra := []string{dir}
-			if home, err := os.UserHomeDir(); err == nil {
+			if home != "" {
 				extra = append(extra, filepath.Join(home, ".local", "bin"))
 			}
 			return extra
 		}
 	}
 	return nil
+}
+
+// miseShimDirs lists where mise keeps its shims, in mise's own order:
+// MISE_SHIMS_DIR, then the shims dir under MISE_DATA_DIR, XDG_DATA_HOME/mise
+// on every platform, and the platform default (%LOCALAPPDATA%\mise on
+// Windows, ~/.local/share/mise elsewhere).
+func miseShimDirs(goos string, getenv func(string) string, home string) []string {
+	var dirs []string
+	if dir := strings.TrimSpace(getenv("MISE_SHIMS_DIR")); dir != "" {
+		dirs = append(dirs, dir)
+	}
+	if dir := strings.TrimSpace(getenv("MISE_DATA_DIR")); dir != "" {
+		dirs = append(dirs, filepath.Join(dir, "shims"))
+	}
+	if xdg := strings.TrimSpace(getenv("XDG_DATA_HOME")); xdg != "" {
+		dirs = append(dirs, filepath.Join(xdg, "mise", "shims"))
+	}
+	if goos == "windows" {
+		if local := strings.TrimSpace(getenv("LOCALAPPDATA")); local != "" {
+			dirs = append(dirs, filepath.Join(local, "mise", "shims"))
+		} else if home != "" {
+			dirs = append(dirs, filepath.Join(home, "AppData", "Local", "mise", "shims"))
+		}
+	} else if home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "share", "mise", "shims"))
+	}
+	return dirs
 }
 
 func hasExecutable(dir, name string) bool {

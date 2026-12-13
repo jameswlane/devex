@@ -49,3 +49,14 @@ install:
             apt: libatomic1
             dnf: libatomic
             zypper: libatomic1
+  # Not self_updating: Gemini's updater does not recognize a custom npm prefix
+  # or pnpm global_dir and would write a second copy elsewhere, so DevEx
+  # upgrades these through the package manager.
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: '@google/gemini-cli'
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: '@google/gemini-cli'

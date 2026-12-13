@@ -51,3 +51,9 @@ install:
         - tool: autohand-cli
           backend: npm
           version: latest
+  # No pnpm option: under pnpm the postinstall fails to install ahtraces
+  # (reproduced twice with pnpm 12.29); npm installs it.
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: autohand-cli

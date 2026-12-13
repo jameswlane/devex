@@ -44,3 +44,11 @@ install:
         - tool: '@xai-official/grok'
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: '@xai-official/grok'
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: '@xai-official/grok'

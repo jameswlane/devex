@@ -43,3 +43,11 @@ install:
           backend_options:
             allow_low_downloads: 'true'
           version: latest
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: '@getsigit/sigit'
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: '@getsigit/sigit'

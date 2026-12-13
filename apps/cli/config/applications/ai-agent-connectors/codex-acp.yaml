@@ -26,3 +26,11 @@ install:
         - tool: '@agentclientprotocol/codex-acp'
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: '@agentclientprotocol/codex-acp'
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: '@agentclientprotocol/codex-acp'

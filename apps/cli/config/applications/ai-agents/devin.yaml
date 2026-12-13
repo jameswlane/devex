@@ -52,3 +52,11 @@ install:
     brew:
       packages: [devin-cli]
       cask: true
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: devin
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: devin

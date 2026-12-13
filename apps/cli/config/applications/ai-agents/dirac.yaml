@@ -17,7 +17,8 @@ install:
   # Vendor docs: https://github.com/dirac-run/dirac
   # Website: https://dirac.run
   # dirac-cli requires Node.js >=22.13.0 <25.0.0 (Node 25+ is unsupported), so
-  # node@24 is pinned across all platforms.
+  # node@24 is pinned across all platforms. No npm or pnpm option: those use
+  # the shared Node.js runtime (LTS, Node 26), outside dirac-cli's range.
   - provider: mise
     platforms: [linux, macos, windows]
     official: true

@@ -11,9 +11,11 @@ import (
 // containers), installed however the catalog installs them on this platform,
 // and declared dependencies whose catalog app installs through a plugin step
 // (provider: plugin).
-// Programming languages are walked through but never added: a language is the
-// user's own choice on the Languages screen, so an AI agent that depends on a
-// language pulls in that language's prerequisites, not the language itself.
+// Programming languages a catalog entry depends on are walked through but not
+// added: a language is the user's own choice on the Languages screen, so an AI
+// agent that depends on a language pulls in that language's prerequisites, not
+// the language itself. A language the selected provider itself requires (npm
+// and pnpm run on Node.js) is added, since the install cannot work without it.
 type planDependencies struct {
 	m          *SetupModel
 	catalog    map[string]types.CrossPlatformApp
@@ -99,7 +101,7 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 		}
 		visiting[key] = true
 		opt := d.m.platformOption(app)
-		if d.languages[key] {
+		if d.languages[key] && !containsFold(providerTools, name) {
 			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), opt, visiting)
 			continue
 		}

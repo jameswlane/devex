@@ -65,3 +65,17 @@ install:
             apt: libatomic1
             dnf: libatomic
             zypper: libatomic1
+  - provider: npm
+    platforms: [linux, macos]
+    # Bubblewrap is the Linux sandbox; other platforms skip it.
+    sandbox_prerequisites:
+      - Bubblewrap
+    npm:
+      package: '@openai/codex'
+  - provider: pnpm
+    platforms: [linux, macos]
+    # Bubblewrap is the Linux sandbox; other platforms skip it.
+    sandbox_prerequisites:
+      - Bubblewrap
+    pnpm:
+      package: '@openai/codex'

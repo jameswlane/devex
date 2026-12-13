@@ -57,3 +57,11 @@ install:
         - tool: '@tencent-ai/codebuddy-code'
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: '@tencent-ai/codebuddy-code'
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: '@tencent-ai/codebuddy-code'
