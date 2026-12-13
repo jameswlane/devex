@@ -230,13 +230,21 @@ func (f *FlatpakInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCon
 				}
 			}
 
-			if installed, _ := f.isAppInstalled(ctx, appID); installed {
+			// Under sudo, a user-scope install checks the invoking user's apps.
+			scopeFlag, useSudo, resolved := "", true, false
+			if switchToInvokingUser() {
+				scopeFlag, useSudo = f.resolveInstallScope(ctx, cc, item, settings)
+				resolved = true
+			}
+			if installed, _ := f.isAppInstalledFor(ctx, appID, useSudo); installed {
 				f.logger.Printf("Application %s is already installed, skipping\n", appID)
 				continue
 			}
 			allAlready = false
 
-			scopeFlag, useSudo := f.resolveInstallScope(ctx, cc, item, settings)
+			if !resolved {
+				scopeFlag, useSudo = f.resolveInstallScope(ctx, cc, item, settings)
+			}
 			installCmd := []string{"install", scopeFlag, "-y", appID}
 			if remote != "" {
 				installCmd = []string{"install", scopeFlag, "-y", remote, appID}
@@ -643,10 +651,15 @@ func (f *FlatpakInstaller) handleDescribe(_ context.Context, cc *sdk.CommandCont
 	}
 }
 
-// isAppInstalled checks if a Flatpak application is installed in the system
-// installation or the invoking user's.
+// isAppInstalled checks if a Flatpak application is installed.
 func (f *FlatpakInstaller) isAppInstalled(ctx context.Context, appID string) (bool, error) {
-	output, err := scopedFlatpakOutput(ctx, false, "list", "--app")
+	return f.isAppInstalledFor(ctx, appID, true)
+}
+
+// isAppInstalledFor checks as this process, or for user scope as the invoking
+// user, so a sudo --user install does not see root's user installation.
+func (f *FlatpakInstaller) isAppInstalledFor(ctx context.Context, appID string, system bool) (bool, error) {
+	output, err := scopedFlatpakOutput(ctx, system, "list", "--app")
 	if err != nil {
 		return false, err
 	}
