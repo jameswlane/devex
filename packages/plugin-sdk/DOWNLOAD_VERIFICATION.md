@@ -109,15 +109,11 @@ downloaded file and caches SHA256-pinned artifacts under `<cache>/artifacts`
 run offline, and `--offline` with `--no-cache` is an error) and `--no-cache`
 (skips the cache).
 
-Plugins record the pin an item was installed from (`url`, `sha256`, and
+Plugins record the pin an item was installed from (`url`, `sha256` and
 `signature_url`) with `sdk.RecordArtifactPin` under `<state>/artifacts` (or
 `/var/lib/devex/artifacts` as root), read it with `sdk.InstalledArtifactPin`,
-remove it with `sdk.ForgetArtifactPin`, and decide upgrades with
-`sdk.DecideArtifactUpgrade`.
-
-On `devex upgrade`, a pinned item (with `sha256` or `signature_url`) reinstalls
-when the catalog's `url`, `sha256`, or `signature_url` differs from the recorded
-pin, skips when they match, and reinstalls once when an installed item has no
-recorded pin (installed before pins existed or by hand). Unpinned items
-reinstall on every upgrade (for `curlpipe`, re-running the vendor install
-script). Organization `sources` policy is checked against the new URL.
+and decide upgrades with `sdk.DecideArtifactUpgrade`: an installed item whose
+pin matches the catalog is skipped, one whose pin differs or was never recorded
+is reinstalled, and an item that is not installed is reported as not installed.
+How a plugin treats unpinned items and what counts as installed is up to the
+plugin; see the `curlpipe`, `deb` and `appimage` READMEs.

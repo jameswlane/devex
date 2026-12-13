@@ -33,12 +33,7 @@ devex plugin run package-manager-deb list-files package.deb
 
 ## Catalog items
 
-Catalog `deb` entries put `packages`, `url`, and `verification` directly under `deb:` (not under `options:`). `options:` holds keys such as `uninstall_command`.
-
-- `packages`: package name(s) installed by the `.deb`
-- `url`: direct download URL for the `.deb` package
-- `verification`: integrity metadata (`policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`)
-- `options.uninstall_command`: package name or command used on uninstall
+Catalog `deb` entries put `packages`, `url` and `verification` (`policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`) directly under `deb:`, not under `options:`. `uninstall` removes the `packages` names with `dpkg`.
 
 ```yaml
 install:
@@ -49,13 +44,9 @@ install:
       url: https://example.com/glab_amd64.deb
       verification:
         sha256: <64 hexadecimal characters>
-      options:
-        uninstall_command: glab
 ```
 
-On `devex upgrade`, pinned items (those with `sha256` or `signature_url`) reinstall when the catalog's `url`, `sha256`, or `signature_url` differs from the recorded pin, skip when they match, and reinstall once when an installed item has no recorded pin. Unpinned items reinstall on every upgrade. Organization `sources` policy is checked against the new URL.
-
-SHA256-pinned downloads are cached locally. `--offline` requires a cached SHA256-pinned artifact (signature checks cannot run offline, and `--offline` with `--no-cache` is an error); `--no-cache` skips the cache.
+On `devex upgrade`, a package that is not installed stays uninstalled. An installed unpinned `.deb` is downloaded and installed again, since its URL may point at the latest release. An installed pinned one is reinstalled only when its catalog pin changed or was never recorded. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
 
 ## ⚠️ Error Handling
 

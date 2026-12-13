@@ -298,11 +298,11 @@ Leave an option out when the package cannot install through it, and say why in a
 
 ### Download providers (`curlpipe`, `deb`, `appimage`)
 
-Direct-download options place `url`, `verification`, and `installed_binary` directly in the provider section (`curlpipe:`, `deb:`, or `appimage:`), not under `options:` (`options:` holds keys such as `uninstall_command`).
+Direct-download options put `url` and `verification` directly in the provider section (`curlpipe:`, `deb:`, or `appimage:`), not under `options:`.
 
-- `curlpipe`: `url`, `verification`, `installed_binary`, plus `destination` and `extract_path` for release archives. When an archive holds `installed_binary` at its top level (or under `extract_path`), only that executable is installed into `destination`; otherwise the archive (or `extract_path`) is extracted into `destination`.
-- `deb`: `packages`, `url`, `verification`, and optional `options.uninstall_command`.
-- `appimage`: `url` and `installed_binary` (both required), plus `verification`.
+- `curlpipe`: `url`, `verification`, `installed_binary`, and `destination`. For an install script, `destination` is where DevEx looks for `installed_binary`. A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256` or `signature_url`; it can also set `extract_path`. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`, and `installed_binary` can be an absolute path inside it.
+- `deb`: `packages`, `url` and `verification`. `devex uninstall` removes the `packages` names with `dpkg`.
+- `appimage`: `url`, `installed_binary` and `verification`. Without `installed_binary`, the AppImage is named after the first `packages` entry, then the application name; set it explicitly.
 - `verification`: `policy` (`optional` default or `required`), `sha256`, `signature_url`, `public_key` (local path), and `fingerprint`. See [DOWNLOAD_VERIFICATION.md](https://github.com/jameswlane/devex/blob/main/packages/plugin-sdk/DOWNLOAD_VERIFICATION.md) for the full verification contract.
 
 ```yaml
@@ -318,7 +318,7 @@ install:
       installed_binary: lazygit
 ```
 
-On `devex upgrade`, pinned items (those with `sha256` or `signature_url`) reinstall when the catalog's `url`, `sha256`, or `signature_url` differs from the recorded pin, skip when they match, and reinstall once if no pin is recorded yet. Unpinned items reinstall on every upgrade (for `curlpipe`, re-running the vendor install script), and organization `sources` policy is checked against the new URL. SHA256-pinned artifacts are cached locally; `--offline` requires a cached SHA256-pinned artifact (signature checks cannot run offline, and `--offline` with `--no-cache` is an error), while `--no-cache` skips the cache.
+Before DevEx runs the plugin, organization `sources` policy checks the option's `url` and `verification.signature_url`. On `devex upgrade`, an installed item pinned by `sha256` or `signature_url` is reinstalled when the catalog's `url`, `sha256` or `signature_url` differs from the pin recorded at install, and skipped when they match. An installed item with no recorded pin is reinstalled once. An unpinned item is reinstalled on every upgrade; for `curlpipe` that re-runs the vendor install script. Items that are not installed are not installed by upgrade, and `self_updating` options are skipped. SHA256-pinned artifacts are cached locally: `--offline` needs a cached SHA256-pinned artifact (signature checks cannot run offline, and `--offline` with `--no-cache` is an error), and `--no-cache` skips the cache.
 
 ### Plugin steps
 

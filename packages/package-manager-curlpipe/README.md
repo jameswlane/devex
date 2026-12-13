@@ -39,14 +39,13 @@ devex plugin run package-manager-curlpipe validate-url https://mise.run/powershe
 
 ## Catalog items
 
-Catalog `curlpipe` entries put `url`, `verification`, `installed_binary`, `destination`, and `extract_path` directly under `curlpipe:` (not under `options:`). `options:` holds keys such as `uninstall_command`.
+Catalog `curlpipe` entries put these fields directly under `curlpipe:`, not under `options:`:
 
-- `url`: vendor script or release archive URL
-- `verification`: integrity metadata (`policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`)
-- `installed_binary`: executable name (or an absolute path inside `destination`)
-- `destination`: target directory for release archives or installed binaries
-- `extract_path`: optional path inside a release archive to extract from
-- `options.uninstall_command`: command used to uninstall the application
+- `url`: vendor install script, or a GitHub release archive
+- `verification`: `policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`
+- `installed_binary`: the executable the install provides; `is-installed` and `upgrade` look for it
+- `destination`: for a script, where to look for `installed_binary`; for an archive, where to install
+- `extract_path`: for an archive, the directory inside it that holds what is installed
 
 ```yaml
 install:
@@ -61,9 +60,9 @@ install:
       installed_binary: lazygit
 ```
 
-For release archives, when the archive holds `installed_binary` at its top level (or under `extract_path`), only that executable is installed into `destination`; otherwise the archive (or its `extract_path` directory) is extracted into `destination`. `extract_path` must stay inside the archive, and `installed_binary` must be a file name (or an absolute path inside `destination`).
+A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256` or `signature_url`, because it is unpacked with elevated privileges. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`; `installed_binary` can then be an absolute path inside `destination`. `extract_path` must stay inside the archive.
 
-On `devex upgrade`, pinned items (those with `sha256` or `signature_url`) reinstall when the catalog's `url`, `sha256`, or `signature_url` differs from the recorded pin, skip when they match, and reinstall once when an installed item has no recorded pin. Unpinned items reinstall on every upgrade, re-running the vendor install script to fetch its latest release. Organization `sources` policy is checked against the new URL.
+On `devex upgrade`, an unpinned script is re-run, which fetches the vendor's latest release. A pinned item is reinstalled only when its catalog pin changed or was never recorded. Without `installed_binary`, a pinned item counts as installed only when DevEx recorded its pin. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
 
 ## 🔧 Configuration
 

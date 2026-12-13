@@ -96,7 +96,7 @@ Standard protocol v2 commands (`sdk.Command*`):
 
 Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `package-manager-docker` adds `pull`, `restart`, `remove-engine`, `compose`, and others; package managers with a separate index refresh step add `update`).
 
-Download-verifying plugins decode per-item integrity keys from `item.Options` with `sdk.VerificationFromOptions`.
+Download-verifying plugins read a catalog item's structured `verification` field and apply any integrity keys in `item.Options` over it with `sdk.VerificationFromOptions`. See [DOWNLOAD_VERIFICATION.md](DOWNLOAD_VERIFICATION.md).
 
 ### Protocol version checks
 

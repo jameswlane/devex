@@ -37,13 +37,9 @@ devex plugin run package-manager-appimage validate-url https://example.com/nvim.
 
 ## Catalog items
 
-Catalog `appimage` entries put `url`, `installed_binary`, and `verification` directly under `appimage:` (not under `options:`). Both `url` and `installed_binary` are required.
+Catalog `appimage` entries put `url`, `installed_binary` and `verification` (`policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`) directly under `appimage:`, not under `options:`. Set `installed_binary` to the file name the AppImage is installed as; without it, the plugin uses the first `packages` entry, then the item ID (the application name).
 
-- `url`: HTTPS download URL for the AppImage
-- `installed_binary`: executable name to install as
-- `verification`: integrity metadata (`policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`)
-
-On `devex upgrade`, pinned items (those with `sha256` or `signature_url`) reinstall when the catalog's `url`, `sha256`, or `signature_url` differs from the recorded pin, skip when they match, and reinstall once when an installed item has no recorded pin. Unpinned items reinstall on every upgrade. Organization `sources` policy is checked against the new URL.
+On `devex upgrade`, an AppImage that is not installed stays uninstalled. An installed unpinned one is downloaded again. An installed pinned one is reinstalled only when its catalog pin changed or was never recorded. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
 
 ## Download URL policy
 
