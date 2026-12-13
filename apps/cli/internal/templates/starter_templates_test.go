@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,13 +21,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func noCommandsOnPath(string) (string, error) {
+	return "", exec.ErrNotFound
+}
+
 func dockerTestAppResolver() testAppResolver {
 	return testAppResolver{apps: map[string]*types.AppConfig{
 		"Docker": {
 			BaseConfig:    types.BaseConfig{Name: "Docker", Category: "Development Tools"},
 			InstallMethod: "apt",
 			Packages:      []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
-			Verify:        types.Verify{Binary: "docker"},
 			ProviderConfig: map[string]any{
 				"packages": []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
 			},
@@ -52,6 +56,7 @@ func planStarter(id string, action templates.LifecycleAction, goos string, answe
 		AppResolver:     dockerTestAppResolver(),
 		PluginAvailable: available,
 		System:          map[string]string{"os": goos},
+		LookPath:        noCommandsOnPath,
 	}
 	return planner.Plan(context.Background(), id, templates.PlanOptions{
 		Action:          action,
@@ -521,6 +526,7 @@ var _ = Describe("Required inputs of install steps that won't run", func() {
 			Manager:     templates.NewTemplateManager(GinkgoT().TempDir()),
 			AppResolver: dockerTestAppResolver(),
 			System:      map[string]string{"os": "linux"},
+			LookPath:    noCommandsOnPath,
 		}
 		var prompted []string
 		_, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
@@ -649,6 +655,7 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 				AppResolver:     templates.NewAppResolver(settings.GetApplicationByName),
 				PluginAvailable: allPluginsAvailable,
 				System:          map[string]string{"os": "linux"},
+				LookPath:        noCommandsOnPath,
 			}
 			plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
 				Action:          templates.LifecycleInstall,
@@ -657,6 +664,7 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stepIDs(plan)).To(Equal([]string{"docker-catalog", "docker-engine", "postgres"}))
+			Expect(plan.SkippedSteps).To(BeEmpty())
 
 			catalogStep := plannedStep(plan, "docker-catalog")
 			Expect(catalogStep.Type).To(Equal(templates.StepTypeApp))
@@ -664,7 +672,6 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 			Expect(catalogStep.Request.Command).To(Equal("install"))
 			Expect(catalogStep.App).NotTo(BeNil())
 			Expect(catalogStep.App.InstallMethod).To(Equal("apt"))
-			Expect(catalogStep.App.Verify.Binary).To(Equal("docker"))
 			Expect(catalogStep.App.HasProviderSources()).To(BeTrue())
 			Expect(catalogStep.App.ProviderConfig["sources"]).To(ContainElement(HaveKeyWithValue("uri", wantURI)))
 			Expect(catalogStep.App.PostInstall).NotTo(BeEmpty())
@@ -680,7 +687,47 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 		Entry("Debian 12", "debian", "12", "https://download.docker.com/linux/debian"),
 	)
 
-	It("skips the catalog step and keeps the plugin step when Docker has no catalog option for the host", func() {
+	It("skips the catalog step by condition and keeps docker-engine on pinned Ubuntu when dockerd is present", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:           "linux",
+			Distribution: "ubuntu",
+			Version:      "24.04",
+			Architecture: "amd64",
+		}))
+
+		settings := loadEmbeddedDockerSettings()
+
+		planner := templates.TemplatePlanner{
+			Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
+			AppResolver:     templates.NewAppResolver(settings.GetApplicationByName),
+			PluginAvailable: allPluginsAvailable,
+			System:          map[string]string{"os": "linux"},
+			LookPath: func(file string) (string, error) {
+				if file == "dockerd" {
+					return "/usr/bin/dockerd", nil
+				}
+				return "", exec.ErrNotFound
+			},
+		}
+		plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
+			Action:          templates.LifecycleInstall,
+			InputOptions:    templates.InputResolverOptions{Answers: []string{"databases=postgres"}, NonInteractive: true},
+			ValidatePlugins: true,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(plan)).To(Equal([]string{"docker-engine", "postgres"}))
+		Expect(plan.SkippedSteps).To(BeEmpty())
+
+		engineStep := plannedStep(plan, "docker-engine")
+		Expect(engineStep.Type).To(Equal(templates.StepTypePlugin))
+		Expect(engineStep.DependsOn).To(BeEmpty())
+		Expect(engineStep.Request.Plugin).To(Equal("package-manager-docker"))
+		Expect(engineStep.Request.Command).To(Equal("ensure-installed"))
+		Expect(engineStep.Request.Args).To(Equal([]string{"--add-user"}))
+	})
+
+	It("omits the optional catalog step with a visible note and keeps docker-engine on pinned openSUSE", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
 			OS:               "linux",
@@ -696,6 +743,7 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 			AppResolver:     templates.NewAppResolver(settings.GetApplicationByName),
 			PluginAvailable: allPluginsAvailable,
 			System:          map[string]string{"os": "linux"},
+			LookPath:        noCommandsOnPath,
 		}
 		plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
 			Action:          templates.LifecycleInstall,
@@ -704,6 +752,10 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stepIDs(plan)).To(Equal([]string{"docker-engine", "postgres"}))
+		Expect(plan.SkippedSteps).To(Equal([]templates.SkippedStep{{
+			ID:     "docker-catalog",
+			Reason: "Docker has no install option for linux/opensuse-tumbleweed",
+		}}))
 
 		engineStep := plannedStep(plan, "docker-engine")
 		Expect(engineStep.Type).To(Equal(templates.StepTypePlugin))

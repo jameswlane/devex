@@ -2,6 +2,7 @@ package templates
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -55,9 +56,24 @@ type ExecutionPlan struct {
 	Action          LifecycleAction `json:"action" yaml:"action"`
 	Inputs          map[string]any  `json:"inputs,omitempty" yaml:"inputs,omitempty"`
 	Steps           []PlannedStep   `json:"steps" yaml:"steps"`
+	SkippedSteps    []SkippedStep   `json:"skipped_steps,omitempty" yaml:"skipped_steps,omitempty"`
 	CreatedAt       time.Time       `json:"created_at" yaml:"created_at"`
 	RawInputs       map[string]any  `json:"-" yaml:"-"`
 	SensitiveValues []string        `json:"-" yaml:"-"`
+}
+
+// SkippedStep records a step omitted during planning and why.
+type SkippedStep struct {
+	ID     string `json:"id" yaml:"id"`
+	Reason string `json:"reason" yaml:"reason"`
+}
+
+type skippedStepError struct {
+	reason string
+}
+
+func (e skippedStepError) Error() string {
+	return e.reason
 }
 
 type PlannedStep struct {
@@ -94,6 +110,9 @@ type TemplatePlanner struct {
 	// platform("darwin") and {{ system.os }} see. Unset keys use runtime.GOOS
 	// and runtime.GOARCH; tests use it to plan for other platforms.
 	System map[string]string
+	// LookPath overrides exec.LookPath for command_exists(...) conditions.
+	// When nil, exec.LookPath is used on the CLI's PATH.
+	LookPath func(file string) (string, error)
 }
 
 type PlanOptions struct {
@@ -161,9 +180,11 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		Inputs:    inputs,
 		Resources: opts.KnownResources,
 		System:    p.systemFacts(),
+		LookPath:  p.LookPath,
 	}
 
 	planned := make([]PlannedStep, 0, len(steps))
+	var skippedSteps []SkippedStep
 	for _, step := range steps {
 		include, err := EvaluateCondition(step.If, evalCtx)
 		if err != nil {
@@ -173,12 +194,17 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 			continue
 		}
 
-		plannedStep, include, err := p.planStep(ctx, step, evalCtx, opts.ValidatePlugins)
+		plannedStep, err := p.planStep(ctx, step, evalCtx, opts.ValidatePlugins)
 		if err != nil {
+			var skipped skippedStepError
+			if errors.As(err, &skipped) {
+				skippedSteps = append(skippedSteps, SkippedStep{
+					ID:     step.ID,
+					Reason: skipped.reason,
+				})
+				continue
+			}
 			return nil, nil, fmt.Errorf("failed to plan step '%s': %w", step.ID, err)
-		}
-		if !include {
-			continue
 		}
 		planned = append(planned, plannedStep)
 	}
@@ -199,6 +225,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		RawInputs:       cloneAnyMap(inputs),
 		SensitiveValues: sensitiveInputValues(spec.Inputs, inputs),
 		Steps:           planned,
+		SkippedSteps:    skippedSteps,
 		CreatedAt:       createdAt,
 	}, nil
 }
@@ -246,7 +273,7 @@ func (p *TemplatePlanner) requiredInputsOnlyUsedBySkippedSteps(ctx context.Conte
 		// The real resolution reports the error.
 		return nil
 	}
-	evalCtx := EvaluationContext{Inputs: inputs, Resources: resources, System: p.systemFacts()}
+	evalCtx := EvaluationContext{Inputs: inputs, Resources: resources, System: p.systemFacts(), LookPath: p.LookPath}
 
 	var running, skipped []TemplateStepSpec
 	for _, step := range steps {
@@ -301,9 +328,30 @@ func (p *TemplatePlanner) systemFacts() map[string]string {
 	return facts
 }
 
-func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, bool, error) {
+func (p *TemplatePlanner) hostPlatformLabel() string {
+	osName := types.CatalogOS()
+	if osName == "" {
+		osName = p.systemFacts()["os"]
+	}
+	if osName == "linux" {
+		detected := types.CatalogPlatform()
+		if (detected.OS == "" || detected.OS == "linux") && detected.Distribution != "" {
+			return "linux/" + detected.Distribution
+		}
+	}
+	return osName
+}
+
+func appNameOrRef(name, ref string) string {
+	if strings.TrimSpace(name) != "" {
+		return name
+	}
+	return ref
+}
+
+func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, error) {
 	if err := validateOnError(step.OnError); err != nil {
-		return PlannedStep{}, false, err
+		return PlannedStep{}, err
 	}
 	result := PlannedStep{
 		Idempotent: step.Idempotent,
@@ -332,7 +380,7 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			MinPluginVersion: step.Plugin.MinVersion,
 		}
 		if err := validatePlannedPluginRequest(result.Request); err != nil {
-			return result, false, err
+			return result, err
 		}
 	case step.Shell != nil:
 		result.Type = StepTypeShell
@@ -344,7 +392,7 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			WorkingDir: interpolateString(step.Shell.WorkingDir, evalCtx),
 		}
 		if err := validatePlannedShellRequest(result.Request); err != nil {
-			return result, false, err
+			return result, err
 		}
 	case step.File != nil:
 		result.Type = StepTypeFile
@@ -359,7 +407,7 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			},
 		}
 		if err := validatePlannedFileRequest(result.Request); err != nil {
-			return result, false, err
+			return result, err
 		}
 	case step.Service != nil:
 		result.Type = StepTypeService
@@ -369,7 +417,7 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			Args:    []string{interpolateString(step.Service.Name, evalCtx)},
 		}
 		if err := validatePlannedServiceRequest(result.Request); err != nil {
-			return result, false, err
+			return result, err
 		}
 	case step.Group != nil:
 		result.Type = StepTypeGroup
@@ -381,16 +429,16 @@ func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, e
 			},
 		}
 	default:
-		return result, false, fmt.Errorf("step has no action")
+		return result, fmt.Errorf("step has no action")
 	}
 
 	if validatePlugins && stepTypeRequiresPlugin(result.Type) && result.Request.Plugin != "" && p.PluginAvailable != nil && !p.PluginAvailable(ctx, result.Request.Plugin) {
-		return result, false, fmt.Errorf("plugin '%s' is not available", result.Request.Plugin)
+		return result, fmt.Errorf("plugin '%s' is not available", result.Request.Plugin)
 	}
-	return result, true, nil
+	return result, nil
 }
 
-func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, step TemplateStepSpec, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, bool, error) {
+func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, step TemplateStepSpec, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, error) {
 	result.Type = StepTypeApp
 	action := step.App
 
@@ -398,20 +446,19 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 	switch {
 	case action.Ref != "":
 		if p.AppResolver == nil {
-			return result, false, fmt.Errorf("app resolver is required for app ref '%s'", action.Ref)
+			return result, fmt.Errorf("app resolver is required for app ref '%s'", action.Ref)
 		}
 		resolved, err := p.AppResolver.ResolveTemplateApp(action.Ref)
 		if err != nil {
-			return result, false, err
+			return result, err
 		}
 		if resolved == nil {
-			return result, false, fmt.Errorf("app ref '%s' resolved to nil", action.Ref)
+			return result, fmt.Errorf("app ref '%s' resolved to nil", action.Ref)
 		}
-		// A catalog app whose install options do not match this host platform
-		// resolves with an empty InstallMethod; skip the step so platform-specific
-		// fallbacks (such as a following plugin step) can still run.
-		if strings.TrimSpace(resolved.InstallMethod) == "" {
-			return PlannedStep{}, false, nil
+		if strings.TrimSpace(resolved.InstallMethod) == "" && action.Optional {
+			return PlannedStep{}, skippedStepError{
+				reason: fmt.Sprintf("%s has no install option for %s", appNameOrRef(resolved.Name, action.Ref), p.hostPlatformLabel()),
+			}
 		}
 		app = resolved
 	case action.App != nil:
@@ -428,7 +475,7 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 	}
 	if err := app.Validate(); err != nil {
-		return result, false, err
+		return result, err
 	}
 
 	command := action.Command
@@ -450,13 +497,13 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		switch result.Request.Command {
 		case "install":
 		case "remove", "uninstall":
-			return result, false, &sdk.ManualRemovalRequiredError{Applications: []string{app.Name}}
+			return result, &sdk.ManualRemovalRequiredError{Applications: []string{app.Name}}
 		default:
-			return result, false, fmt.Errorf("app %s installs through a plugin step and supports only the install command, not %q", app.Name, result.Request.Command)
+			return result, fmt.Errorf("app %s installs through a plugin step and supports only the install command, not %q", app.Name, result.Request.Command)
 		}
 		name, args, err := types.ParsePluginCommand(app.InstallCommand)
 		if err != nil {
-			return result, false, err
+			return result, err
 		}
 		plugin = name
 		result.Request.Plugin, result.Request.Command, result.Request.Args = name, args[0], args[1:]
@@ -471,15 +518,15 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 	}
 	if err := ValidateStructuredStepArgs(result); err != nil {
-		return result, false, err
+		return result, err
 	}
 	if err := validatePlannedAppRequest(result.Request); err != nil {
-		return result, false, err
+		return result, err
 	}
 	if validatePlugins && p.PluginAvailable != nil && !p.PluginAvailable(ctx, plugin) {
-		return result, false, fmt.Errorf("plugin '%s' is not available", plugin)
+		return result, fmt.Errorf("plugin '%s' is not available", plugin)
 	}
-	return result, true, nil
+	return result, nil
 }
 
 // StepProvider returns the package-manager provider name for step when it
@@ -730,6 +777,10 @@ func RedactPlanWithSensitiveValues(rawPlan ExecutionPlan) ExecutionPlan {
 			step.App = redactAppConfig(step.App, values)
 		}
 	}
+	for index := range plan.SkippedSteps {
+		plan.SkippedSteps[index].ID = redactString(plan.SkippedSteps[index].ID, values)
+		plan.SkippedSteps[index].Reason = redactString(plan.SkippedSteps[index].Reason, values)
+	}
 	plan.RawInputs = nil
 	plan.SensitiveValues = nil
 	return plan
@@ -912,6 +963,9 @@ func cloneExecutionPlan(source ExecutionPlan) ExecutionPlan {
 	clone.Steps = make([]PlannedStep, len(source.Steps))
 	for index, step := range source.Steps {
 		clone.Steps[index] = clonePlannedStep(step)
+	}
+	if len(source.SkippedSteps) > 0 {
+		clone.SkippedSteps = append([]SkippedStep(nil), source.SkippedSteps...)
 	}
 	return clone
 }

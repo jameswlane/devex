@@ -46,6 +46,20 @@ var _ = Describe("Docker Engine apt-family handling", func() {
 		Entry("Ubuntu derivative", "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\nUBUNTU_CODENAME=noble\nVERSION_CODENAME=wilma\n"),
 	)
 
+	It("explains how to install Docker Engine on a CLI-only Debian or Ubuntu host without invoking apt-get", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "docker")
+		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
+
+		_, err := sdktest.RunProvider(context.Background(), newInstaller(writeRelease("ID=ubuntu\nVERSION_CODENAME=noble\n")), ensureInstalledReq(true))
+
+		Expect(err).To(MatchError(And(
+			ContainSubstring("apt provider"),
+			ContainSubstring("without `dockerd`"),
+			ContainSubstring("sudo apt-get install docker-ce"),
+		)))
+		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+	})
+
 	It("still adds the user to the docker group on Debian when Docker is already running", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "docker", "getent", "groupadd", "usermod")
 		installer := newInstaller(writeRelease("ID=debian\nVERSION_CODENAME=bookworm\n"))

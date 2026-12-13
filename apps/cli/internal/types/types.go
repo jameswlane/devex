@@ -41,7 +41,6 @@ type AppConfig struct {
 	ProviderConfig     map[string]any     `mapstructure:"provider_config" yaml:"provider_config,omitempty" json:"provider_config,omitempty"`
 	CleanupFiles       []string           `mapstructure:"cleanup_files" yaml:"cleanup_files"`
 	Conflicts          []string           `mapstructure:"conflicts" yaml:"conflicts"`
-	Verify             Verify             `mapstructure:"verify" yaml:"verify,omitempty" json:"verify,omitempty"`
 	DockerOptions      DockerOptions      `mapstructure:"docker_options" yaml:"docker_options"`
 	Symlink            string             `mapstructure:"symlink" yaml:"symlink"`
 	ShellUpdates       []string           `mapstructure:"shell_updates" yaml:"shell_updates"`
@@ -697,7 +696,6 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 		ProviderConfig:     cloneAnyMap(opt.Config),
 		CleanupFiles:       opt.CleanupFiles(),
 		Conflicts:          app.Conflicts,
-		Verify:             opt.Verify,
 		SystemRequirements: opt.SystemRequirements,
 	}
 }

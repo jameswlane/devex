@@ -92,9 +92,11 @@ lifecycle:
     - id: docker-catalog
       order: 5
       description: Install Docker Engine from the DevEx catalog
-      if: (contains(inputs.components, "jupyter") || contains(inputs.components, "mlflow")) && platform("linux")
+      # yamllint disable-line rule:line-length
+      if: (contains(inputs.components, "jupyter") || contains(inputs.components, "mlflow")) && platform("linux") && !command_exists("dockerd")
       app:
         ref: Docker
+        optional: true
     - id: docker-engine
       order: 10
       depends_on:

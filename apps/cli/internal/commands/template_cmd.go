@@ -732,7 +732,16 @@ func displayExecutionPlan(plan *templates.ExecutionPlan, format string) error {
 			}
 			fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", step.Order, step.ID, step.Type, request)
 		}
-		return w.Flush()
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		if len(plan.SkippedSteps) > 0 {
+			fmt.Println()
+			for _, skipped := range plan.SkippedSteps {
+				fmt.Printf("skipped %s: %s\n", skipped.ID, skipped.Reason)
+			}
+		}
+		return nil
 	}
 	return nil
 }

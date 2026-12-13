@@ -181,6 +181,9 @@ func (d *DockerInstaller) installDockerEngine(ctx context.Context, changes *sdk.
 	}
 	switch family {
 	case "apt":
+		if d.isDockerAvailable() {
+			return fmt.Errorf("docker engine on Debian and Ubuntu is installed through the apt provider, but a `docker` executable is already on PATH without `dockerd` (so `devex install docker` skips it); install Docker Engine through a DevEx Docker template, run `sudo apt-get install docker-ce` if Docker's apt repository is already configured, or remove the CLI-only package and run `devex install docker`")
+		}
 		return fmt.Errorf("docker engine on Debian and Ubuntu is installed through the apt provider; run `devex install docker` to install Docker Engine from the catalog")
 	case "dnf":
 		return d.installDockerEngineFedora(ctx, changes)

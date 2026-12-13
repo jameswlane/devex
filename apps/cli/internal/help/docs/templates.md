@@ -81,7 +81,7 @@ Supported lifecycle actions:
 
 Supported step types:
 
-- `app`: install or manage an application by reference, inline fields, or `definition`
+- `app`: install or manage an application by reference, inline fields, or `definition`. Set `optional: true` alongside `ref` when a catalog app may have no install option for the current platform; DevEx omits that step during planning, prunes it from dependents' `depends_on`, and reports the omission in plan and dry-run output. Without `optional: true`, an unsupported `ref` fails planning.
 - `plugin`: call a plugin command directly
 - `shell`: run a validated executable with explicit arguments
 - `file`: run a file operation such as write, copy, template, or remove
@@ -144,6 +144,7 @@ Supported condition helpers:
 - `exists(value)`
 - `platform(os)`
 - `has_resource(step_id)`
+- `command_exists(name)`: true when `name` is found on `PATH` at plan time
 - boolean operators: `&&`, `||`, `!`
 
 Interpolation supports:
@@ -241,12 +242,15 @@ lifecycle:
   install:
     - id: docker-catalog
       order: 5
+      if: (contains(inputs.databases, "postgres") || contains(inputs.databases, "redis")) && !command_exists("dockerd")
       app:
         ref: Docker
+        optional: true
     - id: docker-engine
       order: 10
       depends_on:
         - docker-catalog
+      if: contains(inputs.databases, "postgres") || contains(inputs.databases, "redis")
       plugin:
         name: package-manager-docker
         command: ensure-installed

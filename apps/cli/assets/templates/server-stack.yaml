@@ -26,8 +26,10 @@ lifecycle:
   install:
     - id: docker-catalog
       order: 5
+      if: '!command_exists("dockerd")'
       app:
         ref: Docker
+        optional: true
     - id: docker-engine
       order: 10
       depends_on:

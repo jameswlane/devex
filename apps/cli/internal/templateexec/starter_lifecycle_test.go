@@ -4,9 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -34,15 +33,14 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 		store    *state.BoltStore
 		plugins  *recordingPluginExecutor
 		execRT   *templateexec.ExecutionRuntime
-		pathDir  string
+		lookPath func(string) (string, error)
 		planWith func(id string, action templates.LifecycleAction, goos string, answers []string, known map[string]templates.ResourceDeclaration) templates.ExecutionPlan
 	)
 
 	BeforeEach(func() {
 		homeDir := GinkgoT().TempDir()
-		pathDir = GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), homeDir)
-		GinkgoT().Setenv("PATH", pathDir)
+		lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 
 		var err error
 		store, err = state.OpenBoltStore(filepath.Join(GinkgoT().TempDir(), "state.db"), 0o600)
@@ -54,7 +52,6 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 			BaseConfig:    types.BaseConfig{Name: "Docker", Category: "Development Tools"},
 			InstallMethod: "apt",
 			Packages:      []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
-			Verify:        types.Verify{Binary: "docker"},
 			ProviderConfig: map[string]any{
 				"packages": []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
 			},
@@ -65,6 +62,7 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 				AppResolver:     staticAppResolver{"Docker": dockerApp},
 				PluginAvailable: func(context.Context, string) bool { return true },
 				System:          map[string]string{"os": goos},
+				LookPath:        lookPath,
 			}
 			plan, err := planner.Plan(context.Background(), id, templates.PlanOptions{
 				Action:          action,
@@ -156,12 +154,26 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 		))
 	})
 
-	It("skips the Docker catalog step when docker is already on PATH and falls through to the plugin readiness step", func() {
-		binary := "docker"
-		if runtime.GOOS == "windows" {
-			binary = "docker.exe"
+	It("still runs the Docker catalog step on a CLI-only host without dockerd", func() {
+		lookPath = func(file string) (string, error) {
+			if file == "docker" {
+				return "/usr/bin/docker", nil
+			}
+			return "", exec.ErrNotFound
 		}
-		Expect(os.WriteFile(filepath.Join(pathDir, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+
+		execute(planWith("data-science", templates.LifecycleInstall, "linux", []string{"components=jupyter"}, nil))
+		Expect(callsOf()[0]).To(Equal([]string{"package-manager-apt", "install", "Docker"}))
+		Expect(callsOf()[1]).To(Equal([]string{"package-manager-docker", "ensure-installed", "add_user=true"}))
+	})
+
+	It("skips the Docker catalog step at plan time when dockerd is present and still runs the plugin readiness step", func() {
+		lookPath = func(file string) (string, error) {
+			if file == "dockerd" {
+				return "/usr/bin/dockerd", nil
+			}
+			return "", exec.ErrNotFound
+		}
 
 		execute(planWith("data-science", templates.LifecycleInstall, "linux", []string{"components=jupyter"}, nil))
 		Expect(callsOf()).NotTo(ContainElement([]string{"package-manager-apt", "install", "Docker"}))

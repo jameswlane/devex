@@ -50,6 +50,7 @@ var _ = Describe("Answers from a stream", func() {
 			Manager:     templates.NewTemplateManager(GinkgoT().TempDir()),
 			AppResolver: dockerTestAppResolver(),
 			System:      map[string]string{"os": "linux"},
+			LookPath:    noCommandsOnPath,
 		}
 		plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
 			Action:       templates.LifecycleInstall,

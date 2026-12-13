@@ -2,6 +2,7 @@ package templates
 
 import (
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strings"
 )
@@ -10,6 +11,7 @@ type EvaluationContext struct {
 	Inputs    map[string]any
 	Resources map[string]ResourceDeclaration
 	System    map[string]string
+	LookPath  func(file string) (string, error)
 }
 
 func EvaluateCondition(expr string, ctx EvaluationContext) (bool, error) {
@@ -228,6 +230,23 @@ func evalFunction(name string, args []any, ctx EvaluationContext) (bool, error) 
 		}
 		_, ok := ctx.Resources[fmt.Sprint(args[0])]
 		return ok, nil
+	case "command_exists":
+		if len(args) != 1 {
+			return false, fmt.Errorf("command_exists requires 1 argument")
+		}
+		if args[0] == nil {
+			return false, nil
+		}
+		name := strings.TrimSpace(fmt.Sprint(args[0]))
+		if name == "" {
+			return false, nil
+		}
+		lookPath := ctx.LookPath
+		if lookPath == nil {
+			lookPath = exec.LookPath
+		}
+		_, err := lookPath(name)
+		return err == nil, nil
 	default:
 		return false, fmt.Errorf("unsupported condition function '%s'", name)
 	}

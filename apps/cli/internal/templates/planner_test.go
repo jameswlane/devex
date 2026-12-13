@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -601,7 +603,7 @@ var _ = Describe("Template Runtime Planner", func() {
 	})
 
 	It("plans built-in database lifecycle requests with non-interactive answers", func() {
-		planner := templates.TemplatePlanner{Manager: manager, AppResolver: dockerTestAppResolver()}
+		planner := templates.TemplatePlanner{Manager: manager, AppResolver: dockerTestAppResolver(), LookPath: noCommandsOnPath}
 		inputs := templates.InputResolverOptions{
 			Answers: []string{
 				"databases=postgres,redis,mysql",
@@ -665,7 +667,7 @@ var _ = Describe("Template Runtime Planner", func() {
 	})
 
 	It("plans built-in factorio server lifecycle requests with non-interactive answers", func() {
-		planner := templates.TemplatePlanner{Manager: manager, AppResolver: dockerTestAppResolver()}
+		planner := templates.TemplatePlanner{Manager: manager, AppResolver: dockerTestAppResolver(), LookPath: noCommandsOnPath}
 		inputs := templates.InputResolverOptions{
 			Answers:        []string{"container_name=devex-factorio", "server_port=34197"},
 			NonInteractive: true,
@@ -715,7 +717,7 @@ var _ = Describe("Template Runtime Planner", func() {
 	})
 
 	It("plans built-in server stack compose lifecycle requests with non-interactive answers", func() {
-		planner := templates.TemplatePlanner{Manager: manager, AppResolver: dockerTestAppResolver()}
+		planner := templates.TemplatePlanner{Manager: manager, AppResolver: dockerTestAppResolver(), LookPath: noCommandsOnPath}
 		inputs := templates.InputResolverOptions{
 			Answers:        []string{"project_name=devex-server", "compose_file=docker-compose.yml"},
 			NonInteractive: true,
@@ -849,6 +851,156 @@ var _ = Describe("Template Runtime Planner", func() {
 			_, err := planner.Plan(context.Background(), badPath, templates.PlanOptions{Action: templates.LifecycleInstall})
 			Expect(err).To(MatchError(ContainSubstring("step orca-" + command + ": args cannot override the packages of catalog app Orca")))
 		}
+	})
+
+	It("fails planning for a non-optional app ref with no host install option", func() {
+		spec := templates.TemplateSpec{
+			SchemaVersion: templates.TemplateSchemaVersion,
+			ID:            "required-unsupported-ref",
+			Name:          "Required Unsupported Ref",
+			Version:       "1.0.0",
+			Lifecycle: map[templates.LifecycleAction][]templates.TemplateStepSpec{
+				templates.LifecycleInstall: {
+					{
+						ID:    "install-tool",
+						Order: 10,
+						App:   &templates.TemplateAppAction{Ref: "LinuxOnly"},
+					},
+				},
+			},
+		}
+		planner := templates.TemplatePlanner{
+			Manager: manager,
+			AppResolver: testAppResolver{apps: map[string]*types.AppConfig{
+				"LinuxOnly": {
+					BaseConfig: types.BaseConfig{Name: "LinuxOnly", Category: "Development Tools"},
+				},
+			}},
+		}
+
+		_, err := planner.Plan(context.Background(), writeSpec(tempDir, spec), templates.PlanOptions{Action: templates.LifecycleInstall})
+		Expect(err).To(MatchError(ContainSubstring("install method is required for app LinuxOnly")))
+	})
+
+	It("omits an optional app ref with no host option, prunes dependents, and records a visible skip reason", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:           "linux",
+			Distribution: "opensuse-tumbleweed",
+			Architecture: "amd64",
+		}))
+
+		spec := templates.TemplateSpec{
+			SchemaVersion: templates.TemplateSchemaVersion,
+			ID:            "optional-unsupported-ref",
+			Name:          "Optional Unsupported Ref",
+			Version:       "1.0.0",
+			Lifecycle: map[templates.LifecycleAction][]templates.TemplateStepSpec{
+				templates.LifecycleInstall: {
+					{
+						ID:    "catalog-step",
+						Order: 5,
+						App:   &templates.TemplateAppAction{Ref: "Docker", Optional: true},
+					},
+					{
+						ID:        "fallback-step",
+						Order:     10,
+						DependsOn: []string{"catalog-step"},
+						Plugin:    &templates.TemplatePluginAction{Name: "package-manager-docker", Command: "ensure-installed"},
+					},
+				},
+			},
+		}
+		planner := templates.TemplatePlanner{
+			Manager: manager,
+			AppResolver: testAppResolver{apps: map[string]*types.AppConfig{
+				"Docker": {
+					BaseConfig: types.BaseConfig{Name: "Docker", Category: "Development Tools"},
+				},
+			}},
+			System: map[string]string{"os": "linux"},
+		}
+
+		plan, err := planner.Plan(context.Background(), writeSpec(tempDir, spec), templates.PlanOptions{Action: templates.LifecycleInstall})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(plan)).To(Equal([]string{"fallback-step"}))
+		Expect(plannedStep(plan, "fallback-step").DependsOn).To(BeEmpty())
+		Expect(plan.SkippedSteps).To(Equal([]templates.SkippedStep{{
+			ID:     "catalog-step",
+			Reason: "Docker has no install option for linux/opensuse-tumbleweed",
+		}}))
+	})
+
+	It("rejects app optional without ref during validation", func() {
+		spec := templates.TemplateSpec{
+			SchemaVersion: templates.TemplateSchemaVersion,
+			ID:            "invalid-optional-app",
+			Name:          "Invalid Optional App",
+			Version:       "1.0.0",
+			Lifecycle: map[templates.LifecycleAction][]templates.TemplateStepSpec{
+				templates.LifecycleInstall: {
+					{
+						ID:    "inline-app",
+						Order: 10,
+						App: &templates.TemplateAppAction{
+							Name:      "Inline",
+							Installer: "apt",
+							Optional:  true,
+						},
+					},
+				},
+			},
+		}
+		Expect(manager.ValidateTemplateSpec(spec)).To(MatchError(ContainSubstring("app optional requires ref")))
+	})
+
+	It("evaluates command_exists conditions using the injected LookPath", func() {
+		spec := templates.TemplateSpec{
+			SchemaVersion: templates.TemplateSchemaVersion,
+			ID:            "command-exists-check",
+			Name:          "Command Exists Check",
+			Version:       "1.0.0",
+			Lifecycle: map[templates.LifecycleAction][]templates.TemplateStepSpec{
+				templates.LifecycleInstall: {
+					{
+						ID:     "when-missing",
+						Order:  10,
+						If:     `!command_exists("dockerd")`,
+						Plugin: &templates.TemplatePluginAction{Name: "package-manager-apt", Command: "install", Args: []string{"docker-ce"}},
+					},
+					{
+						ID:        "when-present",
+						Order:     20,
+						DependsOn: []string{"when-missing"},
+						If:        `command_exists("dockerd")`,
+						Plugin:    &templates.TemplatePluginAction{Name: "package-manager-docker", Command: "ensure-installed"},
+					},
+				},
+			},
+		}
+		path := writeSpec(tempDir, spec)
+
+		absentPlanner := templates.TemplatePlanner{
+			Manager:  manager,
+			LookPath: noCommandsOnPath,
+		}
+		absentPlan, err := absentPlanner.Plan(context.Background(), path, templates.PlanOptions{Action: templates.LifecycleInstall})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(absentPlan)).To(Equal([]string{"when-missing"}))
+
+		presentPlanner := templates.TemplatePlanner{
+			Manager: manager,
+			LookPath: func(file string) (string, error) {
+				if file == "dockerd" {
+					return "/usr/bin/dockerd", nil
+				}
+				return "", exec.ErrNotFound
+			},
+		}
+		presentPlan, err := presentPlanner.Plan(context.Background(), path, templates.PlanOptions{Action: templates.LifecycleInstall})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(presentPlan)).To(Equal([]string{"when-present"}))
+		Expect(plannedStep(presentPlan, "when-present").DependsOn).To(BeEmpty())
 	})
 })
 
