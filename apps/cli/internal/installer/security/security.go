@@ -330,6 +330,7 @@ func DefaultTrustedDomains() []string {
 		"zed.dev",
 		"herdr.dev",
 		"t3.codes",
+		"tailscale.com",
 		"www.codebuddy.cn",
 		"app.factory.ai",
 		"x.ai",

@@ -117,7 +117,7 @@ var _ = Describe("AI Code Editors catalog", func() {
 			_, hasMac := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
 			Expect(hasMac).To(BeFalse(), "%s must not declare an unverified macOS option", name)
 			_, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
-			Expect(hasWin).To(BeFalse(), "%s must not declare an unverified Windows option", name)
+			Expect(hasWin).To(Equal(name == "Antigravity"), "%s Windows support", name)
 
 			switch primary.Provider {
 			case "apt":

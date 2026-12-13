@@ -309,6 +309,7 @@ echo "Installation complete"`
 			domains := security.DefaultTrustedDomains()
 			Expect(domains).To(ContainElement("mise.run"))
 			Expect(domains).To(ContainElement("get.docker.com"))
+			Expect(manager.URLValidator.ValidateURL("https://tailscale.com/install.sh")).To(Succeed())
 			Expect(len(domains)).To(BeNumerically(">", 0))
 		})
 

@@ -201,6 +201,19 @@ install:
 			Expect(app.Validate()).To(Succeed())
 		})
 
+		It("allows the same channel id across disjoint OS families even with different providers", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("windows"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "windows", Architecture: "amd64"}))
+			app := types.CrossPlatformApp{
+				Name: "mise",
+				Install: []types.InstallOption{
+					{ID: "curlpipe", Provider: "plugin", Platforms: []string{"linux", "macos"}, Config: map[string]any{"packages": []string{"package-manager-mise", "ensure-installed"}}},
+					{Provider: "curlpipe", Platforms: []string{"windows"}, Scope: "user", Config: map[string]any{"url": "https://mise.run/powershell"}},
+				},
+			}
+			Expect(app.Validate()).To(Succeed())
+		})
+
 		It("rejects the reserved id 'official'", func() {
 			app := types.CrossPlatformApp{
 				Name: "tool",

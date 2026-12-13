@@ -83,10 +83,23 @@ devex remove --template databases --run latest --force   # keeps the data volume
 
 ## Editor and browser
 
-On Debian and Ubuntu, Visual Studio Code, Google Chrome (`amd64` only) and Firefox Developer Edition are available in the application catalog and install from their official APT repositories:
+Visual Studio Code and Google Chrome ship official options across Linux, macOS, and Windows:
+
+- **Debian and Ubuntu:** official APT repositories for Visual Studio Code, Google Chrome (`amd64` only), and Firefox Developer Edition.
+- **macOS:** Homebrew casks `visual-studio-code` and `google-chrome`.
+- **Windows:** `winget` packages `Microsoft.VisualStudioCode` (user scope) and `Google.Chrome` (machine scope; run from an elevated terminal). Installing Node.js on Windows plans `mise` first through `https://mise.run/powershell` (with `--channel winget` available as an alternative). Firefox Developer Edition is Linux-only.
 
 ```bash
 devex install "Visual Studio Code" "Google Chrome" --non-interactive
+```
+
+On Windows, DevEx runs user-scope and machine-scope `winget` packages from different terminals, so install them in two runs:
+
+```powershell
+# Regular terminal
+devex install "Visual Studio Code" --non-interactive
+# Terminal opened with Run as administrator
+devex install "Google Chrome" --non-interactive
 ```
 
 ## Smoke procedure

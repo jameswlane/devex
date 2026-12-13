@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -41,7 +40,7 @@ func hasExecutableInDir(dir, name string) bool {
 	if isExecutable(filepath.Join(dir, name)) {
 		return true
 	}
-	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
+	if targetOS == "windows" && filepath.Ext(name) == "" {
 		for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
 			if isExecutable(filepath.Join(dir, name+ext)) {
 				return true
@@ -56,7 +55,7 @@ func isExecutable(path string) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	if runtime.GOOS == "windows" {
+	if targetOS == "windows" {
 		ext := strings.ToLower(filepath.Ext(path))
 		return ext == ".exe" || ext == ".cmd" || ext == ".bat" || ext == ".com"
 	}

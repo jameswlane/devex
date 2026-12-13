@@ -10,12 +10,11 @@ setup_hint: "Check mise with 'mise doctor', and list its tools with 'mise list'.
 verify:
   binary: mise
 install:
-  # The mise plugin owns installing mise: `ensure-installed` runs mise's signed
+  # On Linux and macOS the mise plugin installs mise: `ensure-installed` runs mise's signed
   # mise.run installer (https://mise.jdx.dev/installing-mise.html) into
   # ~/.local/bin as the user and sets up bash, zsh and fish activation. The mise
   # plugin's manifest `requires: [mise]`, so every plan that installs a tool
-  # through mise installs this entry first. Windows is omitted: mise.run is a
-  # POSIX shell script.
+  # through mise installs this entry first.
   #
   # The channel is named curlpipe because that is the channel earlier DevEx
   # versions recorded when setup ran the same mise.run script directly; the
@@ -27,3 +26,29 @@ install:
     self_updating: true
     plugin:
       packages: [package-manager-mise, ensure-installed]
+  # On Windows, mise's recommended installer is its PowerShell script
+  # (https://mise.run/powershell), which verifies SHA-256, installs mise.exe
+  # and mise-shim.exe into ~\.local\bin, and adds that directory to the user
+  # PATH. Uninstall removes only those binaries; do not run `mise implode`,
+  # because it also deletes the user's installed tools.
+  - provider: curlpipe
+    platforms: [windows]
+    official: true
+    scope: user
+    curlpipe:
+      url: https://mise.run/powershell
+      installed_binary: mise
+      options:
+        uninstall_command: |
+          # Remove only the mise binaries; do not run `mise implode`, which deletes installed tools.
+          # Skip a binary that is already gone; report one that cannot be removed.
+          # -LiteralPath: a home path with [ ] must not act as a wildcard.
+          foreach ($f in "$HOME\.local\bin\mise.exe", "$HOME\.local\bin\mise-shim.exe") { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction Stop } }
+  # Alternative Windows channel: winget package jdx.mise.
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [jdx.mise]
+      options:
+        flags: [--scope=user]
+        uninstall_command: jdx.mise

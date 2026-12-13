@@ -3,12 +3,19 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
+	"path"
+	"runtime"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 const pluginName = "package-manager-curlpipe"
+
+// targetOS defaults to runtime.GOOS; tests override it via SetTargetOS.
+var targetOS = runtime.GOOS
 
 // CurlpipeItem is the provider section of a curlpipe catalog install option.
 type CurlpipeItem struct {
@@ -187,9 +194,14 @@ func (p *CurlpipePlugin) resolveItems(cc *sdk.CommandContext, items []CurlpipeIt
 			if err := validateReleaseArchive(r); err != nil {
 				return nil, err
 			}
-		} else if !r.force {
-			if err := p.validateTrustedDomain(r.url); err != nil {
-				return nil, fmt.Errorf("untrusted domain for URL '%s': %w (use --force to skip validation)", r.url, err)
+		} else {
+			if err := validateScriptPlatform(r.url); err != nil {
+				return nil, err
+			}
+			if !r.force {
+				if err := p.validateTrustedDomain(r.url); err != nil {
+					return nil, fmt.Errorf("untrusted domain for URL '%s': %w (use --force to skip validation)", r.url, err)
+				}
 			}
 		}
 		resolved = append(resolved, r)
@@ -315,9 +327,63 @@ func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext,
 	}, nil
 }
 
+// scriptTempPattern returns the temp-file pattern for a downloaded install
+// script. PowerShell -File requires a .ps1 suffix on Windows.
+func scriptTempPattern(prefix string) string {
+	if targetOS == "windows" {
+		return prefix + "-*.ps1"
+	}
+	return prefix + "-*.sh"
+}
+
+// scriptInterpreter returns the interpreter and argv for running a downloaded
+// install script on targetOS.
+func scriptInterpreter(scriptPath string) (string, []string) {
+	if targetOS == "windows" {
+		return "powershell.exe", []string{
+			"-NoProfile",
+			"-NonInteractive",
+			"-ExecutionPolicy", "Bypass",
+			"-File", scriptPath,
+		}
+	}
+	return "bash", []string{scriptPath}
+}
+
+// resetWindowsPowerShellModulePath drops a PSModulePath inherited from the
+// caller before powershell.exe (Windows PowerShell 5.1) runs a script. When
+// DevEx starts from a PowerShell 7 terminal, PSModulePath lists PowerShell 7's
+// module folders first; Windows PowerShell then loads modules it cannot use and
+// built-in commands such as Get-FileHash fail. Without the variable, Windows
+// PowerShell builds its own default module path. The plugin process runs one
+// request, so changing its environment affects only the script it starts.
+func resetWindowsPowerShellModulePath() {
+	if targetOS == "windows" {
+		_ = os.Unsetenv("PSModulePath")
+	}
+}
+
+// validateScriptPlatform rejects script URLs whose file extension belongs to
+// the other shell family so a POSIX .sh script is never handed to PowerShell
+// and a .ps1 script is never handed to bash.
+func validateScriptPlatform(scriptURL string) error {
+	parsed, err := url.Parse(scriptURL)
+	if err != nil {
+		return fmt.Errorf("invalid URL '%s': %w", scriptURL, err)
+	}
+	ext := strings.ToLower(path.Ext(parsed.Path))
+	if targetOS == "windows" && ext == ".sh" {
+		return fmt.Errorf("POSIX shell script '%s' cannot run under PowerShell on Windows", scriptURL)
+	}
+	if targetOS != "windows" && ext == ".ps1" {
+		return fmt.Errorf("PowerShell script '%s' cannot run under bash on %s", scriptURL, targetOS)
+	}
+	return nil
+}
+
 // runScript downloads, verifies and runs one install script.
 func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, r resolvedCurlpipe) error {
-	tempFile, err := os.CreateTemp("", "curlpipe-install-*.sh")
+	tempFile, err := os.CreateTemp("", scriptTempPattern("curlpipe-install"))
 	if err != nil {
 		return fmt.Errorf("failed to create temp file for script: %w", err)
 	}
@@ -339,17 +405,27 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 	}
 	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 
+	interp, args := scriptInterpreter(tempPath)
+	resetWindowsPowerShellModulePath()
 	if r.userScope {
-		// #nosec G302 -- public install script must be readable by the invoking user
-		if err := os.Chmod(tempPath, 0o644); err != nil {
-			return fmt.Errorf("failed to make script readable for the invoking user: %w", err)
+		if targetOS != "windows" {
+			// #nosec G302 -- public install script must be readable by the invoking user
+			if err := os.Chmod(tempPath, 0o644); err != nil {
+				return fmt.Errorf("failed to make script readable for the invoking user: %w", err)
+			}
 		}
-		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "bash", tempPath); err != nil {
+		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, interp, args...); err != nil {
 			return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
 		}
 		return nil
 	}
-	if err := sdk.ExecCommandWithContext(ctx, true, "bash", tempPath); err != nil {
+	if targetOS == "windows" {
+		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, interp, args...); err != nil {
+			return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
+		}
+		return nil
+	}
+	if err := sdk.ExecCommandWithContext(ctx, true, interp, args...); err != nil {
 		return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
 	}
 	return nil

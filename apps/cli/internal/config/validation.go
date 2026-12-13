@@ -126,6 +126,9 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 			v.addError(filename, fmt.Sprintf("%s.platforms[%d]", field, j), err.Error(), err)
 		}
 	}
+	if opt.Provider == "curlpipe" {
+		v.validateCurlpipePlatforms(opt.Platforms, field, filename)
+	}
 	if opt.Scope != "" && opt.Scope != "user" {
 		v.addError(filename, field+".scope", fmt.Sprintf("Unsupported scope %q (allowed: user)", opt.Scope), nil)
 	}
@@ -156,6 +159,31 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 	// provider plugin's item schema instead.
 	if len(opt.Packages()) == 0 && !types.HasStructuredProviderFields(opt.Config) && !resolved.IsHookDrivenCurlpipe() && ((opt.Provider != "curlpipe" && opt.Provider != "appimage") || opt.DownloadURL() == "") {
 		v.addError(filename, field+"."+opt.Provider, "Packages or download URL is required", nil)
+	}
+}
+
+// validateCurlpipePlatforms ensures every curlpipe install option targets
+// either Windows or POSIX platforms explicitly, never both and never unbounded,
+// so a POSIX script is never handed to PowerShell or vice versa.
+func (v *ConfigValidator) validateCurlpipePlatforms(platforms []string, field, filename string) {
+	if len(platforms) == 0 {
+		v.addError(filename, field+".platforms", "curlpipe options must declare platforms so POSIX and Windows scripts never cross interpreters", nil)
+		return
+	}
+	var hasWindows, hasPOSIX bool
+	for _, raw := range platforms {
+		spec, err := types.ParsePlatformSpec(raw)
+		if err != nil {
+			continue
+		}
+		if spec.OSFamily() == "windows" {
+			hasWindows = true
+		} else {
+			hasPOSIX = true
+		}
+	}
+	if hasWindows && hasPOSIX {
+		v.addError(filename, field+".platforms", "curlpipe options cannot mix windows with POSIX platforms; split into separate install options", nil)
 	}
 }
 

@@ -176,12 +176,23 @@ func (m *MisePlugin) ensureInstalled(ctx context.Context, changes *sdk.Changes, 
 	m.logger.Println("Checking if Mise is installed...")
 
 	// Check if mise is already in PATH
-	if err := sdk.ExecCommandWithContext(ctx, false, "which", "mise"); err == nil {
+	if miseOnPath(ctx) {
 		m.logger.Success("Mise is already installed")
 		if shellActivationEnabled(settings) {
 			m.configureShell(changes)
 		}
 		return nil
+	}
+
+	// mise.run is a POSIX script. On Windows the catalog installs mise through
+	// its PowerShell installer (or winget alternative) before any mise tool, so
+	// never fall back to the POSIX installer there.
+	if targetOS == "windows" {
+		if changes.Describing() {
+			changes.Note("mise isn't installed; DevEx installs it before mise tools on Windows")
+			return nil
+		}
+		return fmt.Errorf("mise is not installed or not on PATH; install it with 'devex install mise', then open a new terminal and retry")
 	}
 
 	if !changes.Describing() {
@@ -212,6 +223,15 @@ func (m *MisePlugin) ensureInstalled(ctx context.Context, changes *sdk.Changes, 
 		m.logger.Success("Mise installed successfully")
 	}
 	return nil
+}
+
+// miseOnPath reports whether mise is reachable on PATH. Windows has no
+// reliable `which`, so it uses a PATH lookup there.
+func miseOnPath(ctx context.Context) bool {
+	if targetOS == "windows" {
+		return sdk.CommandExists("mise")
+	}
+	return sdk.ExecCommandWithContext(ctx, false, "which", "mise") == nil
 }
 
 // configureShell adds shell integration, warning instead of failing.

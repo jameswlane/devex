@@ -112,7 +112,7 @@ The setup command includes:
   <Step>
     **AI Coding Agents (Optional)**
     
-    Optionally select terminal AI coding agents (with Linux sandbox prerequisites expanded automatically) and, under **AI editors**, Cursor, Zed or Windsurf. Editors are listed only on hosts with a graphical desktop and a supported architecture. Nothing is pre-selected; press Enter to skip. If you select a harness supported by `agents.yaml` (`Claude Code`, `Codex CLI`, `Gemini CLI`, or `OpenCode`), you can optionally pick a permission preset (`Leave permission modes unchanged`, `balanced`, or `strict`). Setup writes and applies a minimal `agents.yaml` only when no agents configuration exists; an existing one is neither changed nor applied. When setup completes, the summary includes `devex agent doctor` output and login next steps for each selected agent.
+    Optionally select terminal AI coding agents (with Linux sandbox prerequisites expanded automatically) and, under **AI editors**, Antigravity, Cursor, Kiro, Windsurf, or Zed. Editors are listed only on hosts with a graphical desktop and a supported architecture (Antigravity also supports Windows). Nothing is pre-selected; press Enter to skip. If you select a harness supported by `agents.yaml` (`Claude Code`, `Codex CLI`, `Gemini CLI`, or `OpenCode`), you can optionally pick a permission preset (`Leave permission modes unchanged`, `balanced`, or `strict`). Setup writes and applies a minimal `agents.yaml` only when no agents configuration exists; an existing one is neither changed nor applied. When setup completes, the summary includes `devex agent doctor` output and login next steps for each selected agent.
   </Step>
   
   <Step>
@@ -421,10 +421,9 @@ Setup adapts to your platform:
   
   <Tab value="Windows">
     - Checks Developer Mode, long paths, PowerShell 7 and Windows Terminal first ([details](/docs/platforms/windows#prerequisite-checks-in-devex-setup))
-    - Uses winget as primary package manager
-    - Falls back to Chocolatey or Scoop
-    - Configures Windows Terminal
-    - Sets up WSL if requested
+    - Uses `winget` for Windows packages and `curlpipe` (PowerShell) for vendor install scripts such as `mise`
+    - Plans `mise` automatically before `mise`-managed languages such as Node.js
+    - Requires an elevated terminal for machine-scope `winget` apps such as Google Chrome and Tailscale
   </Tab>
 </Tabs>
 

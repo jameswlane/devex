@@ -25,3 +25,17 @@ install:
         - code code/add-microsoft-repo boolean false
       options:
         uninstall_command: code
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [visual-studio-code]
+      cask: true
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Microsoft.VisualStudioCode]
+      options:
+        flags: [--scope=user]
+        uninstall_command: Microsoft.VisualStudioCode

@@ -1,0 +1,60 @@
+# Upstream: https://tailscale.com/download
+name: Tailscale
+description: Connect devices over a private network using WireGuard
+category: Optional Apps
+role: system-packages
+default: false
+desktop_environments:
+  - all
+setup_hint: "Sign in from the Tailscale app or run 'sudo tailscale up' on Linux."
+install:
+  # The vendor script installs the distribution package and starts tailscaled.
+  # Leave authentication and network membership to the user.
+  - provider: curlpipe
+    platforms: [linux]
+    official: true
+    curlpipe:
+      url: https://tailscale.com/install.sh
+      installed_binary: tailscale
+      options:
+        uninstall_command: |
+          set -eu
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          if command -v apt-get >/dev/null; then
+            $SUDO apt-get remove -y tailscale
+          elif command -v zypper >/dev/null; then
+            $SUDO zypper --non-interactive remove tailscale
+          elif command -v dnf >/dev/null; then
+            $SUDO dnf remove -y tailscale
+          elif command -v yum >/dev/null; then
+            $SUDO yum remove -y tailscale
+          elif command -v pacman >/dev/null; then
+            $SUDO pacman -R --noconfirm tailscale
+          elif command -v apk >/dev/null; then
+            $SUDO apk del tailscale
+          elif command -v tdnf >/dev/null; then
+            $SUDO tdnf remove -y tailscale
+          elif command -v xbps-remove >/dev/null; then
+            $SUDO xbps-remove -y tailscale
+          elif command -v emerge >/dev/null; then
+            $SUDO emerge --unmerge --ask=n net-vpn/tailscale
+          else
+            echo "Remove tailscale with your distribution's package manager." >&2
+            exit 1
+          fi
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [tailscale-app]
+      cask: true
+  # Machine-only installer. DevEx fails without an elevated terminal.
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Tailscale.Tailscale]
+      options:
+        flags: [--scope=machine]
+        uninstall_command: Tailscale.Tailscale

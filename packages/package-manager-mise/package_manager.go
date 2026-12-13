@@ -234,19 +234,55 @@ func (m *MisePlugin) checkAvailable() error {
 	return nil
 }
 
-// addUserBinToPath prepends ~/.local/bin to PATH when mise is installed there
-// but is not already reachable on PATH.
+// addUserBinToPath prepends the directory an installer put mise in when mise
+// is installed there but not yet reachable on PATH: ~/.local/bin for mise.run
+// (and mise.run/powershell on Windows), and on Windows winget's per-user Links
+// or package directory, which installers add to the user PATH only for new
+// terminals.
 func addUserBinToPath() {
 	if sdk.CommandExists("mise") {
 		return
 	}
+	dir := miseInstallDir()
+	if dir == "" {
+		return
+	}
+	_ = os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// miseInstallDir returns the directory holding an installed mise that PATH
+// may not include yet, or "" when there is none.
+func miseInstallDir() string {
+	if targetOS == "windows" {
+		var dirs []string
+		// mise's PowerShell installer puts mise.exe in ~\.local\bin and updates
+		// the user PATH only for new terminals. Check it before winget dirs.
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			dirs = append(dirs, filepath.Join(home, ".local", "bin"))
+		}
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			// winget links portable packages into Links, or, when it can't create
+			// the link, puts the package's own bin directory on PATH instead.
+			winget := filepath.Join(local, "Microsoft", "WinGet")
+			dirs = append(dirs, filepath.Join(winget, "Links"))
+			if pkgs, err := filepath.Glob(filepath.Join(winget, "Packages", "jdx.mise_*", "mise", "bin")); err == nil {
+				dirs = append(dirs, pkgs...)
+			}
+		}
+		for _, dir := range dirs {
+			if info, err := os.Stat(filepath.Join(dir, "mise.exe")); err == nil && !info.IsDir() {
+				return dir
+			}
+		}
+		return ""
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return
+		return ""
 	}
 	userBin := filepath.Join(home, ".local", "bin")
 	if info, err := os.Stat(filepath.Join(userBin, "mise")); err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
-		return
+		return ""
 	}
-	_ = os.Setenv("PATH", userBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return userBin
 }

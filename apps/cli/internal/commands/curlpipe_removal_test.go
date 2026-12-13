@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -91,6 +92,88 @@ var _ = Describe("Inline curlpipe removal", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(contents)).To(Equal(tc.want), "keepData=%v", tc.keep)
 		}
+	})
+
+	It("runs Windows user-scope uninstall_command through powershell.exe (#961)", func() {
+		DeferCleanup(setCurlpipeRemovalOSForTesting("windows"))
+		recorder := sdktest.NewRecorder(GinkgoT(), "powershell.exe", "sh")
+		const body = `Remove-Item -Force -ErrorAction SilentlyContinue "$HOME\.local\bin\mise.exe"`
+		app := types.AppConfig{
+			BaseConfig:       types.BaseConfig{Name: "mise"},
+			InstallMethod:    "curlpipe",
+			InstallScope:     "user",
+			UninstallCommand: body,
+		}
+
+		_, err := uninstallConfiguredApplication(context.Background(), app, nil, nil, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("powershell.exe")).To(Equal([]sdktest.Call{{
+			Args: []string{
+				"-NoProfile", "-NonInteractive", "-Command",
+				windowsPowerShellModulePathReset + "\nRemove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + body,
+			},
+			ElevationRequested: false,
+		}}))
+		Expect(recorder.Calls("sh")).To(BeEmpty())
+
+		recorder.Reset()
+		_, err = uninstallConfiguredApplication(context.Background(), app, nil, nil, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("powershell.exe")).To(Equal([]sdktest.Call{{
+			Args: []string{
+				"-NoProfile", "-NonInteractive", "-Command",
+				windowsPowerShellModulePathReset + "\n$env:DEVEX_UNINSTALL_KEEP_DATA = '1'\n" + body,
+			},
+			ElevationRequested: false,
+		}}))
+		Expect(recorder.Calls("sh")).To(BeEmpty())
+	})
+
+	It("resets PSModulePath to the machine value before a Windows uninstall_command runs", func() {
+		Expect(windowsPowerShellModulePathReset).To(Equal(
+			"$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')"))
+	})
+
+	It("runs Windows non-user-scope uninstall_command through powershell.exe (#961)", func() {
+		DeferCleanup(setCurlpipeRemovalOSForTesting("windows"))
+		recorder := sdktest.NewRecorder(GinkgoT(), "powershell.exe", "sh")
+		const body = `Write-Host "remove"`
+		app := types.AppConfig{
+			BaseConfig:       types.BaseConfig{Name: "example"},
+			InstallMethod:    "curlpipe",
+			UninstallCommand: body,
+		}
+
+		_, err := uninstallConfiguredApplication(context.Background(), app, nil, nil, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("powershell.exe")).To(Equal([]sdktest.Call{{
+			Args: []string{
+				"-NoProfile", "-NonInteractive", "-Command",
+				windowsPowerShellModulePathReset + "\nRemove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + body,
+			},
+			ElevationRequested: false,
+		}}))
+		Expect(recorder.Calls("sh")).To(BeEmpty())
+	})
+
+	It("keeps Linux user-scope uninstall_command on sh -c", func() {
+		DeferCleanup(setCurlpipeRemovalOSForTesting("linux"))
+		recorder := sdktest.NewRecorder(GinkgoT(), "powershell.exe", "sh")
+		const body = `rm -f "$HOME/.local/bin/example"`
+		app := types.AppConfig{
+			BaseConfig:       types.BaseConfig{Name: "example"},
+			InstallMethod:    "curlpipe",
+			InstallScope:     "user",
+			UninstallCommand: body,
+		}
+
+		_, err := uninstallConfiguredApplication(context.Background(), app, nil, nil, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("sh")).To(Equal([]sdktest.Call{{
+			Args:               []string{"-c", "unset DEVEX_UNINSTALL_KEEP_DATA\n" + body},
+			ElevationRequested: false,
+		}}))
+		Expect(recorder.Calls("powershell.exe")).To(BeEmpty())
 	})
 })
 

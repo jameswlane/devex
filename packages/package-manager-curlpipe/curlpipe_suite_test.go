@@ -3,6 +3,7 @@ package main_test
 import (
 	"testing"
 
+	main "github.com/jameswlane/devex/packages/package-manager-curlpipe"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -13,7 +14,9 @@ func TestCurlpipe(t *testing.T) {
 	RunSpecs(t, "Curlpipe Plugin Suite")
 }
 
-// No spec may touch the real artifact cache or pin records.
+// Specs exercise the POSIX path unless they pin another OS, and never touch
+// the real artifact cache or pin records.
 var _ = BeforeEach(func() {
+	DeferCleanup(main.SetTargetOS("linux"))
 	DeferCleanup(sdk.SetArtifactDirsForTesting(GinkgoT().TempDir(), GinkgoT().TempDir()))
 })

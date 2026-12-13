@@ -134,6 +134,45 @@ var _ = Describe("Shared semantic validation", func() {
 		)))
 	})
 
+	It("requires curlpipe options to separate Windows and POSIX platforms (#961)", func() {
+		winPath := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "win-ps.yaml")
+		write(winPath, "name: win-ps\ndescription: Windows PowerShell tool\ncategory: Tools\ndefault: false\ninstall:\n  - provider: curlpipe\n    platforms: [windows]\n    scope: user\n    curlpipe:\n      url: https://mise.run/powershell\n")
+		result, err := config.ValidateConfig(context.Background(), settings, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+
+		for _, tc := range []struct {
+			name string
+			body string
+			want string
+		}{
+			{
+				name: "unbounded",
+				body: "name: unbounded-script\ndescription: Missing platforms\ncategory: Tools\ndefault: false\ninstall:\n  - provider: curlpipe\n    curlpipe:\n      url: https://mise.run/powershell\n",
+				want: "must declare platforms",
+			},
+			{
+				name: "mixed",
+				body: "name: mixed-script\ndescription: Mixed platforms\ncategory: Tools\ndefault: false\ninstall:\n  - provider: curlpipe\n    platforms: [linux, windows]\n    curlpipe:\n      url: https://mise.run/powershell\n",
+				want: "cannot mix windows with POSIX platforms",
+			},
+		} {
+			home := GinkgoT().TempDir()
+			s := config.CrossPlatformSettings{HomeDir: home}
+			p := filepath.Join(s.GetUserConfigDir(), "applications", "tools", tc.name+".yaml")
+			write(p, tc.body)
+
+			res, valErr := config.ValidateConfig(context.Background(), s, true)
+			Expect(valErr).NotTo(HaveOccurred())
+			Expect(res.Valid).To(BeFalse(), tc.name)
+			Expect(res.Diagnostics).To(ContainElement(And(
+				HaveField("File", p),
+				HaveField("Field", "install[0].platforms"),
+				HaveField("Message", ContainSubstring(tc.want)),
+			)), tc.name)
+		}
+	})
+
 	It("rejects removed v1 catalog keys as errors even in local non-strict validation", func() {
 		for _, sample := range []struct {
 			name  string

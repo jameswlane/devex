@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+	"runtime"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -13,6 +13,16 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
+
+// curlpipeRemovalOS defaults to runtime.GOOS; tests override it via
+// setCurlpipeRemovalOSForTesting.
+var curlpipeRemovalOS = runtime.GOOS
+
+func setCurlpipeRemovalOSForTesting(goos string) func() {
+	previous := curlpipeRemovalOS
+	curlpipeRemovalOS = goos
+	return func() { curlpipeRemovalOS = previous }
+}
 
 // validateCurlpipeRemoval refuses removal of a script or plugin-step install
 // with no uninstall_command: neither has a package to remove, and falling back
@@ -36,6 +46,10 @@ type providerItemRemover interface {
 	UninstallItem(ctx context.Context, appName string, providerConfig map[string]any) (sdk.Response, error)
 }
 
+// windowsPowerShellModulePathReset replaces an inherited PSModulePath with the
+// machine value before a curlpipe uninstall command runs in powershell.exe.
+const windowsPowerShellModulePathReset = "$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')"
+
 // uninstallConfiguredApplication removes app. keepData is exported to curlpipe
 // uninstall shells as DEVEX_UNINSTALL_KEEP_DATA=1 so they can keep user data
 // (for example Ollama's model store) when --keep-data is set.
@@ -48,22 +62,40 @@ func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, in
 	if app.InstallMethod == "curlpipe" {
 		// Set or clear it explicitly so a value inherited from the caller's
 		// environment never changes what a full uninstall removes.
-		if keepData {
-			app.UninstallCommand = "export DEVEX_UNINSTALL_KEEP_DATA=1\n" + app.UninstallCommand
+		var shell string
+		var args []string
+		if curlpipeRemovalOS == "windows" {
+			if keepData {
+				app.UninstallCommand = "$env:DEVEX_UNINSTALL_KEEP_DATA = '1'\n" + app.UninstallCommand
+			} else {
+				app.UninstallCommand = "Remove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + app.UninstallCommand
+			}
+			// A PSModulePath inherited from a PowerShell 7 terminal makes
+			// Windows PowerShell load modules it cannot use, so built-in
+			// commands such as Remove-Item fail. Use the machine module path.
+			app.UninstallCommand = windowsPowerShellModulePathReset + "\n" + app.UninstallCommand
+			shell = "powershell.exe"
+			args = []string{"-NoProfile", "-NonInteractive", "-Command", app.UninstallCommand}
 		} else {
-			app.UninstallCommand = "unset DEVEX_UNINSTALL_KEEP_DATA\n" + app.UninstallCommand
+			if keepData {
+				app.UninstallCommand = "export DEVEX_UNINSTALL_KEEP_DATA=1\n" + app.UninstallCommand
+			} else {
+				app.UninstallCommand = "unset DEVEX_UNINSTALL_KEEP_DATA\n" + app.UninstallCommand
+			}
+			shell = "sh"
+			args = []string{"-c", app.UninstallCommand}
 		}
 		// Catalog uninstall commands are shell programs, not package names. Keep
 		// quoting, flags and environment expansion intact, without adding sudo.
 		if app.InstallScope == "user" {
 			// User-scope installs live in the invoking user's home; run removal
 			// as that user (with their HOME) even when DevEx is elevated.
-			if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "sh", "-c", app.UninstallCommand); err != nil {
+			if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, shell, args...); err != nil {
 				return sdk.Response{}, fmt.Errorf("uninstall command for %s failed: %w", app.Name, err)
 			}
 			return sdk.Response{}, nil
 		}
-		cmd := exec.CommandContext(ctx, "sh", "-c", app.UninstallCommand)
+		cmd := sdk.NewCommandContext(ctx, shell, args...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			return sdk.Response{}, fmt.Errorf("uninstall command for %s failed: %w", app.Name, err)

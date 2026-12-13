@@ -32,11 +32,29 @@ installation. Selecting an application does not authorize unrelated software,
 repositories, shell files or desktop changes; see
 [consent rules #271](https://github.com/jameswlane/devex/issues/271).
 
+## Direct install scripts (`curlpipe`)
+
+`package-manager-curlpipe` downloads vendor install scripts over HTTPS from the
+trusted-domain allowlist, checks any pinned SHA-256 checksum or signature, and
+runs the verified file.
+
+- **Linux and macOS:** saves the script with a `.sh` extension and runs it with
+  `bash`. Catalog `uninstall_command` entries run with `sh -c`.
+- **Windows:** downloads with System32 `curl.exe`, saves the script with a
+  `.ps1` extension, and runs it with
+  `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>`.
+  Catalog `uninstall_command` entries run with
+  `powershell.exe -NoProfile -NonInteractive -Command`.
+
+Every `curlpipe` catalog option must declare explicit `platforms` and cannot mix
+`windows` with POSIX platforms, so a POSIX script never reaches PowerShell and a
+PowerShell script never reaches `bash`.
+
 ## Experimental and planned managers
 
-DNF, Pacman, Yay, Zypper, Homebrew and the other implemented managers are listed
-with limitations and tracking links in the [matrix](/platforms).
-Mac App Store, MacPorts, winget, Chocolatey, Scoop and YUM have no plugins yet;
+DNF, Pacman, Yay, Zypper, Homebrew, Mac App Store (`mas`), `winget` and the
+other implemented managers are listed with limitations and tracking links in the
+[matrix](/platforms). MacPorts, Chocolatey, Scoop and YUM have no plugins yet;
 do not use them as DevEx installation methods until their linked work lands.
 Native platform implementation and testing belong to those roadmap issues.
 
