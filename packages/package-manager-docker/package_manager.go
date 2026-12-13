@@ -117,6 +117,13 @@ type DockerInstaller struct {
 	osReleasePath string
 	// systemdRunDir overrides /run/systemd/system in tests.
 	systemdRunDir string
+	// systemBinaryDirs overrides the standard non-Windows system binary
+	// directories (/usr/local/sbin, /usr/sbin, /sbin) checked after PATH for
+	// daemon binaries such as dockerd. nil uses the default directories; a
+	// non-nil empty slice disables the fallback in tests.
+	systemBinaryDirs []string
+	// waitForDaemon overrides waitForDockerDaemon in tests.
+	waitForDaemon func(context.Context) bool
 	// dockerSudo caches whether this session must run docker through sudo.
 	dockerSudo *bool
 }

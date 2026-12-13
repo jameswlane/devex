@@ -36,6 +36,11 @@ func currentCatalogPlatform() platform.DetectionResult {
 	return detected
 }
 
+// CatalogPlatform returns the detected platform used for catalog option selection.
+func CatalogPlatform() platform.DetectionResult {
+	return currentCatalogPlatform()
+}
+
 // PinCatalogPlatformForTesting overrides the detected platform used for option
 // selection and availability checks. Production code must not call it.
 func PinCatalogPlatformForTesting(detected platform.DetectionResult) (restore func()) {

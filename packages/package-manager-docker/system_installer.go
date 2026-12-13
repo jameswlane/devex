@@ -3,14 +3,46 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+// defaultSystemBinaryDirs lists standard Unix system binary directories that a
+// non-root user's PATH often omits (for example /usr/sbin/dockerd from
+// Debian's docker.io package).
+var defaultSystemBinaryDirs = []string{"/usr/local/sbin", "/usr/sbin", "/sbin"}
+
+// commandExistsInSystemDirs reports whether name is found on PATH or, on
+// non-Windows hosts, in the standard system binary directories
+// (/usr/local/sbin, /usr/sbin, /sbin) for bare command names.
+func (d *DockerInstaller) commandExistsInSystemDirs(name string) bool {
+	if sdk.CommandExists(name) {
+		return true
+	}
+	if runtime.GOOS == "windows" || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	dirs := d.systemBinaryDirs
+	if dirs == nil {
+		dirs = defaultSystemBinaryDirs
+	}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
+}
 
 // handleEnsureInstalled installs Docker Engine if not present (or installs containers if items are provided).
 func (d *DockerInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
@@ -48,9 +80,11 @@ func (d *DockerInstaller) handleDescribe(ctx context.Context, _ *sdk.CommandCont
 	return changes.Description(d.Info().Name, targetCommand, nil), nil
 }
 
-// ensureInstalled installs Docker Engine with Docker's documented steps for
-// the distribution, starts its service and, with addUser, adds the user to the
-// docker group. Each change runs, or is only recorded, through changes.
+// ensureInstalled installs Docker Engine on Fedora, RHEL, Arch, and openSUSE
+// (on Debian/Ubuntu, fresh engine installs go through the apt provider via
+// `devex install docker`), starts an installed service, and with addUser adds
+// the invoking user to the docker group. Each change runs, or is only
+// recorded, through changes.
 func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Changes, addUser bool) error {
 	describing := changes.Describing()
 	if !describing {
@@ -65,7 +99,7 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 	}
 	// A host with only the Docker CLI (such as docker-ce-cli) has no dockerd
 	// to start, so it gets the engine installed.
-	if d.isDockerAvailable() && sdk.CommandExists("dockerd") {
+	if d.isDockerAvailable() && d.commandExistsInSystemDirs("dockerd") {
 		if !describing {
 			d.logger.Printf("Docker is installed but daemon is not running. Starting Docker service...\n")
 		}
@@ -80,7 +114,11 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 			}
 			return nil
 		}
-		if !d.waitForDockerDaemon(ctx) {
+		wait := d.waitForDaemon
+		if wait == nil {
+			wait = d.waitForDockerDaemon
+		}
+		if !wait(ctx) {
 			return fmt.Errorf("docker is installed but its daemon did not start; check `systemctl status docker` and `journalctl -u docker`")
 		}
 		d.logger.Success("Docker service started successfully")
@@ -171,7 +209,8 @@ func (d *DockerInstaller) dockerDistroFamily() (string, error) {
 	return "", fmt.Errorf("docker engine installation supports Debian, Ubuntu, Fedora, RHEL, Arch Linux and openSUSE (and derivatives that name one in ID_LIKE); %s names ID=%q", path, values["ID"])
 }
 
-// installDockerEngine installs Docker Engine based on the detected system
+// installDockerEngine installs Docker Engine based on the detected system.
+// Debian and Ubuntu install Docker Engine through the apt provider in the catalog.
 func (d *DockerInstaller) installDockerEngine(ctx context.Context, changes *sdk.Changes) error {
 	family, err := d.dockerDistroFamily()
 	if err != nil {
@@ -179,7 +218,10 @@ func (d *DockerInstaller) installDockerEngine(ctx context.Context, changes *sdk.
 	}
 	switch family {
 	case "apt":
-		return d.installDockerEngineDebian(ctx, changes)
+		if d.isDockerAvailable() {
+			return fmt.Errorf("docker engine on Debian and Ubuntu is installed through the apt provider, but a `docker` executable is already on PATH without `dockerd` (so `devex install docker` skips it); install Docker Engine through a DevEx Docker template, run `sudo apt-get install docker-ce` if Docker's apt repository is already configured, or remove the CLI-only package and run `devex install docker`")
+		}
+		return fmt.Errorf("docker engine on Debian and Ubuntu is installed through the apt provider; run `devex install docker` to install Docker Engine from the catalog")
 	case "dnf":
 		return d.installDockerEngineFedora(ctx, changes)
 	case "pacman":
@@ -197,105 +239,6 @@ func systemPackages(changes *sdk.Changes, manager string, packages []string, run
 		Scope:  sdk.ScopeSystem,
 		Detail: "installed with " + manager,
 	}, run)
-}
-
-const (
-	dockerAptKeyPath    = "/etc/apt/keyrings/docker.asc"
-	dockerAptSourcePath = "/etc/apt/sources.list.d/docker.list"
-)
-
-// installDockerEngineDebian installs Docker Engine on Debian/Ubuntu systems,
-// following https://docs.docker.com/engine/install/debian/ and /ubuntu/.
-func (d *DockerInstaller) installDockerEngineDebian(ctx context.Context, changes *sdk.Changes) error {
-	osReleasePath := d.osReleasePath
-	if osReleasePath == "" {
-		osReleasePath = "/etc/os-release"
-	}
-	distro, codename, err := dockerAptRelease(osReleasePath)
-	if err != nil {
-		return err
-	}
-	if !changes.Describing() {
-		d.logger.Printf("Installing Docker Engine on Debian/Ubuntu...\n")
-	}
-
-	prerequisites := []string{"ca-certificates", "curl"}
-	if err := systemPackages(changes, "apt-get", prerequisites, func() error {
-		if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", "update"); err != nil {
-			return fmt.Errorf("failed to update apt package lists before installing Docker prerequisites: %w", err)
-		}
-		d.logger.Printf("Installing prerequisites...\n")
-		if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", append([]string{"install", "-y"}, prerequisites...)...); err != nil {
-			return fmt.Errorf("failed to install Docker prerequisites ca-certificates and curl; check apt sources and network connectivity: %w", err)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-
-	keyURL := fmt.Sprintf("https://download.docker.com/linux/%s/gpg", distro)
-	if err := changes.Do(sdk.PlannedAction{
-		Kind:   sdk.ActionFile,
-		Target: dockerAptKeyPath,
-		Scope:  sdk.ScopeSystem,
-		Detail: "Docker's apt signing key from " + keyURL,
-	}, func() error {
-		d.logger.Printf("Adding Docker GPG key...\n")
-		if err := sdk.ExecCommandWithContext(ctx, true, "install", "-m", "0755", "-d", "/etc/apt/keyrings"); err != nil {
-			return fmt.Errorf("failed to create apt keyrings directory: %w", err)
-		}
-		if err := sdk.ExecCommandWithContext(ctx, true, "curl", "-fsSL", keyURL, "-o", dockerAptKeyPath); err != nil {
-			return fmt.Errorf("failed to download Docker apt key from %s: %w", keyURL, err)
-		}
-		if err := sdk.ExecCommandWithContext(ctx, true, "chmod", "a+r", dockerAptKeyPath); err != nil {
-			return fmt.Errorf("failed to make Docker apt key readable: %w", err)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-
-	architecture, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg", "--print-architecture")
-	if err != nil {
-		return fmt.Errorf("failed to determine dpkg architecture for Docker repository: %w", err)
-	}
-	architecture = strings.TrimSpace(architecture)
-	if architecture == "" {
-		return fmt.Errorf("failed to determine dpkg architecture for Docker repository: command returned no architecture")
-	}
-
-	source := fmt.Sprintf("deb [arch=%s signed-by=%s] https://download.docker.com/linux/%s %s stable\n", architecture, dockerAptKeyPath, distro, codename)
-	if err := changes.Do(sdk.PlannedAction{
-		Kind:   sdk.ActionRepository,
-		Target: dockerAptSourcePath,
-		Scope:  sdk.ScopeSystem,
-		Detail: strings.TrimSpace(source),
-	}, func() error {
-		d.logger.Printf("Adding Docker repository...\n")
-		request := sdk.ExecutionRequest{
-			Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem},
-			Name:      "tee",
-			Args:      []string{dockerAptSourcePath},
-		}
-		streams := sdk.OperationIO{Stdin: strings.NewReader(source), Stdout: io.Discard, Stderr: os.Stderr}
-		if err := sdk.RunOperation(ctx, request, streams); err != nil {
-			return fmt.Errorf("failed to write Docker apt source %s: %w", dockerAptSourcePath, err)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-
-	return systemPackages(changes, "apt-get", dockerEnginePackages, func() error {
-		if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", "update"); err != nil {
-			return fmt.Errorf("failed to update package lists after adding Docker repo: %w", err)
-		}
-		d.logger.Printf("Installing Docker Engine packages...\n")
-		if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", append([]string{"install", "-y"}, dockerEnginePackages...)...); err != nil {
-			return fmt.Errorf("failed to install Docker Engine: %w", err)
-		}
-		return nil
-	})
 }
 
 // readOSRelease reads the plugin's os-release file.
@@ -318,34 +261,6 @@ func readOSReleaseFile(path string) (map[string]string, error) {
 		return nil, fmt.Errorf("failed to read %s to identify the Linux distribution: %w", path, err)
 	}
 	return parseOSRelease(data), nil
-}
-
-func dockerAptRelease(path string) (string, string, error) {
-	values, err := readOSReleaseFile(path)
-	if err != nil {
-		return "", "", err
-	}
-
-	candidates := append([]string{values["ID"]}, strings.Fields(values["ID_LIKE"])...)
-	distro := ""
-	for _, candidate := range candidates {
-		if candidate == "debian" || candidate == "ubuntu" {
-			distro = candidate
-			break
-		}
-	}
-	if distro == "" {
-		return "", "", fmt.Errorf("docker apt installation requires Debian, Ubuntu, or a derivative with ID_LIKE in %s; select a supported package manager", path)
-	}
-
-	codename := values["UBUNTU_CODENAME"]
-	if codename == "" {
-		codename = values["VERSION_CODENAME"]
-	}
-	if codename == "" {
-		return "", "", fmt.Errorf("docker apt installation requires UBUNTU_CODENAME or VERSION_CODENAME in %s", path)
-	}
-	return distro, codename, nil
 }
 
 func parseOSRelease(data []byte) map[string]string {

@@ -639,7 +639,7 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 		Manager:     templates.NewTemplateManager(homeDir),
 		AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
 	}
-	plan, err := planner.Plan(ctx, idOrPath, templates.PlanOptions{
+	spec, plan, err := planner.PlanWithSpec(ctx, idOrPath, templates.PlanOptions{
 		Action: templates.LifecycleInstall,
 		InputOptions: templates.InputResolverOptions{
 			Answers:        opts.Answers,
@@ -676,8 +676,9 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 		return err
 	}
 	if result.DryRun {
-		fmt.Printf("Template install plan %s contains %d step(s)\n", result.RunID, result.StepsPlanned)
-		return nil
+		redactedPlan := templates.RedactPlan(*spec, *plan)
+		fmt.Printf("Template install plan %s contains %d step(s)\n\n", result.RunID, result.StepsPlanned)
+		return displayExecutionPlan(&redactedPlan, "table")
 	}
 	fmt.Printf("Template install run %s completed: %d/%d step(s) executed\n", result.RunID, result.StepsExecuted, result.StepsPlanned)
 	return nil

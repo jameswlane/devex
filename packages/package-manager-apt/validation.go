@@ -85,9 +85,13 @@ func (a *APTInstaller) validatePackageName(packageName string) error {
 	return nil
 }
 
-// ValidateAPTSource validates a deb822 APTSource definition (exported for testing).
+// ValidateAPTSource resolves suite tokens and validates a deb822 APTSource definition (exported for testing).
 func (a *APTInstaller) ValidateAPTSource(src APTSource) error {
-	return a.validateAPTSource(src)
+	resolved, err := a.resolveAPTSource(src)
+	if err != nil {
+		return err
+	}
+	return a.validateAPTSource(resolved)
 }
 
 func (a *APTInstaller) validateAPTSource(src APTSource) error {

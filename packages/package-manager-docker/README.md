@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
 [![Docker](https://img.shields.io/badge/Docker-Container%20Platform-2496ED?logo=docker)](https://www.docker.com/)
 
-Container-based application management plugin for DevEx. Provides isolated development environments, microservices deployment, and containerized application delivery using Docker containers and images.
+Container-based application management plugin for DevEx. Provides container, image, and Docker Compose management across platforms, plus Docker Engine installation on Fedora, RHEL, Arch Linux, and openSUSE. On Debian and Ubuntu, Docker Engine is installed through the `apt` provider (`devex install docker`).
 
 ## 🚀 Features
 
@@ -71,12 +71,13 @@ values in a plan, a log or `devex config show`.
 
 ## 🚀 Platform Support
 
-- **Linux**: All distributions with Docker Engine support
-- **Ubuntu**: 18.04+, 20.04+, 22.04+, 24.04+
-- **Debian**: 10+, 11+, 12+
+- **Linux**: Containers, images, and Compose on all distributions with Docker Engine; `ensure-installed` installs Docker Engine on Fedora, RHEL, Arch Linux, and openSUSE (on Debian and Ubuntu, `devex install docker` installs Docker Engine through `package-manager-apt`)
+- **Ubuntu**: 18.04+, 20.04+, 22.04+, 24.04+ (containers/service/group; engine installed via `apt`)
+- **Debian**: 10+, 11+, 12+ (containers/service/group; engine installed via `apt`)
 - **CentOS/RHEL**: 7+, 8+, 9+
 - **Fedora**: 35+, 36+, 37+, 38+, 39+, 40+
 - **Arch Linux**: Rolling release
+- **openSUSE**: Leap / Tumbleweed
 
 ## 📄 License
 

@@ -8,9 +8,10 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleRemoveEngine removes the Docker Engine packages ensure-installed
-// installs. Images, containers and volumes in /var/lib/docker and
-// /var/lib/containerd stay; `devex uninstall docker --remove-docker-data`
+// handleRemoveEngine removes Docker Engine packages. Repository sources and
+// keyrings on Debian/Ubuntu are managed by package-manager-apt, not this
+// plugin. Images, containers and volumes in /var/lib/docker and
+// /var/lib/containerd stay; `devex uninstall --app Docker --remove-docker-data`
 // deletes them.
 func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.CommandContext, _ []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -39,7 +40,7 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.Comman
 			installed = append(installed, pkg)
 		}
 	}
-	if (len(installed) == 0 || installed[0] != packages[0]) && sdk.CommandExists("dockerd") {
+	if (len(installed) == 0 || installed[0] != packages[0]) && d.commandExistsInSystemDirs("dockerd") {
 		return nil, fmt.Errorf("dockerd is installed, but %s, the Docker Engine package DevEx installs, is not; "+
 			"it may come from your distribution's own package (such as docker.io or moby-engine) or a manual install. "+
 			"Remove it with the tool that installed it, then delete /var/lib/docker and /var/lib/containerd yourself if you no longer need them",

@@ -6,15 +6,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -51,7 +55,64 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(apps).To(ContainElement(HaveField("Name", "LazyDocker")))
 	})
 
-	DescribeTable("hands Docker Engine to the Docker plugin on each Linux distribution",
+	DescribeTable("installs Docker Engine through the apt provider with a fingerprinted source on Debian and Ubuntu",
+		func(distribution string, parents []string, channel, distroPath string) {
+			opt, ok := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: distribution, DistributionLike: parents, Architecture: "amd64",
+			})
+			Expect(ok).To(BeTrue())
+			Expect(opt.ChannelName()).To(Equal(channel))
+			Expect(opt.Provider).To(Equal("apt"))
+			Expect(opt.Official).To(BeTrue())
+			Expect(opt.SelfUpdating).To(BeTrue())
+			Expect(opt.DependsOn).To(BeEmpty())
+			Expect(opt.Packages()).To(Equal([]string{
+				"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin",
+			}))
+			Expect(opt.UninstallCommand()).To(Equal("docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"))
+			Expect(opt.InstalledBinary()).To(Equal("docker"))
+			Expect(opt.CleanupFiles()).To(BeEmpty())
+
+			// No pre-install hooks so Docker joins the single apt batch.
+			Expect(opt.Hooks.PreInstall).To(BeEmpty())
+			Expect(opt.Hooks.PostInstall).To(HaveLen(1))
+			hook := opt.Hooks.PostInstall[0]
+			Expect(hook.Scope).To(Equal("system"))
+			Expect(hook.Shell).To(ContainSubstring("DEVEX_INVOKING_USER"))
+			Expect(hook.Shell).To(ContainSubstring("groupadd --system docker"))
+			Expect(hook.Shell).To(ContainSubstring(`usermod -aG docker "$DEVEX_INVOKING_USER"`))
+			Expect(hook.Shell).NotTo(ContainSubstring("sudo"))
+
+			validator := security.NewCommandValidatorWithConfig(security.SecurityLevelModerate, nil)
+			Expect(validator.ValidateCommandForApp(hook.Shell, docker.Name)).To(Succeed())
+			if runtime.GOOS != "windows" {
+				cmd := exec.CommandContext(context.Background(), "bash", "-n")
+				cmd.Stdin = strings.NewReader(hook.Shell)
+				output, synErr := cmd.CombinedOutput()
+				Expect(synErr).NotTo(HaveOccurred(), "post_install hook syntax: %s", output)
+			}
+
+			Expect(opt.HasProviderSources()).To(BeTrue())
+			rawSources, ok := opt.Config["sources"].([]any)
+			Expect(ok).To(BeTrue())
+			Expect(rawSources).To(HaveLen(1))
+			src, ok := rawSources[0].(map[string]any)
+			Expect(ok).To(BeTrue())
+			Expect(src["name"]).To(Equal("docker"))
+			Expect(src["uri"]).To(Equal("https://download.docker.com/linux/" + distroPath))
+			Expect(src["suites"]).To(Equal([]any{"{codename}"}))
+			Expect(src["components"]).To(Equal([]any{"stable"}))
+			Expect(src["arch"]).To(Equal([]any{"amd64", "arm64", "armhf", "s390x", "ppc64el"}))
+			Expect(src["key_url"]).To(Equal("https://download.docker.com/linux/" + distroPath + "/gpg"))
+			Expect(src["key_fingerprint"]).To(Equal("9DC858229FC7DD38854AE2D88D81803C0EBFCD88"))
+		},
+		Entry("Ubuntu", "ubuntu", nil, "apt", "ubuntu"),
+		Entry("Mint (Ubuntu derivative)", "linuxmint", []string{"ubuntu", "debian"}, "apt", "ubuntu"),
+		Entry("Pop!_OS (Ubuntu derivative)", "pop", []string{"ubuntu", "debian"}, "apt", "ubuntu"),
+		Entry("Debian", "debian", nil, "apt-debian", "debian"),
+	)
+
+	DescribeTable("hands Docker Engine to the Docker plugin on Fedora, RHEL, and Arch",
 		func(distribution string, parents []string, channel string) {
 			opt, ok := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{
 				OS: "linux", Distribution: distribution, DistributionLike: parents, Architecture: "amd64",
@@ -67,12 +128,9 @@ var _ = Describe("Docker application catalog", func() {
 			Expect(opt.Hooks.PostInstall).To(BeEmpty())
 			Expect(opt.CleanupFiles()).To(BeEmpty())
 		},
-		Entry("Debian", "debian", nil, "apt"),
-		Entry("Ubuntu", "ubuntu", nil, "apt"),
 		Entry("Fedora", "fedora", nil, "dnf"),
 		Entry("RHEL", "rhel", nil, "dnf-rhel"),
 		Entry("Arch", "arch", nil, "pacman"),
-		Entry("Mint", "linuxmint", []string{"ubuntu", "debian"}, "apt"),
 		Entry("Rocky", "rocky", []string{"rhel", "centos", "fedora"}, "dnf-rhel"),
 		Entry("AlmaLinux", "almalinux", []string{"rhel", "centos", "fedora"}, "dnf-rhel"),
 		Entry("Manjaro", "manjaro", []string{"arch"}, "pacman"),
@@ -241,6 +299,49 @@ var _ = Describe("Docker application catalog", func() {
 
 		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(filepath.Join(bin, binary)))))
 	}, Entry("docker.io's CLI", "docker"), Entry("a daemon without the CLI", "dockerd"))
+
+	It("reports kept Docker data when structured apt uninstall reports all-absent while another Docker engine remains", func() {
+		if runtime.GOOS != "linux" {
+			Skip("Linux Docker Engine data")
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}))
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin)
+		homeDir := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), homeDir)
+
+		repo := mocks.NewMockRepository()
+		Expect(repo.AddApp("Docker")).To(Succeed())
+		recorder := &recordingProviderItemInstaller{
+			uninstallResp: sdk.Response{Results: []sdk.Result{{
+				Item:   "Docker",
+				Status: sdk.StatusNotInstalled,
+			}}},
+		}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(_ context.Context, method string) types.BaseInstaller {
+			if method == "apt" {
+				return recorder
+			}
+			return nil
+		}))
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context) error {
+			Fail("Docker data cleanup must not run while docker is still installed")
+			return nil
+		}))
+
+		settings := config.CrossPlatformSettings{
+			HomeDir:              homeDir,
+			ApplicationOverrides: []types.CrossPlatformApp{docker},
+		}
+		cmd := commands.NewUninstallCmd(repo, settings)
+		cmd.SetArgs([]string{"--app", "Docker", "--force", "--remove-docker-data"})
+		err := cmd.ExecuteContext(context.Background())
+
+		Expect(recorder.uninstallCalls).To(Equal(1))
+		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(filepath.Join(bin, "docker")))))
+	})
 
 	It("warns when Docker data removal does not apply to the selected application", func() {
 		repo := mocks.NewMockRepository()

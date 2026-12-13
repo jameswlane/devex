@@ -4,7 +4,9 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -12,9 +14,30 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/assets"
+	shipconfig "github.com/jameswlane/devex/apps/cli/config"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"gopkg.in/yaml.v3"
 )
+
+func noCommandsOnPath(string) (string, error) {
+	return "", exec.ErrNotFound
+}
+
+func dockerTestAppResolver() testAppResolver {
+	return testAppResolver{apps: map[string]*types.AppConfig{
+		"Docker": {
+			BaseConfig:    types.BaseConfig{Name: "Docker", Category: "Development Tools"},
+			InstallMethod: "apt",
+			Packages:      []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
+			ProviderConfig: map[string]any{
+				"packages": []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
+			},
+		},
+	}}
+}
 
 // starterAnswers are the answers that select every component of each
 // lifecycle starter, so a plan covers all of its steps on the planned OS.
@@ -31,9 +54,10 @@ var starterAnswers = map[string][]string{
 func planStarter(id string, action templates.LifecycleAction, goos string, answers []string, known map[string]templates.ResourceDeclaration, available func(context.Context, string) bool) (*templates.ExecutionPlan, error) {
 	planner := templates.TemplatePlanner{
 		Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
-		AppResolver:     testAppResolver{},
+		AppResolver:     dockerTestAppResolver(),
 		PluginAvailable: available,
 		System:          map[string]string{"os": goos},
+		LookPath:        noCommandsOnPath,
 	}
 	return planner.Plan(context.Background(), id, templates.PlanOptions{
 		Action:          action,
@@ -173,7 +197,8 @@ var _ = Describe("Shipped lifecycle templates", func() {
 		It("installs Docker Engine only on Linux and still orders the containers after it", func() {
 			linux, err := planStarter("data-science", templates.LifecycleInstall, "linux", starterAnswers["data-science"], nil, allPluginsAvailable)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(stepIDs(linux)).To(Equal([]string{"docker-engine", "jupyter", "mlflow"}))
+			Expect(stepIDs(linux)).To(Equal([]string{"docker-catalog", "docker-engine", "jupyter", "mlflow"}))
+			Expect(plannedStep(linux, "docker-engine").DependsOn).To(Equal([]string{"docker-catalog"}))
 			Expect(plannedStep(linux, "jupyter").DependsOn).To(Equal([]string{"docker-engine"}))
 
 			macos, err := planStarter("data-science", templates.LifecycleInstall, "darwin", starterAnswers["data-science"], nil, allPluginsAvailable)
@@ -183,6 +208,7 @@ var _ = Describe("Shipped lifecycle templates", func() {
 
 			devops, err := planStarter("devops", templates.LifecycleInstall, "darwin", starterAnswers["devops"], nil, allPluginsAvailable)
 			Expect(err).NotTo(HaveOccurred())
+			Expect(stepIDs(devops)).NotTo(ContainElement("docker-catalog"))
 			Expect(stepIDs(devops)).NotTo(ContainElement("docker-engine"))
 		})
 
@@ -264,11 +290,16 @@ var _ = Describe("Shipped lifecycle templates", func() {
 				HaveField("Plugin", "package-manager-mise"),
 				HaveField("Command", "ensure-installed"),
 			))
-			for tool, spec := range map[string]string{"kubectl": "kubectl@1.37", "helm": "helm@4"} {
+			for tool, version := range map[string]string{"kubectl": "1.37", "helm": "4"} {
 				step := plannedStep(plan, tool)
 				Expect(step.DependsOn).To(Equal([]string{"ensure-mise"}))
 				Expect(step.Request.Plugin).To(Equal("package-manager-mise"))
-				Expect(step.Request.Args).To(Equal([]string{spec}))
+				// The mise plugin takes structured tools, never a packages list.
+				Expect(step.Request.Args).To(BeEmpty())
+				Expect(step.App.ProviderConfig).NotTo(HaveKey("packages"))
+				Expect(step.App.ProviderConfig).To(HaveKeyWithValue("tools", ConsistOf(
+					And(HaveKeyWithValue("tool", tool), HaveKeyWithValue("version", version)),
+				)))
 			}
 		})
 
@@ -486,7 +517,7 @@ var _ = Describe("Required inputs of install steps that won't run", func() {
 		plan, err := planStarter("databases", templates.LifecycleInstall, "linux", []string{"databases=postgres,redis"}, nil, allPluginsAvailable)
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(stepIDs(plan)).To(Equal([]string{"docker-engine", "postgres", "redis"}))
+		Expect(stepIDs(plan)).To(Equal([]string{"docker-catalog", "docker-engine", "postgres", "redis"}))
 		Expect(plan.RawInputs).NotTo(HaveKey("mysql_password"))
 	})
 
@@ -499,8 +530,9 @@ var _ = Describe("Required inputs of install steps that won't run", func() {
 	It("doesn't prompt for the MySQL password when MySQL isn't selected", func() {
 		planner := templates.TemplatePlanner{
 			Manager:     templates.NewTemplateManager(GinkgoT().TempDir()),
-			AppResolver: testAppResolver{},
+			AppResolver: dockerTestAppResolver(),
 			System:      map[string]string{"os": "linux"},
+			LookPath:    noCommandsOnPath,
 		}
 		var prompted []string
 		_, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
@@ -600,5 +632,218 @@ description: Skips unsupported host apps
 		Expect(steps[1].App.Name).To(Equal("linux-tool"))
 		Expect(steps[1].App.Installer).To(Equal("apt"))
 		Expect(steps[1].App.Args).To(Equal([]string{"linux-pkg"}))
+	})
+})
+
+var _ = Describe("Docker catalog and readiness steps in shipped templates", func() {
+	loadEmbeddedDockerSettings := func() config.CrossPlatformSettings {
+		data, err := fs.ReadFile(shipconfig.Files, "applications/development/docker.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		var docker types.CrossPlatformApp
+		Expect(yaml.Unmarshal(data, &docker)).To(Succeed())
+		return config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{docker}}
+	}
+
+	DescribeTable("plans databases with the apt catalog step followed by the plugin readiness step on Debian and Ubuntu",
+		func(distro, version, wantURI string) {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+				OS:           "linux",
+				Distribution: distro,
+				Version:      version,
+				Architecture: "amd64",
+			}))
+
+			settings := loadEmbeddedDockerSettings()
+
+			planner := templates.TemplatePlanner{
+				Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
+				AppResolver:     templates.NewAppResolver(settings.GetApplicationByName),
+				PluginAvailable: allPluginsAvailable,
+				System:          map[string]string{"os": "linux"},
+				LookPath:        noCommandsOnPath,
+			}
+			plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
+				Action:          templates.LifecycleInstall,
+				InputOptions:    templates.InputResolverOptions{Answers: []string{"databases=postgres"}, NonInteractive: true},
+				ValidatePlugins: true,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stepIDs(plan)).To(Equal([]string{"docker-catalog", "docker-engine", "postgres"}))
+			Expect(plan.SkippedSteps).To(BeEmpty())
+
+			catalogStep := plannedStep(plan, "docker-catalog")
+			Expect(catalogStep.Type).To(Equal(templates.StepTypeApp))
+			Expect(catalogStep.Request.Plugin).To(Equal("package-manager-apt"))
+			Expect(catalogStep.Request.Command).To(Equal("install"))
+			Expect(catalogStep.App).NotTo(BeNil())
+			Expect(catalogStep.App.InstallMethod).To(Equal("apt"))
+			Expect(catalogStep.App.HasProviderSources()).To(BeTrue())
+			Expect(catalogStep.App.ProviderConfig["sources"]).To(ContainElement(HaveKeyWithValue("uri", wantURI)))
+			Expect(catalogStep.App.PostInstall).NotTo(BeEmpty())
+
+			engineStep := plannedStep(plan, "docker-engine")
+			Expect(engineStep.Type).To(Equal(templates.StepTypePlugin))
+			Expect(engineStep.DependsOn).To(Equal([]string{"docker-catalog"}))
+			Expect(engineStep.Request.Plugin).To(Equal("package-manager-docker"))
+			Expect(engineStep.Request.Command).To(Equal("ensure-installed"))
+			Expect(engineStep.Request.Args).To(Equal([]string{"--add-user"}))
+		},
+		Entry("Ubuntu 24.04", "ubuntu", "24.04", "https://download.docker.com/linux/ubuntu"),
+		Entry("Debian 12", "debian", "12", "https://download.docker.com/linux/debian"),
+	)
+
+	DescribeTable("keeps a working Docker Desktop on macOS instead of installing the catalog Docker over it",
+		func(templateID string, answers []string) {
+			DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+			settings := loadEmbeddedDockerSettings()
+			planFor := func(present ...string) *templates.ExecutionPlan {
+				planner := templates.TemplatePlanner{
+					Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
+					AppResolver:     templates.NewAppResolver(settings.GetApplicationByName),
+					PluginAvailable: allPluginsAvailable,
+					System:          map[string]string{"os": "darwin"},
+					LookPath: func(file string) (string, error) {
+						if slices.Contains(present, file) {
+							return "/usr/local/bin/" + file, nil
+						}
+						return "", exec.ErrNotFound
+					},
+				}
+				plan, err := planner.Plan(context.Background(), templateID, templates.PlanOptions{
+					Action:       templates.LifecycleInstall,
+					InputOptions: templates.InputResolverOptions{Answers: answers, NonInteractive: true},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				return plan
+			}
+
+			// Docker Desktop runs dockerd in its VM; only the docker CLI is on the host.
+			desktop := planFor("docker")
+			Expect(stepIDs(desktop)).NotTo(ContainElement("docker-catalog"))
+			Expect(stepIDs(desktop)).To(ContainElement("docker-engine"))
+
+			Expect(stepIDs(planFor())).To(ContainElement("docker-catalog"))
+		},
+		Entry("databases", "databases", []string{"databases=postgres"}),
+		Entry("factorio-server", "factorio-server", nil),
+		Entry("server-stack", "server-stack", nil),
+	)
+
+	It("skips the catalog step by condition and keeps docker-engine on pinned Ubuntu when dockerd is present", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:           "linux",
+			Distribution: "ubuntu",
+			Version:      "24.04",
+			Architecture: "amd64",
+		}))
+
+		settings := loadEmbeddedDockerSettings()
+
+		planner := templates.TemplatePlanner{
+			Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
+			AppResolver:     templates.NewAppResolver(settings.GetApplicationByName),
+			PluginAvailable: allPluginsAvailable,
+			System:          map[string]string{"os": "linux"},
+			LookPath: func(file string) (string, error) {
+				if file == "dockerd" {
+					return "/usr/bin/dockerd", nil
+				}
+				return "", exec.ErrNotFound
+			},
+		}
+		plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
+			Action:          templates.LifecycleInstall,
+			InputOptions:    templates.InputResolverOptions{Answers: []string{"databases=postgres"}, NonInteractive: true},
+			ValidatePlugins: true,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(plan)).To(Equal([]string{"docker-engine", "postgres"}))
+		Expect(plan.SkippedSteps).To(BeEmpty())
+
+		engineStep := plannedStep(plan, "docker-engine")
+		Expect(engineStep.Type).To(Equal(templates.StepTypePlugin))
+		Expect(engineStep.DependsOn).To(BeEmpty())
+		Expect(engineStep.Request.Plugin).To(Equal("package-manager-docker"))
+		Expect(engineStep.Request.Command).To(Equal("ensure-installed"))
+		Expect(engineStep.Request.Args).To(Equal([]string{"--add-user"}))
+	})
+
+	It("skips docker-catalog on Debian when LookPath misses PATH but dockerd exists in an sbin directory", func() {
+		if runtime.GOOS == "windows" {
+			Skip("the sbin fallback is never searched on a Windows host")
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:           "linux",
+			Distribution: "debian",
+			Version:      "12",
+			Architecture: "amd64",
+		}))
+
+		sbinDir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(sbinDir, "dockerd"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+
+		settings := loadEmbeddedDockerSettings()
+
+		planner := templates.TemplatePlanner{
+			Manager:          templates.NewTemplateManager(GinkgoT().TempDir()),
+			AppResolver:      templates.NewAppResolver(settings.GetApplicationByName),
+			PluginAvailable:  allPluginsAvailable,
+			System:           map[string]string{"os": "linux"},
+			LookPath:         noCommandsOnPath,
+			SystemBinaryDirs: []string{sbinDir},
+		}
+		plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
+			Action:          templates.LifecycleInstall,
+			InputOptions:    templates.InputResolverOptions{Answers: []string{"databases=postgres"}, NonInteractive: true},
+			ValidatePlugins: true,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(plan)).To(Equal([]string{"docker-engine", "postgres"}))
+		Expect(plan.SkippedSteps).To(BeEmpty())
+		Expect(plan.CommandProbes).To(Equal(map[string]bool{"dockerd": true, "docker": false}))
+
+		engineStep := plannedStep(plan, "docker-engine")
+		Expect(engineStep.DependsOn).To(BeEmpty())
+	})
+
+	It("omits the optional catalog step with a visible note and keeps docker-engine on pinned openSUSE", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "opensuse-tumbleweed",
+			DistributionLike: []string{"opensuse", "suse"},
+			Architecture:     "amd64",
+		}))
+
+		settings := loadEmbeddedDockerSettings()
+
+		planner := templates.TemplatePlanner{
+			Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
+			AppResolver:     templates.NewAppResolver(settings.GetApplicationByName),
+			PluginAvailable: allPluginsAvailable,
+			System:          map[string]string{"os": "linux"},
+			LookPath:        noCommandsOnPath,
+		}
+		plan, err := planner.Plan(context.Background(), "databases", templates.PlanOptions{
+			Action:          templates.LifecycleInstall,
+			InputOptions:    templates.InputResolverOptions{Answers: []string{"databases=postgres"}, NonInteractive: true},
+			ValidatePlugins: true,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(plan)).To(Equal([]string{"docker-engine", "postgres"}))
+		Expect(plan.SkippedSteps).To(Equal([]templates.SkippedStep{{
+			ID:     "docker-catalog",
+			Reason: "Docker has no install option for linux/opensuse-tumbleweed",
+		}}))
+
+		engineStep := plannedStep(plan, "docker-engine")
+		Expect(engineStep.Type).To(Equal(templates.StepTypePlugin))
+		Expect(engineStep.DependsOn).To(BeEmpty())
+		Expect(engineStep.Request.Plugin).To(Equal("package-manager-docker"))
+		Expect(engineStep.Request.Command).To(Equal("ensure-installed"))
+		Expect(engineStep.Request.Args).To(Equal([]string{"--add-user"}))
 	})
 })

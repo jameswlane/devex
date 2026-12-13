@@ -27,8 +27,17 @@ inputs:
       message: Ports must be numeric.
 lifecycle:
   install:
+    - id: docker-catalog
+      order: 5
+      idempotent: true
+      if: '!command_exists("dockerd") && (platform("linux") || !command_exists("docker"))'
+      app:
+        ref: Docker
+        optional: true
     - id: docker-engine
       order: 10
+      depends_on:
+        - docker-catalog
       plugin:
         name: package-manager-docker
         command: ensure-installed

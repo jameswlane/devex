@@ -91,6 +91,7 @@ type TemplateStepSpec struct {
 
 type TemplateAppAction struct {
 	Ref       string           `yaml:"ref,omitempty"`
+	Optional  bool             `yaml:"optional,omitempty"`
 	Name      string           `yaml:"name,omitempty"`
 	Category  string           `yaml:"category,omitempty"`
 	Installer string           `yaml:"installer,omitempty"`
@@ -295,6 +296,9 @@ func validateTemplateStep(step TemplateStepSpec, seen map[string]bool) error {
 		actions++
 		if step.App.Ref == "" && step.App.Name == "" && step.App.App == nil {
 			return fmt.Errorf("app step requires ref, name, or definition")
+		}
+		if step.App.Optional && strings.TrimSpace(step.App.Ref) == "" {
+			return fmt.Errorf("app optional requires ref")
 		}
 		if step.App.Installer != "" {
 			if err := validatePluginName(step.App.Installer); err != nil {

@@ -33,8 +33,11 @@ The `package-manager-apt` plugin owns third-party APT repository configuration,
 OpenPGP key pinning, debconf preseeding, and multi-app batching:
 
 - **Deb822 sources and pinned keys:** Catalog options declare `apt.sources` with
-  `name`, `uri`, `suites`, `components` (required unless every suite ends in
-  `/` for a flat repository, in which case `components` must be empty),
+  `name`, `uri`, `suites` (supporting `{codename}`, which the plugin resolves
+  from `/etc/os-release` using `UBUNTU_CODENAME` first and `VERSION_CODENAME`
+  second before validation, deduplication, conflict checks, rendering, index
+  checks, and `describe` output), `components` (required unless every suite ends
+  in `/` for a flat repository, in which case `components` must be empty),
   optional `arch` (defaults to host dpkg architecture), `key_url`,
   `key_fingerprint`, and optional `pin`. The plugin downloads the key over
   HTTPS, verifies its primary fingerprint, writes a binary keyring to
@@ -100,23 +103,27 @@ OpenPGP key pinning, debconf preseeding, and multi-app batching:
 
 Choosing a database in `devex setup` adds Docker as a prerequisite, because each
 database entry runs through the Docker provider, whose plugin manifest declares
-`requires: [docker]`. Database entries don't list Docker in `depends_on`. The
-Docker plugin installs Docker
-Engine (`package-manager-docker ensure-installed --add-user`, which is also what
-`devex install docker` runs), following Docker's documented install for Debian,
-Ubuntu, Fedora and RHEL, or Arch's own packages. The confirmation lists
-everything it will do: add Docker's apt or dnf repository and signing key,
-install the packages, enable `docker.service` and add you to the `docker`
-group. If Docker is already running and you can reach it, setup skips Docker.
-Each database runs as a container bound to `127.0.0.1` (`postgres16`, `mysql8`,
-`redis`, `mongodb`), defined by its `docker:` section in
-`config/applications/databases/`. If a container with that name already exists,
-setup leaves it as it is. Until you log out and back in, your session isn't in
-the `docker` group yet, so setup creates the containers with `sudo`.
+`requires: [docker]`. Database entries don't list Docker in `depends_on`. On
+Debian and Ubuntu, Docker Engine installs through `package-manager-apt` with
+Docker's official deb822 repository (`suites: ["{codename}"]`) and
+fingerprint-pinned signing key, joining the single `apt-get update` batch;
+`docker-ce`'s package postinst creates the `docker` group and enables/starts
+`docker.service`, and a `scope: system` `post_install` hook adds the invoking
+non-root user to the `docker` group. On Fedora, RHEL, and Arch Linux, the Docker
+plugin installs Docker Engine (`package-manager-docker ensure-installed
+--add-user`), following Docker's documented dnf install or Arch's own packages.
+The confirmation screen lists the `apt` package names and the post-install hook on Debian and Ubuntu (it does not list the deb822 repository or keyring actions), or the plugin's own action preview on Fedora, RHEL, and Arch Linux. If the `docker` executable already exists on `PATH`, setup treats Docker as installed and skips it (without checking whether the daemon is running or reachable). Each database runs as a container bound to
+`127.0.0.1` (`postgres16`, `mysql8`, `redis`, `mongodb`), defined by its
+`docker:` section in `config/applications/databases/`. If a container with that
+name already exists, setup leaves it as it is. Until you log out and back in,
+your session isn't in the `docker` group yet, so setup creates the containers
+with `sudo`.
 
-`devex uninstall --app Docker` removes the Docker Engine packages and keeps images,
-containers and volumes; add `--remove-docker-data` to delete
-`/var/lib/docker` and `/var/lib/containerd` as well.
+`devex uninstall --app Docker` removes the Docker Engine packages (and on Debian
+and Ubuntu, any unchanged, unshared DevEx-owned `docker.sources` and
+`docker.gpg` keyring) while keeping images, containers and volumes; add
+`--remove-docker-data` to delete `/var/lib/docker` and `/var/lib/containerd` as
+well.
 
 ## Other distributions: experimental
 

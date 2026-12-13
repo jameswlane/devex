@@ -16,7 +16,10 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-const settingsSourceOwner = "_settings"
+const (
+	settingsSourceOwner = "_settings"
+	suiteCodenameToken  = "{codename}"
+)
 
 // APTPin configures an APT preferences pin in /etc/apt/preferences.d/<name>.pref.
 type APTPin struct {
@@ -30,7 +33,7 @@ type APTPin struct {
 type APTSource struct {
 	Name           string   `json:"name" devex:"required,description=Base file name for source and keyring files"`
 	URI            string   `json:"uri" devex:"required,source=repository,description=APT repository URI"`
-	Suites         []string `json:"suites" devex:"required,description=Distribution suites for this repository"`
+	Suites         []string `json:"suites" devex:"required,description=Distribution suites for this repository (supports {codename} resolved from /etc/os-release)"`
 	Components     []string `json:"components,omitempty" devex:"description=Repository components such as main"`
 	Arch           []string `json:"arch,omitempty" devex:"description=Target dpkg architectures (defaults to host dpkg architecture)"`
 	KeyURL         string   `json:"key_url" devex:"required,source=key,description=HTTPS URL of the repository signing key"`
@@ -367,16 +370,114 @@ func (a *APTInstaller) sourcesEquivalent(first, second APTSource, defaultArch st
 	return true
 }
 
-// validateAndDedupeSources validates each APTSource, rejects conflicting
-// definitions sharing a name within one owner before anything is written, and
-// deduplicates identical repeats.
+func describeAPTSource(src APTSource, sourcePath string) string {
+	parts := []string{src.URI, strings.Join(src.Suites, " ")}
+	if len(src.Components) > 0 {
+		parts = append(parts, strings.Join(src.Components, " "))
+	}
+	return fmt.Sprintf("Configure deb822 APT repository %s in %s", strings.Join(parts, " "), sourcePath)
+}
+
+func parseOSRelease(data []byte) map[string]string {
+	values := make(map[string]string)
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+			if unquoted, err := strconv.Unquote(value); err == nil {
+				value = unquoted
+			} else {
+				value = value[1 : len(value)-1]
+			}
+		} else if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
+			value = value[1 : len(value)-1]
+		}
+		values[key] = value
+	}
+	return values
+}
+
+// resolveOSReleaseCodename reads the distribution codename from os-release,
+// preferring UBUNTU_CODENAME over VERSION_CODENAME so Ubuntu derivatives
+// resolve to their Ubuntu base codename.
+func (a *APTInstaller) resolveOSReleaseCodename() (string, error) {
+	path := strings.TrimSpace(a.osReleasePath)
+	customPath := path != ""
+	if !customPath {
+		path = "/etc/os-release"
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) && !customPath {
+		// os-release(5): /usr/lib/os-release is the fallback when /etc has none.
+		const fallback = "/usr/lib/os-release"
+		if fallbackData, fallbackErr := os.ReadFile(fallback); fallbackErr == nil {
+			path = fallback
+			data = fallbackData
+			err = nil
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve %s: failed to read %s: %w", suiteCodenameToken, path, err)
+	}
+	values := parseOSRelease(data)
+	codename := strings.TrimSpace(values["UBUNTU_CODENAME"])
+	if codename == "" {
+		codename = strings.TrimSpace(values["VERSION_CODENAME"])
+	}
+	if codename == "" {
+		return "", fmt.Errorf("cannot resolve %s: neither UBUNTU_CODENAME nor VERSION_CODENAME is set in %s", suiteCodenameToken, path)
+	}
+	return codename, nil
+}
+
+// resolveAPTSource expands supported suite tokens (currently {codename}) so
+// validation, equivalence, conflict detection, rendering, index verification,
+// and describe output all see the resolved suite values.
+func (a *APTInstaller) resolveAPTSource(src APTSource) (APTSource, error) {
+	needsCodename := false
+	for _, suite := range src.Suites {
+		if strings.Contains(suite, suiteCodenameToken) {
+			needsCodename = true
+			break
+		}
+	}
+	if !needsCodename {
+		return src, nil
+	}
+	codename, err := a.resolveOSReleaseCodename()
+	if err != nil {
+		return APTSource{}, fmt.Errorf("source %q: %w", src.Name, err)
+	}
+	resolved := src
+	resolved.Suites = make([]string, len(src.Suites))
+	for i, suite := range src.Suites {
+		resolved.Suites[i] = strings.ReplaceAll(suite, suiteCodenameToken, codename)
+	}
+	return resolved, nil
+}
+
+// validateAndDedupeSources resolves suite tokens, validates each APTSource,
+// rejects conflicting definitions sharing a name within one owner before
+// anything is written, and deduplicates identical repeats.
 func (a *APTInstaller) validateAndDedupeSources(sources []APTSource, defaultArch string) ([]APTSource, error) {
 	if len(sources) == 0 {
 		return nil, nil
 	}
 	seen := make(map[string]APTSource, len(sources))
 	deduped := make([]APTSource, 0, len(sources))
-	for _, src := range sources {
+	for _, rawSrc := range sources {
+		src, err := a.resolveAPTSource(rawSrc)
+		if err != nil {
+			return nil, err
+		}
 		if err := a.validateAPTSource(src); err != nil {
 			return nil, err
 		}

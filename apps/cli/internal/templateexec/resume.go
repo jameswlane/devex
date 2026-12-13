@@ -48,16 +48,35 @@ func (r *ExecutionRuntime) resumeSteps(ctx context.Context, plan templates.Execu
 	if run.Status == state.RunStatusSucceeded {
 		return nil, fmt.Errorf("run %s already succeeded", id)
 	}
-	ops, err := r.Store.ListOperationsByRun(ctx, id)
+	return CompletedSteps(ctx, r.Store, id)
+}
+
+// CompletedSteps reports, by step ID, whether run id completed that step. A
+// rolled-back step counts as not completed.
+func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map[string]bool, error) {
+	completed := map[string]bool{}
+	ops, err := store.ListOperationsByRun(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	ids := make(map[string]bool, len(ops))
 	for _, op := range ops {
-		completed[op.StepID] = op.Status == state.OperationStatusSucceeded
+		ids[op.ID] = true
+	}
+	// A rollback record's ID is its forward operation's ID plus "-rollback";
+	// a forward step that is merely named like "prepare-rollback" is not one.
+	isRollback := func(op state.OperationRecord) bool {
+		forward, ok := strings.CutSuffix(op.ID, "-rollback")
+		return ok && ids[forward]
+	}
+	for _, op := range ops {
+		if !isRollback(op) {
+			completed[op.StepID] = op.Status == state.OperationStatusSucceeded
+		}
 	}
 	// Rollback invalidates completion evidence, even when an operation succeeded.
 	for _, op := range ops {
-		if strings.HasSuffix(op.ID, "-rollback") {
+		if isRollback(op) {
 			completed[op.StepID] = false
 		}
 	}

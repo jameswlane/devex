@@ -31,6 +31,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		installer := NewDockerPlugin()
 		installer.osReleasePath = path
 		installer.systemdRunDir = GinkgoT().TempDir()
+		installer.systemBinaryDirs = []string{}
 		return installer
 	}
 
@@ -48,22 +49,19 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		recorder.Script("dpkg", []string{"--print-architecture"}, sdktest.Response{Stdout: "amd64\n"})
 	})
 
-	It("describes Docker's documented Ubuntu install without making it", func() {
-		description, err := sdktest.DescribeProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), ensureInstalledReq(true))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(description.Validate()).To(Succeed())
-		Expect(description.AlreadySatisfied).To(BeFalse())
-		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
-			{Kind: sdk.ActionPackage, Target: "ca-certificates curl", Scope: sdk.ScopeSystem, Detail: "installed with apt-get"},
-			{Kind: sdk.ActionFile, Target: dockerAptKeyPath, Scope: sdk.ScopeSystem, Detail: "Docker's apt signing key from https://download.docker.com/linux/ubuntu/gpg"},
-			{Kind: sdk.ActionRepository, Target: dockerAptSourcePath, Scope: sdk.ScopeSystem, Detail: "deb [arch=amd64 signed-by=" + dockerAptKeyPath + "] https://download.docker.com/linux/ubuntu noble stable"},
-			{Kind: sdk.ActionPackage, Target: "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin", Scope: sdk.ScopeSystem, Detail: "installed with apt-get"},
-			{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"},
-			{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add devex-test-user to the group"},
-		}))
-		Expect(description.Notes).To(Equal([]string{"Log out and back in to run docker without sudo."}))
-		expectNothingRan()
-	})
+	DescribeTable("fails to describe a fresh Docker Engine install on Debian/Ubuntu and points to the catalog",
+		func(release string) {
+			_, err := sdktest.DescribeProvider(context.Background(), newInstaller(release), ensureInstalledReq(true))
+			Expect(err).To(MatchError(And(
+				ContainSubstring("apt provider"),
+				ContainSubstring("devex install docker"),
+			)))
+			expectNothingRan()
+		},
+		Entry("Ubuntu", "ID=ubuntu\nVERSION_CODENAME=noble\n"),
+		Entry("Debian", "ID=debian\nVERSION_CODENAME=bookworm\n"),
+		Entry("Ubuntu derivative", "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\nUBUNTU_CODENAME=noble\n"),
+	)
 
 	DescribeTable("describes each distribution's documented install",
 		func(release string, want []sdk.PlannedAction) {

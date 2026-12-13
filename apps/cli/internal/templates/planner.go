@@ -2,7 +2,9 @@ package templates
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"runtime"
@@ -55,9 +57,25 @@ type ExecutionPlan struct {
 	Action          LifecycleAction `json:"action" yaml:"action"`
 	Inputs          map[string]any  `json:"inputs,omitempty" yaml:"inputs,omitempty"`
 	Steps           []PlannedStep   `json:"steps" yaml:"steps"`
+	SkippedSteps    []SkippedStep   `json:"skipped_steps,omitempty" yaml:"skipped_steps,omitempty"`
 	CreatedAt       time.Time       `json:"created_at" yaml:"created_at"`
 	RawInputs       map[string]any  `json:"-" yaml:"-"`
 	SensitiveValues []string        `json:"-" yaml:"-"`
+	CommandProbes   map[string]bool `json:"-" yaml:"-"`
+}
+
+// SkippedStep records a step omitted during planning and why.
+type SkippedStep struct {
+	ID     string `json:"id" yaml:"id"`
+	Reason string `json:"reason" yaml:"reason"`
+}
+
+type skippedStepError struct {
+	reason string
+}
+
+func (e skippedStepError) Error() string {
+	return e.reason
 }
 
 type PlannedStep struct {
@@ -94,6 +112,16 @@ type TemplatePlanner struct {
 	// platform("darwin") and {{ system.os }} see. Unset keys use runtime.GOOS
 	// and runtime.GOARCH; tests use it to plan for other platforms.
 	System map[string]string
+	// LookPath overrides exec.LookPath for command_exists(...) conditions.
+	// When nil, exec.LookPath is used on the CLI's PATH followed on non-Windows
+	// hosts by standard system binary directories (/usr/local/sbin, /usr/sbin,
+	// /sbin).
+	LookPath func(file string) (string, error)
+	// SystemBinaryDirs overrides the non-Windows system binary directories
+	// searched after LookPath for command_exists(...) conditions. When nil,
+	// default directories are searched only when LookPath is also nil, keeping
+	// injected LookPath overrides hermetic.
+	SystemBinaryDirs []string
 }
 
 type PlanOptions struct {
@@ -133,11 +161,11 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 	if opts.Action != LifecycleInstall {
 		inputOptions.NotRequired = requiredInputsUnusedBy(*spec, steps)
 	} else {
-		answers, err := loadAnswerFiles(inputOptions.AnswerFiles)
+		loaded, err := inputOptions.WithAnswerFilesLoaded()
 		if err != nil {
 			return nil, nil, err
 		}
-		inputOptions.fileAnswers = answers
+		inputOptions = loaded
 		notRequired := map[string]bool{}
 		for key := range p.requiredInputsOnlyUsedBySkippedSteps(ctx, *spec, steps, inputOptions, opts.KnownResources) {
 			notRequired[key] = true
@@ -157,13 +185,25 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		now = p.Now
 	}
 
+	var commandProbes map[string]bool
+	recordCommandProbe := func(name string, exists bool) {
+		if commandProbes == nil {
+			commandProbes = make(map[string]bool)
+		}
+		commandProbes[name] = exists
+	}
+
 	evalCtx := EvaluationContext{
-		Inputs:    inputs,
-		Resources: opts.KnownResources,
-		System:    p.systemFacts(),
+		Inputs:           inputs,
+		Resources:        opts.KnownResources,
+		System:           p.systemFacts(),
+		LookPath:         p.LookPath,
+		SystemBinaryDirs: p.SystemBinaryDirs,
+		OnCommandProbe:   recordCommandProbe,
 	}
 
 	planned := make([]PlannedStep, 0, len(steps))
+	var skippedSteps []SkippedStep
 	for _, step := range steps {
 		include, err := EvaluateCondition(step.If, evalCtx)
 		if err != nil {
@@ -175,6 +215,14 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 
 		plannedStep, err := p.planStep(ctx, step, evalCtx, opts.ValidatePlugins)
 		if err != nil {
+			var skipped skippedStepError
+			if errors.As(err, &skipped) {
+				skippedSteps = append(skippedSteps, SkippedStep{
+					ID:     step.ID,
+					Reason: skipped.reason,
+				})
+				continue
+			}
 			return nil, nil, fmt.Errorf("failed to plan step '%s': %w", step.ID, err)
 		}
 		planned = append(planned, plannedStep)
@@ -196,7 +244,9 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		RawInputs:       cloneAnyMap(inputs),
 		SensitiveValues: sensitiveInputValues(spec.Inputs, inputs),
 		Steps:           planned,
+		SkippedSteps:    skippedSteps,
 		CreatedAt:       createdAt,
+		CommandProbes:   commandProbes,
 	}, nil
 }
 
@@ -243,7 +293,13 @@ func (p *TemplatePlanner) requiredInputsOnlyUsedBySkippedSteps(ctx context.Conte
 		// The real resolution reports the error.
 		return nil
 	}
-	evalCtx := EvaluationContext{Inputs: inputs, Resources: resources, System: p.systemFacts()}
+	evalCtx := EvaluationContext{
+		Inputs:           inputs,
+		Resources:        resources,
+		System:           p.systemFacts(),
+		LookPath:         p.LookPath,
+		SystemBinaryDirs: p.SystemBinaryDirs,
+	}
 
 	var running, skipped []TemplateStepSpec
 	for _, step := range steps {
@@ -296,6 +352,27 @@ func (p *TemplatePlanner) systemFacts() map[string]string {
 		facts[key] = value
 	}
 	return facts
+}
+
+func (p *TemplatePlanner) hostPlatformLabel() string {
+	osName := types.CatalogOS()
+	if osName == "" {
+		osName = p.systemFacts()["os"]
+	}
+	if osName == "linux" {
+		detected := types.CatalogPlatform()
+		if (detected.OS == "" || detected.OS == "linux") && detected.Distribution != "" {
+			return "linux/" + detected.Distribution
+		}
+	}
+	return osName
+}
+
+func appNameOrRef(name, ref string) string {
+	if strings.TrimSpace(name) != "" {
+		return name
+	}
+	return ref
 }
 
 func (p *TemplatePlanner) planStep(ctx context.Context, step TemplateStepSpec, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, error) {
@@ -404,6 +481,11 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		if resolved == nil {
 			return result, fmt.Errorf("app ref '%s' resolved to nil", action.Ref)
 		}
+		if strings.TrimSpace(resolved.InstallMethod) == "" && action.Optional {
+			return PlannedStep{}, skippedStepError{
+				reason: fmt.Sprintf("%s has no install option for %s", appNameOrRef(resolved.Name, action.Ref), p.hostPlatformLabel()),
+			}
+		}
 		app = resolved
 	case action.App != nil:
 		appCopy := *action.App
@@ -451,6 +533,9 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 		plugin = name
 		result.Request.Plugin, result.Request.Command, result.Request.Args = name, args[0], args[1:]
+		if minVer := types.PluginCommandMinVersion(app.InstallCommand); minVer != "" {
+			result.Request.MinPluginVersion = minVer
+		}
 	} else if len(result.Request.Args) == 0 {
 		if app.InstallCommand != "" {
 			result.Request.Args = splitInstallCommand(app.InstallCommand)
@@ -718,6 +803,10 @@ func RedactPlanWithSensitiveValues(rawPlan ExecutionPlan) ExecutionPlan {
 			step.App = redactAppConfig(step.App, values)
 		}
 	}
+	for index := range plan.SkippedSteps {
+		plan.SkippedSteps[index].ID = redactString(plan.SkippedSteps[index].ID, values)
+		plan.SkippedSteps[index].Reason = redactString(plan.SkippedSteps[index].Reason, values)
+	}
 	plan.RawInputs = nil
 	plan.SensitiveValues = nil
 	return plan
@@ -897,9 +986,13 @@ func cloneExecutionPlan(source ExecutionPlan) ExecutionPlan {
 	clone.Inputs = cloneAnyMap(source.Inputs)
 	clone.RawInputs = cloneAnyMap(source.RawInputs)
 	clone.SensitiveValues = append([]string(nil), source.SensitiveValues...)
+	clone.CommandProbes = maps.Clone(source.CommandProbes)
 	clone.Steps = make([]PlannedStep, len(source.Steps))
 	for index, step := range source.Steps {
 		clone.Steps[index] = clonePlannedStep(step)
+	}
+	if len(source.SkippedSteps) > 0 {
+		clone.SkippedSteps = append([]SkippedStep(nil), source.SkippedSteps...)
 	}
 	return clone
 }

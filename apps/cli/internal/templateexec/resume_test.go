@@ -170,3 +170,23 @@ var _ = Describe("Resuming persisted runs", func() {
 		Expect(err).To(MatchError(ContainSubstring("predates")))
 	})
 })
+
+var _ = Describe("CompletedSteps", func() {
+	It("keeps a forward step named like a rollback completed and invalidates only real rollback records", func() {
+		store, err := state.OpenBoltStore(filepath.Join(GinkgoT().TempDir(), "runs.db"), 0o600)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(store.Close)
+		ctx := context.Background()
+		Expect(store.CreateRun(ctx, state.TemplateRun{ID: "r", TemplateID: "t", Status: state.RunStatusFailed})).To(Succeed())
+		record := func(id, stepID string) {
+			Expect(store.RecordOperation(ctx, state.OperationRecord{ID: id, RunID: "r", TemplateID: "t", StepID: stepID, Status: state.OperationStatusSucceeded, StartedAt: time.Now()})).To(Succeed())
+		}
+		record("r-001-prepare-rollback", "prepare-rollback")
+		record("r-002-app", "app")
+		record("r-002-app-rollback", "app")
+
+		completed, err := templateexec.CompletedSteps(ctx, store, "r")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(completed).To(Equal(map[string]bool{"prepare-rollback": true, "app": false}))
+	})
+})

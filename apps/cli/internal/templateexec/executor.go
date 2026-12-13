@@ -161,7 +161,10 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	}
 
 	run := state.TemplateRun{
-		Fingerprint: fingerprint, ResumeOf: opts.ResumeRunID, Source: opts.Source,
+		Fingerprint:     fingerprint,
+		CommandProbes:   maps.Clone(plan.CommandProbes),
+		ResumeOf:        opts.ResumeRunID,
+		Source:          opts.Source,
 		ID:              plan.ID,
 		TemplateID:      plan.TemplateID,
 		TemplateVersion: plan.TemplateVersion,

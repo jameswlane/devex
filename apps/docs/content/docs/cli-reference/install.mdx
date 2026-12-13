@@ -362,27 +362,35 @@ The install command reads from these configuration files:
 
 ```yaml
 # ~/.local/share/devex/config/applications/development/docker.yaml
-name: docker
-description: 'Container platform'
+name: Docker
+description: 'Docker Engine on Linux and Docker Desktop on macOS and Windows'
 category: 'Development Tools'
-default: true
-hooks:
-  post_install:
-    - shell: "sudo systemctl enable docker"
-    - shell: "sudo usermod -aG docker $USER"
+default: false
 install:
   - provider: apt
-    platforms: [debian, ubuntu]
+    platforms: [ubuntu]
+    official: true
+    self_updating: true
+    hooks:
+      post_install:
+        - scope: system
+          shell: |
+            if [ -n "${DEVEX_INVOKING_USER:-}" ] && [ "$DEVEX_INVOKING_USER" != "root" ]; then
+              getent group docker >/dev/null || groupadd --system docker
+              usermod -aG docker "$DEVEX_INVOKING_USER"
+            fi
     apt:
-      packages: [docker-ce]
+      packages: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
       sources:
         - name: docker
           uri: https://download.docker.com/linux/ubuntu
-          suites: [noble]
+          suites: ["{codename}"]
           components: [stable]
-          arch: [amd64]
+          arch: [amd64, arm64, armhf, s390x, ppc64el]
           key_url: https://download.docker.com/linux/ubuntu/gpg
           key_fingerprint: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+      options:
+        uninstall_command: docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 ```
 
 ### Environment Configuration
