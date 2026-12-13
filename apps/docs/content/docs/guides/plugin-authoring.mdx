@@ -69,7 +69,7 @@ The CLI (`installers.ProviderBatchPath`, used by `apps/cli/internal/tui/manager_
 
 1. **`batch-install` + `"item"` schema + `add-repository` (`sdk.CommandAddRepository`)**: when some apps in the run must install per app, one `add-repository` call writes every app's package sources first, then one combined `install` call runs (sent `skip_update: true` when the package lists are usable) — today: `apt`.
 2. **`batch-install` + `"item"` schema**: one combined structured `install` call (`mise`, `brew`, `npm`, `pnpm`).
-3. **`batch-install` without the `"item"` schema**: one combined `install` of package names, only when the run has no scheduling barrier, grouped by install scope (`flatpak`).
+3. **`batch-install` without the `"item"` schema**: one combined `install` of package names, only when the run has no scheduling barrier; only apps at the first eligible app's install scope join it, and apps at other scopes install on their own (`flatpak`).
 4. **No `batch-install`**: every app installs on its own (`curlpipe`, `deb`, `appimage`, and all other plugins).
 
 If a provider's plugin is not installed yet, the CLI installs it first to read its `--plugin-info` manifest, so the first run batches the same way later runs do. Per-app eligibility rules (pre-install hooks, run conflicts, and unfinished in-run dependencies) still apply.
