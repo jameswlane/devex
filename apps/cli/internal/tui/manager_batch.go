@@ -503,12 +503,15 @@ func batchProviders(ctx context.Context, apps []types.CrossPlatformApp) map[inst
 // existing scheduling barrier check. The normal lifecycle still runs each
 // app's config files, themes, and post-install hooks.
 func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, allowedApps []types.CrossPlatformApp, homeDir string) error {
+	// Resolve batch paths first: that installs a missing provider plugin, so
+	// the installed-state probe below already sees its item schema and asks
+	// it about its apps, as later runs do.
+	paths := batchProviders(ctx, allowedApps)
 	for name := range InstalledApps(ctx, allowedApps) {
 		if !si.lifecycleUnfinished(name) {
 			si.batch.mark(&si.batch.preinstalled, name)
 		}
 	}
-	paths := batchProviders(ctx, allowedApps)
 	for _, provider := range paths[installers.BatchItemsWithSources] {
 		if err := si.prepareProviderBatch(ctx, allApps, allowedApps, provider); err != nil {
 			return err
