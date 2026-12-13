@@ -113,6 +113,8 @@ var _ = Describe("Provider requirements (#862)", func() {
 		Expect(opt.UninstallCommand()).To(And(
 			ContainSubstring(`$HOME\.local\bin\mise.exe`),
 			ContainSubstring(`$HOME\.local\bin\mise-shim.exe`),
+			ContainSubstring(`Test-Path -LiteralPath $f`),
+			ContainSubstring(`Remove-Item -LiteralPath $f`),
 		))
 
 		wingetApp, err := miseApp.WithChannel("winget")

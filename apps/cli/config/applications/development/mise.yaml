@@ -42,7 +42,8 @@ install:
         uninstall_command: |
           # Remove only the mise binaries; do not run `mise implode`, which deletes installed tools.
           # Skip a binary that is already gone; report one that cannot be removed.
-          "$HOME\.local\bin\mise.exe", "$HOME\.local\bin\mise-shim.exe" | Where-Object { Test-Path $_ } | Remove-Item -Force -ErrorAction Stop
+          # -LiteralPath: a home path with [ ] must not act as a wildcard.
+          foreach ($f in "$HOME\.local\bin\mise.exe", "$HOME\.local\bin\mise-shim.exe") { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction Stop } }
   # Alternative Windows channel: winget package jdx.mise.
   - provider: winget
     platforms: [windows]

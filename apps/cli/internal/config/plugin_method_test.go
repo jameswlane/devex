@@ -57,6 +57,8 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 		Expect(win.UninstallCommand()).To(And(
 			ContainSubstring(`$HOME\.local\bin\mise.exe`),
 			ContainSubstring(`$HOME\.local\bin\mise-shim.exe`),
+			ContainSubstring(`Test-Path -LiteralPath $f`),
+			ContainSubstring(`Remove-Item -LiteralPath $f`),
 		))
 
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
