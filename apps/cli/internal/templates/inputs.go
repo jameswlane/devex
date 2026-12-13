@@ -29,6 +29,21 @@ type InputResolverOptions struct {
 	fileAnswers map[string]any
 }
 
+// WithAnswerFilesLoaded reads AnswerFiles now and returns options that reuse
+// what was read, so planning more than once (such as a resume that also plans
+// against the live host) reads a stream such as /dev/stdin only once.
+func (opts InputResolverOptions) WithAnswerFilesLoaded() (InputResolverOptions, error) {
+	if opts.fileAnswers != nil {
+		return opts, nil
+	}
+	answers, err := loadAnswerFiles(opts.AnswerFiles)
+	if err != nil {
+		return opts, err
+	}
+	opts.fileAnswers = answers
+	return opts, nil
+}
+
 type InputPromptFunc func(ctx context.Context, key string, input TemplateInput) (any, error)
 
 func ResolveInputs(ctx context.Context, spec TemplateSpec, opts InputResolverOptions) (map[string]any, error) {

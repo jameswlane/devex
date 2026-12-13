@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -692,6 +693,43 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 		Entry("Debian 12", "debian", "12", "https://download.docker.com/linux/debian"),
 	)
 
+	DescribeTable("keeps a working Docker Desktop on macOS instead of installing the catalog Docker over it",
+		func(templateID string, answers []string) {
+			DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+			settings := loadEmbeddedDockerSettings()
+			planFor := func(present ...string) *templates.ExecutionPlan {
+				planner := templates.TemplatePlanner{
+					Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
+					AppResolver:     templates.NewAppResolver(settings.GetApplicationByName),
+					PluginAvailable: allPluginsAvailable,
+					System:          map[string]string{"os": "darwin"},
+					LookPath: func(file string) (string, error) {
+						if slices.Contains(present, file) {
+							return "/usr/local/bin/" + file, nil
+						}
+						return "", exec.ErrNotFound
+					},
+				}
+				plan, err := planner.Plan(context.Background(), templateID, templates.PlanOptions{
+					Action:       templates.LifecycleInstall,
+					InputOptions: templates.InputResolverOptions{Answers: answers, NonInteractive: true},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				return plan
+			}
+
+			// Docker Desktop runs dockerd in its VM; only the docker CLI is on the host.
+			desktop := planFor("docker")
+			Expect(stepIDs(desktop)).NotTo(ContainElement("docker-catalog"))
+			Expect(stepIDs(desktop)).To(ContainElement("docker-engine"))
+
+			Expect(stepIDs(planFor())).To(ContainElement("docker-catalog"))
+		},
+		Entry("databases", "databases", []string{"databases=postgres"}),
+		Entry("factorio-server", "factorio-server", nil),
+		Entry("server-stack", "server-stack", nil),
+	)
+
 	It("skips the catalog step by condition and keeps docker-engine on pinned Ubuntu when dockerd is present", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
@@ -733,6 +771,9 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 	})
 
 	It("skips docker-catalog on Debian when LookPath misses PATH but dockerd exists in an sbin directory", func() {
+		if runtime.GOOS == "windows" {
+			Skip("the sbin fallback is never searched on a Windows host")
+		}
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
 			OS:           "linux",
@@ -762,7 +803,7 @@ var _ = Describe("Docker catalog and readiness steps in shipped templates", func
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stepIDs(plan)).To(Equal([]string{"docker-engine", "postgres"}))
 		Expect(plan.SkippedSteps).To(BeEmpty())
-		Expect(plan.CommandProbes).To(Equal(map[string]bool{"dockerd": true}))
+		Expect(plan.CommandProbes).To(Equal(map[string]bool{"dockerd": true, "docker": false}))
 
 		engineStep := plannedStep(plan, "docker-engine")
 		Expect(engineStep.DependsOn).To(BeEmpty())

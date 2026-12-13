@@ -33,7 +33,8 @@ pre-commit:
       glob: '*.go'
       run: |
         pkgs=$(echo {staged_files} | xargs -n1 dirname | sort -u | awk '{print ($1 == "." ? "." : "./" $1)}')
-        golangci-lint run --fix $pkgs
+        # e2e specs build only with the e2e tag; no package excludes it.
+        golangci-lint run --fix --build-tags=e2e $pkgs
     plugin-go-fmt:
       root: 'packages/'
       glob: '**/*.go'

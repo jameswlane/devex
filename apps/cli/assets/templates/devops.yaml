@@ -86,6 +86,7 @@ lifecycle:
     - id: docker-catalog
       order: 5
       description: Install Docker Engine from the DevEx catalog
+      idempotent: true
       if: contains(inputs.tools, "docker") && platform("linux") && !command_exists("dockerd")
       app:
         ref: Docker

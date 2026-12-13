@@ -87,7 +87,14 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 			AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
 			LookPath:    templates.ReplayLookPath(run.CommandProbes, resumeCommandLookPath),
 		}
-		plan, err := planner.Plan(cmd.Context(), source, templates.PlanOptions{Action: run.Action, InputOptions: templates.InputResolverOptions{Answers: answers, AnswerFiles: answerFiles, NonInteractive: true}})
+		// Both plans below share answers read once, so an answer file such as
+		// /dev/stdin is not read twice.
+		inputOptions, err := templates.InputResolverOptions{Answers: answers, AnswerFiles: answerFiles, NonInteractive: true}.WithAnswerFilesLoaded()
+		if err != nil {
+			return err
+		}
+		planOptions := templates.PlanOptions{Action: run.Action, InputOptions: inputOptions}
+		plan, err := planner.Plan(cmd.Context(), source, planOptions)
 		if err != nil {
 			return err
 		}
@@ -98,7 +105,7 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 		if fingerprint != run.Fingerprint {
 			return fmt.Errorf("configuration/plan fingerprint differs from run %s; restore the original configuration and answers or start a new install", run.ID)
 		}
-		if err := checkReplayedProbes(cmd.Context(), store, run, planner, source, *plan, templates.PlanOptions{Action: run.Action, InputOptions: templates.InputResolverOptions{Answers: answers, AnswerFiles: answerFiles, NonInteractive: true}}); err != nil {
+		if err := checkReplayedProbes(cmd.Context(), store, run, planner, source, *plan, planOptions); err != nil {
 			return err
 		}
 		resumeProvider := provider
@@ -152,9 +159,12 @@ func checkReplayedProbes(ctx context.Context, store state.StateStore, run *state
 		return err
 	}
 	for _, step := range replayed.Steps {
-		if !livePlanned[step.ID] && !completed[step.ID] {
-			return fmt.Errorf("the host changed since run %s started: step %s has not run and would no longer be planned (a command its condition checks is now present or gone); start a new install instead of resuming", run.ID, step.ID)
+		// Only a completed idempotent step is inherited; resume runs every
+		// other step again.
+		if livePlanned[step.ID] || (completed[step.ID] && step.Idempotent) {
+			continue
 		}
+		return fmt.Errorf("the host changed since run %s started: step %s would run again but the live host would no longer plan it (a command its condition checks is now present or gone); start a new install instead of resuming", run.ID, step.ID)
 	}
 	return nil
 }

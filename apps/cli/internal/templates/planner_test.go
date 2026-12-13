@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -1006,6 +1007,9 @@ var _ = Describe("Template Runtime Planner", func() {
 	})
 
 	It("finds executables in injected system binary directories after LookPath fails, except on Windows", func() {
+		if runtime.GOOS == "windows" {
+			Skip("the sbin fallback is never searched on a Windows host")
+		}
 		sbinDir := GinkgoT().TempDir()
 		dockerdPath := filepath.Join(sbinDir, "dockerd")
 		Expect(os.WriteFile(dockerdPath, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
@@ -1075,6 +1079,42 @@ var _ = Describe("Template Runtime Planner", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(gotGit).To(Equal("/usr/sbin/git"))
 		Expect(fallbackCalls).To(Equal([]string{"git"}))
+	})
+
+	It("plans twice from answer files read once, as resume does with --answer-file /dev/stdin", func() {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "template.yaml")
+		Expect(os.WriteFile(path, []byte(`schema_version: devex.template/v1
+id: needs-mode
+name: Needs Mode
+version: 1.0.0
+inputs:
+  mode:
+    type: text
+    required: true
+lifecycle:
+  install:
+    - id: app
+      plugin:
+        name: package-manager-docker
+        command: install
+        args:
+          - redis:7
+`), 0o600)).To(Succeed())
+		answerFile := filepath.Join(dir, "answers.yaml")
+		Expect(os.WriteFile(answerFile, []byte("mode: fast\n"), 0o600)).To(Succeed())
+
+		options, err := templates.InputResolverOptions{AnswerFiles: []string{answerFile}, NonInteractive: true}.WithAnswerFilesLoaded()
+		Expect(err).NotTo(HaveOccurred())
+		// A stream can be read only once; a deleted file stands in for it.
+		Expect(os.Remove(answerFile)).To(Succeed())
+
+		planner := templates.TemplatePlanner{Manager: templates.NewTemplateManager(GinkgoT().TempDir())}
+		for range 2 {
+			plan, err := planner.Plan(context.Background(), path, templates.PlanOptions{Action: templates.LifecycleInstall, InputOptions: options})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.Inputs).To(HaveKeyWithValue("mode", "fast"))
+		}
 	})
 })
 

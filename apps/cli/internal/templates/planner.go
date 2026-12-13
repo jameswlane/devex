@@ -161,11 +161,11 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 	if opts.Action != LifecycleInstall {
 		inputOptions.NotRequired = requiredInputsUnusedBy(*spec, steps)
 	} else {
-		answers, err := loadAnswerFiles(inputOptions.AnswerFiles)
+		loaded, err := inputOptions.WithAnswerFilesLoaded()
 		if err != nil {
 			return nil, nil, err
 		}
-		inputOptions.fileAnswers = answers
+		inputOptions = loaded
 		notRequired := map[string]bool{}
 		for key := range p.requiredInputsOnlyUsedBySkippedSteps(ctx, *spec, steps, inputOptions, opts.KnownResources) {
 			notRequired[key] = true

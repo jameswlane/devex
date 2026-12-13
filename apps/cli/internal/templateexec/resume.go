@@ -59,12 +59,24 @@ func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map
 	if err != nil {
 		return nil, err
 	}
+	ids := make(map[string]bool, len(ops))
 	for _, op := range ops {
-		completed[op.StepID] = op.Status == state.OperationStatusSucceeded
+		ids[op.ID] = true
+	}
+	// A rollback record's ID is its forward operation's ID plus "-rollback";
+	// a forward step that is merely named like "prepare-rollback" is not one.
+	isRollback := func(op state.OperationRecord) bool {
+		forward, ok := strings.CutSuffix(op.ID, "-rollback")
+		return ok && ids[forward]
+	}
+	for _, op := range ops {
+		if !isRollback(op) {
+			completed[op.StepID] = op.Status == state.OperationStatusSucceeded
+		}
 	}
 	// Rollback invalidates completion evidence, even when an operation succeeded.
 	for _, op := range ops {
-		if strings.HasSuffix(op.ID, "-rollback") {
+		if isRollback(op) {
 			completed[op.StepID] = false
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
@@ -62,6 +63,9 @@ var _ = Describe("Docker Engine apt-family handling", func() {
 	})
 
 	It("starts a stopped Debian Docker engine when dockerd exists only in an sbin directory", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Windows has no sbin directories to search")
+		}
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "docker", "systemctl", "id", "getent", "groupadd", "usermod")
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
 		recorder.Script("id", []string{"-nG", "devex-test-user"}, sdktest.Response{Stdout: "devex-test-user sudo\n"})
@@ -109,6 +113,9 @@ var _ = Describe("Docker Engine apt-family handling", func() {
 	})
 
 	It("recognizes an sbin dockerd during remove-engine when docker-ce is not installed", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Windows has no sbin directories to search")
+		}
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query")
 		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching docker-ce\n"})
 

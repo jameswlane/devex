@@ -23,6 +23,9 @@ import (
 	"github.com/spf13/viper"
 )
 
+// The resumable-docker templates below install a package no host has: the
+// executor skips a single-package apt step whose package dpkg already lists,
+// and CI runners ship docker-ce.
 type resumeFakePluginExecutor struct {
 	calls           []string
 	failOn          string
@@ -149,7 +152,7 @@ var _ = Describe("Run resume command", func() {
 			},
 		})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(initialPlan.CommandProbes).To(Equal(map[string]bool{"dockerd": false}))
+		Expect(initialPlan.CommandProbes).To(Equal(map[string]bool{"dockerd": false, "docker": false}))
 
 		store, err := openTemplateStateStore()
 		Expect(err).NotTo(HaveOccurred())
@@ -167,7 +170,7 @@ var _ = Describe("Run resume command", func() {
 
 		persisted, err := store.GetRun(context.Background(), initialResult.RunID)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(persisted.CommandProbes).To(Equal(map[string]bool{"dockerd": false}))
+		Expect(persisted.CommandProbes).To(Equal(map[string]bool{"dockerd": false, "docker": false}))
 		Expect(store.Close()).To(Succeed())
 
 		// Now resume with dockerd present on the host: replanning must replay
@@ -218,7 +221,7 @@ var _ = Describe("Run resume command", func() {
 		}
 		Expect(resumed.ResumeOf).To(Equal(initialResult.RunID))
 		Expect(resumed.Fingerprint).To(Equal(persisted.Fingerprint))
-		Expect(resumed.CommandProbes).To(Equal(map[string]bool{"dockerd": false}))
+		Expect(resumed.CommandProbes).To(Equal(map[string]bool{"dockerd": false, "docker": false}))
 		Expect(resumed.Status).To(Equal(state.RunStatusSucceeded))
 	})
 
@@ -240,7 +243,7 @@ lifecycle:
         name: package-manager-apt
         command: install
         args:
-          - docker-ce
+          - devex-test-resume-engine
     - id: deploy-app
       order: 10
       depends_on:
@@ -308,11 +311,12 @@ lifecycle:
 		Expect(fakeExec.calls).To(Equal([]string{"package-manager-docker:install"}))
 	})
 
-	It("refuses to resume when a pending step's command_exists check changed on the host", func() {
-		homeDir := GinkgoT().TempDir()
-		testhelper.SetProfileEnv(GinkgoT(), homeDir)
-		templatePath := filepath.Join(GinkgoT().TempDir(), "resumable-docker.yaml")
-		Expect(os.WriteFile(templatePath, []byte(`schema_version: devex.template/v1
+	DescribeTable("refuses to resume when a command_exists check changed under a step that would run again",
+		func(failOn string) {
+			homeDir := GinkgoT().TempDir()
+			testhelper.SetProfileEnv(GinkgoT(), homeDir)
+			templatePath := filepath.Join(GinkgoT().TempDir(), "resumable-docker.yaml")
+			Expect(os.WriteFile(templatePath, []byte(`schema_version: devex.template/v1
 id: resumable-docker
 name: Resumable Docker
 version: 1.0.0
@@ -325,7 +329,7 @@ lifecycle:
         name: package-manager-apt
         command: install
         args:
-          - docker-ce
+          - devex-test-resume-engine
     - id: deploy-app
       order: 10
       plugin:
@@ -335,52 +339,56 @@ lifecycle:
           - redis:7
 `), 0o600)).To(Succeed())
 
-		dockerdPresent := false
-		hostLookPath := func(file string) (string, error) {
-			if file == "dockerd" && dockerdPresent {
-				return "/usr/sbin/dockerd", nil
+			dockerdPresent := false
+			hostLookPath := func(file string) (string, error) {
+				if file == "dockerd" && dockerdPresent {
+					return "/usr/sbin/dockerd", nil
+				}
+				return "", exec.ErrNotFound
 			}
-			return "", exec.ErrNotFound
-		}
-		planner := templates.TemplatePlanner{Manager: templates.NewTemplateManager(homeDir), LookPath: hostLookPath}
-		initialPlan, err := planner.Plan(context.Background(), templatePath, templates.PlanOptions{
-			Action:       templates.LifecycleInstall,
-			InputOptions: templates.InputResolverOptions{NonInteractive: true},
-		})
-		Expect(err).NotTo(HaveOccurred())
+			planner := templates.TemplatePlanner{Manager: templates.NewTemplateManager(homeDir), LookPath: hostLookPath}
+			initialPlan, err := planner.Plan(context.Background(), templatePath, templates.PlanOptions{
+				Action:       templates.LifecycleInstall,
+				InputOptions: templates.InputResolverOptions{NonInteractive: true},
+			})
+			Expect(err).NotTo(HaveOccurred())
 
-		// The run stops at docker-catalog, before it installs anything.
-		store, err := openTemplateStateStore()
-		Expect(err).NotTo(HaveOccurred())
-		fakeExec := &resumeFakePluginExecutor{failOn: "package-manager-apt:install"}
-		rt := templateexec.NewExecutionRuntime(store, fakeExec)
-		initialResult, err := rt.Execute(context.Background(), *initialPlan, templateexec.ExecuteOptions{Concurrency: 1, Source: templatePath})
-		Expect(err).To(MatchError(ContainSubstring("simulated failure")))
-		Expect(store.Close()).To(Succeed())
+			store, err := openTemplateStateStore()
+			Expect(err).NotTo(HaveOccurred())
+			fakeExec := &resumeFakePluginExecutor{failOn: failOn}
+			rt := templateexec.NewExecutionRuntime(store, fakeExec)
+			initialResult, err := rt.Execute(context.Background(), *initialPlan, templateexec.ExecuteOptions{Concurrency: 1, Source: templatePath})
+			Expect(err).To(MatchError(ContainSubstring("simulated failure")))
+			Expect(store.Close()).To(Succeed())
 
-		// The user then installs another Docker engine (such as docker.io).
-		dockerdPresent = true
+			// The user then installs another Docker engine (such as docker.io).
+			dockerdPresent = true
 
-		templateResolverTestMu.Lock()
-		DeferCleanup(templateResolverTestMu.Unlock)
-		oldLookPath := resumeCommandLookPath
-		oldResolver := templatePluginExecutorResolver
-		resumeCommandLookPath = hostLookPath
-		fakeExec.failOn = ""
-		fakeExec.calls = nil
-		templatePluginExecutorResolver = func(_ pluginBootstrapProvider) (templateexec.PluginExecutor, error) {
-			return fakeExec, nil
-		}
-		DeferCleanup(func() {
-			resumeCommandLookPath = oldLookPath
-			templatePluginExecutorResolver = oldResolver
-		})
+			templateResolverTestMu.Lock()
+			DeferCleanup(templateResolverTestMu.Unlock)
+			oldLookPath := resumeCommandLookPath
+			oldResolver := templatePluginExecutorResolver
+			resumeCommandLookPath = hostLookPath
+			fakeExec.failOn = ""
+			fakeExec.calls = nil
+			templatePluginExecutorResolver = func(_ pluginBootstrapProvider) (templateexec.PluginExecutor, error) {
+				return fakeExec, nil
+			}
+			DeferCleanup(func() {
+				resumeCommandLookPath = oldLookPath
+				templatePluginExecutorResolver = oldResolver
+			})
 
-		dummyBootstrap := func() *bootstrap.PluginBootstrap { return &bootstrap.PluginBootstrap{} }
-		resumeCmd := newRunsResumeCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{}, dummyBootstrap)
-		resumeCmd.SetOut(&bytes.Buffer{})
-		resumeCmd.SetArgs([]string{initialResult.RunID})
-		Expect(resumeCmd.Execute()).To(MatchError(ContainSubstring("step docker-catalog has not run and would no longer be planned")))
-		Expect(fakeExec.calls).To(BeEmpty())
-	})
+			dummyBootstrap := func() *bootstrap.PluginBootstrap { return &bootstrap.PluginBootstrap{} }
+			resumeCmd := newRunsResumeCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{}, dummyBootstrap)
+			resumeCmd.SetOut(&bytes.Buffer{})
+			resumeCmd.SetArgs([]string{initialResult.RunID})
+			Expect(resumeCmd.Execute()).To(MatchError(ContainSubstring("step docker-catalog would run again but the live host would no longer plan it")))
+			Expect(fakeExec.calls).To(BeEmpty())
+		},
+		Entry("docker-catalog failed before it installed anything", "package-manager-apt:install"),
+		// A completed step without idempotent: true is not inherited: resume
+		// would install it again over the engine the user installed.
+		Entry("docker-catalog completed but is not idempotent", "package-manager-docker:install"),
+	)
 })

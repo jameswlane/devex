@@ -144,7 +144,7 @@ Supported condition helpers:
 - `exists(value)`
 - `platform(os)`
 - `has_resource(step_id)`
-- `command_exists("name")`: takes a quoted command name (not an input reference). True when `name` is found on `PATH` at plan time, or (on non-Windows hosts, for bare command names) in `/usr/local/sbin`, `/usr/sbin`, or `/sbin`. Recorded probe results are saved with the run and replayed by `devex runs resume`, so a command the interrupted run installed itself does not invalidate its plan fingerprint. If the live host would no longer plan a step that has not run yet, resume refuses and asks for a new install.
+- `command_exists("name")`: takes a quoted command name (not an input reference). True when `name` is found on `PATH` at plan time, or (on non-Windows hosts, for bare command names) in `/usr/local/sbin`, `/usr/sbin`, or `/sbin`. Recorded probe results are saved with the run and replayed by `devex runs resume`, so a command the interrupted run installed itself does not invalidate its plan fingerprint. Resume runs every step again except completed steps marked `idempotent: true`, which it inherits. If the live host would no longer plan a step that would run again, resume refuses and asks for a new install.
 - boolean operators: `&&`, `||`, `!`
 
 Interpolation supports:
@@ -242,7 +242,9 @@ lifecycle:
   install:
     - id: docker-catalog
       order: 5
-      if: (contains(inputs.databases, "postgres") || contains(inputs.databases, "redis")) && !command_exists("dockerd")
+      idempotent: true
+      # Docker Desktop on macOS and Windows runs dockerd in its VM, so only `docker` is on the host.
+      if: (contains(inputs.databases, "postgres") || contains(inputs.databases, "redis")) && !command_exists("dockerd") && (platform("linux") || !command_exists("docker"))
       app:
         ref: Docker
         optional: true

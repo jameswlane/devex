@@ -40,9 +40,15 @@ var _ = Describe("Docker catalog install lifecycle", Ordered, Label("destructive
 			"install", "--non-interactive", "--config", config)
 		Expect(err).NotTo(HaveOccurred(), "Docker install failed:\n%s", output)
 		Expect(output).To(ContainSubstring("Log out and log back in"))
-		source, err := os.ReadFile("/etc/apt/sources.list.d/docker.list")
+		// The apt provider writes a deb822 source with a pinned keyring.
+		source, err := os.ReadFile("/etc/apt/sources.list.d/docker.sources")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(source)).To(ContainSubstring("https://download.docker.com/linux/debian bookworm stable"))
+		Expect(string(source)).To(And(
+			MatchRegexp(`(?m)^URIs: https://download\.docker\.com/linux/debian$`),
+			MatchRegexp(`(?m)^Suites: bookworm$`),
+			MatchRegexp(`(?m)^Components: stable$`),
+			MatchRegexp(`(?m)^Signed-By: `),
+		))
 		for _, pkg := range []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"} {
 			dpkgInstalled(pkg, "docker", "--version")(home)
 		}
