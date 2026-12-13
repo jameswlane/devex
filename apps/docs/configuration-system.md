@@ -99,8 +99,6 @@ name: Node.js
 description: Node.js runtime
 category: Programming Languages
 default: false
-depends_on:
-  - mise
 install:
   - provider: mise
     mise:

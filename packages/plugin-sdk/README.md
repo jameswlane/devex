@@ -22,7 +22,7 @@ DevEx communicates with standalone plugin executables (`devex-plugin-<name>`) us
 
 ### Transport
 
-- **Manifest and schema inspection**: `<plugin> --plugin-info` prints the plugin's `sdk.PluginInfo` JSON manifest (`api_version: 2`, `provides`, `roles`, `requires`, `schemas`, `commands`, `supports_describe`, privilege declarations, and metadata) to stdout. `<plugin> --schema` prints the generated JSON Schema document to stdout.
+- **Manifest and schema inspection**: `<plugin> --plugin-info` prints the plugin's `sdk.PluginInfo` JSON manifest (`api_version: 2`, `provides`, `roles`, `requires` (catalog app names that install the plugin's own tool, which DevEx plans before any option using the provider; names that aren't catalog apps count as native packages and are left out of plans), `schemas`, `commands`, `supports_describe`, privilege declarations, and metadata) to stdout. `<plugin> --schema` prints the generated JSON Schema document to stdout.
 - **Request/response files**: For every command run, the CLI creates a private temporary run directory (`0700`) with two `0600` files — `request.json` and an empty `events.ndjson` — and invokes:
   ```sh
   <plugin> --request <dir>/request.json --response <dir>/events.ndjson

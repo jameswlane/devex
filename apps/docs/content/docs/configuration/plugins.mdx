@@ -86,6 +86,10 @@ plugins:
     global_dir: ~/.local/share/pnpm
 ```
 
+These requirements come from each plugin's manifest `requires`, so a catalog
+entry using the provider doesn't list them in `depends_on`. DevEx plans them
+first and skips the ones already installed.
+
 `registry` is annotated with `x-devex-source: url` so organization policy can
 allow or deny custom registries. `global_dir` sets the global installation
 prefix (`--prefix` / `npm_config_prefix` for npm; `--global-dir` / `PNPM_HOME`
