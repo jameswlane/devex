@@ -302,7 +302,7 @@ Direct-download options put `url` and `verification` directly in the provider se
 
 - `curlpipe`: `url`, `verification`, `installed_binary`, and `destination`. For an install script, `destination` is where DevEx looks for `installed_binary`. A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256` or `signature_url`; it can also set `extract_path`. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`, and `installed_binary` can be an absolute path inside it.
 - `deb`: `packages`, `url` and `verification`. `devex uninstall` removes the `packages` names with `dpkg`.
-- `appimage`: `url`, `installed_binary` and `verification`. Without `installed_binary`, the AppImage is named after the first `packages` entry, then the application name. That name must be a valid file name (an application name with spaces fails), so set `installed_binary` explicitly.
+- `appimage`: `url`, `installed_binary` and `verification`. Without `installed_binary`, the AppImage is named after the first `packages` entry, then the application name. The name must start with a letter or digit and contain only letters, digits, `.`, `_` and `-` (an application name with spaces fails), so set `installed_binary` explicitly.
 - `verification`: `policy` (`optional` default or `required`), `sha256`, `signature_url`, `public_key` (local path), and `fingerprint`. See [DOWNLOAD_VERIFICATION.md](https://github.com/jameswlane/devex/blob/main/packages/plugin-sdk/DOWNLOAD_VERIFICATION.md) for the full verification contract.
 
 ```yaml
