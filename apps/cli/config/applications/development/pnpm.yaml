@@ -18,6 +18,8 @@ install:
     scope: user
     curlpipe:
       url: https://get.pnpm.io/install.sh
+      # pnpm setup links pnpm into $PNPM_HOME/bin, so status finds it before PATH is reloaded.
+      destination: ~/.local/share/pnpm/bin
       installed_binary: pnpm
       options:
         uninstall_command: rm -rf "${PNPM_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/pnpm}"
@@ -30,6 +32,7 @@ install:
     scope: user
     curlpipe:
       url: https://get.pnpm.io/install.sh
+      destination: ~/Library/pnpm/bin
       installed_binary: pnpm
       options:
         uninstall_command: if [ -n "${PNPM_HOME:-}" ]; then rm -rf "$PNPM_HOME"; elif [ -n "${XDG_DATA_HOME:-}" ]; then rm -rf "$XDG_DATA_HOME/pnpm"; else rm -rf "$HOME/Library/pnpm"; fi
@@ -41,6 +44,7 @@ install:
     scope: user
     curlpipe:
       url: https://get.pnpm.io/install.ps1
+      destination: ~/AppData/Local/pnpm/bin
       installed_binary: pnpm
       options:
         uninstall_command: |

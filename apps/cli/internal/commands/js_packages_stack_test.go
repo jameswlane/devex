@@ -92,15 +92,18 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 		repo = mocks.NewMockRepository()
 	})
 
-	It("picks pnpm and requires the pnpm catalog app when stack sets js-packages: pnpm", func() {
+	It("picks pnpm and requires the pnpm catalog app and Node.js when stack sets js-packages: pnpm", func() {
 		writeUserConfig("stack:\n  js-packages: pnpm\n  default: [official]\n")
 
 		chosen, order := plan("TypeScript")
 		Expect(chosen).To(HaveKeyWithValue("TypeScript", "pnpm"))
 		Expect(chosen).To(HaveKeyWithValue("pnpm", "curlpipe"))
-		Expect(chosen).NotTo(HaveKey("Node.js"))
+		// Global JS CLIs pnpm installs run on node, which standalone pnpm does
+		// not put on PATH.
+		Expect(chosen).To(HaveKeyWithValue("Node.js", "mise"))
 		Expect(slices.Index(order, "pnpm")).To(BeNumerically(">=", 0))
 		Expect(slices.Index(order, "pnpm")).To(BeNumerically("<", slices.Index(order, "TypeScript")))
+		Expect(slices.Index(order, "Node.js")).To(BeNumerically("<", slices.Index(order, "TypeScript")))
 	})
 
 	It("picks npm and requires Node.js when stack sets js-packages: npm", func() {

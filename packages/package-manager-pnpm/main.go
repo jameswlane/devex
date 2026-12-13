@@ -25,7 +25,7 @@ func NewPNPMPlugin() *PNPMPlugin {
 		Tags:        []string{"package-manager", "pnpm", "javascript", "nodejs", "js-packages", "cross-platform"},
 		Provides:    []string{"pnpm"},
 		Roles:       []string{"js-packages"},
-		Requires:    []string{"pnpm"},
+		Requires:    []string{"pnpm", "Node.js"},
 		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{

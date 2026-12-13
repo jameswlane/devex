@@ -3,7 +3,9 @@
 Choose `pnpm` for the `js-packages` role to install global JavaScript CLIs with
 `pnpm add -g`. Its manifest requires the
 [**pnpm** catalog entry](../../apps/cli/config/applications/development/pnpm.yaml),
-which installs pnpm through its official standalone installer for your platform.
+which installs pnpm through its official standalone installer for your platform,
+and the **Node.js** catalog entry, because the CLIs pnpm installs run on `node`
+and standalone pnpm does not put `node` on your `PATH`.
 
 ```yaml
 stack:

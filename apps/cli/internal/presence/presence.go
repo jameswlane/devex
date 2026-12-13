@@ -30,31 +30,7 @@ func BinaryInstalled(opt types.InstallOption) bool {
 	}
 	var dirs []string
 	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs,
-			filepath.Join(home, ".local", "bin"),
-			filepath.Join(home, "bin"),
-			filepath.Join(home, ".local", "share", name, "bin"),
-			filepath.Join(home, ".local", "share", name),
-		)
-		if runtime.GOOS == "darwin" {
-			dirs = append(dirs, filepath.Join(home, "Library", name, "bin"), filepath.Join(home, "Library", name))
-		}
-		if runtime.GOOS == "windows" {
-			dirs = append(dirs, filepath.Join(home, "AppData", "Local", name, "bin"), filepath.Join(home, "AppData", "Local", name))
-		}
-	}
-	if xdgData := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdgData != "" {
-		dirs = append(dirs, filepath.Join(xdgData, name, "bin"), filepath.Join(xdgData, name))
-	}
-	if runtime.GOOS == "windows" {
-		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
-			dirs = append(dirs, filepath.Join(localAppData, name, "bin"), filepath.Join(localAppData, name))
-		}
-	}
-	if name == "pnpm" {
-		if pnpmHome := strings.TrimSpace(os.Getenv("PNPM_HOME")); pnpmHome != "" {
-			dirs = append(dirs, filepath.Join(pnpmHome, "bin"), pnpmHome)
-		}
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
 	}
 	for _, step := range opt.Hooks.PostInstall {
 		for _, dir := range step.Path {
@@ -84,7 +60,7 @@ func hasExecutableInDir(dir, name string) bool {
 }
 
 func isExecutable(path string) bool {
-	info, err := os.Stat(path) // #nosec G703 -- read-only executable presence check in configured/standard user bin directories
+	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}

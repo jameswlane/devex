@@ -38,14 +38,12 @@ func loadProviderIndex() (map[string]sdk.PluginMetadata, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths := sdk.PathsForHome(identity.HomeDir)
-	cacheDir := filepath.Join(paths.Cache, "plugins")
+	cacheDir := filepath.Join(sdk.PathsForHome(identity.HomeDir).Cache, "plugins")
 	cached := readCachedRegistry(cacheDir)
-	installed := readInstalledPlugins(paths.Plugins())
 	usable := len(providers.Build(cached.Plugins, nil)) > 0
 	if viper.GetBool("offline") || viper.GetBool("skip-plugin-download") ||
 		(usable && time.Since(cached.LastUpdated) < providerIndexMaxAge) {
-		return mergeProviderManifests(cached.Plugins, installed), nil
+		return cached.Plugins, nil
 	}
 	client, err := sdk.NewRegistryClient(sdk.RegistryConfig{
 		BaseURL: GetRegistryURL(),
@@ -57,67 +55,13 @@ func loadProviderIndex() (map[string]sdk.PluginMetadata, error) {
 		defer cancel()
 		var registry *sdk.PluginRegistry
 		if registry, err = client.GetRegistry(ctx); err == nil {
-			return mergeProviderManifests(registry.Plugins, installed), nil
+			return registry.Plugins, nil
 		}
 	}
-	if usable || len(installed) > 0 {
-		return mergeProviderManifests(cached.Plugins, installed), nil
+	if usable {
+		return cached.Plugins, nil
 	}
 	return cached.Plugins, err
-}
-
-// readInstalledPlugins inspects plugin executables already present in pluginDir
-// without creating directories or writing files, so planning and
-// --skip-plugin-download see installed providers' roles and requirements before
-// PluginBootstrap.Initialize runs.
-func readInstalledPlugins(pluginDir string) map[string]sdk.PluginMetadata {
-	if pluginDir == "" {
-		return nil
-	}
-	info, err := os.Stat(pluginDir)
-	if err != nil || !info.IsDir() {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), providerIndexTimeout)
-	defer cancel()
-	return sdk.NewExecutableManager(pluginDir).ListPluginsWithContext(ctx)
-}
-
-func mergeProviderManifests(index, installed map[string]sdk.PluginMetadata) map[string]sdk.PluginMetadata {
-	if len(installed) == 0 {
-		return index
-	}
-	merged := make(map[string]sdk.PluginMetadata, len(index)+len(installed))
-	for name, metadata := range index {
-		if metadata.Name != "" {
-			name = metadata.Name
-		}
-		merged[name] = metadata
-	}
-	for name, metadata := range installed {
-		if metadata.Name != "" {
-			name = metadata.Name
-		}
-		if registry, ok := merged[name]; ok {
-			if metadata.Type == "" {
-				metadata.Type = registry.Type
-			}
-			if len(metadata.Platforms) == 0 {
-				metadata.Platforms = registry.Platforms
-			}
-			if len(metadata.Provides) == 0 {
-				metadata.Provides = registry.Provides
-			}
-			if len(metadata.Roles) == 0 {
-				metadata.Roles = registry.Roles
-			}
-			if len(metadata.Requires) == 0 {
-				metadata.Requires = registry.Requires
-			}
-		}
-		merged[name] = metadata
-	}
-	return merged
 }
 
 // readCachedRegistry reads the registry index cache, whatever its age: an old

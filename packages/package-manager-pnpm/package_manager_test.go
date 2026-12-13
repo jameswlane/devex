@@ -32,7 +32,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(info.Name).To(Equal("package-manager-pnpm"))
 			Expect(info.Provides).To(Equal([]string{"pnpm"}))
 			Expect(info.Roles).To(Equal([]string{"js-packages"}))
-			Expect(info.Requires).To(Equal([]string{"pnpm"}))
+			Expect(info.Requires).To(Equal([]string{"pnpm", "Node.js"}))
 			Expect(info.Schemas).To(ConsistOf("item", "settings"))
 			Expect(info.SupportsDescribe).To(BeTrue())
 		})

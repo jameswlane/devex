@@ -35,6 +35,7 @@ roles:
   - js-packages
 requires:
   - pnpm
+  - Node.js
 schemas:
   - item
   - settings

@@ -291,7 +291,7 @@ install:
       package: typescript
 ```
 
-When `stack.js-packages` is set to `npm`, DevEx selects the `npm` option and installs `Node.js` first; when set to `pnpm`, DevEx selects the `pnpm` option and installs `pnpm` via its official standalone installer first. Both providers run at user level without `sudo`, support `devex upgrade` and `devex uninstall`, and accept `registry` and `global_dir` under `plugins.package-manager-npm` or `plugins.package-manager-pnpm`.
+When `stack.js-packages` is set to `npm`, DevEx selects the `npm` option and installs `Node.js` first; when set to `pnpm`, DevEx selects the `pnpm` option and installs `Node.js` and `pnpm` (via its official standalone installer) first. Both providers run at user level without `sudo`, support `devex upgrade` and `devex uninstall`, and accept `registry` and `global_dir` under `plugins.package-manager-npm` or `plugins.package-manager-pnpm`.
 
 ### Plugin steps
 
