@@ -82,6 +82,10 @@ plugins:
     user: true
 ```
 
+`user: true` (or `scope: user` on the catalog install option) runs installs as the invoking
+user. Otherwise installs run as root: on Linux, `devex install` in a terminal asks for your
+`sudo` password once before it starts, and macOS shows its own administrator prompt.
+
 `url`, `signature_url`, and the `packages` and `id` an item without a `url` is
 downloaded from are annotated `x-devex-source: url` and
 `public_key` `x-devex-source: key`, so a configuration's trusted scripts and
