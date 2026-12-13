@@ -406,10 +406,13 @@ func (p *BrewPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, 
 		return nil, err
 	}
 
-	addedTaps, err := p.ensureTaps(ctx, cc, settings, resolved)
+	// Keep the tap ownership lock until the installs finish, so a concurrent
+	// uninstall cannot untap a DevEx-owned tap these packages still need.
+	addedTaps, unlockTaps, err := p.lockTapsForInstall(ctx, cc, settings, resolved)
 	if err != nil {
 		return nil, err
 	}
+	defer unlockTaps()
 
 	for _, group := range groupBySelector(resolved) {
 		cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(group.packages, ", ")), 50)

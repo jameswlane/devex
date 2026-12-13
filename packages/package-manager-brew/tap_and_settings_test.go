@@ -103,6 +103,13 @@ case "$cmd" in
     exit 0
     ;;
   install)
+    # Specs that race install against uninstall create install-gate; the
+    # install then signals install-started and waits for install-release.
+    STATE=$(dirname "$TAPS")
+    if [ -f "$STATE/install-gate" ]; then
+      : > "$STATE/install-started"
+      while [ ! -f "$STATE/install-release" ] && [ -d "$STATE" ]; do sleep 0.05; done
+    fi
     kind="formula"
     for arg in "$@"; do
       case "$arg" in
@@ -522,6 +529,67 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 			Expect(results.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
 			Expect(results.Results[0].Changes).To(ContainElement(sdk.Change{Kind: "repository", Action: "added", Name: "corp/tools"}))
 			Expect(harness.readOwnedTaps()).To(ConsistOf("corp/tools"))
+		})
+	})
+
+	Describe("concurrent install and uninstall of the same DevEx-owned tap", func() {
+		It("holds the tap ownership lock across the install so a concurrent uninstall cannot untap it", func() {
+			tapItem := func(id, pkg string) map[string]any {
+				return map[string]any{
+					"id":       id,
+					"packages": []string{pkg},
+					"tap":      map[string]any{"name": "acme/tap"},
+				}
+			}
+
+			// DevEx owns acme/tap, and bar is the only package installed from it.
+			_, err := sdktest.RunProvider(context.Background(), plugin,
+				sdktest.NewRequest(sdk.CommandInstall).Item(tapItem("bar", "acme/tap/bar")).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(harness.readOwnedTaps()).To(ConsistOf("acme/tap"))
+			harness.resetLog()
+
+			// Run 1 installs foo from the same tap and stops inside brew install.
+			Expect(os.WriteFile(filepath.Join(harness.stateDir, "install-gate"), nil, 0o600)).To(Succeed())
+			installDone := make(chan error, 1)
+			installExited := make(chan struct{})
+			// Release a held install even when the spec fails early, and let the
+			// fake brew exit before the temp dir it polls is removed.
+			DeferCleanup(func() {
+				_ = os.WriteFile(filepath.Join(harness.stateDir, "install-release"), nil, 0o600)
+				Eventually(installExited, "10s").Should(BeClosed())
+			})
+			go func() {
+				defer GinkgoRecover()
+				defer close(installExited)
+				_, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(),
+					sdktest.NewRequest(sdk.CommandInstall).Item(tapItem("foo", "acme/tap/foo")).Build())
+				installDone <- err
+			}()
+			Eventually(filepath.Join(harness.stateDir, "install-started"), "10s", "20ms").Should(BeAnExistingFile())
+
+			// Run 2 uninstalls bar, the last package installed from acme/tap.
+			uninstallDone := make(chan error, 1)
+			go func() {
+				defer GinkgoRecover()
+				_, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(),
+					sdktest.NewRequest(sdk.CommandUninstall).Item(tapItem("bar", "acme/tap/bar")).Build())
+				uninstallDone <- err
+			}()
+
+			// Its tap cleanup must wait for the install that still needs the tap.
+			Consistently(uninstallDone, "500ms", "50ms").ShouldNot(Receive())
+			Expect(harness.readOwnedTaps()).To(ConsistOf("acme/tap"))
+
+			Expect(os.WriteFile(filepath.Join(harness.stateDir, "install-release"), nil, 0o600)).To(Succeed())
+			Eventually(installDone, "10s").Should(Receive(BeNil()))
+			Eventually(uninstallDone, "10s").Should(Receive(BeNil()))
+
+			// foo now uses acme/tap, so the cleanup keeps it tapped and owned.
+			for _, c := range harness.calls() {
+				Expect(c.Args[0]).NotTo(Equal("untap"))
+			}
+			Expect(harness.readOwnedTaps()).To(ConsistOf("acme/tap"))
 		})
 	})
 
