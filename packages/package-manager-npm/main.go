@@ -16,17 +16,18 @@ type NPMPlugin struct {
 // NewNPMPlugin creates a new npm plugin wired for protocol v2.
 func NewNPMPlugin() *NPMPlugin {
 	info := sdk.PluginInfo{
-		APIVersion:  sdk.APIVersion,
-		Name:        "package-manager-npm",
-		Version:     version,
-		Description: "npm package manager for installing global JavaScript packages",
-		Author:      "DevEx Team",
-		Repository:  "https://github.com/jameswlane/devex",
-		Tags:        []string{"package-manager", "npm", "javascript", "nodejs", "js-packages", "cross-platform"},
-		Provides:    []string{"npm"},
-		Roles:       []string{"js-packages"},
-		Requires:    []string{"Node.js"},
-		Schemas:     []string{"item", "settings"},
+		APIVersion:   sdk.APIVersion,
+		Name:         "package-manager-npm",
+		Version:      version,
+		Description:  "npm package manager for installing global JavaScript packages",
+		Author:       "DevEx Team",
+		Repository:   "https://github.com/jameswlane/devex",
+		Tags:         []string{"package-manager", "npm", "javascript", "nodejs", "js-packages", "cross-platform"},
+		Provides:     []string{"npm"},
+		Roles:        []string{"js-packages"},
+		Requires:     []string{"Node.js"},
+		Schemas:      []string{"item", "settings"},
+		Capabilities: []string{sdk.CapabilityBatchInstall},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,

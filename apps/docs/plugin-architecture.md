@@ -103,7 +103,7 @@ requiredPlugins := []string{
 
 ### 4. Protocol v2 Execution and Version Checks
 
-DevEx discovers each plugin's manifest by invoking `<plugin> --plugin-info`, which prints JSON including `api_version: 2`, `commands`, `supports_describe`, and per-command privilege metadata.
+DevEx discovers each plugin's manifest by invoking `<plugin> --plugin-info`, which prints JSON including `api_version: 2`, `capabilities`, `commands`, `supports_describe`, and per-command privilege metadata.
 
 To execute a command, the CLI writes a JSON `sdk.Request` (`api_version`, `command`, `target_command`, `items`, `settings`, `environment`, `options`) into a private temporary run directory (`0700`, files `0600`) and invokes:
 

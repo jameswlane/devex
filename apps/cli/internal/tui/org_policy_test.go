@@ -92,6 +92,24 @@ var _ = Describe("Organization policy interactive installation", func() {
 		Expect(providerReqs).To(BeEmpty())
 	})
 
+	It("rechecks the plan approval before a source-preparing provider batch starts", func() {
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+		_, public, err := securitypkg.GenerateApprovalKey()
+		Expect(err).NotTo(HaveOccurred())
+		writePolicy("version: '1'\napproval:\n  required: true\n  approvers:\n    - id: it\n      public_key: " + public + "\n")
+
+		// The approval check before batching passed earlier in the run and
+		// the approval has since lapsed: no sources call or install starts.
+		apps := []types.CrossPlatformApp{providerApp("bat", "apt", "bat"), providerApp("jq", "apt", "jq")}
+		si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{HomeDir: home})
+		DeferCleanup(si.cancel)
+		Expect(si.preparePackageRun(context.Background(), apps, apps, home)).To(MatchError(ContainSubstring("requires an approved plan")))
+		for _, req := range providerReqs {
+			Expect(req.Command).To(Equal(sdk.CommandIsInstalled))
+		}
+	})
+
 	It("keeps a denied app out of the shared package transaction", func() {
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)

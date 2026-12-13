@@ -15,7 +15,7 @@ plugin.
   [mise.run installer](https://mise.jdx.dev/installing-mise.html) into
   `~/.local/bin` and sets up bash, zsh and fish activation. `install` runs the same
   step first when mise is missing, so one call can install mise and then the tools.
-- **Batches tools.** One `install` call runs one `mise use` per config scope for every
+- **Batches tools.** Declares `batch-install` in `--plugin-info`; one `install` call runs one `mise use` per config scope for every
   item in the request. Uninstall, is-installed and upgrade also handle the whole request
   together instead of one mise run per tool.
 - **Installs runtime libraries.** An item can name the shared libraries its tools need

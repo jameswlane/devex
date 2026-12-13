@@ -30,6 +30,7 @@ var _ = Describe("Mise plugin schema, settings, and write_targets (#616, #860)",
 			info := plugin.Info()
 			Expect(info.Requires).To(Equal([]string{"mise"}))
 			Expect(info.Schemas).To(Equal([]string{"item", "settings"}))
+			Expect(info.Capabilities).To(ContainElement(sdk.CapabilityBatchInstall))
 		})
 
 		It("emits strict item and settings JSON Schemas rejecting legacy packages/options and unknown settings", func() {

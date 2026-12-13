@@ -25,6 +25,8 @@ var _ = Describe("Curlpipe Package Manager", func() {
 			info := plugin.Info()
 			Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 			Expect(info.Provides).To(Equal([]string{"curlpipe"}))
+			// Each item keeps its own install scope, so installs stay per app.
+			Expect(info.Capabilities).NotTo(ContainElement(sdk.CapabilityBatchInstall))
 			Expect(info.Roles).To(BeEmpty())
 			Expect(info.SupportsDescribe).To(BeTrue())
 

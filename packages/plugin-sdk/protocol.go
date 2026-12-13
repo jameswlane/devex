@@ -23,6 +23,22 @@ const (
 	CommandList            = "list"
 	CommandDescribe        = "describe"
 	CommandSchema          = "schema"
+	// CommandAddRepository writes the package sources (repositories and
+	// signing keys) of every request item before an install. A plugin with
+	// the item schema that handles it and reports the package lists' state
+	// lets the CLI prepare every app's sources in one call and send the
+	// combined install skip_update: true.
+	CommandAddRepository = "add-repository"
+)
+
+// Capabilities a plugin can declare in PluginInfo.Capabilities.
+const (
+	// CapabilityBatchInstall declares that the install command takes several
+	// items (or packages) in one request and reports a result for each, so
+	// the CLI may combine several apps' installs into one call. A plugin
+	// whose items each need their own request, such as one with a per-item
+	// install scope, leaves it out.
+	CapabilityBatchInstall = "batch-install"
 )
 
 // Request is the structured JSON payload sent from the CLI to a plugin via --request.

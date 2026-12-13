@@ -34,6 +34,7 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(info.Roles).To(Equal([]string{"js-packages"}))
 			Expect(info.Requires).To(Equal([]string{"Node.js"}))
 			Expect(info.Schemas).To(ConsistOf("item", "settings"))
+			Expect(info.Capabilities).To(ContainElement(sdk.CapabilityBatchInstall))
 			Expect(info.SupportsDescribe).To(BeTrue())
 		})
 

@@ -9,17 +9,18 @@ var version = "dev" // Set by goreleaser
 // NewAPTPlugin creates a new APT plugin wired for protocol v2.
 func NewAPTPlugin() *APTInstaller {
 	info := sdk.PluginInfo{
-		APIVersion:  sdk.APIVersion,
-		Name:        "package-manager-apt",
-		Version:     version,
-		Description: "APT package manager support for Debian/Ubuntu systems",
-		Author:      "DevEx Team",
-		Repository:  "https://github.com/jameswlane/devex",
-		Tags:        []string{"package-manager", "apt", "debian", "ubuntu", "linux"},
-		Provides:    []string{"apt"},
-		Roles:       []string{"system-packages"},
-		Requires:    []string{},
-		Schemas:     []string{"item", "settings"},
+		APIVersion:   sdk.APIVersion,
+		Name:         "package-manager-apt",
+		Version:      version,
+		Description:  "APT package manager support for Debian/Ubuntu systems",
+		Author:       "DevEx Team",
+		Repository:   "https://github.com/jameswlane/devex",
+		Tags:         []string{"package-manager", "apt", "debian", "ubuntu", "linux"},
+		Provides:     []string{"apt"},
+		Roles:        []string{"system-packages"},
+		Requires:     []string{},
+		Schemas:      []string{"item", "settings"},
+		Capabilities: []string{sdk.CapabilityBatchInstall},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,

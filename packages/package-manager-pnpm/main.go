@@ -16,17 +16,18 @@ type PNPMPlugin struct {
 // NewPNPMPlugin creates a new pnpm plugin wired for protocol v2.
 func NewPNPMPlugin() *PNPMPlugin {
 	info := sdk.PluginInfo{
-		APIVersion:  sdk.APIVersion,
-		Name:        "package-manager-pnpm",
-		Version:     version,
-		Description: "pnpm package manager for installing global JavaScript packages",
-		Author:      "DevEx Team",
-		Repository:  "https://github.com/jameswlane/devex",
-		Tags:        []string{"package-manager", "pnpm", "javascript", "nodejs", "js-packages", "cross-platform"},
-		Provides:    []string{"pnpm"},
-		Roles:       []string{"js-packages"},
-		Requires:    []string{"pnpm", "Node.js"},
-		Schemas:     []string{"item", "settings"},
+		APIVersion:   sdk.APIVersion,
+		Name:         "package-manager-pnpm",
+		Version:      version,
+		Description:  "pnpm package manager for installing global JavaScript packages",
+		Author:       "DevEx Team",
+		Repository:   "https://github.com/jameswlane/devex",
+		Tags:         []string{"package-manager", "pnpm", "javascript", "nodejs", "js-packages", "cross-platform"},
+		Provides:     []string{"pnpm"},
+		Roles:        []string{"js-packages"},
+		Requires:     []string{"pnpm", "Node.js"},
+		Schemas:      []string{"item", "settings"},
+		Capabilities: []string{sdk.CapabilityBatchInstall},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,

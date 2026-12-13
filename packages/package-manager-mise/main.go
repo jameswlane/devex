@@ -9,17 +9,18 @@ var version = "dev" // Set by goreleaser
 // NewMisePlugin creates a new Mise plugin wired for protocol v2.
 func NewMisePlugin() *MisePlugin {
 	info := sdk.PluginInfo{
-		APIVersion:  sdk.APIVersion,
-		Name:        "package-manager-mise",
-		Version:     version,
-		Description: "Mise development tool version manager with multi-language support",
-		Author:      "DevEx Team",
-		Repository:  "https://github.com/jameswlane/devex",
-		Tags:        []string{"package-manager", "mise", "tools", "development", "version-manager"},
-		Provides:    []string{"mise"},
-		Roles:       []string{"runtimes"},
-		Requires:    []string{"mise"},
-		Schemas:     []string{"item", "settings"},
+		APIVersion:   sdk.APIVersion,
+		Name:         "package-manager-mise",
+		Version:      version,
+		Description:  "Mise development tool version manager with multi-language support",
+		Author:       "DevEx Team",
+		Repository:   "https://github.com/jameswlane/devex",
+		Tags:         []string{"package-manager", "mise", "tools", "development", "version-manager"},
+		Provides:     []string{"mise"},
+		Roles:        []string{"runtimes"},
+		Requires:     []string{"mise"},
+		Schemas:      []string{"item", "settings"},
+		Capabilities: []string{sdk.CapabilityBatchInstall},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,

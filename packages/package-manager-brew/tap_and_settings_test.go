@@ -978,6 +978,7 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 		It("publishes item and settings schemas with x-devex-source annotations on tap fields", func() {
 			info := plugin.Info()
 			Expect(info.Schemas).To(ConsistOf("item", "settings"))
+			Expect(info.Capabilities).To(ContainElement(sdk.CapabilityBatchInstall))
 
 			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
 			Expect(err).NotTo(HaveOccurred())
