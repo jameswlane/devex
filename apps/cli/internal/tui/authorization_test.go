@@ -32,7 +32,11 @@ var _ = Describe("Curlpipe install authorization", func() {
 	})
 	It("leaves user-scope curlpipe installs alone", func() {
 		Expect(NeedsElevation(curlpipe("user", map[string]any{"url": "https://example.com/install.sh"}))).To(BeFalse())
-		Expect(NeedsElevation(curlpipe("", map[string]any{"url": "https://example.com/install.sh", "user": true}))).To(BeFalse())
+	})
+	It("leaves hook-driven curlpipe options to the hook checks", func() {
+		apps := curlpipe("", nil)
+		apps[0].Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "curl -fsSL https://example.com/install.sh | sh"}}
+		Expect(NeedsElevation(apps)).To(BeFalse())
 	})
 	It("authorizes sudo before running a system-scope curlpipe install", func() {
 		if os.Geteuid() == 0 || runtime.GOOS == "darwin" {

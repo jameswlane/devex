@@ -41,21 +41,16 @@ func NeedsElevation(apps []types.CrossPlatformApp) bool {
 }
 
 // curlpipeNeedsSudo reports whether a curlpipe install runs the whole plugin
-// through `sudo -n`. It declares system privilege unless the option asks for
-// user scope, and the CLI must establish sudo credentials first or the plugin
-// fails without a password prompt. macOS elevates with its own native prompt
-// and Windows does not use sudo.
+// through `sudo -n`. The plugin declares system privilege unless the request
+// asks for user scope, and the CLI sends only the option's scope, so the CLI
+// must establish sudo credentials first or the plugin fails without a password
+// prompt. Hook-driven options never run the plugin; the hook checks decide.
+// macOS elevates with its own native prompt and Windows does not use sudo.
 func curlpipeNeedsSudo(opt types.InstallOption) bool {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		return false
 	}
-	if opt.Scope == "user" {
-		return false
-	}
-	if user, ok := opt.Config["user"].(bool); ok && user {
-		return false
-	}
-	return true
+	return opt.Scope != "user" && !opt.IsHookDrivenCurlpipe()
 }
 
 // AuthorizeInstallation must run with the foreground terminal, before starting a TUI.
