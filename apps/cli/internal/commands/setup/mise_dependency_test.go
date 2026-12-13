@@ -230,6 +230,32 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		Expect(plan[0].reason).To(Equal("AI agents: Agent"))
 	})
 
+	It("plans Node.js for an AI agent whose npm option needs it, though Node.js isn't selected (#868)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents,
+			Install: []types.InstallOption{{Provider: "npm", Platforms: []string{"linux"}, Config: map[string]any{"package": "agent"}}}}
+		agent.Install[0].DependsOn = types.ProviderRequirements("npm")
+		model = newModel([]types.CrossPlatformApp{miseLanguage("Node.js", "node@lts", "mise"), miseLanguage("Go", "go@latest", "mise")}, miseCatalogEntry(), agent)
+		model.selections.selectedAIAgents["Agent"] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"mise", "Node.js", "Agent"}))
+		Expect(plan[1].group).To(Equal(planDependency))
+		Expect(plan[1].reason).To(Equal("AI agents: Agent"))
+	})
+
+	It("plans Node.js once when it is selected and an AI agent's npm option needs it (#868)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents,
+			Install: []types.InstallOption{{Provider: "npm", Platforms: []string{"linux"}, Config: map[string]any{"package": "agent"}}}}
+		agent.Install[0].DependsOn = types.ProviderRequirements("npm")
+		model = newModel([]types.CrossPlatformApp{miseLanguage("Node.js", "node@lts", "mise")}, miseCatalogEntry(), agent)
+		model.selections.selectedLangs[0] = true
+		model.selections.selectedAIAgents["Agent"] = true
+
+		Expect(planNames(model.installPlan())).To(Equal([]string{"mise", "Node.js", "Agent"}))
+	})
+
 	It("plans mise for a mise language that lists no dependency, from the provider's requirement (#862)", func() {
 		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest")}, miseCatalogEntry())
 		model.selections.selectedLangs[0] = true
