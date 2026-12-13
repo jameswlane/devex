@@ -916,8 +916,10 @@ func buildPNPMEnv(settings PNPMSettings) []string {
 	}
 	if home != "" {
 		// pnpm refuses global installs (ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH)
-		// unless its global bin directory, $PNPM_HOME/bin, is on PATH.
-		overrides = append(overrides, "PATH="+filepath.Join(home, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+		// unless its global bin directory is on PATH: $PNPM_HOME/bin from
+		// pnpm 11, $PNPM_HOME itself in pnpm 10.
+		sep := string(os.PathListSeparator)
+		overrides = append(overrides, "PATH="+filepath.Join(home, "bin")+sep+home+sep+os.Getenv("PATH"))
 	}
 	return mergeEnv(os.Environ(), overrides)
 }
