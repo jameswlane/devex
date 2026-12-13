@@ -32,6 +32,7 @@ case "$1 $2" in
  'auth login')
    test -t 0 && test -t 1 && test -t 2 || exit 7
    echo 'SECRET-login' >&2
+   if test -n "${LOGIN_HELPER:-}"; then git config --global "credential.https://$host.helper" "!$LOGIN_HELPER auth git-credential"; fi
    case "${LOGIN:-success}" in
     failure) exit 3 ;;
     empty) exit 0 ;;
@@ -88,7 +89,7 @@ func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
 		for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR"} {
 			t.Setenv(name, home)
 		}
-		for _, name := range []string{"GH_HOST", "GITLAB_HOST", "DEVEX_UNATTENDED", "CI", "LOGIN", "RACE", "REFRESH_HELPER", "SETUP_FAIL", "READ_ONLY"} {
+		for _, name := range []string{"GH_HOST", "GITLAB_HOST", "DEVEX_UNATTENDED", "CI", "LOGIN", "RACE", "REFRESH_HELPER", "SETUP_FAIL", "READ_ONLY", "LOGIN_HELPER"} {
 			t.Setenv(name, "")
 		}
 		t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
@@ -212,6 +213,31 @@ func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
 		var report vcshost.Report
 		gomega.Expect(json.Unmarshal(resp.Results[0].Data, &report)).To(gomega.Succeed())
 		gomega.Expect(report.Undo).To(gomega.HaveLen(1))
+	})
+	ginkgo.It("keeps the helper a symlinked CLI wrote at login, so login undo still applies", func(ctx ginkgo.SpecContext) {
+		if binary != "glab" {
+			ginkgo.Skip("gh login and setup-git write the same helper")
+		}
+		realPath := filepath.Join(home, "real", binary)
+		gomega.Expect(os.MkdirAll(filepath.Dir(realPath), 0700)).To(gomega.Succeed())
+		gomega.Expect(os.Rename(path, realPath)).To(gomega.Succeed())
+		gomega.Expect(os.Symlink(realPath, path)).To(gomega.Succeed())
+		terminal()
+		ginkgo.GinkgoT().Setenv("LOGIN_HELPER", realPath)
+		login := success(ctx, "auth")
+		gomega.Expect(login.Undo).To(gomega.HaveLen(1))
+		gomega.Expect(success(ctx, "setup-git").Undo).To(gomega.BeEmpty())
+		item = vcshost.Item{Undo: &login.Undo[0]}
+		success(ctx, "undo")
+		out, _ := exec.CommandContext(ctx, "git", "config", "--global", "--get-all", "credential.https://"+host+".helper").Output()
+		gomega.Expect(string(out)).To(gomega.BeEmpty())
+	})
+	ginkgo.It("undoes a recorded change even when current settings are invalid", func(ctx ginkgo.SpecContext) {
+		report := success(ctx, "setup-git")
+		gomega.Expect(report.Undo).To(gomega.HaveLen(1))
+		item = vcshost.Item{Undo: &report.Undo[0]}
+		settings = vcshost.Settings{Hosts: []string{"https://bad.example.org"}}
+		success(ctx, "undo")
 	})
 	ginkgo.It("accepts the quoted helper gh writes for a path with spaces", func(ctx ginkgo.SpecContext) {
 		key := "credential.https://" + host + ".helper"

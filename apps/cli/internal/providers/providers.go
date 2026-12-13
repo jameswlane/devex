@@ -291,7 +291,9 @@ func Names() []string {
 // real provider from a typo, so callers skip them instead of rejecting every
 // provider; installs still dispatch each provider to its plugin.
 func Known() bool {
-	return len(current()) > 0
+	// Only install providers count: a lone vcs-host tool must not make every
+	// catalog provider look unknown.
+	return len(Names()) > 0
 }
 
 // Unknown returns the error for a provider no manifest declares.

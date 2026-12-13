@@ -50,6 +50,21 @@ var _ = Describe("Existing git identity", func() {
 		return updated
 	}
 
+	It("opens the Git step for a vcs-host's SSH key only on Linux", func() {
+		useIdentity("Jane Doe", "jane@example.com")
+		for goos, want := range map[string]int{"linux": StepGitConfig, "darwin": StepConfirmation, "windows": StepConfirmation} {
+			model := &SetupModel{
+				step:     StepTheme,
+				system:   SystemInfo{themes: []string{"Tokyo Night"}, detectedPlatform: platform.DetectionResult{OS: goos}},
+				repo:     mocks.NewMockRepository(),
+				settings: config.CrossPlatformSettings{},
+			}
+			model.selections.stack.Roles = map[string]string{"vcs-host": "github"}
+			updated, _ := model.nextStep()
+			Expect(updated.step).To(Equal(want), goos)
+		}
+	})
+
 	It("skips the Git step when a global name and email exist", func() {
 		useIdentity("Jane Doe", "jane@example.com")
 

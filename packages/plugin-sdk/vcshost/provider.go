@@ -134,11 +134,19 @@ func (s Service) hosts(settings Settings) ([]string, error) {
 }
 
 func (p *Plugin) run(ctx context.Context, cc *sdk.CommandContext, items []Item, settings Settings) ([]sdk.Result, error) {
+	command := cc.Request.Command
+	// Undo needs only its record, so a later settings mistake cannot block it.
+	if command == "undo" && !cc.Options.DryRun {
+		if len(items) != 1 || items[0].Undo == nil {
+			return nil, errors.New("expected one undo record")
+		}
+		err := p.service.restore(ctx, *items[0].Undo)
+		return []sdk.Result{result(items[0].ID, Report{}, err)}, err
+	}
 	hosts, err := p.service.hosts(settings)
 	if err != nil {
 		return nil, err
 	}
-	command := cc.Request.Command
 	if cc.Options.DryRun {
 		return cc.ItemResults(command, sdk.Result{Status: sdk.StatusSkipped}), nil
 	}
@@ -147,13 +155,6 @@ func (p *Plugin) run(ctx context.Context, cc *sdk.CommandContext, items []Item, 
 			return nil, fmt.Errorf("%s is missing from PATH after installing %s; check the catalog installation", p.service.binary(), p.service.app())
 		}
 		return []sdk.Result{result(command, Report{Hosts: hosts}, nil)}, nil
-	}
-	if command == "undo" {
-		if len(items) != 1 || items[0].Undo == nil {
-			return nil, errors.New("expected one undo record")
-		}
-		err := p.service.restore(ctx, *items[0].Undo)
-		return []sdk.Result{result(items[0].ID, Report{}, err)}, err
 	}
 	var results []sdk.Result
 	for _, host := range hosts {

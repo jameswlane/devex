@@ -3,6 +3,8 @@ package channels_test
 import (
 	"encoding/json"
 
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -222,6 +224,18 @@ var _ = Describe("Channel resolution", func() {
 			err = stack.Validate()
 			Expect(err).To(MatchError(ContainSubstring(`stack.runtimes: provider "apt" does not declare the "runtimes" role (providers that declare it: mise; or use official or native)`)))
 			Expect(err).To(MatchError(ContainSubstring(`stack.vcs-host: provider "apt" does not declare the "vcs-host" role (providers that declare it: github, gitlab)`)))
+		})
+
+		It("still checks vcs-host when only vcs-host providers are known", func() {
+			DeferCleanup(providers.PinForTesting(
+				providers.Provider{Name: "github", Plugin: "tool-github", Platforms: []string{"linux"}, Roles: []string{"vcs-host"}},
+			))
+			stack, err := channels.ParseStack(map[string]any{"runtimes": "mise", "vcs-host": "github"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stack.Validate()).To(Succeed(), "install roles are not checked without install providers")
+			stack, err = channels.ParseStack(map[string]any{"runtimes": "mise", "vcs-host": "gitea"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stack.Validate()).To(MatchError(ContainSubstring(`stack.vcs-host: provider "gitea"`)))
 		})
 
 		It("rejects malformed entries", func() {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -53,19 +54,34 @@ func safeHelpers(values []string) bool {
 	return true
 }
 
+// ownHelper reports whether values is the helper chain this host's CLI
+// writes for itself, with or without the leading reset entry.
 func (h account) ownHelper(values []string) bool {
-	if len(values) != 2 || values[0] != "" {
+	var helper string
+	switch {
+	case len(values) == 1:
+		helper = values[0]
+	case len(values) == 2 && values[0] == "":
+		helper = values[1]
+	default:
 		return false
 	}
 	path, err := exec.LookPath(h.service.binary())
 	if err != nil {
 		return false
 	}
-	// gh wraps an executable path that contains a space, $ or backslash in
-	// single quotes, without escaping it.
-	for _, exe := range []string{path, "'" + path + "'", h.service.binary()} {
-		if values[1] == "!"+exe+" auth git-credential" {
-			return true
+	candidates := []string{path, h.service.binary()}
+	// The CLIs write os.Executable(), which resolves symlinks on Linux.
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+		candidates = append(candidates, resolved)
+	}
+	for _, exe := range candidates {
+		// gh wraps a path that contains a space, $ or backslash in single
+		// quotes, without escaping it.
+		for _, written := range []string{exe, "'" + exe + "'"} {
+			if helper == "!"+written+" auth git-credential" {
+				return true
+			}
 		}
 	}
 	return false
@@ -138,7 +154,12 @@ func (h account) setupGit(ctx context.Context) error {
 		return nil
 	}
 	// glab's --setup-git-credential-helper is a login flag. Configure the
-	// same host-specific chain for existing sessions without another login.
+	// same host-specific chain for existing sessions without another login,
+	// and keep the chain glab's own login just wrote.
+	current, err := helpers(ctx, h.host)
+	if err != nil || h.ownHelper(current) {
+		return err
+	}
 	return writeHelpers(ctx, h.host, []string{"", "!glab auth git-credential"})
 }
 

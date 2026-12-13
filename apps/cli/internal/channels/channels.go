@@ -130,8 +130,12 @@ func (s Stack) Validate() error {
 		}
 		// Checked only once a named provider needs it, so a stack of
 		// official and native never waits on the registry index.
-		if !providers.Known() {
-			return nil
+		known := providers.Known()
+		if role == "vcs-host" {
+			known = len(types.ProvidersWithRole(role)) > 0
+		}
+		if !known {
+			continue
 		}
 		if types.ProviderHasRole(selector, role) {
 			continue

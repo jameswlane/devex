@@ -133,5 +133,8 @@ var _ = Describe("vcs-host manifest routing", func() {
 			Expect(ok).To(BeFalse())
 		}
 		Expect(providers.Requirements("gitlab")).To(Equal([]string{"GitLab CLI"}))
+
+		DeferCleanup(providers.PinForTesting(built["github"], built["gitlab"]))
+		Expect(providers.Known()).To(BeFalse(), "a vcs-host tool cannot install catalog apps, so catalog checks must not start")
 	})
 })
