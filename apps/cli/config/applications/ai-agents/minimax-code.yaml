@@ -28,3 +28,11 @@ install:
         - tool: '@minimax-ai/code'
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos, windows]
+    npm:
+      package: '@minimax-ai/code'
+  - provider: pnpm
+    platforms: [linux, macos, windows]
+    pnpm:
+      package: '@minimax-ai/code'

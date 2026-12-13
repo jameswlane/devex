@@ -26,3 +26,11 @@ install:
         - tool: pi-acp
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: pi-acp
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: pi-acp

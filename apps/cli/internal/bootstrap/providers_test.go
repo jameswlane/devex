@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -121,6 +122,24 @@ var _ = Describe("Providers from the plugin registry (#865)", func() {
 		Expect(config.ClassifyInstallMethod("apt")).To(Equal(config.MethodSupported))
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(ContainElement(HaveField("Message",
 			And(ContainSubstring(`unknown provider "fakepm"`), ContainSubstring("known providers: apk")))))
+		Expect(requests.Load()).To(BeZero())
+	})
+
+	It("reads installed plugins' provides, roles, and requires before bootstrap when skip-plugin-download is set", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX shell stub requires non-Windows host")
+		}
+		viper.Set("skip-plugin-download", true)
+		pluginDir := sdk.PathsForHome(home).Plugins()
+		Expect(os.MkdirAll(pluginDir, 0o750)).To(Succeed())
+		pluginBin := filepath.Join(pluginDir, "devex-plugin-package-manager-localpm")
+		script := "#!/bin/sh\n" +
+			`if [ "$1" = "--plugin-info" ]; then printf '%s\n' '{"api_version":2,"name":"package-manager-localpm","version":"0.1.0","provides":["localpm"],"roles":["js-packages"],"requires":["localpm-cli"]}'; exit 0; fi` + "\n"
+		Expect(os.WriteFile(pluginBin, []byte(script), 0o755)).To(Succeed())
+
+		bootstrap.ReloadProvidersForTesting()
+		Expect(types.ProviderHasRole("localpm", "js-packages")).To(BeTrue())
+		Expect(types.ProviderRequirements("localpm")).To(Equal([]string{"localpm-cli"}))
 		Expect(requests.Load()).To(BeZero())
 	})
 })

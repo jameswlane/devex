@@ -59,3 +59,11 @@ install:
         - tool: '@qwen-code/qwen-code'
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos, windows]
+    npm:
+      package: '@qwen-code/qwen-code'
+  - provider: pnpm
+    platforms: [linux, macos, windows]
+    pnpm:
+      package: '@qwen-code/qwen-code'

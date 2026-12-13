@@ -49,3 +49,13 @@ install:
             apt: libatomic1
             dnf: libatomic
             zypper: libatomic1
+  - provider: npm
+    platforms: [linux, macos, windows]
+    self_updating: true
+    npm:
+      package: '@google/gemini-cli'
+  - provider: pnpm
+    platforms: [linux, macos, windows]
+    self_updating: true
+    pnpm:
+      package: '@google/gemini-cli'

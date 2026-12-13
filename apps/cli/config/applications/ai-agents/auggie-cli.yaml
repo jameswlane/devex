@@ -27,3 +27,11 @@ install:
         - tool: '@augmentcode/auggie'
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos, windows]
+    npm:
+      package: '@augmentcode/auggie'
+  - provider: pnpm
+    platforms: [linux, macos, windows]
+    pnpm:
+      package: '@augmentcode/auggie'

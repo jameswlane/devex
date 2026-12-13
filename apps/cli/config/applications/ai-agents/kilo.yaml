@@ -83,3 +83,11 @@ install:
         - tool: '@kilocode/cli'
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos, windows]
+    npm:
+      package: '@kilocode/cli'
+  - provider: pnpm
+    platforms: [linux, macos, windows]
+    pnpm:
+      package: '@kilocode/cli'

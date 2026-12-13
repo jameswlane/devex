@@ -24,3 +24,11 @@ install:
         - tool: agoragentic-mcp
           backend: npm
           version: latest
+  - provider: npm
+    platforms: [linux, macos]
+    npm:
+      package: agoragentic-mcp
+  - provider: pnpm
+    platforms: [linux, macos]
+    pnpm:
+      package: agoragentic-mcp

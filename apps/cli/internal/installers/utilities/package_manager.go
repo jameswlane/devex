@@ -114,6 +114,7 @@ func validatePackageManager(pm string) error {
 		"brew": true, "apk": true, "emerge": true, "eopkg": true, "flatpak": true,
 		"snap": true, "xbps": true, "yay": true, "pip": true, "deb": true,
 		"rpm": true, "appimage": true, "curlpipe": true, "docker": true, "mise": true,
+		"npm": true, "pnpm": true,
 	}
 
 	if !validPackageManagers[pm] {
