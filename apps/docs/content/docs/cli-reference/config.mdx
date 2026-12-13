@@ -33,6 +33,27 @@ devex config <subcommand> [flags]
   <Card title="undo" description="Undo configuration changes" />
 </Cards>
 
+## devex init
+
+Initialize a DevEx configuration tree with `devex init`, either interactively or from a predefined profile:
+
+```bash
+devex init
+devex init --profile full-stack
+devex init --profile minimal --force
+```
+
+`devex init` writes the shipped configuration files under `~/.local/share/devex/config/` (with profile and platform metadata in `devex.yaml`). When a profile defines a stack, `devex init` also writes the `stack:` section to `$DEVEX_CONFIG_DIR/config.yaml` (normally `~/.config/devex/config.yaml`), preserving any other keys such as `channels:`.
+
+| Profile | Stack written to `config.yaml` |
+| --- | --- |
+| `full-stack`, `backend`, `frontend` | `runtimes: mise`, `default: [official]` |
+| `ai-assisted`, `data-science`, `devops`, `game-development`, `mobile` | `runtimes: mise`, `default: [official]` |
+| `minimal` | `default: [official]` |
+| `custom` | None (leaves `stack:` unset) |
+
+See [Stack & Channels](/configuration/stack) for how `stack:` chooses install providers.
+
 ## Core Subcommands
 
 ### devex config show

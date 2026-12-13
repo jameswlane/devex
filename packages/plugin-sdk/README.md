@@ -143,6 +143,8 @@ func NewMyPlugin() *sdk.Provider[MyItem, MySettings] {
 		Name:        "package-manager-example",
 		Version:     "0.1.0",
 		Description: "Example protocol v2 plugin",
+		Provides:    []string{"example"},
+		Roles:       []string{"system-packages"},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandInstall,
@@ -188,6 +190,8 @@ func main() {
 	sdk.Serve(NewMyPlugin())
 }
 ```
+
+Declare `Provides` (catalog provider names served by the plugin) and `Roles` (stack roles such as `system-packages`, `desktop-apps`, `runtimes`, `js-packages`, `python-packages`, `vcs-host`, `shell`, or custom role names — or leave `Roles` empty for providers like `curlpipe`, `docker`, and `nixflake` that are not selected by role) in both `sdk.PluginInfo` and `metadata.yaml`; see [Roles and stacks](../../apps/docs/content/docs/guides/plugin-authoring.mdx#roles-and-stacks).
 
 See `packages/package-manager-apk/main.go` for a complete package-manager implementation.
 

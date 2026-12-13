@@ -137,6 +137,18 @@ devex status [flags]
   <Card title="? Unknown" description="Cannot determine installation status" />
 </Cards>
 
+### Channel Drift
+
+When an installed application's recorded channel differs from the channel your `channels:` or `stack:` configuration in `$DEVEX_CONFIG_DIR/config.yaml` would choose now (see [Stack & Channels](/configuration/stack)), `devex status` adds a drift issue and changes a `healthy` application's status to `warning`:
+
+```text
+  • Installed through channel "apt", but your stack config now chooses "snap"; to switch, run 'devex uninstall --app "Ghostty"', then 'devex install "Ghostty"'
+```
+
+When a per-application `channels:` entry overrides the recorded channel, the message says `your channels config now chooses "<channel>"` instead of `your stack config`.
+
+Unlike other issue details (which require `--verbose`), channel drift lines are always printed under the application in default table output because switching channels requires explicit user action. In `--format json` and `--format yaml` output, the drift message is included in the application's `issues` list alongside its recorded `channel`. If an application's recorded channel can no longer be resolved at all, `devex status` reports `Recorded install channel cannot be resolved: <reason>` instead of checking drift.
+
 ### Category-Specific Status
 
 ```bash
