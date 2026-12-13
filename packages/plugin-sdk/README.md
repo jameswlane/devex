@@ -105,7 +105,7 @@ When CLI callers (`devex plugin run`, templates, and catalog plugin steps) conve
 - Dashes in flag keys become underscores (`--with-volumes` becomes `with_volumes`).
 - Positional tokens become `PackagesItem` entries.
 - `--dry-run` (boolean) and `--scope=user|system|machine` become `Request.Options` fields (each may be given at most once), and `RequestFromArgs` sets `strict_settings: true` so unknown flags fail.
-- Before any operand, `--` only ends flag parsing and the remaining words become operands. After an operand, words following `--` become the last item's `command` list (used by Docker `install` and `exec`). Providers whose item type has no `command` field treat those words as additional operands; commands on a provider with a `command` field that do not run a command (other Docker commands) refuse words after `--`.
+- Before any operand, `--` only ends flag parsing and the words after it become operands. After an operand, words after `--` become that item's `command` list; Docker uses them on `install`, `exec`, and `ensure-installed` with image operands, and other Docker commands refuse them. Plugins whose items run no command treat them as extra operands.
 
 ## Writing a plugin with `sdk.Provider`
 

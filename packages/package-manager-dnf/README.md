@@ -67,7 +67,7 @@ devex plugin run package-manager-dnf update
 devex plugin run package-manager-dnf upgrade
 
 # Search packages
-devex plugin run package-manager-dnf search web server
+devex plugin run package-manager-dnf search --query="web server"
 ```
 
 ## 🔧 Configuration

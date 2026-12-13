@@ -22,7 +22,7 @@ Invoke plugin commands through `devex plugin run package-manager-docker <command
 - **Bare flags**: A bare `--flag` means `true` (for example `--detach`, `--all`, `--force`, `--with-volumes`).
 - **Repeated flags**: Repeat a value flag to pass a list (for example multiple `--env=KEY=VAL`, `--port=...`, `--volume=...`, or `--build-arg=KEY=VAL` flags).
 - **Key names**: Dashes in flag names become underscores in the JSON request (`--with-volumes` becomes `with_volumes`, `--no-cache` becomes `no_cache`). Unknown flags are rejected.
-- **Container commands after `--`**: On `install` and `exec` (and `ensure-installed` with image items), words after `--` become the command run inside the container. All other Docker commands refuse words after `--`. For other plugins whose items run no command, words after `--` are treated as additional operands.
+- **Arguments after `--`**: Before any operand, `--` only ends flag parsing and the words after it become operands. After an operand, words after `--` become that item's command; Docker uses them on `install`, `exec`, and `ensure-installed` with image operands, and other Docker commands refuse them. Plugins whose items run no command treat them as extra operands.
 - **Standard inspection commands**: `devex plugin run package-manager-docker schema` prints the plugin's JSON Schema, and `devex plugin run package-manager-docker describe ensure-installed --add-user` prints the planned actions as JSON without changing the system.
 
 ## Installation and Verification
@@ -113,7 +113,7 @@ devex plugin run package-manager-docker install node:20-alpine \
 # Stop and remove a container
 devex plugin run package-manager-docker uninstall postgres-dev
 
-# Force-remove a container and its associated volumes
+# Force-remove a container and its anonymous volumes (named volumes such as postgres-data are kept)
 devex plugin run package-manager-docker uninstall postgres-dev --force --with-volumes
 ```
 
@@ -250,6 +250,27 @@ plugins:
 
 `image` is annotated `x-devex-source: image` for organization `sources` policy checks. `env`, `build_arg`, and `build_args` are annotated `x-devex-secret` and are redacted from plans, logs, and `devex config show`.
 
+### Docker Daemon Configuration
+
+Configure the Docker daemon in `/etc/docker/daemon.json`:
+
+```json
+{
+  "storage-driver": "overlay2",
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  },
+  "default-address-pools": [
+    {
+      "base": "172.20.0.0/16",
+      "size": 24
+    }
+  ]
+}
+```
+
 ## Troubleshooting
 
 ### Docker Daemon Not Running
@@ -318,9 +339,14 @@ devex plugin run package-manager-docker exec redis-dev -- redis-cli ping
 #!/bin/bash
 set -euo pipefail
 
+# --with-volumes maps to `docker rm -v`, which removes only anonymous volumes;
+# named volumes such as postgres-data and redis-data are kept.
 for container in postgres-dev redis-dev; do
   if devex plugin run package-manager-docker is-installed "$container"; then
     devex plugin run package-manager-docker uninstall "$container" --with-volumes
   fi
 done
+
+# Remove named volumes explicitly if you no longer need their data
+docker volume rm postgres-data redis-data
 ```

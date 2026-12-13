@@ -64,6 +64,18 @@ Each key is set only if it is currently unset in global Git config:
 - `diff.colorMoved = default`
 - `fetch.prune = true`
 
+### Per-Repository Configuration
+
+```bash
+# Set repository-specific configuration
+cd /path/to/repo
+git config user.name "Project Specific Name"
+git config user.email "project@company.com"
+
+# Use different SSH key for specific repository
+git config core.sshCommand "ssh -i ~/.ssh/project_key"
+```
+
 ## Identity Management
 
 `identity` reads or updates global `user.name` and `user.email` and returns structured undo records in its protocol v2 result data. `excludes-file` prints `core.excludesfile`.

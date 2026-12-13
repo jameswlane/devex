@@ -19,7 +19,7 @@ Container-based application management plugin for DevEx. Provides isolated devel
 
 ```bash
 # Install containerized applications
-devex install postgres redis nginx
+devex install postgresql redis
 
 # List running containers
 devex plugin run package-manager-docker list

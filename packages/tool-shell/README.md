@@ -39,7 +39,7 @@ devex plugin run tool-shell setup --shell=zsh
 # Switch default shell
 devex plugin run tool-shell switch --shell=zsh
 
-# View or configure shell settings
+# View shell configuration status
 devex plugin run tool-shell config
 
 # Back up shell configuration files

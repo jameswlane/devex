@@ -47,14 +47,31 @@ script checks the mise binary against the checksums it embeds. If mise.run and
 the latest GitHub release briefly disagree during a mise release, the bootstrap
 fails closed; retry a few minutes later.
 
-Plugin flag equivalents are inline `--key=value` options: `--artifact-path=`,
-`--verification-policy=`, `--sha256=`, `--signature-url=`, `--public-key=`, and
-`--signer-fingerprint=`. `ArtifactVerification.Arguments()` emits these inline
-flags; `sdk.ParseFlagArgs` converts them into underscore-keyed options, and
-plugins decode them from a request item's `Options` map with
-`sdk.VerificationFromOptions`. Supply one artifact per metadata set (AppImage
-also needs its binary name). For AppImage, set `url` and `installed_binary` in
-the catalog `appimage:` section, or run
+Callers that build item options (catalog installs and templates via
+`ArtifactVerification.Arguments()`) emit inline `--key=value` options:
+`--artifact-path=`, `--verification-policy=`, `--sha256=`, `--signature-url=`,
+`--public-key=`, and `--signer-fingerprint=`. `sdk.ParseFlagArgs` converts them
+into underscore-keyed options, and plugins decode them from a request item's
+`verification` field or `Options` map with `sdk.VerificationFromOptions`. These
+inline flags are not accepted as CLI settings on
+`devex plugin run package-manager-appimage install` (which only accepts `cli`,
+`gui`, `url`, and `enabled` under strict settings). Supply one artifact per
+metadata set (AppImage also needs its binary name). For a verified AppImage
+install, set the catalog `appimage:` entry's `verification` block:
+
+```yaml
+install:
+  - provider: appimage
+    platforms: [linux/amd64]
+    appimage:
+      url: https://vendor.example/App.AppImage
+      installed_binary: App.AppImage
+      verification:
+        policy: required
+        sha256: <64 hexadecimal characters>
+```
+
+For direct unverified AppImage installs from the CLI, run
 `devex plugin run package-manager-appimage install <name> --url=<url>` with
 optional `--gui` or `--cli`. No shell interpolation is performed for metadata
 values.
