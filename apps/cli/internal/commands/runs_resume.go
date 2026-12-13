@@ -82,11 +82,8 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 			return err
 		}
 		manager := templates.NewTemplateManager(home)
-		planner := templates.TemplatePlanner{
-			Manager:     manager,
-			AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
-			LookPath:    templates.ReplayLookPath(run.CommandProbes, resumeCommandLookPath),
-		}
+		planner := newTemplatePlanner(manager, settings, provider)
+		planner.LookPath = templates.ReplayLookPath(run.CommandProbes, resumeCommandLookPath)
 		// Both plans below share answers read once, so an answer file such as
 		// /dev/stdin is not read twice.
 		inputOptions, err := templates.InputResolverOptions{Answers: answers, AnswerFiles: answerFiles, NonInteractive: true}.WithAnswerFilesLoaded()

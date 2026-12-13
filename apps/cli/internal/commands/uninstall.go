@@ -192,16 +192,24 @@ type missingPackagesReporter interface {
 }
 
 // probeUninstallTarget reports whether any of app's packages is installed.
-// For structured apt apps it delegates directly to the plugin's uninstall
-// command (which skips absent packages and cleans owned sources), so a
-// partially installed multi-package app is never mistaken for absent.
-// For other providers, when only some packages are missing, it narrows app's
-// removal command to the packages still present.
-func probeUninstallTarget(ctx context.Context, app *types.AppConfig, installer types.BaseInstaller, out io.Writer) (bool, error) {
-	if installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
-		if _, ok := installer.(providerItemRemover); ok {
-			return true, nil
+// Structured queries require all packages to be present. Probe them separately
+// so a partially installed app is never mistaken for absent, but keep the full
+// item for the plugin to remove packages and clean up owned sources or taps.
+// For other providers, narrow the removal command to packages still present.
+func probeUninstallTarget(app *types.AppConfig, installer types.BaseInstaller, structured bool, out io.Writer) (bool, error) {
+	if querier, ok := installer.(providerItemQuerier); structured && ok {
+		opt := types.InstallOption{Config: app.ProviderConfig}
+		packages := opt.Packages()
+		if len(packages) <= 1 {
+			return querier.IsInstalledItem(app.Name, app.ProviderConfig)
 		}
+		for _, pkg := range packages {
+			installed, err := querier.IsInstalledItem(app.Name, opt.WithPackages([]string{pkg}).Config)
+			if err != nil || installed {
+				return installed, err
+			}
+		}
+		return false, nil
 	}
 	reporter, ok := installer.(missingPackagesReporter)
 	if !ok {
@@ -693,23 +701,15 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		// Curlpipe has no reliable installed-state probe. Only a successful
 		// explicit uninstall command permits clearing its records and files.
 		installed := true
+		_, canRemoveItem := installer.(providerItemRemover)
+		structured := canRemoveItem && installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig)
 		var err error
 		if app.InstallMethod != "curlpipe" {
-			installed, err = probeUninstallTarget(ctx, &app, installer, out)
+			installed, err = probeUninstallTarget(&app, installer, structured, out)
 		}
 		if err != nil {
 			fmt.Printf("  %s Failed to check installation status: %v\n", red("❌"), err)
 			failures = append(failures, fmt.Errorf("%s: failed to check installation status: %w", app.Name, err))
-			continue
-		}
-
-		if !installed && keepConfig && keepData && !app.HasProviderSources() {
-			fmt.Printf("  %s Not installed (skipping)\n", yellow("⚠️"))
-			skipped++
-			removed[strings.ToLower(app.Name)] = true
-			if err := clearUninstallRecords(repo, app.Name); err != nil {
-				failures = append(failures, fmt.Errorf("%s: failed to clear stale installation records: %w", app.Name, err))
-			}
 			continue
 		}
 
@@ -730,15 +730,11 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		}
 
 		var uninstallResp sdk.Response
-		if err := func() error {
-			if !installed && !app.HasProviderSources() {
-				return nil
-			}
-			var rmErr error
-			uninstallResp, rmErr = uninstallConfiguredApplication(ctx, app, installer, repo, keepData)
-			return rmErr
-		}(); err != nil {
-			printUninstallChanges(out, uninstallResp)
+		if installed || structured || app.HasProviderSources() {
+			uninstallResp, err = uninstallConfiguredApplication(ctx, app, installer, repo, keepData)
+		}
+		printUninstallChanges(out, uninstallResp)
+		if err != nil {
 			var manual *sdk.ManualRemovalRequiredError
 			if errors.As(err, &manual) {
 				fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
@@ -748,18 +744,17 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 			continue
 		}
-		printUninstallChanges(out, uninstallResp)
-		if installed && uninstallResponseAllAbsent(uninstallResp) {
+		if uninstallResponseAllAbsent(uninstallResp) {
 			installed = false
-			if keepConfig && keepData {
-				fmt.Printf("  %s Not installed (skipping)\n", yellow("⚠️"))
-				skipped++
-				removed[strings.ToLower(app.Name)] = true
-				if err := clearUninstallRecords(repo, app.Name); err != nil {
-					failures = append(failures, fmt.Errorf("%s: failed to clear stale installation records: %w", app.Name, err))
-				}
-				continue
+		}
+		if !installed && keepConfig && keepData {
+			fmt.Printf("  %s Not installed (skipping)\n", yellow("⚠️"))
+			skipped++
+			removed[strings.ToLower(app.Name)] = true
+			if err := clearUninstallRecords(repo, app.Name); err != nil {
+				failures = append(failures, fmt.Errorf("%s: failed to clear stale installation records: %w", app.Name, err))
 			}
+			continue
 		}
 
 		if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {

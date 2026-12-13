@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -13,8 +14,45 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
+
+var _ = Describe("Template provider discovery", func() {
+	It("checks installed item metadata before the plugin runtime starts", func() {
+		if runtime.GOOS == "windows" {
+			Skip("fake plugin uses a POSIX shell")
+		}
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(home, "data"))
+		dir := devexpaths.ForHome(home).Plugins()
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		script := `#!/bin/sh
+[ "$1" = --plugin-info ] || exit 1
+echo '{"name":"package-manager-brew","schemas":["item"]}'
+`
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-brew"), []byte(script), 0o700)).To(Succeed())
+		path := filepath.Join(home, "template.yaml")
+		Expect(os.WriteFile(path, []byte(`schema_version: devex.template/v1
+id: override
+name: Override
+version: 1.0.0
+lifecycle:
+  install:
+    - id: install-tool
+      app:
+        ref: tool
+        args: [other]
+`), 0o600)).To(Succeed())
+		settings := config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{
+			{Name: "tool", Install: []types.InstallOption{{Provider: "brew", Config: map[string]any{"packages": []string{"tool"}}}}},
+		}}
+		err := executeTemplateInstall(context.Background(), path, templateInstallOptions{DryRun: true}, settings, nil)
+		Expect(err).To(MatchError(ContainSubstring("step install-tool: args cannot override the packages of catalog app tool")))
+	})
+})
 
 var _ = Describe("Template plan and dry-run skipped step reporting", func() {
 	captureStdoutGinkgo := func(fn func() error) (string, error) {

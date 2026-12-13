@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,11 +18,30 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 type pluginBootstrapProvider func() *bootstrap.PluginBootstrap
+
+func newTemplatePlanner(manager *templates.TemplateManager, settings config.CrossPlatformSettings, provider pluginBootstrapProvider) templates.TemplatePlanner {
+	// Dry runs and resume can plan before the plugin runtime starts.
+	plugins := &localPlugins{provider: provider}
+	planner := templates.TemplatePlanner{
+		Manager:     manager,
+		AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
+		HasItemSchema: func(ctx context.Context, provider string) bool {
+			return installers.ProviderHasItemSchema(ctx, plugins.resolve(), provider)
+		},
+	}
+	if provider != nil {
+		if pb := provider(); pb != nil {
+			planner.PluginAvailable = pb.IsPluginAvailable
+		}
+	}
+	return planner
+}
 
 // NewTemplateCmd creates a new template command with versioning support
 func NewTemplateCmd(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
@@ -151,16 +171,7 @@ func newTemplatePlanCmd(settings config.CrossPlatformSettings, getPluginBootstra
 				return fmt.Errorf("failed to determine user home directory: %w", err)
 			}
 			manager := templates.NewTemplateManager(homeDir)
-			planner := templates.TemplatePlanner{
-				Manager:     manager,
-				AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
-			}
-			if getPluginBootstrap != nil {
-				bootstrap := getPluginBootstrap()
-				if bootstrap != nil {
-					planner.PluginAvailable = bootstrap.IsPluginAvailable
-				}
-			}
+			planner := newTemplatePlanner(manager, settings, getPluginBootstrap)
 
 			spec, plan, err := planner.PlanWithSpec(cmd.Context(), args[0], templates.PlanOptions{
 				Action: templates.LifecycleAction(action),

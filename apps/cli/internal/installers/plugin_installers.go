@@ -812,18 +812,14 @@ func UsesStructuredProviderItem(ctx context.Context, provider string, providerCo
 // dispatched as a structured protocol v2 item, also inspecting executor for
 // installed plugin schema metadata when available.
 func UsesStructuredProviderItemForExecutor(ctx context.Context, executor any, provider string, providerConfig map[string]any) bool {
-	if len(providerConfig) == 0 || provider == "" {
-		return false
-	}
-	switch provider {
-	case "script", types.InstallMethodPlugin, "docker":
-		return false
-	case "apt":
-		return true
-	}
-	if types.HasStructuredProviderFields(providerConfig) {
-		return true
-	}
+	opt := types.InstallOption{Provider: provider, Config: providerConfig}
+	return opt.UsesStructuredItem(func(name string) bool {
+		return ProviderHasItemSchema(ctx, executor, name)
+	})
+}
+
+// ProviderHasItemSchema checks installed metadata without downloading a plugin.
+func ProviderHasItemSchema(ctx context.Context, executor any, provider string) bool {
 	if schemaSrc, ok := executor.(pluginSchemaSource); ok && schemaSrc != nil {
 		meta, installed := schemaSrc.InstalledPlugins(ctx)["package-manager-"+provider]
 		if installed && slices.Contains(meta.Schemas, "item") {

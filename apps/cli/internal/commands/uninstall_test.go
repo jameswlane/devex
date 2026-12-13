@@ -1243,13 +1243,14 @@ var _ = Describe("Rollback Command", func() {
 })
 
 type recordingProviderItemInstaller struct {
-	installed      bool
-	probedName     string
-	probedConfig   map[string]any
-	removedName    string
-	removedConfig  map[string]any
-	uninstallCalls int
-	uninstallResp  sdk.Response
+	installedPackage string
+	probeErr         error
+	probedName       string
+	probedConfig     map[string]any
+	removedName      string
+	removedConfig    map[string]any
+	uninstallCalls   int
+	uninstallResp    sdk.Response
 }
 
 func (r *recordingProviderItemInstaller) Install(string, types.Repository) error { return nil }
@@ -1257,12 +1258,13 @@ func (r *recordingProviderItemInstaller) Uninstall(string, types.Repository) err
 	return nil
 }
 func (r *recordingProviderItemInstaller) IsInstalled(string) (bool, error) {
-	return r.installed, nil
+	return false, errors.New("expected structured probe")
 }
 func (r *recordingProviderItemInstaller) IsInstalledItem(appName string, providerConfig map[string]any) (bool, error) {
 	r.probedName = appName
 	r.probedConfig = providerConfig
-	return r.installed, nil
+	packages := (types.InstallOption{Config: providerConfig}).Packages()
+	return len(packages) == 1 && packages[0] == r.installedPackage, r.probeErr
 }
 func (r *recordingProviderItemInstaller) UninstallItem(_ context.Context, appName string, providerConfig map[string]any) (sdk.Response, error) {
 	r.uninstallCalls++
@@ -1274,8 +1276,85 @@ func (r *recordingProviderItemInstaller) UninstallItem(_ context.Context, appNam
 	return sdk.Response{Results: []sdk.Result{{Item: appName, Status: sdk.StatusRemoved}}}, nil
 }
 
+var _ = Describe("structured uninstall presence", func() {
+	It("keeps the record and aborts before removal on a probe error", func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		repo := mocks.NewMockRepository()
+		Expect(repo.SaveApp(types.AppConfig{
+			BaseConfig: types.BaseConfig{Name: "tool"}, InstallMethod: "apt",
+			ProviderConfig: map[string]any{"packages": []string{"tool"}},
+		})).To(Succeed())
+		recorder := &recordingProviderItemInstaller{probeErr: errors.New("probe failed")}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller {
+			return recorder
+		}))
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetArgs([]string{"--app", "tool", "--force"})
+		Expect(cmd.Execute()).To(MatchError(ContainSubstring("probe failed")))
+		Expect(recorder.uninstallCalls).To(BeZero())
+		Expect(repo.GetApp("tool")).NotTo(BeNil())
+	})
+
+	DescribeTable("limits services and backups to installed packages", func(packages []string, installed string) {
+		if runtime.GOOS == "windows" {
+			Skip("fake sudo uses a POSIX shell")
+		}
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("PATH", home)
+		logPath := filepath.Join(home, "services")
+		GinkgoT().Setenv("SERVICE_LOG", logPath)
+		Expect(os.WriteFile(filepath.Join(home, "sudo"), []byte("#!/bin/sh\necho \"$*\" >> \"$SERVICE_LOG\"\n"), 0o700)).To(Succeed())
+
+		repo := mocks.NewMockRepository()
+		configMap := map[string]any{"packages": packages, "formula": true}
+		Expect(repo.SaveApp(types.AppConfig{
+			BaseConfig: types.BaseConfig{Name: "mysql"}, InstallMethod: "brew",
+			Packages: packages, ProviderConfig: configMap,
+		})).To(Succeed())
+		recorder := &recordingProviderItemInstaller{installedPackage: installed}
+		if installed == "" {
+			recorder.uninstallResp = sdk.Response{Results: []sdk.Result{{Item: "mysql", Status: sdk.StatusNotInstalled}}}
+		}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller {
+			return recorder
+		}))
+		var out bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{HomeDir: home})
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"--app", "mysql", "--force", "--stop-services", "--backup", "--keep-config", "--keep-data"})
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(recorder.uninstallCalls).To(Equal(1))
+		Expect(recorder.removedConfig).To(Equal(configMap))
+		_, err := repo.GetApp("mysql")
+		Expect(err).To(HaveOccurred())
+		backups, err := commands.NewBackupManager(repo).ListBackups()
+		Expect(err).NotTo(HaveOccurred())
+		if installed == "" {
+			Expect(logPath).NotTo(BeAnExistingFile())
+			Expect(backups).To(BeEmpty())
+			Expect(out.String()).NotTo(ContainSubstring("retrying requested cleanup"))
+		} else {
+			log, err := os.ReadFile(logPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(log)).To(ContainSubstring("systemctl stop mysql.service"))
+			Expect(backups).To(HaveLen(1))
+		}
+		Expect(recorder.probedName).To(Equal("mysql"))
+		Expect(recorder.probedConfig).To(HaveKeyWithValue("formula", true))
+	},
+		Entry("absent", []string{"mysql"}, ""),
+		Entry("present", []string{"mysql"}, "mysql"),
+		Entry("partially installed", []string{"client", "mysql"}, "mysql"),
+	)
+})
+
 var _ = Describe("APT uninstall delegation to provider plugin", func() {
-	It("delegates structured apt apps directly to UninstallItem without pre-probing and prints non-package removed/skipped changes", func() {
+	It("delegates partial structured apt apps to UninstallItem and prints non-package removed/skipped changes", func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		homeDir := GinkgoT().TempDir()
@@ -1308,10 +1387,8 @@ var _ = Describe("APT uninstall delegation to provider plugin", func() {
 			ApplicationOverrides: []types.CrossPlatformApp{gh},
 		}
 
-		// Simulate a partially installed 2-package app where IsInstalled would have returned false;
-		// the CLI must NOT probe or skip it, and must print non-package removed/skipped changes verbatim.
 		recorder := &recordingProviderItemInstaller{
-			installed: false,
+			installedPackage: "gh",
 			uninstallResp: sdk.Response{Results: []sdk.Result{{
 				Item:   "GitHub CLI",
 				Status: sdk.StatusRemoved,
@@ -1336,8 +1413,8 @@ var _ = Describe("APT uninstall delegation to provider plugin", func() {
 		cmd.SetArgs([]string{"--app", "GitHub CLI", "--force", "--backup=false", "--keep-config", "--keep-data"})
 		Expect(cmd.Execute()).To(Succeed())
 
-		// CLI never ran IsInstalledItem to pre-judge absence.
-		Expect(recorder.probedName).To(BeEmpty())
+		Expect(recorder.probedName).To(Equal("GitHub CLI"))
+		Expect(recorder.probedConfig).To(HaveKey("sources"))
 		Expect(recorder.uninstallCalls).To(Equal(1))
 		Expect(recorder.removedName).To(Equal("GitHub CLI"))
 		Expect(recorder.removedConfig).To(HaveKey("sources"))

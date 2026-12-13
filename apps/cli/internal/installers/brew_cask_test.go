@@ -116,6 +116,7 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 		Expect(opt.Provider).To(Equal("brew"))
 		Expect(installer.UsesStructuredItem(context.Background(), opt.Config)).To(BeTrue())
 
+		recorder.Script("brew", []string{"tap-info", "--json", "anomalyco/tap"}, sdktest.Response{Stdout: `[{"remote":"https://github.com/anomalyco/homebrew-tap"}]`})
 		Expect(installer.InstallItem(context.Background(), opencode.Name, opt.Config)).To(Succeed())
 		recorder.Script("brew", []string{"tap"}, sdktest.Response{Stdout: "anomalyco/tap\n"})
 		_, err = installer.UninstallItem(context.Background(), opencode.Name, opt.Config)
@@ -124,11 +125,13 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{
 			{Args: []string{"tap"}},
 			{Args: []string{"tap", "anomalyco/tap"}},
+			{Args: []string{"tap-info", "--json", "anomalyco/tap"}},
 			{Args: []string{"install", "anomalyco/tap/opencode"}},
 			{Args: []string{"list", "--versions", "--formula", "anomalyco/tap/opencode"}},
 			{Args: []string{"uninstall", "anomalyco/tap/opencode"}},
 			{Args: []string{"list", "--full-name"}},
 			{Args: []string{"tap"}},
+			{Args: []string{"tap-info", "--json", "anomalyco/tap"}},
 			{Args: []string{"untap", "anomalyco/tap"}},
 		}))
 
@@ -142,6 +145,7 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 		Expect(orcaOpt.Provider).To(Equal("brew"))
 		Expect(installer.UsesStructuredItem(context.Background(), orcaOpt.Config)).To(BeTrue())
 
+		recorder.Script("brew", []string{"tap-info", "--json", "stablyai/orca"}, sdktest.Response{Stdout: `[{"remote":"https://github.com/stablyai/homebrew-orca"}]`})
 		Expect(installer.InstallItem(context.Background(), orca.Name, orcaOpt.Config)).To(Succeed())
 		installed, err := installer.IsInstalledItem(orca.Name, orcaOpt.Config)
 		Expect(err).NotTo(HaveOccurred())
@@ -153,12 +157,14 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{
 			{Args: []string{"tap"}},
 			{Args: []string{"tap", "stablyai/orca"}},
+			{Args: []string{"tap-info", "--json", "stablyai/orca"}},
 			{Args: []string{"install", "--cask", "stablyai/orca/orca"}},
 			{Args: []string{"list", "--versions", "--cask", "orca"}},
 			{Args: []string{"list", "--versions", "--cask", "orca"}},
 			{Args: []string{"uninstall", "--cask", "stablyai/orca/orca"}},
 			{Args: []string{"list", "--full-name"}},
 			{Args: []string{"tap"}},
+			{Args: []string{"tap-info", "--json", "stablyai/orca"}},
 			{Args: []string{"untap", "stablyai/orca"}},
 		}))
 	})

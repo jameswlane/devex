@@ -91,8 +91,19 @@ case "$cmd" in
       exit 0
     fi
     tap_name=$(printf '%%s' "$1" | tr '[:upper:]' '[:lower:]')
+    if [ -f "$TAPS.fail" ]; then exit 1; fi
     if ! grep -Fxq "$tap_name" "$TAPS"; then
       printf '%%s\n' "$tap_name" >> "$TAPS"
+    fi
+    if [ -f "$TAPS.fail-after-add" ]; then exit 1; fi
+    exit 0
+    ;;
+  tap-info)
+    [ "$1" = "--json" ] || exit 1
+    if [ -f "$TAPS.info" ]; then
+      cat "$TAPS.info"
+    else
+      printf '[{"remote":"https://github.com/%%s/homebrew-%%s"}]\n' "${2%%/*}" "${2##*/}"
     fi
     exit 0
     ;;
@@ -284,6 +295,111 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 	BeforeEach(func() {
 		harness = newFakeBrewHarness()
 		plugin = NewBrewPlugin()
+	})
+
+	Describe("tap ownership intent and remote", func() {
+		item := map[string]any{
+			"id": "tool", "packages": []string{"acme/tools/tool"},
+			"tap": map[string]any{"name": "acme/tools", "url": "https://example.com/tools"},
+		}
+		run := func(command string) (sdk.Response, error) {
+			GinkgoHelper()
+			return sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).Item(item).Build())
+		}
+		setInfo := func(info string) {
+			GinkgoHelper()
+			Expect(os.WriteFile(harness.tapsFile+".info", []byte(info), 0o600)).To(Succeed())
+		}
+
+		It("does not tap when the intent cannot be saved", func() {
+			// Loading follows the symlink but publishing over it is refused.
+			Expect(os.MkdirAll(filepath.Dir(harness.ownershipPath()), 0o700)).To(Succeed())
+			Expect(os.Symlink(os.DevNull, harness.ownershipPath())).To(Succeed())
+			_, err := run(sdk.CommandInstall)
+			Expect(err).To(MatchError(ContainSubstring("refusing non-regular ownership state file")))
+			Expect(os.ReadFile(harness.tapsFile)).To(BeEmpty())
+			Expect(harness.calls()).To(HaveLen(1))
+		})
+
+		It("rechecks a failed tap and drops the intent when the tap is absent", func() {
+			Expect(os.WriteFile(harness.tapsFile+".fail", nil, 0o600)).To(Succeed())
+			_, err := run(sdk.CommandInstall)
+			Expect(err).To(MatchError(ContainSubstring("add Homebrew tap acme/tools")))
+			Expect(harness.calls()).To(HaveLen(3))
+			Expect(harness.calls()[2].Args).To(Equal([]string{"tap"}))
+			Expect(harness.ownershipPath()).To(BeAnExistingFile())
+			Expect(harness.readOwnedTaps()).To(BeEmpty())
+		})
+
+		It("keeps the intent if brew reports failure after adding the tap", func() {
+			Expect(os.WriteFile(harness.tapsFile+".fail-after-add", nil, 0o600)).To(Succeed())
+			_, err := run(sdk.CommandInstall)
+			Expect(err).To(MatchError(ContainSubstring("add Homebrew tap acme/tools")))
+			Expect(harness.readOwnedTaps()).To(ConsistOf("acme/tools"))
+
+			setInfo(`[{"remote":"https://example.com/tools.git"}]`)
+			_, err = run(sdk.CommandUninstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(harness.tapsFile)).To(BeEmpty())
+			Expect(harness.readOwnedTaps()).To(BeEmpty())
+		})
+
+		DescribeTable("checks the default remote after an interrupted install", func(remote string, removed bool) {
+			defaultItem := map[string]any{"id": "tool", "packages": []string{"tool"}, "tap": map[string]any{"name": "acme/tools"}}
+			setInfo("invalid")
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(defaultItem).Build())
+			Expect(err).To(MatchError(ContainSubstring("decode Homebrew tap acme/tools info")))
+			Expect(harness.readOwnedTaps()).To(ConsistOf("acme/tools"))
+
+			setInfo(fmt.Sprintf(`[{"remote":%q}]`, remote))
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).Item(defaultItem).Build())
+			Expect(err).NotTo(HaveOccurred())
+			if removed {
+				Expect(os.ReadFile(harness.tapsFile)).To(BeEmpty())
+			} else {
+				Expect(os.ReadFile(harness.tapsFile)).To(ContainSubstring("acme/tools"))
+			}
+			Expect(harness.readOwnedTaps()).To(BeEmpty())
+		},
+			Entry("untaps the expected GitHub repository", "https://github.com/acme/homebrew-tools.git", true),
+			Entry("preserves another repository", "https://github.com/other/homebrew-tools", false),
+		)
+
+		It("keeps a user replacement and forgets ownership when its remote changed", func() {
+			setInfo(`[{"remote":"https://mirror.example/tools.git"}]`)
+			_, err := run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			setInfo(`[{"remote":"https://example.com/tools"}]`)
+			resp, err := run(sdk.CommandUninstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(harness.tapsFile)).To(ContainSubstring("acme/tools"))
+			Expect(harness.readOwnedTaps()).To(BeEmpty())
+			Expect(resp.Results[0].Changes).To(ContainElement(sdk.Change{
+				Kind: "repository", Action: "skipped", Name: "acme/tools",
+				Detail: map[string]any{"url": "https://example.com/tools", "reason": "tap remote changed; not DevEx's tap"},
+			}))
+		})
+
+		It("untaps an equivalent live remote even when different from the requested URL", func() {
+			setInfo(`[{"remote":"https://MIRROR.example/tools.git/"}]`)
+			_, err := run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			setInfo(`[{"remote":"https://mirror.example/tools"}]`)
+			_, err = run(sdk.CommandUninstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(harness.tapsFile)).To(BeEmpty())
+			Expect(harness.readOwnedTaps()).To(BeEmpty())
+		})
+
+		It("leaves the tap and record intact if the live remote cannot be verified", func() {
+			_, err := run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			setInfo(`[{}]`)
+			_, err = run(sdk.CommandUninstall)
+			Expect(err).To(HaveOccurred())
+			Expect(harness.readOwnedTaps()).To(ConsistOf("acme/tools"))
+			Expect(os.ReadFile(harness.tapsFile)).NotTo(BeEmpty())
+		})
 	})
 
 	Describe("tap lifecycle and deduplication", func() {

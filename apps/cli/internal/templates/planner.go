@@ -104,6 +104,7 @@ type AppResolver interface {
 }
 
 type TemplatePlanner struct {
+	HasItemSchema   func(context.Context, string) bool
 	Manager         *TemplateManager
 	AppResolver     AppResolver
 	PluginAvailable func(ctx context.Context, name string) bool
@@ -543,8 +544,10 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 			result.Request.Args = append(append([]string(nil), app.Options...), app.Packages...)
 		}
 	}
-	if err := ValidateStructuredStepArgs(result); err != nil {
-		return result, err
+	if IsStructuredCatalogStep(ctx, result, p.HasItemSchema) {
+		if err := ValidateStructuredCatalogStepArgs(result); err != nil {
+			return result, err
+		}
 	}
 	if err := validatePlannedAppRequest(result.Request); err != nil {
 		return result, err
@@ -583,26 +586,14 @@ func IsStructuredCatalogCommand(command string) bool {
 
 // IsStructuredCatalogStep reports whether step dispatches a structured
 // catalog-backed provider item whose payload comes from step.App.ProviderConfig.
-// Callers with access to installed plugin metadata (such as templateexec)
-// combine StepProvider and IsStructuredCatalogCommand with
-// installers.UsesStructuredProviderItemForExecutor so providers advertising an
-// "item" schema also take the structured path when ProviderConfig carries only
-// "packages".
-func IsStructuredCatalogStep(step PlannedStep) bool {
-	if step.App == nil || len(step.App.ProviderConfig) == 0 || !IsStructuredCatalogCommand(step.Request.Command) {
+func IsStructuredCatalogStep(ctx context.Context, step PlannedStep, hasItemSchema func(context.Context, string) bool) bool {
+	if step.App == nil || !IsStructuredCatalogCommand(step.Request.Command) {
 		return false
 	}
-	provider := StepProvider(step)
-	if provider == "" {
-		return false
-	}
-	switch provider {
-	case "curlpipe", "deb", "appimage", "script", types.InstallMethodPlugin, "docker":
-		return false
-	case "apt":
-		return true
-	}
-	return types.HasStructuredProviderFields(step.App.ProviderConfig)
+	opt := types.InstallOption{Provider: StepProvider(step), Config: step.App.ProviderConfig}
+	return opt.UsesStructuredItem(func(provider string) bool {
+		return hasItemSchema != nil && hasItemSchema(ctx, provider)
+	})
 }
 
 func catalogAppPackages(app *types.AppConfig) []string {
@@ -635,16 +626,6 @@ func catalogAppPackages(app *types.AppConfig) []string {
 		return pos
 	}
 	return nil
-}
-
-// ValidateStructuredStepArgs rejects explicit positional args on a structured
-// catalog-backed provider step when they differ from the packages declared by
-// the catalog app, keeping planning and execution in agreement.
-func ValidateStructuredStepArgs(step PlannedStep) error {
-	if !IsStructuredCatalogStep(step) {
-		return nil
-	}
-	return ValidateStructuredCatalogStepArgs(step)
 }
 
 // ValidateStructuredCatalogStepArgs validates explicit positional args for a

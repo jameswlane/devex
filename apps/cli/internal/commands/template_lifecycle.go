@@ -83,10 +83,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 	}
 	knownResources := knownResourcesByStep(resources)
 
-	planner := templates.TemplatePlanner{
-		Manager:     manager,
-		AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
-	}
+	planner := newTemplatePlanner(manager, settings, getPluginBootstrap)
 	plan, err := planTemplateLifecycle(ctx, planner, idOrPath, action, selectedRun, resources, knownResources, opts)
 	if err != nil {
 		if action == templates.LifecycleStatus && len(resources) > 0 {
