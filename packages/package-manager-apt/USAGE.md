@@ -57,7 +57,7 @@ Field rules:
 
 - `sources[*].name`: required plain file-name token (no `/`, no `..`). Within one app's `sources`, or within `settings.sources`, two entries with the same `name` must be identical: identical duplicates are merged, and different definitions under one name fail that app (or, for settings, the whole request) before any file is written. Writes `/etc/apt/sources.list.d/<name>.sources`, `/etc/apt/keyrings/<name>.gpg`, and (when `pin` is set) `/etc/apt/preferences.d/<name>.pref`.
 - `sources[*].uri`: required repository URL (`x-devex-source: repository`).
-- `sources[*].suites`: required non-empty list of suites (flat repositories end every suite in `/`, such as `["./"]`, and must leave `components` empty; cannot mix flat and non-flat suites).
+- `sources[*].suites`: required non-empty list of suites (flat repositories end every suite in `/`, such as `["./"]`, and must leave `components` empty; cannot mix flat and non-flat suites). Suites support the `{codename}` token, which the plugin resolves from `/etc/os-release` (with `/usr/lib/os-release` fallback) using `UBUNTU_CODENAME` first and `VERSION_CODENAME` second, before validation, deduplication, overlap checks, rendering, index verification, and `describe` output. If neither field is set, the source fails with an error naming the file.
 - `sources[*].components`: required list of components (e.g. `[main]`) for non-flat suites; must be empty when suites specify a flat repository ending in `/`.
 - `sources[*].arch`: optional list of dpkg architectures; when omitted, defaults to the host's `dpkg --print-architecture`.
 - `sources[*].key_url`: required `https://` signing key URL without userinfo, control characters, or whitespace (`x-devex-source: key`; query strings such as keyserver `op=get&search=...` are accepted).
@@ -79,7 +79,7 @@ plugins:
     sources:
       - name: internal-repo
         uri: https://apt.example.com/ubuntu
-        suites: [noble]
+        suites: ["{codename}"]
         components: [main]
         key_url: https://apt.example.com/archive.gpg
         key_fingerprint: 0123456789ABCDEF0123456789ABCDEF01234567

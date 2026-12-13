@@ -52,26 +52,41 @@ var _ = Describe("Implicit dependency execution contract", func() {
 	}
 
 	Context("Docker for database selections", func() {
-		It("plans Docker only because the database depends on it, and previews the plugin's changes", func() {
-			original := describePluginStep
-			DeferCleanup(func() { describePluginStep = original })
-			var described []pluginStep
-			describePluginStep = func(_ context.Context, _ *bootstrap.PluginBootstrap, step pluginStep) (sdk.Description, error) {
-				described = append(described, step)
-				return sdk.Description{SchemaVersion: sdk.DescriptionSchemaVersion, Plugin: step.plugin, Command: step.command, Actions: []sdk.PlannedAction{
-					{Kind: sdk.ActionRepository, Target: "/etc/apt/sources.list.d/docker.list", Scope: sdk.ScopeSystem, Detail: "deb https://download.docker.com/linux/ubuntu noble stable"},
-					{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"},
-					{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add dev to the group"},
-				}}, nil
-			}
+		It("plans Docker via apt on Ubuntu when a database requires it, and shows its packages and group hook", func() {
 			model := databaseModel(catalogDocker, catalogPostgreSQL)
 			plan := model.installPlan()
 			Expect(plan).To(HaveLen(2))
 			Expect(plan[0].app.Name).To(Equal("Docker"))
 			Expect(plan[0].group).To(Equal(planDependency))
 			Expect(plan[0].reason).To(Equal("databases: PostgreSQL"))
+			Expect(plan[0].pluginStep).To(BeNil())
 			Expect(plan[1].app.Name).To(Equal("PostgreSQL"))
 			Expect(plan[1].app.SelectedOption().DependsOn).To(ConsistOf("docker"))
+
+			view := model.renderInstallPlan()
+			Expect(view).To(ContainSubstring("apt: docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"))
+			Expect(view).To(ContainSubstring("Update package lists (apt-get update, once)"))
+			Expect(view).To(ContainSubstring("usermod -aG docker"))
+			Expect(view).To(ContainSubstring("docker run -d --name postgres16"))
+		})
+
+		It("previews the Docker plugin's changes on Fedora when a database requires it", func() {
+			original := describePluginStep
+			DeferCleanup(func() { describePluginStep = original })
+			var described []pluginStep
+			describePluginStep = func(_ context.Context, _ *bootstrap.PluginBootstrap, step pluginStep) (sdk.Description, error) {
+				described = append(described, step)
+				return sdk.Description{SchemaVersion: sdk.DescriptionSchemaVersion, Plugin: step.plugin, Command: step.command, Actions: []sdk.PlannedAction{
+					{Kind: sdk.ActionRepository, Target: "/etc/yum.repos.d/docker-ce.repo", Scope: sdk.ScopeSystem, Detail: "Docker's repository from https://download.docker.com/linux/fedora/docker-ce.repo"},
+					{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"},
+					{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add dev to the group"},
+				}}, nil
+			}
+			model := databaseModel(catalogDocker, catalogPostgreSQL)
+			model.system.detectedPlatform = platform.DetectionResult{OS: "linux", Distribution: "fedora"}
+			plan := model.installPlan()
+			Expect(plan).To(HaveLen(2))
+			Expect(plan[0].app.Name).To(Equal("Docker"))
 
 			model.refreshPluginPreviews(context.Background(), plan)
 			Expect(described).To(Equal([]pluginStep{{plugin: "package-manager-docker", command: "ensure-installed", args: []string{"--add-user"}, minVersion: "0.1.9"}}))

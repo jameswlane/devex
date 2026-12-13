@@ -26,11 +26,12 @@ lifecycle:
   install:
     - id: docker-engine
       order: 10
-      plugin:
-        name: package-manager-docker
-        command: ensure-installed
+      shell:
+        command: devex
         args:
-          - --add-user
+          - install
+          - Docker
+          - --non-interactive
     - id: compose-stack
       order: 20
       depends_on:

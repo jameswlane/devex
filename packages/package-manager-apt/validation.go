@@ -87,10 +87,10 @@ func (a *APTInstaller) validatePackageName(packageName string) error {
 
 // ValidateAPTSource validates a deb822 APTSource definition (exported for testing).
 func (a *APTInstaller) ValidateAPTSource(src APTSource) error {
-	return a.validateAPTSource(src)
+	return a.validateAPTSource(src, true)
 }
 
-func (a *APTInstaller) validateAPTSource(src APTSource) error {
+func (a *APTInstaller) validateAPTSource(src APTSource, allowTokens bool) error {
 	if err := validateSourceName(src.Name); err != nil {
 		return err
 	}
@@ -103,7 +103,11 @@ func (a *APTInstaller) validateAPTSource(src APTSource) error {
 	hasFlatSuite := false
 	hasNonFlatSuite := false
 	for _, suite := range src.Suites {
-		if err := validateDeb822Token("suite", suite, true); err != nil {
+		checkSuite := suite
+		if allowTokens {
+			checkSuite = strings.ReplaceAll(suite, suiteCodenameToken, "codename")
+		}
+		if err := validateDeb822Token("suite", checkSuite, true); err != nil {
 			return fmt.Errorf("source %q: %w", src.Name, err)
 		}
 		if strings.HasSuffix(suite, "/") {

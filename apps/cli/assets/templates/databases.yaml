@@ -54,11 +54,12 @@ lifecycle:
       order: 10
       # yamllint disable-line rule:line-length
       if: contains(inputs.databases, "postgres") || contains(inputs.databases, "redis") || contains(inputs.databases, "mysql")
-      plugin:
-        name: package-manager-docker
-        command: ensure-installed
+      shell:
+        command: devex
         args:
-          - --add-user
+          - install
+          - Docker
+          - --non-interactive
     - id: postgres
       order: 20
       depends_on:

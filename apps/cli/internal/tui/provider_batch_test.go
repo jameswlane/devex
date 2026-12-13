@@ -7,14 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -638,6 +642,41 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(jqErr).NotTo(HaveOccurred())
 		_, staleErr := repo.GetApp("stale-app")
 		Expect(staleErr).To(HaveOccurred())
+	})
+
+	It("batches the catalog Docker apt entry with other apt apps in one combined install call", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:           "linux",
+			Distribution: "ubuntu",
+			Architecture: "amd64",
+		}))
+
+		data, err := os.ReadFile(filepath.Join("..", "..", "config", "applications", "development", "docker.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		var dockerApp types.CrossPlatformApp
+		Expect(yaml.Unmarshal(data, &dockerApp)).To(Succeed())
+
+		apps := []types.CrossPlatformApp{
+			providerApp("git", "apt", "git"),
+			dockerApp,
+		}
+		batch, err := PreparePackageBatch(context.Background(), apps, &MockRepository{}, config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.BatchInstalled).To(HaveKey("git"))
+		Expect(batch.BatchInstalled).To(HaveKey("Docker"))
+
+		// Docker's post_install group hook does not block batching, so the run
+		// sends one combined install call (after the installed probe) with no
+		// extra add-repository call.
+		Expect(recorded).To(HaveLen(2))
+		Expect(recorded[0].provider).To(Equal("apt"))
+		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(recorded[1].provider).To(Equal("apt"))
+		Expect(recorded[1].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(reqItemIDs(recorded[1].req)).To(Equal([]string{"git", "Docker"}))
+		Expect(string(recorded[1].req.Items[1])).To(ContainSubstring(`"suites":["{codename}"]`))
+		Expect(string(recorded[1].req.Items[1])).To(ContainSubstring(`"key_fingerprint":"9DC858229FC7DD38854AE2D88D81803C0EBFCD88"`))
 	})
 
 	It("queries installed apt apps through one plugin is-installed call", func() {

@@ -1,6 +1,6 @@
 # Docker Package Manager Plugin - Usage Guide
 
-The Docker plugin (`package-manager-docker`) manages Docker Engine installation, containers, images, and Docker Compose projects over DevEx plugin protocol v2.
+The Docker plugin (`package-manager-docker`) manages containers, images, Docker Compose projects, and Docker Engine installation on Fedora, RHEL, Arch Linux, and openSUSE over DevEx plugin protocol v2. On Debian and Ubuntu, Docker Engine is installed through `package-manager-apt` via the catalog (`devex install docker`).
 
 ## Table of Contents
 
@@ -53,11 +53,14 @@ devex plugin run package-manager-docker status
 
 ## Docker Engine
 
-If Docker Engine is not installed, `devex install docker` runs the plugin's `ensure-installed --add-user`:
+Install Docker Engine through the catalog:
 
 ```bash
 devex install docker
 ```
+
+- **Debian and Ubuntu (and derivatives):** `devex install docker` installs `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, and `docker-compose-plugin` through `package-manager-apt` using Docker's deb822 repository and fingerprint-pinned signing key, and adds the invoking non-root user to the `docker` group in a `scope: system` `post_install` hook. `docker-ce`'s package maintainer script creates the `docker` group and enables/starts `docker.service`.
+- **Fedora, RHEL, Arch Linux, and openSUSE:** `devex install docker` runs `package-manager-docker ensure-installed --add-user`, which installs Docker Engine from Docker's dnf repository (or the distribution's packages on Arch/openSUSE), enables and starts `docker.service`, and adds the invoking non-root user to the `docker` group.
 
 Log out and back in afterwards to use `docker` without sudo.
 
@@ -72,17 +75,20 @@ devex plugin run package-manager-docker status postgres-dev
 devex plugin run package-manager-docker is-installed
 devex plugin run package-manager-docker is-installed postgres-dev
 
-# Ensure Docker Engine is installed and running, using Docker's documented
-# install for Debian, Ubuntu, Fedora and RHEL (Arch and openSUSE use their own
-# packages); --add-user also adds you to the docker group
+# On Fedora, RHEL, Arch, and openSUSE: install Docker Engine, enable/start
+# docker.service, and (with --add-user) add you to the docker group.
+# On Debian and Ubuntu: starts an already-installed daemon and adds you to the
+# docker group; if the engine is not installed, fails and directs you to
+# `devex install docker`.
 devex plugin run package-manager-docker ensure-installed --add-user
 
 # Preview what ensure-installed would change, as JSON, without changing anything
 devex plugin run package-manager-docker describe ensure-installed --add-user
 
 # Remove the Docker Engine packages, keeping images, containers and volumes.
-# It removes only the packages ensure-installed installs. If its engine package
-# is missing but another Docker daemon is installed (such as docker.io), it fails.
+# Repository sources on Debian/Ubuntu are owned by package-manager-apt, not this
+# plugin. If the engine package is missing but another Docker daemon is
+# installed (such as docker.io or moby-engine), it fails.
 devex plugin run package-manager-docker remove-engine
 ```
 

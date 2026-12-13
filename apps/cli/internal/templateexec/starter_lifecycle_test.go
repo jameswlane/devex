@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,6 +17,22 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+type recordingShellExecutor struct {
+	mu    sync.Mutex
+	calls [][]string
+	order *[]string
+}
+
+func (r *recordingShellExecutor) ExecuteStep(_ context.Context, step templates.PlannedStep) (map[string]any, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, append([]string{step.Request.Command}, step.Request.Args...))
+	if r.order != nil {
+		*r.order = append(*r.order, step.ID)
+	}
+	return map[string]any{"status": "ok"}, nil
+}
+
 // The shipped starters run end to end against a recording plugin executor and
 // a real bbolt state store: install records resources, and maintain, status
 // and remove act on those recorded resources without any answers.
@@ -23,6 +40,7 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 	var (
 		store    *state.BoltStore
 		plugins  *recordingPluginExecutor
+		shells   *recordingShellExecutor
 		runtime  *templateexec.ExecutionRuntime
 		planWith func(id string, action templates.LifecycleAction, goos string, answers []string, known map[string]templates.ResourceDeclaration) templates.ExecutionPlan
 	)
@@ -33,7 +51,9 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(store.Close)
 		plugins = &recordingPluginExecutor{}
+		shells = &recordingShellExecutor{}
 		runtime = templateexec.NewExecutionRuntime(store, plugins)
+		runtime.Executors[templates.StepTypeShell] = shells
 		planWith = func(id string, action templates.LifecycleAction, goos string, answers []string, known map[string]templates.ResourceDeclaration) templates.ExecutionPlan {
 			planner := templates.TemplatePlanner{
 				Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
@@ -53,6 +73,7 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 
 	execute := func(plan templates.ExecutionPlan) *templateexec.ExecutionResult {
 		plugins.calls = nil
+		shells.calls = nil
 		result, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{Concurrency: 4})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.StepsExecuted).To(Equal(len(plan.Steps)))
@@ -98,12 +119,14 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 	}
 
 	It("runs the data science containers and maintains the recorded image", func() {
+		var stepOrder []string
+		shells.order = &stepOrder
 		install := execute(planWith("data-science", templates.LifecycleInstall, "linux", []string{"components=jupyter,mlflow", "notebook_stack=datascience", "jupyter_port=9999"}, nil))
-		Expect(callsOf()).To(ContainElements(
-			[]string{"package-manager-docker", "ensure-installed", "add_user=true"},
+		Expect(shells.calls).To(Equal([][]string{{"devex", "install", "Docker", "--non-interactive"}}))
+		Expect(stepOrder).To(Equal([]string{"docker-engine"}), "Docker Engine must be installed from the catalog before any container starts")
+		Expect(callsOf()).To(ContainElement(
 			[]string{"package-manager-docker", "install", "quay.io/jupyter/datascience-notebook:lab-4.6.6", "detach=true", "name=devex-jupyter", "port=127.0.0.1:9999:8888", "restart=unless-stopped", "volume=devex-jupyter-work:/home/jovyan/work"},
 		))
-		Expect(callsOf()[0]).To(Equal([]string{"package-manager-docker", "ensure-installed", "add_user=true"}), "Docker Engine must be ready before any container starts")
 		known := recorded(install.RunID)
 		Expect(known).To(HaveKey("jupyter"))
 		Expect(known).To(HaveKey("mlflow"))

@@ -23,8 +23,8 @@ func NewDockerPlugin() *DockerInstaller {
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,
-				Description: "Install Docker Engine if not present, or ensure containers are running",
-				Usage:       "Install Docker Engine and configure system",
+				Description: "Ensure Docker Engine is running (installs on Fedora, RHEL, Arch, and openSUSE; Debian/Ubuntu install through the apt provider), or ensure containers are running",
+				Usage:       "Ensure Docker Engine is installed and running, or ensure containers are running",
 				Flags: map[string]string{
 					"add-user": "Add current user to docker group",
 				},

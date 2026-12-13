@@ -241,11 +241,12 @@ lifecycle:
   install:
     - id: docker-engine
       order: 10
-      plugin:
-        name: package-manager-docker
-        command: ensure-installed
+      shell:
+        command: devex
         args:
-          - --add-user
+          - install
+          - Docker
+          - --non-interactive
     - id: postgres
       order: 20
       if: contains(inputs.databases, "postgres")

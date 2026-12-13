@@ -144,7 +144,9 @@ var _ = Describe("Provider requirements (#862)", func() {
 			Expect(selection("PostgreSQL")).To(Equal([]string{"Docker", "PostgreSQL"}))
 			Expect(catalogApp("Docker").SelectedOption().Provider).To(Equal(wantProvider))
 		},
-		Entry("Ubuntu: the Docker plugin installs Docker Engine", "linux", ubuntu, "plugin"),
+		Entry("Ubuntu: the apt provider installs Docker Engine", "linux", ubuntu, "apt"),
+		Entry("Debian: the apt provider installs Docker Engine", "linux", platform.DetectionResult{OS: "linux", Distribution: "debian", Architecture: "amd64"}, "apt"),
+		Entry("Fedora: the Docker plugin installs Docker Engine", "linux", platform.DetectionResult{OS: "linux", Distribution: "fedora", Architecture: "amd64"}, "plugin"),
 		Entry("macOS: Docker Desktop through brew", "darwin", macos, "brew"),
 		Entry("Windows: Docker Desktop through winget", "windows", windows, "winget"),
 	)

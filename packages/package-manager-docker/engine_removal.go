@@ -8,9 +8,10 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleRemoveEngine removes the Docker Engine packages ensure-installed
-// installs. Images, containers and volumes in /var/lib/docker and
-// /var/lib/containerd stay; `devex uninstall docker --remove-docker-data`
+// handleRemoveEngine removes Docker Engine packages. Repository sources and
+// keyrings on Debian/Ubuntu are managed by package-manager-apt, not this
+// plugin. Images, containers and volumes in /var/lib/docker and
+// /var/lib/containerd stay; `devex uninstall --app Docker --remove-docker-data`
 // deletes them.
 func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.CommandContext, _ []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {

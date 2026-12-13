@@ -85,13 +85,14 @@ lifecycle:
   install:
     - id: docker-engine
       order: 10
-      description: Install Docker Engine from the system package manager and add the user to the docker group
+      description: Install Docker Engine from the DevEx catalog and add the user to the docker group
       if: contains(inputs.tools, "docker") && platform("linux")
-      plugin:
-        name: package-manager-docker
-        command: ensure-installed
+      shell:
+        command: devex
         args:
-          - --add-user
+          - install
+          - Docker
+          - --non-interactive
     - id: mise
       order: 20
       description: Install mise, which pins every command-line tool below

@@ -89,6 +89,7 @@ type APTInstaller struct {
 	aptEtcDir     string
 	listsDir      string
 	ownershipPath string
+	osReleasePath string
 	httpClient    *http.Client
 	nowFn         func() time.Time
 }
@@ -101,6 +102,9 @@ func (a *APTInstaller) SetListsDir(dir string) { a.listsDir = dir }
 
 // SetOwnershipPath overrides the ownership state file path (for testing).
 func (a *APTInstaller) SetOwnershipPath(path string) { a.ownershipPath = path }
+
+// SetOSReleasePath overrides the /etc/os-release path used to resolve {codename} (for testing).
+func (a *APTInstaller) SetOSReleasePath(path string) { a.osReleasePath = path }
 
 // SetHTTPClient overrides the HTTP client used to download GPG keys (for testing).
 func (a *APTInstaller) SetHTTPClient(client *http.Client) { a.httpClient = client }
@@ -1341,7 +1345,7 @@ func (a *APTInstaller) handleDescribe(_ context.Context, cc *sdk.CommandContext,
 					Kind:   sdk.ActionRepository,
 					Target: sourcePath,
 					Scope:  sdk.ScopeSystem,
-					Detail: fmt.Sprintf("Configure deb822 APT repository in %s", sourcePath),
+					Detail: describeAPTSource(src, sourcePath),
 				},
 			)
 			if src.Pin != nil {
