@@ -733,11 +733,19 @@ func findMiseShimsWithNPM() []string {
 	if miseData := strings.TrimSpace(os.Getenv("MISE_DATA_DIR")); miseData != "" {
 		shimsDirs = append(shimsDirs, filepath.Join(miseData, "shims"))
 	}
-	if xdgData := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdgData != "" {
-		shimsDirs = append(shimsDirs, filepath.Join(xdgData, "mise", "shims"))
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		shimsDirs = append(shimsDirs, filepath.Join(home, ".local", "share", "mise", "shims"))
+	// mise keeps its data in %LOCALAPPDATA%\mise on Windows and under the XDG
+	// data dir elsewhere.
+	if runtime.GOOS == "windows" {
+		if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
+			shimsDirs = append(shimsDirs, filepath.Join(local, "mise", "shims"))
+		}
+	} else {
+		if xdgData := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdgData != "" {
+			shimsDirs = append(shimsDirs, filepath.Join(xdgData, "mise", "shims"))
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			shimsDirs = append(shimsDirs, filepath.Join(home, ".local", "share", "mise", "shims"))
+		}
 	}
 	for _, dir := range shimsDirs {
 		if hasExecutable(dir, "npm") {

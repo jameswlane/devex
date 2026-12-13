@@ -293,7 +293,7 @@ install:
 
 When `stack.js-packages` is set to `npm`, DevEx selects the `npm` option and installs `Node.js` first; when set to `pnpm`, DevEx selects the `pnpm` option and installs `Node.js` and `pnpm` (via its official standalone installer) first. Both providers run at user level without `sudo`, support `devex upgrade` and `devex uninstall`, and accept `registry` and `global_dir` under `plugins.package-manager-npm` or `plugins.package-manager-pnpm`.
 
-Leave an option out when the package cannot install through it, and say why in a comment. The `npm` and `pnpm` options use the shared `Node.js` runtime (the current LTS), so a package whose `engines.node` excludes it gets neither; Dirac is one. pnpm runs build scripts only for the package you ask for, not for its dependencies, so a package that needs a dependency's native build (MiniMax Code, through `better-sqlite3`) gets no `pnpm` option.
+Leave an option out when the package cannot install through it, and say why in a comment. The `npm` and `pnpm` options run the first `node` on your `PATH`. On a machine without one, that is the shared `Node.js` runtime DevEx installs (the current LTS), so a package whose `engines.node` excludes the LTS gets neither option; Dirac is one. If you already have an older Node.js first on your `PATH`, check that it meets the package's `engines.node` before you pick `npm` or `pnpm`. pnpm runs build scripts only for the package you ask for, not for its dependencies, so a package that needs a dependency's native build (MiniMax Code, through `better-sqlite3`) gets no `pnpm` option.
 
 ### Plugin steps
 

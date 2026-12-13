@@ -163,33 +163,50 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 		Expect(installers.HasInstalledQuery("pnpm")).To(BeTrue())
 	})
 
-	It("plans upgrades for apps installed through npm and pnpm", func() {
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
-		Expect(err).NotTo(HaveOccurred())
-
-		var tsApp types.CrossPlatformApp
-		for _, app := range loaded.GetAllApps() {
-			if app.Name == "TypeScript" {
-				tsApp = app
-				break
-			}
-		}
-		Expect(tsApp.Name).To(Equal("TypeScript"))
-
+	It("upgrades and uninstalls through the recorded provider after the stack changes", func() {
 		for _, provider := range []string{"npm", "pnpm"} {
+			other := map[string]string{"npm": "pnpm", "pnpm": "npm"}[provider]
+			writeUserConfig("stack:\n  js-packages: " + other + "\n  default: [official]\n")
+			loaded, err := config.LoadCrossPlatformSettings(homeDir)
+			Expect(err).NotTo(HaveOccurred())
+
+			var tsApp types.CrossPlatformApp
+			for _, app := range loaded.GetAllApps() {
+				if app.Name == "TypeScript" {
+					tsApp = app
+					break
+				}
+			}
+			Expect(tsApp.Name).To(Equal("TypeScript"))
 			r := mocks.NewMockRepository()
 			selected, selErr := tsApp.WithChannel(provider)
 			Expect(selErr).NotTo(HaveOccurred())
 			Expect(r.SaveApp(selected.ToLegacyAppConfig())).To(Succeed())
 
-			out.Reset()
-			viper.Reset()
-			cmd := commands.NewRootCmd("test", r, loaded)
-			cmd.SetOut(&out)
-			cmd.SetErr(&out)
-			cmd.SetArgs([]string{"upgrade", "--dry-run", "TypeScript"})
-			Expect(cmd.Execute()).To(Succeed(), out.String())
-			Expect(out.String()).To(ContainSubstring("devex-plugin-package-manager-" + provider))
+			run := func(args ...string) string {
+				out.Reset()
+				viper.Reset()
+				cmd := commands.NewRootCmd("test", r, loaded)
+				cmd.SetOut(&out)
+				cmd.SetErr(&out)
+				cmd.SetArgs(args)
+				Expect(cmd.Execute()).To(Succeed(), out.String())
+				return out.String()
+			}
+
+			// The plugin receives this item; the package rides in it, not the app name.
+			raw, err := installers.BuildProviderItem(selected.Name, selected.SelectedOption().Config)
+			Expect(err).NotTo(HaveOccurred())
+			var item map[string]any
+			Expect(json.Unmarshal(raw, &item)).To(Succeed())
+			Expect(item).To(HaveKeyWithValue("package", "typescript"), string(raw))
+
+			// The stack now names the other provider; both commands still use the recorded one.
+			Expect(run("upgrade", "--dry-run", "TypeScript")).To(ContainSubstring(
+				`Plugin invocation: devex-plugin-package-manager-` + provider + ` "upgrade" "TypeScript"`))
+			uninstall := run("uninstall", "--app", "TypeScript", "--dry-run")
+			Expect(uninstall).To(ContainSubstring("Would uninstall TypeScript via " + provider + ": package-manager-" + provider))
+			Expect(uninstall).NotTo(ContainSubstring("package-manager-" + other))
 		}
 	})
 })
