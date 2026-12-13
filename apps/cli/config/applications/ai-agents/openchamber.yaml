@@ -46,10 +46,10 @@ install:
       options:
         uninstall_command: OpenChamber.OpenChamber
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: [linux, macos]
     npm:
       package: '@openchamber/web'
   - provider: pnpm
-    platforms: [linux, macos, windows]
+    platforms: [linux, macos]
     pnpm:
       package: '@openchamber/web'

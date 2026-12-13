@@ -31,6 +31,6 @@ install:
   # No pnpm option: pnpm approves only the requested package's build scripts,
   # so better-sqlite3's native build is skipped and mcode's postinstall fails.
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: [linux, macos]
     npm:
       package: '@minimax-ai/code'

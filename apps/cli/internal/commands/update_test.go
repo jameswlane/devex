@@ -23,6 +23,7 @@ import (
 
 type maintenanceRecorder struct {
 	calls      []string
+	items      []json.RawMessage
 	fail       string
 	unattended bool
 }
@@ -36,6 +37,7 @@ func (r *maintenanceRecorder) RunPluginWithIO(ctx context.Context, name string, 
 			parts = append(parts, "--scope="+req.Options.Scope)
 		}
 	}
+	r.items = append(r.items, req.Items...)
 	for _, raw := range req.Items {
 		var item sdk.PackagesItem
 		if json.Unmarshal(raw, &item) == nil && item.ID != "" {
@@ -115,6 +117,22 @@ var _ = Describe("Package maintenance commands", func() {
 		maintenanceExecutor = func(context.Context, pluginBootstrapProvider) (packageMaintenanceExecutor, error) {
 			initialized++
 			return recorder, nil
+		}
+	})
+	It("sends npm and pnpm upgrades the package in a structured item, not the app name", func() {
+		for _, provider := range []string{"npm", "pnpm"} {
+			recorder.calls, recorder.items = nil, nil
+			settings.Terminal.Utilities = []types.CrossPlatformApp{{
+				Name: "TypeScript", Category: "Development",
+				Install: []types.InstallOption{{Provider: provider, Config: map[string]any{"package": "typescript"}}},
+			}}
+			Expect(run("upgrade", "TypeScript")).To(Succeed(), diagnostics.String())
+			Expect(recorder.calls).To(Equal([]string{"package-manager-" + provider + " upgrade TypeScript"}))
+			Expect(recorder.items).To(HaveLen(1))
+			var item map[string]any
+			Expect(json.Unmarshal(recorder.items[0], &item)).To(Succeed())
+			Expect(item).To(HaveKeyWithValue("id", "TypeScript"))
+			Expect(item).To(HaveKeyWithValue("package", "typescript"))
 		}
 	})
 	It("refuses to upgrade to a download URL the organization policy denies", func() {

@@ -24,12 +24,12 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: [linux, macos]
     official: true
     npm:
       package: typescript
   - provider: pnpm
-    platforms: [linux, macos, windows]
+    platforms: [linux, macos]
     official: true
     pnpm:
       package: typescript

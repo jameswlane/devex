@@ -44,10 +44,10 @@ install:
             allow_low_downloads: 'true'
           version: latest
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: [linux, macos]
     npm:
       package: '@getsigit/sigit'
   - provider: pnpm
-    platforms: [linux, macos, windows]
+    platforms: [linux, macos]
     pnpm:
       package: '@getsigit/sigit'

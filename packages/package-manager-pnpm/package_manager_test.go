@@ -345,4 +345,33 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(recorder.Calls("pnpm")).To(BeEmpty())
 		})
 	})
+	Describe("mise shim lookup", func() {
+		env := func(vars map[string]string) func(string) string {
+			return func(key string) string { return vars[key] }
+		}
+
+		It("follows mise's order on Windows: MISE_DATA_DIR, XDG_DATA_HOME, then LOCALAPPDATA", func() {
+			dirs := miseShimDirs("windows", env(map[string]string{
+				"MISE_DATA_DIR": "D", "XDG_DATA_HOME": "X", "LOCALAPPDATA": "L",
+			}), "H")
+			Expect(dirs).To(Equal([]string{
+				filepath.Join("D", "shims"),
+				filepath.Join("X", "mise", "shims"),
+				filepath.Join("L", "mise", "shims"),
+			}))
+		})
+
+		It("falls back to the profile's AppData on Windows without LOCALAPPDATA", func() {
+			Expect(miseShimDirs("windows", env(nil), "H")).To(Equal([]string{
+				filepath.Join("H", "AppData", "Local", "mise", "shims"),
+			}))
+		})
+
+		It("uses XDG_DATA_HOME, then ~/.local/share elsewhere", func() {
+			Expect(miseShimDirs("linux", env(map[string]string{"XDG_DATA_HOME": "X", "LOCALAPPDATA": "L"}), "H")).To(Equal([]string{
+				filepath.Join("X", "mise", "shims"),
+				filepath.Join("H", ".local", "share", "mise", "shims"),
+			}))
+		})
+	})
 })

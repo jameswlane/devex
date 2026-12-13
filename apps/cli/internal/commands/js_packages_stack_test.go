@@ -194,13 +194,6 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 				return out.String()
 			}
 
-			// The plugin receives this item; the package rides in it, not the app name.
-			raw, err := installers.BuildProviderItem(selected.Name, selected.SelectedOption().Config)
-			Expect(err).NotTo(HaveOccurred())
-			var item map[string]any
-			Expect(json.Unmarshal(raw, &item)).To(Succeed())
-			Expect(item).To(HaveKeyWithValue("package", "typescript"), string(raw))
-
 			// The stack now names the other provider; both commands still use the recorded one.
 			Expect(run("upgrade", "--dry-run", "TypeScript")).To(ContainSubstring(
 				`Plugin invocation: devex-plugin-package-manager-` + provider + ` "upgrade" "TypeScript"`))
