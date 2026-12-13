@@ -140,7 +140,7 @@ stack:
 # Per-application channel overrides (take precedence over stack)
 channels:
   kimi-code: mise
-  neovim: apt-ppa # Ubuntu only; errors on other platforms when resolving Neovim
+  neovim: apt-ppa # Requires an Ubuntu platform match (Ubuntu or Ubuntu-based distributions); errors on other platforms when resolving Neovim
 ```
 
 See [Stack & Channels](/configuration/stack) for the full precedence rules, starter roles, `official`/`native` selectors, and status drift checks. You can also override preferences for a single invocation with `--channel <name>` (on `devex install` and `devex setup`) or `DEVEX_CHANNEL=<name>`. During interactive `devex setup`, press `c` on a highlighted application to cycle through its available channels.

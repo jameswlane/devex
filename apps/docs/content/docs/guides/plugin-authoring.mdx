@@ -354,13 +354,14 @@ Every `sdk.Provider[Item, Settings]` generates a JSON Schema 2020-12 document au
 The generated document has two sections under `properties`:
 
 - `item`: validates the `<provider>:` block inside a catalog install option during `devex config validate` (when the plugin is installed) and before structured catalog dispatch.
-- `settings`: validates the `plugins.<name>:` block in user config and flags on catalog or template `provider: plugin` steps during `devex config validate`, as well as effective settings before structured catalog dispatch.
+- `settings`: validates the `plugins.<name>:` block in user config and flags on catalog `provider: plugin` steps during `devex config validate`, as well as effective settings before structured catalog dispatch.
 
 Struct fields follow their `json` tags. Every struct becomes an object with `additionalProperties: false`, and embedded structs are flattened just like `encoding/json`. The CLI caches each schema under `~/.cache/devex/plugin-schemas`, keyed by plugin name, version, and binary SHA-256 checksum.
 
 Know where schema validation is skipped or replaced by typed decoding:
 
-- **Unavailable schemas in `devex config validate`**: catalog provider sections and catalog/template plugin-step flags are skipped if the plugin is not installed yet, declares no matching schema section, or is older than a step's `@minVersion` pin. User `plugins.<name>` blocks whose schema cannot be read are reported as unvalidated warnings rather than errors.
+- **Unavailable schemas and template steps in `devex config validate`**: `devex config validate` checks catalog `provider: plugin` steps, but leaves standalone template steps unchecked. Catalog provider sections and catalog plugin-step flags are skipped if the plugin is not installed yet, declares no matching schema section, or is older than a step's `@minVersion` pin. User `plugins.<name>` blocks whose schema cannot be read are reported as unvalidated warnings rather than errors.
+- **Top-level `required` checks**: both `devex config validate` and structured catalog dispatch validate shape (field names, types, enums, and nested object `required` fields) but skip top-level JSON Schema `required` checks. Plugins must still enforce required top-level fields themselves.
 - **Manual `devex plugin run`**: the CLI does not run JSON Schema validation (such as `enum` checks) on manual `devex plugin run` flags. Instead, it sets `strict_settings: true` and relies on `sdk.Provider`'s typed Go JSON decoding (`DisallowUnknownFields`, plus `"true"`/`"false"` boolean coercion), so handlers should still validate constraints such as allowed enum values themselves.
 
 ### The `devex` struct tag
@@ -369,9 +370,9 @@ Annotate struct fields with comma-separated `devex:"..."` directives (because pa
 
 | Directive | Emitted schema | Effect in the CLI |
 | --- | --- | --- |
-| `required` | Adds field name to `required` | Enforced on complete sections (for example nested objects and catalog items). Settings blocks and CLI flags are partial, so the CLI checks names and types and lets your plugin require combined values. |
+| `required` | Adds field name to `required` | Enforced on nested objects. Both `devex config validate` and structured catalog dispatch skip top-level `required` checks, so plugins must still enforce required top-level fields themselves. |
 | `source` or `source=<kind>` | `"x-devex-source": "<kind>"` (default `"url"`) | Marks a value the plugin will trust (`url`, `repository`, `tap`, `remote`, or `key`). |
-| `secret` | `"x-devex-secret": true` | Marks a credential or token that DevEx must never display. |
+| `secret` | `"x-devex-secret": true` | Marks a credential or token redacted in `devex config show`, install logs, setup command previews, and schema validation errors (see [How the CLI acts on `x-devex-secret`](#how-the-cli-acts-on-x-devex-secret)). |
 | `description=<text>` | `"description": "<text>"` | Documents the field in `devex plugin schema`. |
 | `enum=a\|b\|c` | `"enum": ["a", "b", "c"]` | Restricts the field to the listed values. |
 
@@ -379,8 +380,8 @@ Annotate struct fields with comma-separated `devex:"..."` directives (because pa
 
 When an organization policy (`/etc/devex/policy.yaml` or `$DEVEX_TEAM_CONFIG_DIR/policy.yaml`) defines `sources.allow` or `sources.deny` rules:
 
-1. `OrgPolicy.CheckApp` walks only the application's **selected** install option (`SelectedOption()`, not unselected options), and `OrgPolicy.CheckPluginSettings` walks the effective `plugins.<name>` settings of the selected plugin, using that plugin's schema.
-2. Every non-empty string (or string list element) on a field marked `x-devex-source` is checked against the policy's `sources` rules during planning and before plugin execution (`RunPlugin` / `devex plugin run`).
+1. **Catalog items (application policy)**: during planning and application execution, `OrgPolicy.CheckApp` (and `OrgPolicy.CheckAppConfig`) checks `x-devex-source` values on the application's **selected** install option (`SelectedOption()`, not unselected options) using the plugin's `item` schema (or the command request for `provider: plugin` steps).
+2. **Plugin settings (plugin execution)**: before `DescribePlugin`, `RunPlugin`, or manual `devex plugin run` executes a plugin, `OrgPolicy.CheckPluginSettings` checks `x-devex-source` values in the **merged effective plugin settings** only, using the plugin's `settings` schema. (Agent planning also checks effective settings via `OrgPolicy.CheckPluginSettings`.) In both paths, every non-empty string (or string list element) on a field marked `x-devex-source` is checked against the policy's `sources` rules.
 3. For `url` and `key` kinds, values without `://` (such as bare package names or local file paths) name nothing remote and are skipped.
 4. **Fail-closed**: if the policy has source rules and the plugin's schema cannot be read for a non-empty section, DevEx refuses the section instead of guessing.
 5. In the agent plan builder (`apps/cli/internal/agentapi`, used for JSON/MCP dry-run plans), planned apps also report the `package_sources` effect whenever the selected option or effective settings for the selected plugin carry an `x-devex-source` value.
@@ -400,7 +401,7 @@ The CLI replaces fields marked `x-devex-secret: true` with `[redacted]` in the c
 
 ### CLI-owned settings (`x-devex-cli`)
 
-`enabled` from `sdk.SettingsBase` is automatically emitted with `"x-devex-cli": true`. When a user sets `enabled: false` under `plugins.<name>` in configuration, the CLI refuses to run commands on that plugin (while still allowing `--plugin-info` and `schema`) and strips `enabled` before sending `Request.Settings`. In catalog or template `provider: plugin` steps, `devex config validate` rejects `--enabled` as an unsupported flag. In manual `devex plugin run`, however, the CLI strips `--enabled` from the request instead of honoring or rejecting it, so `--enabled=false` on the command line is ignored and does not disable the plugin.
+`enabled` from `sdk.SettingsBase` is automatically emitted with `"x-devex-cli": true`. When a user sets `enabled: false` under `plugins.<name>` in configuration, the CLI refuses to run commands on that plugin (while still allowing `--plugin-info` and `schema`) and strips `enabled` before sending `Request.Settings`. In catalog `provider: plugin` steps whose plugin settings schema is available (and satisfies any `@minVersion` pin), `devex config validate` rejects `--enabled` as an unsupported flag; standalone template steps are not checked by `devex config validate`. In manual `devex plugin run`, however, the CLI strips `--enabled` from the request instead of honoring or rejecting it, so `--enabled=false` on the command line is ignored and does not disable the plugin.
 
 ## Roles and stacks
 
@@ -436,7 +437,7 @@ When DevEx resolves which install option to use for an application, it checks in
 4. `stack.default` fallback list, tried in order
 5. Recorded channel (for already-installed apps when no explicit preference matched) or the catalog's first matching option for the platform
 
-During startup validation, when applicable plugin manifests are available (from the cached registry index or locally installed plugins), DevEx checks every named provider in `stack.<role>` against them; naming a provider that does not declare that role fails with the list of providers that do. When no applicable manifests are available yet (for example on a first offline run without a cached registry index or installed plugins), named selectors are accepted without role validation. When an app has no option for its role's configured provider on the current host, DevEx falls back to `stack.default` and emits a plan warning explaining why.
+During startup validation, when provider manifests are loaded (typically from the cached registry index, or after plugin bootstrap loads installed manifests), DevEx checks every named provider in `stack.<role>` against them; naming a provider that does not declare that role fails with the list of providers that do. At startup with no cached registry index (for example on a first offline run, or an index without `provides` metadata), install-role validation can be skipped even when provider plugins are installed locally (and `vcs-host` validation is skipped when no manifest declares `vcs-host`), so named selectors are accepted without role validation. When an app has no option for its role's configured provider on the current host, DevEx falls back to `stack.default` and emits a plan warning explaining why.
 
 ## `requires` and implicit `ensure-installed`
 

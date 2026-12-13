@@ -18,7 +18,7 @@ stack:
 
 channels:
   kimi-code: mise
-  neovim: apt-ppa # Ubuntu only; errors on other platforms when resolving Neovim
+  neovim: apt-ppa # Requires an Ubuntu platform match (Ubuntu or Ubuntu-based distributions); errors on other platforms when resolving Neovim
 ```
 
 ## How `stack:` works
@@ -71,7 +71,7 @@ For maintenance commands (`devex update`, `devex upgrade`, `devex uninstall`, an
 
 ## Validation, fallbacks, and drift
 
-- **Role validation**: When applicable plugin manifests are available (from the cached registry index or locally installed plugins), DevEx validates every named provider in `stack.<role>` against them before running. Naming a provider that does not declare that role fails with an error listing valid providers (plus `official` and `native` for install roles). When no applicable manifests are available yet (for example on a first offline run without a cached registry index or installed plugins), named selectors are accepted without role validation.
+- **Role validation**: When provider manifests are loaded (typically from the cached registry index, or after plugin bootstrap loads installed manifests), DevEx validates every named provider in `stack.<role>` against them before running. Naming a provider that does not declare that role fails with an error listing valid providers (plus `official` and `native` for install roles). At startup with no cached registry index (for example on a first offline run, or an index without `provides` metadata), install-role validation can be skipped even when provider plugins are installed locally (and `vcs-host` validation is skipped when no manifest declares the `vcs-host` role); named selectors are accepted without role validation in those cases.
 - **Fallback notes**: If an application has no option for its role's configured provider on your platform, DevEx falls back to `stack.default` and records a plan warning (`<App> has no <provider> option for the <role> role here; falling back to stack.default`).
 - **Status drift**: If you change `stack:` or `channels:` after installing an application, `devex status` reports the difference and prints the exact uninstall/install commands to switch channels.
 - **Init profiles**: `devex init --profile <name>` and the Stack screen in `devex setup` write the `stack:` section to `config.yaml` while preserving `channels:` and other keys.
