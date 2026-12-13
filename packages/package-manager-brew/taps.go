@@ -291,21 +291,42 @@ func tapChange(tap BrewTap, action string, reason string) sdk.Change {
 
 // ensureTaps taps every unique tap from settings and items that is not already
 // present on the host, recording only taps newly added by DevEx in ownership.json.
+// It holds the ownership lock only while it adds taps; a caller that installs
+// tap-dependent packages afterwards must use lockTapsForInstall instead.
 func (p *BrewPlugin) ensureTaps(ctx context.Context, cc *sdk.CommandContext, settings BrewSettings, items []resolvedBrewItem) (map[string]sdk.Change, error) {
+	added, unlock, err := p.lockTapsForInstall(ctx, cc, settings, items)
+	unlock()
+	return added, err
+}
+
+// lockTapsForInstall ensures the taps like ensureTaps, but returns with the
+// ownership lock still held so a concurrent cleanupOwnedTaps cannot untap a
+// tap between the tap check and the package install that depends on it. The
+// caller must call the returned unlock (always non-nil) when the install ends.
+func (p *BrewPlugin) lockTapsForInstall(ctx context.Context, cc *sdk.CommandContext, settings BrewSettings, items []resolvedBrewItem) (map[string]sdk.Change, func(), error) {
+	noop := func() {}
 	taps, err := collectUniqueTaps(settings.Taps, items)
 	if err != nil {
-		return nil, err
+		return nil, noop, err
 	}
 	if len(taps) == 0 {
-		return nil, nil
+		return nil, noop, nil
 	}
 
 	unlock, err := p.lockOwnership()
 	if err != nil {
-		return nil, err
+		return nil, noop, err
 	}
-	defer unlock()
+	added, err := p.ensureTapsLocked(ctx, cc, settings, taps)
+	if err != nil {
+		unlock()
+		return nil, noop, err
+	}
+	return added, unlock, nil
+}
 
+// ensureTapsLocked adds the missing taps; the caller holds the ownership lock.
+func (p *BrewPlugin) ensureTapsLocked(ctx context.Context, cc *sdk.CommandContext, settings BrewSettings, taps []BrewTap) (map[string]sdk.Change, error) {
 	present, err := p.listTappedRepos(ctx, settings)
 	if err != nil {
 		return nil, err
