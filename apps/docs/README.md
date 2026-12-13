@@ -38,8 +38,8 @@ apps/docs/
 │   │   └── api/
 │   └── meta.json         # Navigation structure
 ├── lib/
-│   └── source.ts         # Content source adapter
-├── source.config.ts      # MDX configuration
+│   └── source.ts         # Docs collection (fumadocs-mdx macro) and loader
+├── source.config.ts      # Global MDX options
 └── package.json         # Dependencies and scripts
 ```
 
@@ -308,33 +308,39 @@ NODE_ENV=production
 
 ### Source Adapter
 
+Collections are defined with the `fumadocs-mdx` macro API. The bundler plugin
+(`createMDX()` in `next.config.mjs`) compiles them at build time, so there is no
+generated `.source` folder or `postinstall` step.
+
 ```typescript
 // lib/source.ts
 import { loader } from "fumadocs-core/source";
-import { createMDXSource } from "fumadocs-mdx";
-import { docs, meta } from "@/.source";
+import { defineDocs } from "fumadocs-mdx/macro";
+
+const docs = defineDocs({
+	dir: "content/docs",
+	docs: { async: false },
+});
 
 export const source = loader({
-	baseUrl: "/docs",
-	source: createMDXSource(docs, meta),
+	baseUrl: "/",
+	source: docs.toFumadocsSource(),
 });
 ```
 
 ### MDX Processing
 
+Global MDX options live in `source.config.ts`:
+
 ```typescript
 // source.config.ts
-export default {
-	transformers: [
-		// Add syntax highlighting
-		transformerNotationDiff(),
-		transformerNotationHighlight(),
-		// Add copy buttons to code blocks
-		transformerCopyButton({
-			visibility: "hover",
-		}),
-	],
-};
+import { defineConfig } from "fumadocs-mdx/config";
+
+export default defineConfig({
+	mdxOptions: {
+		// MDX options
+	},
+});
 ```
 
 ## 🧪 Development Workflow
