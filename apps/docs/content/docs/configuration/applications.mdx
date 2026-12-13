@@ -27,6 +27,7 @@ Each file contains an application at the root, without an `applications:` wrappe
 name: git
 description: A distributed version control system
 category: Dependency
+role: system-packages
 default: true
 install:
   - provider: apt
@@ -43,7 +44,7 @@ install:
       packages: [Git.Git]
 ```
 
-`name` identifies the application. `description` is required by validation. `category` is a display and filtering label; it does not need to match the directory name. `default` marks an application for default selection. `install` is an ordered list of installation options; each entry names a `provider`, optional `platforms` constraints, and a provider-named section holding its packages and provider-specific options.
+`name` identifies the application. `description` is required by validation. `category` is a display and filtering label; it does not need to match the directory name. `role` assigns the application to a stack role (such as `system-packages`, `desktop-apps`, `runtimes`, `js-packages`, `python-packages`, or `shell`) so `stack.<role>` in `config.yaml` can pick its provider (see [Stack & Channels](/configuration/stack)); every shipped catalog entry declares one, while custom entries may omit it to fall through to `stack.default` and catalog order. `default` marks an application for default selection. `install` is an ordered list of installation options; each entry names a `provider`, optional `platforms` constraints, and a provider-named section holding its packages and provider-specific options.
 
 For tools installed the same way on every platform, omit `platforms` on the install option:
 

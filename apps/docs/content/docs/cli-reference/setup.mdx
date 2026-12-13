@@ -22,6 +22,7 @@ devex setup [flags]
 
 The setup command includes:
 
+- **Stack selection** (choose install providers by application role and optional Git host)
 - **Programming language selection** (Node.js, Python, Go, Ruby, etc.)
 - **Database installation** (PostgreSQL, MySQL, Redis)
 - **Essential development tools** and terminal applications
@@ -37,6 +38,7 @@ The setup command includes:
 | `--non-interactive` | | `bool` | `false` | Run automated setup without user interaction |
 | `--verbose` | `-v` | `bool` | `false` | Enable verbose output |
 | `--dry-run` | `-n` | `bool` | `false` | Show what would be installed without executing |
+| `--channel` | | `string` | | Install channel to use for applications (for example `official`, `mise`, `brew`; env `DEVEX_CHANNEL`) |
 | `--ai-agents` | | `strings` | | Optional AI coding agents to install, matched case-insensitively against catalog names (repeatable or comma-separated; config key `setup.ai_agents.apps`, env `DEVEX_SETUP_AI_AGENTS_APPS`) |
 | `--ai-agents-preset` | | `string` | | Permission preset written to a new `agents.yaml` (`balanced` or `strict`; omitted leaves permission modes unchanged; config key `setup.ai_agents.preset`, env `DEVEX_SETUP_AI_AGENTS_PRESET`) |
 | `--windows-prerequisites` | | `strings` | | On Windows, fix these prerequisites without asking: `developer-mode`, `long-paths`, `powershell`, `windows-terminal` or `all` (config key `setup.windows.prerequisites`) |
@@ -53,6 +55,16 @@ The setup command includes:
     Platform detected: Ubuntu 22.04 (GNOME 42)
     Package managers: apt, flatpak, snap
     ```
+  </Step>
+
+  <Step>
+    **Choose Your Stack**
+
+    In the built-in interactive wizard (not the custom wizard `devex setup --config <file>` runs), the **Choose Your Stack** step comes right after the plugin installation step (even when some plugins failed to install) and before Desktop Applications (or Programming Languages when no desktop apps are offered). An install role (`system-packages`, `desktop-apps`, `runtimes`, `js-packages`, `python-packages`, `shell`) is listed when at least one catalog app with that role has an option on your platform from a provider that declares the role. The `vcs-host` row is listed when DevEx knows a provider with the `vcs-host` role, from an installed plugin or the plugin registry index. If no row qualifies, setup skips this step.
+
+    For each listed install role, press `Space` to cycle through `catalog default` (leaves the role unset so `stack.default` and catalog order decide), `official (vendor-documented install)`, `native (system package manager)` (omitted for `system-packages`, where `native` means those same providers), and each provider declaring that role that at least one catalog app offers on your host. For `vcs-host`, press `Space` to cycle between `skip host setup` and the available Git host plugins (such as `github` or `gitlab`). Any configured `default:` fallback list is shown below the role rows.
+
+    Changes take effect immediately for the rest of the wizard, including channel tags and `stack.default` fallback notes on the Confirmation screen. If you cycled any role on this step (even back to its original choice), setup writes the updated `stack:` section to `$DEVEX_CONFIG_DIR/config.yaml` (normally `~/.config/devex/config.yaml`) when installation starts, preserving other keys such as `channels:`, and reports `Stack saved to <path>` in the completion summary. If you did not cycle any role, or you ran with `--dry-run`, setup writes nothing to `config.yaml`. See [Stack & Channels](/configuration/stack) for full details.
   </Step>
   
   <Step>
