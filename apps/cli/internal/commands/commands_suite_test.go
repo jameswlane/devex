@@ -50,4 +50,5 @@ var _ = BeforeEach(func() {
 // (packages/*/metadata.yaml), never a registry cache or the network.
 var _ = BeforeEach(func() {
 	DeferCleanup(testhelper.PinFirstPartyProviders())
+	DeferCleanup(installers.SetProviderPluginInfoForTesting(testhelper.FirstPartyBatchManifests()))
 })

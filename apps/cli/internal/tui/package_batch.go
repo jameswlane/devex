@@ -67,15 +67,15 @@ type PackageBatch struct {
 }
 
 // PreparePackageBatch runs the TUI's package batch planner without a TUI, so
-// unattended installs get the same batched provider transactions and batched
-// Flatpak installs. A failed transport call leaves BatchInstalled empty
-// so each app installs on its own. Apps whose installer plugin is unavailable
-// stay out of the batch so they fail on their own, as before.
+// unattended installs get the same batched provider transactions. A failed
+// transport call leaves BatchInstalled empty so each app installs on its own.
+// Apps whose installer plugin is unavailable stay out of the batch so they
+// fail on their own, as before.
 func PreparePackageBatch(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings) (PackageBatch, error) {
 	available := make([]types.CrossPlatformApp, 0, len(apps))
 	for _, app := range apps {
 		opt := app.SelectedOption()
-		if opt.Provider == "flatpak" || installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) {
+		if installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) {
 			if !installers.IsInstallerSupported(ctx, opt.Provider) {
 				continue
 			}

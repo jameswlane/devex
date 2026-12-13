@@ -436,6 +436,7 @@ var _ = Describe("APT batch install, freshness, debconf, get_options, and owners
 		Expect(string(raw)).To(ContainSubstring(`"x-devex-source":"repository"`))
 		Expect(string(raw)).To(ContainSubstring(`"x-devex-source":"key"`))
 		Expect(plugin.Info().Schemas).To(Equal([]string{"item", "settings"}))
+		Expect(plugin.Info().Capabilities).To(ContainElement(sdk.CapabilityBatchInstall))
 	})
 })
 

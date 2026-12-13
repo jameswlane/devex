@@ -106,6 +106,8 @@ var _ = Describe("AppImage operation contracts", func() {
 		info := plugin.Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(Equal([]string{"appimage"}))
+		// Each item keeps its own install scope, so installs stay per app.
+		Expect(info.Capabilities).NotTo(ContainElement(sdk.CapabilityBatchInstall))
 		Expect(info.Roles).To(Equal([]string{"desktop-apps"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 

@@ -9,17 +9,18 @@ var version = "dev" // Set by goreleaser
 // NewFlatpakPlugin creates a new Flatpak plugin wired for protocol v2.
 func NewFlatpakPlugin() *FlatpakInstaller {
 	info := sdk.PluginInfo{
-		APIVersion:  sdk.APIVersion,
-		Name:        "package-manager-flatpak",
-		Version:     version,
-		Description: "Flatpak universal package manager with system installation support",
-		Author:      "DevEx Team",
-		Repository:  "https://github.com/jameswlane/devex",
-		Tags:        []string{"package-manager", "flatpak", "universal", "linux", "sandboxed"},
-		Provides:    []string{"flatpak"},
-		Roles:       []string{"desktop-apps"},
-		Requires:    []string{},
-		Schemas:     []string{},
+		APIVersion:   sdk.APIVersion,
+		Name:         "package-manager-flatpak",
+		Version:      version,
+		Description:  "Flatpak universal package manager with system installation support",
+		Author:       "DevEx Team",
+		Repository:   "https://github.com/jameswlane/devex",
+		Tags:         []string{"package-manager", "flatpak", "universal", "linux", "sandboxed"},
+		Provides:     []string{"flatpak"},
+		Roles:        []string{"desktop-apps"},
+		Requires:     []string{},
+		Schemas:      []string{},
+		Capabilities: []string{sdk.CapabilityBatchInstall},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,

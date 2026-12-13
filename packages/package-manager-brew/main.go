@@ -85,17 +85,18 @@ func (p *BrewPlugin) SetOwnershipPath(path string) { p.ownershipPath = path }
 // NewBrewPlugin creates a new Homebrew plugin wired for protocol v2.
 func NewBrewPlugin() *BrewPlugin {
 	info := sdk.PluginInfo{
-		APIVersion:  sdk.APIVersion,
-		Name:        "package-manager-brew",
-		Version:     version,
-		Description: "Homebrew package manager for macOS and Linux",
-		Author:      "DevEx Team",
-		Repository:  "https://github.com/jameswlane/devex",
-		Tags:        []string{"brew", "homebrew", "macos", "linux"},
-		Provides:    []string{"brew"},
-		Roles:       []string{"system-packages", "desktop-apps"},
-		Requires:    []string{},
-		Schemas:     []string{"item", "settings"},
+		APIVersion:   sdk.APIVersion,
+		Name:         "package-manager-brew",
+		Version:      version,
+		Description:  "Homebrew package manager for macOS and Linux",
+		Author:       "DevEx Team",
+		Repository:   "https://github.com/jameswlane/devex",
+		Tags:         []string{"brew", "homebrew", "macos", "linux"},
+		Provides:     []string{"brew"},
+		Roles:        []string{"system-packages", "desktop-apps"},
+		Requires:     []string{},
+		Schemas:      []string{"item", "settings"},
+		Capabilities: []string{sdk.CapabilityBatchInstall},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,

@@ -99,3 +99,26 @@ func SeedProviderIndex(env []string) (string, error) {
 	}
 	return path, os.WriteFile(path, data, 0o600)
 }
+
+// FirstPartyBatchManifests holds what the repository's provider plugins
+// declare in --plugin-info about batching: the item schema, the
+// add-repository command and sdk.CapabilityBatchInstall. Each plugin's own
+// specs assert the same declarations. Suites pin them with
+// installers.SetProviderPluginInfoForTesting.
+func FirstPartyBatchManifests() map[string]sdk.PluginInfo {
+	batch := []string{sdk.CapabilityBatchInstall}
+	item := []string{"item", "settings"}
+	return map[string]sdk.PluginInfo{
+		"apt": {Schemas: item, Capabilities: batch, Commands: []sdk.PluginCommand{
+			{Name: sdk.CommandInstall}, {Name: sdk.CommandAddRepository},
+		}},
+		"mise":     {Schemas: item, Capabilities: batch},
+		"brew":     {Schemas: item, Capabilities: batch},
+		"npm":      {Schemas: item, Capabilities: batch},
+		"pnpm":     {Schemas: item, Capabilities: batch},
+		"flatpak":  {Capabilities: batch},
+		"curlpipe": {Schemas: item},
+		"deb":      {Schemas: item},
+		"appimage": {Schemas: item},
+	}
+}

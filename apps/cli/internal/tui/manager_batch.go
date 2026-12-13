@@ -477,28 +477,44 @@ func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps,
 	return nil
 }
 
-// preparePackageRun batches provider requests using per-app eligibility for
-// apt and every other provider whose plugin takes structured items, and the
-// existing scheduling barrier check for flatpak. The normal lifecycle still
-// runs each app's config files, themes, and post-install hooks.
+// batchProviders groups the providers of apps, in first-seen order, by the
+// batch path their plugins declare. Providers whose plugin declares none are
+// left out, so their apps install one at a time.
+func batchProviders(ctx context.Context, apps []types.CrossPlatformApp) map[installers.BatchPath][]string {
+	paths := make(map[installers.BatchPath][]string)
+	seen := make(map[string]bool)
+	for _, app := range apps {
+		provider := app.SelectedOption().Provider
+		if provider == "" || seen[provider] {
+			continue
+		}
+		seen[provider] = true
+		path := installers.ProviderBatchPath(ctx, provider)
+		if path != installers.BatchNone {
+			paths[path] = append(paths[path], provider)
+		}
+	}
+	return paths
+}
+
+// preparePackageRun batches provider requests by what each provider's plugin
+// declares: structured items with one up-front sources call, structured items
+// alone (both with per-app eligibility), or package names behind the
+// existing scheduling barrier check. The normal lifecycle still runs each
+// app's config files, themes, and post-install hooks.
 func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, allowedApps []types.CrossPlatformApp, homeDir string) error {
 	for name := range InstalledApps(ctx, allowedApps) {
 		if !si.lifecycleUnfinished(name) {
 			si.batch.mark(&si.batch.preinstalled, name)
 		}
 	}
-	if err := si.prepareProviderBatch(ctx, allApps, allowedApps, "apt"); err != nil {
-		return err
-	}
-	for _, provider := range structuredProviders(ctx, allowedApps) {
-		switch provider {
-		case "apt":
-			continue
-		case "curlpipe", "deb", "appimage":
-			// Download providers install per app: each item carries its own
-			// install scope, which a combined request cannot.
-			continue
+	paths := batchProviders(ctx, allowedApps)
+	for _, provider := range paths[installers.BatchItemsWithSources] {
+		if err := si.prepareProviderBatch(ctx, allApps, allowedApps, provider); err != nil {
+			return err
 		}
+	}
+	for _, provider := range paths[installers.BatchItems] {
 		if err := si.prepareStructuredBatch(ctx, allApps, allowedApps, provider, homeDir); err != nil {
 			return err
 		}
@@ -506,7 +522,7 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 	if hasSchedulingBarrier(allApps) {
 		return nil
 	}
-	for _, manager := range []string{"flatpak"} {
+	for _, manager := range paths[installers.BatchPackages] {
 		var group []types.CrossPlatformApp
 		var packages, targets []string
 		for _, app := range allowedApps {

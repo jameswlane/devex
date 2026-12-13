@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
@@ -28,4 +29,5 @@ var _ = BeforeEach(func() {
 // (packages/*/metadata.yaml), never a registry cache or the network.
 var _ = BeforeEach(func() {
 	DeferCleanup(testhelper.PinFirstPartyProviders())
+	DeferCleanup(installers.SetProviderPluginInfoForTesting(testhelper.FirstPartyBatchManifests()))
 })

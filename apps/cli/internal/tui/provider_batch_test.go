@@ -697,4 +697,94 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(recorded[0].provider).To(Equal("apt"))
 		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
 	})
+
+	Describe("picking batch paths from plugin declarations (#900)", func() {
+		pin := func(infos map[string]sdk.PluginInfo) {
+			DeferCleanup(installers.SetProviderPluginInfoForTesting(infos))
+		}
+		aptLike := sdk.PluginInfo{
+			Schemas:      []string{"item", "settings"},
+			Capabilities: []string{sdk.CapabilityBatchInstall},
+			Commands:     []sdk.PluginCommand{{Name: sdk.CommandAddRepository}},
+		}
+		mixedRun := func(provider string) []types.CrossPlatformApp {
+			eza := providerAppWithSources("eza", provider, []string{"eza"}, []map[string]any{{"name": "gierens"}})
+			gh := providerAppWithSources("github-cli", provider, []string{"gh"}, []map[string]any{{"name": "github-cli"}})
+			hooked := providerAppWithSources("hooked", provider, []string{"hooked"}, []map[string]any{{"name": "hooked-src"}})
+			hooked.Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "echo pre"}}
+			return []types.CrossPlatformApp{eza, gh, hooked}
+		}
+		commands := func() []string {
+			out := make([]string, 0, len(recorded))
+			for _, call := range recorded {
+				out = append(out, call.provider+" "+call.req.Command)
+			}
+			return out
+		}
+
+		It("prepares sources and batches items for any provider whose plugin declares it", func() {
+			pin(map[string]sdk.PluginInfo{"zpm": aptLike})
+			apps := mixedRun("zpm")
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+			DeferCleanup(si.cancel)
+			Expect(si.preparePackageRun(context.Background(), apps, apps, GinkgoT().TempDir())).To(Succeed())
+
+			Expect(commands()).To(Equal([]string{"zpm " + sdk.CommandIsInstalled, "zpm " + sdk.CommandAddRepository, "zpm " + sdk.CommandInstall}))
+			Expect(reqItemIDs(recorded[1].req)).To(Equal([]string{"eza", "github-cli", "hooked"}))
+			Expect(reqItemIDs(recorded[2].req)).To(Equal([]string{"eza", "github-cli"}))
+			Expect(string(recorded[2].req.Settings)).To(ContainSubstring(`"skip_update":true`))
+			Expect(si.batch.refreshedProviders).To(HaveKey("zpm"))
+		})
+
+		It("batches items without a sources call when the plugin declares no add-repository", func() {
+			itemsOnly := aptLike
+			itemsOnly.Commands = nil
+			pin(map[string]sdk.PluginInfo{"apt": itemsOnly})
+			apps := mixedRun("apt")
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+			DeferCleanup(si.cancel)
+			Expect(si.preparePackageRun(context.Background(), apps, apps, GinkgoT().TempDir())).To(Succeed())
+
+			Expect(commands()).To(Equal([]string{"apt " + sdk.CommandIsInstalled, "apt " + sdk.CommandInstall}))
+			Expect(reqItemIDs(recorded[1].req)).To(Equal([]string{"eza", "github-cli"}))
+			Expect(string(recorded[1].req.Settings)).NotTo(ContainSubstring("skip_update"))
+		})
+
+		It("installs apt apps one at a time when its plugin declares no batch-install", func() {
+			noBatch := aptLike
+			noBatch.Capabilities = nil
+			pin(map[string]sdk.PluginInfo{"apt": noBatch})
+			apps := mixedRun("apt")
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+			DeferCleanup(si.cancel)
+			Expect(si.preparePackageRun(context.Background(), apps, apps, GinkgoT().TempDir())).To(Succeed())
+
+			Expect(commands()).To(Equal([]string{"apt " + sdk.CommandIsInstalled}))
+			Expect(si.batch.batchInstalled).To(BeEmpty())
+		})
+
+		It("batches package names for a plugin that declares batch-install without the item schema", func() {
+			pin(map[string]sdk.PluginInfo{"zpk": {Capabilities: []string{sdk.CapabilityBatchInstall}}, "flatpak": {}})
+			var batches [][]string
+			var methods []string
+			original := installPackagesWithPlugin
+			installPackagesWithPlugin = func(_ context.Context, method, _ string, packages, _ []string) error {
+				methods = append(methods, method)
+				batches = append(batches, packages)
+				return nil
+			}
+			DeferCleanup(func() { installPackagesWithPlugin = original })
+			apps := []types.CrossPlatformApp{
+				providerApp("one", "zpk", "org.example.one"), providerApp("two", "zpk", "org.example.two"),
+				providerApp("three", "flatpak", "org.example.three"), providerApp("four", "flatpak", "org.example.four"),
+			}
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+			DeferCleanup(si.cancel)
+			Expect(si.preparePackageRun(context.Background(), apps, apps, GinkgoT().TempDir())).To(Succeed())
+
+			Expect(methods).To(Equal([]string{"zpk"}))
+			Expect(batches).To(Equal([][]string{{"org.example.one", "org.example.two"}}))
+			Expect(si.batch.batchInstalled).To(SatisfyAll(HaveKey("one"), HaveKey("two"), Not(HaveKey("three")), Not(HaveKey("four"))))
+		})
+	})
 })
