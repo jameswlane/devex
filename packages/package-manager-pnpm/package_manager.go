@@ -623,17 +623,12 @@ func parsePNPMListJSON(raw []byte) (map[string]string, error) {
 	}
 	installed := map[string]string{}
 	collect := func(proj pnpmListProject) {
-		for name, dep := range proj.Dependencies {
-			installed[name] = dep.Version
-		}
-		for name, dep := range proj.DevDependencies {
-			if _, ok := installed[name]; !ok {
-				installed[name] = dep.Version
-			}
-		}
-		for name, dep := range proj.OptionalDependencies {
-			if _, ok := installed[name]; !ok {
-				installed[name] = dep.Version
+		// A dangling global link lists the name without a version.
+		for _, deps := range []map[string]pnpmDepEntry{proj.Dependencies, proj.DevDependencies, proj.OptionalDependencies} {
+			for name, dep := range deps {
+				if _, ok := installed[name]; !ok && dep.Version != "" {
+					installed[name] = dep.Version
+				}
 			}
 		}
 	}
@@ -658,6 +653,9 @@ func parsePNPMListJSON(raw []byte) (map[string]string, error) {
 func (p *PNPMPlugin) listInstalled(ctx context.Context, settings PNPMSettings) (map[string]string, error) {
 	args := buildPNPMArgs("ls", settings, false, "--json")
 	stdout, stderr, runErr := p.runPNPMOutput(ctx, settings, args...)
+	if runErr != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	installed, parseErr := parsePNPMListJSON(stdout)
 	if parseErr == nil && (runErr == nil || len(installed) > 0) {
 		return installed, nil

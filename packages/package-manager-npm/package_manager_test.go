@@ -250,7 +250,7 @@ var _ = Describe("package-manager-npm", func() {
 
 		It("treats an ENOENT global prefix as no packages installed", func() {
 			globalDir := filepath.Join(GinkgoT().TempDir(), "fresh-prefix")
-			recorder.Script("npm", []string{"ls", "-g", "--json", "--depth=0", "--prefix", globalDir}, sdktest.Response{
+			recorder.Script("npm", []string{"ls", "-g", "--prefix", globalDir, "--json", "--depth=0"}, sdktest.Response{
 				ExitCode: 254,
 				Stdout:   `{"error":{"code":"ENOENT","summary":"no such file or directory"}}`,
 			})
@@ -264,6 +264,9 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(Equal([]sdk.Result{
 				{Item: "TypeScript", Status: sdk.StatusNotInstalled},
+			}))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"ls", "-g", "--prefix", globalDir, "--json", "--depth=0"}},
 			}))
 		})
 	})

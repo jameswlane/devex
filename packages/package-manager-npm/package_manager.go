@@ -636,7 +636,10 @@ func parseNPMListJSON(raw []byte) (map[string]string, string, error) {
 	}
 	installed := make(map[string]string, len(parsed.Dependencies))
 	for name, dep := range parsed.Dependencies {
-		installed[name] = dep.Version
+		// A dangling global link lists the name without a version.
+		if dep.Version != "" {
+			installed[name] = dep.Version
+		}
 	}
 	return installed, "", nil
 }
@@ -644,6 +647,9 @@ func parseNPMListJSON(raw []byte) (map[string]string, string, error) {
 func (p *NPMPlugin) listInstalled(ctx context.Context, settings NPMSettings, extraPaths []string) (map[string]string, error) {
 	args := buildNPMArgs("ls", settings, false, "--json", "--depth=0")
 	stdout, stderr, runErr := p.runNPMOutput(ctx, settings, extraPaths, args...)
+	if runErr != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	installed, errCode, parseErr := parseNPMListJSON(stdout)
 	if parseErr == nil {
 		// An empty or nonexistent global prefix reports ENOENT: nothing is installed there yet.

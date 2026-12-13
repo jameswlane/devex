@@ -232,7 +232,7 @@ var _ = Describe("package-manager-pnpm", func() {
 
 		It("handles empty array JSON output cleanly", func() {
 			globalDir := filepath.Join(GinkgoT().TempDir(), "fresh-pnpm")
-			recorder.Script("pnpm", []string{"ls", "-g", "--json", "--global-dir", globalDir}, sdktest.Response{
+			recorder.Script("pnpm", []string{"ls", "-g", "--global-dir", globalDir, "--json"}, sdktest.Response{
 				Stdout: `[]`,
 			})
 
@@ -245,6 +245,9 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(Equal([]sdk.Result{
 				{Item: "TypeScript", Status: sdk.StatusNotInstalled},
+			}))
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
+				{Args: []string{"ls", "-g", "--global-dir", globalDir, "--json"}},
 			}))
 		})
 	})

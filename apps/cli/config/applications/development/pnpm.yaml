@@ -48,5 +48,5 @@ install:
       installed_binary: pnpm
       options:
         uninstall_command: |
-          $pnpmHome = if ($env:PNPM_HOME) { $env:PNPM_HOME } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'pnpm' } else { Join-Path $HOME 'AppData\Local\pnpm' }
+          $pnpmHome = if ($env:PNPM_HOME) { $env:PNPM_HOME } elseif ($env:XDG_DATA_HOME) { Join-Path $env:XDG_DATA_HOME 'pnpm' } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'pnpm' } else { Join-Path $HOME 'AppData\Local\pnpm' }
           if (Test-Path -LiteralPath $pnpmHome) { Remove-Item -LiteralPath $pnpmHome -Recurse -Force -ErrorAction Stop }

@@ -89,8 +89,10 @@ plugins:
 `registry` is annotated with `x-devex-source: url` so organization policy can
 allow or deny custom registries. `global_dir` sets the global installation
 prefix (`--prefix` / `npm_config_prefix` for npm; `--global-dir` / `PNPM_HOME`
-for pnpm). The CLIs then land in `<global_dir>/bin`, so add that directory to
-your `PATH`. Neither plugin ever runs under `sudo`; if npm's global prefix is not
+for pnpm). Add the directory the CLIs land in to your `PATH`: `pnpm bin -g`
+prints it for pnpm (`<global_dir>/bin` from pnpm 11, `<global_dir>` in pnpm 10);
+for npm it is `<global_dir>/bin` on Linux and macOS and `<global_dir>` on
+Windows. Neither plugin ever runs under `sudo`; if npm's global prefix is not
 writable by your user (such as a distro Node.js under `/usr`), DevEx fails with
 an actionable message telling you to configure `global_dir` or use a user-level
 Node.js runtime such as `mise`.
