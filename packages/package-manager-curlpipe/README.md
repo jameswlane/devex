@@ -62,7 +62,7 @@ install:
 
 A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256` or `signature_url`, in both user and system scope. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`; `installed_binary` can then be an absolute path inside `destination`. `extract_path` must stay inside the archive.
 
-On `devex upgrade`, an unpinned script is re-run, whether or not its binary is present, which fetches the vendor's latest release. A pinned item is reinstalled only when its catalog pin changed or was never recorded. Without `installed_binary`, a pinned item counts as installed only when DevEx recorded its pin. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
+On `devex upgrade`, an unpinned script is re-run, whether or not its binary is present. A pinned item is reinstalled only when its catalog pin changed or was never recorded. Without `installed_binary`, a pinned item counts as installed only when DevEx recorded its pin. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
 
 ## 🔧 Configuration
 
