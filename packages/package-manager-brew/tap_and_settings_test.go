@@ -577,7 +577,11 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 				uninstallDone <- err
 			}()
 
-			// Its tap cleanup must wait for the install that still needs the tap.
+			// Once bar is gone, its tap cleanup must wait for the install that still needs the tap.
+			Eventually(func() (string, error) {
+				data, err := os.ReadFile(harness.pkgsFile)
+				return string(data), err
+			}, "10s", "20ms").ShouldNot(ContainSubstring("acme/tap/bar"))
 			Consistently(uninstallDone, "500ms", "50ms").ShouldNot(Receive())
 			Expect(harness.readOwnedTaps()).To(ConsistOf("acme/tap"))
 
