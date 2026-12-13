@@ -31,6 +31,23 @@ devex plugin run package-manager-deb info package.deb
 devex plugin run package-manager-deb list-files package.deb
 ```
 
+## Catalog items
+
+Catalog `deb` entries put `packages`, `url` and `verification` (`policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`) directly under `deb:`, not under `options:`. `uninstall` removes the `packages` names with `dpkg`.
+
+```yaml
+install:
+  - provider: deb
+    platforms: [debian/amd64, ubuntu/amd64]
+    deb:
+      packages: [glab]
+      url: https://example.com/glab_amd64.deb
+      verification:
+        sha256: <64 hexadecimal characters>
+```
+
+On `devex upgrade`, for an item with a `url`, a package that is not installed stays uninstalled (an item without a `url`, such as a local `.deb` named on the command line, is installed as asked). An installed unpinned `.deb` is downloaded and installed again, since its URL may point at the latest release. An installed pinned one is reinstalled only when its catalog pin changed or was never recorded. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
+
 ## ⚠️ Error Handling
 
 - Native failures keep their exit status. `dpkg-query` exit status 1 means the package is unknown to dpkg and is reported as not installed; any other failure is an error, never absence.

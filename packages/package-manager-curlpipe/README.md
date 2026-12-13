@@ -37,6 +37,33 @@ devex plugin run package-manager-curlpipe validate-url https://mise.run/powershe
 - **Windows:** downloads the script with System32 `curl.exe` to a `.ps1` temp file and runs `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>`. Catalog `uninstall_command` entries run with `powershell.exe -NoProfile -NonInteractive -Command`.
 - **Platform separation:** catalog `curlpipe` options must declare explicit `platforms` and cannot mix `windows` with POSIX platforms, so POSIX scripts never reach PowerShell and PowerShell scripts never reach `bash`. The plugin also rejects `.sh` URLs on Windows and `.ps1` URLs on Linux/macOS.
 
+## Catalog items
+
+Catalog `curlpipe` entries put these fields directly under `curlpipe:`, not under `options:`:
+
+- `url`: vendor install script, or a GitHub release archive
+- `verification`: `policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`
+- `installed_binary`: the executable the install provides; `is-installed` and `upgrade` look for it
+- `destination`: for a script, where to look for `installed_binary`; for an archive, where to install
+- `extract_path`: for an archive, the directory inside it that holds what is installed
+
+```yaml
+install:
+  - provider: curlpipe
+    platforms: [linux/amd64]
+    official: true
+    curlpipe:
+      url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_x86_64.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: 0a23f429a95f0d09db298b3c291536d818de066aa5a85c255806f0490ff6656b
+      installed_binary: lazygit
+```
+
+A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256` or `signature_url`, in both user and system scope. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`; `installed_binary` can then be an absolute path inside `destination`. `extract_path` must stay inside the archive.
+
+On `devex upgrade`, an unpinned script is re-run, whether or not its binary is present. A pinned item is reinstalled only when its catalog pin changed or was never recorded. Without `installed_binary`, a pinned item counts as installed only when DevEx recorded its pin. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
+
 ## 🔧 Configuration
 
 This plugin owns its configuration schema. Read it with:

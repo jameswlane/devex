@@ -251,7 +251,7 @@ install:
 
 - **Methods**: only install providers that have a DevEx package-manager plugin and run on that platform are accepted.
   An unknown, planned (no plugin yet) or wrong-platform provider is rejected with the list of supported providers.
-  Download providers (`curlpipe`, `appimage`) need checksum verification, which flags cannot express; write those in the YAML directly.
+  `devex add --custom` does not accept the `curlpipe` and `appimage` download providers; write those options in the YAML directly.
 - **Packages**: `--<platform>-package` is a single identifier and is stored under `<provider>.packages`. Whitespace, a leading `-`
   and shell characters (``; | & $ ` ( ) < >`` and quotes) are rejected, so a package name can never smuggle in an argument or a command.
   Put anything else in a hook.
