@@ -111,8 +111,6 @@ install:
     platforms: [linux, macos]
     official: true
     scope: user
-    verify:
-      binary: kimi
     curlpipe:
       url: https://code.kimi.com/kimi-code/install.sh
       destination: ~/.kimi-code/bin
@@ -297,6 +295,30 @@ install:
 When `stack.js-packages` is set to `npm`, DevEx selects the `npm` option and installs `Node.js` first; when set to `pnpm`, DevEx selects the `pnpm` option and installs `Node.js` and `pnpm` (via its official standalone installer) first. Both providers run at user level without `sudo`, support `devex upgrade` and `devex uninstall`, and accept `registry` and `global_dir` under `plugins.package-manager-npm` or `plugins.package-manager-pnpm`.
 
 Leave an option out when the package cannot install through it, and say why in a comment. On a machine with no Node.js yet, the `npm` and `pnpm` options run packages on the shared `Node.js` runtime DevEx installs (the current LTS), so a package whose `engines.node` excludes the LTS gets neither option; Dirac is one. If you already have Node.js, which version runs depends on the package manager and runtime found first on your `PATH` (a mise-managed `npm`, for example, runs mise's Node). Check that it meets the package's `engines.node` before you pick `npm` or `pnpm`. pnpm runs build scripts only for the package you ask for, not for its dependencies, so a package that needs a dependency's native build (MiniMax Code, through `better-sqlite3`) gets no `pnpm` option.
+
+### Download providers (`curlpipe`, `deb`, `appimage`)
+
+Direct-download options place `url`, `verification`, and `installed_binary` directly in the provider section (`curlpipe:`, `deb:`, or `appimage:`), not under `options:` (`options:` holds keys such as `uninstall_command`).
+
+- `curlpipe`: `url`, `verification`, `installed_binary`, plus `destination` and `extract_path` for release archives. When an archive holds `installed_binary` at its top level (or under `extract_path`), only that executable is installed into `destination`; otherwise the archive (or `extract_path`) is extracted into `destination`.
+- `deb`: `packages`, `url`, `verification`, and optional `options.uninstall_command`.
+- `appimage`: `url` and `installed_binary` (both required), plus `verification`.
+- `verification`: `policy` (`optional` default or `required`), `sha256`, `signature_url`, `public_key` (local path), and `fingerprint`. See [DOWNLOAD_VERIFICATION.md](https://github.com/jameswlane/devex/blob/main/packages/plugin-sdk/DOWNLOAD_VERIFICATION.md) for the full verification contract.
+
+```yaml
+install:
+  - provider: curlpipe
+    platforms: [linux/amd64]
+    official: true
+    curlpipe:
+      url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_x86_64.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: 0a23f429a95f0d09db298b3c291536d818de066aa5a85c255806f0490ff6656b
+      installed_binary: lazygit
+```
+
+On `devex upgrade`, pinned items (those with `sha256` or `signature_url`) reinstall when the catalog's `url`, `sha256`, or `signature_url` differs from the recorded pin, skip when they match, and reinstall once if no pin is recorded yet. Unpinned items reinstall on every upgrade (for `curlpipe`, re-running the vendor install script), and organization `sources` policy is checked against the new URL. SHA256-pinned artifacts are cached locally; `--offline` requires a cached SHA256-pinned artifact (signature checks cannot run offline, and `--offline` with `--no-cache` is an error), while `--no-cache` skips the cache.
 
 ### Plugin steps
 

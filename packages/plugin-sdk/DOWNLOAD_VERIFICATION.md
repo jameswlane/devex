@@ -1,22 +1,21 @@
 # Download verification
 
-Debian/Ubuntu direct downloads (`curlpipe`, `deb`, and `appimage`) accept
-integrity metadata under each install option's provider `options.verification`
-block:
+Direct downloads (`curlpipe`, `deb`, and `appimage`) accept `url` and
+integrity metadata (`verification`) directly in each install option's provider
+section:
 
 ```yaml
 install:
   - provider: curlpipe
     platforms: [linux]
     curlpipe:
-      options:
-        url: https://vendor.example/install.sh
-        verification:
-          policy: required
-          sha256: <64 hexadecimal characters>
-          signature_url: https://vendor.example/install.sh.asc
-          public_key: /home/user/.config/devex/trusted/vendor.asc
-          fingerprint: <expected signing key fingerprint>
+      url: https://vendor.example/install.sh
+      verification:
+        policy: required
+        sha256: <64 hexadecimal characters>
+        signature_url: https://vendor.example/install.sh.asc
+        public_key: /home/user/.config/devex/trusted/vendor.asc
+        fingerprint: <expected signing key fingerprint>
 ```
 
 `policy` accepts `optional` (the default) or `required`. Required needs at least
@@ -100,3 +99,25 @@ reverify the payload even when an executable and matching install record exist.
 
 Other platform-specific direct download managers (RPM, DMG, PKG, Windows
 installers) are deferred; this change does not introduce their metadata contracts.
+
+## Artifact cache and upgrade pins
+
+Plugins download artifacts with `sdk.FetchArtifact`, which verifies the exact
+downloaded file and caches SHA256-pinned artifacts under `<cache>/artifacts`
+(or `/var/cache/devex/artifacts` when running as root). `FetchArtifact` honours
+`--offline` (requires a cached SHA256-pinned artifact; signature checks cannot
+run offline, and `--offline` with `--no-cache` is an error) and `--no-cache`
+(skips the cache).
+
+Plugins record the pin an item was installed from (`url`, `sha256`, and
+`signature_url`) with `sdk.RecordArtifactPin` under `<state>/artifacts` (or
+`/var/lib/devex/artifacts` as root), read it with `sdk.InstalledArtifactPin`,
+remove it with `sdk.ForgetArtifactPin`, and decide upgrades with
+`sdk.DecideArtifactUpgrade`.
+
+On `devex upgrade`, a pinned item (with `sha256` or `signature_url`) reinstalls
+when the catalog's `url`, `sha256`, or `signature_url` differs from the recorded
+pin, skips when they match, and reinstalls once when an installed item has no
+recorded pin (installed before pins existed or by hand). Unpinned items
+reinstall on every upgrade (for `curlpipe`, re-running the vendor install
+script). Organization `sources` policy is checked against the new URL.

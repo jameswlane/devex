@@ -31,6 +31,32 @@ devex plugin run package-manager-deb info package.deb
 devex plugin run package-manager-deb list-files package.deb
 ```
 
+## Catalog items
+
+Catalog `deb` entries put `packages`, `url`, and `verification` directly under `deb:` (not under `options:`). `options:` holds keys such as `uninstall_command`.
+
+- `packages`: package name(s) installed by the `.deb`
+- `url`: direct download URL for the `.deb` package
+- `verification`: integrity metadata (`policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`)
+- `options.uninstall_command`: package name or command used on uninstall
+
+```yaml
+install:
+  - provider: deb
+    platforms: [debian, ubuntu]
+    deb:
+      packages: [glab]
+      url: https://example.com/glab_amd64.deb
+      verification:
+        sha256: <64 hexadecimal characters>
+      options:
+        uninstall_command: glab
+```
+
+On `devex upgrade`, pinned items (those with `sha256` or `signature_url`) reinstall when the catalog's `url`, `sha256`, or `signature_url` differs from the recorded pin, skip when they match, and reinstall once when an installed item has no recorded pin. Unpinned items reinstall on every upgrade. Organization `sources` policy is checked against the new URL.
+
+SHA256-pinned downloads are cached locally. `--offline` requires a cached SHA256-pinned artifact (signature checks cannot run offline, and `--offline` with `--no-cache` is an error); `--no-cache` skips the cache.
+
 ## ⚠️ Error Handling
 
 - Native failures keep their exit status. `dpkg-query` exit status 1 means the package is unknown to dpkg and is reported as not installed; any other failure is an error, never absence.
