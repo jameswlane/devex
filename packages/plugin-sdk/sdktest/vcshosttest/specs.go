@@ -214,7 +214,7 @@ func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
 		gomega.Expect(json.Unmarshal(resp.Results[0].Data, &report)).To(gomega.Succeed())
 		gomega.Expect(report.Undo).To(gomega.HaveLen(1))
 	})
-	ginkgo.It("keeps the helper a symlinked CLI wrote at login, so login undo still applies", func(ctx ginkgo.SpecContext) {
+	ginkgo.It("leads the helper a symlinked CLI wrote at login with a reset, and login undo still applies", func(ctx ginkgo.SpecContext) {
 		if binary != "glab" {
 			ginkgo.Skip("gh login and setup-git write the same helper")
 		}
@@ -227,9 +227,11 @@ func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
 		login := success(ctx, "auth")
 		gomega.Expect(login.Undo).To(gomega.HaveLen(1))
 		gomega.Expect(success(ctx, "setup-git").Undo).To(gomega.BeEmpty())
+		out, _ := exec.CommandContext(ctx, "git", "config", "--global", "--get-all", "credential.https://"+host+".helper").Output()
+		gomega.Expect(string(out)).To(gomega.Equal("\n!"+realPath+" auth git-credential\n"), "the reset entry keeps an inherited helper from answering first")
 		item = vcshost.Item{Undo: &login.Undo[0]}
 		success(ctx, "undo")
-		out, _ := exec.CommandContext(ctx, "git", "config", "--global", "--get-all", "credential.https://"+host+".helper").Output()
+		out, _ = exec.CommandContext(ctx, "git", "config", "--global", "--get-all", "credential.https://"+host+".helper").Output()
 		gomega.Expect(string(out)).To(gomega.BeEmpty())
 	})
 	ginkgo.It("undoes a recorded change even when current settings are invalid", func(ctx ginkgo.SpecContext) {

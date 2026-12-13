@@ -154,13 +154,22 @@ func (h account) setupGit(ctx context.Context) error {
 		return nil
 	}
 	// glab's --setup-git-credential-helper is a login flag. Configure the
-	// same host-specific chain for existing sessions without another login,
-	// and keep the chain glab's own login just wrote.
+	// same host-specific chain for existing sessions without another login.
+	// Always lead with the reset entry, so an inherited credential.helper
+	// such as store cannot answer before glab, and keep the executable path
+	// glab's own login just wrote.
 	current, err := helpers(ctx, h.host)
-	if err != nil || h.ownHelper(current) {
+	if err != nil {
 		return err
 	}
-	return writeHelpers(ctx, h.host, []string{"", "!glab auth git-credential"})
+	helper := "!glab auth git-credential"
+	if h.ownHelper(current) {
+		if len(current) == 2 {
+			return nil
+		}
+		helper = current[0]
+	}
+	return writeHelpers(ctx, h.host, []string{"", helper})
 }
 
 func (u Undo) Valid() bool {
@@ -178,7 +187,8 @@ func (s Service) restore(ctx context.Context, u Undo) error {
 	if err != nil || slices.Equal(current, u.Previous) {
 		return err
 	}
-	if digest(current) != u.Digest {
+	// GitLab setup-git may lead the chain login wrote with a reset entry.
+	if digest(current) != u.Digest && (len(current) < 2 || current[0] != "" || digest(current[1:]) != u.Digest) {
 		return fmt.Errorf("credential helper for %s changed since setup; leaving it intact", u.Host)
 	}
 	return writeHelpers(ctx, u.Host, u.Previous)
