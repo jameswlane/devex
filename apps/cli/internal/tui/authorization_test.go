@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +20,39 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+var _ = Describe("Curlpipe install authorization", func() {
+	curlpipe := func(scope string, config map[string]any) []types.CrossPlatformApp {
+		return []types.CrossPlatformApp{{Install: []types.InstallOption{{Provider: "curlpipe", Scope: scope, Config: config}}}}
+	}
+	It("requests sudo credentials up front for a system-scope curlpipe install", func() {
+		// The plugin declares system privilege and runs under `sudo -n`; without
+		// this the attended prompt never appears (#878). macOS prompts natively.
+		Expect(NeedsElevation(curlpipe("", map[string]any{"url": "https://example.com/install.sh"}))).To(Equal(runtime.GOOS != "darwin"))
+	})
+	It("leaves user-scope curlpipe installs alone", func() {
+		Expect(NeedsElevation(curlpipe("user", map[string]any{"url": "https://example.com/install.sh"}))).To(BeFalse())
+	})
+	It("still authorizes when only the provider config sets user: true", func() {
+		// The CLI dispatches the option's scope, so the plugin still runs elevated (#1004).
+		Expect(NeedsElevation(curlpipe("", map[string]any{"url": "https://example.com/install.sh", "user": true}))).To(Equal(runtime.GOOS != "darwin"))
+	})
+	It("leaves hook-driven curlpipe options to the hook checks", func() {
+		apps := curlpipe("", nil)
+		apps[0].Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "curl -fsSL https://example.com/install.sh | sh"}}
+		Expect(NeedsElevation(apps)).To(BeFalse())
+	})
+	It("authorizes sudo before running a system-scope curlpipe install", func() {
+		if os.Geteuid() == 0 || runtime.GOOS == "darwin" {
+			Skip("root and macOS do not use the sudo pre-authorization")
+		}
+		recorder := sdktest.NewRecorder(GinkgoT())
+		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
+		err := AuthorizeInstallation(context.Background(), curlpipe("", map[string]any{"url": "https://example.com/install.sh"}), false)
+		Expect(errors.Is(err, ErrSudoAuthorization)).To(BeTrue())
+		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "-v"}}}))
+	})
+})
 
 var _ = Describe("Noninteractive installer authorization", func() {
 	var recorder *sdktest.Recorder
