@@ -112,6 +112,7 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 		Expect(chosen).To(HaveKeyWithValue("Node.js", "mise"))
 		Expect(slices.Index(order, "pnpm")).To(BeNumerically(">=", 0))
 		Expect(slices.Index(order, "pnpm")).To(BeNumerically("<", slices.Index(order, "TypeScript")))
+		Expect(slices.Index(order, "Node.js")).To(BeNumerically(">=", 0))
 		Expect(slices.Index(order, "Node.js")).To(BeNumerically("<", slices.Index(order, "TypeScript")))
 	})
 
@@ -132,6 +133,7 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 		Expect(chosen).To(HaveKey("mise"))
 		Expect(chosen).NotTo(HaveKey("pnpm"))
 		Expect(chosen).NotTo(HaveKey("Node.js"))
+		Expect(slices.Index(order, "mise")).To(BeNumerically(">=", 0))
 		Expect(slices.Index(order, "mise")).To(BeNumerically("<", slices.Index(order, "TypeScript")))
 	})
 
