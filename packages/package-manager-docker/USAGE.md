@@ -237,7 +237,7 @@ Inspect the plugin's full configuration schema with:
 devex plugin schema package-manager-docker
 ```
 
-Default settings go under `plugins.package-manager-docker` in `$DEVEX_CONFIG_DIR/config/plugins.yaml` (normally `~/.config/devex/config/plugins.yaml`). Flags typed on `devex plugin run` override configured values:
+Default settings go under `plugins.package-manager-docker` in `$DEVEX_CONFIG_DIR/config/plugins.yaml` (normally `~/.config/devex/config/plugins.yaml`; see [Files and directories](https://docs.devex.sh/files-and-directories) for XDG and Windows paths). Flags typed on `devex plugin run` override configured values:
 
 ```yaml
 plugins:

@@ -141,4 +141,4 @@ devex plugin run tool-git describe aliases --defaults
 devex plugin run tool-git describe ssh --mode=generate --path="$HOME/.ssh/id_devex"
 ```
 
-Persistent settings for `tool-git` go under `plugins.tool-git` in `$DEVEX_CONFIG_DIR/config/plugins.yaml` (normally `~/.config/devex/config/plugins.yaml`), validated against the schema above.
+Persistent settings for `tool-git` go under `plugins.tool-git` in `$DEVEX_CONFIG_DIR/config/plugins.yaml` (normally `~/.config/devex/config/plugins.yaml`; see [Files and directories](https://docs.devex.sh/files-and-directories) for XDG and Windows paths), validated against the schema above.
