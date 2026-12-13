@@ -643,9 +643,10 @@ func (f *FlatpakInstaller) handleDescribe(_ context.Context, cc *sdk.CommandCont
 	}
 }
 
-// isAppInstalled checks if a Flatpak application is installed.
+// isAppInstalled checks if a Flatpak application is installed in the system
+// installation or the invoking user's.
 func (f *FlatpakInstaller) isAppInstalled(ctx context.Context, appID string) (bool, error) {
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "flatpak", "list", "--app")
+	output, err := scopedFlatpakOutput(ctx, false, "list", "--app")
 	if err != nil {
 		return false, err
 	}

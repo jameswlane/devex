@@ -45,11 +45,6 @@ func asAlice(args ...string) []string {
 }
 
 var _ = Describe("Flatpak --user under sudo", func() {
-	BeforeEach(func() {
-		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
-		GinkgoT().Setenv("CI", "")
-	})
-
 	It("adds Flathub to the invoking user's installation, not root's", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		elevateUnderSudo("alice")
@@ -74,8 +69,24 @@ var _ = Describe("Flatpak --user under sudo", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
+			{Args: asAlice("list", "--app")},
 			{Args: asAlice("install", "--user", "-y", "org.example.App")},
 		}))
+	})
+
+	It("does not skip an app that only root's user installation has", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Script("flatpak", []string{"list", "--app"}, sdktest.Response{Stdout: "org.example.App\n"})
+		recorder.Script("sudo", asAlice("list", "--app"), sdktest.Response{Stdout: ""})
+		elevateUnderSudo("alice")
+
+		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandInstall).
+			Item(sdk.PackagesItem{ID: "org.example.App", Packages: []string{"org.example.App"}}).
+			Scope("user").
+			Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(recorder.Calls("sudo")).To(ContainElement(sdktest.Call{Args: asAlice("install", "--user", "-y", "org.example.App")}))
 	})
 
 	It("checks the invoking user's installation for Flathub when choosing where to install", func() {
@@ -88,6 +99,7 @@ var _ = Describe("Flatpak --user under sudo", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
+			{Args: asAlice("list", "--app")},
 			{Args: asAlice("remote-list", "--user", "--columns=name")},
 			{Args: asAlice("install", "--user", "-y", "org.example.App")},
 		}))
