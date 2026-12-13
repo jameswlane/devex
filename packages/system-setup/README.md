@@ -42,13 +42,13 @@ Core system configuration and optimization plugin for DevEx. Provides essential 
 # Check system settings (preview only)
 devex plugin run system-setup configure
 
-# Apply missing system settings (Linux)
+# Apply missing system settings (Linux; needs root, otherwise missing settings fail with 'requires root privileges')
 devex plugin run system-setup configure --apply
 
 # Apply a macOS system setting (finder-hidden-files, developer-mode, or disable-gatekeeper)
 devex plugin run system-setup configure finder-hidden-files --apply
 
-# Validate system configuration
+# Show OS, architecture and user (does not check settings)
 devex plugin run system-setup validate
 
 # Back up system configuration

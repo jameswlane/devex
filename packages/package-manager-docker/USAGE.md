@@ -99,7 +99,7 @@ devex plugin run package-manager-docker install postgres:16 \
   --env=POSTGRES_DB=devdb \
   --env=POSTGRES_USER=devuser \
   --env=POSTGRES_PASSWORD=devpass \
-  --port=5432:5432 \
+  --port=127.0.0.1:5432:5432 \
   --volume=postgres-data:/var/lib/postgresql/data \
   --restart=unless-stopped
 
@@ -237,7 +237,7 @@ Inspect the plugin's full configuration schema with:
 devex plugin schema package-manager-docker
 ```
 
-Default settings go under `plugins.package-manager-docker` in `~/.config/devex/config/plugins.yaml`. Flags typed on `devex plugin run` override configured values:
+Default settings go under `plugins.package-manager-docker` in `$DEVEX_CONFIG_DIR/config/plugins.yaml` (normally `~/.config/devex/config/plugins.yaml`). Flags typed on `devex plugin run` override configured values:
 
 ```yaml
 plugins:
@@ -248,7 +248,7 @@ plugins:
       - REGISTRY_TOKEN=…
 ```
 
-`image` is annotated `x-devex-source: image` for organization `sources` policy checks. `env`, `build_arg`, and `build_args` are annotated `x-devex-secret` and are redacted from plans, logs, and `devex config show`.
+`image` is annotated `x-devex-source: image` for organization `sources` policy checks. `env`, `build_arg`, and `build_args` are annotated `x-devex-secret`; DevEx redacts them wherever it has the plugin's schema (plans, logs, and `devex config show`).
 
 ### Docker Daemon Configuration
 
@@ -302,7 +302,7 @@ docker inspect container-name
 # Use a different host port
 devex plugin run package-manager-docker install postgres:16 \
   --name=postgres-dev \
-  --port=5433:5432 \
+  --port=127.0.0.1:5433:5432 \
   --env=POSTGRES_PASSWORD=devpass
 ```
 
@@ -320,13 +320,13 @@ devex plugin run package-manager-docker install postgres:16 \
   --env=POSTGRES_DB=devdb \
   --env=POSTGRES_USER=devuser \
   --env=POSTGRES_PASSWORD=devpass \
-  --port=5432:5432 \
+  --port=127.0.0.1:5432:5432 \
   --volume=postgres-data:/var/lib/postgresql/data
 
 # Redis
 devex plugin run package-manager-docker install redis:alpine \
   --name=redis-dev \
-  --port=6379:6379 \
+  --port=127.0.0.1:6379:6379 \
   --volume=redis-data:/data
 
 # Test Redis connection

@@ -36,9 +36,6 @@ Shell configuration and management plugin for DevEx. Provides comprehensive setu
 # Set up a specific shell
 devex plugin run tool-shell setup --shell=zsh
 
-# Switch default shell
-devex plugin run tool-shell switch --shell=zsh
-
 # View shell configuration status
 devex plugin run tool-shell config
 
