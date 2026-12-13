@@ -82,6 +82,7 @@ func SetInstalledLoader(loader IndexLoader) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.installedLoader = loader
+	state.installed = nil
 	state.installedLoaded = false
 	state.catalog = nil
 }
@@ -175,30 +176,30 @@ func current() map[string]Provider {
 // installed manifests once and looks again. Names the index declares never
 // pay for running the installed plugins.
 func find(name string) (Provider, bool) {
-	p, ok := current()[name]
-	if ok || !loadInstalled() {
+	if p, ok := current()[name]; ok {
 		return p, ok
 	}
-	p, ok = current()[name]
+	// Look again even when another caller loaded the manifests first.
+	loadInstalled()
+	p, ok := current()[name]
 	return p, ok
 }
 
 // loadInstalled reads the installed manifests through the installed loader
-// unless they are already known. It reports whether the catalog changed.
-func loadInstalled() bool {
+// unless they are already known.
+func loadInstalled() {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.pinned != nil || state.installedLoaded || state.installedLoader == nil {
-		return false
+		return
 	}
 	state.installedLoaded = true
 	installed, _ := state.installedLoader()
 	if len(installed) == 0 {
-		return false
+		return
 	}
 	state.installed = installed
 	state.catalog = nil
-	return true
 }
 
 // Build derives providers from registry manifests and installed manifests.
@@ -366,11 +367,11 @@ func HasRole(provider, role string) bool {
 
 // WithRole returns the providers whose plugins declare role, sorted.
 func WithRole(role string) []string {
-	out := withRole(role)
-	if len(out) == 0 && loadInstalled() {
-		out = withRole(role)
+	if out := withRole(role); len(out) > 0 {
+		return out
 	}
-	return out
+	loadInstalled()
+	return withRole(role)
 }
 
 func withRole(role string) []string {

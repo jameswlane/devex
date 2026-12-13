@@ -3,6 +3,8 @@ package providers_test
 import (
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -123,6 +125,53 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 		_, ok = providers.Lookup("typo")
 		Expect(ok).To(BeFalse())
 		Expect(installedCalls).To(Equal(1))
+	})
+
+	It("finds a locally installed provider for every caller that misses at the same time", func() {
+		providers.SetIndexLoader(func() (map[string]sdk.PluginMetadata, error) { return nil, nil })
+		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+			time.Sleep(10 * time.Millisecond)
+			return map[string]sdk.PluginMetadata{
+				"package-manager-localpm": manifest("package-manager-localpm", "", nil, []string{"localpm"}, []string{"local-tools"}, nil),
+			}, nil
+		})
+		DeferCleanup(func() {
+			providers.SetInstalledLoader(nil)
+			providers.SetIndexLoader(nil)
+			providers.SetIndex(nil)
+		})
+
+		var wg sync.WaitGroup
+		found := make([]bool, 8)
+		for i := range found {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, found[i] = providers.Lookup("localpm")
+			}()
+		}
+		wg.Wait()
+		Expect(found).To(HaveEach(BeTrue()))
+	})
+
+	It("forgets installed manifests when the installed loader is replaced", func() {
+		providers.SetIndexLoader(func() (map[string]sdk.PluginMetadata, error) { return nil, nil })
+		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+			return map[string]sdk.PluginMetadata{
+				"package-manager-localpm": manifest("package-manager-localpm", "", nil, []string{"localpm"}, nil, nil),
+			}, nil
+		})
+		DeferCleanup(func() {
+			providers.SetInstalledLoader(nil)
+			providers.SetIndexLoader(nil)
+			providers.SetIndex(nil)
+		})
+		_, ok := providers.Lookup("localpm")
+		Expect(ok).To(BeTrue())
+
+		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) { return nil, nil })
+		_, ok = providers.Lookup("localpm")
+		Expect(ok).To(BeFalse())
 	})
 
 	It("reads metadata.yaml files as manifests", func() {

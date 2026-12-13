@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -125,6 +126,9 @@ var _ = Describe("Providers from the plugin registry (#865)", func() {
 	})
 
 	It("recognizes a locally installed provider plugin before bootstrap initializes", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX shell fixture")
+		}
 		_, err := testhelper.SeedProviderIndex(testhelper.ProfileEnv(home))
 		Expect(err).NotTo(HaveOccurred())
 		GinkgoT().Setenv("DEVEX_SKIP_PLUGIN_DOWNLOAD", "true")
