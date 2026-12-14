@@ -294,8 +294,8 @@ type schemaAnnotations struct {
 
 func parseSchemaTag(tag string) schemaAnnotations {
 	var annotations schemaAnnotations
-	for _, part := range strings.Split(tag, ",") {
-		part = strings.TrimSpace(part)
+	for _, raw := range strings.Split(tag, ",") {
+		part := strings.TrimSpace(raw)
 		if part == "" {
 			continue
 		}
@@ -314,7 +314,8 @@ func parseSchemaTag(tag string) schemaAnnotations {
 		case "description":
 			annotations.description = strings.TrimSpace(value)
 		case "keys":
-			annotations.keys = strings.TrimSpace(value)
+			// A pattern keeps its spaces: one at either end can be meant.
+			_, annotations.keys, _ = strings.Cut(raw, "=")
 		case "enum":
 			for _, option := range strings.Split(value, "|") {
 				if option = strings.TrimSpace(option); option != "" {
