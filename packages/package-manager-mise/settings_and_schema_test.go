@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -54,6 +55,18 @@ var _ = Describe("Mise plugin schema, settings, and write_targets (#616, #860)",
 			Expect(settingsProps).To(HaveKey("trusted_config_paths"))
 			Expect(settingsProps).To(HaveKey("shell_activation"))
 			Expect(settingsProps).To(HaveKey("enabled"))
+		})
+
+		It("constrains settings keys in the schema the way the plugin checks them (#906)", func() {
+			settingsSchema := plugin.Schema()["properties"].(map[string]any)["settings"].(map[string]any)
+			settings := settingsSchema["properties"].(map[string]any)["settings"].(map[string]any)
+			names, ok := settings["propertyNames"].(map[string]any)
+			Expect(ok).To(BeTrue(), "settings.settings declares propertyNames")
+			pattern := regexp.MustCompile(names["pattern"].(string))
+			Expect(pattern.MatchString("experimental")).To(BeTrue())
+			Expect(pattern.MatchString("python.compile")).To(BeTrue())
+			Expect(pattern.MatchString("bad key!")).To(BeFalse())
+			Expect(pattern.MatchString("trailing.")).To(BeFalse())
 		})
 	})
 

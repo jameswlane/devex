@@ -3,6 +3,7 @@ package pluginschema
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,7 +31,8 @@ func (i Issue) String() string {
 
 // Validate checks value against a plugin-owned schema and returns every
 // violation. It implements the subset of JSON Schema the SDK generates: type,
-// properties, additionalProperties, required, items, enum and oneOf. An empty
+// properties, additionalProperties, propertyNames (pattern only), required,
+// items, enum and oneOf. An empty
 // schema accepts any value, which is how a plugin says a field is free-form.
 func Validate(schema map[string]any, value any) []Issue {
 	issues := validate(schema, value, "", 0, false)
@@ -120,7 +122,15 @@ func isSecret(schema map[string]any) bool {
 func validateObject(schema map[string]any, value map[string]any, pointer string, depth int, secret bool) []Issue {
 	var issues []Issue
 	properties, _ := schema["properties"].(map[string]any)
+	keyPattern := propertyNamesPattern(schema)
 	for _, key := range sortedKeys(value) {
+		if keyPattern != nil && !keyPattern.MatchString(key) {
+			issues = append(issues, Issue{
+				Pointer: pointer + "/" + escapePointer(key),
+				Message: fmt.Sprintf("key %q does not match the pattern %s", key, keyPattern.String()),
+			})
+			continue
+		}
 		declaration, known := propertyFor(properties, key)
 		if child, ok := declaration.(map[string]any); ok {
 			issues = append(issues, validate(child, value[key], pointer+"/"+escapePointer(key), depth+1, secret)...)
@@ -157,6 +167,25 @@ func validateObject(schema map[string]any, value map[string]any, pointer string,
 		}
 	}
 	return issues
+}
+
+// propertyNamesPattern compiles the propertyNames pattern a schema constrains
+// its keys with. A missing or uncompilable pattern constrains nothing: the
+// plugin still checks its own keys before it uses them.
+func propertyNamesPattern(schema map[string]any) *regexp.Regexp {
+	names, ok := schema["propertyNames"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	pattern, ok := names["pattern"].(string)
+	if !ok || pattern == "" {
+		return nil
+	}
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil
+	}
+	return compiled
 }
 
 // validateOneOf accepts the value when any branch accepts it, and otherwise

@@ -29,9 +29,12 @@ type customItem struct {
 // customSettings is the sample plugin's plugin-wide block.
 type customSettings struct {
 	sdk.SettingsBase
-	Token   string `json:"token,omitempty" devex:"secret,description=Registry token"`
-	Scope   string `json:"scope,omitempty" devex:"enum=user|system"`
-	Retries int    `json:"retries,omitempty"`
+	Token   string            `json:"token,omitempty" devex:"secret,description=Registry token"`
+	Scope   string            `json:"scope,omitempty" devex:"enum=user|system"`
+	Retries int               `json:"retries,omitempty"`
+	Env     map[string]string `json:"env,omitempty" devex:"keys=^[A-Z_]+$"`
+	Name    string            `json:"name,omitempty" devex:"keys=^[a-z]+$"`
+	Labels  map[string]string `json:"labels,omitempty" devex:"keys=^ "`
 }
 
 func section(schema map[string]any, name string) map[string]any {
@@ -101,6 +104,20 @@ var _ = Describe("Config schemas", func() {
 			Expect(field(settings, "token")[sdk.AnnotationSecret]).To(BeTrue())
 			Expect(field(settings, "scope")["enum"]).To(Equal([]string{"user", "system"}))
 			Expect(field(settings, "retries")["type"]).To(Equal("integer"))
+		})
+
+		It("constrains the keys of a map field", func() {
+			settings := section(doc, "settings")
+			Expect(field(settings, "env")["propertyNames"]).To(Equal(map[string]any{"pattern": "^[A-Z_]+$"}))
+			Expect(field(settings, "env")["additionalProperties"]).To(Equal(map[string]any{"type": "string"}))
+		})
+
+		It("keeps the spaces a key pattern begins or ends with", func() {
+			Expect(field(section(doc, "settings"), "labels")["propertyNames"]).To(Equal(map[string]any{"pattern": "^ "}))
+		})
+
+		It("ignores a key pattern on a field that is not a map", func() {
+			Expect(field(section(doc, "settings"), "name")).NotTo(HaveKey("propertyNames"))
 		})
 
 		It("always allows the settings the CLI reads itself", func() {

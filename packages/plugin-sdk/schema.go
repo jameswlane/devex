@@ -33,6 +33,7 @@ const (
 //	Tap   string `json:"tap,omitempty" devex:"source=tap"`
 //	Scope string `json:"scope,omitempty" devex:"enum=user|system"`
 //	Name  string `json:"name" devex:"required"`
+//	Env   map[string]string `json:"env,omitempty" devex:"keys=^[a-z_]+$"`
 const SchemaTag = "devex"
 
 // ItemBase carries the fields the CLI fills on every provider item: a
@@ -252,6 +253,9 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 		if len(annotations.enum) > 0 {
 			property["enum"] = annotations.enum
 		}
+		if annotations.keys != "" && fieldType.Kind() == reflect.Map && fieldType.Key().Kind() == reflect.String {
+			property["propertyNames"] = map[string]any{"pattern": annotations.keys}
+		}
 		if annotations.secret {
 			property[AnnotationSecret] = true
 		}
@@ -285,12 +289,13 @@ type schemaAnnotations struct {
 	source      string
 	description string
 	enum        []string
+	keys        string
 }
 
 func parseSchemaTag(tag string) schemaAnnotations {
 	var annotations schemaAnnotations
-	for _, part := range strings.Split(tag, ",") {
-		part = strings.TrimSpace(part)
+	for _, raw := range strings.Split(tag, ",") {
+		part := strings.TrimSpace(raw)
 		if part == "" {
 			continue
 		}
@@ -308,6 +313,9 @@ func parseSchemaTag(tag string) schemaAnnotations {
 			}
 		case "description":
 			annotations.description = strings.TrimSpace(value)
+		case "keys":
+			// A pattern keeps its spaces: one at either end can be meant.
+			_, annotations.keys, _ = strings.Cut(raw, "=")
 		case "enum":
 			for _, option := range strings.Split(value, "|") {
 				if option = strings.TrimSpace(option); option != "" {
