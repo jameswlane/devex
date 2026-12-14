@@ -391,7 +391,7 @@ Annotate struct fields with comma-separated `devex:"..."` directives (because pa
 | `secret` | `"x-devex-secret": true` | Marks a credential or token redacted in `devex config show`, install logs, setup command previews, and schema validation errors (see [How the CLI acts on `x-devex-secret`](#how-the-cli-acts-on-x-devex-secret)). |
 | `description=<text>` | `"description": "<text>"` | Documents the field in `devex plugin schema`. |
 | `enum=a\|b\|c` | `"enum": ["a", "b", "c"]` | Restricts the field to the listed values. |
-| `keys=<regex>` | `"propertyNames": {"pattern": "<regex>"}` | On a map field, `devex config validate` and catalog dispatch reject any key the pattern does not match. The regex cannot contain a comma, and it is ignored on fields that are not maps. |
+| `keys=<regex>` | `"propertyNames": {"pattern": "<regex>"}` | On a map field, `devex config validate` and catalog dispatch reject any key the pattern does not match. The regex uses Go `regexp` syntax and cannot contain a comma; a pattern Go cannot compile constrains nothing. Fields that are not maps ignore it. |
 
 ### How the CLI acts on `x-devex-source`
 

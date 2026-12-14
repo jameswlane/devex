@@ -253,7 +253,7 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 		if len(annotations.enum) > 0 {
 			property["enum"] = annotations.enum
 		}
-		if annotations.keys != "" && isMapSchema(property) {
+		if annotations.keys != "" && fieldType.Kind() == reflect.Map && fieldType.Key().Kind() == reflect.String {
 			property["propertyNames"] = map[string]any{"pattern": annotations.keys}
 		}
 		if annotations.secret {
@@ -267,16 +267,6 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 		}
 		properties[name] = property
 	}
-}
-
-// isMapSchema reports whether a generated schema describes a Go map: an
-// object whose keys are free-form, which `keys=` can constrain.
-func isMapSchema(schema map[string]any) bool {
-	if schema["type"] != "object" {
-		return false
-	}
-	_, hasProperties := schema["properties"]
-	return !hasProperties
 }
 
 // jsonFieldName returns the name encoding/json uses for a field and whether a
