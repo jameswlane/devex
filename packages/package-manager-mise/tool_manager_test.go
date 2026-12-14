@@ -585,4 +585,5 @@ var _ = DescribeTable("project root of a project config file (#907)",
 	Entry(".config/mise.toml", ".config/mise.toml"),
 	Entry(".config/mise/config.toml", ".config/mise/config.toml"),
 	Entry(".config/mise/conf.d/tools.toml", ".config/mise/conf.d/tools.toml"),
+	Entry("mise/conf.d/git/mise.toml", "mise/conf.d/git/mise.toml"),
 )
