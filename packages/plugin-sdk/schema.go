@@ -33,7 +33,7 @@ const (
 //	Tap   string `json:"tap,omitempty" devex:"source=tap"`
 //	Scope string `json:"scope,omitempty" devex:"enum=user|system"`
 //	Name  string `json:"name" devex:"required"`
-//	Env   map[string]string `json:"env,omitempty" devex:"keys=^[A-Z_]+$"`
+//	Env   map[string]string `json:"env,omitempty" devex:"keys=^[a-z_]+$"`
 const SchemaTag = "devex"
 
 // ItemBase carries the fields the CLI fills on every provider item: a
