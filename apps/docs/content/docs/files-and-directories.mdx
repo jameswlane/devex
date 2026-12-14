@@ -29,7 +29,7 @@ On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default
 
 ## What to back up
 
-Back up config and state to preserve your custom settings and installation history. Back up `data/backups` if you need copies of shell, desktop, or application configuration. Bundled defaults and plugins can be reinstalled. Cache is safe to delete; DevEx downloads or recreates it when needed. `devex cache clear` empties it, including `artifacts/`, and keeps the artifact pins in state that `devex upgrade` compares against.
+Back up config and state to preserve your custom settings and installation history. Back up `data/backups` if you need copies of shell, desktop, or application configuration. Bundled defaults and plugins can be reinstalled. Cache is safe to delete; DevEx downloads or recreates it when needed. `devex cache clear` removes the CLI's cached downloads, metadata, installation and performance entries, and the verified artifacts in `artifacts/`. It keeps the artifact pins in state that `devex upgrade` compares against.
 
 ## Existing installations
 

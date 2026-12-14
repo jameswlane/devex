@@ -27,6 +27,10 @@ var _ = Describe("CacheManager", func() {
 		tempDir, err = os.MkdirTemp("", "devex-cache-test-*")
 		Expect(err).NotTo(HaveOccurred())
 		testhelper.SetProfileEnv(GinkgoT(), tempDir)
+		// Inherited XDG_* or DEVEX_*_DIR values would point ClearCache at the
+		// developer's real cache and state.
+		GinkgoT().Setenv("DEVEX_CACHE_DIR", filepath.Join(tempDir, ".cache", "devex"))
+		GinkgoT().Setenv("DEVEX_STATE_DIR", filepath.Join(tempDir, ".local", "state", "devex"))
 
 		settings = config.CrossPlatformSettings{
 			HomeDir: tempDir,
