@@ -74,7 +74,8 @@ var _ = Describe("Unattended mise execution", func() {
 			{Args: []string{"-C", main.OutsideProjectDir(), "config", "ls", "--json"}},
 			{Args: []string{"config", "ls", "--json"}},
 			{Args: []string{"use", "--path", wd, "node@22"}},
-			{Args: []string{"ls", "--no-global", "--json"}},
+			{Args: []string{"-C", main.OutsideProjectDir(), "config", "ls", "--json"}},
+			{Args: []string{"config", "ls", "--json"}},
 		}))
 	})
 

@@ -211,13 +211,16 @@ printf 'EXP=%%s\nJOBS=%%s\nPY=%%s\nTRUSTED=%%s\nARGS=%%s\n' "${MISE_EXPERIMENTAL
 	Describe("CLI operand compatibility for plugin run and starter templates", func() {
 		It("accepts positional CLI operands via RequestFromArgs", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			recorder.Script("mise", []string{"-C", main.OutsideProjectDir(), "ls", "--global", "--json"}, sdktest.Response{
+				Stdout: `{"kubectl":[{"version":"1.37.1","requested_version":"1.37"}],"helm":[{"version":"3.19.0","requested_version":"3.19"}]}`,
+			})
 			req, err := sdk.RequestFromArgs(sdk.CommandUpgrade, []string{"kubectl@1.37", "helm@3.19"})
 			Expect(err).NotTo(HaveOccurred())
 
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(HaveLen(2))
-			Expect(strings.Join(recorder.Calls("mise")[0].Args, " ")).To(Equal("upgrade --global kubectl@1.37 helm@3.19"))
+			Expect(strings.Join(recorder.Calls("mise")[1].Args, " ")).To(Equal("upgrade --global kubectl@1.37 helm@3.19"))
 		})
 	})
 })

@@ -35,7 +35,7 @@ type miseConfigFile struct {
 // prefix holds global flags such as -C <dir>.
 func (m *MisePlugin) configPaths(ctx context.Context, settings MiseSettings, prefix ...string) ([]string, error) {
 	args := append(slices.Clone(prefix), "config", "ls", "--json")
-	out, err := m.runMiseOutput(ctx, settings, args...)
+	out, err := m.runMiseOutput(ctx, settings, nil, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list mise config files: %w", err)
 	}
@@ -55,22 +55,21 @@ func (m *MisePlugin) configPaths(ctx context.Context, settings MiseSettings, pre
 	return paths, nil
 }
 
-// projectConfigDir returns the directory of the nearest project mise config
-// above the working directory, or the working directory itself when there is
-// none. `mise use --path <dir>` then writes the config file mise would pick in
-// that directory, and never the global config.
-func (m *MisePlugin) projectConfigDir(ctx context.Context, settings MiseSettings) (string, error) {
+// nearestProject returns the directory of the nearest project mise config
+// above the working directory, and whether there is one. Global config files
+// don't count, even when they sit below the home directory.
+func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) (string, bool, error) {
 	wd, err := os.Getwd()
 	if err != nil {
-		return "", fmt.Errorf("failed to resolve the working directory: %w", err)
+		return "", false, fmt.Errorf("failed to resolve the working directory: %w", err)
 	}
 	global, err := m.configPaths(ctx, settings, "-C", outsideProjectDir())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	loaded, err := m.configPaths(ctx, settings)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	best := ""
 	for _, p := range loaded {
@@ -82,10 +81,22 @@ func (m *MisePlugin) projectConfigDir(ctx context.Context, settings MiseSettings
 			best = root
 		}
 	}
-	if best == "" {
-		return wd, nil
+	return best, best != "", nil
+}
+
+// projectConfigDir returns the nearest project's directory, or the working
+// directory when there is no project. `mise use --path <dir>` then writes the
+// config file mise would pick in that directory, and never the global config.
+func (m *MisePlugin) projectConfigDir(ctx context.Context, settings MiseSettings) (string, error) {
+	dir, ok, err := m.nearestProject(ctx, settings)
+	if err != nil || ok {
+		return dir, err
 	}
-	return best, nil
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve the working directory: %w", err)
+	}
+	return wd, nil
 }
 
 // projectRoot maps a project config file to its project directory:
@@ -159,44 +170,62 @@ func (m *MisePlugin) useScopeArgs(ctx context.Context, settings MiseSettings, gl
 	return []string{"--path", writeTarget}, nil
 }
 
-// upgradeArgs returns the `mise upgrade` invocation that upgrades only the
-// pins of one scope: the global config, the write_targets.tools file, or the
-// project config.
-func upgradeArgs(global bool, writeTarget string, targets []string) []string {
-	var args []string
-	switch {
-	case !global:
-		args = []string{"upgrade", "--no-global"}
-	case writeTarget != "":
-		args = []string{"-C", filepath.Dir(writeTarget), "upgrade"}
-	default:
-		args = []string{"upgrade", "--global"}
-	}
-	return append(args, targets...)
-}
-
-// installedInScope lists the installed tools pinned by the config of one
-// scope, so a project pin can't satisfy a global item or the other way round.
-func (m *MisePlugin) installedInScope(ctx context.Context, settings MiseSettings, global bool) (map[string][]miseListEntry, error) {
-	if !global {
-		return m.listTools(ctx, settings, "ls", "--no-global", "--installed", "--json")
-	}
+// globalScopeEnv makes mise load write_targets.tools as the global config, so
+// global-scope commands read and upgrade exactly that file.
+func globalScopeEnv(settings MiseSettings) []string {
 	writeTarget := resolveWriteTargetTools(settings)
 	if writeTarget == "" {
-		return m.listTools(ctx, settings, "-C", outsideProjectDir(), "ls", "--global", "--installed", "--json")
+		return nil
 	}
-	dir := filepath.Dir(writeTarget)
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return map[string][]miseListEntry{}, nil
+	if abs, err := filepath.Abs(writeTarget); err == nil {
+		writeTarget = abs
 	}
-	listed, err := m.listTools(ctx, settings, "-C", dir, "ls", "--installed", "--json")
+	return []string{"MISE_GLOBAL_CONFIG_FILE=" + writeTarget}
+}
+
+// upgradeArgs returns the `mise upgrade` invocation that upgrades only the
+// pins of one scope. Global scope runs with globalScopeEnv.
+func upgradeArgs(global bool, targets []string) []string {
+	scope := "--no-global"
+	if global {
+		scope = "--global"
+	}
+	return append([]string{"upgrade", scope}, targets...)
+}
+
+// pinsInScope lists the tools pinned by the config of one scope: the global
+// config (write_targets.tools when set), or the nearest project's config
+// files. installed limits it to installed versions. A project pin never
+// stands in for a global one, nor the other way round.
+func (m *MisePlugin) pinsInScope(ctx context.Context, settings MiseSettings, global, installed bool) (map[string][]miseListEntry, error) {
+	flags := []string{"--no-global"}
+	if global {
+		flags = []string{"--global"}
+	}
+	if installed {
+		flags = append(flags, "--installed")
+	}
+	flags = append(flags, "--json")
+	if global {
+		// From outside any project, so a project pin can't hide the global one.
+		return m.listTools(ctx, settings, globalScopeEnv(settings), append([]string{"-C", outsideProjectDir(), "ls"}, flags...)...)
+	}
+	root, ok, err := m.nearestProject(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
+	if !ok {
+		return map[string][]miseListEntry{}, nil
+	}
+	listed, err := m.listTools(ctx, settings, nil, append([]string{"ls"}, flags...)...)
+	if err != nil {
+		return nil, err
+	}
+	// --no-global also lists pins from parent projects.
 	pinned := make(map[string][]miseListEntry, len(listed))
 	for key, entries := range listed {
 		for _, entry := range entries {
-			if samePath(entry.Source.Path, writeTarget) {
+			if entry.Source.Path != "" && samePath(projectRoot(entry.Source.Path), root) {
 				pinned[key] = append(pinned[key], entry)
 			}
 		}
@@ -204,14 +233,14 @@ func (m *MisePlugin) installedInScope(ctx context.Context, settings MiseSettings
 	return pinned, nil
 }
 
-// installedLookup returns installedInScope with one mise call per scope.
-func (m *MisePlugin) installedLookup(ctx context.Context, settings MiseSettings) func(global bool) (map[string][]miseListEntry, error) {
+// pinsLookup returns pinsInScope with one listing per scope.
+func (m *MisePlugin) pinsLookup(ctx context.Context, settings MiseSettings, installed bool) func(global bool) (map[string][]miseListEntry, error) {
 	cache := make(map[bool]map[string][]miseListEntry)
 	return func(global bool) (map[string][]miseListEntry, error) {
 		if listed, ok := cache[global]; ok {
 			return listed, nil
 		}
-		listed, err := m.installedInScope(ctx, settings, global)
+		listed, err := m.pinsInScope(ctx, settings, global, installed)
 		if err != nil {
 			return nil, err
 		}

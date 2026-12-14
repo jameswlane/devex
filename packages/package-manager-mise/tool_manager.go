@@ -42,11 +42,13 @@ func (m *MisePlugin) itemGlobalConfig(item MiseItem, settings MiseSettings) bool
 	return miseLocal != "1" && miseLocal != "true"
 }
 
-func (m *MisePlugin) runMise(ctx context.Context, settings MiseSettings, args ...string) error {
+// runMise runs mise with the settings' environment plus extraEnv.
+func (m *MisePlugin) runMise(ctx context.Context, settings MiseSettings, extraEnv []string, args ...string) error {
 	env, err := miseEnv(settings)
 	if err != nil {
 		return err
 	}
+	env = append(env, extraEnv...)
 	if len(env) == 0 {
 		return sdk.ExecCommandWithContext(ctx, false, "mise", args...)
 	}
@@ -60,11 +62,14 @@ func (m *MisePlugin) runMise(ctx context.Context, settings MiseSettings, args ..
 	return cmd.Run()
 }
 
-func (m *MisePlugin) runMiseOutput(ctx context.Context, settings MiseSettings, args ...string) (string, error) {
+// runMiseOutput runs mise with the settings' environment plus extraEnv and
+// returns its stdout.
+func (m *MisePlugin) runMiseOutput(ctx context.Context, settings MiseSettings, extraEnv []string, args ...string) (string, error) {
 	env, err := miseEnv(settings)
 	if err != nil {
 		return "", err
 	}
+	env = append(env, extraEnv...)
 	if len(env) == 0 {
 		return sdk.ExecCommandOutputWithContext(ctx, "mise", args...)
 	}
@@ -223,7 +228,7 @@ func (m *MisePlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, 
 		}
 		useArgs := append([]string{"use"}, scopeArgs...)
 		m.logger.Printf("Installing tools with Mise: %s\n", strings.Join(group.specs, ", "))
-		if err := m.runMise(ctx, settings, append(useArgs, group.specs...)...); err != nil {
+		if err := m.runMise(ctx, settings, nil, append(useArgs, group.specs...)...); err != nil {
 			return nil, fmt.Errorf("failed to install tools '%s': %w", strings.Join(group.specs, " "), err)
 		}
 		m.logger.Success("Installed tools: %s", strings.Join(group.specs, ", "))
@@ -331,7 +336,7 @@ func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 	// global pin and prune the tool (#907).
 	removedLocal := make(map[string]bool)
 	if len(localKeys) > 0 {
-		listed, err := m.listTools(ctx, settings, "ls", "--no-global", "--json")
+		listed, err := m.pinsInScope(ctx, settings, false, false)
 		if err != nil {
 			return nil, err
 		}
@@ -367,7 +372,7 @@ func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 
 func (m *MisePlugin) unuseWithArgs(ctx context.Context, settings MiseSettings, baseArgs, keys []string) error {
 	m.logger.Printf("Removing tools with Mise: %s\n", strings.Join(keys, ", "))
-	if err := m.runMise(ctx, settings, append(baseArgs, keys...)...); err != nil {
+	if err := m.runMise(ctx, settings, nil, append(baseArgs, keys...)...); err != nil {
 		m.logger.Warning("Failed to remove tools %s: %v", strings.Join(keys, ", "), err)
 		return err
 	}
@@ -380,7 +385,7 @@ func (m *MisePlugin) unuseWithArgs(ctx context.Context, settings MiseSettings, b
 // ~/.config/mise/conf.d/tools.toml, #616) are removed with `--path <file>`
 // instead of `--global`, while local project pins are ignored (#554).
 func (m *MisePlugin) groupGlobalRemovalPaths(ctx context.Context, settings MiseSettings, keys []string) []sourceGroup {
-	listed, err := m.listTools(ctx, settings, "ls", "--global", "--json")
+	listed, err := m.listTools(ctx, settings, nil, "ls", "--global", "--json")
 	if err != nil {
 		return []sourceGroup{{keys: keys}}
 	}
@@ -409,7 +414,7 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 			return nil, err
 		}
 		m.logger.Println("Updating Mise tools...")
-		if err := m.runMise(ctx, settings, "upgrade"); err != nil {
+		if err := m.runMise(ctx, settings, nil, "upgrade"); err != nil {
 			return nil, fmt.Errorf("failed to update tools: %w", err)
 		}
 		m.logger.Success("Mise tools updated successfully")
@@ -445,17 +450,44 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 	}
 	// An item whose tools are all kept prerequisite runtimes has nothing of its
 	// own to upgrade, and a bare `mise upgrade` would upgrade everything.
-	writeTarget := resolveWriteTargetTools(settings)
-	for _, group := range groupByScope(resolved, func(i int) []string { return itemTargets[i] }) {
+	// A tool with no pin in the item's scope is absent there and is skipped:
+	// upgrading a versioned target would install it anyway (#907).
+	upgraded := make([][]string, len(resolved))
+	if slices.ContainsFunc(itemTargets, func(t []string) bool { return len(t) > 0 }) {
+		if err := m.checkAvailable(); err != nil {
+			return nil, err
+		}
+		pinsIn := m.pinsLookup(ctx, settings, false)
+		for i, item := range resolved {
+			if len(item.primary) == 0 {
+				continue
+			}
+			pins, err := pinsIn(item.global)
+			if err != nil {
+				return nil, err
+			}
+			for j, spec := range item.primary {
+				key, err := spec.ToolKey()
+				if err != nil {
+					return nil, err
+				}
+				if len(lookupListedEntries(pins, key)) > 0 {
+					upgraded[i] = append(upgraded[i], itemTargets[i][j])
+				}
+			}
+		}
+	}
+	for _, group := range groupByScope(resolved, func(i int) []string { return upgraded[i] }) {
 		targets := group.specs
 		if len(targets) == 0 {
 			continue
 		}
-		if err := m.checkAvailable(); err != nil {
-			return nil, err
+		var env []string
+		if group.global {
+			env = globalScopeEnv(settings)
 		}
 		m.logger.Printf("Updating tools with Mise: %s\n", strings.Join(targets, ", "))
-		if err := m.runMise(ctx, settings, upgradeArgs(group.global, writeTarget, targets)...); err != nil {
+		if err := m.runMise(ctx, settings, env, upgradeArgs(group.global, targets)...); err != nil {
 			return nil, fmt.Errorf("failed to update tools %s: %w", strings.Join(targets, ", "), err)
 		}
 		m.logger.Success("Updated tools: %s", strings.Join(targets, ", "))
@@ -464,13 +496,13 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 	results := make([]sdk.Result, 0, len(resolved))
 	for i, item := range resolved {
 		status := sdk.StatusUpgraded
-		if len(itemTargets[i]) == 0 {
+		if len(upgraded[i]) == 0 {
 			status = sdk.StatusSkipped
 		}
 		results = append(results, sdk.Result{
 			Item:    item.id,
 			Status:  status,
-			Changes: miseChanges(itemTargets[i], "upgraded"),
+			Changes: miseChanges(upgraded[i], "upgraded"),
 		})
 	}
 	return results, nil
@@ -518,7 +550,7 @@ func (m *MisePlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, it
 	}
 
 	m.logger.Printf("Searching for tools: %s\n", searchTerm)
-	if err := m.runMise(ctx, settings, "plugins", "ls-remote", searchTerm); err != nil {
+	if err := m.runMise(ctx, settings, nil, "plugins", "ls-remote", searchTerm); err != nil {
 		return nil, fmt.Errorf("failed to search for tools: %w", err)
 	}
 	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
@@ -548,7 +580,7 @@ func (m *MisePlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []
 	default:
 		args = []string{"ls"}
 	}
-	if err := m.runMise(ctx, settings, args...); err != nil {
+	if err := m.runMise(ctx, settings, nil, args...); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "mise", Status: sdk.StatusInstalled}}, nil
@@ -581,7 +613,7 @@ func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 		return results, nil
 	}
 
-	installedIn := m.installedLookup(ctx, settings)
+	installedIn := m.pinsLookup(ctx, settings, true)
 	results := make([]sdk.Result, 0, len(resolved))
 	for _, item := range resolved {
 		installed, err := installedIn(item.global)
@@ -608,8 +640,8 @@ func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 }
 
 // listTools runs a `mise ls ... --json` invocation and parses its output.
-func (m *MisePlugin) listTools(ctx context.Context, settings MiseSettings, args ...string) (map[string][]miseListEntry, error) {
-	output, err := m.runMiseOutput(ctx, settings, args...)
+func (m *MisePlugin) listTools(ctx context.Context, settings MiseSettings, extraEnv []string, args ...string) (map[string][]miseListEntry, error) {
+	output, err := m.runMiseOutput(ctx, settings, extraEnv, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list mise tools: %w", err)
 	}
