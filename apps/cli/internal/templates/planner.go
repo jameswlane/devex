@@ -603,9 +603,11 @@ func (p *TemplatePlanner) addProviderRequirements(ctx context.Context, declared 
 				continue
 			}
 			providers := providerToolSteps(planned, i, tool, provider)
-			if slices.ContainsFunc(providers, func(id string) bool { return slices.Contains(step.DependsOn, id) }) {
+			if slices.ContainsFunc(providers, func(id string) bool { return dependsOn(planned, step.ID, id) }) {
 				continue
 			}
+			// A provider that already waits for this step can't run before it.
+			providers = slices.DeleteFunc(providers, func(id string) bool { return dependsOn(planned, id, step.ID) })
 			if len(providers) == 0 {
 				if declaresProviderTool(declared, step.ID, tool, provider) {
 					continue
@@ -623,7 +625,9 @@ func (p *TemplatePlanner) addProviderRequirements(ctx context.Context, declared 
 				planned = append(planned, added)
 				providers = []string{added.ID}
 			}
-			planned[i].DependsOn = append(planned[i].DependsOn, providers[0])
+			if len(providers) > 0 {
+				planned[i].DependsOn = append(planned[i].DependsOn, providers[0])
+			}
 		}
 	}
 	return planned, skipped, nil
@@ -691,6 +695,30 @@ func declaredAppName(action *TemplateAppAction) string {
 	}
 }
 
+// dependsOn reports whether step from waits for step to, directly or through
+// other planned steps.
+func dependsOn(planned []PlannedStep, from, to string) bool {
+	byID := make(map[string][]string, len(planned))
+	for _, step := range planned {
+		byID[step.ID] = step.DependsOn
+	}
+	seen := map[string]bool{}
+	queue := append([]string(nil), byID[from]...)
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == to {
+			return true
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		queue = append(queue, byID[id]...)
+	}
+	return false
+}
+
 // commandNamePattern matches an executable name command_exists can probe.
 var commandNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 
@@ -698,11 +726,10 @@ var commandNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 // dependent's provider. It returns the step with its ID set even when the
 // error reports that the tool was skipped.
 func (p *TemplatePlanner) planRequiredTool(ctx context.Context, planned []PlannedStep, tool string, dependent PlannedStep, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, error) {
-	id := "requires-" + types.AppSlug(tool)
-	for _, other := range planned {
-		if other.ID == id {
-			return PlannedStep{ID: id}, fmt.Errorf("step id '%s' is taken by another step", id)
-		}
+	base := "requires-" + types.AppSlug(tool)
+	id := base
+	for n := 2; slices.ContainsFunc(planned, func(other PlannedStep) bool { return other.ID == id }); n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
 	}
 	if p.AppResolver == nil {
 		return PlannedStep{ID: id}, skippedStepError{reason: fmt.Sprintf("no catalog to install %s from", tool)}

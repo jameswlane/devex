@@ -324,4 +324,58 @@ lifecycle:
 		everyProviderHasItems := func(context.Context, string) bool { return true }
 		Expect(templates.IsStructuredCatalogStep(context.Background(), miseStep, everyProviderHasItems)).To(BeFalse())
 	})
+
+	It("keeps a valid plan whose app step already waits for its tool through other steps", func() {
+		result := plan(`schema_version: devex.template/v1
+id: my-node
+name: My Node
+version: 1.0.0
+lifecycle:
+  install:
+    - id: first-mise
+      depends_on: [node]
+      plugin:
+        name: package-manager-mise
+        command: ensure-installed
+    - id: second-mise
+      plugin:
+        name: package-manager-mise
+        command: ensure-installed
+    - id: group-ready
+      depends_on: [second-mise]
+      group:
+        name: ready
+    - id: node
+      depends_on: [group-ready]
+      app:
+        name: Node.js
+        category: development
+        installer: mise
+        args:
+          - node@24
+`, templates.LifecycleInstall, "linux", noCommandsOnPath)
+		Expect(plannedStep(result, "node").DependsOn).To(Equal([]string{"group-ready"}))
+	})
+
+	It("picks an unused ID when a template step already has requires-<tool>", func() {
+		result := plan(`schema_version: devex.template/v1
+id: my-node
+name: My Node
+version: 1.0.0
+lifecycle:
+  install:
+    - id: requires-mise
+      group:
+        name: unrelated
+    - id: node
+      app:
+        name: Node.js
+        category: development
+        installer: mise
+        args:
+          - node@24
+`, templates.LifecycleInstall, "linux", noCommandsOnPath)
+		Expect(plannedStep(result, "node").DependsOn).To(Equal([]string{"requires-mise-2"}))
+		Expect(plannedStep(result, "requires-mise-2").App.Name).To(Equal("mise"))
+	})
 })
