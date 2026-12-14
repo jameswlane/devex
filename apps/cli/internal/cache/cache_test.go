@@ -27,6 +27,10 @@ var _ = Describe("CacheManager", func() {
 		tempDir, err = os.MkdirTemp("", "devex-cache-test-*")
 		Expect(err).NotTo(HaveOccurred())
 		testhelper.SetProfileEnv(GinkgoT(), tempDir)
+		// Inherited XDG_* or DEVEX_*_DIR values would point ClearCache at the
+		// developer's real cache and state.
+		GinkgoT().Setenv("DEVEX_CACHE_DIR", filepath.Join(tempDir, ".cache", "devex"))
+		GinkgoT().Setenv("DEVEX_STATE_DIR", filepath.Join(tempDir, ".local", "state", "devex"))
 
 		settings = config.CrossPlatformSettings{
 			HomeDir: tempDir,
@@ -345,6 +349,43 @@ var _ = Describe("CacheManager", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(stats.TotalEntries).To(Equal(0))
 				Expect(stats.TotalSize).To(Equal(int64(0)))
+			})
+
+			It("should empty the SDK artifact cache and keep artifact pin records", func() {
+				dirs := devexpaths.ForHome(tempDir)
+				artifact := filepath.Join(dirs.Cache, "artifacts", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+				pin := filepath.Join(dirs.State, "artifacts", "package-manager-deb", "example.json")
+				for _, file := range []string{artifact, pin} {
+					Expect(os.MkdirAll(filepath.Dir(file), 0750)).To(Succeed())
+					Expect(os.WriteFile(file, []byte("data"), 0600)).To(Succeed())
+				}
+
+				Expect(cacheManager.ClearCache()).To(Succeed())
+
+				Expect(artifact).NotTo(BeAnExistingFile())
+				Expect(pin).To(BeAnExistingFile())
+			})
+
+			It("should keep artifact pin records when cache and state share a directory", func() {
+				shared := filepath.Join(tempDir, "shared")
+				GinkgoT().Setenv("DEVEX_CACHE_DIR", shared)
+				GinkgoT().Setenv("DEVEX_STATE_DIR", shared)
+				sharedManager, err := cache.NewCacheManager(settings)
+				Expect(err).NotTo(HaveOccurred())
+
+				artifact := filepath.Join(shared, "artifacts", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+				leftover := filepath.Join(shared, "artifacts", ".artifact-123")
+				pin := filepath.Join(shared, "artifacts", "package-manager-deb", "example.json")
+				for _, file := range []string{artifact, leftover, pin} {
+					Expect(os.MkdirAll(filepath.Dir(file), 0750)).To(Succeed())
+					Expect(os.WriteFile(file, []byte("data"), 0600)).To(Succeed())
+				}
+
+				Expect(sharedManager.ClearCache()).To(Succeed())
+
+				Expect(artifact).NotTo(BeAnExistingFile())
+				Expect(leftover).NotTo(BeAnExistingFile())
+				Expect(pin).To(BeAnExistingFile())
 			})
 		})
 	})

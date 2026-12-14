@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ type CacheManager struct {
 	metadataDir    string
 	installDir     string
 	performanceDir string
+	artifactDir    string
 	indexFile      string
 	settings       config.CrossPlatformSettings
 }
@@ -113,8 +115,11 @@ func NewCacheManager(settings config.CrossPlatformSettings) (*CacheManager, erro
 		metadataDir:    filepath.Join(baseDir, "metadata"),
 		installDir:     filepath.Join(baseDir, "installations"),
 		performanceDir: filepath.Join(baseDir, "performance"),
-		indexFile:      filepath.Join(baseDir, "index.json"),
-		settings:       settings,
+		// The plugin SDK keeps verified download artifacts here, one file
+		// per SHA-256. Pin records live under the state directory instead.
+		artifactDir: filepath.Join(baseDir, "artifacts"),
+		indexFile:   filepath.Join(baseDir, "index.json"),
+		settings:    settings,
 	}
 
 	// Create cache directories
@@ -289,8 +294,19 @@ func (cm *CacheManager) ListCacheEntries(cacheType *CacheType) ([]*CacheEntry, e
 	return entries, nil
 }
 
-// ClearCache removes all cache entries and files
+// cachedArtifactName matches the files the plugin SDK keeps in the artifact
+// cache: one per SHA-256 digest, plus temporary files left by an interrupted
+// store.
+var cachedArtifactName = regexp.MustCompile(`^([0-9a-f]{64}|\.artifact-.*)$`)
+
+// ClearCache removes all cache entries and files, including the SDK artifact
+// cache. Artifact pin records under the state directory are kept, since
+// upgrades compare against them.
 func (cm *CacheManager) ClearCache() error {
+	if err := cm.clearArtifactCache(); err != nil {
+		return err
+	}
+
 	// Remove all cache directories
 	dirs := []string{
 		cm.downloadDir,
@@ -316,6 +332,30 @@ func (cm *CacheManager) ClearCache() error {
 	}
 
 	return cm.saveIndex(index)
+}
+
+// clearArtifactCache deletes only the cached artifact files. Cache and state
+// can be one directory (the Windows default, or equal DEVEX_CACHE_DIR and
+// DEVEX_STATE_DIR), where the per-plugin pin record folders share this
+// directory, so it is never removed recursively.
+func (cm *CacheManager) clearArtifactCache() error {
+	entries, err := os.ReadDir(cm.artifactDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read artifact cache %s: %w", cm.artifactDir, err)
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !cachedArtifactName.MatchString(entry.Name()) {
+			continue
+		}
+		path := filepath.Join(cm.artifactDir, entry.Name())
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("failed to remove cached artifact %s: %w", path, err)
+		}
+	}
+	return nil
 }
 
 // CleanupExpiredEntries removes expired and least recently used entries
