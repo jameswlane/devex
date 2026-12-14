@@ -66,9 +66,16 @@ var _ = Describe("Unattended mise execution", func() {
 		Expect(err).To(Succeed())
 		_, err = sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, nodeItem))
 		Expect(err).To(Succeed())
+		wd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		// With no project config and no project pin, install writes the working
+		// directory's config and uninstall touches nothing (#907).
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-			{Args: []string{"use", "node@22"}},
-			{Args: []string{"unuse", "--yes", "node"}},
+			{Args: []string{"-C", main.OutsideProjectDir(), "config", "ls", "--json"}},
+			{Args: []string{"config", "ls", "--json"}},
+			{Args: []string{"use", "--path", wd, "node@22"}},
+			{Args: []string{"-C", main.OutsideProjectDir(), "config", "ls", "--json"}},
+			{Args: []string{"config", "ls", "--json"}},
 		}))
 	})
 
