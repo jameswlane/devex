@@ -75,12 +75,17 @@ func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) 
 	if err != nil {
 		return "", false, err
 	}
+	home, _ := os.UserHomeDir()
 	best := ""
 	for _, p := range loaded {
 		if slices.ContainsFunc(global, func(g string) bool { return samePath(g, p) }) {
 			continue
 		}
 		root := projectRoot(p)
+		// mise never treats the home directory as a project.
+		if samePath(root, home) {
+			continue
+		}
 		if isWithin(wd, root) && len(root) > len(best) {
 			best = root
 		}
@@ -89,7 +94,8 @@ func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) 
 }
 
 // projectConfigDir returns the nearest project's directory, or the working
-// directory when there is no project. `mise use --path <dir>` then writes the
+// directory when there is no project. The home directory is refused: mise
+// doesn't read a config there as project config. `mise use --path <dir>` then writes the
 // config file mise would pick in that directory, and never the global config.
 func (m *MisePlugin) projectConfigDir(ctx context.Context, settings MiseSettings) (string, error) {
 	dir, ok, err := m.nearestProject(ctx, settings)
@@ -99,6 +105,9 @@ func (m *MisePlugin) projectConfigDir(ctx context.Context, settings MiseSettings
 	wd, err := os.Getwd()
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve the working directory: %w", err)
+	}
+	if home, err := os.UserHomeDir(); err == nil && samePath(wd, home) {
+		return "", fmt.Errorf("project-scoped (global: false) mise tools need a project directory: run DevEx from the project, not the home directory")
 	}
 	return wd, nil
 }

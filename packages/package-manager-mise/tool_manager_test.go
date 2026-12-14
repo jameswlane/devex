@@ -136,23 +136,40 @@ var _ = Describe("Tool Manager", func() {
 			Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{Args: []string{"use", "--path", project, "go@latest"}}))
 		})
 
-		It("writes a global: false item to the working directory, not the global config, outside any project (#907)", func() {
+		It("writes a global: false item to the working directory outside any project (#907)", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			home := GinkgoT().TempDir()
-			chdir(home)
+			GinkgoT().Setenv("HOME", home)
+			GinkgoT().Setenv("USERPROFILE", home)
+			dir := filepath.Join(home, "code")
+			Expect(os.MkdirAll(dir, 0o755)).To(Succeed())
+			chdir(dir)
 			wd, err := os.Getwd()
 			Expect(err).NotTo(HaveOccurred())
 			globalConfig := filepath.Join(home, ".config", "mise", "config.toml")
+			// A ~/mise.toml is not a project: mise ignores it as project config.
 			recorder.Script("mise", []string{"-C", main.OutsideProjectDir(), "config", "ls", "--json"}, sdktest.Response{
 				Stdout: configList(globalConfig),
 			})
 			recorder.Script("mise", []string{"config", "ls", "--json"}, sdktest.Response{
-				Stdout: configList(globalConfig),
+				Stdout: configList(filepath.Join(home, "mise.toml"), globalConfig),
 			})
 
 			_, err = sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, localGo()))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{Args: []string{"use", "--path", wd, "go@latest"}}))
+		})
+
+		It("refuses a global: false item from the home directory instead of writing global config (#907)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("HOME", home)
+			GinkgoT().Setenv("USERPROFILE", home)
+			chdir(home)
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, localGo()))
+			Expect(err).To(MatchError(ContainSubstring("need a project directory")))
+			Expect(recorder.Calls("mise")).NotTo(ContainElement(HaveField("Args", ContainElement("use"))))
 		})
 	})
 

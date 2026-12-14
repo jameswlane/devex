@@ -52,7 +52,7 @@ install:
 | `tools[].backend` | The mise backend: `aqua`, `cargo`, `github`, `go`, `npm`, `pipx` or `ubi`. Leave it out for mise's default. |
 | `tools[].backend_options` | Backend options, written into the spec as `[key=value]`. |
 | `tools[].keep_on_uninstall` | Leave this tool installed when the app is removed, for a runtime other apps share. |
-| `global` | `false` manages the tool in the nearest project's mise config (the working directory's config when there is no project) instead of the global one. Install, uninstall, upgrade and is-installed then use only that config: uninstall skips a tool the project doesn't pin, and a global pin doesn't count as installed. Defaults to `true`. |
+| `global` | `false` manages the tool in the nearest project's mise config (the working directory's config when there is no project) instead of the global one. Run it from a project, not the home directory: mise doesn't read config there as project config, so the plugin refuses. Install, uninstall, upgrade and is-installed then use only that config: uninstall skips a tool the project doesn't pin, and a global pin doesn't count as installed. Defaults to `true`. |
 | `runtime_deps` | Shared libraries to install with the system package manager when they are missing. |
 
 Run `devex plugin schema package-manager-mise` for the full schema.
