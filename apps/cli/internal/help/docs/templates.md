@@ -92,6 +92,8 @@ Each lifecycle step must define exactly one primary action. Steps support `id`, 
 
 A `depends_on` entry that names a step skipped by its own `if` condition counts as satisfied. A step can therefore depend on a platform-guarded setup step, such as Docker Engine installed only on Linux.
 
+An `install` app step whose provider needs its own tool first, such as mise for `installer: mise` or Docker for `installer: docker`, waits for that tool, as `devex install` does. The tools come from the provider plugin's `requires`. A step that installs the tool counts: an `app` step for the catalog app (`ref: Docker`, `name: mise`) or the provider plugin's `ensure-installed` step. DevEx makes the app step depend on it, so you don't need to list it in `depends_on`. When the template has no such step, DevEx adds one named `requires-<tool>` that installs the tool from the catalog. It skips that step, and reports why in plan output, when the tool is already on `PATH` or has no install option for the host. When the template has its own step for the tool and that step's `if` leaves it out on this host, DevEx adds nothing. This lets a template leave Docker Desktop on macOS to the user.
+
 ## Inputs
 
 Supported input types are `text`, `select`, `multiselect`, and `bool`.

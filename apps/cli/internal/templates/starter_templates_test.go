@@ -36,6 +36,11 @@ func dockerTestAppResolver() testAppResolver {
 				"packages": []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
 			},
 		},
+		"mise": {
+			BaseConfig:     types.BaseConfig{Name: "mise", Category: "Development Tools"},
+			InstallMethod:  types.InstallMethodPlugin,
+			InstallCommand: "package-manager-mise ensure-installed",
+		},
 	}}
 }
 
@@ -181,7 +186,7 @@ var _ = Describe("Shipped lifecycle templates", func() {
 		It("prepares Android with Flatpak on Linux and never plans iOS there", func() {
 			plan, err := planStarter("mobile", templates.LifecycleInstall, "linux", starterAnswers["mobile"], nil, allPluginsAvailable)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(stepIDs(plan)).To(Equal([]string{"mise", "node", "java", "flutter", "flatpak", "flathub", "android-studio-linux"}))
+			Expect(stepIDs(plan)).To(Equal([]string{"requires-mise", "node", "java", "flutter", "flatpak", "flathub", "android-studio-linux"}))
 			Expect(plannedStep(plan, "android-studio-linux").Request).To(HaveField("Plugin", "package-manager-flatpak"))
 			Expect(plannedStep(plan, "java").Request.Args).To(Equal([]string{"java@temurin-17"}))
 		})
@@ -189,7 +194,7 @@ var _ = Describe("Shipped lifecycle templates", func() {
 		It("uses Homebrew for Android Studio and CocoaPods on macOS", func() {
 			plan, err := planStarter("mobile", templates.LifecycleInstall, "darwin", starterAnswers["mobile"], nil, allPluginsAvailable)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(stepIDs(plan)).To(Equal([]string{"mise", "node", "java", "flutter", "android-studio-macos", "cocoapods"}))
+			Expect(stepIDs(plan)).To(Equal([]string{"requires-mise", "node", "java", "flutter", "android-studio-macos", "cocoapods"}))
 			Expect(plannedStep(plan, "cocoapods").Request.Args).To(Equal([]string{"--formula", "cocoapods"}))
 			Expect(plannedStep(plan, "android-studio-macos").Request.Args).To(Equal([]string{"--cask", "android-studio"}))
 		})
@@ -229,7 +234,7 @@ var _ = Describe("Shipped lifecycle templates", func() {
 		It("installs only the DevOps tools the user picked, at the pinned versions", func() {
 			plan, err := planStarter("devops", templates.LifecycleInstall, "linux", []string{"tools=kubectl,opentofu", "kubectl_version=1.36"}, nil, allPluginsAvailable)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(stepIDs(plan)).To(Equal([]string{"mise", "kubectl", "opentofu"}))
+			Expect(stepIDs(plan)).To(Equal([]string{"requires-mise", "kubectl", "opentofu"}))
 			Expect(plannedStep(plan, "kubectl").Request.Args).To(Equal([]string{"kubectl@1.36"}))
 			Expect(plannedStep(plan, "opentofu").Request.Args).To(Equal([]string{"opentofu@1.13"}))
 		})
@@ -372,12 +377,15 @@ applications:
 			}))
 		})
 
-		It("installs mise before Node.js for web development", func() {
+		It("installs mise from the catalog before Node.js for web development", func() {
 			plan, err := planStarter("web-development", templates.LifecycleInstall, "linux", nil, nil, allPluginsAvailable)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(stepIDs(plan)).To(Equal([]string{"mise", "node"}))
-			Expect(plannedStep(plan, "mise").Request).To(HaveField("Command", "ensure-installed"))
-			Expect(plannedStep(plan, "node").DependsOn).To(Equal([]string{"mise"}))
+			Expect(stepIDs(plan)).To(Equal([]string{"requires-mise", "node"}))
+			Expect(plannedStep(plan, "requires-mise").Request).To(SatisfyAll(
+				HaveField("Plugin", "package-manager-mise"),
+				HaveField("Command", "ensure-installed"),
+			))
+			Expect(plannedStep(plan, "node").DependsOn).To(Equal([]string{"requires-mise"}))
 			Expect(plannedStep(plan, "node").Request.Args).To(Equal([]string{"node@24"}))
 
 			plan, err = planStarter("web-development", templates.LifecycleInstall, "linux", []string{"node_version=22"}, nil, allPluginsAvailable)

@@ -31,6 +31,7 @@ func newTemplatePlanner(manager *templates.TemplateManager, settings config.Cros
 	planner := templates.TemplatePlanner{
 		Manager:     manager,
 		AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
+		AppBinary:   func(name string) string { return catalogAppBinary(settings, name) },
 		HasItemSchema: func(ctx context.Context, provider string) bool {
 			return installers.ProviderHasItemSchema(ctx, plugins.resolve(), provider)
 		},
@@ -41,6 +42,21 @@ func newTemplatePlanner(manager *templates.TemplateManager, settings config.Cros
 		}
 	}
 	return planner
+}
+
+// catalogAppBinary returns the verify binary of the catalog app name, as it
+// installs on this host, or "" when no app matches or it has none.
+func catalogAppBinary(settings config.CrossPlatformSettings, name string) string {
+	resolved, err := settings.GetApplicationByName(name)
+	if err != nil || resolved == nil {
+		return ""
+	}
+	for _, app := range settings.GetAllApps() {
+		if app.Name == resolved.Name {
+			return app.SelectedOption().Verify.Binary
+		}
+	}
+	return ""
 }
 
 // NewTemplateCmd creates a new template command with versioning support
