@@ -158,7 +158,7 @@ type MiseWriteTargets struct {
 // MiseSettings holds provider-wide settings and command flags for Mise.
 type MiseSettings struct {
 	sdk.SettingsBase
-	Settings           map[string]any    `json:"settings,omitempty" devex:"description=Mise settings forwarded via MISE_* environment variables"`
+	Settings           map[string]any    `json:"settings,omitempty" devex:"keys=^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)*$,description=Mise settings forwarded via MISE_* environment variables"`
 	WriteTargets       *MiseWriteTargets `json:"write_targets,omitempty" devex:"description=Global mise config file targets for tool pins"`
 	TrustedConfigPaths []string          `json:"trusted_config_paths,omitempty" devex:"description=Directories whose mise config files are automatically trusted"`
 	ShellActivation    *bool             `json:"shell_activation,omitempty" devex:"description=Configure shell activation during ensure-installed (defaults to true)"`

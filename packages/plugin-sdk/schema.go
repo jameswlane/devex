@@ -33,6 +33,7 @@ const (
 //	Tap   string `json:"tap,omitempty" devex:"source=tap"`
 //	Scope string `json:"scope,omitempty" devex:"enum=user|system"`
 //	Name  string `json:"name" devex:"required"`
+//	Env   map[string]string `json:"env,omitempty" devex:"keys=^[A-Z_]+$"`
 const SchemaTag = "devex"
 
 // ItemBase carries the fields the CLI fills on every provider item: a
@@ -252,6 +253,9 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 		if len(annotations.enum) > 0 {
 			property["enum"] = annotations.enum
 		}
+		if annotations.keys != "" && isMapSchema(property) {
+			property["propertyNames"] = map[string]any{"pattern": annotations.keys}
+		}
 		if annotations.secret {
 			property[AnnotationSecret] = true
 		}
@@ -263,6 +267,16 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 		}
 		properties[name] = property
 	}
+}
+
+// isMapSchema reports whether a generated schema describes a Go map: an
+// object whose keys are free-form, which `keys=` can constrain.
+func isMapSchema(schema map[string]any) bool {
+	if schema["type"] != "object" {
+		return false
+	}
+	_, hasProperties := schema["properties"]
+	return !hasProperties
 }
 
 // jsonFieldName returns the name encoding/json uses for a field and whether a
@@ -285,6 +299,7 @@ type schemaAnnotations struct {
 	source      string
 	description string
 	enum        []string
+	keys        string
 }
 
 func parseSchemaTag(tag string) schemaAnnotations {
@@ -308,6 +323,8 @@ func parseSchemaTag(tag string) schemaAnnotations {
 			}
 		case "description":
 			annotations.description = strings.TrimSpace(value)
+		case "keys":
+			annotations.keys = strings.TrimSpace(value)
 		case "enum":
 			for _, option := range strings.Split(value, "|") {
 				if option = strings.TrimSpace(option); option != "" {

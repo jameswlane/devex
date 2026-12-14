@@ -83,14 +83,14 @@ plugins:
 
 | Setting | Meaning |
 | --- | --- |
-| `settings` | mise settings. Each key becomes `MISE_<KEY>`. Keys may contain only letters, digits, underscores and dots. |
+| `settings` | mise settings. Each key becomes `MISE_<KEY>`. A key is dot-separated parts that each start with a letter and contain only letters, digits and underscores. |
 | `write_targets.tools` | The mise config file that installs and removals write to. |
 | `trusted_config_paths` | Paths mise trusts, passed as `MISE_TRUSTED_CONFIG_PATHS`. |
 | `shell_activation` | Set up shell activation during `ensure-installed`. Defaults to `true`. |
 
 `devex config validate` checks the block against the plugin's schema. An unknown
-field or a value of the wrong type fails there. The plugin rejects a malformed
-`settings` key before it runs mise.
+field, a value of the wrong type, or a malformed `settings` key fails there. The
+plugin checks `settings` keys again before it runs mise.
 
 ## Platform support
 

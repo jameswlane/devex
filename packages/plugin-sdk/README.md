@@ -260,6 +260,7 @@ type ExampleSettings struct {
 | `secret` | Emits `x-devex-secret: true`. The CLI redacts the value in `devex config show`, plugin command logs, setup command previews, and schema-validation errors. It does not redact plugin stdout/stderr, progress messages, or handler errors, so never print secrets from a plugin. |
 | `description=<text>` | Sets the field's `description`. |
 | `enum=a\|b\|c` | Sets the field's `enum`. |
+| `keys=<regex>` | On a map field, emits `propertyNames: {pattern: <regex>}`, so the CLI rejects a key the pattern does not match when it validates config. The regex cannot contain a comma. Other fields ignore it. |
 
 Structs become objects with `additionalProperties: false`, so a key the plugin
 does not define is reported as an unknown field. Embedded structs are flattened

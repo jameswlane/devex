@@ -43,6 +43,8 @@ type sampleSettings struct {
 	Channel string `json:"channel" devex:"required"`
 	// A secret list: what is wrong inside it is reported at the list.
 	Secrets []string `json:"secrets,omitempty" devex:"secret"`
+	// A free-form map whose keys the plugin constrains.
+	Env map[string]any `json:"env,omitempty" devex:"keys=^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"`
 }
 
 // fakeSource stands in for the plugin system: it serves a plugin binary on
@@ -278,6 +280,22 @@ var _ = Describe("Plugin-owned schemas", func() {
 			Expect(findings[0].Message).To(Equal("must be one of user, system"))
 		})
 
+		It("rejects a map key outside the pattern the plugin declares (#906)", func() {
+			findings := checker.CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"env": map[string]any{"bad key!": true, "python.compile": true}},
+			})
+			Expect(findings).To(HaveLen(1))
+			Expect(findings[0].Field).To(Equal("plugins." + plugin + "/env/bad key!"))
+			Expect(findings[0].Message).To(ContainSubstring(`key "bad key!" does not match the pattern`))
+		})
+
+		It("accepts map keys that match the declared pattern", func() {
+			findings := checker.CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
+				plugin: {"env": map[string]any{"experimental": true, "python.compile": false}},
+			})
+			Expect(findings).To(BeEmpty())
+		})
+
 		It("locates a field inside a list", func() {
 			findings := checker.CheckSettings(ctx, "plugins.yaml", map[string]map[string]any{
 				plugin: {"mirrors": []any{"https://one.example", 7}},
@@ -319,7 +337,7 @@ var _ = Describe("Plugin-owned schemas", func() {
 				plugin+" ensure-installed --enabled=false")
 			Expect(findings).To(HaveLen(1))
 			Expect(findings[0].Message).To(Equal(
-				"unsupported flag --enabled; this provider accepts --apiToken, --cask, --channel, --mirrors, --retries, --scope, --secrets, --tap, --token"))
+				"unsupported flag --enabled; this provider accepts --apiToken, --cask, --channel, --env, --mirrors, --retries, --scope, --secrets, --tap, --token"))
 		})
 
 		It("stays quiet about a catalog command whose plugin is not installed", func() {
