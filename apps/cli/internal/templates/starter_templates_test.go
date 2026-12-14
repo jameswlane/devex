@@ -40,6 +40,8 @@ func dockerTestAppResolver() testAppResolver {
 			BaseConfig:     types.BaseConfig{Name: "mise", Category: "Development Tools"},
 			InstallMethod:  types.InstallMethodPlugin,
 			InstallCommand: "package-manager-mise ensure-installed",
+			// The catalog keeps the plugin section as provider config.
+			ProviderConfig: map[string]any{"packages": []any{"package-manager-mise", "ensure-installed"}},
 		},
 	}}
 }

@@ -763,7 +763,9 @@ func IsStructuredCatalogCommand(command string) bool {
 // IsStructuredCatalogStep reports whether step dispatches a structured
 // catalog-backed provider item whose payload comes from step.App.ProviderConfig.
 func IsStructuredCatalogStep(ctx context.Context, step PlannedStep, hasItemSchema func(context.Context, string) bool) bool {
-	if step.App == nil || !IsStructuredCatalogCommand(step.Request.Command) {
+	// A plugin-method app's install_command is the whole plugin step; its
+	// config is not an item for that plugin (mise's ensure-installed).
+	if step.App == nil || step.App.InstallMethod == types.InstallMethodPlugin || !IsStructuredCatalogCommand(step.Request.Command) {
 		return false
 	}
 	opt := types.InstallOption{Provider: StepProvider(step), Config: step.App.ProviderConfig}

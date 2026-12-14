@@ -303,4 +303,25 @@ lifecycle:
 `, templates.LifecycleInstall, "linux", noCommandsOnPath)
 		Expect(stepIDs(result)).To(Equal([]string{"postgres"}))
 	})
+
+	It("sends a plugin-method tool's ensure-installed without a provider item", func() {
+		result := plan(`schema_version: devex.template/v1
+id: my-node
+name: My Node
+version: 1.0.0
+lifecycle:
+  install:
+    - id: node
+      app:
+        name: Node.js
+        category: development
+        installer: mise
+        args:
+          - node@24
+`, templates.LifecycleInstall, "linux", noCommandsOnPath)
+		miseStep := plannedStep(result, "requires-mise")
+		Expect(miseStep.App.ProviderConfig).To(HaveKey("packages"))
+		everyProviderHasItems := func(context.Context, string) bool { return true }
+		Expect(templates.IsStructuredCatalogStep(context.Background(), miseStep, everyProviderHasItems)).To(BeFalse())
+	})
 })
