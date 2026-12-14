@@ -11,8 +11,8 @@ Run `devex paths` to print the resolved directories for the invoking user, inclu
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/devex` (`~/.config/devex`) | `config.yaml`, user override `config/`, `environments/`, team configuration, custom templates |
 | Data | `$XDG_DATA_HOME/devex` (`~/.local/share/devex`) | `plugins/`, bundled default `config/`, `assets/`, `help/`, `migrations/`, `backups/` |
-| State | `$XDG_STATE_HOME/devex` (`~/.local/state/devex`) | `datastore.db`, run state, `logs/` |
-| Cache | `$XDG_CACHE_HOME/devex` (`~/.cache/devex`) | Registry cache, downloads, setup cache, update checks |
+| State | `$XDG_STATE_HOME/devex` (`~/.local/state/devex`) | `datastore.db`, run state, `logs/`, artifact pins (`artifacts/`) |
+| Cache | `$XDG_CACHE_HOME/devex` (`~/.cache/devex`) | Registry cache, downloads, verified SHA-256 artifacts (`artifacts/`), setup cache, update checks |
 | Binary | `~/.local/bin/devex` | CLI executable |
 
 `DEVEX_CONFIG_DIR`, `DEVEX_DATA_DIR`, `DEVEX_STATE_DIR`, and `DEVEX_CACHE_DIR` override the complete directory for their respective kinds, taking precedence over XDG variables. Environment paths must be absolute; empty or relative values use the defaults. `DEVEX_TEAM_CONFIG_DIR` can separately select team configuration.
@@ -29,7 +29,7 @@ On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default
 
 ## What to back up
 
-Back up config and state to preserve your custom settings and installation history. Back up `data/backups` if you need copies of shell, desktop, or application configuration. Bundled defaults and plugins can be reinstalled. Cache is safe to delete; DevEx downloads or recreates it when needed.
+Back up config and state to preserve your custom settings and installation history. Back up `data/backups` if you need copies of shell, desktop, or application configuration. Bundled defaults and plugins can be reinstalled. Cache is safe to delete; DevEx downloads or recreates it when needed. `devex cache clear` empties it, including `artifacts/`, and keeps the artifact pins in state that `devex upgrade` compares against.
 
 ## Existing installations
 

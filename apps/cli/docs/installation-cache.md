@@ -37,6 +37,10 @@ devex cache clear --force
 devex cache cleanup --no-tui
 ```
 
+`devex cache clear` also empties the plugin SDK artifact cache
+(`<cache>/artifacts/`, one file per SHA256). It keeps the artifact pins under
+`<state>/artifacts/`, which `devex upgrade` uses to decide what to reinstall.
+
 To reproduce reuse, configure a direct-download application with a fixed release
 URL and its publisher-provided SHA256, then use already installed compatible
 plugins:
