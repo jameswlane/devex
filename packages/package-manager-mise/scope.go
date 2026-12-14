@@ -67,6 +67,10 @@ func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) 
 	if err != nil {
 		return "", false, err
 	}
+	// The write_targets.tools file holds global pins even inside a project.
+	if writeTarget := resolveWriteTargetTools(settings); writeTarget != "" {
+		global = append(global, writeTarget)
+	}
 	loaded, err := m.configPaths(ctx, settings)
 	if err != nil {
 		return "", false, err
@@ -198,7 +202,7 @@ func upgradeArgs(global bool, targets []string) []string {
 // files. installed limits it to installed versions. A project pin never
 // stands in for a global one, nor the other way round.
 func (m *MisePlugin) pinsInScope(ctx context.Context, settings MiseSettings, global, installed bool) (map[string][]miseListEntry, error) {
-	flags := []string{"--no-global"}
+	flags := []string{"--project"}
 	if global {
 		flags = []string{"--global"}
 	}
@@ -217,15 +221,17 @@ func (m *MisePlugin) pinsInScope(ctx context.Context, settings MiseSettings, glo
 	if !ok {
 		return map[string][]miseListEntry{}, nil
 	}
+	// --project sees the project's pins even under a global override file.
 	listed, err := m.listTools(ctx, settings, nil, append([]string{"ls"}, flags...)...)
 	if err != nil {
 		return nil, err
 	}
-	// --no-global also lists pins from parent projects.
+	writeTarget := resolveWriteTargetTools(settings)
 	pinned := make(map[string][]miseListEntry, len(listed))
 	for key, entries := range listed {
 		for _, entry := range entries {
-			if entry.Source.Path != "" && samePath(projectRoot(entry.Source.Path), root) {
+			p := entry.Source.Path
+			if p != "" && samePath(projectRoot(p), root) && !samePath(p, writeTarget) {
 				pinned[key] = append(pinned[key], entry)
 			}
 		}
