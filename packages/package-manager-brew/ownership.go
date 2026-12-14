@@ -16,7 +16,8 @@ import (
 const tapOwnershipVersion = 1
 
 type ownedTap struct {
-	URL string `json:"url,omitempty"`
+	URL    string `json:"url,omitempty"`
+	Remote string `json:"remote,omitempty"`
 }
 
 type tapOwnershipState struct {
@@ -31,40 +32,17 @@ func newTapOwnershipState() *tapOwnershipState {
 	}
 }
 
-func (s *tapOwnershipState) isOwned(tapName string) bool {
-	if s == nil {
-		return false
+// An interrupted tap can leave just the intent. In that case only the
+// requested URL (or Homebrew's default for the tap) authorizes cleanup.
+func (t *ownedTap) expectedRemote(name string) string {
+	if t.Remote != "" {
+		return t.Remote
 	}
-	_, ok := s.Taps[normalizeTapName(tapName)]
-	return ok
-}
-
-func (s *tapOwnershipState) record(tap BrewTap) bool {
-	key := normalizeTapName(tap.Name)
-	if key == "" {
-		return false
+	if t.URL != "" {
+		return t.URL
 	}
-	if s.Taps == nil {
-		s.Taps = make(map[string]*ownedTap)
-	}
-	existing, ok := s.Taps[key]
-	if ok && existing != nil && existing.URL == tap.URL {
-		return false
-	}
-	s.Taps[key] = &ownedTap{URL: tap.URL}
-	return true
-}
-
-func (s *tapOwnershipState) drop(tapName string) bool {
-	if s == nil || s.Taps == nil {
-		return false
-	}
-	key := normalizeTapName(tapName)
-	if _, ok := s.Taps[key]; !ok {
-		return false
-	}
-	delete(s.Taps, key)
-	return true
+	user, repo, _ := strings.Cut(name, "/")
+	return "https://github.com/" + user + "/homebrew-" + repo
 }
 
 func (p *BrewPlugin) resolveOwnershipPath() (string, error) {

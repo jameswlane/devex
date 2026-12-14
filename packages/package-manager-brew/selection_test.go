@@ -83,6 +83,8 @@ var _ = Describe("Brew formula and Cask selection", func() {
 	})
 
 	It("accepts tap-qualified and versioned names in a single batch call when taps are declared", func() {
+		recorder.Script("brew", []string{"tap-info", "--json", "homebrew/cask"}, sdktest.Response{Stdout: `[{"remote":"https://github.com/homebrew/homebrew-cask"}]`})
+		recorder.Script("brew", []string{"tap-info", "--json", "jesseduffield/lazydocker"}, sdktest.Response{Stdout: `[{"remote":"https://github.com/jesseduffield/homebrew-lazydocker"}]`})
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Items(
 				BrewItem{PackagesItem: sdk.PackagesItem{ID: "python@3.12", Packages: []string{"python@3.12"}}},
@@ -99,7 +101,9 @@ var _ = Describe("Brew formula and Cask selection", func() {
 		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{
 			{Args: []string{"tap"}},
 			{Args: []string{"tap", "homebrew/cask"}},
+			{Args: []string{"tap-info", "--json", "homebrew/cask"}},
 			{Args: []string{"tap", "jesseduffield/lazydocker"}},
+			{Args: []string{"tap-info", "--json", "jesseduffield/lazydocker"}},
 			{Args: []string{"install", "python@3.12", "homebrew/cask/firefox", "jesseduffield/lazydocker/lazydocker"}},
 		}))
 	})

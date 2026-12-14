@@ -43,8 +43,10 @@ plugins:
 ```
 
 DevEx taps each missing tap once per run, tracks only taps DevEx added, and
-leaves pre-existing user taps untouched on uninstall. `analytics: false` passes
-`HOMEBREW_NO_ANALYTICS=1` per command instead of mutating Homebrew's global
+leaves pre-existing user taps untouched on uninstall. Before untapping a
+DevEx-owned tap, DevEx checks its live remote and leaves the tap untouched (and
+forgets ownership) if it was re-tapped from a different remote. `analytics: false`
+passes `HOMEBREW_NO_ANALYTICS=1` per command instead of mutating Homebrew's global
 settings.
 
 Settings `taps` only adds the tap repositories; DevEx never trusts a whole tap

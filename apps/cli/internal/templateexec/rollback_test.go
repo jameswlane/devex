@@ -327,6 +327,50 @@ var _ = Describe("Lifecycle compensation", func() {
 		Expect(comp.Kind).To(Equal("manual"))
 	})
 
+	It("rejects packages-only catalog overrides in both planning and execution when the plugin advertises item", func() {
+		recorder := &schemaAdvertisingPluginExecutor{installed: map[string]sdk.PluginMetadata{
+			"package-manager-custompkg": {PluginInfo: sdk.PluginInfo{Schemas: []string{"item"}}},
+		}}
+		app := &types.AppConfig{
+			BaseConfig: types.BaseConfig{Name: "Custom Tool"}, InstallMethod: "custompkg",
+			Packages: []string{"tool"}, ProviderConfig: map[string]any{"packages": []string{"tool"}},
+		}
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "override.yaml")
+		Expect(os.WriteFile(path, []byte(`schema_version: devex.template/v1
+id: override
+name: Override
+version: 1.0.0
+lifecycle:
+  install:
+    - id: install-tool
+      app:
+        ref: tool
+        args: [other]
+`), 0o600)).To(Succeed())
+		ctx := context.Background()
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		planner := templates.TemplatePlanner{
+			Manager:       templates.NewTemplateManager(dir),
+			AppResolver:   templates.NewAppResolver(func(string) (*types.AppConfig, error) { return app, nil }),
+			HasItemSchema: executor.HasItemSchema,
+		}
+		_, execErr := executor.ExecuteStep(ctx, templates.PlannedStep{
+			ID: "install-tool", Type: templates.StepTypeApp, App: app,
+			Request: templates.ExecutionRequest{Plugin: "package-manager-custompkg", Command: "install", Args: []string{"other"}},
+		})
+		Expect(execErr).To(MatchError("step install-tool: args cannot override the packages of catalog app Custom Tool"))
+		Expect(recorder.calls).To(BeEmpty())
+		_, err := planner.Plan(ctx, path, templates.PlanOptions{})
+		Expect(err).To(MatchError(ContainSubstring(execErr.Error())))
+
+		// The same packages-only step permits positional arguments without an item schema.
+		clear(recorder.installed)
+		plan, err := planner.Plan(ctx, path, templates.PlanOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Steps[0].Request.Args).To(Equal([]string{"other"}))
+	})
+
 	It("dispatches structured items for any provider advertising an item schema without provider-name literals", func() {
 		schemaRecorder := &schemaAdvertisingPluginExecutor{
 			installed: map[string]sdk.PluginMetadata{

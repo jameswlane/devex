@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -254,6 +256,37 @@ func (p *BrewPlugin) listTappedRepos(ctx context.Context, settings BrewSettings)
 	return present, nil
 }
 
+func (p *BrewPlugin) tapRemote(ctx context.Context, settings BrewSettings, name string) (string, error) {
+	out, err := p.runBrewOutput(ctx, settings, "tap-info", "--json", name)
+	if err != nil {
+		return "", fmt.Errorf("read Homebrew tap %s remote: %w", name, err)
+	}
+	var info []struct {
+		Remote string `json:"remote"`
+	}
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		return "", fmt.Errorf("decode Homebrew tap %s info: %w", name, err)
+	}
+	if len(info) != 1 || strings.TrimSpace(info[0].Remote) == "" {
+		return "", fmt.Errorf("cannot verify Homebrew tap %s remote", name)
+	}
+	return strings.TrimSpace(info[0].Remote), nil
+}
+
+func normalizeTapRemote(remote string) string {
+	remote = strings.TrimSuffix(strings.TrimRight(remote, "/"), ".git")
+	if u, err := url.Parse(remote); err == nil && u.Host != "" {
+		u.Host = strings.ToLower(u.Host)
+		// GitHub owner and repository names are case-insensitive, and the
+		// fallback remote is built from the lowercased tap key.
+		if u.Host == "github.com" {
+			u.Path = strings.ToLower(u.Path)
+		}
+		return u.String()
+	}
+	return remote
+}
+
 func (p *BrewPlugin) listInstalledFullNames(ctx context.Context, settings BrewSettings) ([]string, error) {
 	out, err := p.runBrewOutput(ctx, settings, "list", "--full-name")
 	if err != nil {
@@ -347,12 +380,28 @@ func (p *BrewPlugin) ensureTapsLocked(ctx context.Context, cc *sdk.CommandContex
 		if tap.URL != "" {
 			args = append(args, tap.URL)
 		}
+		// Persist intent before brew can change the host. Reset any stale remote
+		// from a previous installation of this now-absent tap.
+		st.Taps[key] = &ownedTap{URL: tap.URL}
+		if err := p.saveOwnership(st); err != nil {
+			return nil, err
+		}
 		cc.Progress("", fmt.Sprintf("Adding Homebrew tap %s", tap.Name), 20)
 		if err := p.runBrew(ctx, settings, false, args...); err != nil {
-			return nil, fmt.Errorf("add Homebrew tap %s: %w", tap.Name, err)
+			tapErr := fmt.Errorf("add Homebrew tap %s: %w", tap.Name, err)
+			// A failing tap may still have created the repository.
+			current, listErr := p.listTappedRepos(ctx, settings)
+			if listErr != nil || current[key] {
+				return nil, errors.Join(tapErr, listErr)
+			}
+			delete(st.Taps, key)
+			return nil, errors.Join(tapErr, p.saveOwnership(st))
 		}
-		present[key] = true
-		st.record(tap)
+		remote, err := p.tapRemote(ctx, settings, tap.Name)
+		if err != nil {
+			return nil, err
+		}
+		st.Taps[key].Remote = remote
 		if err := p.saveOwnership(st); err != nil {
 			return nil, err
 		}
@@ -401,7 +450,7 @@ func (p *BrewPlugin) cleanupOwnedTaps(ctx context.Context, cc *sdk.CommandContex
 	var candidates []BrewTap
 	for _, tap := range referenced {
 		key := normalizeTapName(tap.Name)
-		if !st.isOwned(key) {
+		if st.Taps[key] == nil {
 			changes[key] = tapChange(tap, "skipped", "pre-existing user tap")
 			continue
 		}
@@ -446,24 +495,25 @@ func (p *BrewPlugin) cleanupOwnedTaps(ctx context.Context, cc *sdk.CommandContex
 
 	for _, tap := range toUntap {
 		key := normalizeTapName(tap.Name)
-		if !present[key] {
-			if st.drop(key) {
-				if err := p.saveOwnership(st); err != nil {
-					return changes, err
-				}
-			}
-			continue
-		}
-		cc.Progress("", fmt.Sprintf("Removing Homebrew tap %s", tap.Name), 85)
-		if err := p.runBrew(ctx, settings, false, "untap", tap.Name); err != nil {
-			return changes, fmt.Errorf("remove Homebrew tap %s: %w", tap.Name, err)
-		}
-		if st.drop(key) {
-			if err := p.saveOwnership(st); err != nil {
+		if present[key] {
+			remote, err := p.tapRemote(ctx, settings, tap.Name)
+			if err != nil {
 				return changes, err
 			}
+			if normalizeTapRemote(remote) != normalizeTapRemote(st.Taps[key].expectedRemote(key)) {
+				changes[key] = tapChange(tap, "skipped", "tap remote changed; not DevEx's tap")
+			} else {
+				cc.Progress("", fmt.Sprintf("Removing Homebrew tap %s", tap.Name), 85)
+				if err := p.runBrew(ctx, settings, false, "untap", tap.Name); err != nil {
+					return changes, fmt.Errorf("remove Homebrew tap %s: %w", tap.Name, err)
+				}
+				changes[key] = tapChange(tap, "removed", "")
+			}
 		}
-		changes[key] = tapChange(tap, "removed", "")
+		delete(st.Taps, key)
+		if err := p.saveOwnership(st); err != nil {
+			return changes, err
+		}
 	}
 	return changes, nil
 }

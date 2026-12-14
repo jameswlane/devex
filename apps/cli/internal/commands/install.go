@@ -635,10 +635,7 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 		return fmt.Errorf("failed to determine user home directory: %w", err)
 	}
 
-	planner := templates.TemplatePlanner{
-		Manager:     templates.NewTemplateManager(homeDir),
-		AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
-	}
+	planner := newTemplatePlanner(templates.NewTemplateManager(homeDir), settings, getPluginBootstrap)
 	spec, plan, err := planner.PlanWithSpec(ctx, idOrPath, templates.PlanOptions{
 		Action: templates.LifecycleInstall,
 		InputOptions: templates.InputResolverOptions{

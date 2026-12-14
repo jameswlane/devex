@@ -441,6 +441,21 @@ func MapHasSources(config map[string]any) bool {
 	return MapHasNonEmptyKey(config, "sources")
 }
 
+// UsesStructuredItem reports whether this option needs a raw provider item.
+// A metadata lookup is needed only for packages-only providers.
+func (opt InstallOption) UsesStructuredItem(hasItemSchema func(string) bool) bool {
+	if len(opt.Config) == 0 {
+		return false
+	}
+	switch opt.Provider {
+	case "", "script", InstallMethodPlugin, "docker":
+		return false
+	case "apt":
+		return true
+	}
+	return HasStructuredProviderFields(opt.Config) || (hasItemSchema != nil && hasItemSchema(opt.Provider))
+}
+
 // HasStructuredProviderFields reports whether a provider section carries any
 // provider-owned top-level field beyond the legacy "packages" and "options"
 // keys.
