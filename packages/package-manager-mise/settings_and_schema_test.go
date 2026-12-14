@@ -217,7 +217,7 @@ printf 'EXP=%%s\nJOBS=%%s\nPY=%%s\nTRUSTED=%%s\nARGS=%%s\n' "${MISE_EXPERIMENTAL
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(HaveLen(2))
-			Expect(strings.Join(recorder.Calls("mise")[0].Args, " ")).To(Equal("upgrade kubectl@1.37 helm@3.19"))
+			Expect(strings.Join(recorder.Calls("mise")[0].Args, " ")).To(Equal("upgrade --global kubectl@1.37 helm@3.19"))
 		})
 	})
 })

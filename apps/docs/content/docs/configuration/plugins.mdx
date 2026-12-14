@@ -46,8 +46,8 @@ trusts that package on install. To use short names from a tap you trust, run
 `brew trust <user>/<tap>` yourself.
 
 For mise, `settings` passes mise settings to mise as `MISE_*` environment
-variables, `write_targets.tools` names the mise config file installs and removals
-write to, `trusted_config_paths` lists paths mise trusts, and `shell_activation:
+variables, `write_targets.tools` names the mise config file that installs, upgrades
+and removals of global tools use, `trusted_config_paths` lists paths mise trusts, and `shell_activation:
 false` skips shell activation when the plugin installs mise:
 
 ```yaml

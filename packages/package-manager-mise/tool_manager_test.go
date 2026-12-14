@@ -2,6 +2,9 @@ package main_test
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -110,20 +113,43 @@ var _ = Describe("Tool Manager", func() {
 			}))
 		})
 
-		It("honors global: false on an item", func() {
+		It("writes a global: false item to the nearest project config directory (#907)", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			local := false
-			req := miseItemReq(sdk.CommandInstall, main.MiseItem{
-				ID:     "Go",
-				Global: &local,
-				Tools:  []main.MiseToolSpec{{Tool: "go", Version: "latest"}},
+			home := GinkgoT().TempDir()
+			project := filepath.Join(home, "proj")
+			sub := filepath.Join(project, "sub")
+			Expect(os.MkdirAll(sub, 0o755)).To(Succeed())
+			chdir(sub)
+			globalConfig := filepath.Join(home, ".config", "mise", "config.toml")
+			recorder.Script("mise", []string{"-C", main.OutsideProjectDir(), "config", "ls", "--json"}, sdktest.Response{
+				Stdout: configList(globalConfig),
+			})
+			recorder.Script("mise", []string{"config", "ls", "--json"}, sdktest.Response{
+				Stdout: configList(filepath.Join(project, "mise.toml"), globalConfig),
 			})
 
-			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, localGo()))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-				{Args: []string{"use", "go@latest"}},
-			}))
+			Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{Args: []string{"use", "--path", project, "go@latest"}}))
+		})
+
+		It("writes a global: false item to the working directory, not the global config, outside any project (#907)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			home := GinkgoT().TempDir()
+			chdir(home)
+			wd, err := os.Getwd()
+			Expect(err).NotTo(HaveOccurred())
+			globalConfig := filepath.Join(home, ".config", "mise", "config.toml")
+			recorder.Script("mise", []string{"-C", main.OutsideProjectDir(), "config", "ls", "--json"}, sdktest.Response{
+				Stdout: configList(globalConfig),
+			})
+			recorder.Script("mise", []string{"config", "ls", "--json"}, sdktest.Response{
+				Stdout: configList(globalConfig),
+			})
+
+			_, err = sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, localGo()))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{Args: []string{"use", "--path", wd, "go@latest"}}))
 		})
 	})
 
@@ -161,6 +187,33 @@ var _ = Describe("Tool Manager", func() {
 				{Args: []string{"unuse", "--yes", "--global", "npm:@google/gemini-cli", "pipx:aider-chat"}},
 			}))
 		})
+		It("removes a global: false item's pin from the project config that holds it (#907)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			projectConfig := filepath.Join(GinkgoT().TempDir(), "mise.toml")
+			recorder.Script("mise", []string{"ls", "--no-global", "--json"}, sdktest.Response{
+				Stdout: `{"go":[{"version":"1.26.2","requested_version":"latest","installed":true,"source":{"type":"mise.toml","path":` + jsonString(projectConfig) + `}}]}`,
+			})
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, localGo()))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"ls", "--no-global", "--json"}},
+				{Args: []string{"unuse", "--yes", "--path", projectConfig, "go"}},
+			}))
+		})
+
+		It("leaves the global pin alone when a global: false item has no project pin (#907)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			recorder.Script("mise", []string{"ls", "--no-global", "--json"}, sdktest.Response{Stdout: `{}`})
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, localGo()))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Go", Status: sdk.StatusSkipped}}))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"ls", "--no-global", "--json"}},
+			}))
+		})
 	})
 
 	Describe("items whose tools are all kept or absent", func() {
@@ -186,7 +239,7 @@ var _ = Describe("Tool Manager", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
-			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{{Args: []string{"upgrade", "go"}}}))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{{Args: []string{"upgrade", "--global", "go"}}}))
 		})
 
 		It("removes nothing without mise when every item is kept-only", func() {
@@ -225,15 +278,43 @@ var _ = Describe("Tool Manager", func() {
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-				{Args: []string{"upgrade", "node@24", "npm:@google/gemini-cli"}},
+				{Args: []string{"upgrade", "--global", "node@24", "npm:@google/gemini-cli"}},
+			}))
+		})
+
+		It("upgrades each scope's pins in its own call (#907)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUpgrade,
+				main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}},
+				localGo(),
+			))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"upgrade", "--global", "node@24"}},
+				{Args: []string{"upgrade", "--no-global", "go"}},
+			}))
+		})
+
+		It("upgrades global items from the write_targets.tools file's directory (#907)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			target := filepath.Join(GinkgoT().TempDir(), "work", "mise.toml")
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).
+				Item(main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}}).
+				Settings(main.MiseSettings{WriteTargets: &main.MiseWriteTargets{Tools: target}}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"-C", filepath.Dir(target), "upgrade", "node@24"}},
 			}))
 		})
 	})
 
 	Describe("is-installed", func() {
-		It("checks multiple items in a single mise ls --installed --json call", func() {
+		It("checks multiple global items in a single mise ls --global --installed --json call", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			recorder.Script("mise", []string{"ls", "--installed", "--json"}, sdktest.Response{
+			recorder.Script("mise", globalInstalledArgs(), sdktest.Response{
 				Stdout: `{"node":[{"version":"24.5.0","requested_version":"24","installed":true}],"go":[{"version":"1.26.2","requested_version":"latest","installed":true}],"npm:@google/gemini-cli":[{"version":"0.2.0","requested_version":"latest","installed":true}]}`,
 			})
 
@@ -256,13 +337,13 @@ var _ = Describe("Tool Manager", func() {
 				{Item: "Gemini CLI", Status: sdk.StatusInstalled},
 			}))
 			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-				{Args: []string{"ls", "--installed", "--json"}},
+				{Args: globalInstalledArgs()},
 			}))
 		})
 
 		It("reports an item not installed when its kept runtime is missing", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			recorder.Script("mise", []string{"ls", "--installed", "--json"}, sdktest.Response{
+			recorder.Script("mise", globalInstalledArgs(), sdktest.Response{
 				Stdout: `{"npm:@google/gemini-cli":[{"version":"0.2.0","requested_version":"latest","installed":true}]}`,
 			})
 			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled,
@@ -272,6 +353,54 @@ var _ = Describe("Tool Manager", func() {
 				}}))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Gemini CLI", Status: sdk.StatusNotInstalled}}))
+		})
+
+		It("checks each item against the config of its own scope (#907)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			// node is pinned only in the project, go only globally.
+			recorder.Script("mise", globalInstalledArgs(), sdktest.Response{
+				Stdout: `{"go":[{"version":"1.26.2","requested_version":"latest","installed":true}]}`,
+			})
+			recorder.Script("mise", []string{"ls", "--no-global", "--installed", "--json"}, sdktest.Response{
+				Stdout: `{"node":[{"version":"24.5.0","requested_version":"24","installed":true}]}`,
+			})
+			local := false
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled,
+				main.MiseItem{ID: "Global node", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}},
+				main.MiseItem{ID: "Project go", Global: &local, Tools: []main.MiseToolSpec{{Tool: "go", Version: "latest"}}},
+				main.MiseItem{ID: "Project node", Global: &local, Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}},
+			))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "Global node", Status: sdk.StatusNotInstalled},
+				{Item: "Project go", Status: sdk.StatusNotInstalled},
+				{Item: "Project node", Status: sdk.StatusInstalled},
+			}))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: globalInstalledArgs()},
+				{Args: []string{"ls", "--no-global", "--installed", "--json"}},
+			}))
+		})
+
+		It("counts a global item as installed only when write_targets.tools pins it (#907)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			dir := GinkgoT().TempDir()
+			target := filepath.Join(dir, "mise.toml")
+			other := filepath.Join(dir, "mise.local.toml")
+			recorder.Script("mise", []string{"-C", dir, "ls", "--installed", "--json"}, sdktest.Response{
+				Stdout: `{"node":[{"version":"24.5.0","requested_version":"24","installed":true,"source":{"path":` + jsonString(target) + `}}],` +
+					`"go":[{"version":"1.26.2","requested_version":"latest","installed":true,"source":{"path":` + jsonString(other) + `}}]}`,
+			})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).
+				Item(main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}}).
+				Item(main.MiseItem{ID: "Go", Tools: []main.MiseToolSpec{{Tool: "go", Version: "latest"}}}).
+				Settings(main.MiseSettings{WriteTargets: &main.MiseWriteTargets{Tools: target}}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "Node.js", Status: sdk.StatusInstalled},
+				{Item: "Go", Status: sdk.StatusNotInstalled},
+			}))
 		})
 
 		It("reports not_installed without error when mise is absent", func() {
@@ -306,3 +435,51 @@ var _ = Describe("Tool Manager", func() {
 		})
 	})
 })
+
+func localGo() main.MiseItem {
+	local := false
+	return main.MiseItem{ID: "Go", Global: &local, Tools: []main.MiseToolSpec{{Tool: "go", Version: "latest"}}}
+}
+
+func globalInstalledArgs() []string {
+	return []string{"-C", main.OutsideProjectDir(), "ls", "--global", "--installed", "--json"}
+}
+
+func jsonString(s string) string {
+	b, err := json.Marshal(s)
+	Expect(err).NotTo(HaveOccurred())
+	return string(b)
+}
+
+func configList(paths ...string) string {
+	files := make([]map[string]string, 0, len(paths))
+	for _, p := range paths {
+		files = append(files, map[string]string{"path": p})
+	}
+	b, err := json.Marshal(files)
+	Expect(err).NotTo(HaveOccurred())
+	return string(b)
+}
+
+func chdir(dir string) {
+	previous, err := os.Getwd()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(os.Chdir(dir)).To(Succeed())
+	DeferCleanup(func() { Expect(os.Chdir(previous)).To(Succeed()) })
+}
+
+var _ = DescribeTable("project root of a project config file (#907)",
+	func(rel string) {
+		project := filepath.Join(string(filepath.Separator), "work", "proj")
+		Expect(main.ProjectRoot(filepath.Join(project, filepath.FromSlash(rel)))).To(Equal(project))
+	},
+	Entry("mise.toml", "mise.toml"),
+	Entry(".mise.toml", ".mise.toml"),
+	Entry("mise.local.toml", "mise.local.toml"),
+	Entry(".tool-versions", ".tool-versions"),
+	Entry("mise/config.toml", "mise/config.toml"),
+	Entry(".mise/config.toml", ".mise/config.toml"),
+	Entry(".config/mise.toml", ".config/mise.toml"),
+	Entry(".config/mise/config.toml", ".config/mise/config.toml"),
+	Entry(".config/mise/conf.d/tools.toml", ".config/mise/conf.d/tools.toml"),
+)

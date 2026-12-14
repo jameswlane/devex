@@ -57,3 +57,9 @@ func SetNativeELFMachine(machine elf.Machine) func() {
 
 // AddUserBinToPath exposes the PATH repair for installers' directories to tests.
 func AddUserBinToPath() { addUserBinToPath() }
+
+// OutsideProjectDir exposes the directory global-scope mise queries run from.
+func OutsideProjectDir() string { return outsideProjectDir() }
+
+// ProjectRoot exposes the project directory a project config file maps to.
+func ProjectRoot(path string) string { return projectRoot(path) }
