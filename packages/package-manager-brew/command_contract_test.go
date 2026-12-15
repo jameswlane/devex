@@ -62,6 +62,8 @@ var _ = Describe("Brew command contracts", func() {
 
 	DescribeTable("returns provider fields without running the package manager", func(ctx SpecContext, operand, want string) {
 		Expect(plugin.Info().HasCommand(sdk.CommandItemFromOperand)).To(BeTrue())
+		// A pure conversion needs no privilege: a user-scope operation is refused in an elevated Windows shell.
+		Expect(sdk.PluginOperationPrivilege(plugin.Info(), sdk.NewRequest(sdk.CommandItemFromOperand))).To(BeNil())
 		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{operand})
 		Expect(err).NotTo(HaveOccurred())
 		resp, err := sdktest.RunProvider(ctx, plugin, req)

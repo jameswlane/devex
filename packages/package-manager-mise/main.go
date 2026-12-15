@@ -22,7 +22,7 @@ func NewMisePlugin() *MisePlugin {
 		Schemas:      []string{"item", "settings"},
 		Capabilities: []string{sdk.CapabilityBatchInstall},
 		Commands: []sdk.PluginCommand{
-			{Name: sdk.CommandItemFromOperand, Description: "Convert a package operand into a catalog item", Usage: "item-from-operand <package>", Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeUser}},
+			{Name: sdk.CommandItemFromOperand, Description: "Convert a package operand into a catalog item", Usage: "item-from-operand <package>"},
 			{
 				Name:        sdk.CommandEnsureInstalled,
 				Description: "Ensure Mise or requested tools are installed on the system",

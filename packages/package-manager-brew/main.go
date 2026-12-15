@@ -98,7 +98,7 @@ func NewBrewPlugin() *BrewPlugin {
 		Schemas:      []string{"item", "settings"},
 		Capabilities: []string{sdk.CapabilityBatchInstall},
 		Commands: []sdk.PluginCommand{
-			{Name: sdk.CommandItemFromOperand, Description: "Convert a package operand into a catalog item", Usage: "item-from-operand <package>", Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeUser}},
+			{Name: sdk.CommandItemFromOperand, Description: "Convert a package operand into a catalog item", Usage: "item-from-operand <package>"},
 			{
 				Name:        sdk.CommandEnsureInstalled,
 				Privilege:   userScope,

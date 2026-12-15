@@ -229,6 +229,7 @@ var _ = Describe("Catalog items from package operands", func() {
 	plugin := main.NewMisePlugin()
 	DescribeTable("returns provider fields without running the package manager", func(ctx SpecContext, operand, want string) {
 		Expect(plugin.Info().HasCommand(sdk.CommandItemFromOperand)).To(BeTrue())
+		Expect(sdk.PluginOperationPrivilege(plugin.Info(), sdk.NewRequest(sdk.CommandItemFromOperand))).To(BeNil())
 		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{operand})
 		Expect(err).NotTo(HaveOccurred())
 		resp, err := sdktest.RunProvider(ctx, plugin, req)
