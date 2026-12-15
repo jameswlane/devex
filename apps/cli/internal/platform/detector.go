@@ -316,7 +316,8 @@ func (p *Platform) supportsProvider(provider providers.Provider) bool {
 	if family == "darwin" {
 		family = providers.MacOS
 	}
-	if !provider.Supports(family) {
+	// Installed-only manifests omit platforms. A local plugin can run on this host.
+	if !provider.Supports(family) && !(len(provider.Platforms) == 0 && p.OS == runtime.GOOS) {
 		return false
 	}
 	if family != providers.Linux || len(provider.Distributions) == 0 {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -77,6 +78,28 @@ var _ = Describe("Platform Detector", func() {
 				// So we only check that detection doesn't error, not that it finds any
 			})
 		})
+	})
+
+	It("detects an installed provider without a registry index on this host", func() {
+		dir := GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", dir)
+		binary := "localpm"
+		if runtime.GOOS == "windows" {
+			binary += ".exe"
+		}
+		Expect(os.WriteFile(filepath.Join(dir, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		providers.SetIndex(nil)
+		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+			return map[string]sdk.PluginMetadata{
+				"package-manager-localpm": {PluginInfo: sdk.PluginInfo{Name: "package-manager-localpm", Provides: []string{"localpm"}, Roles: []string{"system-packages"}}},
+			}, nil
+		})
+		DeferCleanup(func() { providers.SetInstalledLoader(nil) })
+		DeferCleanup(func() { providers.SetIndex(nil) })
+		host, err := detector.DetectPlatform()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(host.PackageManagers).To(Equal([]string{"localpm"}))
+		Expect(host.GetRequiredPlugins()).To(ContainElement("package-manager-localpm"))
 	})
 
 	Describe("Manifest pre-download", func() {

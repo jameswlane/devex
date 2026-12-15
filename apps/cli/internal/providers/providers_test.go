@@ -103,6 +103,31 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 		Expect(calls).To(Equal(1))
 	})
 
+	Describe("installed provider listings", func() {
+		BeforeEach(func() {
+			providers.SetIndex(nil)
+			providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+				return map[string]sdk.PluginMetadata{
+					"package-manager-local": manifest("package-manager-local", "", nil, []string{"local"}, []string{"system-packages"}, nil),
+				}, nil
+			})
+			DeferCleanup(func() { providers.SetInstalledLoader(nil) })
+			DeferCleanup(func() { providers.SetIndex(nil) })
+		})
+
+		It("lists installed names before any lookup offline", func() {
+			Expect(providers.Names()).To(Equal([]string{"local"}))
+			Expect(providers.Known()).To(BeTrue())
+		})
+
+		It("combines local and indexed providers of the same role", func() {
+			providers.SetIndex(map[string]sdk.PluginMetadata{
+				"package-manager-indexed": manifest("package-manager-indexed", "", nil, []string{"indexed"}, []string{"system-packages"}, nil),
+			})
+			Expect(providers.WithRole("system-packages")).To(Equal([]string{"indexed", "local"}))
+		})
+	})
+
 	It("reads installed manifests only when the index does not declare a provider, and only once", func() {
 		installedCalls := 0
 		providers.SetIndexLoader(func() (map[string]sdk.PluginMetadata, error) {

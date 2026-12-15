@@ -342,6 +342,7 @@ func VCSHost(name string) (Provider, bool) {
 
 // Names returns every install provider, sorted.
 func Names() []string {
+	loadInstalled()
 	return slices.DeleteFunc(sortedKeys(current()), func(name string) bool { _, ok := Lookup(name); return !ok })
 }
 
@@ -377,14 +378,7 @@ func HasRole(provider, role string) bool {
 
 // WithRole returns the providers whose plugins declare role, sorted.
 func WithRole(role string) []string {
-	if out := withRole(role); len(out) > 0 {
-		return out
-	}
 	loadInstalled()
-	return withRole(role)
-}
-
-func withRole(role string) []string {
 	var out []string
 	for _, name := range sortedKeys(current()) {
 		if HasRole(name, role) {
