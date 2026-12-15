@@ -41,7 +41,7 @@ Catalog `appimage` entries put `url`, `installed_binary` and `verification` (`po
 
 On `devex upgrade`, an AppImage that is not installed stays uninstalled. An installed unpinned one is downloaded again. An installed pinned one is reinstalled only when its catalog pin changed or was never recorded. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
 
-In `--plugin-info`, this plugin declares the `downloads-artifacts` capability, so `devex add --custom` rejects `appimage` (write the YAML entry directly with `url` and `verification` settings). AppImage is installed on first use rather than pre-downloaded at startup.
+Config validation requires `appimage.url` — a package name alone is rejected because it cannot supply the download URL. In `--plugin-info`, this plugin declares the `downloads-artifacts` capability, so on Linux (where this plugin runs) `devex add --custom` rejects `appimage` and directs you to write the YAML entry directly with `url` and `verification` settings. AppImage is installed on first use rather than pre-downloaded at startup.
 
 ## Download URL policy
 
