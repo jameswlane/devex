@@ -94,7 +94,7 @@ Standard protocol v2 commands (`sdk.Command*`):
 - `describe` (`sdk.CommandDescribe`)
 - `schema` (`sdk.CommandSchema`)
 - `add-repository` (`sdk.CommandAddRepository`): writes package sources (repositories and signing keys) for every request item before an install. Combined with `sdk.CapabilityBatchInstall` and the `"item"` schema, this lets the CLI prepare every app's sources in one call and send `skip_update: true` to `install`.
-- `item-from-operand` (`sdk.CommandItemFromOperand`): converts a single CLI operand (from `devex add --custom`) into the provider-owned fields of a catalog item, returned in a `planned` result's `Data`. Register with `Provider.HandleItemFromOperand(func(string) (any, error))`, which returns the `*sdk.Provider` for chaining and rejects a `nil` converter.
+- `item-from-operand` (`sdk.CommandItemFromOperand`): converts a single CLI operand (from `devex add --custom`) into the provider-owned fields of a catalog item, returned in a `planned` result's `Data`. Register with `Provider.HandleItemFromOperand(func(string) (any, error))`, which returns the `*sdk.Provider` for chaining and rejects a `nil` converter. Declare the command without a `Privilege` (like `describe` and `schema`), since it is a pure conversion and a privilege scope would make elevated Windows shells refuse it.
 
 Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `package-manager-docker` adds `pull`, `restart`, `remove-engine`, `compose`, and others; package managers with a separate index refresh step add `update`). Callers can check whether a plugin advertises a command with `PluginInfo.HasCommand(name)`.
 
