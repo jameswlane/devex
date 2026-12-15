@@ -134,6 +134,29 @@ var _ = Describe("Shared semantic validation", func() {
 		)))
 	})
 
+	It("requires an AppImage URL even with a package identifier", func(ctx SpecContext) {
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "editor.yaml")
+		const item = `name: editor
+description: Example editor
+category: Tools
+install:
+  - provider: appimage
+    platforms: [linux]
+    appimage:
+      packages: [editor]
+`
+		write(path, item)
+		result, err := config.ValidateConfig(ctx, settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeFalse())
+		Expect(result.Diagnostics).To(ContainElement(HaveField("Field", "install[0].appimage.url")))
+
+		write(path, item+"      url: https://example.com/editor.AppImage\n")
+		result, err = config.ValidateConfig(ctx, settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+	})
+
 	It("requires curlpipe options to separate Windows and POSIX platforms (#961)", func() {
 		winPath := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "win-ps.yaml")
 		write(winPath, "name: win-ps\ndescription: Windows PowerShell tool\ncategory: Tools\ndefault: false\ninstall:\n  - provider: curlpipe\n    platforms: [windows]\n    scope: user\n    curlpipe:\n      url: https://mise.run/powershell\n")
