@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -180,10 +181,14 @@ func expectedPlugins() []string {
 	distro := osRelease("ID")
 	Expect(distro).To(BeElementOf("ubuntu", "debian", "fedora", "centos", "opensuse-tumbleweed", "opensuse-leap", "arch"), "unsupported distro %q", distro)
 	plugins := []string{"package-manager-" + nativeMethod(), "tool-shell", "tool-git"}
-	// Bootstrap detects universal package managers from PATH, not distro ID.
-	for command, name := range map[string]string{"flatpak": "flatpak", "snap": "snap", "appimagetool": "appimage"} {
-		if _, err := exec.LookPath(command); err == nil {
-			plugins = append(plugins, "package-manager-"+name)
+	// Bootstrap pre-downloads every system-packages provider whose manifest
+	// lists this distro (or its ID_LIKE) and whose tool is on PATH. rpm's
+	// manifest lists Fedora, CentOS and openSUSE; yay's lists Arch. Universal
+	// managers (flatpak, snap, appimage) are installed on first use instead.
+	extra := map[string][]string{"rpm": {"fedora", "centos", "opensuse-tumbleweed", "opensuse-leap"}, "yay": {"arch"}}
+	for command, distros := range extra {
+		if _, err := exec.LookPath(command); err == nil && slices.Contains(distros, distro) {
+			plugins = append(plugins, "package-manager-"+command)
 		}
 	}
 	if sandbox.desktop != "none" {
