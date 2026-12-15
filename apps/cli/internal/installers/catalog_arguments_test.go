@@ -74,6 +74,7 @@ var _ = Describe("Catalog package arguments", func() {
 		Entry("mise aqua backend spec", "mise", "aqua:aaif-goose/goose@latest", []string{"aqua:aaif-goose/goose@latest"}),
 		Entry("mise scoped npm backend spec", "mise", "npm:@google/gemini-cli@1.2.3", []string{"npm:@google/gemini-cli@1.2.3"}),
 		Entry("mise pipx backend spec with option", "mise", "pipx:aider-chat[python=3.12]@latest", []string{"pipx:aider-chat[python=3.12]@latest"}),
+		Entry("named container", "docker", "docker run -d --name postgres16 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16", []string{"--name=postgres16", "postgres:16"}),
 		Entry("container tag", "docker", "mysql:8.4", []string{"mysql:8.4"}),
 		Entry("qualified package", "emerge", "app-editors/neovim", []string{"app-editors/neovim"}),
 		Entry("App Store app ID", "mas", "497799835", []string{"497799835"}),

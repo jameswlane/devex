@@ -40,6 +40,39 @@ var _ = Describe("Unattended Docker execution", func() {
 })
 
 var _ = Describe("Docker protocol v2", func() {
+	It("queries and removes a named container by name while retaining the image item ID", func(ctx SpecContext) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
+		recorder.Script("docker", []string{"ps", "-a", "--format", "{{.Names}}"}, sdktest.Response{Stdout: "postgres16\n"})
+		item := sdk.PackagesItem{ID: "postgres:16", Packages: []string{"postgres:16"}, Options: map[string]any{"name": "postgres16"}}
+		plugin := main.NewDockerPlugin()
+		resp, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandIsInstalled).Item(item).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(resp.Results[0].Item).To(Equal(item.ID))
+		_, err = sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandUninstall).Item(item).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("docker")).To(ContainElements(sdktest.Call{Args: []string{"stop", "postgres16"}}, sdktest.Call{Args: []string{"rm", "postgres16"}}))
+	})
+
+	It("does not substitute the image when a named container is absent", func(ctx SpecContext) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
+		recorder.Script("docker", []string{"ps", "-a", "--format", "{{.Names}}"}, sdktest.Response{Stdout: "redis\n"})
+		item := sdk.PackagesItem{ID: "redis", Packages: []string{"redis"}, Options: map[string]any{"name": "other"}}
+		resp, err := sdktest.RunProvider(ctx, main.NewDockerPlugin(), sdktest.NewRequest(sdk.CommandIsInstalled).Item(item).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+	})
+
+	It("rejects an invalid explicit container name before invoking Docker", func(ctx SpecContext) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
+		item := sdk.PackagesItem{ID: "redis", Packages: []string{"redis"}, Options: map[string]any{"name": "--force"}}
+		for _, command := range []string{sdk.CommandIsInstalled, sdk.CommandUninstall} {
+			_, err := sdktest.RunProvider(ctx, main.NewDockerPlugin(), sdktest.NewRequest(command).Item(item).Build())
+			Expect(err).To(MatchError(ContainSubstring("container name")))
+		}
+		Expect(recorder.Calls("docker")).To(BeEmpty())
+	})
+
 	It("exposes v2 manifest metadata and privileges", func() {
 		info := main.NewDockerPlugin().Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))

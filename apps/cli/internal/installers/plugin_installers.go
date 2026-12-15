@@ -363,11 +363,7 @@ func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]strin
 			return nil, nil, err
 		}
 	}
-	var options []string
-	if p.method == "zypper" || p.method == "winget" {
-		options = request.Options
-	}
-	return packages, options, nil
+	return packages, packageSelectors(request.Options), nil
 }
 
 // BuildProviderItem marshals a protocol v2 request item from an application's
@@ -947,10 +943,21 @@ func (p *PluginBasedInstaller) executeQuietly(pluginName string, req sdk.Request
 	return p.pluginBootstrap.RunPlugin(p.context(), pluginName, req)
 }
 
-// catalogPackageArguments returns identifiers for removal and discovery; only
-// Zypper's --type selection and winget's --scope are meaningful outside
-// installation. A machine-scope winget package is then checked and removed at
-// the same system scope that installed it.
+// packageSelectors keeps only options that identify the installed target.
+// ResolvePackageInstall validates and normalizes each method's flags first.
+func packageSelectors(options []string) []string {
+	var selectors []string
+	for _, option := range options {
+		key, _, _ := strings.Cut(option, "=")
+		switch key {
+		case "--type", "--scope", "--name":
+			selectors = append(selectors, option)
+		}
+	}
+	return selectors
+}
+
+// catalogPackageArguments returns identifiers for removal and discovery.
 func catalogPackageArguments(method, command string) ([]string, error) {
 	if method == "script" || method == "curlpipe" {
 		parts := strings.Fields(command)
@@ -966,10 +973,7 @@ func catalogPackageArguments(method, command string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if method == "zypper" || method == "winget" {
-		return append(request.Options, request.Packages...), nil
-	}
-	return request.Packages, nil
+	return append(packageSelectors(request.Options), request.Packages...), nil
 }
 
 // runPluginCommand runs a plugin install method command, such as

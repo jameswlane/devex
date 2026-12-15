@@ -54,6 +54,26 @@ func (i DockerItem) effectiveTargets() []string {
 	return nil
 }
 
+// containerTargets uses the name assigned at run time for both discovery and
+// removal. The image reference remains the request ID, even on a name miss.
+func (d *DockerInstaller) containerTargets(item DockerItem) ([]string, error) {
+	name := item.Container
+	if name == "" {
+		name = item.Name
+	}
+	if name == "" {
+		value, supplied := item.Options["name"]
+		if !supplied {
+			return item.effectiveTargets(), nil
+		}
+		name, _ = value.(string)
+	}
+	if err := d.ValidateContainerName(name); err != nil {
+		return nil, err
+	}
+	return []string{name}, nil
+}
+
 func (i DockerItem) itemID() string {
 	if i.ID != "" {
 		return i.ID
@@ -268,8 +288,13 @@ func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandC
 		return []sdk.Result{{Item: "docker", Status: status}}, nil
 	}
 
-	for _, item := range items {
-		targets := item.effectiveTargets()
+	containers := make([][]string, len(items))
+	for i, item := range items {
+		targets, err := d.containerTargets(item)
+		if err != nil {
+			return nil, err
+		}
+		containers[i] = targets
 		if len(targets) == 0 {
 			return nil, fmt.Errorf("no containers specified")
 		}
@@ -301,27 +326,12 @@ func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandC
 	}
 
 	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		lookup := item.Name
-		if lookup == "" {
-			if n, ok := item.Options["name"].(string); ok && n != "" {
-				lookup = n
-			}
-		}
-		status := sdk.StatusNotInstalled
-		if lookup != "" && existing[lookup] {
-			status = sdk.StatusInstalled
-		} else {
-			allFound := true
-			targets := item.effectiveTargets()
-			for _, t := range targets {
-				if !existing[t] {
-					allFound = false
-					break
-				}
-			}
-			if len(targets) > 0 && allFound {
-				status = sdk.StatusInstalled
+	for i, item := range items {
+		status := sdk.StatusInstalled
+		for _, target := range containers[i] {
+			if !existing[target] {
+				status = sdk.StatusNotInstalled
+				break
 			}
 		}
 		results = append(results, sdk.Result{

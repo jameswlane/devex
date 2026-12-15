@@ -247,7 +247,10 @@ func (d *DockerInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandCo
 		if item.WithVolumes {
 			volumes = true
 		}
-		targets := item.effectiveTargets()
+		targets, err := d.containerTargets(item)
+		if err != nil {
+			return nil, err
+		}
 		if len(targets) == 0 {
 			return nil, fmt.Errorf("no containers specified")
 		}
