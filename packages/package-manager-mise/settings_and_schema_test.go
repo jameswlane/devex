@@ -224,3 +224,28 @@ printf 'EXP=%%s\nJOBS=%%s\nPY=%%s\nTRUSTED=%%s\nARGS=%%s\n' "${MISE_EXPERIMENTAL
 		})
 	})
 })
+
+var _ = Describe("Catalog items from package operands", func() {
+	plugin := main.NewMisePlugin()
+	DescribeTable("returns provider fields without running the package manager", func(ctx SpecContext, operand, want string) {
+		Expect(plugin.Info().HasCommand(sdk.CommandItemFromOperand)).To(BeTrue())
+		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{operand})
+		Expect(err).NotTo(HaveOccurred())
+		resp, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Item).To(Equal(operand))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[0].Data).To(MatchJSON(want))
+	},
+		Entry("go@1.25", "go@1.25", `{"tools":[{"tool":"go","version":"1.25"}]}`),
+		Entry("npm:@scope/tool@1.2", "npm:@scope/tool@1.2", `{"tools":[{"tool":"@scope/tool","backend":"npm","version":"1.2"}]}`),
+		Entry("npm:@scope/tool", "npm:@scope/tool", `{"tools":[{"tool":"@scope/tool","backend":"npm"}]}`),
+	)
+	It("rejects an invalid operand", func(ctx SpecContext) {
+		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{"npm:@broken"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(HaveOccurred())
+	})
+})

@@ -9,6 +9,7 @@ import (
 	"io"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -16,8 +17,10 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // customPlatforms maps flag prefixes to the platform keys used in application YAML.
@@ -38,9 +41,6 @@ var (
 	// A package identifier is one argv element: letters, digits and the separators
 	// package managers use (org.app.Name, owner/repo/formula, github:owner/repo).
 	customPackagePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+@:/-]*$`)
-	// Download methods need a URL plus checksum verification, which flags cannot
-	// express safely yet; they stay available by editing the YAML directly.
-	customDownloadMethods = map[string]bool{"curlpipe": true, "appimage": true}
 	// script runs a shell command, which --custom never takes as a package
 	// value; it stays available by editing the YAML directly.
 	customShellMethods = map[string]bool{"script": true}
@@ -190,7 +190,7 @@ func (p *customPrompter) confirm(label string) (bool, error) {
 
 // fillCustomDefinition prompts for the fields flags left out. Optional hooks are
 // only offered for platforms whose method or package had to be asked for.
-func fillCustomDefinition(p *customPrompter, definition *customDefinition) error {
+func fillCustomDefinition(ctx context.Context, p *customPrompter, definition *customDefinition) error {
 	var err error
 	if definition.Name == "" {
 		if definition.Name, err = p.askValid("Application name", "", validateCustomName); err != nil {
@@ -230,7 +230,8 @@ func fillCustomDefinition(p *customPrompter, definition *customDefinition) error
 			asked = true
 			supported := strings.Join(customSupportedMethods(platform.Key), ", ")
 			method, err := p.askValid(fmt.Sprintf("%s install method (%s)", platform.Key, supported), "", func(value string) error {
-				return validateCustomMethod(platform.Key, strings.ToLower(strings.TrimSpace(value)))
+				_, err := validateCustomMethod(ctx, platform.Key, strings.ToLower(strings.TrimSpace(value)))
+				return err
 			})
 			if err != nil {
 				return err
@@ -304,11 +305,12 @@ func validateCustomName(name string) error {
 	return nil
 }
 
-// customSupportedMethods lists plugin-backed methods --custom can define for a platform.
+// customSupportedMethods lists platform candidates without installing plugins
+// to render a hint. Check capabilities only for the selected provider.
 func customSupportedMethods(platformKey string) []string {
 	var methods []string
 	for _, method := range config.SupportedInstallMethods(platformKey) {
-		if !customDownloadMethods[method] && !customShellMethods[method] {
+		if !customShellMethods[method] {
 			methods = append(methods, method)
 		}
 	}
@@ -317,25 +319,26 @@ func customSupportedMethods(platformKey string) []string {
 
 // validateCustomMethod accepts only install methods that have a package-manager
 // plugin for the platform, and lists the supported ones otherwise.
-func validateCustomMethod(platformKey, method string) error {
+func validateCustomMethod(ctx context.Context, platformKey, method string) (sdk.PluginInfo, error) {
 	supported := strings.Join(customSupportedMethods(platformKey), ", ")
 	switch config.ClassifyInstallMethod(method) {
 	case config.MethodSupported:
 		if customShellMethods[method] {
-			return fmt.Errorf("%s: install method %q runs a shell command, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, supported)
-		}
-		if customDownloadMethods[method] {
-			return fmt.Errorf("%s: install method %q downloads artifacts and needs checksum verification, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, supported)
+			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q runs a shell command, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, supported)
 		}
 		if !config.InstallMethodSupportsPlatform(method, platformKey) {
-			return fmt.Errorf("%s: install method %q is not available on this platform; supported methods: %s", platformKey, method, supported)
+			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q is not available on this platform; supported methods: %s", platformKey, method, supported)
 		}
-		return nil
+		info, _ := installers.ProviderPluginInfo(ctx, method)
+		if slices.Contains(info.Capabilities, sdk.CapabilityDownloadsArtifacts) {
+			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q downloads artifacts and needs checksum verification, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, supported)
+		}
+		return info, nil
 	default:
 		if method == "" {
-			return fmt.Errorf("%s: install method is required; supported methods: %s", platformKey, supported)
+			return sdk.PluginInfo{}, fmt.Errorf("%s: install method is required; supported methods: %s", platformKey, supported)
 		}
-		return fmt.Errorf("%s: unknown install method %q; supported methods: %s", platformKey, method, supported)
+		return sdk.PluginInfo{}, fmt.Errorf("%s: unknown install method %q; supported methods: %s", platformKey, method, supported)
 	}
 }
 
@@ -353,24 +356,6 @@ func validateCustomPackage(method, pkg string) error {
 		return fmt.Errorf("package identifier %q contains characters that are not valid in a package name (shell metacharacters are never allowed)", pkg)
 	}
 	return nil
-}
-
-// customMiseTool splits a mise spec such as "npm:@scope/pkg@1.2" or
-// "go@1.25" into the mise plugin's structured tool fields.
-func customMiseTool(spec string) map[string]any {
-	tool := map[string]any{}
-	rest := spec
-	if backend, id, ok := strings.Cut(spec, ":"); ok {
-		tool["backend"] = backend
-		rest = id
-	}
-	// A leading '@' starts an npm scope, not a version.
-	if i := strings.LastIndex(rest, "@"); i > 0 {
-		tool["version"] = rest[i+1:]
-		rest = rest[:i]
-	}
-	tool["tool"] = rest
-	return tool
 }
 
 // validateCustomHook applies the same install-hook checks that run at install time.
@@ -396,7 +381,7 @@ func validateCustomHook(settings config.CrossPlatformSettings, appName, script s
 
 // buildCustomApp validates the definition and converts it to the stored model.
 // The package stays in install_command; hooks are separate shell entries.
-func buildCustomApp(settings config.CrossPlatformSettings, definition customDefinition) (types.CrossPlatformApp, error) {
+func buildCustomApp(ctx context.Context, settings config.CrossPlatformSettings, definition customDefinition) (types.CrossPlatformApp, error) {
 	var problems []error
 	if err := validateCustomName(definition.Name); err != nil {
 		problems = append(problems, err)
@@ -419,9 +404,10 @@ func buildCustomApp(settings config.CrossPlatformSettings, definition customDefi
 		if !ok {
 			continue
 		}
-		if err := validateCustomMethod(platform.Key, input.Method); err != nil {
+		info, err := validateCustomMethod(ctx, platform.Key, input.Method)
+		if err != nil {
 			problems = append(problems, err)
-		} else if err := validateCustomPackage(input.Method, input.Package); err != nil {
+		} else if err = validateCustomPackage(input.Method, input.Package); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", platform.Key, err))
 		}
 		providerConfig := map[string]any{
@@ -430,19 +416,11 @@ func buildCustomApp(settings config.CrossPlatformSettings, definition customDefi
 				"uninstall_command": input.Package,
 			},
 		}
-		if input.Method == "brew" {
-			// The brew plugin removes by package name and owns taps itself: a
-			// tap-qualified package (user/repo/name) declares its tap so the
-			// plugin adds it explicitly and policy can see it.
-			providerConfig = map[string]any{"packages": []string{input.Package}}
-			if parts := strings.Split(input.Package, "/"); len(parts) == 3 {
-				providerConfig["tap"] = map[string]any{"name": parts[0] + "/" + parts[1]}
+		if err == nil && info.HasCommand(sdk.CommandItemFromOperand) {
+			providerConfig, err = installers.ItemFromOperand(ctx, input.Method, input.Package)
+			if err != nil {
+				problems = append(problems, fmt.Errorf("%s: %w", platform.Key, err))
 			}
-		}
-		if input.Method == "mise" {
-			// The mise plugin takes structured tools, not spec strings, and
-			// removes exactly the tools the item lists.
-			providerConfig = map[string]any{"tools": []any{customMiseTool(input.Package)}}
 		}
 		opt := types.InstallOption{
 			Provider: input.Method,
@@ -540,13 +518,13 @@ func runAddCustom(cmd *cobra.Command, args []string, settings config.CrossPlatfo
 	interactive := interaction.IsInteractiveMode() && opts.Format != "json"
 	prompter := &customPrompter{in: bufio.NewReader(cmd.InOrStdin()), out: cmd.ErrOrStderr()}
 	if interactive {
-		if err := fillCustomDefinition(prompter, &definition); err != nil {
+		if err := fillCustomDefinition(cmd.Context(), prompter, &definition); err != nil {
 			return err
 		}
 	} else if definition.Name == "" {
 		return errors.New("specify an application name with --custom (devex add NAME --custom ...); prompts are unavailable in unattended mode")
 	}
-	app, err := buildCustomApp(settings, definition)
+	app, err := buildCustomApp(cmd.Context(), settings, definition)
 	if err != nil {
 		return err
 	}

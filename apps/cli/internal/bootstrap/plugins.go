@@ -1229,8 +1229,8 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 			return fmt.Errorf("not installed: %s", strings.Join(missing, ", "))
 		}
 	}
-	// describe and schema answer with data rather than terminal output.
-	if req.Command == sdk.CommandDescribe || req.Command == sdk.CommandSchema {
+	// These commands return JSON in the protocol result.
+	if req.Command == sdk.CommandDescribe || req.Command == sdk.CommandSchema || req.Command == sdk.CommandItemFromOperand {
 		for _, result := range resp.Results {
 			if len(result.Data) > 0 {
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", result.Data); err != nil {

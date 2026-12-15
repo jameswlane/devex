@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
@@ -38,6 +40,10 @@ var _ = Describe("Status for apps without a package query", func() {
 	}
 
 	BeforeEach(func() {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{
+			"snap":     {},
+			"curlpipe": {Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}}, Capabilities: []string{sdk.CapabilityRequiresInstalledBinary}},
+		}))
 		home := GinkgoT().TempDir()
 		GinkgoT().Setenv("HOME", home)
 		GinkgoT().Setenv("USERPROFILE", home)
@@ -56,7 +62,7 @@ var _ = Describe("Status for apps without a package query", func() {
 					Config:   map[string]any{"url": "https://example.com/install.sh"},
 				}},
 			},
-			// snap has no package-specific installed query in the CLI.
+			// A plugin release without an installed query.
 			{
 				Name: "no-query",
 				Install: []types.InstallOption{{
@@ -67,10 +73,33 @@ var _ = Describe("Status for apps without a package query", func() {
 		}}
 	})
 
+	It("uses an advertised installed query for snap", func() {
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"snap": {Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}}}}))
+		Expect(repo.AddApp("no-query")).To(Succeed())
+		result, err := runStatus("no-query")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Installed).To(BeTrue())
+		Expect(result.Status).To(Equal("healthy"))
+	})
+
+	It("requires installed_binary only when the query declares that constraint", func(ctx SpecContext) {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{
+			"sample": {Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}}, Capabilities: []string{sdk.CapabilityRequiresInstalledBinary}},
+			"apt":    {Commands: []sdk.PluginCommand{{Name: sdk.CommandList}}},
+		}))
+		Expect(installers.HasInstalledQuery(ctx, "sample", nil)).To(BeFalse())
+		Expect(installers.HasInstalledQuery(ctx, "sample", map[string]any{"installed_binary": "widget"})).To(BeTrue())
+		Expect(installers.HasInstalledQuery(ctx, "apt", nil)).To(BeFalse())
+	})
+
 	It("reports a curlpipe app whose item declares no installed_binary as unknown, not installed", func() {
 		// The curlpipe plugin answers is-installed from the item's
 		// installed_binary; the app-level verify.binary is only a presence
 		// hint and does not stand in for it.
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
 		Expect(repo.AddApp("probe-agent")).To(Succeed())
 
 		result, err := runStatus("probe-agent")

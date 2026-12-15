@@ -100,15 +100,13 @@ func SeedProviderIndex(env []string) (string, error) {
 	return path, os.WriteFile(path, data, 0o600)
 }
 
-// FirstPartyBatchManifests holds what the repository's provider plugins
-// declare in --plugin-info about batching: the item schema, the
-// add-repository command and sdk.CapabilityBatchInstall. Each plugin's own
-// specs assert the same declarations. Suites pin them with
+// FirstPartyBatchManifests models batch, artifact and installed-query
+// declarations for the pinned providers. Suites pin them with
 // installers.SetProviderPluginInfoForTesting.
 func FirstPartyBatchManifests() map[string]sdk.PluginInfo {
 	batch := []string{sdk.CapabilityBatchInstall}
 	item := []string{"item", "settings"}
-	return map[string]sdk.PluginInfo{
+	infos := map[string]sdk.PluginInfo{
 		"apt": {Schemas: item, Capabilities: batch, Commands: []sdk.PluginCommand{
 			{Name: sdk.CommandInstall}, {Name: sdk.CommandAddRepository},
 		}},
@@ -117,8 +115,15 @@ func FirstPartyBatchManifests() map[string]sdk.PluginInfo {
 		"npm":      {Schemas: item, Capabilities: batch},
 		"pnpm":     {Schemas: item, Capabilities: batch},
 		"flatpak":  {Capabilities: batch},
-		"curlpipe": {Schemas: item},
+		"curlpipe": {Schemas: item, Capabilities: []string{sdk.CapabilityDownloadsArtifacts, sdk.CapabilityRequiresInstalledBinary}},
 		"deb":      {Schemas: item},
-		"appimage": {Schemas: item},
+		"appimage": {Schemas: item, Capabilities: []string{sdk.CapabilityDownloadsArtifacts}},
 	}
+	// All first-party package managers advertise a per-item query.
+	for _, name := range providers.Names() {
+		info := infos[name]
+		info.Commands = append(info.Commands, sdk.PluginCommand{Name: sdk.CommandIsInstalled})
+		infos[name] = info
+	}
+	return infos
 }

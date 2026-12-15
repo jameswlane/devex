@@ -98,6 +98,7 @@ func NewBrewPlugin() *BrewPlugin {
 		Schemas:      []string{"item", "settings"},
 		Capabilities: []string{sdk.CapabilityBatchInstall},
 		Commands: []sdk.PluginCommand{
+			{Name: sdk.CommandItemFromOperand, Description: "Convert a package operand into a catalog item", Usage: "item-from-operand <package>", Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeUser}},
 			{
 				Name:        sdk.CommandEnsureInstalled,
 				Privilege:   userScope,
@@ -167,6 +168,16 @@ func NewBrewPlugin() *BrewPlugin {
 func (p *BrewPlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[BrewItem, BrewSettings](info)
 	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
+	prov.HandleItemFromOperand(func(operand string) (any, error) {
+		if !brewPackageName.MatchString(operand) {
+			return nil, fmt.Errorf("invalid Homebrew package name %q", operand)
+		}
+		item := map[string]any{"packages": []string{operand}}
+		if tap, ok := extractPackageTap(operand); ok {
+			item["tap"] = BrewTap{Name: tap}
+		}
+		return item, nil
+	})
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)

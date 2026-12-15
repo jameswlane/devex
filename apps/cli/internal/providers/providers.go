@@ -38,6 +38,10 @@ type Provider struct {
 	Plugin string
 	// Platforms are the OS families (linux, macos, windows) it supports.
 	Platforms []string
+	// Distributions limits Linux support to these IDs. Empty means any distro.
+	Distributions []string
+	// Priority orders plugin downloads, lowest first.
+	Priority int
 	// Roles are the stack roles (system-packages, runtimes, ...) it fills.
 	Roles []string
 	// Requires are the catalog apps that install the provider's own tool.
@@ -219,6 +223,10 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 				metadata.Type = registry.Type
 			}
 			metadata.Platforms = orElse(metadata.Platforms, registry.Platforms)
+			metadata.Supports.Distributions = orElse(metadata.Supports.Distributions, registry.Supports.Distributions)
+			if metadata.Priority == 0 {
+				metadata.Priority = registry.Priority
+			}
 			metadata.Provides = orElse(metadata.Provides, registry.Provides)
 			metadata.Roles = orElse(metadata.Roles, registry.Roles)
 			metadata.Requires = orElse(metadata.Requires, registry.Requires)
@@ -244,11 +252,13 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 				continue
 			}
 			out[key] = Provider{
-				Name:      key,
-				Plugin:    name,
-				Platforms: platforms,
-				Roles:     clean(metadata.Roles),
-				Requires:  clean(metadata.Requires),
+				Name:          key,
+				Plugin:        name,
+				Platforms:     platforms,
+				Distributions: clean(metadata.Supports.Distributions),
+				Priority:      metadata.Priority,
+				Roles:         clean(metadata.Roles),
+				Requires:      clean(metadata.Requires),
 			}
 		}
 	}

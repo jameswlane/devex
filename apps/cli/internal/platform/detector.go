@@ -2,15 +2,19 @@ package platform
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
 
 // Platform represents the detected platform information
@@ -296,56 +300,21 @@ func isValidProcessName(name string) bool {
 
 // detectPackageManagers detects available package managers on the system
 func (d *Detector) detectPackageManagers(platform *Platform) {
-	var packageManagers []string
-
-	switch platform.OS {
-	case "linux":
-		linuxPMs := map[string]string{
-			"apt":      "apt",
-			"yum":      "yum",
-			"dnf":      "dnf",
-			"pacman":   "pacman",
-			"zypper":   "zypper",
-			"emerge":   "emerge",
-			"apk":      "apk",
-			"snap":     "snap",
-			"flatpak":  "flatpak",
-			"appimage": "appimagetool",
-		}
-		for pm, cmd := range linuxPMs {
-			if d.commandExists(cmd) {
-				packageManagers = append(packageManagers, pm)
-			}
-		}
-
-	case "darwin":
-		macPMs := map[string]string{
-			"brew": "brew",
-			"port": "port",
-			"fink": "fink",
-			"nix":  "nix",
-		}
-		for pm, cmd := range macPMs {
-			if d.commandExists(cmd) {
-				packageManagers = append(packageManagers, pm)
-			}
-		}
-
-	case "windows":
-		winPMs := map[string]string{
-			"choco":  "choco",
-			"scoop":  "scoop",
-			"winget": "winget",
-			"nix":    "nix",
-		}
-		for pm, cmd := range winPMs {
-			if d.commandExists(cmd) {
-				packageManagers = append(packageManagers, pm)
-			}
+	platform.PackageManagers = nil
+	for _, name := range providers.Names() {
+		provider, ok := providers.Lookup(name)
+		if ok && platform.supportsProvider(provider) && d.commandExists(name) {
+			platform.PackageManagers = append(platform.PackageManagers, name)
 		}
 	}
+}
 
-	platform.PackageManagers = packageManagers
+func (p *Platform) supportsProvider(provider providers.Provider) bool {
+	family := p.OS
+	if family == "darwin" {
+		family = providers.MacOS
+	}
+	return provider.Supports(family) && (family != providers.Linux || len(provider.Distributions) == 0 || slices.Contains(provider.Distributions, p.Distribution))
 }
 
 // commandExists checks if a command exists in PATH
@@ -371,11 +340,8 @@ func isValidCommandName(cmd string) bool {
 func (p *Platform) GetRequiredPlugins() []string {
 	var plugins []string
 
-	// Add package manager plugins with priority-based selection
-	// Primary package managers are preferred over secondary ones
-	primaryPMs := p.getPrimaryPackageManagers()
-	for _, pm := range primaryPMs {
-		plugins = append(plugins, fmt.Sprintf("package-manager-%s", pm))
+	for _, provider := range p.getPrimaryPackageManagers() {
+		plugins = append(plugins, provider.Plugin)
 	}
 
 	// Add OS-specific plugins (only if they exist)
@@ -413,75 +379,21 @@ func (p *Platform) GetRequiredPlugins() []string {
 	return plugins
 }
 
-// getPrimaryPackageManagers returns the primary package managers for the platform
-// This prioritizes native package managers over third-party ones
-func (p *Platform) getPrimaryPackageManagers() []string {
-	// Define priority order for each OS
-	priorities := map[string][]string{
-		"linux": {
-			// Native package managers first
-			"apt", "dnf", "yum", "pacman", "zypper", "emerge", "apk",
-			// Universal package managers second
-			"flatpak", "snap", "appimage",
-		},
-		"darwin": {
-			"brew", // Homebrew is the de-facto standard on macOS
-			"port", "fink", "nix",
-		},
-		"windows": {
-			"winget", // Microsoft's official package manager
-			"choco", "scoop", "nix",
-		},
-	}
-
-	var result []string
-	seen := make(map[string]bool)
-
-	// Get priority order for current OS
-	order, ok := priorities[p.OS]
-	if !ok {
-		// If OS not in priorities, return all detected package managers
-		return p.PackageManagers
-	}
-
-	// Add package managers in priority order
-	foundNativePackageManager := false
-	for _, pm := range order {
-		for _, detected := range p.PackageManagers {
-			if pm == detected && !seen[pm] {
-				// Check if this is a universal package manager
-				isUniversal := pm == "flatpak" || pm == "snap" || pm == "appimage"
-
-				// For Linux, only include one native package manager, but allow all universal ones
-				// Mark it seen too, so the "remaining" pass below cannot re-add it
-				// (Fedora's yum alias would otherwise pull in package-manager-yum).
-				if p.OS == "linux" && !isUniversal && foundNativePackageManager {
-					seen[pm] = true
-					continue // Skip additional native package managers
-				}
-
-				result = append(result, pm)
-				seen[pm] = true
-
-				// Mark that we found a native package manager
-				if p.OS == "linux" && !isUniversal {
-					foundNativePackageManager = true
-				}
-			}
+// getPrimaryPackageManagers selects system providers whose tools were detected.
+// WithRole returns names in lexical order, which breaks priority ties.
+func (p *Platform) getPrimaryPackageManagers() []providers.Provider {
+	var selected []providers.Provider
+	for _, name := range providers.WithRole("system-packages") {
+		provider, ok := providers.Lookup(name)
+		if ok && p.supportsProvider(provider) && slices.Contains(p.PackageManagers, name) {
+			selected = append(selected, provider)
 		}
 	}
-
-	// Add any remaining detected package managers not in priority list
-	for _, pm := range p.PackageManagers {
-		if !seen[pm] {
-			result = append(result, pm)
-		}
-	}
-
-	return result
+	slices.SortStableFunc(selected, func(a, b providers.Provider) int { return cmp.Compare(a.Priority, b.Priority) })
+	return selected
 }
 
-// String returns a human-readable representation of the platform
+// String describes the detected platform.
 func (p *Platform) String() string {
 	if p.OS == "linux" {
 		return fmt.Sprintf("%s %s (%s %s)", p.Distribution, p.Version, p.OS, p.Architecture)

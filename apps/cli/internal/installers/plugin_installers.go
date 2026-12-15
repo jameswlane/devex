@@ -18,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -74,15 +75,9 @@ func GetAvailableInstallers(ctx context.Context) []string {
 
 // IsInstallerSupported checks if an installer method is supported on the current platform
 func IsInstallerSupported(ctx context.Context, method string) bool {
-	// In test mode, support common package managers for testing
 	if testMode {
-		supportedTestMethods := []string{"apt", "dnf", "pacman", "snap", "brew", "yum", "zypper"}
-		for _, supported := range supportedTestMethods {
-			if method == supported {
-				return true
-			}
-		}
-		return false
+		_, ok := providers.Lookup(method)
+		return ok
 	}
 
 	if pluginBootstrap == nil {
@@ -211,7 +206,7 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 	if p.pluginBootstrap == nil {
 		return nil, fmt.Errorf("plugin bootstrap not initialized")
 	}
-	if !HasInstalledQuery(p.method) {
+	if !HasInstalledQuery(p.context(), p.method, nil) {
 		return nil, nil
 	}
 
@@ -240,7 +235,7 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 // returns command unchanged; so does any command for methods without an
 // installed query.
 func (p *PluginBasedInstaller) WithoutPackages(command, probe string, absent []string) (string, error) {
-	if !HasInstalledQuery(p.method) || len(absent) == 0 {
+	if !HasInstalledQuery(p.context(), p.method, nil) || len(absent) == 0 {
 		return command, nil
 	}
 	probed, err := p.queryPackageNames(probe)
@@ -1093,17 +1088,39 @@ func ItemScopeForTesting(ctx context.Context) string {
 	return itemScope(ctx)
 }
 
-// HasInstalledQuery reports whether the package-manager plugin for method
-// answers a package-specific is-installed query. curlpipe answers only for
-// items that name an installed_binary. For every other method
-// PluginBasedInstaller.IsInstalled cannot tell whether the app is present.
-func HasInstalledQuery(method string) bool {
-	switch method {
-	case "apt", "appimage", "brew", "curlpipe", "deb", "dnf", "flatpak", "mas", "mise", "npm", "pacman", "pip", "pnpm", "rpm", "winget", "yum", "zypper":
-		return true
-	default:
+// HasInstalledQuery reports whether the plugin can probe this item. A
+// package-only operation has no provider section and passes nil.
+func HasInstalledQuery(ctx context.Context, method string, item map[string]any) bool {
+	info, ok := ProviderPluginInfo(ctx, method)
+	if !ok || !info.HasCommand(sdk.CommandIsInstalled) {
 		return false
 	}
+	binary, _ := item["installed_binary"].(string)
+	return !slices.Contains(info.Capabilities, sdk.CapabilityRequiresInstalledBinary) || strings.TrimSpace(binary) != ""
+}
+
+// ItemFromOperand asks the selected provider to prepare a catalog section.
+// A failed conversion must not silently become a different, generic item.
+func ItemFromOperand(ctx context.Context, method, operand string) (map[string]any, error) {
+	if pluginBootstrap == nil {
+		return nil, errors.New("plugin bootstrap not initialized")
+	}
+	req, err := buildPackageRequest(sdk.CommandItemFromOperand, []string{operand}, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := pluginBootstrap.RunPlugin(ctx, providers.PluginPrefix+method, req)
+	if err != nil {
+		return nil, fmt.Errorf("%s item-from-operand: %w", method, err)
+	}
+	if len(resp.Results) != 1 || resp.Results[0].Item != operand || resp.Results[0].Status != sdk.StatusPlanned {
+		return nil, fmt.Errorf("%s item-from-operand: expected one planned result for %q", method, operand)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(resp.Results[0].Data, &config); err != nil || len(config) == 0 {
+		return nil, fmt.Errorf("%s item-from-operand: expected a non-empty JSON object", method)
+	}
+	return config, nil
 }
 
 type packagesInstalledKey struct{}

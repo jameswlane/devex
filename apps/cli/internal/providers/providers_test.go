@@ -1,6 +1,7 @@
 package providers_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -22,6 +23,14 @@ func manifest(name, kind string, platforms []string, provides, roles, requires [
 }
 
 var _ = Describe("Providers from plugin manifests (#865)", func() {
+	It("retains registry distro constraints and priority after local discovery", func() {
+		var index sdk.RegistryResponse
+		Expect(json.Unmarshal([]byte(`{"data":{"plugins":[{"name":"package-manager-pm","platforms":["linux"],"priority":17,"supports":{"distributions":["fedora"]}}]}}`), &index)).To(Succeed())
+		installed := manifest("package-manager-pm", "", nil, []string{"pm"}, []string{"system-packages"}, nil)
+		provider := providers.Build(map[string]sdk.PluginMetadata{installed.Name: index.Data.Plugins[0]}, map[string]sdk.PluginMetadata{installed.Name: installed})["pm"]
+		Expect(provider.Distributions).To(Equal([]string{"fedora"}))
+		Expect(provider.Priority).To(Equal(17))
+	})
 	It("derives providers from package-manager manifests only", func() {
 		index := map[string]sdk.PluginMetadata{
 			"package-manager-fakepm": manifest("package-manager-fakepm", "package-manager", []string{"linux", "darwin"}, []string{"FakePM"}, []string{"system-packages"}, []string{"fakepm-cli"}),

@@ -8,8 +8,14 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -69,7 +75,68 @@ var _ = Describe("Add custom applications", func() {
 	baseArgs := []string{"mytool", "--custom", "--linux-method", "apt", "--linux-package", "mytool"}
 	with := func(extra ...string) []string { return append(append([]string{}, baseArgs...), extra...) }
 
-	It("round-trips an unknown tool with a complete cross-platform definition", func() {
+	// Run real plugin binaries for the cross-platform round trips. Preserve
+	// Go's build caches while the CLI and its plugins use a temporary profile.
+	buildEnv := os.Environ()
+	usePlugins := func(ctx context.Context, names ...string) {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		packages, err := testhelper.PackagesDir()
+		Expect(err).NotTo(HaveOccurred())
+		dir := filepath.Join(sdk.PathsForHome(settings.HomeDir).Data, "plugins")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		for _, name := range names {
+			cmd := exec.CommandContext(ctx, "go", "build", "-o", testhelper.Executable(dir, "devex-plugin-package-manager-"+name), ".")
+			cmd.Dir = filepath.Join(packages, "package-manager-"+name)
+			cmd.Env = buildEnv
+			out, err := cmd.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+		}
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		installers.InitializeWithPluginBootstrap(boot)
+	}
+
+	DescribeTable("dispatches a custom operand to a provider advertising item-from-operand", func(data string, valid bool) {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX fixture")
+		}
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		dir := filepath.Join(sdk.PathsForHome(settings.HomeDir).Data, "plugins")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		fixture := `#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"package-manager-apt","version":"1.0.0","api_version":2,"provides":["apt"],"commands":[{"name":"item-from-operand"}]}'
+ exit 0
+fi
+grep -q '"command":"item-from-operand"' "$2" || exit 1
+grep -q '"id":"mytool"' "$2" || exit 1
+echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' > "$4"
+`
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte(fixture), 0o700)).To(Succeed())
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		installers.InitializeWithPluginBootstrap(boot)
+		if !valid {
+			Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("expected a non-empty JSON object")))
+			Expect(toolPath()).NotTo(BeAnExistingFile())
+			return
+		}
+		Expect(execute(with("--yes")...)).To(Succeed())
+		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apps[0].Install[0].Packages()).To(Equal([]string{"provider-name"}))
+		Expect(apps[0].Install[0].Config).NotTo(HaveKey("options"))
+	}, Entry("persists the returned item", `{"packages":["provider-name"]}`, true),
+		Entry("rejects a malformed item without writing", `[]`, false))
+
+	It("rejects a custom provider that declares artifact downloads", func() {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"apt": {Capabilities: []string{sdk.CapabilityDownloadsArtifacts}}}))
+		Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("checksum verification")))
+		unchanged()
+	})
+
+	It("round-trips an unknown tool with a complete cross-platform definition", func(ctx SpecContext) {
+		usePlugins(ctx, "brew", "mise")
 		Expect(execute("mytool", "--custom", "--description", "Internal tool", "--category", "development",
 			"--linux-method", "apt", "--linux-package", "mytool", "--linux-pre-install", "mkdir -p $HOME/.mytool", "--linux-post-install", "mytool --version",
 			"--macos-method", "brew", "--macos-package", "acme/tap/mytool",
@@ -108,7 +175,8 @@ var _ = Describe("Add custom applications", func() {
 		Expect(result.Valid).To(BeTrue(), "%+v", result.Diagnostics)
 	})
 
-	It("supports cross-platform definitions", func() {
+	It("supports cross-platform definitions", func(ctx SpecContext) {
+		usePlugins(ctx, "mise")
 		Expect(execute("tool", "--custom", "--all-method", "mise", "--all-package", "tool@1.2", "--yes")).To(Succeed())
 		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
@@ -49,12 +50,11 @@ var _ = Describe("Catalog package arguments", func() {
 			installed, err := installer.IsInstalled(command)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(installed).To(BeTrue())
-			switch method {
-			case "apt", "brew", "deb", "dnf", "flatpak", "mas", "mise", "pip", "appimage", "winget", "zypper":
+			if _, firstParty := providers.Lookup(method); firstParty {
 				expectedProbeReq, probeErr := buildPackageRequest(sdk.CommandIsInstalled, wantPackages, wantOptions)
 				Expect(probeErr).NotTo(HaveOccurred())
 				Expect(executor.req).To(Equal(expectedProbeReq))
-			default:
+			} else {
 				// List-only methods skip the installed probe; the last call is the removal.
 				Expect(executor.req).To(Equal(expectedUninstallReq))
 			}

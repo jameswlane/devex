@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -326,14 +327,14 @@ var _ = Describe("Plugin installation discovery", func() {
 			Expect(installed).To(BeTrue())
 			Expect(executor.calls).To(BeZero())
 		},
-		Entry("apk plugin", "apk"),
+		Entry("list-only plugin", "list-only"),
 	)
 
 	It("allows removal when a list-only plugin's list operation would fail offline", func() {
 		executor := &recordingPluginExecutor{
 			err: errors.New("offline metadata failure"),
 		}
-		installer := &PluginBasedInstaller{method: "apk", pluginBootstrap: executor, ctx: context.Background()}
+		installer := &PluginBasedInstaller{method: "list-only", pluginBootstrap: executor, ctx: context.Background()}
 
 		// IsInstalled skips probe and treats package as present
 		installed, err := installer.IsInstalled("git")
@@ -345,7 +346,7 @@ var _ = Describe("Plugin installation discovery", func() {
 		executor.err = nil
 		err = installer.Uninstall("sudo remove -y git", nil)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(executor.name).To(Equal("package-manager-apk"))
+		Expect(executor.name).To(Equal("package-manager-list-only"))
 		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
 		Expect(itemIDs(executor.req)).To(Equal([]string{"git"}))
 	})
@@ -747,4 +748,15 @@ var _ = Describe("Structured provider item schema validation before dispatch (It
 		Expect(err).To(MatchError(ContainSubstring("exec: plugin not found")))
 		Expect(resp.Results).To(BeEmpty())
 	})
+})
+
+var _ = Describe("Installer support", func() {
+	It("supports only pinned providers in installer test mode", func() {
+		EnableTestMode()
+		DeferCleanup(DisableTestMode)
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "sample", Plugin: "package-manager-sample"}))
+		Expect(IsInstallerSupported(context.Background(), "sample")).To(BeTrue())
+		Expect(IsInstallerSupported(context.Background(), "apt")).To(BeFalse())
+	})
+
 })

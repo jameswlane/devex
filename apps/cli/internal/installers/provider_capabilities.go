@@ -89,7 +89,7 @@ func ProviderBatchPath(ctx context.Context, provider string) BatchPath {
 	if !slices.Contains(info.Schemas, "item") {
 		return BatchPackages
 	}
-	if slices.ContainsFunc(info.Commands, func(cmd sdk.PluginCommand) bool { return cmd.Name == sdk.CommandAddRepository }) {
+	if info.HasCommand(sdk.CommandAddRepository) {
 		return BatchItemsWithSources
 	}
 	return BatchItems

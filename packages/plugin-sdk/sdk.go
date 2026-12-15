@@ -537,8 +537,14 @@ func IsRoot() bool {
 	return os.Getuid() == 0
 }
 
+// PluginSupport describes the registry's platform-specific constraints.
+type PluginSupport struct {
+	Distributions []string `json:"distributions,omitempty"`
+}
+
 // PluginMetadata represents plugin metadata with path and platform information
 type PluginMetadata struct {
+	Supports PluginSupport `json:"supports,omitzero"`
 	PluginInfo
 	Path      string                    `json:"path"`
 	Platforms []string                  `json:"platforms,omitempty"` // Supported platforms (OS names)

@@ -186,6 +186,13 @@ func (m *MisePlugin) InitLogger(logger sdk.Logger) {
 func (m *MisePlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[MiseItem, MiseSettings](info)
 	prov.Handle(sdk.CommandEnsureInstalled, m.handleEnsureInstalled)
+	prov.HandleItemFromOperand(func(operand string) (any, error) {
+		spec, err := parseToolOperand(operand)
+		if err != nil {
+			return nil, err
+		}
+		return MiseItem{Tools: []MiseToolSpec{spec}}, nil
+	})
 	prov.Handle(sdk.CommandInstall, m.handleInstall)
 	prov.Handle(sdk.CommandUninstall, m.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, m.handleIsInstalled)

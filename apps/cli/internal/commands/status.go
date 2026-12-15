@@ -376,12 +376,9 @@ func resolveTrackedApp(repo types.Repository, settings config.CrossPlatformSetti
 	return resolved
 }
 
-// probeAppInstalled reports whether app is installed. Methods whose plugin
-// has no installed query, and curlpipe items that declare no
-// installed_binary, are unknown: an "unsupported" error rather than installed.
+// probeAppInstalled distinguishes an unsupported item from a failed probe.
 func probeAppInstalled(ctx context.Context, app types.AppConfig) (bool, error) {
-	binary, _ := app.ProviderConfig["installed_binary"].(string)
-	if !installers.HasInstalledQuery(app.InstallMethod) || (app.InstallMethod == "curlpipe" && binary == "") {
+	if !installers.HasInstalledQuery(ctx, app.InstallMethod, app.ProviderConfig) {
 		return false, &agentapi.Error{Category: "unsupported", Message: noInstalledCheckMessage(app.InstallMethod)}
 	}
 	installer := installers.GetInstaller(ctx, app.InstallMethod)

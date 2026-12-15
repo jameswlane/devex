@@ -29,6 +29,9 @@ const (
 	// lets the CLI prepare every app's sources in one call and send the
 	// combined install skip_update: true.
 	CommandAddRepository = "add-repository"
+	// CommandItemFromOperand converts a single package operand (the request
+	// item's ID) to a catalog provider section in the planned result's Data.
+	CommandItemFromOperand = "item-from-operand"
 )
 
 // Capabilities a plugin can declare in PluginInfo.Capabilities.
@@ -39,7 +42,18 @@ const (
 	// whose items each need their own request, such as one with a per-item
 	// install scope, leaves it out.
 	CapabilityBatchInstall = "batch-install"
+	// CapabilityDownloadsArtifacts marks providers whose items need download
+	// verification settings that a single package operand cannot express.
+	CapabilityDownloadsArtifacts = "downloads-artifacts"
+	// CapabilityRequiresInstalledBinary means is-installed can only check
+	// items that supply a non-empty installed_binary.
+	CapabilityRequiresInstalledBinary = "requires-installed-binary"
 )
+
+// HasCommand reports whether the plugin advertises a command in --plugin-info.
+func (info PluginInfo) HasCommand(name string) bool {
+	return slices.ContainsFunc(info.Commands, func(cmd PluginCommand) bool { return cmd.Name == name })
+}
 
 // Request is the structured JSON payload sent from the CLI to a plugin via --request.
 type Request struct {
