@@ -123,6 +123,11 @@ type TemplatePlanner struct {
 	// default directories are searched only when LookPath is also nil, keeping
 	// injected LookPath overrides hermetic.
 	SystemBinaryDirs []string
+	// AppBinary returns the executable that shows a catalog app is installed
+	// (its verify.binary), or "" when it has none. A provider's tool that a
+	// template does not install itself is planned only when its binary is
+	// missing, as catalog installs skip an installed app.
+	AppBinary func(name string) string
 }
 
 type PlanOptions struct {
@@ -227,6 +232,15 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 			return nil, nil, fmt.Errorf("failed to plan step '%s': %w", step.ID, err)
 		}
 		planned = append(planned, plannedStep)
+	}
+
+	if opts.Action == LifecycleInstall {
+		var skipped []SkippedStep
+		planned, skipped, err = p.addProviderRequirements(ctx, steps, planned, evalCtx, opts.ValidatePlugins)
+		if err != nil {
+			return nil, nil, err
+		}
+		skippedSteps = append(skippedSteps, skipped...)
 	}
 
 	planned = pruneSkippedDependencies(planned)
@@ -558,6 +572,195 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 	return result, nil
 }
 
+// addProviderRequirements makes each install app step wait for the tool its
+// provider requires (mise before mise tools, Docker before containers), as
+// the provider plugin's manifest `requires` lists them, the way catalog plans
+// do. A step that installs the tool, as a catalog app of that name or as the
+// provider plugin's ensure-installed step, satisfies the requirement. When
+// the template declares such a step, it owns the tool: the app step waits for
+// it when it is planned, and nothing is added when its condition leaves it
+// out (Docker Desktop on macOS stays the user's choice). When the template
+// declares none, the tool is added from the catalog as a new step; one with
+// no install option for this host, or already installed, is reported as
+// skipped, and the app step runs without it.
+func (p *TemplatePlanner) addProviderRequirements(ctx context.Context, declared []TemplateStepSpec, planned []PlannedStep, evalCtx EvaluationContext, validatePlugins bool) ([]PlannedStep, []SkippedStep, error) {
+	var skipped []SkippedStep
+	unavailable := map[string]bool{}
+	// planned grows while it is walked, so added tools get their own
+	// requirements (pnpm needs Node.js, which may need mise).
+	for i := 0; i < len(planned); i++ {
+		step := planned[i]
+		if step.Type != StepTypeApp || step.App == nil {
+			continue
+		}
+		provider := strings.TrimSpace(step.App.InstallMethod)
+		for _, tool := range types.ProviderRequirements(provider) {
+			if strings.EqualFold(strings.TrimSpace(tool), strings.TrimSpace(step.App.Name)) {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSpace(tool))
+			if unavailable[key] {
+				continue
+			}
+			providers := providerToolSteps(planned, i, tool, provider)
+			if slices.ContainsFunc(providers, func(id string) bool { return dependsOn(planned, step.ID, id) }) {
+				continue
+			}
+			// A provider that already waits for this step can't run before it.
+			providers = slices.DeleteFunc(providers, func(id string) bool { return dependsOn(planned, id, step.ID) })
+			if len(providers) == 0 {
+				if declaresProviderTool(declared, step.ID, tool, provider) {
+					continue
+				}
+				added, err := p.planRequiredTool(ctx, planned, tool, step, evalCtx, validatePlugins)
+				if err != nil {
+					var skip skippedStepError
+					if errors.As(err, &skip) {
+						unavailable[key] = true
+						skipped = append(skipped, SkippedStep{ID: added.ID, Reason: skip.reason})
+						continue
+					}
+					return nil, nil, fmt.Errorf("failed to plan %s, which step '%s' needs for %s: %w", tool, step.ID, provider, err)
+				}
+				planned = append(planned, added)
+				providers = []string{added.ID}
+			}
+			if len(providers) > 0 {
+				planned[i].DependsOn = append(planned[i].DependsOn, providers[0])
+			}
+		}
+	}
+	return planned, skipped, nil
+}
+
+// providesTool reports whether a step installs tool for provider: an app
+// step for the catalog app tool (by name or slug, so ref: node-js counts for
+// Node.js) that installs rather than removes it, or provider's own plugin
+// running ensure-installed when tool is that provider's tool (mise for mise).
+func providesTool(app, plugin, command, tool, provider string) bool {
+	installs := command == "" || command == "install" || command == sdk.CommandEnsureInstalled
+	if app != "" && installs && types.AppSlug(app) == types.AppSlug(tool) {
+		return true
+	}
+	return command == sdk.CommandEnsureInstalled && strings.TrimSpace(plugin) == "package-manager-"+provider &&
+		types.AppSlug(tool) == types.AppSlug(provider)
+}
+
+// providerToolSteps returns the IDs of planned steps, other than
+// planned[self], that install tool for provider.
+func providerToolSteps(planned []PlannedStep, self int, tool, provider string) []string {
+	var ids []string
+	for j, other := range planned {
+		if j == self {
+			continue
+		}
+		app := ""
+		if other.Type == StepTypeApp && other.App != nil {
+			app = other.App.Name
+		}
+		if providesTool(app, other.Request.Plugin, other.Request.Command, tool, provider) {
+			ids = append(ids, other.ID)
+		}
+	}
+	return ids
+}
+
+// declaresProviderTool reports whether a template step other than self
+// installs tool for provider, whether or not its condition planned it.
+func declaresProviderTool(declared []TemplateStepSpec, self, tool, provider string) bool {
+	for _, other := range declared {
+		if other.ID == self {
+			continue
+		}
+		if other.App != nil && providesTool(declaredAppName(other.App), "", other.App.Command, tool, provider) {
+			return true
+		}
+		if other.Plugin != nil && providesTool("", other.Plugin.Name, other.Plugin.Command, tool, provider) {
+			return true
+		}
+	}
+	return false
+}
+
+// declaredAppName names the app a template app step installs, with
+// planAppStep's precedence: ref, then definition, then name.
+func declaredAppName(action *TemplateAppAction) string {
+	switch {
+	case action.Ref != "":
+		return action.Ref
+	case action.App != nil:
+		return action.App.Name
+	default:
+		return action.Name
+	}
+}
+
+// dependsOn reports whether step from waits for step to, directly or through
+// other planned steps.
+func dependsOn(planned []PlannedStep, from, to string) bool {
+	byID := make(map[string][]string, len(planned))
+	for _, step := range planned {
+		byID[step.ID] = step.DependsOn
+	}
+	seen := map[string]bool{}
+	queue := append([]string(nil), byID[from]...)
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == to {
+			return true
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		queue = append(queue, byID[id]...)
+	}
+	return false
+}
+
+// commandNamePattern matches an executable name command_exists can probe.
+var commandNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+
+// planRequiredTool plans tool from the catalog as an install step for
+// dependent's provider. It returns the step with its ID set even when the
+// error reports that the tool was skipped.
+func (p *TemplatePlanner) planRequiredTool(ctx context.Context, planned []PlannedStep, tool string, dependent PlannedStep, evalCtx EvaluationContext, validatePlugins bool) (PlannedStep, error) {
+	base := "requires-" + types.AppSlug(tool)
+	id := base
+	for n := 2; slices.ContainsFunc(planned, func(other PlannedStep) bool { return other.ID == id }); n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	if p.AppResolver == nil {
+		return PlannedStep{ID: id}, skippedStepError{reason: fmt.Sprintf("no catalog to install %s from", tool)}
+	}
+	if p.AppBinary != nil {
+		name := tool
+		if resolved, err := p.AppResolver.ResolveTemplateApp(tool); err == nil && resolved != nil && resolved.Name != "" {
+			name = resolved.Name
+		}
+		if binary := strings.TrimSpace(p.AppBinary(name)); commandNamePattern.MatchString(binary) {
+			installed, err := EvaluateCondition(fmt.Sprintf("command_exists(%q)", binary), evalCtx)
+			if err != nil {
+				return PlannedStep{ID: id}, err
+			}
+			if installed {
+				return PlannedStep{ID: id}, skippedStepError{reason: fmt.Sprintf("%s is already installed", name)}
+			}
+		}
+	}
+	spec := TemplateStepSpec{
+		ID:          id,
+		Order:       dependent.Order,
+		Idempotent:  true,
+		Description: fmt.Sprintf("Install %s, which the %s provider needs", tool, dependent.App.InstallMethod),
+		App:         &TemplateAppAction{Ref: tool, Optional: true},
+	}
+	added, err := p.planStep(ctx, spec, evalCtx, validatePlugins)
+	added.ID = id
+	return added, err
+}
+
 // StepProvider returns the package-manager provider name for step when it
 // dispatches a package-manager-* plugin, or "" otherwise.
 func StepProvider(step PlannedStep) string {
@@ -587,7 +790,9 @@ func IsStructuredCatalogCommand(command string) bool {
 // IsStructuredCatalogStep reports whether step dispatches a structured
 // catalog-backed provider item whose payload comes from step.App.ProviderConfig.
 func IsStructuredCatalogStep(ctx context.Context, step PlannedStep, hasItemSchema func(context.Context, string) bool) bool {
-	if step.App == nil || !IsStructuredCatalogCommand(step.Request.Command) {
+	// A plugin-method app's install_command is the whole plugin step; its
+	// config is not an item for that plugin (mise's ensure-installed).
+	if step.App == nil || step.App.InstallMethod == types.InstallMethodPlugin || !IsStructuredCatalogCommand(step.Request.Command) {
 		return false
 	}
 	opt := types.InstallOption{Provider: StepProvider(step), Config: step.App.ProviderConfig}

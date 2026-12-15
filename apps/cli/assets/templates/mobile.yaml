@@ -61,19 +61,8 @@ inputs:
     validation: *version
 lifecycle:
   install:
-    - id: mise
-      order: 10
-      description: Install mise, which pins Node.js, the JDK and Flutter
-      if: |-
-        contains(inputs.targets, "react-native") || contains(inputs.targets, "flutter")
-        || contains(inputs.targets, "android")
-      plugin:
-        name: package-manager-mise
-        command: ensure-installed
     - id: node
       order: 20
-      depends_on:
-        - mise
       if: contains(inputs.targets, "react-native")
       app:
         name: Node.js
@@ -90,8 +79,6 @@ lifecycle:
             tool: node
     - id: java
       order: 30
-      depends_on:
-        - mise
       if: contains(inputs.targets, "react-native") || contains(inputs.targets, "android")
       app:
         name: Java JDK
@@ -108,8 +95,6 @@ lifecycle:
             tool: java
     - id: flutter
       order: 40
-      depends_on:
-        - mise
       if: contains(inputs.targets, "flutter")
       app:
         name: Flutter

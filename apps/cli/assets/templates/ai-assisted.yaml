@@ -64,21 +64,6 @@ inputs:
         value: strict
 lifecycle:
   install:
-    - id: mise
-      order: 5
-      description: Install mise, which the mise-based agents need before `devex install` runs
-      if: |-
-        (platform("linux") && (contains(inputs.agents, "codex")
-        || contains(inputs.agents, "gemini-cli") || contains(inputs.agents, "goose")
-        || contains(inputs.agents, "aider")))
-        || (platform("darwin") && (contains(inputs.agents, "gemini-cli")
-        || contains(inputs.agents, "aider")))
-        || (platform("windows") && (contains(inputs.agents, "codex")
-        || contains(inputs.agents, "gemini-cli") || contains(inputs.agents, "aider")
-        || contains(inputs.agents, "kimi-code")))
-      plugin:
-        name: package-manager-mise
-        command: ensure-installed
     # `devex install` resolves each agent from the catalog, so it also installs
     # the agent's Linux sandbox prerequisites (Bubblewrap, socat), mise when the
     # agent needs it, and the agent's user-scope installer settings.
@@ -99,8 +84,6 @@ lifecycle:
           metadata:
             agent_id: claude
     - id: codex
-      depends_on:
-        - mise
       order: 20
       description: Install Codex CLI and its sandbox prerequisites from the DevEx catalog
       if: contains(inputs.agents, "codex")
@@ -117,8 +100,6 @@ lifecycle:
           metadata:
             agent_id: codex
     - id: gemini-cli
-      depends_on:
-        - mise
       order: 30
       description: Install Gemini CLI and its sandbox prerequisites from the DevEx catalog
       if: contains(inputs.agents, "gemini-cli")
@@ -167,8 +148,6 @@ lifecycle:
           metadata:
             agent_id: opencode
     - id: goose
-      depends_on:
-        - mise
       order: 60
       description: Install Goose and its sandbox prerequisites from the DevEx catalog
       if: contains(inputs.agents, "goose") && !platform("windows")
@@ -185,8 +164,6 @@ lifecycle:
           metadata:
             agent_id: goose
     - id: aider
-      depends_on:
-        - mise
       order: 70
       description: Install Aider and its sandbox prerequisites from the DevEx catalog
       if: contains(inputs.agents, "aider")
@@ -203,8 +180,6 @@ lifecycle:
           metadata:
             agent_id: aider
     - id: kimi-code
-      depends_on:
-        - mise
       order: 80
       description: Install Kimi Code and its sandbox prerequisites from the DevEx catalog
       if: contains(inputs.agents, "kimi-code")

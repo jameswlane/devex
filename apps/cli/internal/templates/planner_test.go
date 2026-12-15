@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -24,7 +25,16 @@ type testAppResolver struct {
 }
 
 func (r testAppResolver) ResolveTemplateApp(ref string) (*types.AppConfig, error) {
-	return r.apps[ref], nil
+	if app, ok := r.apps[ref]; ok {
+		return app, nil
+	}
+	// The catalog matches names case-insensitively (provider requires say docker).
+	for name, app := range r.apps {
+		if strings.EqualFold(name, ref) {
+			return app, nil
+		}
+	}
+	return nil, nil
 }
 
 var _ = Describe("Template Runtime Planner", func() {

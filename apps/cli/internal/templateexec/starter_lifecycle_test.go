@@ -58,8 +58,12 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 		}
 		planWith = func(id string, action templates.LifecycleAction, goos string, answers []string, known map[string]templates.ResourceDeclaration) templates.ExecutionPlan {
 			planner := templates.TemplatePlanner{
-				Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
-				AppResolver:     staticAppResolver{"Docker": dockerApp},
+				Manager: templates.NewTemplateManager(GinkgoT().TempDir()),
+				AppResolver: staticAppResolver{"Docker": dockerApp, "mise": {
+					BaseConfig:     types.BaseConfig{Name: "mise", Category: "Development Tools"},
+					InstallMethod:  types.InstallMethodPlugin,
+					InstallCommand: "package-manager-mise ensure-installed",
+				}},
 				PluginAvailable: func(context.Context, string) bool { return true },
 				System:          map[string]string{"os": goos},
 				LookPath:        lookPath,

@@ -102,20 +102,8 @@ lifecycle:
         command: ensure-installed
         args:
           - --add-user
-    - id: mise
-      order: 20
-      description: Install mise, which pins every command-line tool below
-      if: |-
-        contains(inputs.tools, "kubectl") || contains(inputs.tools, "helm") || contains(inputs.tools, "kind")
-        || contains(inputs.tools, "terraform") || contains(inputs.tools, "opentofu")
-        || contains(inputs.tools, "awscli")
-      plugin:
-        name: package-manager-mise
-        command: ensure-installed
     - id: kubectl
       order: 30
-      depends_on:
-        - mise
       if: contains(inputs.tools, "kubectl")
       app:
         name: kubectl
@@ -132,8 +120,6 @@ lifecycle:
             tool: kubectl
     - id: helm
       order: 40
-      depends_on:
-        - mise
       if: contains(inputs.tools, "helm")
       app:
         name: Helm
@@ -150,8 +136,6 @@ lifecycle:
             tool: helm
     - id: kind
       order: 50
-      depends_on:
-        - mise
       if: contains(inputs.tools, "kind")
       app:
         name: kind
@@ -168,8 +152,6 @@ lifecycle:
             tool: kind
     - id: terraform
       order: 60
-      depends_on:
-        - mise
       if: contains(inputs.tools, "terraform")
       app:
         name: Terraform
@@ -186,8 +168,6 @@ lifecycle:
             tool: terraform
     - id: opentofu
       order: 70
-      depends_on:
-        - mise
       if: contains(inputs.tools, "opentofu")
       app:
         name: OpenTofu
@@ -204,8 +184,6 @@ lifecycle:
             tool: opentofu
     - id: awscli
       order: 80
-      depends_on:
-        - mise
       if: contains(inputs.tools, "awscli")
       app:
         name: AWS CLI

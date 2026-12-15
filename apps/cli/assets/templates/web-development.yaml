@@ -32,16 +32,8 @@ inputs:
       message: Versions must start with a digit, then letters, numbers, dots, plus signs, underscores, or hyphens.
 lifecycle:
   install:
-    - id: mise
-      order: 10
-      description: Install mise, which pins Node.js
-      plugin:
-        name: package-manager-mise
-        command: ensure-installed
     - id: node
       order: 20
-      depends_on:
-        - mise
       app:
         name: Node.js
         category: development
