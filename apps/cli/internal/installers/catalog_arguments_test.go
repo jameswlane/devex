@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
@@ -46,15 +47,18 @@ var _ = Describe("Catalog package arguments", func() {
 			Expect(buildErr).NotTo(HaveOccurred())
 			Expect(executor.req).To(Equal(expectedUninstallReq))
 
+			_, firstParty := providers.Lookup(method)
+			if !firstParty {
+				DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{method: {}}))
+			}
 			installed, err := installer.IsInstalled(command)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(installed).To(BeTrue())
-			switch method {
-			case "apt", "brew", "deb", "dnf", "flatpak", "mas", "mise", "pip", "appimage", "winget", "zypper":
+			if firstParty {
 				expectedProbeReq, probeErr := buildPackageRequest(sdk.CommandIsInstalled, wantPackages, wantOptions)
 				Expect(probeErr).NotTo(HaveOccurred())
 				Expect(executor.req).To(Equal(expectedProbeReq))
-			default:
+			} else {
 				// List-only methods skip the installed probe; the last call is the removal.
 				Expect(executor.req).To(Equal(expectedUninstallReq))
 			}
@@ -74,6 +78,7 @@ var _ = Describe("Catalog package arguments", func() {
 		Entry("mise aqua backend spec", "mise", "aqua:aaif-goose/goose@latest", []string{"aqua:aaif-goose/goose@latest"}),
 		Entry("mise scoped npm backend spec", "mise", "npm:@google/gemini-cli@1.2.3", []string{"npm:@google/gemini-cli@1.2.3"}),
 		Entry("mise pipx backend spec with option", "mise", "pipx:aider-chat[python=3.12]@latest", []string{"pipx:aider-chat[python=3.12]@latest"}),
+		Entry("named container", "docker", "docker run -d --name postgres16 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16", []string{"--name=postgres16", "postgres:16"}),
 		Entry("container tag", "docker", "mysql:8.4", []string{"mysql:8.4"}),
 		Entry("qualified package", "emerge", "app-editors/neovim", []string{"app-editors/neovim"}),
 		Entry("App Store app ID", "mas", "497799835", []string{"497799835"}),

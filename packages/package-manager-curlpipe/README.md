@@ -64,6 +64,8 @@ A release archive needs an HTTPS `github.com` URL, an absolute `destination`, an
 
 On `devex upgrade`, an unpinned script is re-run, whether or not its binary is present. A pinned item is reinstalled only when its catalog pin changed or was never recorded. Without `installed_binary`, a pinned item counts as installed only when DevEx recorded its pin. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
 
+In `--plugin-info`, this plugin declares the `downloads-artifacts` and `requires-installed-binary` capabilities: `devex add --custom` rejects `curlpipe` (write the YAML entry directly so URL and verification settings are explicit), and `devex status` only runs `is-installed` on items that set `installed_binary` (reporting `unknown` otherwise).
+
 ## 🔧 Configuration
 
 This plugin owns its configuration schema. Read it with:

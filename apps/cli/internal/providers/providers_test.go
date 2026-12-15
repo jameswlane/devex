@@ -1,6 +1,7 @@
 package providers_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -22,6 +23,14 @@ func manifest(name, kind string, platforms []string, provides, roles, requires [
 }
 
 var _ = Describe("Providers from plugin manifests (#865)", func() {
+	It("retains registry distro constraints and priority after local discovery", func() {
+		var index sdk.RegistryResponse
+		Expect(json.Unmarshal([]byte(`{"data":{"plugins":[{"name":"package-manager-pm","platforms":["linux"],"priority":17,"supports":{"distributions":["FeDoRa"]}}]}}`), &index)).To(Succeed())
+		installed := manifest("package-manager-pm", "", nil, []string{"pm"}, []string{"system-packages"}, nil)
+		provider := providers.Build(map[string]sdk.PluginMetadata{installed.Name: index.Data.Plugins[0]}, map[string]sdk.PluginMetadata{installed.Name: installed})["pm"]
+		Expect(provider.Distributions).To(Equal([]string{"fedora"}))
+		Expect(provider.Priority).To(Equal(17))
+	})
 	It("derives providers from package-manager manifests only", func() {
 		index := map[string]sdk.PluginMetadata{
 			"package-manager-fakepm": manifest("package-manager-fakepm", "package-manager", []string{"linux", "darwin"}, []string{"FakePM"}, []string{"system-packages"}, []string{"fakepm-cli"}),
@@ -92,6 +101,31 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 		Expect(providers.HasRole("fakepm", "System-Packages")).To(BeTrue())
 		Expect(providers.WithRole("system-packages")).To(Equal([]string{"fakepm"}))
 		Expect(calls).To(Equal(1))
+	})
+
+	Describe("installed provider listings", func() {
+		BeforeEach(func() {
+			providers.SetIndex(nil)
+			providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+				return map[string]sdk.PluginMetadata{
+					"package-manager-local": manifest("package-manager-local", "", nil, []string{"local"}, []string{"system-packages"}, nil),
+				}, nil
+			})
+			DeferCleanup(func() { providers.SetInstalledLoader(nil) })
+			DeferCleanup(func() { providers.SetIndex(nil) })
+		})
+
+		It("lists installed names before any lookup offline", func() {
+			Expect(providers.Names()).To(Equal([]string{"local"}))
+			Expect(providers.Known()).To(BeTrue())
+		})
+
+		It("combines local and indexed providers of the same role", func() {
+			providers.SetIndex(map[string]sdk.PluginMetadata{
+				"package-manager-indexed": manifest("package-manager-indexed", "", nil, []string{"indexed"}, []string{"system-packages"}, nil),
+			})
+			Expect(providers.WithRole("system-packages")).To(Equal([]string{"indexed", "local"}))
+		})
 	})
 
 	It("reads installed manifests only when the index does not declare a provider, and only once", func() {

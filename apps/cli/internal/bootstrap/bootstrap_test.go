@@ -215,7 +215,10 @@ var _ = Describe("PluginBootstrap", func() {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/registry":
-					_ = json.NewEncoder(w).Encode(sdk.PluginRegistry{Plugins: map[string]sdk.PluginMetadata{"package-manager-apt": {}}})
+					_ = json.NewEncoder(w).Encode(sdk.PluginRegistry{Plugins: map[string]sdk.PluginMetadata{"package-manager-apt": {
+						PluginInfo: sdk.PluginInfo{Provides: []string{"apt"}, Roles: []string{"system-packages"}},
+						Platforms:  []string{"linux"},
+					}}})
 				case "/api/v1/plugins/package-manager-apt":
 					aptRequests.Add(1)
 					w.WriteHeader(http.StatusInternalServerError)
@@ -226,6 +229,8 @@ var _ = Describe("PluginBootstrap", func() {
 			}))
 			defer server.Close()
 			GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", server.URL)
+			bootstrap.ReloadProvidersForTesting()
+			DeferCleanup(bootstrap.ReloadProvidersForTesting)
 			pb, err := bootstrap.NewPluginBootstrap(false)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pb.Initialize(ctx)).To(Succeed())

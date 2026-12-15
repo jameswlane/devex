@@ -18,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -32,6 +33,13 @@ var testMode bool
 func InitializeWithPluginBootstrap(pb *bootstrap.PluginBootstrap) {
 	pluginBootstrap = pb
 	log.Debug("Installer system initialized with plugin bootstrap")
+}
+
+// SetPluginBootstrapForTesting restores the previous bootstrap on cleanup.
+func SetPluginBootstrapForTesting(pb *bootstrap.PluginBootstrap) func() {
+	previous := pluginBootstrap
+	InitializeWithPluginBootstrap(pb)
+	return func() { InitializeWithPluginBootstrap(previous) }
 }
 
 // EnableTestMode enables test mode with mock installers
@@ -74,15 +82,9 @@ func GetAvailableInstallers(ctx context.Context) []string {
 
 // IsInstallerSupported checks if an installer method is supported on the current platform
 func IsInstallerSupported(ctx context.Context, method string) bool {
-	// In test mode, support common package managers for testing
 	if testMode {
-		supportedTestMethods := []string{"apt", "dnf", "pacman", "snap", "brew", "yum", "zypper"}
-		for _, supported := range supportedTestMethods {
-			if method == supported {
-				return true
-			}
-		}
-		return false
+		_, ok := providers.Lookup(method)
+		return ok
 	}
 
 	if pluginBootstrap == nil {
@@ -211,7 +213,11 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 	if p.pluginBootstrap == nil {
 		return nil, fmt.Errorf("plugin bootstrap not initialized")
 	}
-	if !HasInstalledQuery(p.method) {
+	supported, err := hasInstalledQuery(p.context(), p.pluginBootstrap, p.method, nil)
+	if err != nil {
+		return nil, err
+	}
+	if !supported {
 		return nil, nil
 	}
 
@@ -240,7 +246,14 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 // returns command unchanged; so does any command for methods without an
 // installed query.
 func (p *PluginBasedInstaller) WithoutPackages(command, probe string, absent []string) (string, error) {
-	if !HasInstalledQuery(p.method) || len(absent) == 0 {
+	if len(absent) == 0 {
+		return command, nil
+	}
+	supported, err := hasInstalledQuery(p.context(), p.pluginBootstrap, p.method, nil)
+	if err != nil {
+		return "", err
+	}
+	if !supported {
 		return command, nil
 	}
 	probed, err := p.queryPackageNames(probe)
@@ -368,11 +381,7 @@ func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]strin
 			return nil, nil, err
 		}
 	}
-	var options []string
-	if p.method == "zypper" || p.method == "winget" {
-		options = request.Options
-	}
-	return packages, options, nil
+	return packages, packageSelectors(request.Options), nil
 }
 
 // BuildProviderItem marshals a protocol v2 request item from an application's
@@ -412,8 +421,8 @@ func SetProviderRequestRunnerForTesting(fn func(context.Context, string, sdk.Req
 }
 
 type pluginSchemaSource interface {
+	installedPluginSource
 	Schemas() *pluginschema.Store
-	InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata
 }
 
 type pluginSettingsSource interface {
@@ -952,10 +961,21 @@ func (p *PluginBasedInstaller) executeQuietly(pluginName string, req sdk.Request
 	return p.pluginBootstrap.RunPlugin(p.context(), pluginName, req)
 }
 
-// catalogPackageArguments returns identifiers for removal and discovery; only
-// Zypper's --type selection and winget's --scope are meaningful outside
-// installation. A machine-scope winget package is then checked and removed at
-// the same system scope that installed it.
+// packageSelectors keeps only options that identify the installed target.
+// ResolvePackageInstall validates and normalizes each method's flags first.
+func packageSelectors(options []string) []string {
+	var selectors []string
+	for _, option := range options {
+		key, _, _ := strings.Cut(option, "=")
+		switch key {
+		case "--type", "--scope", "--name":
+			selectors = append(selectors, option)
+		}
+	}
+	return selectors
+}
+
+// catalogPackageArguments returns identifiers for removal and discovery.
 func catalogPackageArguments(method, command string) ([]string, error) {
 	if method == "script" || method == "curlpipe" {
 		parts := strings.Fields(command)
@@ -971,10 +991,7 @@ func catalogPackageArguments(method, command string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if method == "zypper" || method == "winget" {
-		return append(request.Options, request.Packages...), nil
-	}
-	return request.Packages, nil
+	return append(packageSelectors(request.Options), request.Packages...), nil
 }
 
 // runPluginCommand runs a plugin install method command, such as
@@ -1093,17 +1110,46 @@ func ItemScopeForTesting(ctx context.Context) string {
 	return itemScope(ctx)
 }
 
-// HasInstalledQuery reports whether the package-manager plugin for method
-// answers a package-specific is-installed query. curlpipe answers only for
-// items that name an installed_binary. For every other method
-// PluginBasedInstaller.IsInstalled cannot tell whether the app is present.
-func HasInstalledQuery(method string) bool {
-	switch method {
-	case "apt", "appimage", "brew", "curlpipe", "deb", "dnf", "flatpak", "mas", "mise", "npm", "pacman", "pip", "pnpm", "rpm", "winget", "yum", "zypper":
-		return true
-	default:
-		return false
+// HasInstalledQuery reports whether the plugin can probe this item. A
+// package-only operation has no provider section and passes nil.
+func HasInstalledQuery(ctx context.Context, method string, item map[string]any) (bool, error) {
+	return hasInstalledQuery(ctx, nil, method, item)
+}
+
+func hasInstalledQuery(ctx context.Context, executor pluginExecutor, method string, item map[string]any) (bool, error) {
+	if config.IsBuiltinInstallMethod(method) {
+		return false, nil
 	}
+	info, err := providerPluginInfo(ctx, executor, method)
+	if err != nil || !info.HasCommand(sdk.CommandIsInstalled) {
+		return false, err
+	}
+	binary, _ := item["installed_binary"].(string)
+	return !slices.Contains(info.Capabilities, sdk.CapabilityRequiresInstalledBinary) || strings.TrimSpace(binary) != "", nil
+}
+
+// ItemFromOperand asks the selected provider to prepare a catalog section.
+// A failed conversion must not silently become a different, generic item.
+func ItemFromOperand(ctx context.Context, method, operand string) (map[string]any, error) {
+	if pluginBootstrap == nil {
+		return nil, errors.New("plugin bootstrap not initialized")
+	}
+	req, err := buildPackageRequest(sdk.CommandItemFromOperand, []string{operand}, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := pluginBootstrap.RunPlugin(ctx, providers.PluginPrefix+method, req)
+	if err != nil {
+		return nil, fmt.Errorf("%s item-from-operand: %w", method, err)
+	}
+	if len(resp.Results) != 1 || resp.Results[0].Item != operand || resp.Results[0].Status != sdk.StatusPlanned {
+		return nil, fmt.Errorf("%s item-from-operand: expected one planned result for %q", method, operand)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(resp.Results[0].Data, &config); err != nil || len(config) == 0 {
+		return nil, fmt.Errorf("%s item-from-operand: expected a non-empty JSON object", method)
+	}
+	return config, nil
 }
 
 type packagesInstalledKey struct{}

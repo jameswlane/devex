@@ -107,9 +107,19 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 					return err
 				}
 			}
-			// Adding configuration never requires a plugin runtime. Keep failed
-			// validation and cancelled previews free of plugin-state mutations.
+			// Only --custom needs plugin commands. Let the selected provider
+			// load on demand without bootstrapping unrelated plugins.
 			if cmd.Name() == "add" {
+				if custom, _ := cmd.Flags().GetBool("custom"); custom {
+					skip := viper.GetBool("offline") || viper.GetBool("skip-plugin-download") || viper.GetBool("dry-run")
+					plugins, err := bootstrap.NewPluginBootstrap(skip)
+					if err != nil {
+						return err
+					}
+					plugins.SetPluginSettings(settings.Plugins)
+					runtime.pluginBootstrap = plugins
+					installers.InitializeWithPluginBootstrap(plugins)
+				}
 				return nil
 			}
 			// Even offline bootstrap can create plugin state or execute local plugins.

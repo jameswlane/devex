@@ -69,7 +69,9 @@ var _ = Describe("Plugin bootstrap failure modes", func() {
 		dirs := sandbox.paths(home, overrides)
 		output, err := sandbox.run(home, sandbox.binary, 45*time.Second, overrides, "status", "--all", "--no-tui", "--verbose")
 		Expect(err).NotTo(HaveOccurred(), "registry failure should degrade successfully:\n%s", output)
-		Expect(output).To(ContainSubstring("Failed to download plugin package-manager-"+nativeMethod()), "unreachable registry must produce a clear download diagnostic")
+		// No provider manifest is known without the registry, so startup does not
+		// guess a package-manager plugin; the desktop and tool plugins still report.
+		Expect(output).To(ContainSubstring("Failed to download plugin "), "unreachable registry must produce a clear download diagnostic")
 		Expect(output).To(ContainSubstring("127.0.0.1:1"), "registry diagnostic must identify the unreachable endpoint")
 		Expect(output).To(ContainSubstring("No applications to check"), "status must remain usable after download failure")
 		entries, readErr := os.ReadDir(dirs.Plugins())

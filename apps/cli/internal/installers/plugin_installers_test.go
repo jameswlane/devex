@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -50,7 +51,34 @@ func itemIDs(req sdk.Request) []string {
 	return ids
 }
 
+type localManifestExecutor struct{ recordingPluginExecutor }
+
+func (*localManifestExecutor) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
+	return map[string]sdk.PluginMetadata{
+		"package-manager-local": {PluginInfo: sdk.PluginInfo{Name: "package-manager-local", APIVersion: sdk.APIVersion, Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}}}},
+	}
+}
+
 var _ = Describe("Plugin installation discovery", func() {
+	It("never counts a package as installed when plugin information is unavailable", func() {
+		DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: &recordingPluginExecutor{}}
+		present, err := installer.IsInstalled("git")
+		Expect(present).To(BeFalse())
+		Expect(err).To(MatchError(ContainSubstring("package-manager-apt")))
+	})
+
+	It("uses the installer executor's installed manifest to query a local plugin", func() {
+		DeferCleanup(SetProviderPluginInfoForTesting(nil))
+		executor := &localManifestExecutor{}
+		executor.resp = sdk.Response{Results: []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}}
+		installer := &PluginBasedInstaller{method: "local", pluginBootstrap: executor}
+		missing, err := installer.MissingPackages("git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(missing).To(Equal([]string{"git"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+	})
+
 	It("forwards structured Docker Desktop cask items for install and uninstall", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: executor, ctx: context.Background()}
@@ -317,6 +345,7 @@ var _ = Describe("Plugin installation discovery", func() {
 
 	DescribeTable("skips the installed probe for plugins without an is-installed operation",
 		func(method string) {
+			DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{method: {}}))
 			probeErr := errors.New("offline list failure")
 			executor := &recordingPluginExecutor{err: probeErr}
 			installer := &PluginBasedInstaller{method: method, pluginBootstrap: executor, ctx: context.Background()}
@@ -326,14 +355,15 @@ var _ = Describe("Plugin installation discovery", func() {
 			Expect(installed).To(BeTrue())
 			Expect(executor.calls).To(BeZero())
 		},
-		Entry("apk plugin", "apk"),
+		Entry("list-only plugin", "list-only"),
 	)
 
 	It("allows removal when a list-only plugin's list operation would fail offline", func() {
+		DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"list-only": {}}))
 		executor := &recordingPluginExecutor{
 			err: errors.New("offline metadata failure"),
 		}
-		installer := &PluginBasedInstaller{method: "apk", pluginBootstrap: executor, ctx: context.Background()}
+		installer := &PluginBasedInstaller{method: "list-only", pluginBootstrap: executor, ctx: context.Background()}
 
 		// IsInstalled skips probe and treats package as present
 		installed, err := installer.IsInstalled("git")
@@ -345,7 +375,7 @@ var _ = Describe("Plugin installation discovery", func() {
 		executor.err = nil
 		err = installer.Uninstall("sudo remove -y git", nil)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(executor.name).To(Equal("package-manager-apk"))
+		Expect(executor.name).To(Equal("package-manager-list-only"))
 		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
 		Expect(itemIDs(executor.req)).To(Equal([]string{"git"}))
 	})
@@ -747,4 +777,15 @@ var _ = Describe("Structured provider item schema validation before dispatch (It
 		Expect(err).To(MatchError(ContainSubstring("exec: plugin not found")))
 		Expect(resp.Results).To(BeEmpty())
 	})
+})
+
+var _ = Describe("Installer support", func() {
+	It("supports only pinned providers in installer test mode", func() {
+		EnableTestMode()
+		DeferCleanup(DisableTestMode)
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "sample", Plugin: "package-manager-sample"}))
+		Expect(IsInstallerSupported(context.Background(), "sample")).To(BeTrue())
+		Expect(IsInstallerSupported(context.Background(), "apt")).To(BeFalse())
+	})
+
 })

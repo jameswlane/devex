@@ -376,17 +376,18 @@ func resolveTrackedApp(repo types.Repository, settings config.CrossPlatformSetti
 	return resolved
 }
 
-// probeAppInstalled reports whether app is installed. Methods whose plugin
-// has no installed query, and curlpipe items that declare no
-// installed_binary, are unknown: an "unsupported" error rather than installed.
+// probeAppInstalled distinguishes an unsupported item from a failed probe.
 func probeAppInstalled(ctx context.Context, app types.AppConfig) (bool, error) {
-	binary, _ := app.ProviderConfig["installed_binary"].(string)
-	if !installers.HasInstalledQuery(app.InstallMethod) || (app.InstallMethod == "curlpipe" && binary == "") {
+	supported, err := installers.HasInstalledQuery(ctx, app.InstallMethod, app.ProviderConfig)
+	if err != nil {
+		return false, &agentapi.Error{Category: "plugin_unavailable", Message: err.Error()}
+	}
+	if !supported {
 		return false, &agentapi.Error{Category: "unsupported", Message: noInstalledCheckMessage(app.InstallMethod)}
 	}
 	installer := installers.GetInstaller(ctx, app.InstallMethod)
 	if installer == nil {
-		return false, &agentapi.Error{Category: "unsupported", Message: fmt.Sprintf("No installer available for install method %q; check that its package-manager plugin is installed", app.InstallMethod)}
+		return false, &agentapi.Error{Category: "plugin_unavailable", Message: fmt.Sprintf("No installer available for install method %q; check that its package-manager plugin is installed", app.InstallMethod)}
 	}
 	if installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
 		if querier, ok := installer.(providerItemQuerier); ok {

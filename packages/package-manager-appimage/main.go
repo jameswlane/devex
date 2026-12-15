@@ -9,17 +9,18 @@ var version = "dev" // Set by goreleaser
 // NewAppimagePlugin creates a new AppImage plugin wired for protocol v2.
 func NewAppimagePlugin() *AppimagePlugin {
 	info := sdk.PluginInfo{
-		APIVersion:  sdk.APIVersion,
-		Name:        "package-manager-appimage",
-		Version:     version,
-		Description: "AppImage package manager for Linux with desktop integration",
-		Author:      "DevEx Team",
-		Repository:  "https://github.com/jameswlane/devex",
-		Tags:        []string{"package-manager", "appimage", "linux", "portable", "gui"},
-		Provides:    []string{"appimage"},
-		Roles:       []string{"desktop-apps"},
-		Requires:    []string{},
-		Schemas:     []string{"item", "settings"},
+		APIVersion:   sdk.APIVersion,
+		Name:         "package-manager-appimage",
+		Version:      version,
+		Description:  "AppImage package manager for Linux with desktop integration",
+		Author:       "DevEx Team",
+		Repository:   "https://github.com/jameswlane/devex",
+		Tags:         []string{"package-manager", "appimage", "linux", "portable", "gui"},
+		Provides:     []string{"appimage"},
+		Roles:        []string{"desktop-apps"},
+		Requires:     []string{},
+		Schemas:      []string{"item", "settings"},
+		Capabilities: []string{sdk.CapabilityDownloadsArtifacts},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,

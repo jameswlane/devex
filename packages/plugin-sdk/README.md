@@ -94,14 +94,17 @@ Standard protocol v2 commands (`sdk.Command*`):
 - `describe` (`sdk.CommandDescribe`)
 - `schema` (`sdk.CommandSchema`)
 - `add-repository` (`sdk.CommandAddRepository`): writes package sources (repositories and signing keys) for every request item before an install. Combined with `sdk.CapabilityBatchInstall` and the `"item"` schema, this lets the CLI prepare every app's sources in one call and send `skip_update: true` to `install`.
+- `item-from-operand` (`sdk.CommandItemFromOperand`): converts a single CLI operand (from `devex add --custom`) into the provider-owned fields of a catalog item, returned in a `planned` result's `Data`. Register with `Provider.HandleItemFromOperand(func(string) (any, error))`, which returns the `*sdk.Provider` for chaining and rejects a `nil` converter. Declare the command without a `Privilege` (like `describe` and `schema`), since it is a pure conversion and a privilege scope would make elevated Windows shells refuse it.
 
-Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `package-manager-docker` adds `pull`, `restart`, `remove-engine`, `compose`, and others; package managers with a separate index refresh step add `update`).
+Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `package-manager-docker` adds `pull`, `restart`, `remove-engine`, `compose`, and others; package managers with a separate index refresh step add `update`). Callers can check whether a plugin advertises a command with `PluginInfo.HasCommand(name)`.
 
 ### Capabilities
 
 `PluginInfo.Capabilities` (JSON `capabilities`, printed only by `--plugin-info` and not present in `metadata.yaml`) lists optional behaviors a plugin supports beyond its command list:
 
 - `batch-install` (`sdk.CapabilityBatchInstall`): declares that `install` accepts several items (or packages) in one request and reports a result for each, so the CLI may combine several apps' installs into one call. Plugins whose items each need their own request (such as download providers with a per-item install scope) leave it out. The CLI picks its batch path from `Capabilities`, the `"item"` schema, and `sdk.CommandAddRepository` rather than from provider names.
+- `downloads-artifacts` (`sdk.CapabilityDownloadsArtifacts`): marks providers whose items download scripts or binaries and require URL and checksum/signature verification settings that a single package operand cannot express (such as `curlpipe` and `appimage`). When the provider's plugin runs on the current host's OS, `devex add --custom` rejects providers with this capability and instructs users to edit the application YAML directly.
+- `requires-installed-binary` (`sdk.CapabilityRequiresInstalledBinary`): indicates that `is-installed` can only probe items that supply a non-empty `installed_binary` (such as `curlpipe`). `devex status` skips `is-installed` and reports `unknown` for items without `installed_binary`.
 
 Download-verifying plugins read a catalog item's structured `verification` field and apply any integrity keys in `item.Options` over it with `sdk.VerificationFromOptions`. See [DOWNLOAD_VERIFICATION.md](DOWNLOAD_VERIFICATION.md).
 
@@ -291,7 +294,7 @@ Use the [`sdktest`](sdktest/README.md) package:
 
 Callers inspect `resp.MissingItems()` for absent item IDs. Never report a failed query as `not_installed`, and do not call `os.Exit` from a handler — return results and errors and let `sdk.Serve` write the response stream and choose the exit status.
 
-When invoked via `devex plugin run <plugin> is-installed <pkg>...`, the CLI exits non-zero if `resp.MissingItems()` is non-empty so shell conditionals continue to work. Note that `devex status` and uninstall pre-checks currently probe `is-installed` only for providers on the CLI's hardcoded `HasInstalledQuery` list (`apps/cli/internal/installers/plugin_installers.go`); new providers fall back to `verify.binary` / `installed_binary` or report `unknown` until [#926](https://github.com/jameswlane/devex/issues/926) moves installed-query discovery to plugin manifests.
+When invoked via `devex plugin run <plugin> is-installed <pkg>...`, the CLI exits non-zero if `resp.MissingItems()` is non-empty so shell conditionals continue to work. `devex status` and uninstall pre-checks query `is-installed` for any provider plugin that lists `is-installed` in `--plugin-info` (`info.HasCommand(sdk.CommandIsInstalled)`), including third-party plugins. For package-manager providers whose plugin is unavailable (not installed, offline, or denied), `devex status` reports an `error` with category `plugin_unavailable`, not `unknown`. Built-in install methods (`plugin` and `script`) have no provider-level installed query and report `unknown` (not an `error`), as do loaded plugins without `is-installed` and items under a `sdk.CapabilityRequiresInstalledBinary` (`requires-installed-binary`) plugin that do not set a non-empty `installed_binary`.
 
 ## Authoring and releasing a plugin
 

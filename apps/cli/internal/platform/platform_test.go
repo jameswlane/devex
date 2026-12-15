@@ -283,6 +283,7 @@ var _ = Describe("Distribution ancestry", func() {
 	},
 		Entry("quoted parents", "ID=linuxmint\nID_LIKE=\"ubuntu debian\"", []string{"ubuntu", "debian"}),
 		Entry("single parent", "ID=linuxmint\nID_LIKE=ubuntu", []string{"ubuntu"}),
+		Entry("single-quoted parents", "ID='linuxmint'\nID_LIKE='ubuntu debian'", []string{"ubuntu", "debian"}),
 		Entry("unknown ancestry", "ID=linuxmint", []string(nil)),
 	)
 })

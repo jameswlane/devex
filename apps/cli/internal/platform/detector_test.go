@@ -1,11 +1,17 @@
 package platform_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -75,166 +81,108 @@ var _ = Describe("Platform Detector", func() {
 		})
 	})
 
-	Describe("GetRequiredPlugins", func() {
-		var mockPlatform *platform.Platform
-
-		BeforeEach(func() {
-			mockPlatform = &platform.Platform{
-				OS:              "linux",
-				Distribution:    "ubuntu",
-				DesktopEnv:      "gnome",
-				Architecture:    "amd64",
-				PackageManagers: []string{"apt", "snap", "flatpak"},
-			}
+	It("detects an installed provider without a registry index on this host", func() {
+		dir := GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", dir)
+		binary := "localpm"
+		if runtime.GOOS == "windows" {
+			binary += ".exe"
+		}
+		Expect(os.WriteFile(filepath.Join(dir, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		providers.SetIndex(nil)
+		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+			return map[string]sdk.PluginMetadata{
+				"package-manager-localpm": {PluginInfo: sdk.PluginInfo{Name: "package-manager-localpm", Provides: []string{"localpm"}, Roles: []string{"system-packages"}}},
+			}, nil
 		})
-
-		It("should include package manager plugins", func() {
-			plugins := mockPlatform.GetRequiredPlugins()
-			Expect(plugins).To(ContainElement("package-manager-apt"))
-		})
-
-		It("should not include OS-specific plugins (not yet implemented)", func() {
-			plugins := mockPlatform.GetRequiredPlugins()
-			// TODO: system-linux plugins are not yet implemented in registry
-			Expect(plugins).ToNot(ContainElement("system-linux"))
-		})
-
-		It("should not include distribution-specific plugins (not yet implemented)", func() {
-			plugins := mockPlatform.GetRequiredPlugins()
-			// TODO: distro-specific plugins are not yet implemented in registry
-			Expect(plugins).ToNot(ContainElement("distro-ubuntu"))
-		})
-
-		It("should include desktop environment plugins", func() {
-			plugins := mockPlatform.GetRequiredPlugins()
-			Expect(plugins).To(ContainElement("desktop-gnome"))
-		})
-
-		It("should include essential tool plugins", func() {
-			plugins := mockPlatform.GetRequiredPlugins()
-			Expect(plugins).To(ContainElement("tool-shell"))
-			Expect(plugins).To(ContainElement("tool-git"))
-		})
-
-		It("should prioritize native package managers", func() {
-			// With apt, snap, and flatpak available, apt should come first
-			plugins := mockPlatform.GetRequiredPlugins()
-
-			// Find positions of package managers
-			var aptIndex, snapIndex int
-			for i, plugin := range plugins {
-				if plugin == "package-manager-apt" {
-					aptIndex = i
-				}
-				if plugin == "package-manager-snap" {
-					snapIndex = i
-				}
-			}
-
-			// apt should come before snap in priority
-			Expect(aptIndex).To(BeNumerically("<", snapIndex))
-		})
-
-		Context("with unknown desktop environment", func() {
-			BeforeEach(func() {
-				mockPlatform.DesktopEnv = "unknown"
-			})
-
-			It("should not include desktop environment plugin", func() {
-				plugins := mockPlatform.GetRequiredPlugins()
-				Expect(plugins).ToNot(ContainElement("desktop-unknown"))
-			})
-		})
-
-		Context("on macOS", func() {
-			BeforeEach(func() {
-				mockPlatform.OS = "darwin"
-				mockPlatform.Distribution = "macos"
-				mockPlatform.PackageManagers = []string{"brew", "port"}
-			})
-
-			It("should include macOS package managers but not system plugins yet", func() {
-				plugins := mockPlatform.GetRequiredPlugins()
-				// TODO: system-macos and desktop-macos are not yet implemented
-				Expect(plugins).ToNot(ContainElement("system-macos"))
-				Expect(plugins).ToNot(ContainElement("desktop-macos"))
-				Expect(plugins).To(ContainElement("package-manager-brew"))
-			})
-		})
-
-		Context("on Windows", func() {
-			BeforeEach(func() {
-				mockPlatform.OS = "windows"
-				mockPlatform.Distribution = "windows"
-				mockPlatform.PackageManagers = []string{"winget", "choco"}
-			})
-
-			It("should include Windows package managers but not system plugins yet", func() {
-				plugins := mockPlatform.GetRequiredPlugins()
-				// TODO: system-windows and desktop-windows are not yet implemented
-				Expect(plugins).ToNot(ContainElement("system-windows"))
-				Expect(plugins).ToNot(ContainElement("desktop-windows"))
-				Expect(plugins).To(ContainElement("package-manager-winget"))
-			})
-		})
+		DeferCleanup(func() { providers.SetInstalledLoader(nil) })
+		DeferCleanup(func() { providers.SetIndex(nil) })
+		host, err := detector.DetectPlatform()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(host.PackageManagers).To(Equal([]string{"localpm"}))
+		Expect(host.GetRequiredPlugins()).To(ContainElement("package-manager-localpm"))
 	})
 
-	Describe("GetPrimaryPackageManagers", func() {
-		var mockPlatform *platform.Platform
+	Describe("Manifest pre-download", func() {
+		BeforeEach(func() { DeferCleanup(testhelper.PinFirstPartyProviders()) })
 
-		Context("on Linux with multiple package managers", func() {
-			BeforeEach(func() {
-				mockPlatform = &platform.Platform{
-					OS:              "linux",
-					PackageManagers: []string{"apt", "snap", "flatpak", "appimage"},
-				}
-			})
+		DescribeTable("selects only system providers for this platform in priority order",
+			func(osName, distro string, managers, want []string) {
+				host := platform.Platform{OS: osName, Distribution: distro, PackageManagers: managers}
+				Expect(host.GetRequiredPlugins()).To(Equal(append(want, "tool-shell", "tool-git")))
+			},
+			Entry("Ubuntu", "linux", "ubuntu", []string{"snap", "apt", "flatpak", "dnf"}, []string{"package-manager-apt"}),
+			Entry("Rocky Linux with conflicting yum", "linux", "rocky", []string{"rpm", "yum", "dnf"}, []string{"package-manager-dnf", "package-manager-rpm"}),
+			Entry("Fedora with a yum alias", "linux", "fedora", []string{"rpm", "yum", "dnf"}, []string{"package-manager-dnf", "package-manager-rpm"}),
+			Entry("macOS", "darwin", "macos", []string{"brew", "port"}, []string{"package-manager-brew"}),
+			Entry("Windows", "windows", "windows", []string{"choco", "winget"}, []string{"package-manager-winget"}),
+		)
 
-			It("should prioritize native package manager", func() {
-				// This tests the private method indirectly through GetRequiredPlugins
-				plugins := mockPlatform.GetRequiredPlugins()
+		It("ignores registry entries with only unsupported OS families", func() {
+			meta := sdk.PluginMetadata{
+				PluginInfo: sdk.PluginInfo{Name: "package-manager-foreign", Provides: []string{"foreign"}, Roles: []string{"system-packages"}},
+				Platforms:  []string{"freebsd"},
+			}
+			built := providers.Build(map[string]sdk.PluginMetadata{meta.Name: meta}, nil)
+			DeferCleanup(providers.PinForTesting(built["foreign"]))
+			host := platform.Platform{OS: runtime.GOOS, PackageManagers: []string{"foreign"}}
+			Expect(host.GetRequiredPlugins()).NotTo(ContainElement("package-manager-foreign"))
+		})
+		DescribeTable("matches mixed-case distro IDs", func(distro string, like []string) {
+			host := platform.Platform{OS: "linux", Distribution: distro, DistributionLike: like, PackageManagers: []string{"apt"}}
+			Expect(host.GetRequiredPlugins()).To(ContainElement("package-manager-apt"))
+		}, Entry("ID", "Ubuntu", []string{}), Entry("ID_LIKE", "derivative", []string{"DeBiAn"}))
 
-				// Count package manager plugins
-				var pmPlugins []string
-				for _, plugin := range plugins {
-					if len(plugin) > 16 && plugin[:16] == "package-manager-" {
-						pmPlugins = append(pmPlugins, plugin)
-					}
-				}
-
-				// Should include apt first, then universal package managers
-				Expect(pmPlugins[0]).To(Equal("package-manager-apt"))
-				// Universal package managers should also be included
-				Expect(pmPlugins).To(ContainElement("package-manager-flatpak"))
-				Expect(pmPlugins).To(ContainElement("package-manager-snap"))
-				Expect(pmPlugins).To(ContainElement("package-manager-appimage"))
-			})
+		It("matches a derivative distribution through os-release ID_LIKE", func() {
+			host := platform.Platform{OS: "linux", Distribution: "linuxmint", DistributionLike: []string{"ubuntu", "debian"}, PackageManagers: []string{"apt"}}
+			Expect(host.GetRequiredPlugins()).To(Equal([]string{"package-manager-apt", "tool-shell", "tool-git"}))
+			host.DistributionLike = nil
+			Expect(host.GetRequiredPlugins()).To(Equal([]string{"tool-shell", "tool-git"}))
 		})
 
-		Context("on Linux with a second native package manager on PATH", func() {
-			It("keeps only the highest-priority native package manager", func() {
-				// Fedora and CentOS ship yum as an alias for dnf.
-				mockPlatform = &platform.Platform{OS: "linux", PackageManagers: []string{"dnf", "yum"}}
-				plugins := mockPlatform.GetRequiredPlugins()
-				Expect(plugins).To(ContainElement("package-manager-dnf"))
-				Expect(plugins).NotTo(ContainElement("package-manager-yum"))
-			})
+		It("honors a registry conflict declared only by the lower-priority provider", func() {
+			var meta sdk.PluginMetadata
+			Expect(json.Unmarshal([]byte(`{"name":"package-manager-second","platforms":["linux"],"priority":20,"conflicts":["package-manager-first"]}`), &meta)).To(Succeed())
+			local := sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Provides: []string{"second"}, Roles: []string{"system-packages"}}}
+			second := providers.Build(map[string]sdk.PluginMetadata{meta.Name: meta}, map[string]sdk.PluginMetadata{meta.Name: local})["second"]
+			first := providers.Provider{Name: "first", Plugin: "package-manager-first", Roles: []string{"system-packages"}, Platforms: []string{"linux"}, Priority: 10}
+			DeferCleanup(providers.PinForTesting(first, second))
+			host := platform.Platform{OS: "linux", PackageManagers: []string{"second", "first"}}
+			Expect(host.GetRequiredPlugins()).To(Equal([]string{"package-manager-first", "tool-shell", "tool-git"}))
 		})
 
-		Context("on Linux with only universal package managers", func() {
-			BeforeEach(func() {
-				mockPlatform = &platform.Platform{
-					OS:              "linux",
-					PackageManagers: []string{"flatpak", "snap", "appimage"},
-				}
-			})
+		It("orders by priority before breaking ties by provider name", func() {
+			pm := func(name string, priority int) providers.Provider {
+				return providers.Provider{Name: name, Plugin: "package-manager-" + name, Roles: []string{"system-packages"}, Platforms: []string{"linux"}, Priority: priority}
+			}
+			DeferCleanup(providers.PinForTesting(pm("alpha", 20), pm("zeta", 5), pm("beta", 20)))
+			host := platform.Platform{OS: "linux", PackageManagers: []string{"beta", "alpha", "zeta", "beta"}}
+			Expect(host.GetRequiredPlugins()).To(Equal([]string{"package-manager-zeta", "package-manager-alpha", "package-manager-beta", "tool-shell", "tool-git"}))
+		})
+		It("keeps only desktop and tools without manifests", func() {
+			DeferCleanup(providers.PinForTesting())
+			host := platform.Platform{OS: "linux", DesktopEnv: "gnome", PackageManagers: []string{"apt"}}
+			Expect(host.GetRequiredPlugins()).To(Equal([]string{"desktop-gnome", "tool-shell", "tool-git"}))
+		})
 
-			It("should include all universal package managers", func() {
-				plugins := mockPlatform.GetRequiredPlugins()
-				Expect(plugins).To(ContainElement("package-manager-flatpak"))
-				Expect(plugins).To(ContainElement("package-manager-snap"))
-				Expect(plugins).To(ContainElement("package-manager-appimage"))
-			})
+		It("discovers a new provider on PATH and skips absent or invalid commands", func() {
+			if runtime.GOOS != "linux" {
+				Skip("Linux fixture")
+			}
+			dir := GinkgoT().TempDir()
+			GinkgoT().Setenv("PATH", dir)
+			pinned := make([]providers.Provider, 0, 4)
+			for _, name := range []string{"zeta", "alpha", "missing", "../alpha"} {
+				pinned = append(pinned, providers.Provider{Name: name, Plugin: "package-manager-" + name, Platforms: []string{"linux"}, Roles: []string{"system-packages"}})
+			}
+			DeferCleanup(providers.PinForTesting(pinned...))
+			for _, name := range []string{"zeta", "alpha", "apt"} {
+				Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o700)).To(Succeed())
+			}
+			host, err := detector.DetectPlatform()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(host.PackageManagers).To(Equal([]string{"alpha", "zeta"}))
+			Expect(host.GetRequiredPlugins()[:2]).To(Equal([]string{"package-manager-alpha", "package-manager-zeta"}))
 		})
 	})
 })
@@ -336,40 +284,6 @@ var _ = Describe("Security - Input Validation", func() {
 						}
 					}()
 				}
-			})
-		})
-	})
-
-	Describe("Command name validation", func() {
-		Context("when checking for package managers with malicious names", func() {
-			It("should safely handle command injection attempts", func() {
-				// This indirectly tests commandExists through detectPackageManagers
-				// which is called during platform detection
-
-				// The test verifies that malicious package manager names don't cause issues
-				func() {
-					defer func() {
-						if r := recover(); r != nil {
-							Fail(fmt.Sprintf("Package manager detection panicked: %v", r))
-						}
-					}()
-
-					plat, err := detector.DetectPlatform()
-					Expect(err).ToNot(HaveOccurred())
-					Expect(plat).ToNot(BeNil())
-
-					// Package managers list should only contain known safe values
-					knownPMs := []string{
-						"apt", "yum", "dnf", "pacman", "zypper", "emerge", "apk",
-						"snap", "flatpak", "appimage", "brew", "port", "fink", "nix",
-						"choco", "scoop", "winget",
-					}
-
-					for _, pm := range plat.PackageManagers {
-						Expect(knownPMs).To(ContainElement(pm),
-							fmt.Sprintf("Unknown package manager detected: %s", pm))
-					}
-				}()
 			})
 		})
 	})

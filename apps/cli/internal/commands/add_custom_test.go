@@ -8,8 +8,14 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -69,7 +76,189 @@ var _ = Describe("Add custom applications", func() {
 	baseArgs := []string{"mytool", "--custom", "--linux-method", "apt", "--linux-package", "mytool"}
 	with := func(extra ...string) []string { return append(append([]string{}, baseArgs...), extra...) }
 
-	It("round-trips an unknown tool with a complete cross-platform definition", func() {
+	// Fixtures exercising a local binary must support both the test host and
+	// the requested target, even on hosts without a published build.
+	pinLocal := func(method string) {
+		provider, ok := providers.Lookup(method)
+		Expect(ok).To(BeTrue())
+		provider.Platforms = append([]string{currentPlatformFlag()}, provider.Platforms...)
+		DeferCleanup(providers.PinForTesting(provider))
+	}
+
+	// Run real plugin binaries for the cross-platform round trips. Preserve
+	// Go's build caches while the CLI and its plugins use a temporary profile.
+	buildEnv := os.Environ()
+	usePlugins := func(ctx context.Context, names ...string) {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		packages, err := testhelper.PackagesDir()
+		Expect(err).NotTo(HaveOccurred())
+		dir := filepath.Join(sdk.PathsForHome(settings.HomeDir).Data, "plugins")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		for _, name := range names {
+			cmd := exec.CommandContext(ctx, "go", "build", "-o", testhelper.Executable(dir, "devex-plugin-package-manager-"+name), ".")
+			cmd.Dir = filepath.Join(packages, "package-manager-"+name)
+			cmd.Env = buildEnv
+			out, err := cmd.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+		}
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+	}
+
+	DescribeTable("dispatches a custom operand to a provider advertising item-from-operand", func(data string, valid bool) {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX fixture")
+		}
+		pinLocal("apt")
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		dir := filepath.Join(sdk.PathsForHome(settings.HomeDir).Data, "plugins")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		fixture := `#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"package-manager-apt","version":"1.0.0","api_version":2,"provides":["apt"],"commands":[{"name":"item-from-operand"}]}'
+ exit 0
+fi
+grep -q '"command":"item-from-operand"' "$2" || exit 1
+grep -q '"id":"mytool"' "$2" || exit 1
+echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' > "$4"
+`
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte(fixture), 0o700)).To(Succeed())
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+		if !valid {
+			Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("expected a non-empty JSON object")))
+			Expect(toolPath()).NotTo(BeAnExistingFile())
+			return
+		}
+		Expect(execute(with("--yes")...)).To(Succeed())
+		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apps[0].Install[0].Packages()).To(Equal([]string{"provider-name"}))
+		Expect(apps[0].Install[0].Config).NotTo(HaveKey("options"))
+	}, Entry("persists the returned item", `{"packages":["provider-name"]}`, true),
+		Entry("rejects a malformed item without writing", `[]`, false))
+
+	It("rejects invalid --plugin-info instead of using discovery's placeholder", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX fixture")
+		}
+		pinLocal("apt")
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		dir := filepath.Join(sdk.PathsForHome(settings.HomeDir).Data, "plugins")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte("#!/bin/sh\necho malformed\n"), 0o700)).To(Succeed())
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+		Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("invalid --plugin-info from package-manager-apt")))
+		Expect(toolPath()).NotTo(BeAnExistingFile())
+	})
+
+	It("reports a protocol version mismatch with update guidance", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX fixture")
+		}
+		pinLocal("apt")
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		dir := filepath.Join(sdk.PathsForHome(settings.HomeDir).Data, "plugins")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		info := `{"name":"package-manager-apt","version":"1.0.0","api_version":1}`
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte("#!/bin/sh\necho '"+info+"'\n"), 0o700)).To(Succeed())
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+		Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("devex plugin update package-manager-apt")))
+		Expect(toolPath()).NotTo(BeAnExistingFile())
+	})
+
+	It("rejects an unavailable custom provider at the root in offline dry runs", func() {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		DeferCleanup(installers.SetPluginBootstrapForTesting(nil))
+		cmd := NewRootCmd("test", mocks.NewMockRepository(), settings)
+		cmd.SetOut(&output)
+		cmd.SetErr(&diagnostics)
+		cmd.SetArgs([]string{"add", "mytool", "--custom", "--linux-method", "curlpipe", "--linux-package", "mytool", "--offline", "--dry-run", "--yes"})
+		Expect(cmd.Execute()).To(MatchError(And(ContainSubstring("devex plugin install package-manager-curlpipe"), ContainSubstring("--offline"))))
+		Expect(toolPath()).NotTo(BeAnExistingFile())
+	})
+
+	DescribeTable("rejects an unavailable custom provider without writing a guessed item", func(platform, method string) {
+		pinLocal(method)
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+		err := execute("mytool", "--custom", "--"+platform+"-method", method, "--"+platform+"-package", "mytool", "--yes")
+		Expect(err).To(MatchError(And(ContainSubstring(platform), ContainSubstring("devex plugin install package-manager-"+method))))
+		Expect(toolPath()).NotTo(BeAnExistingFile())
+	}, Entry("brew", "macos", "brew"), Entry("mise", "linux", "mise"), Entry("appimage", "linux", "appimage"))
+
+	It("omits built-in steps from custom method hints and directs plugin steps to YAML", func() {
+		methods := customSupportedMethods("linux")
+		Expect(methods).NotTo(ContainElement(types.InstallMethodPlugin))
+		Expect(methods).NotTo(ContainElement("script"))
+		err := execute("mytool", "--custom", "--linux-method", "plugin", "--linux-package", "tool-fixture", "--yes")
+		Expect(err).To(MatchError(And(ContainSubstring("named plugin"), ContainSubstring("edit the application YAML"), Not(ContainSubstring("package-manager-plugin")))))
+		unchanged()
+	})
+
+	Describe("cross-OS custom items", func() {
+		host := runtime.GOOS
+		if host == "darwin" {
+			host = "macos"
+		}
+		target := "windows"
+		if host == target {
+			target = "linux"
+		}
+		pin := func(platforms ...string) {
+			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "foreign", Plugin: "package-manager-foreign", Platforms: platforms}))
+			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+		}
+		add := func() error {
+			return execute("mytool", "--custom", "--"+target+"-method", "foreign", "--"+target+"-package", "vendor.widget", "--yes")
+		}
+		It("writes a generic item when only the target OS is supported", func() {
+			pin(target)
+			Expect(add()).To(Succeed())
+			apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(apps).To(HaveLen(1))
+			Expect(apps[0].Install).To(HaveLen(1))
+			opt := apps[0].Install[0]
+			Expect(opt.Provider).To(Equal("foreign"))
+			Expect(opt.Platforms).To(Equal([]string{target}))
+			Expect(opt.Packages()).To(Equal([]string{"vendor.widget"}))
+			Expect(opt.UninstallCommand()).To(BeEmpty())
+			Expect(opt.Config).To(Equal(map[string]any{"packages": []any{"vendor.widget"}}))
+		})
+		It("requires plugin information when the host is also supported", func() {
+			pin(host, target)
+			Expect(add()).To(MatchError(ContainSubstring("devex plugin install package-manager-foreign")))
+			unchanged()
+		})
+		It("requires plugin information when platforms are unspecified", func() {
+			pin()
+			Expect(add()).To(MatchError(ContainSubstring("devex plugin install package-manager-foreign")))
+			unchanged()
+		})
+		It("still validates a foreign appimage item without a URL", func() {
+			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "appimage", Plugin: "package-manager-appimage", Platforms: []string{target}}))
+			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+			err := execute("mytool", "--custom", "--"+target+"-method", "appimage", "--"+target+"-package", "mytool", "--yes")
+			Expect(err).To(MatchError(ContainSubstring("AppImage download URL is required")))
+			Expect(toolPath()).NotTo(BeAnExistingFile())
+		})
+	})
+
+	It("rejects a custom provider that declares artifact downloads", func() {
+		pinLocal("apt")
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"apt": {Capabilities: []string{sdk.CapabilityDownloadsArtifacts}}}))
+		Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("checksum verification")))
+		unchanged()
+	})
+
+	It("round-trips an unknown tool with a complete cross-platform definition", func(ctx SpecContext) {
+		usePlugins(ctx, "apt", "brew", "mise")
 		Expect(execute("mytool", "--custom", "--description", "Internal tool", "--category", "development",
 			"--linux-method", "apt", "--linux-package", "mytool", "--linux-pre-install", "mkdir -p $HOME/.mytool", "--linux-post-install", "mytool --version",
 			"--macos-method", "brew", "--macos-package", "acme/tap/mytool",
@@ -86,16 +275,28 @@ var _ = Describe("Add custom applications", func() {
 		Expect(ok).To(BeTrue())
 		Expect(linuxOpt.Provider).To(Equal("apt"))
 		Expect(linuxOpt.Packages()).To(Equal([]string{"mytool"}))
-		Expect(linuxOpt.UninstallCommand()).To(Equal("mytool"))
+		if runtime.GOOS == "linux" {
+			Expect(linuxOpt.UninstallCommand()).To(Equal("mytool"))
+		} else {
+			// apt is target-only here, so the item carries no options.
+			Expect(linuxOpt.UninstallCommand()).To(BeEmpty())
+			Expect(linuxOpt.Config).NotTo(HaveKey("options"))
+		}
 		Expect(linuxOpt.Hooks.PreInstall).To(Equal([]types.InstallCommand{{Shell: "mkdir -p $HOME/.mytool"}}))
 		Expect(linuxOpt.Hooks.PostInstall).To(Equal([]types.InstallCommand{{Shell: "mytool --version"}}))
 		macOpt, ok := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin"})
 		Expect(ok).To(BeTrue())
 		Expect(macOpt.Provider).To(Equal("brew"))
 		Expect(macOpt.Packages()).To(Equal([]string{"acme/tap/mytool"}))
-		Expect(macOpt.UninstallCommand()).To(BeEmpty())
-		Expect(macOpt.Config).NotTo(HaveKey("options"))
-		Expect(macOpt.Config).To(HaveKeyWithValue("tap", map[string]any{"name": "acme/tap"}))
+		if runtime.GOOS == "windows" {
+			Expect(macOpt.UninstallCommand()).To(BeEmpty())
+			Expect(macOpt.Config).NotTo(HaveKey("options"))
+			Expect(macOpt.Config).NotTo(HaveKey("tap"))
+		} else {
+			Expect(macOpt.UninstallCommand()).To(BeEmpty())
+			Expect(macOpt.Config).NotTo(HaveKey("options"))
+			Expect(macOpt.Config).To(HaveKeyWithValue("tap", map[string]any{"name": "acme/tap"}))
+		}
 		winOpt, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows"})
 		Expect(ok).To(BeTrue())
 		Expect(winOpt.Provider).To(Equal("mise"))
@@ -108,7 +309,8 @@ var _ = Describe("Add custom applications", func() {
 		Expect(result.Valid).To(BeTrue(), "%+v", result.Diagnostics)
 	})
 
-	It("supports cross-platform definitions", func() {
+	It("supports cross-platform definitions", func(ctx SpecContext) {
+		usePlugins(ctx, "mise")
 		Expect(execute("tool", "--custom", "--all-method", "mise", "--all-package", "tool@1.2", "--yes")).To(Succeed())
 		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())

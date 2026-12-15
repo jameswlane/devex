@@ -48,7 +48,7 @@ Handle installation and management of software packages.
 
 **Examples**: `package-manager-apt`, `package-manager-brew`, `package-manager-choco`
 
-**Commands**: `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, `schema` (plus manager-specific commands such as `search` or `update`)
+**Commands**: `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, `schema` (plus optional standard commands such as `add-repository` or `item-from-operand`, and manager-specific commands such as `search` or `update`)
 
 ### 2. Desktop Environment Plugins
 
@@ -71,25 +71,21 @@ Handle OS-specific system configuration.
 ### 1. Platform Detection
 
 On startup, DevEx detects:
-- Operating system (linux, darwin, windows)
-- Distribution (ubuntu, fedora, arch, etc.)
-- Desktop environment (gnome, kde, xfce, etc.)
-- Available package managers
+- Operating system (`linux`, `darwin`, `windows`)
+- Linux distribution ID and the distributions it is based on (`/etc/os-release` `ID` and `ID_LIKE`, e.g., `ubuntu`, `debian`, `fedora`, `arch`)
+- Desktop environment (`gnome`, `kde`, `xfce`, etc.)
+- Available package managers (providers from loaded manifests whose OS/distribution matches and whose binary is on `PATH`)
 
 ### 2. Plugin Resolution
 
-Based on platform detection, DevEx determines required plugins:
+DevEx chooses which package-manager plugins to pre-download at startup from plugin manifests rather than a fixed per-OS list:
 
-```go
-// Linux Ubuntu with GNOME
-requiredPlugins := []string{
-    "package-manager-apt",
-    "package-manager-flatpak",
-    "desktop-gnome",
-    "system-linux",
-    "distro-ubuntu",
-}
-```
+- Providers with the `system-packages` role (installed plugins count as known providers even when the registry index is not cached, including offline)
+- Whose manifest supports the current OS — and on Linux, matches the host's distribution ID or the distributions it is based on (from `platforms.linux.distros` in `metadata.yaml`, served by the registry as `supports.distributions`; empty matches any Linux distribution). An installed-only plugin manifest without `platforms` is treated as running on this host.
+- Whose tool binary (the provider name, e.g., `apt`, `dnf`, `brew`, `winget`) is on `PATH`
+- Ordered by manifest `priority` (lower numbers first), honoring manifest `conflicts`: when two selected providers conflict (for example, `package-manager-dnf` declares `conflicts: [package-manager-yum]`), only the higher-priority one is pre-downloaded
+
+Along with those primary package-manager plugins, startup includes the detected Linux desktop environment plugin (when available) and essential tool plugins (`tool-shell`, `tool-git`). Universal managers such as `flatpak`, `snap`, and `appimage` are not pre-downloaded at startup; they are installed on first use like any other plugin.
 
 ### 3. Download Process
 

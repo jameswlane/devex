@@ -204,6 +204,32 @@ func (p *Provider[Item, Settings]) Handle(command string, handler CommandHandler
 	return p
 }
 
+// HandleItemFromOperand registers a pure conversion from a single CLI
+// operand to the provider-owned fields of a catalog item.
+func (p *Provider[Item, Settings]) HandleItemFromOperand(convert func(string) (any, error)) *Provider[Item, Settings] {
+	return p.Handle(CommandItemFromOperand, func(_ context.Context, cc *CommandContext, _ []Item, _ Settings) ([]Result, error) {
+		if len(cc.Request.Items) != 1 {
+			return nil, errors.New("item-from-operand requires exactly one operand")
+		}
+		operand := requestItemID(cc.Request.Items[0])
+		if operand == "" {
+			return nil, errors.New("item-from-operand requires a non-empty operand")
+		}
+		if convert == nil {
+			return nil, errors.New("item-from-operand requires a converter")
+		}
+		item, err := convert(operand)
+		if err != nil {
+			return nil, err
+		}
+		data, err := json.Marshal(item)
+		if err != nil {
+			return nil, fmt.Errorf("marshal provider item: %w", err)
+		}
+		return []Result{{Item: operand, Status: StatusPlanned, Data: data}}, nil
+	})
+}
+
 // HandleDescribe registers the provider's describe handler and advertises describe support.
 func (p *Provider[Item, Settings]) HandleDescribe(handler DescribeHandler[Item, Settings]) *Provider[Item, Settings] {
 	p.describer = handler

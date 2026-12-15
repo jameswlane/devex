@@ -54,6 +54,35 @@ func (i DockerItem) effectiveTargets() []string {
 	return nil
 }
 
+// runName is the container name that install passes to docker run --name:
+// the item name, then a non-empty options.name, then the provider-wide name.
+func runName(item DockerItem, settings DockerSettings) string {
+	if item.Name != "" {
+		return item.Name
+	}
+	if name, ok := item.Options["name"].(string); ok && name != "" {
+		return name
+	}
+	return settings.Name
+}
+
+// containerTargets uses the name assigned at run time for both discovery and
+// removal, then an explicit container. The image reference remains the
+// request ID, even on a name miss.
+func (d *DockerInstaller) containerTargets(item DockerItem, settings DockerSettings) ([]string, error) {
+	name := runName(item, settings)
+	if name == "" {
+		name = item.Container
+	}
+	if name == "" {
+		return item.effectiveTargets(), nil
+	}
+	if err := d.ValidateContainerName(name); err != nil {
+		return nil, err
+	}
+	return []string{name}, nil
+}
+
 func (i DockerItem) itemID() string {
 	if i.ID != "" {
 		return i.ID
@@ -256,7 +285,7 @@ func (d *DockerInstaller) handleStatus(ctx context.Context, _ *sdk.CommandContex
 }
 
 // handleIsInstalled checks if Docker (no items) or specified containers exist, returning per-item results with exit 0.
-func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
+func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -268,8 +297,13 @@ func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandC
 		return []sdk.Result{{Item: "docker", Status: status}}, nil
 	}
 
-	for _, item := range items {
-		targets := item.effectiveTargets()
+	containers := make([][]string, len(items))
+	for i, item := range items {
+		targets, err := d.containerTargets(item, settings)
+		if err != nil {
+			return nil, err
+		}
+		containers[i] = targets
 		if len(targets) == 0 {
 			return nil, fmt.Errorf("no containers specified")
 		}
@@ -301,27 +335,12 @@ func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandC
 	}
 
 	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		lookup := item.Name
-		if lookup == "" {
-			if n, ok := item.Options["name"].(string); ok && n != "" {
-				lookup = n
-			}
-		}
-		status := sdk.StatusNotInstalled
-		if lookup != "" && existing[lookup] {
-			status = sdk.StatusInstalled
-		} else {
-			allFound := true
-			targets := item.effectiveTargets()
-			for _, t := range targets {
-				if !existing[t] {
-					allFound = false
-					break
-				}
-			}
-			if len(targets) > 0 && allFound {
-				status = sdk.StatusInstalled
+	for i, item := range items {
+		status := sdk.StatusInstalled
+		for _, target := range containers[i] {
+			if !existing[target] {
+				status = sdk.StatusNotInstalled
+				break
 			}
 		}
 		results = append(results, sdk.Result{

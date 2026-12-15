@@ -14,16 +14,17 @@ func NewCurlpipePlugin() *CurlpipePlugin {
 		"user": userPriv,
 	}
 	info := sdk.PluginInfo{
-		APIVersion:  sdk.APIVersion,
-		Name:        "package-manager-curlpipe",
-		Version:     version,
-		Description: "Install scripts and pinned release archives with download verification",
-		Author:      "DevEx Team",
-		Repository:  "https://github.com/jameswlane/devex",
-		Tags:        []string{"package-manager", "curl", "download", "script", "installation"},
-		Provides:    []string{"curlpipe"},
-		Requires:    []string{},
-		Schemas:     []string{"item", "settings"},
+		APIVersion:   sdk.APIVersion,
+		Name:         "package-manager-curlpipe",
+		Version:      version,
+		Description:  "Install scripts and pinned release archives with download verification",
+		Author:       "DevEx Team",
+		Repository:   "https://github.com/jameswlane/devex",
+		Tags:         []string{"package-manager", "curl", "download", "script", "installation"},
+		Provides:     []string{"curlpipe"},
+		Requires:     []string{},
+		Schemas:      []string{"item", "settings"},
+		Capabilities: []string{sdk.CapabilityDownloadsArtifacts, sdk.CapabilityRequiresInstalledBinary},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:            sdk.CommandEnsureInstalled,

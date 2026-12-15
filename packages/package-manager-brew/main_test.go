@@ -16,13 +16,18 @@ import (
 func TestPrivilege(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Brew privilege suite") }
 
 var _ = Describe("Brew user operations", func() {
-	It("declares every operation as user scope and protocol v2 manifest", func() {
+	It("declares every Homebrew operation as user scope and protocol v2 manifest", func() {
 		info := NewBrewPlugin().Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(info.Provides).To(Equal([]string{"brew"}))
 		Expect(info.Roles).To(Equal([]string{"system-packages", "desktop-apps"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 		for _, command := range info.Commands {
+			if command.Name == sdk.CommandItemFromOperand {
+				// A pure conversion that never runs Homebrew needs no privilege.
+				Expect(command.Privilege).To(BeNil())
+				continue
+			}
 			Expect(command.Privilege).NotTo(BeNil())
 			Expect(command.Privilege.Scope).To(Equal(sdk.ScopeUser))
 		}

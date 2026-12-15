@@ -13,13 +13,17 @@ import (
 // metadataFile is the part of a plugin's metadata.yaml the registry serves
 // as provider metadata.
 type metadataFile struct {
-	Name       string                    `yaml:"name"`
-	Type       string                    `yaml:"type"`
-	APIVersion int                       `yaml:"api_version"`
-	Platforms  map[string]map[string]any `yaml:"platforms"`
-	Provides   []string                  `yaml:"provides"`
-	Roles      []string                  `yaml:"roles"`
-	Requires   []string                  `yaml:"requires"`
+	Name       string `yaml:"name"`
+	Type       string `yaml:"type"`
+	APIVersion int    `yaml:"api_version"`
+	Priority   int    `yaml:"priority"`
+	Platforms  map[string]struct {
+		Distros []string `yaml:"distros"`
+	} `yaml:"platforms"`
+	Conflicts []string `yaml:"conflicts"`
+	Provides  []string `yaml:"provides"`
+	Roles     []string `yaml:"roles"`
+	Requires  []string `yaml:"requires"`
 }
 
 // ReadMetadataDir reads every <dir>/*/metadata.yaml, such as the repository's
@@ -57,7 +61,10 @@ func ReadMetadataDir(dir string) (map[string]sdk.PluginMetadata, error) {
 				Roles:      doc.Roles,
 				Requires:   doc.Requires,
 			},
+			Conflicts: doc.Conflicts,
 			Platforms: osFamilies(platforms),
+			Priority:  doc.Priority,
+			Supports:  sdk.PluginSupport{Distributions: doc.Platforms["linux"].Distros},
 			Type:      doc.Type,
 		}
 	}

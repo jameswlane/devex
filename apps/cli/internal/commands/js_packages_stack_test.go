@@ -2,6 +2,7 @@ package commands_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -170,8 +171,8 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 	})
 
 	It("registers installed-state queries for both npm and pnpm", func() {
-		Expect(installers.HasInstalledQuery("npm")).To(BeTrue())
-		Expect(installers.HasInstalledQuery("pnpm")).To(BeTrue())
+		Expect(installers.HasInstalledQuery(context.Background(), "npm", nil)).To(BeTrue())
+		Expect(installers.HasInstalledQuery(context.Background(), "pnpm", nil)).To(BeTrue())
 	})
 
 	It("upgrades and uninstalls through the recorded provider after the stack changes", func() {

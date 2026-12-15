@@ -300,9 +300,9 @@ Leave an option out when the package cannot install through it, and say why in a
 
 Direct-download options put `url` and `verification` directly in the provider section (`curlpipe:`, `deb:`, or `appimage:`), not under `options:`.
 
-- `curlpipe`: `url`, `verification`, `installed_binary`, and `destination`. For an install script, `destination` is where DevEx looks for `installed_binary`. A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256` or `signature_url`; it can also set `extract_path`. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`, and `installed_binary` can be an absolute path inside it.
+- `curlpipe`: `url`, `verification`, `installed_binary`, and `destination`. For an install script, `destination` is where DevEx looks for `installed_binary`. A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256` or `signature_url`; it can also set `extract_path`. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`, and `installed_binary` can be an absolute path inside it. Because `package-manager-curlpipe` declares the `requires-installed-binary` capability, `devex status` only probes `is-installed` when `installed_binary` is set and reports `unknown` otherwise.
 - `deb`: `packages`, `url` and `verification`. `devex uninstall` removes the `packages` names with `dpkg`.
-- `appimage`: `url`, `installed_binary` and `verification`. Without `installed_binary`, the AppImage is named after the first `packages` entry, then the application name. The name must start with a letter or digit and contain only letters, digits, `.`, `_` and `-` (an application name with spaces fails), so set `installed_binary` explicitly.
+- `appimage`: `url` (required by config validation — a package name alone is rejected because it cannot supply the download URL), `installed_binary`, and `verification`. Without `installed_binary`, the AppImage is named after the first `packages` entry, then the application name. The name must start with a letter or digit and contain only letters, digits, `.`, `_` and `-` (an application name with spaces fails), so set `installed_binary` explicitly. Both `curlpipe` and `appimage` declare `downloads-artifacts`, so `devex add --custom` rejects them on supported hosts and expects these options in YAML directly.
 - `verification`: `policy` (`optional` default or `required`), `sha256`, `signature_url`, `public_key` (local path), and `fingerprint`. See [DOWNLOAD_VERIFICATION.md](https://github.com/jameswlane/devex/blob/main/packages/plugin-sdk/DOWNLOAD_VERIFICATION.md) for the full verification contract.
 
 ```yaml
@@ -322,7 +322,7 @@ Before DevEx runs the plugin, organization `sources` policy checks the option's 
 
 ### Plugin steps
 
-`provider: plugin` installs an app by running a plugin's own command. `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) by default with `winget` (`jdx.mise`) as an alternative channel:
+`provider: plugin` is a built-in install method (like `script`) that installs an app by running a named plugin's own command; `devex add --custom` rejects both `plugin` and `script` (write them in the YAML directly), and `devex status` reports `unknown` for steps using them because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) by default with `winget` (`jdx.mise`) as an alternative channel:
 
 ```yaml
 verify:

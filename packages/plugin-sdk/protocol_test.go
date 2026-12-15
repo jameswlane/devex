@@ -700,3 +700,33 @@ var _ = Describe("Plugin protocol v2", func() {
 		})
 	})
 })
+
+var _ = Describe("Item conversion protocol", func() {
+	It("rejects a nil converter", func(ctx SpecContext) {
+		provider := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{})
+		Expect(provider.HandleItemFromOperand(nil)).To(BeIdenticalTo(provider))
+		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{"widget"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = provider.ExecuteRequest(ctx, req, nil)
+		Expect(err).To(MatchError(ContainSubstring("converter")))
+	})
+
+	It("rejects missing, empty and multiple operands before conversion", func(ctx SpecContext) {
+		provider := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{})
+		provider.HandleItemFromOperand(func(string) (any, error) { Fail("unexpected conversion"); return nil, nil })
+		for _, args := range [][]string{nil, {""}, {"one", "two"}} {
+			req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, args)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = provider.ExecuteRequest(ctx, req, nil)
+			Expect(err).To(MatchError(ContainSubstring("operand")))
+		}
+	})
+	It("propagates an unencodable provider item", func(ctx SpecContext) {
+		provider := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{})
+		provider.HandleItemFromOperand(func(string) (any, error) { return make(chan int), nil })
+		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{"widget"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = provider.ExecuteRequest(ctx, req, nil)
+		Expect(err).To(MatchError(ContainSubstring("marshal provider item")))
+	})
+})

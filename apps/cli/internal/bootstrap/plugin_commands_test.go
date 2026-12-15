@@ -202,6 +202,20 @@ var _ = Describe("Registered plugin commands", func() {
 		Expect(execute(context.Background(), "run", "recorder", sdk.CommandIsInstalled, "curl")).To(MatchError(ContainSubstring("not installed: curl")))
 	})
 
+	It("prints the item-from-operand result as JSON", func(ctx SpecContext) {
+		path := filepath.Join(dir, "devex-plugin-converter")
+		fixture := `#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"converter","version":"1.0.0","api_version":2,"commands":[{"name":"item-from-operand"}]}'
+ exit 0
+fi
+echo '{"type":"result","item":"widget","status":"planned","data":{"packages":["converted"]}}' > "$4"
+`
+		Expect(os.WriteFile(path, []byte(fixture), 0o700)).To(Succeed())
+		Expect(execute(ctx, "run", "converter", sdk.CommandItemFromOperand, "widget")).To(Succeed())
+		Expect(stdout.String()).To(MatchJSON(`{"packages":["converted"]}`))
+	})
+
 	It("shows command help for --help and never runs the command", func() {
 		install("recorder", "1.0.0")
 		Expect(execute(context.Background(), "run", "recorder", "record", "git", "--help")).To(Succeed())

@@ -27,6 +27,8 @@ var _ = Describe("Curlpipe Package Manager", func() {
 			Expect(info.Provides).To(Equal([]string{"curlpipe"}))
 			// Each item keeps its own install scope, so installs stay per app.
 			Expect(info.Capabilities).NotTo(ContainElement(sdk.CapabilityBatchInstall))
+			Expect(info.Capabilities).To(ContainElement(sdk.CapabilityDownloadsArtifacts))
+			Expect(info.Capabilities).To(ContainElement(sdk.CapabilityRequiresInstalledBinary))
 			Expect(info.Roles).To(BeEmpty())
 			Expect(info.SupportsDescribe).To(BeTrue())
 

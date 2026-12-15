@@ -50,13 +50,47 @@ var _ = Describe("Brew command contracts", func() {
 	})
 
 	It("has a contract for every advertised command", func() {
-		covered := []string{}
+		// Conversion has no native argv and is tested separately below.
+		covered := []string{sdk.CommandItemFromOperand}
 		for _, contract := range brewContracts {
 			if !slices.Contains(covered, contract.command) {
 				covered = append(covered, contract.command)
 			}
 		}
 		Expect(covered).To(ConsistOf(sdktest.CommandNames(plugin.Info())))
+	})
+
+	DescribeTable("returns provider fields without running the package manager", func(ctx SpecContext, operand, want string) {
+		Expect(plugin.Info().HasCommand(sdk.CommandItemFromOperand)).To(BeTrue())
+		// A pure conversion needs no privilege: a user-scope operation is refused in an elevated Windows shell.
+		Expect(sdk.PluginOperationPrivilege(plugin.Info(), sdk.NewRequest(sdk.CommandItemFromOperand))).To(BeNil())
+		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{operand})
+		Expect(err).NotTo(HaveOccurred())
+		resp, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("brew")).To(BeEmpty())
+		Expect(recorder.Calls("sudo")).To(BeEmpty())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Item).To(Equal(operand))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[0].Data).To(MatchJSON(want))
+	},
+		Entry("acme/tools/cli", "acme/tools/cli", `{"packages":["acme/tools/cli"],"tap":{"name":"acme/tools"}}`),
+		Entry("python@3.12", "python@3.12", `{"packages":["python@3.12"]}`),
+	)
+	DescribeTable("rejects invalid taps during conversion", func(ctx SpecContext, operand string) {
+		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{operand})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("invalid Homebrew tap name")))
+		Expect(recorder.Calls("brew")).To(BeEmpty())
+	}, Entry("plus", "a+b/repo/name"), Entry("at sign", "user/re@po/pkg"))
+
+	It("rejects an invalid operand", func(ctx SpecContext) {
+		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{"bad/name"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(HaveOccurred())
 	})
 
 	for _, contract := range brewContracts {

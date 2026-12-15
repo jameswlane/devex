@@ -2,6 +2,7 @@ package installers
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -49,47 +50,70 @@ func SetProviderPluginInfoForTesting(infos map[string]sdk.PluginInfo) func() {
 	}
 }
 
-// ProviderPluginInfo returns the --plugin-info manifest of provider's
-// package-manager plugin. A known provider's plugin is installed when it is
-// missing, so a first run reads the same declarations as later ones. ok is
-// false when the provider is unknown or its plugin is unavailable, refused
-// by policy or cannot be installed.
-func ProviderPluginInfo(ctx context.Context, provider string) (sdk.PluginInfo, bool) {
+// ProviderPluginInfo loads the provider's --plugin-info, installing a known
+// provider on demand. Unavailable metadata cannot establish a capability.
+func ProviderPluginInfo(ctx context.Context, provider string) (sdk.PluginInfo, error) {
+	return providerPluginInfo(ctx, nil, provider)
+}
+
+type installedPluginSource interface {
+	InstalledPlugins(context.Context) map[string]sdk.PluginMetadata
+}
+
+func providerPluginInfo(ctx context.Context, executor pluginExecutor, provider string) (sdk.PluginInfo, error) {
+	name := providers.PluginPrefix + provider
 	providerInfoForTesting.mu.RLock()
 	infos := providerInfoForTesting.infos
 	providerInfoForTesting.mu.RUnlock()
 	if infos != nil {
-		info, ok := infos[provider]
-		return info, ok
+		if info, ok := infos[provider]; ok {
+			return info, nil
+		}
+		return sdk.PluginInfo{}, fmt.Errorf("plugin info unavailable for %s", name)
 	}
-	if provider == "" || pluginBootstrap == nil {
-		return sdk.PluginInfo{}, false
+
+	source, ok := executor.(installedPluginSource)
+	if !ok && pluginBootstrap != nil {
+		source = pluginBootstrap
 	}
-	known, ok := providers.Lookup(provider)
-	if !ok || known.Plugin == "" {
-		return sdk.PluginInfo{}, false
+	if source == nil {
+		return sdk.PluginInfo{}, fmt.Errorf("cannot load %s: plugin bootstrap not initialized", name)
 	}
-	if meta, installed := pluginBootstrap.InstalledPlugins(ctx)[known.Plugin]; installed {
-		return meta.PluginInfo, true
+	meta, installed := source.InstalledPlugins(ctx)[name]
+	if !installed {
+		ensurer, canEnsure := source.(pluginEnsurer)
+		known, found := providers.Lookup(provider)
+		if !canEnsure || !found || known.Plugin != name {
+			return sdk.PluginInfo{}, fmt.Errorf("plugin %s is not installed", name)
+		}
+		var err error
+		meta, err = ensurer.EnsurePluginWithContext(ctx, name)
+		if err != nil {
+			return sdk.PluginInfo{}, fmt.Errorf("cannot load %s: %w", name, err)
+		}
 	}
-	meta, err := pluginBootstrap.EnsurePluginWithContext(ctx, known.Plugin)
-	if err != nil {
-		return sdk.PluginInfo{}, false
+	// Discovery returns placeholder metadata with no API version if the
+	// executable fails or prints malformed JSON.
+	if meta.Name != name || meta.APIVersion == 0 {
+		return sdk.PluginInfo{}, fmt.Errorf("invalid --plugin-info from %s", name)
 	}
-	return meta.PluginInfo, true
+	if err := sdk.CheckAPIVersion(name, meta.APIVersion); err != nil {
+		return sdk.PluginInfo{}, err
+	}
+	return meta.PluginInfo, nil
 }
 
 // ProviderBatchPath reports how apps of provider may share plugin calls,
 // from what its plugin declares rather than from the provider's name.
 func ProviderBatchPath(ctx context.Context, provider string) BatchPath {
-	info, ok := ProviderPluginInfo(ctx, provider)
-	if !ok || !slices.Contains(info.Capabilities, sdk.CapabilityBatchInstall) {
+	info, err := ProviderPluginInfo(ctx, provider)
+	if err != nil || !slices.Contains(info.Capabilities, sdk.CapabilityBatchInstall) {
 		return BatchNone
 	}
 	if !slices.Contains(info.Schemas, "item") {
 		return BatchPackages
 	}
-	if slices.ContainsFunc(info.Commands, func(cmd sdk.PluginCommand) bool { return cmd.Name == sdk.CommandAddRepository }) {
+	if info.HasCommand(sdk.CommandAddRepository) {
 		return BatchItemsWithSources
 	}
 	return BatchItems

@@ -54,7 +54,7 @@ func (d *DefaultOSDetector) detectCodename() string {
 		content := string(data)
 		for _, line := range strings.Split(content, "\n") {
 			if strings.HasPrefix(line, "VERSION_CODENAME=") {
-				return strings.Trim(strings.TrimPrefix(line, "VERSION_CODENAME="), "\"")
+				return unquoteOSReleaseValue(strings.TrimPrefix(line, "VERSION_CODENAME="))
 			}
 		}
 	}
@@ -184,7 +184,7 @@ func (pd *PlatformDetector) detectDistribution() string {
 		content := string(data)
 		for _, line := range strings.Split(content, "\n") {
 			if strings.HasPrefix(line, "ID=") {
-				return strings.Trim(strings.TrimPrefix(line, "ID="), "\"")
+				return unquoteOSReleaseValue(strings.TrimPrefix(line, "ID="))
 			}
 		}
 	}
@@ -226,7 +226,7 @@ func (pd *PlatformDetector) detectVersion() string {
 		content := string(data)
 		for _, line := range strings.Split(content, "\n") {
 			if strings.HasPrefix(line, "VERSION_ID=") {
-				return strings.Trim(strings.TrimPrefix(line, "VERSION_ID="), "\"")
+				return unquoteOSReleaseValue(strings.TrimPrefix(line, "VERSION_ID="))
 			}
 		}
 	}
@@ -293,7 +293,7 @@ func (pd *PlatformDetector) detectDistributionLike() []string {
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "ID_LIKE="); ok {
-			return strings.Fields(strings.Trim(value, "\"'"))
+			return strings.Fields(unquoteOSReleaseValue(value))
 		}
 	}
 	return nil

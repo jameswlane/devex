@@ -36,8 +36,16 @@ type Provider struct {
 	Name string
 	// Plugin is the plugin whose manifest provides it.
 	Plugin string
+	// InstalledOnly marks a local plugin with no matching registry entry.
+	InstalledOnly bool
 	// Platforms are the OS families (linux, macos, windows) it supports.
 	Platforms []string
+	// Distributions limits Linux support to these IDs. Empty means any distro.
+	Distributions []string
+	// Conflicts names plugins that cannot be selected together.
+	Conflicts []string
+	// Priority orders plugin downloads, lowest first.
+	Priority int
 	// Roles are the stack roles (system-packages, runtimes, ...) it fills.
 	Roles []string
 	// Requires are the catalog apps that install the provider's own tool.
@@ -212,6 +220,7 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 	for name, metadata := range index {
 		merged[pluginName(name, metadata)] = metadata
 	}
+	installedOnly := make(map[string]bool, len(installed))
 	for name, metadata := range installed {
 		name = pluginName(name, metadata)
 		if registry, ok := merged[name]; ok {
@@ -219,9 +228,16 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 				metadata.Type = registry.Type
 			}
 			metadata.Platforms = orElse(metadata.Platforms, registry.Platforms)
+			metadata.Supports.Distributions = orElse(metadata.Supports.Distributions, registry.Supports.Distributions)
+			if metadata.Priority == 0 {
+				metadata.Priority = registry.Priority
+			}
+			metadata.Conflicts = orElse(metadata.Conflicts, registry.Conflicts)
 			metadata.Provides = orElse(metadata.Provides, registry.Provides)
 			metadata.Roles = orElse(metadata.Roles, registry.Roles)
 			metadata.Requires = orElse(metadata.Requires, registry.Requires)
+		} else {
+			installedOnly[name] = true
 		}
 		merged[name] = metadata
 	}
@@ -244,11 +260,15 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 				continue
 			}
 			out[key] = Provider{
-				Name:      key,
-				Plugin:    name,
-				Platforms: platforms,
-				Roles:     clean(metadata.Roles),
-				Requires:  clean(metadata.Requires),
+				Name:          key,
+				Plugin:        name,
+				InstalledOnly: installedOnly[name],
+				Platforms:     platforms,
+				Distributions: distributions(metadata.Supports.Distributions),
+				Conflicts:     clean(metadata.Conflicts),
+				Priority:      metadata.Priority,
+				Roles:         clean(metadata.Roles),
+				Requires:      clean(metadata.Requires),
 			}
 		}
 	}
@@ -286,6 +306,16 @@ func osFamilies(platforms []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func distributions(ids []string) []string {
+	var normalized []string
+	for _, id := range ids {
+		if id = normalize(id); id != "" && !slices.Contains(normalized, id) {
+			normalized = append(normalized, id)
+		}
+	}
+	return normalized
 }
 
 func clean(values []string) []string {
@@ -332,6 +362,7 @@ func VCSHost(name string) (Provider, bool) {
 
 // Names returns every install provider, sorted.
 func Names() []string {
+	loadInstalled()
 	return slices.DeleteFunc(sortedKeys(current()), func(name string) bool { _, ok := Lookup(name); return !ok })
 }
 
@@ -367,14 +398,7 @@ func HasRole(provider, role string) bool {
 
 // WithRole returns the providers whose plugins declare role, sorted.
 func WithRole(role string) []string {
-	if out := withRole(role); len(out) > 0 {
-		return out
-	}
 	loadInstalled()
-	return withRole(role)
-}
-
-func withRole(role string) []string {
 	var out []string
 	for _, name := range sortedKeys(current()) {
 		if HasRole(name, role) {
