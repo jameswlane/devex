@@ -51,7 +51,34 @@ func itemIDs(req sdk.Request) []string {
 	return ids
 }
 
+type localManifestExecutor struct{ recordingPluginExecutor }
+
+func (*localManifestExecutor) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
+	return map[string]sdk.PluginMetadata{
+		"package-manager-local": {PluginInfo: sdk.PluginInfo{Name: "package-manager-local", APIVersion: sdk.APIVersion, Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}}}},
+	}
+}
+
 var _ = Describe("Plugin installation discovery", func() {
+	It("never counts a package as installed when plugin information is unavailable", func() {
+		DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: &recordingPluginExecutor{}}
+		present, err := installer.IsInstalled("git")
+		Expect(present).To(BeFalse())
+		Expect(err).To(MatchError(ContainSubstring("package-manager-apt")))
+	})
+
+	It("uses the installer executor's installed manifest to query a local plugin", func() {
+		DeferCleanup(SetProviderPluginInfoForTesting(nil))
+		executor := &localManifestExecutor{}
+		executor.resp = sdk.Response{Results: []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}}
+		installer := &PluginBasedInstaller{method: "local", pluginBootstrap: executor}
+		missing, err := installer.MissingPackages("git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(missing).To(Equal([]string{"git"}))
+		Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
+	})
+
 	It("forwards structured Docker Desktop cask items for install and uninstall", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: executor, ctx: context.Background()}
@@ -318,6 +345,7 @@ var _ = Describe("Plugin installation discovery", func() {
 
 	DescribeTable("skips the installed probe for plugins without an is-installed operation",
 		func(method string) {
+			DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{method: {}}))
 			probeErr := errors.New("offline list failure")
 			executor := &recordingPluginExecutor{err: probeErr}
 			installer := &PluginBasedInstaller{method: method, pluginBootstrap: executor, ctx: context.Background()}
@@ -331,6 +359,7 @@ var _ = Describe("Plugin installation discovery", func() {
 	)
 
 	It("allows removal when a list-only plugin's list operation would fail offline", func() {
+		DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"list-only": {}}))
 		executor := &recordingPluginExecutor{
 			err: errors.New("offline metadata failure"),
 		}

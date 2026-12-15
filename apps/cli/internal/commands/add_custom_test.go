@@ -93,7 +93,7 @@ var _ = Describe("Add custom applications", func() {
 		}
 		boot, err := bootstrap.NewPluginBootstrap(true)
 		Expect(err).NotTo(HaveOccurred())
-		installers.InitializeWithPluginBootstrap(boot)
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
 	}
 
 	DescribeTable("dispatches a custom operand to a provider advertising item-from-operand", func(data string, valid bool) {
@@ -115,7 +115,7 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte(fixture), 0o700)).To(Succeed())
 		boot, err := bootstrap.NewPluginBootstrap(true)
 		Expect(err).NotTo(HaveOccurred())
-		installers.InitializeWithPluginBootstrap(boot)
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
 		if !valid {
 			Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("expected a non-empty JSON object")))
 			Expect(toolPath()).NotTo(BeAnExistingFile())
@@ -129,6 +129,39 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 	}, Entry("persists the returned item", `{"packages":["provider-name"]}`, true),
 		Entry("rejects a malformed item without writing", `[]`, false))
 
+	It("rejects invalid --plugin-info instead of using discovery's placeholder", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX fixture")
+		}
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		dir := filepath.Join(sdk.PathsForHome(settings.HomeDir).Data, "plugins")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte("#!/bin/sh\necho malformed\n"), 0o700)).To(Succeed())
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+		Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("invalid --plugin-info from package-manager-apt")))
+		Expect(toolPath()).NotTo(BeAnExistingFile())
+	})
+
+	It("rejects an unavailable custom provider at the root in offline dry runs", func() {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		DeferCleanup(installers.SetPluginBootstrapForTesting(nil))
+		cmd := NewRootCmd("test", mocks.NewMockRepository(), settings)
+		cmd.SetOut(&output)
+		cmd.SetErr(&diagnostics)
+		cmd.SetArgs([]string{"add", "mytool", "--custom", "--linux-method", "curlpipe", "--linux-package", "mytool", "--offline", "--dry-run", "--yes"})
+		Expect(cmd.Execute()).To(MatchError(And(ContainSubstring("devex plugin install package-manager-curlpipe"), ContainSubstring("--offline"))))
+		Expect(toolPath()).NotTo(BeAnExistingFile())
+	})
+
+	DescribeTable("rejects an unavailable custom provider without writing a guessed item", func(platform, method string) {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+		err := execute("mytool", "--custom", "--"+platform+"-method", method, "--"+platform+"-package", "mytool", "--yes")
+		Expect(err).To(MatchError(And(ContainSubstring(platform), ContainSubstring("devex plugin install package-manager-"+method))))
+		Expect(toolPath()).NotTo(BeAnExistingFile())
+	}, Entry("brew", "macos", "brew"), Entry("mise", "linux", "mise"), Entry("appimage", "linux", "appimage"))
+
 	It("rejects a custom provider that declares artifact downloads", func() {
 		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"apt": {Capabilities: []string{sdk.CapabilityDownloadsArtifacts}}}))
 		Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("checksum verification")))
@@ -136,7 +169,7 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 	})
 
 	It("round-trips an unknown tool with a complete cross-platform definition", func(ctx SpecContext) {
-		usePlugins(ctx, "brew", "mise")
+		usePlugins(ctx, "apt", "brew", "mise")
 		Expect(execute("mytool", "--custom", "--description", "Internal tool", "--category", "development",
 			"--linux-method", "apt", "--linux-package", "mytool", "--linux-pre-install", "mkdir -p $HOME/.mytool", "--linux-post-install", "mytool --version",
 			"--macos-method", "brew", "--macos-package", "acme/tap/mytool",

@@ -15,6 +15,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -26,6 +27,8 @@ var _ = Describe("Status Command", func() {
 	)
 
 	BeforeEach(func() {
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
 		mockRepo = mocks.NewMockRepository()
 		mockSettings = config.CrossPlatformSettings{
 			HomeDir: "/tmp/test",
@@ -406,7 +409,7 @@ var _ = Describe("Status Command", func() {
 
 	Describe("Error Handling", func() {
 		Context("with invalid install method", func() {
-			It("should handle gracefully", func() {
+			It("reports an unavailable provider as a failed status check", func() {
 				// Add app with invalid install method
 				invalidApp := types.AppConfig{
 					BaseConfig: types.BaseConfig{
@@ -420,8 +423,10 @@ var _ = Describe("Status Command", func() {
 				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
 				cmd.SetArgs([]string{"--app", "invalid-app", "--format", "json"})
 
-				err := cmd.Execute()
-				Expect(err).NotTo(HaveOccurred())
+				var err error
+				output := captureStatusStdout(func() { err = cmd.Execute() })
+				Expect(err).To(HaveOccurred())
+				Expect(output).To(ContainSubstring("plugin_unavailable"))
 			})
 		})
 

@@ -378,12 +378,16 @@ func resolveTrackedApp(repo types.Repository, settings config.CrossPlatformSetti
 
 // probeAppInstalled distinguishes an unsupported item from a failed probe.
 func probeAppInstalled(ctx context.Context, app types.AppConfig) (bool, error) {
-	if !installers.HasInstalledQuery(ctx, app.InstallMethod, app.ProviderConfig) {
+	supported, err := installers.HasInstalledQuery(ctx, app.InstallMethod, app.ProviderConfig)
+	if err != nil {
+		return false, &agentapi.Error{Category: "plugin_unavailable", Message: err.Error()}
+	}
+	if !supported {
 		return false, &agentapi.Error{Category: "unsupported", Message: noInstalledCheckMessage(app.InstallMethod)}
 	}
 	installer := installers.GetInstaller(ctx, app.InstallMethod)
 	if installer == nil {
-		return false, &agentapi.Error{Category: "unsupported", Message: fmt.Sprintf("No installer available for install method %q; check that its package-manager plugin is installed", app.InstallMethod)}
+		return false, &agentapi.Error{Category: "plugin_unavailable", Message: fmt.Sprintf("No installer available for install method %q; check that its package-manager plugin is installed", app.InstallMethod)}
 	}
 	if installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
 		if querier, ok := installer.(providerItemQuerier); ok {

@@ -35,6 +35,13 @@ func InitializeWithPluginBootstrap(pb *bootstrap.PluginBootstrap) {
 	log.Debug("Installer system initialized with plugin bootstrap")
 }
 
+// SetPluginBootstrapForTesting restores the previous bootstrap on cleanup.
+func SetPluginBootstrapForTesting(pb *bootstrap.PluginBootstrap) func() {
+	previous := pluginBootstrap
+	InitializeWithPluginBootstrap(pb)
+	return func() { InitializeWithPluginBootstrap(previous) }
+}
+
 // EnableTestMode enables test mode with mock installers
 func EnableTestMode() {
 	testMode = true
@@ -206,7 +213,11 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 	if p.pluginBootstrap == nil {
 		return nil, fmt.Errorf("plugin bootstrap not initialized")
 	}
-	if !HasInstalledQuery(p.context(), p.method, nil) {
+	supported, err := hasInstalledQuery(p.context(), p.pluginBootstrap, p.method, nil)
+	if err != nil {
+		return nil, err
+	}
+	if !supported {
 		return nil, nil
 	}
 
@@ -235,7 +246,14 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 // returns command unchanged; so does any command for methods without an
 // installed query.
 func (p *PluginBasedInstaller) WithoutPackages(command, probe string, absent []string) (string, error) {
-	if !HasInstalledQuery(p.context(), p.method, nil) || len(absent) == 0 {
+	if len(absent) == 0 {
+		return command, nil
+	}
+	supported, err := hasInstalledQuery(p.context(), p.pluginBootstrap, p.method, nil)
+	if err != nil {
+		return "", err
+	}
+	if !supported {
 		return command, nil
 	}
 	probed, err := p.queryPackageNames(probe)
@@ -403,8 +421,8 @@ func SetProviderRequestRunnerForTesting(fn func(context.Context, string, sdk.Req
 }
 
 type pluginSchemaSource interface {
+	installedPluginSource
 	Schemas() *pluginschema.Store
-	InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata
 }
 
 type pluginSettingsSource interface {
@@ -1094,13 +1112,17 @@ func ItemScopeForTesting(ctx context.Context) string {
 
 // HasInstalledQuery reports whether the plugin can probe this item. A
 // package-only operation has no provider section and passes nil.
-func HasInstalledQuery(ctx context.Context, method string, item map[string]any) bool {
-	info, ok := ProviderPluginInfo(ctx, method)
-	if !ok || !info.HasCommand(sdk.CommandIsInstalled) {
-		return false
+func HasInstalledQuery(ctx context.Context, method string, item map[string]any) (bool, error) {
+	return hasInstalledQuery(ctx, nil, method, item)
+}
+
+func hasInstalledQuery(ctx context.Context, executor pluginExecutor, method string, item map[string]any) (bool, error) {
+	info, err := providerPluginInfo(ctx, executor, method)
+	if err != nil || !info.HasCommand(sdk.CommandIsInstalled) {
+		return false, err
 	}
 	binary, _ := item["installed_binary"].(string)
-	return !slices.Contains(info.Capabilities, sdk.CapabilityRequiresInstalledBinary) || strings.TrimSpace(binary) != ""
+	return !slices.Contains(info.Capabilities, sdk.CapabilityRequiresInstalledBinary) || strings.TrimSpace(binary) != "", nil
 }
 
 // ItemFromOperand asks the selected provider to prepare a catalog section.

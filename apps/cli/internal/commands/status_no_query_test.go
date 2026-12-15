@@ -73,6 +73,16 @@ var _ = Describe("Status for apps without a package query", func() {
 		}}
 	})
 
+	It("reports an unavailable plugin as an error in JSON", func() {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+		Expect(repo.AddApp("no-query")).To(Succeed())
+		result, err := runStatus("no-query")
+		Expect(result.Status).To(Equal("error"))
+		Expect(err).To(HaveOccurred())
+		Expect(result.Installed).To(BeFalse())
+		Expect(result.Issues).To(ContainElement("plugin_unavailable"))
+	})
+
 	It("uses an advertised installed query for snap", func() {
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)

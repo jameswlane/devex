@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -329,7 +330,10 @@ func validateCustomMethod(ctx context.Context, platformKey, method string) (sdk.
 		if !config.InstallMethodSupportsPlatform(method, platformKey) {
 			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q is not available on this platform; supported methods: %s", platformKey, method, supported)
 		}
-		info, _ := installers.ProviderPluginInfo(ctx, method)
+		info, err := installers.ProviderPluginInfo(ctx, method)
+		if err != nil {
+			return sdk.PluginInfo{}, fmt.Errorf("%s: %w; retry without --offline, --dry-run or --skip-plugin-download, or run 'devex plugin install %s' if available on %s", platformKey, err, providers.PluginPrefix+method, runtime.GOOS)
+		}
 		if slices.Contains(info.Capabilities, sdk.CapabilityDownloadsArtifacts) {
 			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q downloads artifacts and needs checksum verification, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, supported)
 		}

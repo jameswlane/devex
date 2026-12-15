@@ -47,10 +47,14 @@ var _ = Describe("Catalog package arguments", func() {
 			Expect(buildErr).NotTo(HaveOccurred())
 			Expect(executor.req).To(Equal(expectedUninstallReq))
 
+			_, firstParty := providers.Lookup(method)
+			if !firstParty {
+				DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{method: {}}))
+			}
 			installed, err := installer.IsInstalled(command)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(installed).To(BeTrue())
-			if _, firstParty := providers.Lookup(method); firstParty {
+			if firstParty {
 				expectedProbeReq, probeErr := buildPackageRequest(sdk.CommandIsInstalled, wantPackages, wantOptions)
 				Expect(probeErr).NotTo(HaveOccurred())
 				Expect(executor.req).To(Equal(expectedProbeReq))
