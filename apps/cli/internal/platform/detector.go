@@ -19,12 +19,13 @@ import (
 
 // Platform represents the detected platform information
 type Platform struct {
-	OS              string   `json:"os"`                  // windows, darwin, linux
-	Distribution    string   `json:"distribution"`        // ubuntu, fedora, arch, etc. (Linux only)
-	DesktopEnv      string   `json:"desktop_environment"` // gnome, kde, xfce, etc.
-	Version         string   `json:"version"`             // OS/distro version
-	Architecture    string   `json:"architecture"`        // amd64, arm64, etc.
-	PackageManagers []string `json:"package_managers"`    // apt, yum, pacman, brew, choco, etc.
+	OS               string   `json:"os"`                          // windows, darwin, linux
+	Distribution     string   `json:"distribution"`                // ubuntu, fedora, arch, etc. (Linux only)
+	DistributionLike []string `json:"distribution_like,omitempty"` // os-release ID_LIKE: distributions this one is based on
+	DesktopEnv       string   `json:"desktop_environment"`         // gnome, kde, xfce, etc.
+	Version          string   `json:"version"`                     // OS/distro version
+	Architecture     string   `json:"architecture"`                // amd64, arm64, etc.
+	PackageManagers  []string `json:"package_managers"`            // apt, yum, pacman, brew, choco, etc.
 }
 
 // Detector handles platform detection with caching
@@ -108,6 +109,7 @@ func (d *Detector) detectLinuxDistro(platform *Platform) error {
 	// Try /etc/os-release first (most modern distributions)
 	if osRelease, err := d.parseOSRelease(); err == nil {
 		platform.Distribution = osRelease["ID"]
+		platform.DistributionLike = strings.Fields(osRelease["ID_LIKE"])
 		platform.Version = osRelease["VERSION_ID"]
 		return nil
 	}
@@ -314,7 +316,17 @@ func (p *Platform) supportsProvider(provider providers.Provider) bool {
 	if family == "darwin" {
 		family = providers.MacOS
 	}
-	return provider.Supports(family) && (family != providers.Linux || len(provider.Distributions) == 0 || slices.Contains(provider.Distributions, p.Distribution))
+	if !provider.Supports(family) {
+		return false
+	}
+	if family != providers.Linux || len(provider.Distributions) == 0 {
+		return true
+	}
+	// Derivatives such as Linux Mint (ID=linuxmint, ID_LIKE="ubuntu debian")
+	// match the distributions they are based on.
+	return slices.ContainsFunc(append([]string{p.Distribution}, p.DistributionLike...), func(id string) bool {
+		return slices.Contains(provider.Distributions, id)
+	})
 }
 
 // commandExists checks if a command exists in PATH

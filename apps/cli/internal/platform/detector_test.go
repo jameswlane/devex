@@ -93,6 +93,13 @@ var _ = Describe("Platform Detector", func() {
 			Entry("Windows", "windows", "windows", []string{"choco", "winget"}, []string{"package-manager-winget"}),
 		)
 
+		It("matches a derivative distribution through os-release ID_LIKE", func() {
+			host := platform.Platform{OS: "linux", Distribution: "linuxmint", DistributionLike: []string{"ubuntu", "debian"}, PackageManagers: []string{"apt"}}
+			Expect(host.GetRequiredPlugins()).To(Equal([]string{"package-manager-apt", "tool-shell", "tool-git"}))
+			host.DistributionLike = nil
+			Expect(host.GetRequiredPlugins()).To(Equal([]string{"tool-shell", "tool-git"}))
+		})
+
 		It("orders by priority before breaking ties by provider name", func() {
 			pm := func(name string, priority int) providers.Provider {
 				return providers.Provider{Name: name, Plugin: "package-manager-" + name, Roles: []string{"system-packages"}, Platforms: []string{"linux"}, Priority: priority}
