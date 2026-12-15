@@ -212,7 +212,7 @@ devex add mytool --custom \
 devex add mytool --custom ... --yes
 ```
 
-The preview shows the exact file that will be written:
+The preview shows the exact file that will be written (here run on Linux, so `winget`, which does not run on Linux, gets a plain `packages` item):
 
 ```yaml
 name: mytool
@@ -245,8 +245,6 @@ install:
       platforms:
         - windows
       winget:
-        options:
-            uninstall_command: Acme.MyTool
         packages:
             - Acme.MyTool
 ```

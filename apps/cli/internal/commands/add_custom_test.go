@@ -275,7 +275,13 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 		Expect(ok).To(BeTrue())
 		Expect(linuxOpt.Provider).To(Equal("apt"))
 		Expect(linuxOpt.Packages()).To(Equal([]string{"mytool"}))
-		Expect(linuxOpt.UninstallCommand()).To(Equal("mytool"))
+		if runtime.GOOS == "linux" {
+			Expect(linuxOpt.UninstallCommand()).To(Equal("mytool"))
+		} else {
+			// apt is target-only here, so the item carries no options.
+			Expect(linuxOpt.UninstallCommand()).To(BeEmpty())
+			Expect(linuxOpt.Config).NotTo(HaveKey("options"))
+		}
 		Expect(linuxOpt.Hooks.PreInstall).To(Equal([]types.InstallCommand{{Shell: "mkdir -p $HOME/.mytool"}}))
 		Expect(linuxOpt.Hooks.PostInstall).To(Equal([]types.InstallCommand{{Shell: "mytool --version"}}))
 		macOpt, ok := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin"})
