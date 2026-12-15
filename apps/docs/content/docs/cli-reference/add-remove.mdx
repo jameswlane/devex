@@ -235,10 +235,10 @@ install:
       platforms:
         - macos
       brew:
-        options:
-            uninstall_command: mytool
         packages:
             - acme/tap/mytool
+        tap:
+            name: acme/tap
     - provider: mise
       platforms:
         - windows
@@ -251,8 +251,8 @@ install:
 
 - **Methods**: only install providers that have a DevEx package-manager plugin and run on that platform are accepted.
   An unknown, planned (no plugin yet) or wrong-platform provider is rejected with the list of supported providers.
-  `devex add --custom` does not accept the `curlpipe` and `appimage` download providers; write those options in the YAML directly.
-- **Packages**: `--<platform>-package` is a single identifier and is stored under `<provider>.packages`. Whitespace, a leading `-`
+  Providers whose plugin declares the `downloads-artifacts` capability (such as `curlpipe` and `appimage`) are rejected because they need URL and checksum/signature verification settings; write those options in the YAML directly.
+- **Packages**: `--<platform>-package` is a single identifier. If the selected provider's plugin advertises `item-from-operand`, DevEx asks the plugin to convert the operand into its structured provider section (for example, `mise` turns `npm:@scope/pkg@1.2` into a `tools` entry and `brew` adds `tap` for `user/repo/formula`); providers without `item-from-operand` store the identifier under `<provider>.packages`. Whitespace, a leading `-`
   and shell characters (``; | & $ ` ( ) < >`` and quotes) are rejected, so a package name can never smuggle in an argument or a command.
   Put anything else in a hook.
 - **Hooks**: `--<platform>-pre-install` and `--<platform>-post-install` can be repeated and run in order. They are checked with the same

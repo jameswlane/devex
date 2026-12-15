@@ -54,18 +54,22 @@ info := sdk.PluginInfo{
 | `roles` | Stack roles this provider can fill (for example `["system-packages"]`, `["runtimes"]`, or a custom role like `["sample-tools"]`). |
 | `requires` | Catalog application names that install this provider's own tool before anything using the provider installs (for example `["mise"]` or `["Node.js"]`). |
 | `schemas` | Config schemas the plugin publishes (`["item", "settings"]`). Advertising `"item"` tells the CLI to dispatch catalog options as structured protocol v2 items. |
-| `capabilities` | Optional behaviors the plugin supports beyond its command list, such as `batch-install` (`sdk.CapabilityBatchInstall`). Lives only in `sdk.PluginInfo` (`--plugin-info`), not `metadata.yaml`. |
+| `capabilities` | Optional behaviors the plugin supports beyond its command list: `batch-install` (`sdk.CapabilityBatchInstall`), `downloads-artifacts` (`sdk.CapabilityDownloadsArtifacts`), and `requires-installed-binary` (`sdk.CapabilityRequiresInstalledBinary`). Lives only in `sdk.PluginInfo` (`--plugin-info`), not `metadata.yaml`. |
 | `commands` | Supported commands (`name`, `description`, `usage`, optional `flags`, `privilege`, and `scope_privileges`). |
 | `timeouts` | Optional `sdk.TimeoutConfig` overrides (`default`, `install`, `update`, `upgrade`, `search`, `network`, `build`, `shell`). |
 | `supports_describe` | Set automatically to `true` by `Provider.Info()` when a describe handler is registered via `HandleDescribe`. |
 
 Each command can declare a `Privilege` (`sdk.ScopeUser` or `sdk.ScopeSystem`) and optional `ScopePrivileges` overrides keyed by request scope (`"user"`, `"system"`, `"machine"`). Never infer privilege from the plugin name; declare it on every command.
 
-#### Batching installs (`batch-install`)
+#### Capabilities (`batch-install`, `downloads-artifacts`, `requires-installed-binary`)
 
-Declaring `sdk.CapabilityBatchInstall` (`"batch-install"`) in `PluginInfo.Capabilities` tells the CLI that your `install` command accepts several items (or packages) in one request and reports a result for each, so DevEx may combine multiple apps' installs into a single call. Leave `batch-install` out when each item needs its own request (for example, a per-item install scope, as with the download providers `curlpipe`, `deb`, and `appimage`). `capabilities` is advertised only through `sdk.PluginInfo` (`--plugin-info`), not in `metadata.yaml`.
+`PluginInfo.Capabilities` (advertised only through `--plugin-info`, not in `metadata.yaml`) declares optional behaviors the CLI checks instead of inspecting provider names:
 
-The CLI (`installers.ProviderBatchPath`, used by `apps/cli/internal/tui/manager_batch.go`) chooses how to batch a provider's apps from what its plugin declares rather than from provider names:
+- **`batch-install` (`sdk.CapabilityBatchInstall`)**: tells the CLI that your `install` command accepts several items (or packages) in one request and reports a result for each, so DevEx may combine multiple apps' installs into a single call. Leave `batch-install` out when each item needs its own request (for example, a per-item install scope, as with the download providers `curlpipe`, `deb`, and `appimage`).
+- **`downloads-artifacts` (`sdk.CapabilityDownloadsArtifacts`)**: marks a provider whose items download scripts or binaries and require URL and checksum/signature verification settings that a single package operand cannot express (such as `curlpipe` and `appimage`). `devex add --custom` rejects providers declaring this capability and directs the user to edit the application YAML directly.
+- **`requires-installed-binary` (`sdk.CapabilityRequiresInstalledBinary`)**: tells the CLI that `is-installed` can only probe items that specify a non-empty `installed_binary` (such as `curlpipe`). For items without `installed_binary`, `devex status` reports `unknown` instead of calling `is-installed`.
+
+For `batch-install`, the CLI (`installers.ProviderBatchPath`, used by `apps/cli/internal/tui/manager_batch.go`) chooses how to batch a provider's apps from what its plugin declares rather than from provider names:
 
 1. **`batch-install` + `"item"` schema + `add-repository` (`sdk.CommandAddRepository`)**: when some apps in the run must install per app, one `add-repository` call writes every app's package sources first, then one combined `install` call runs (sent `skip_update: true` when the package lists are usable) — today: `apt`.
 2. **`batch-install` + `"item"` schema**: one combined structured `install` call (`mise`, `brew`, `npm`, `pnpm`).
@@ -126,7 +130,7 @@ tags:
   - package-manager
 ```
 
-`platforms.<os>.architectures` drives the GoReleaser build matrix and per-platform registry artifact selection. When validating catalog options against a provider's manifest, the CLI only compares OS families (`linux`, `macos`, `windows`); to constrain an install option by architecture in catalog YAML, use `install[].platforms` entries with an architecture suffix (such as `linux/amd64` or `macos/arm64`). `priority` breaks ties when multiple plugins compete (lower numbers win). Keep `provides`, `roles`, `requires`, and `schemas` in sync between `metadata.yaml` and `sdk.PluginInfo`. (`capabilities` lives only in `sdk.PluginInfo`, not `metadata.yaml`.)
+`platforms.<os>.architectures` drives the GoReleaser build matrix and per-platform registry artifact selection. On Linux, `platforms.linux.distros` (served by the registry as `supports.distributions`; empty means any distribution) limits which distributions a plugin supports, matched against the host's distribution ID and the distributions it is based on (`/etc/os-release` `ID` and `ID_LIKE`). At startup, DevEx pre-downloads package-manager plugins for providers with the `system-packages` role whose manifest supports the current OS and distribution and whose tool binary (the provider name, e.g. `apt`) is on `PATH`, ordered by `priority` (lower numbers first). Other plugins — including universal managers such as `flatpak`, `snap`, and `appimage` — are installed on first use. When validating catalog options against a provider's manifest, the CLI only compares OS families (`linux`, `macos`, `windows`); to constrain an install option by architecture in catalog YAML, use `install[].platforms` entries with an architecture suffix (such as `linux/amd64` or `macos/arm64`). Keep `provides`, `roles`, `requires`, and `schemas` in sync between `metadata.yaml` and `sdk.PluginInfo`. (`capabilities` lives only in `sdk.PluginInfo`, not `metadata.yaml`.)
 
 ## Protocol v2: transport, requests, and responses
 
@@ -203,7 +207,7 @@ Never call `os.Exit` inside a handler. Return `([]sdk.Result, error)` and let `s
 
 ### Standard commands
 
-The SDK defines nine standard command constants (`sdk.Command*`):
+The SDK defines ten standard command constants (`sdk.Command*`):
 
 | Constant | Command name | Purpose |
 | --- | --- | --- |
@@ -216,6 +220,7 @@ The SDK defines nine standard command constants (`sdk.Command*`):
 | `sdk.CommandDescribe` | `describe` | Preview what `target_command` would change without mutating state. Handled automatically when `HandleDescribe` is registered. |
 | `sdk.CommandSchema` | `schema` | Emit the provider's JSON Schema document. Handled automatically by `sdk.Provider`. |
 | `sdk.CommandAddRepository` | `add-repository` | Write package sources (repositories and signing keys) for every request item before an install. Combined with `batch-install` and the `"item"` schema, lets the CLI prepare sources in one call and pass `skip_update: true` to `install`. |
+| `sdk.CommandItemFromOperand` | `item-from-operand` | Convert a single CLI package operand (from `devex add --custom`) into the provider-owned fields of a catalog item, returned in a `planned` result's `Data`. Register with `Provider.HandleItemFromOperand`. |
 
 Plugins may also declare domain-specific commands (for example `update` for refreshing package indexes, or `search`).
 
@@ -231,7 +236,11 @@ Plugins may also declare domain-specific commands (for example `update` for refr
 
 Never report a failed query as `not_installed`. Callers inspect `resp.MissingItems()` for absent items; `devex plugin run <plugin> is-installed <pkg>` works for any plugin that advertises `is-installed` and exits non-zero when `MissingItems()` is non-empty.
 
-**Current CLI limit**: `devex status` (and uninstall pre-checks) currently only probe `is-installed` for providers on the hardcoded `HasInstalledQuery` list in `apps/cli/internal/installers/plugin_installers.go`. New or third-party providers fall back to `verify.binary` / `installed_binary` or report `unknown` in `devex status` until [#926](https://github.com/jameswlane/devex/issues/926) moves installed-query discovery to plugin manifests.
+`devex status` and uninstall pre-checks query `is-installed` for any provider plugin that lists `is-installed` in `--plugin-info` (`info.HasCommand(sdk.CommandIsInstalled)`), including third-party plugins. If a plugin also declares `sdk.CapabilityRequiresInstalledBinary` (`requires-installed-binary`, as `curlpipe` does), `devex status` only probes items that set a non-empty `installed_binary` and reports `unknown` for items without one.
+
+#### Converting `--custom` operands (`item-from-operand`)
+
+When a provider needs structured catalog fields beyond a plain `packages` list (for example, `mise` turning `npm:@scope/pkg@1.2` into a structured `tools` entry, or `brew` extracting `tap` from `user/repo/formula`), advertise `sdk.CommandItemFromOperand` in `PluginInfo.Commands` and register a pure converter with `Provider.HandleItemFromOperand(func(operand string) (any, error))`. The SDK validates that exactly one non-empty operand was sent, marshals the returned value into JSON, and emits a `sdk.StatusPlanned` result whose `Data` becomes the provider section written by `devex add --custom`. Providers that do not advertise `item-from-operand` receive the generic `packages` item. Callers can check whether a plugin advertises a command with `PluginInfo.HasCommand(name)`.
 
 ## Implementing `sdk.Provider` and `sdk.PackagesItem`
 

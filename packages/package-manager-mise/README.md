@@ -21,6 +21,7 @@ plugin.
 - **Installs runtime libraries.** An item can name the shared libraries its tools need
   (`runtime_deps`). The plugin installs the missing ones with the system package
   manager before mise runs, and the `devex setup` plan shows them.
+- **Builds custom items.** Implements `item-from-operand` so `devex add --custom` converts a package operand such as `npm:@scope/pkg@1.2` into a structured `tools` catalog item.
 
 ## Catalog items
 
