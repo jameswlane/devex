@@ -44,6 +44,13 @@ apps that use Docker without installing through this provider, such as LazyDocke
 it. Removing them in the same command removes Docker after they are removed
 successfully. `--force` removes Docker anyway.
 
+## Container status and removal
+
+`is-installed` and `uninstall` identify the target container by the container name
+from the item's `container` or `name` field, or from the `name` option (such as
+`--name=postgres16` in the catalog). They fall back to the image reference only
+when no container name is set.
+
 ## 🔧 Configuration
 
 This plugin owns its configuration schema. Read it with:

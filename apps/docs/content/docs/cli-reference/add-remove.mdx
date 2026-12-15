@@ -195,7 +195,8 @@ cross-platform definition to your user configuration (`~/.local/share/devex/conf
 and never runs a package manager while doing so. Install it afterwards with `devex install <name>`.
 
 ```bash
-# 1. Preview the YAML. Nothing is written.
+# 1. Preview the YAML. Nothing is written (each selected provider's plugin
+# must already be available on this host, since --dry-run does not download plugins).
 devex add mytool --custom \
   --description "Internal build helper" \
   --category development \
@@ -251,8 +252,9 @@ install:
 
 - **Methods**: only install providers that have a DevEx package-manager plugin and run on that platform are accepted.
   An unknown, planned (no plugin yet) or wrong-platform provider is rejected with the list of supported providers.
+  Each selected provider's plugin must be available on this host, including during `--dry-run`. If DevEx cannot load its `--plugin-info` (because you are offline, running with `--dry-run` or `--skip-plugin-download`, blocked by policy, or the plugin has no build for this OS), that platform's definition is rejected with an error naming `package-manager-<method>` rather than guessing a fallback item.
   Providers whose plugin declares the `downloads-artifacts` capability (such as `curlpipe` and `appimage`) are rejected because they need URL and checksum/signature verification settings; write those options in the YAML directly.
-- **Packages**: `--<platform>-package` is a single identifier. If the selected provider's plugin advertises `item-from-operand`, DevEx asks the plugin to convert the operand into its structured provider section (for example, `mise` turns `npm:@scope/pkg@1.2` into a `tools` entry and `brew` adds `tap` for `user/repo/formula`); providers without `item-from-operand` store the identifier under `<provider>.packages`. Whitespace, a leading `-`
+- **Packages**: `--<platform>-package` is a single identifier. If the selected provider's plugin advertises `item-from-operand`, DevEx asks the plugin to convert the operand into its structured provider section (for example, `mise` turns `npm:@scope/pkg@1.2` into a `tools` entry and `brew` validates and adds `tap` in `user/repo` form for `user/repo/formula`); providers without `item-from-operand` store the identifier under `<provider>.packages`. Whitespace, a leading `-`
   and shell characters (``; | & $ ` ( ) < >`` and quotes) are rejected, so a package name can never smuggle in an argument or a command.
   Put anything else in a hook.
 - **Hooks**: `--<platform>-pre-install` and `--<platform>-post-install` can be repeated and run in order. They are checked with the same

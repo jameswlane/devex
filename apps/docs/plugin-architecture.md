@@ -80,10 +80,10 @@ On startup, DevEx detects:
 
 DevEx chooses which package-manager plugins to pre-download at startup from plugin manifests rather than a fixed per-OS list:
 
-- Providers with the `system-packages` role
-- Whose manifest supports the current OS — and on Linux, matches the host's distribution ID or the distributions it is based on (from `platforms.linux.distros` in `metadata.yaml`, served by the registry as `supports.distributions`; empty matches any Linux distribution)
+- Providers with the `system-packages` role (installed plugins count as known providers even when the registry index is not cached, including offline)
+- Whose manifest supports the current OS — and on Linux, matches the host's distribution ID or the distributions it is based on (from `platforms.linux.distros` in `metadata.yaml`, served by the registry as `supports.distributions`; empty matches any Linux distribution). An installed-only plugin manifest without `platforms` is treated as running on this host.
 - Whose tool binary (the provider name, e.g., `apt`, `dnf`, `brew`, `winget`) is on `PATH`
-- Ordered by manifest `priority` (lower numbers first)
+- Ordered by manifest `priority` (lower numbers first), honoring manifest `conflicts`: when two selected providers conflict (for example, `package-manager-dnf` declares `conflicts: [package-manager-yum]`), only the higher-priority one is pre-downloaded
 
 Along with those primary package-manager plugins, startup includes the detected Linux desktop environment plugin (when available) and essential tool plugins (`tool-shell`, `tool-git`). Universal managers such as `flatpak`, `snap`, and `appimage` are not pre-downloaded at startup; they are installed on first use like any other plugin.
 

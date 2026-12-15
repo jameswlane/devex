@@ -94,7 +94,7 @@ Standard protocol v2 commands (`sdk.Command*`):
 - `describe` (`sdk.CommandDescribe`)
 - `schema` (`sdk.CommandSchema`)
 - `add-repository` (`sdk.CommandAddRepository`): writes package sources (repositories and signing keys) for every request item before an install. Combined with `sdk.CapabilityBatchInstall` and the `"item"` schema, this lets the CLI prepare every app's sources in one call and send `skip_update: true` to `install`.
-- `item-from-operand` (`sdk.CommandItemFromOperand`): converts a single CLI operand (from `devex add --custom`) into the provider-owned fields of a catalog item, returned in a `planned` result's `Data`. Register with `Provider.HandleItemFromOperand(func(string) (any, error))`.
+- `item-from-operand` (`sdk.CommandItemFromOperand`): converts a single CLI operand (from `devex add --custom`) into the provider-owned fields of a catalog item, returned in a `planned` result's `Data`. Register with `Provider.HandleItemFromOperand(func(string) (any, error))`, which returns the `*sdk.Provider` for chaining and rejects a `nil` converter.
 
 Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `package-manager-docker` adds `pull`, `restart`, `remove-engine`, `compose`, and others; package managers with a separate index refresh step add `update`). Callers can check whether a plugin advertises a command with `PluginInfo.HasCommand(name)`.
 
@@ -294,7 +294,7 @@ Use the [`sdktest`](sdktest/README.md) package:
 
 Callers inspect `resp.MissingItems()` for absent item IDs. Never report a failed query as `not_installed`, and do not call `os.Exit` from a handler — return results and errors and let `sdk.Serve` write the response stream and choose the exit status.
 
-When invoked via `devex plugin run <plugin> is-installed <pkg>...`, the CLI exits non-zero if `resp.MissingItems()` is non-empty so shell conditionals continue to work. `devex status` and uninstall pre-checks query `is-installed` for any provider plugin that lists `is-installed` in `--plugin-info` (`info.HasCommand(sdk.CommandIsInstalled)`), including third-party plugins. If a plugin also declares `sdk.CapabilityRequiresInstalledBinary` (`requires-installed-binary`), `devex status` only probes items that set a non-empty `installed_binary` and reports `unknown` otherwise.
+When invoked via `devex plugin run <plugin> is-installed <pkg>...`, the CLI exits non-zero if `resp.MissingItems()` is non-empty so shell conditionals continue to work. `devex status` and uninstall pre-checks query `is-installed` for any provider plugin that lists `is-installed` in `--plugin-info` (`info.HasCommand(sdk.CommandIsInstalled)`), including third-party plugins. If a provider's plugin is unavailable (not installed, offline, or denied), `devex status` reports an `error` with category `plugin_unavailable`, not `unknown`. `unknown` remains for loaded plugins without `is-installed` and for items under a `sdk.CapabilityRequiresInstalledBinary` (`requires-installed-binary`) plugin that do not set a non-empty `installed_binary`.
 
 ## Authoring and releasing a plugin
 

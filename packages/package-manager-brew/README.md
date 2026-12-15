@@ -100,7 +100,7 @@ plugins:
 | `update` | `brew update` |
 | `upgrade` | `brew upgrade [--cask\|--formula] [PACKAGE...]` |
 | `search` / `list` | `brew search TERM` / `brew list` |
-| `item-from-operand` | Convert a `devex add --custom` package operand into a `brew:` catalog item (adding `tap: {name: user/repo}` for `user/repo/formula`) |
+| `item-from-operand` | Convert a `devex add --custom` package operand into a `brew:` catalog item (validating and adding `tap: {name: user/repo}` for `user/repo/formula`) |
 | `describe` / `schema` | Plan repository/package actions without running Homebrew; emit item and settings JSON Schemas |
 
 ## Identity and executable discovery
