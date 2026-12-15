@@ -42,9 +42,6 @@ var (
 	// A package identifier is one argv element: letters, digits and the separators
 	// package managers use (org.app.Name, owner/repo/formula, github:owner/repo).
 	customPackagePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+@:/-]*$`)
-	// script runs a shell command, which --custom never takes as a package
-	// value; it stays available by editing the YAML directly.
-	customShellMethods = map[string]bool{"script": true}
 )
 
 // customPlatformInput is the user-supplied definition for one platform.
@@ -311,7 +308,7 @@ func validateCustomName(name string) error {
 func customSupportedMethods(platformKey string) []string {
 	var methods []string
 	for _, method := range config.SupportedInstallMethods(platformKey) {
-		if !customShellMethods[method] {
+		if !config.IsBuiltinInstallMethod(method) {
 			methods = append(methods, method)
 		}
 	}
@@ -324,11 +321,20 @@ func validateCustomMethod(ctx context.Context, platformKey, method string) (sdk.
 	supported := strings.Join(customSupportedMethods(platformKey), ", ")
 	switch config.ClassifyInstallMethod(method) {
 	case config.MethodSupported:
-		if customShellMethods[method] {
-			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q runs a shell command, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, supported)
+		if config.IsBuiltinInstallMethod(method) {
+			command := "a shell command"
+			if method == types.InstallMethodPlugin {
+				command = "a named plugin's command"
+			}
+			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q runs %s, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, command, supported)
 		}
 		if !config.InstallMethodSupportsPlatform(method, platformKey) {
 			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q is not available on this platform; supported methods: %s", platformKey, method, supported)
+		}
+		// A target-only plugin cannot convert an operand on this host. Only
+		// explicit platform restrictions allow skipping the live manifest.
+		if provider, ok := providers.Lookup(method); ok && len(provider.Platforms) > 0 && !provider.Supports(currentPlatformFlag()) {
+			return sdk.PluginInfo{}, nil
 		}
 		info, err := installers.ProviderPluginInfo(ctx, method)
 		if err != nil {
