@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,6 +112,7 @@ var _ = Describe("Platform Detector", func() {
 				Expect(host.GetRequiredPlugins()).To(Equal(append(want, "tool-shell", "tool-git")))
 			},
 			Entry("Ubuntu", "linux", "ubuntu", []string{"snap", "apt", "flatpak", "dnf"}, []string{"package-manager-apt"}),
+			Entry("Rocky Linux with conflicting yum", "linux", "rocky", []string{"rpm", "yum", "dnf"}, []string{"package-manager-dnf", "package-manager-rpm"}),
 			Entry("Fedora with a yum alias", "linux", "fedora", []string{"rpm", "yum", "dnf"}, []string{"package-manager-dnf", "package-manager-rpm"}),
 			Entry("macOS", "darwin", "macos", []string{"brew", "port"}, []string{"package-manager-brew"}),
 			Entry("Windows", "windows", "windows", []string{"choco", "winget"}, []string{"package-manager-winget"}),
@@ -121,6 +123,17 @@ var _ = Describe("Platform Detector", func() {
 			Expect(host.GetRequiredPlugins()).To(Equal([]string{"package-manager-apt", "tool-shell", "tool-git"}))
 			host.DistributionLike = nil
 			Expect(host.GetRequiredPlugins()).To(Equal([]string{"tool-shell", "tool-git"}))
+		})
+
+		It("honors a registry conflict declared only by the lower-priority provider", func() {
+			var meta sdk.PluginMetadata
+			Expect(json.Unmarshal([]byte(`{"name":"package-manager-second","platforms":["linux"],"priority":20,"conflicts":["package-manager-first"]}`), &meta)).To(Succeed())
+			local := sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Provides: []string{"second"}, Roles: []string{"system-packages"}}}
+			second := providers.Build(map[string]sdk.PluginMetadata{meta.Name: meta}, map[string]sdk.PluginMetadata{meta.Name: local})["second"]
+			first := providers.Provider{Name: "first", Plugin: "package-manager-first", Roles: []string{"system-packages"}, Platforms: []string{"linux"}, Priority: 10}
+			DeferCleanup(providers.PinForTesting(first, second))
+			host := platform.Platform{OS: "linux", PackageManagers: []string{"second", "first"}}
+			Expect(host.GetRequiredPlugins()).To(Equal([]string{"package-manager-first", "tool-shell", "tool-git"}))
 		})
 
 		It("orders by priority before breaking ties by provider name", func() {

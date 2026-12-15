@@ -317,7 +317,7 @@ func (p *Platform) supportsProvider(provider providers.Provider) bool {
 		family = providers.MacOS
 	}
 	// Installed-only manifests omit platforms. A local plugin can run on this host.
-	if !provider.Supports(family) && !(len(provider.Platforms) == 0 && p.OS == runtime.GOOS) {
+	if !provider.Supports(family) && (len(provider.Platforms) != 0 || p.OS != runtime.GOOS) {
 		return false
 	}
 	if family != providers.Linux || len(provider.Distributions) == 0 {
@@ -403,7 +403,15 @@ func (p *Platform) getPrimaryPackageManagers() []providers.Provider {
 		}
 	}
 	slices.SortStableFunc(selected, func(a, b providers.Provider) int { return cmp.Compare(a.Priority, b.Priority) })
-	return selected
+	chosen := selected[:0]
+	for _, candidate := range selected {
+		if !slices.ContainsFunc(chosen, func(other providers.Provider) bool {
+			return slices.Contains(other.Conflicts, candidate.Plugin) || slices.Contains(candidate.Conflicts, other.Plugin)
+		}) {
+			chosen = append(chosen, candidate)
+		}
+	}
+	return chosen
 }
 
 // String describes the detected platform.

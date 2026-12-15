@@ -544,7 +544,8 @@ type PluginSupport struct {
 
 // PluginMetadata represents plugin metadata with path and platform information
 type PluginMetadata struct {
-	Supports PluginSupport `json:"supports,omitzero"`
+	Conflicts []string      `json:"conflicts,omitempty"`
+	Supports  PluginSupport `json:"supports,omitzero"`
 	PluginInfo
 	Path      string                    `json:"path"`
 	Platforms []string                  `json:"platforms,omitempty"` // Supported platforms (OS names)

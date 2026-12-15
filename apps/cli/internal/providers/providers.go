@@ -40,6 +40,8 @@ type Provider struct {
 	Platforms []string
 	// Distributions limits Linux support to these IDs. Empty means any distro.
 	Distributions []string
+	// Conflicts names plugins that cannot be selected together.
+	Conflicts []string
 	// Priority orders plugin downloads, lowest first.
 	Priority int
 	// Roles are the stack roles (system-packages, runtimes, ...) it fills.
@@ -227,6 +229,7 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			if metadata.Priority == 0 {
 				metadata.Priority = registry.Priority
 			}
+			metadata.Conflicts = orElse(metadata.Conflicts, registry.Conflicts)
 			metadata.Provides = orElse(metadata.Provides, registry.Provides)
 			metadata.Roles = orElse(metadata.Roles, registry.Roles)
 			metadata.Requires = orElse(metadata.Requires, registry.Requires)
@@ -255,7 +258,8 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 				Name:          key,
 				Plugin:        name,
 				Platforms:     platforms,
-				Distributions: clean(metadata.Supports.Distributions),
+				Distributions: distributions(metadata.Supports.Distributions),
+				Conflicts:     clean(metadata.Conflicts),
 				Priority:      metadata.Priority,
 				Roles:         clean(metadata.Roles),
 				Requires:      clean(metadata.Requires),
@@ -296,6 +300,16 @@ func osFamilies(platforms []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func distributions(ids []string) []string {
+	var normalized []string
+	for _, id := range ids {
+		if id = normalize(id); id != "" && !slices.Contains(normalized, id) {
+			normalized = append(normalized, id)
+		}
+	}
+	return normalized
 }
 
 func clean(values []string) []string {

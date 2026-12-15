@@ -25,7 +25,7 @@ func manifest(name, kind string, platforms []string, provides, roles, requires [
 var _ = Describe("Providers from plugin manifests (#865)", func() {
 	It("retains registry distro constraints and priority after local discovery", func() {
 		var index sdk.RegistryResponse
-		Expect(json.Unmarshal([]byte(`{"data":{"plugins":[{"name":"package-manager-pm","platforms":["linux"],"priority":17,"supports":{"distributions":["fedora"]}}]}}`), &index)).To(Succeed())
+		Expect(json.Unmarshal([]byte(`{"data":{"plugins":[{"name":"package-manager-pm","platforms":["linux"],"priority":17,"supports":{"distributions":["FeDoRa"]}}]}}`), &index)).To(Succeed())
 		installed := manifest("package-manager-pm", "", nil, []string{"pm"}, []string{"system-packages"}, nil)
 		provider := providers.Build(map[string]sdk.PluginMetadata{installed.Name: index.Data.Plugins[0]}, map[string]sdk.PluginMetadata{installed.Name: installed})["pm"]
 		Expect(provider.Distributions).To(Equal([]string{"fedora"}))
