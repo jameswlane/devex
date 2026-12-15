@@ -317,7 +317,8 @@ func (p *Platform) supportsProvider(provider providers.Provider) bool {
 		family = providers.MacOS
 	}
 	// Installed-only manifests omit platforms. A local plugin can run on this host.
-	if !provider.Supports(family) && (len(provider.Platforms) != 0 || p.OS != runtime.GOOS) {
+	local := provider.InstalledOnly && len(provider.Platforms) == 0 && p.OS == runtime.GOOS
+	if !local && !provider.Supports(family) {
 		return false
 	}
 	if family != providers.Linux || len(provider.Distributions) == 0 {
@@ -326,7 +327,7 @@ func (p *Platform) supportsProvider(provider providers.Provider) bool {
 	// Derivatives such as Linux Mint (ID=linuxmint, ID_LIKE="ubuntu debian")
 	// match the distributions they are based on.
 	return slices.ContainsFunc(append([]string{p.Distribution}, p.DistributionLike...), func(id string) bool {
-		return slices.Contains(provider.Distributions, id)
+		return slices.Contains(provider.Distributions, strings.ToLower(id))
 	})
 }
 

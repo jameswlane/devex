@@ -36,6 +36,8 @@ type Provider struct {
 	Name string
 	// Plugin is the plugin whose manifest provides it.
 	Plugin string
+	// InstalledOnly marks a local plugin with no matching registry entry.
+	InstalledOnly bool
 	// Platforms are the OS families (linux, macos, windows) it supports.
 	Platforms []string
 	// Distributions limits Linux support to these IDs. Empty means any distro.
@@ -218,6 +220,7 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 	for name, metadata := range index {
 		merged[pluginName(name, metadata)] = metadata
 	}
+	installedOnly := make(map[string]bool, len(installed))
 	for name, metadata := range installed {
 		name = pluginName(name, metadata)
 		if registry, ok := merged[name]; ok {
@@ -233,6 +236,8 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			metadata.Provides = orElse(metadata.Provides, registry.Provides)
 			metadata.Roles = orElse(metadata.Roles, registry.Roles)
 			metadata.Requires = orElse(metadata.Requires, registry.Requires)
+		} else {
+			installedOnly[name] = true
 		}
 		merged[name] = metadata
 	}
@@ -257,6 +262,7 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			out[key] = Provider{
 				Name:          key,
 				Plugin:        name,
+				InstalledOnly: installedOnly[name],
 				Platforms:     platforms,
 				Distributions: distributions(metadata.Supports.Distributions),
 				Conflicts:     clean(metadata.Conflicts),

@@ -118,6 +118,21 @@ var _ = Describe("Platform Detector", func() {
 			Entry("Windows", "windows", "windows", []string{"choco", "winget"}, []string{"package-manager-winget"}),
 		)
 
+		It("ignores registry entries with only unsupported OS families", func() {
+			meta := sdk.PluginMetadata{
+				PluginInfo: sdk.PluginInfo{Name: "package-manager-foreign", Provides: []string{"foreign"}, Roles: []string{"system-packages"}},
+				Platforms:  []string{"freebsd"},
+			}
+			built := providers.Build(map[string]sdk.PluginMetadata{meta.Name: meta}, nil)
+			DeferCleanup(providers.PinForTesting(built["foreign"]))
+			host := platform.Platform{OS: runtime.GOOS, PackageManagers: []string{"foreign"}}
+			Expect(host.GetRequiredPlugins()).NotTo(ContainElement("package-manager-foreign"))
+		})
+		DescribeTable("matches mixed-case distro IDs", func(distro string, like []string) {
+			host := platform.Platform{OS: "linux", Distribution: distro, DistributionLike: like, PackageManagers: []string{"apt"}}
+			Expect(host.GetRequiredPlugins()).To(ContainElement("package-manager-apt"))
+		}, Entry("ID", "Ubuntu", []string{}), Entry("ID_LIKE", "derivative", []string{"DeBiAn"}))
+
 		It("matches a derivative distribution through os-release ID_LIKE", func() {
 			host := platform.Platform{OS: "linux", Distribution: "linuxmint", DistributionLike: []string{"ubuntu", "debian"}, PackageManagers: []string{"apt"}}
 			Expect(host.GetRequiredPlugins()).To(Equal([]string{"package-manager-apt", "tool-shell", "tool-git"}))
