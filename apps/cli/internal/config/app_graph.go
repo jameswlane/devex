@@ -15,6 +15,11 @@ import (
 // plugin decides where it works; "script" runs the option's shell command.
 var builtinMethods = []string{types.InstallMethodPlugin, "script"}
 
+// IsBuiltinInstallMethod reports whether the CLI runs this method directly.
+func IsBuiltinInstallMethod(method string) bool {
+	return slices.Contains(builtinMethods, method)
+}
+
 // InstallMethodSupport classifies an install method.
 type InstallMethodSupport int
 
@@ -31,7 +36,7 @@ const (
 // installed plugins); see package providers. While no manifest declares any
 // provider every method is accepted, since none can be checked.
 func ClassifyInstallMethod(method string) InstallMethodSupport {
-	if slices.Contains(builtinMethods, method) || !providers.Known() {
+	if IsBuiltinInstallMethod(method) || !providers.Known() {
 		return MethodSupported
 	}
 	if _, ok := providers.Lookup(method); ok {
@@ -61,7 +66,7 @@ func SupportedInstallMethods(platform string) []string {
 // the method separately. While no manifest declares any provider every
 // method is accepted.
 func InstallMethodSupportsPlatform(method, platform string) bool {
-	if slices.Contains(builtinMethods, method) || !providers.Known() {
+	if IsBuiltinInstallMethod(method) || !providers.Known() {
 		return true
 	}
 	provider, ok := providers.Lookup(method)

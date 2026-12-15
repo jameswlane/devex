@@ -73,6 +73,24 @@ var _ = Describe("Status for apps without a package query", func() {
 		}}
 	})
 
+	DescribeTable("reports built-in steps as unknown without a provider query", func(method string, packages []string) {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+		settings.ApplicationOverrides = []types.CrossPlatformApp{{
+			Name: "builtin-tool",
+			Install: []types.InstallOption{{
+				Provider: method,
+				Config:   map[string]any{"packages": packages},
+			}},
+		}}
+		result, err := runStatus("builtin-tool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.InstallMethod).To(Equal(method))
+		Expect(result.Status).To(Equal("unknown"))
+		Expect(result.Installed).To(BeFalse())
+		Expect(result.Issues).To(ContainElement("unsupported"))
+	}, Entry("plugin", types.InstallMethodPlugin, []string{"package-manager-mise", "ensure-installed"}),
+		Entry("script", "script", []string{"setup.sh"}))
+
 	It("reports an unavailable plugin as an error in JSON", func() {
 		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
 		Expect(repo.AddApp("no-query")).To(Succeed())

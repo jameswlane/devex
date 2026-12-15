@@ -17,8 +17,10 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -157,6 +159,37 @@ var _ = Describe("Uninstall Command", func() {
 
 	AfterEach(func() {
 		os.RemoveAll(tempDir)
+	})
+
+	It("runs the built-in plugin step's uninstall command without probing package-manager-plugin", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX plugin fixture")
+		}
+		dir := sdk.PathsForHome(tempDir).Plugins()
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		fixture := `#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"tool-fixture","api_version":2,"version":"1.0.0","commands":[{"name":"remove-widget"}]}'
+ exit 0
+fi
+grep -q '"command":"remove-widget"' "$2" || exit 1
+echo removed > "$HOME/widget-removed"
+echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
+`
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-tool-fixture"), []byte(fixture), 0o700)).To(Succeed())
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		testApp.Name = "plugin-target"
+		testApp.InstallMethod = types.InstallMethodPlugin
+		testApp.InstallCommand = "tool-fixture ensure-installed"
+		testApp.UninstallCommand = "tool-fixture remove-widget"
+		Expect(mockRepo.SaveApp(testApp)).To(Succeed())
+		cmd := commands.NewUninstallCmd(mockRepo, settings)
+		cmd.SetArgs([]string{"--app", testApp.Name, "--force", "--keep-config", "--keep-data", "--stop-services=false", "--backup=false"})
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(filepath.Join(tempDir, "widget-removed")).To(BeAnExistingFile())
 	})
 
 	Describe("NewUninstallCmd", func() {

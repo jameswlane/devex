@@ -1117,6 +1117,9 @@ func HasInstalledQuery(ctx context.Context, method string, item map[string]any) 
 }
 
 func hasInstalledQuery(ctx context.Context, executor pluginExecutor, method string, item map[string]any) (bool, error) {
+	if config.IsBuiltinInstallMethod(method) {
+		return false, nil
+	}
 	info, err := providerPluginInfo(ctx, executor, method)
 	if err != nil || !info.HasCommand(sdk.CommandIsInstalled) {
 		return false, err
