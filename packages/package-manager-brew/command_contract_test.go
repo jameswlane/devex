@@ -76,6 +76,14 @@ var _ = Describe("Brew command contracts", func() {
 		Entry("acme/tools/cli", "acme/tools/cli", `{"packages":["acme/tools/cli"],"tap":{"name":"acme/tools"}}`),
 		Entry("python@3.12", "python@3.12", `{"packages":["python@3.12"]}`),
 	)
+	DescribeTable("rejects invalid taps during conversion", func(ctx SpecContext, operand string) {
+		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{operand})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("invalid Homebrew tap name")))
+		Expect(recorder.Calls("brew")).To(BeEmpty())
+	}, Entry("plus", "a+b/repo/name"), Entry("at sign", "user/re@po/pkg"))
+
 	It("rejects an invalid operand", func(ctx SpecContext) {
 		req, err := sdk.RequestFromArgs(sdk.CommandItemFromOperand, []string{"bad/name"})
 		Expect(err).NotTo(HaveOccurred())

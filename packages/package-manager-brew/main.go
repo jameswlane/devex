@@ -174,7 +174,11 @@ func (p *BrewPlugin) initProvider(info sdk.PluginInfo) {
 		}
 		item := map[string]any{"packages": []string{operand}}
 		if tap, ok := extractPackageTap(operand); ok {
-			item["tap"] = BrewTap{Name: tap}
+			source := BrewTap{Name: tap}
+			if err := validateBrewTap(source); err != nil {
+				return nil, err
+			}
+			item["tap"] = source
 		}
 		return item, nil
 	})
