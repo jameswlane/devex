@@ -315,6 +315,14 @@ func customSupportedMethods(platformKey string) []string {
 	return methods
 }
 
+// customTargetOnly reports whether the provider's manifest restricts it to
+// other operating systems. Its plugin cannot run here to convert an operand,
+// and only explicit platform restrictions allow skipping the live manifest.
+func customTargetOnly(method string) bool {
+	provider, ok := providers.Lookup(method)
+	return ok && len(provider.Platforms) > 0 && !provider.Supports(currentPlatformFlag())
+}
+
 // validateCustomMethod accepts only install methods that have a package-manager
 // plugin for the platform, and lists the supported ones otherwise.
 func validateCustomMethod(ctx context.Context, platformKey, method string) (sdk.PluginInfo, error) {
@@ -331,9 +339,7 @@ func validateCustomMethod(ctx context.Context, platformKey, method string) (sdk.
 		if !config.InstallMethodSupportsPlatform(method, platformKey) {
 			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q is not available on this platform; supported methods: %s", platformKey, method, supported)
 		}
-		// A target-only plugin cannot convert an operand on this host. Only
-		// explicit platform restrictions allow skipping the live manifest.
-		if provider, ok := providers.Lookup(method); ok && len(provider.Platforms) > 0 && !provider.Supports(currentPlatformFlag()) {
+		if customTargetOnly(method) {
 			return sdk.PluginInfo{}, nil
 		}
 		info, err := installers.ProviderPluginInfo(ctx, method)
@@ -420,11 +426,11 @@ func buildCustomApp(ctx context.Context, settings config.CrossPlatformSettings, 
 		} else if err = validateCustomPackage(input.Method, input.Package); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", platform.Key, err))
 		}
-		providerConfig := map[string]any{
-			"packages": []string{input.Package},
-			"options": map[string]any{
-				"uninstall_command": input.Package,
-			},
+		providerConfig := map[string]any{"packages": []string{input.Package}}
+		// A target-only item carries no options: plugins such as Homebrew
+		// reject keys they do not declare, and none is needed to install.
+		if !customTargetOnly(input.Method) {
+			providerConfig["options"] = map[string]any{"uninstall_command": input.Package}
 		}
 		if err == nil && info.HasCommand(sdk.CommandItemFromOperand) {
 			providerConfig, err = installers.ItemFromOperand(ctx, input.Method, input.Package)

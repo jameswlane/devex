@@ -156,6 +156,23 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 		Expect(toolPath()).NotTo(BeAnExistingFile())
 	})
 
+	It("reports a protocol version mismatch with update guidance", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX fixture")
+		}
+		pinLocal("apt")
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		dir := filepath.Join(sdk.PathsForHome(settings.HomeDir).Data, "plugins")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		info := `{"name":"package-manager-apt","version":"1.0.0","api_version":1}`
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte("#!/bin/sh\necho '"+info+"'\n"), 0o700)).To(Succeed())
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+		Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("devex plugin update package-manager-apt")))
+		Expect(toolPath()).NotTo(BeAnExistingFile())
+	})
+
 	It("rejects an unavailable custom provider at the root in offline dry runs", func() {
 		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
 		DeferCleanup(installers.SetPluginBootstrapForTesting(nil))
@@ -211,7 +228,8 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 			Expect(opt.Provider).To(Equal("foreign"))
 			Expect(opt.Platforms).To(Equal([]string{target}))
 			Expect(opt.Packages()).To(Equal([]string{"vendor.widget"}))
-			Expect(opt.UninstallCommand()).To(Equal("vendor.widget"))
+			Expect(opt.UninstallCommand()).To(BeEmpty())
+			Expect(opt.Config).To(Equal(map[string]any{"packages": []any{"vendor.widget"}}))
 		})
 		It("requires plugin information when the host is also supported", func() {
 			pin(host, target)
@@ -265,7 +283,8 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 		Expect(macOpt.Provider).To(Equal("brew"))
 		Expect(macOpt.Packages()).To(Equal([]string{"acme/tap/mytool"}))
 		if runtime.GOOS == "windows" {
-			Expect(macOpt.UninstallCommand()).To(Equal("acme/tap/mytool"))
+			Expect(macOpt.UninstallCommand()).To(BeEmpty())
+			Expect(macOpt.Config).NotTo(HaveKey("options"))
 			Expect(macOpt.Config).NotTo(HaveKey("tap"))
 		} else {
 			Expect(macOpt.UninstallCommand()).To(BeEmpty())

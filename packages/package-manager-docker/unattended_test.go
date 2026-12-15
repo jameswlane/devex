@@ -63,6 +63,29 @@ var _ = Describe("Docker protocol v2", func() {
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
 	})
 
+	It("queries the name docker run assigned when the item also sets a container", func(ctx SpecContext) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
+		recorder.Script("docker", []string{"ps", "-a", "--format", "{{.Names}}"}, sdktest.Response{Stdout: "new\n"})
+		item := main.DockerItem{Image: "redis", Container: "old", Name: "new"}
+		resp, err := sdktest.RunProvider(ctx, main.NewDockerPlugin(), sdktest.NewRequest(sdk.CommandIsInstalled).Item(item).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+	})
+
+	It("treats an empty name option as unset and uses the provider-wide name, as install does", func(ctx SpecContext) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
+		recorder.Script("docker", []string{"ps", "-a", "--format", "{{.Names}}"}, sdktest.Response{Stdout: "cache\n"})
+		item := sdk.PackagesItem{ID: "redis", Packages: []string{"redis"}, Options: map[string]any{"name": ""}}
+		plugin := main.NewDockerPlugin()
+		settings := map[string]any{"name": "cache"}
+		resp, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandIsInstalled).Item(item).Settings(settings).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		_, err = sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandUninstall).Item(item).Settings(settings).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("docker")).To(ContainElement(sdktest.Call{Args: []string{"rm", "cache"}}))
+	})
+
 	It("rejects an invalid explicit container name before invoking Docker", func(ctx SpecContext) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
 		item := sdk.PackagesItem{ID: "redis", Packages: []string{"redis"}, Options: map[string]any{"name": "--force"}}

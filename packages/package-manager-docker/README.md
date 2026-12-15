@@ -46,10 +46,11 @@ successfully. `--force` removes Docker anyway.
 
 ## Container status and removal
 
-`is-installed` and `uninstall` identify the target container by the container name
-from the item's `container` or `name` field, or from the `name` option (such as
-`--name=postgres16` in the catalog). They fall back to the image reference only
-when no container name is set.
+`is-installed` and `uninstall` identify the target container by the name `install`
+gives it with `docker run --name`: the item's `name` field, then a non-empty `name`
+option (such as `--name=postgres16` in the catalog), then the provider-wide `name`
+setting. Without any of those they use the item's `container` field, and they fall
+back to the image reference only when no container name is set.
 
 ## 🔧 Configuration
 

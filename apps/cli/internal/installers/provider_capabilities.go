@@ -94,8 +94,11 @@ func providerPluginInfo(ctx context.Context, executor pluginExecutor, provider s
 	}
 	// Discovery returns placeholder metadata with no API version if the
 	// executable fails or prints malformed JSON.
-	if meta.Name != name || meta.APIVersion != sdk.APIVersion {
+	if meta.Name != name || meta.APIVersion == 0 {
 		return sdk.PluginInfo{}, fmt.Errorf("invalid --plugin-info from %s", name)
+	}
+	if err := sdk.CheckAPIVersion(name, meta.APIVersion); err != nil {
+		return sdk.PluginInfo{}, err
 	}
 	return meta.PluginInfo, nil
 }

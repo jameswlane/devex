@@ -155,12 +155,21 @@ func (d *Detector) parseOSRelease() (map[string]string, error) {
 		if strings.Contains(line, "=") {
 			parts := strings.SplitN(line, "=", 2)
 			key := parts[0]
-			value := strings.Trim(parts[1], `"`)
+			value := unquoteOSReleaseValue(parts[1])
 			result[key] = value
 		}
 	}
 
 	return result, scanner.Err()
+}
+
+// unquoteOSReleaseValue removes one pair of matching double or single quotes,
+// both of which os-release(5) permits.
+func unquoteOSReleaseValue(value string) string {
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		return value[1 : len(value)-1]
+	}
+	return value
 }
 
 // detectMacOSVersion detects macOS version

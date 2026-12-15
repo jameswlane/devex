@@ -54,19 +54,28 @@ func (i DockerItem) effectiveTargets() []string {
 	return nil
 }
 
+// runName is the container name that install passes to docker run --name:
+// the item name, then a non-empty options.name, then the provider-wide name.
+func runName(item DockerItem, settings DockerSettings) string {
+	if item.Name != "" {
+		return item.Name
+	}
+	if name, ok := item.Options["name"].(string); ok && name != "" {
+		return name
+	}
+	return settings.Name
+}
+
 // containerTargets uses the name assigned at run time for both discovery and
-// removal. The image reference remains the request ID, even on a name miss.
-func (d *DockerInstaller) containerTargets(item DockerItem) ([]string, error) {
-	name := item.Container
+// removal, then an explicit container. The image reference remains the
+// request ID, even on a name miss.
+func (d *DockerInstaller) containerTargets(item DockerItem, settings DockerSettings) ([]string, error) {
+	name := runName(item, settings)
 	if name == "" {
-		name = item.Name
+		name = item.Container
 	}
 	if name == "" {
-		value, supplied := item.Options["name"]
-		if !supplied {
-			return item.effectiveTargets(), nil
-		}
-		name, _ = value.(string)
+		return item.effectiveTargets(), nil
 	}
 	if err := d.ValidateContainerName(name); err != nil {
 		return nil, err
@@ -276,7 +285,7 @@ func (d *DockerInstaller) handleStatus(ctx context.Context, _ *sdk.CommandContex
 }
 
 // handleIsInstalled checks if Docker (no items) or specified containers exist, returning per-item results with exit 0.
-func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
+func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -290,7 +299,7 @@ func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandC
 
 	containers := make([][]string, len(items))
 	for i, item := range items {
-		targets, err := d.containerTargets(item)
+		targets, err := d.containerTargets(item, settings)
 		if err != nil {
 			return nil, err
 		}

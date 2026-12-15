@@ -53,16 +53,7 @@ func (d *DockerInstaller) buildRunArgsForItem(item DockerItem, settings DockerSe
 	}
 	args = append(args, image)
 
-	name := item.Name
-	if name == "" {
-		if s, ok := item.Options["name"].(string); ok {
-			name = s
-		}
-	}
-	if name == "" {
-		name = settings.Name
-	}
-	if name != "" {
+	if name := runName(item, settings); name != "" {
 		args = append(args, "--name", name)
 	}
 
@@ -247,7 +238,7 @@ func (d *DockerInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandCo
 		if item.WithVolumes {
 			volumes = true
 		}
-		targets, err := d.containerTargets(item)
+		targets, err := d.containerTargets(item, settings)
 		if err != nil {
 			return nil, err
 		}
