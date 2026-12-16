@@ -21,8 +21,8 @@ shell expansion occurs on the plugin path.
 Flags are checked against manager-specific allowlists. Snap accepts `--classic`,
 `--devmode`, `--jailmode`, `--stable`, `--candidate`, `--beta`, `--edge`, `--channel`
 and `--revision`; the last two require nonempty values. Homebrew accepts `--cask`
-and `--formula`, Zypper accepts `--type` / `-t` (`package` or `pattern`), and Cargo
-accepts `--locked`. Unknown options, missing values, option-shaped package identifiers,
+and `--formula`, and Zypper accepts `--type` / `-t` (`package` or `pattern`).
+Unknown options, missing values, option-shaped package identifiers,
 and empty identifiers fail before plugin execution. Add options to the allowlist with
 regression coverage when adding support for other native options. Docker container
 configuration lives under the `docker:` provider section.

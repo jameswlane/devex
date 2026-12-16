@@ -142,7 +142,7 @@ NEXT_PUBLIC_REGISTRY_URL="https://registry.devex.sh"
 
 ### API Authentication
 
-All `GET` endpoints (including `/api/v1/registry.json` used by the CLI) are public.
+All `GET` endpoints (including `/api/v1/registry?resource=plugins` used by the CLI) are public.
 Data write and admin endpoints require an `Authorization: Bearer <token>` header,
 checked in constant time by `lib/auth/require-api-key.ts`:
 
@@ -352,8 +352,8 @@ const validation = await validatePlugin(plugin, {
 
 ### Registry API
 
-- `GET /api/v1/registry` returns the paginated registry index (`data.plugins[]`, `data.applications[]`, `data.configs[]`, `data.stacks[]`, `pagination`, and `stats`). Pass `?resource=plugins|applications|configs|stacks|all`, `page`, and `limit`.
-- `GET /api/v1/registry.json` returns the CLI plugin index (`base_url`, `version`, `last_updated`, and `plugins` keyed by full plugin name, with `limit` and `offset` pagination).
+- `GET /api/v1/registry` returns the paginated registry listing (`data.plugins[]`, `data.applications[]`, `data.configs[]`, `data.stacks[]`, `pagination`, and `stats`). Pass `?resource=plugins|applications|configs|stacks|all`, `page`, and `limit`. The CLI fetches `/api/v1/registry?resource=plugins` with `page` and `limit` pagination.
+- `GET /api/v1/registry.json` returns a JSON map with `base_url`, `version`, `last_updated`, and `plugins` keyed by full plugin name (with `limit` and `offset` pagination).
 
 Each plugin object in `/api/v1/registry` (`data.plugins[]`) and `/api/v1/registry.json` (`plugins.<name>`) includes the provider metadata declared in `metadata.yaml`:
 

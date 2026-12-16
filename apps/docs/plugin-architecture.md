@@ -300,12 +300,14 @@ builds:
 
 ### Registry Structure
 
-The plugin registry (`https://registry.devex.sh/api/v1/registry.json`) contains each plugin's binaries and manifest fields (`api_version`, `provides`, `roles`, `requires`):
+The CLI fetches plugin metadata from `GET https://registry.devex.sh/api/v1/registry?resource=plugins` using `page` and `limit` pagination (`data.plugins[]`).
+
+`GET https://registry.devex.sh/api/v1/registry.json` returns a JSON map keyed by plugin name with each plugin's binaries and manifest fields (`api_version`, `provides`, `roles`, `requires`):
 
 ```json
 {
 	"base_url": "https://registry.devex.sh/api/v1/plugins",
-	"version": "1.0.0",
+	"version": "2.0.0",
 	"last_updated": "2026-01-01T12:00:00Z",
 	"plugins": {
 		"package-manager-apt": {
@@ -332,7 +334,7 @@ The plugin registry (`https://registry.devex.sh/api/v1/registry.json`) contains 
 }
 ```
 
-`/api/v1/registry` (paginated `data.plugins[]`) and `/api/v1/plugins/<name>/versions/<version>` serve the same `api_version` (`number | null`), `provides` (`string[]`), `roles` (`string[]`), and `requires` (`string[]`) fields.
+`/api/v1/registry` (`data.plugins[]`), `/api/v1/registry.json` (`plugins.<name>`), and `/api/v1/plugins/<name>/versions/<version>` serve the same `api_version` (`number | null`), `provides` (`string[]`), `roles` (`string[]`), and `requires` (`string[]`) fields.
 
 ### Release Process
 
