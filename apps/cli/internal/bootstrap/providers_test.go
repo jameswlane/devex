@@ -154,6 +154,32 @@ var _ = Describe("Providers from the plugin registry (#865)", func() {
 		Expect(requests.Load()).To(Equal(int32(1)))
 	})
 
+	It("stops validation's registry fetch at the caller's deadline (#930)", func() {
+		release := make(chan struct{})
+		hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		DeferCleanup(hanging.Close)
+		DeferCleanup(func() { close(release) })
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", hanging.URL)
+		bootstrap.ReloadProvidersForTesting()
+
+		settings := config.CrossPlatformSettings{HomeDir: home}
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "fake.yaml")
+		Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
+		Expect(os.WriteFile(path, []byte("name: fake-tool\ndescription: Fake\ncategory: Development Tools\ninstall:\n  - provider: fakepm\n    platforms: [linux]\n"), 0o600)).To(Succeed())
+
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := config.ValidateConfig(ctx, settings, false)
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second), "validation must not wait out the fetch's own 30s timeout")
+	})
+
 	It("recognizes a locally installed provider plugin before bootstrap initializes", func() {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX shell fixture")

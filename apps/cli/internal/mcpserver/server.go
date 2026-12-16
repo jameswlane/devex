@@ -269,6 +269,11 @@ func (s *server) listApps(ctx context.Context, _ *mcp.CallToolRequest, in ListAp
 	if err != nil {
 		return nil, out, toolError(err)
 	}
+	// A provider lookup's fetch that hit the deadline leaves no providers;
+	// report the timeout rather than that partial result.
+	if err := ctx.Err(); err != nil {
+		return nil, out, toolError(err)
+	}
 	out.Installed, out.Total, out.Truncated = capped(result.Installed, limit)
 	if kind == "available" {
 		out.Available, out.Total, out.Truncated = capped(result.Available, limit)
@@ -339,6 +344,11 @@ func (s *server) getStatus(ctx context.Context, _ *mcp.CallToolRequest, in Statu
 	// A nil probe never runs package managers or plugins.
 	results, err := agentapi.Status(ctx, s.opts.Settings, reader, agentapi.StatusRequest{Names: in.Apps, Category: in.Category}, nil)
 	if err != nil {
+		return nil, out, toolError(err)
+	}
+	// A provider lookup's fetch that hit the deadline leaves no providers;
+	// report the timeout rather than that partial result.
+	if err := ctx.Err(); err != nil {
 		return nil, out, toolError(err)
 	}
 	out.Apps = results

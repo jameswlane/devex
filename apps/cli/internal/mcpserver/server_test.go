@@ -297,11 +297,11 @@ var _ = Describe("Read-only MCP server", func() {
 		options.RequestTimeout = 200 * time.Millisecond
 		session := connect()
 
-		for i, tool := range []string{"validate_config", "plan_install"} {
+		for i, tool := range []string{"validate_config", "plan_install", "list_apps", "get_status"} {
 			start := time.Now()
 			result, err := call(session, tool, map[string]any{})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.IsError).To(BeTrue(), tool)
+			Expect(toolErrorText(result)).To(HavePrefix("timeout:"), tool)
 			Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second), "%s must not wait out the fetch's own 30s timeout", tool)
 			// A timed-out fetch caches nothing, so each request reads the
 			// index again instead of seeing no providers.
