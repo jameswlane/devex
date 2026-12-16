@@ -201,7 +201,17 @@ func main() {
 }
 ```
 
-Declare `Provides` (catalog provider names served by the plugin) and `Roles` (stack roles such as `system-packages`, `desktop-apps`, `runtimes`, `js-packages`, `python-packages`, `vcs-host`, `shell`, or custom role names — or leave `Roles` empty for providers like `curlpipe`, `docker`, and `nixflake` that are not selected by role) in both `sdk.PluginInfo` and `metadata.yaml`; see [Roles and stacks](../../apps/docs/content/docs/guides/plugin-authoring.mdx#roles-and-stacks).
+### Declaring `provides`, `roles`, and `requires`
+
+The CLI keeps no hardcoded provider list. A provider exists only because a plugin manifest declares it under `provides` — read from the cached registry index (fetched once when uncached unless `--offline` or `--skip-plugin-download` is set) and from locally installed plugins (`--plugin-info`). An installed plugin's declarations override its registry entry, while any field omitted by `--plugin-info` (such as `platforms`) falls back to the registry entry. Publishing a provider plugin to the registry makes its `provides` names usable in catalog entries with no CLI change.
+
+Keep these three fields in sync between `sdk.PluginInfo` and `metadata.yaml`:
+
+- **`Provides` / `provides`**: Catalog `provider:` names the plugin serves (exact match, e.g. `["example"]` on `package-manager-example`; `tool-<name>` plugins declaring role `vcs-host` resolve separately as setup-only VCS hosts).
+- **`Roles` / `roles`**: Stack roles the provider can fill (such as `system-packages`, `desktop-apps`, `runtimes`, `js-packages`, `python-packages`, `vcs-host`, `shell`, or custom role names). Leave `Roles` empty for providers like `curlpipe`, `docker`, and `nixflake` that are not selected by role.
+- **`Requires` / `requires`**: Catalog application names that install the provider's own tool (for example `["mise"]` or `["Node.js"]`). DevEx automatically plans these prerequisites before any install option using the provider; names that do not match a catalog application are treated as native packages and left out of plans.
+
+See [Roles and stacks](../../apps/docs/content/docs/guides/plugin-authoring.mdx#roles-and-stacks) and [`requires` and implicit `ensure-installed`](../../apps/docs/content/docs/guides/plugin-authoring.mdx#requires-and-implicit-ensure-installed).
 
 See `packages/package-manager-apk/main.go` for a complete package-manager implementation.
 

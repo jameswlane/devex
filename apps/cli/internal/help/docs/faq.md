@@ -50,10 +50,10 @@ chmod +x ~/.local/bin/devex
 ### Do I need to install package managers manually?
 
 No! DevEx automatically detects available package managers and can help install missing ones. It supports:
-- **Linux**: apt, dnf, pacman, zypper, flatpak, snap
-- **macOS**: brew, mas
-- **Windows**: winget, chocolatey, scoop
-- **Universal**: mise, docker, pip, npm, cargo
+- **Linux**: apt, dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, deb, rpm, flatpak, snap, appimage, brew, nixpkgs, nixflake
+- **macOS**: brew, mas, nixpkgs, nixflake
+- **Windows**: winget
+- **Cross-platform**: mise, npm, pnpm, pip, docker, curlpipe
 
 ## Configuration
 

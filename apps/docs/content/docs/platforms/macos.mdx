@@ -1,6 +1,6 @@
 ---
 title: macOS Support
-description: Experimental Homebrew and Mac App Store integration, and planned macOS package managers.
+description: Experimental Homebrew and Mac App Store (mas) integration on macOS.
 ---
 
 # macOS Support
@@ -97,10 +97,10 @@ Store has no metadata to refresh. See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-mas)
 for every operation and a macOS smoke procedure.
 
-## Planned managers
+## Managers without plugins
 
-There is no DevEx plugin for this manager yet. Its presence in application
-configuration does not make that installation path available.
+MacPorts has no DevEx plugin yet, so catalog entries naming `provider: macports`
+fail with an unknown-provider error:
 
 - [MacPorts plugin #124](https://github.com/jameswlane/devex/issues/124)
 

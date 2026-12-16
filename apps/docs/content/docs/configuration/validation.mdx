@@ -31,11 +31,17 @@ Init and add use normal mode, as does ordinary loading. Warnings do not block
 these operations. Run strict validation in CI to prevent ignored fields from
 entering shared configurations. Unknown fields include their file, field path, YAML line and column.
 
-Install providers are checked against the offline capability catalog across every
-option in `install`. A supported provider does not require an already downloaded plugin
-and validation never downloads one. Recognized planned providers produce `info` diagnostics:
-the definition is valid, but that capability cannot execute until implemented.
-Infos do not promise that every install option can run on the current machine.
+Install providers are checked across every option in `install` against the
+providers declared under `provides` in plugin manifests (read from the cached
+registry index and locally installed plugins), plus the built-in `plugin` and
+`script` methods. When no index is cached (or the cache is older than an hour
+or declares no providers), the CLI fetches the registry index once in memory
+unless `--offline` or `--skip-plugin-download` is set; validation never
+downloads plugin binaries. When no manifest declares any install provider (for
+example, on a first offline run with no cache and no installed provider
+plugins), provider checks are skipped instead of rejecting every entry.
+Otherwise, any provider no manifest declares is reported as an
+`install_method_unknown` error naming it.
 
 Dependencies (`depends_on`) matching known application names or package aliases participate in
 cycle detection. A cycle diagnostic includes its path, for example

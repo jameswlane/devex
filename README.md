@@ -56,7 +56,7 @@ Each plugin owns its own configuration schema — see
 [Plugin Configuration](#plugin-configuration).
 
 ### Package Manager Plugins
-- **Linux**: apt, dnf, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb
+- **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb
 - **macOS**: brew, mas (experimental)
 - **Windows**: winget (experimental), curlpipe (PowerShell scripts), mise
 - **Universal**: flatpak, snap, appimage, mise, docker, pip, npm, pnpm, curlpipe
@@ -504,13 +504,13 @@ git commit -m "feat!: redesign configuration system"
 ### Operating Systems
 - **Linux**: Ubuntu, Debian, Fedora, CentOS, Arch, openSUSE, Gentoo, Void, Alpine
 - **macOS**: Intel and Apple Silicon support (experimental)
-- **Windows**: Experimental native support (`winget`, PowerShell `curlpipe` scripts, `mise`); Chocolatey and Scoop planned
+- **Windows**: Experimental native support (`winget`, PowerShell `curlpipe` scripts, `mise`)
 
 ### Package Managers
-- **Linux**: apt, dnf, pacman, yay, zypper, emerge, eopkg, xbps, apk
+- **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk
 - **macOS**: brew, mas (experimental)
 - **Windows**: winget (experimental)
-- **Universal**: flatpak, snap, appimage, docker, pip, mise
+- **Universal**: flatpak, snap, appimage, docker, pip, mise, npm, pnpm
 - **Cross-platform**: brew (macOS/Linux)
 - **Nix**: nixpkgs, nixflake
 - **Binary & Scripts**: curlpipe (Bash on Linux/macOS, PowerShell on Windows), rpm, deb

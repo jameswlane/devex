@@ -60,12 +60,12 @@ apps/registry/
 
 ### Plugin Categories
 
-#### Package Manager Plugins (23)
+#### Package Manager Plugins (26)
 
-- **Linux**: apt, dnf, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb
-- **Universal**: flatpak, snap, appimage, docker, pip, mise
-- **Cross-platform**: brew
-- **Direct**: curlpipe
+- **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb, flatpak, snap, appimage
+- **macOS**: mas
+- **Windows**: winget
+- **Cross-platform**: brew (macOS/Linux), mise, npm, pnpm, pip, docker, curlpipe
 - **Nix**: nixpkgs, nixflake
 
 #### Desktop Environment Plugins (9)
@@ -352,36 +352,24 @@ const validation = await validatePlugin(plugin, {
 
 ### Registry API
 
+- `GET /api/v1/registry` returns the paginated registry index (`data.plugins[]`, `data.applications[]`, `data.configs[]`, `data.stacks[]`, `pagination`, and `stats`). Pass `?resource=plugins|applications|configs|stacks|all`, `page`, and `limit`.
+- `GET /api/v1/registry.json` returns the CLI plugin index (`base_url`, `version`, `last_updated`, and `plugins` keyed by full plugin name, with `limit` and `offset` pagination).
+
+Each plugin object in `/api/v1/registry` (`data.plugins[]`) and `/api/v1/registry.json` (`plugins.<name>`) includes the provider metadata declared in `metadata.yaml`:
+
 ```typescript
-// GET /api/plugins - List all plugins
-interface PluginsResponse {
-	plugins: Plugin[];
-	pagination: {
-		page: number;
-		limit: number;
-		total: number;
-	};
-}
-
-// GET /api/plugins/:id - Get plugin details
-interface PluginResponse {
-	plugin: Plugin;
-	versions: PluginVersion[];
-	analytics: PluginAnalytics;
-}
-
-// POST /api/plugins/:id/download - Track download
-interface DownloadResponse {
-	downloadUrl: string;
-	checksum: string;
-	expires: Date;
+interface ProviderMetadata {
+	api_version: number | null; // Integer plugin protocol version (e.g. 2), or null if unset/non-integer
+	provides: string[];         // Catalog provider names declared by the plugin (e.g. ["mise"])
+	roles: string[];            // Stack roles those providers fill (e.g. ["runtimes"])
+	requires: string[];         // Catalog apps that install the provider's own tool (e.g. ["mise"])
 }
 ```
 
 ### Plugin Version API
 
 - `GET /api/v1/plugins/:id/versions` lists releases newest first by semantic version. Prereleases are excluded by default; pass `?include=prerelease` to include them. Each item contains `version`, `tag`, `prerelease`, `publishedAt`, and `platforms`.
-- `GET /api/v1/plugins/:id/versions/:version` returns a release's URLs, SDK/API compatibility, and binary metadata. `:version` accepts semantic versions with an optional leading `v`, or `latest` for the plugin's current `latestVersion`.
+- `GET /api/v1/plugins/:id/versions/:version` returns a release's URLs, SDK/API compatibility, provider metadata (`api_version`, `provides`, `roles`, `requires`), and binary metadata (`binaries`). `:version` accepts semantic versions with an optional leading `v`, or `latest` for the plugin's current `latestVersion`.
 - `GET /api/v1/plugins/:id` includes `latestVersion` and up to 50 stable releases in its `versions` summary.
 - `GET /api/v1/plugins/:id/download/:platform?version=:version` downloads a pinned release. Omit `version` to retain the current latest-release behavior.
 

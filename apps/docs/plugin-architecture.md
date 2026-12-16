@@ -32,7 +32,7 @@ The plugin system moves OS-specific and desktop environment-specific code out of
                     │                 │
                     │ Package Mgr:    │
                     │ • apt, dnf      │
-                    │ • brew, choco   │
+                    │ • brew, winget  │
                     │                 │
                     │ Desktop:        │
                     │ • gnome, kde    │
@@ -46,7 +46,7 @@ The plugin system moves OS-specific and desktop environment-specific code out of
 
 Handle installation and management of software packages.
 
-**Examples**: `package-manager-apt`, `package-manager-brew`, `package-manager-choco`
+**Examples**: `package-manager-apt`, `package-manager-brew`, `package-manager-winget`
 
 **Commands**: `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, `schema` (plus optional standard commands such as `add-repository` or `item-from-operand`, and manager-specific commands such as `search` or `update`)
 
@@ -300,29 +300,39 @@ builds:
 
 ### Registry Structure
 
-The plugin registry (`https://registry.devex.sh/api/v1/registry.json`) contains:
+The plugin registry (`https://registry.devex.sh/api/v1/registry.json`) contains each plugin's binaries and manifest fields (`api_version`, `provides`, `roles`, `requires`):
 
 ```json
 {
-	"base_url": "https://github.com/jameswlane/devex/releases/download",
-	"last_updated": "2025-01-01T12:00:00Z",
+	"base_url": "https://registry.devex.sh/api/v1/plugins",
+	"version": "1.0.0",
+	"last_updated": "2026-01-01T12:00:00Z",
 	"plugins": {
 		"package-manager-apt": {
 			"name": "package-manager-apt",
 			"version": "1.2.0",
 			"description": "APT package manager support",
+			"type": "package-manager",
+			"priority": 10,
+			"status": "active",
+			"api_version": 2,
+			"provides": ["apt"],
+			"roles": ["system-packages"],
+			"requires": [],
 			"platforms": {
 				"linux-amd64": {
 					"url": "https://github.com/.../devex-plugin-package-manager-apt_linux_amd64.tar.gz",
-					"checksum": "sha256:abc123...",
+					"checksum": "abc123...",
 					"size": 5242880
 				}
 			},
-			"tags": ["package-manager", "apt", "debian", "ubuntu"]
+			"tags": ["package-manager"]
 		}
 	}
 }
 ```
+
+`/api/v1/registry` (paginated `data.plugins[]`) and `/api/v1/plugins/<name>/versions/<version>` serve the same `api_version` (`number | null`), `provides` (`string[]`), `roles` (`string[]`), and `requires` (`string[]`) fields.
 
 ### Release Process
 

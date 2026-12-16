@@ -83,27 +83,34 @@ Each application defines an ordered `install` list of install options. Each opti
 
 ### Installation Methods
 
-DevEx supports multiple installation methods per platform:
+Install providers come from plugin manifests (`provides`), alongside the built-in `plugin` and `script` methods:
 
 **Linux:**
 - `apt` - APT package manager (Debian/Ubuntu)
-- `dnf` - DNF package manager (Fedora/RHEL) 
-- `pacman` - Pacman package manager (Arch)
-- `flatpak` - Flatpak universal packages
-- `snap` - Snap packages
-- `mise` - Programming language version manager
-- `curlpipe` - Download and execute scripts
-- `docker` - Docker containers
+- `dnf` - DNF package manager (Fedora/RHEL)
+- `yum` - YUM package manager (legacy RHEL/CentOS)
+- `pacman` / `yay` - Pacman and Yay AUR helper (Arch)
+- `zypper` - Zypper package manager (openSUSE)
+- `apk`, `emerge`, `eopkg`, `xbps` - Alpine, Gentoo, Solus, and Void package managers
+- `deb`, `rpm` - Direct DEB and RPM package files
+- `flatpak`, `snap`, `appimage` - Universal Linux desktop packages
+- `brew` - Homebrew on Linux
+- `nixpkgs`, `nixflake` - Nix packages and flakes
 
 **macOS:**
 - `brew` - Homebrew package manager
 - `mas` - Mac App Store
-- `mise` - Programming language version manager
+- `nixpkgs`, `nixflake` - Nix packages and flakes
 
 **Windows:**
 - `winget` - Windows Package Manager
-- `chocolatey` - Chocolatey package manager
-- `scoop` - Scoop package manager
+
+**Cross-platform (Linux, macOS, Windows):**
+- `mise` - Programming language and tool version manager
+- `npm`, `pnpm` - Global JavaScript package managers
+- `pip` - Python package manager
+- `docker` - Docker containers
+- `curlpipe` - Verified download-and-execute install scripts (Bash on Linux/macOS, PowerShell on Windows)
 
 ---
 

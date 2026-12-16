@@ -1,6 +1,6 @@
 ---
 title: Windows Support
-description: Native Windows support through winget and PowerShell install scripts (curlpipe); Chocolatey and Scoop are planned. WSL uses Linux support levels.
+description: Native Windows support through winget, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
 ---
 
 # Windows Support
@@ -9,8 +9,9 @@ Native Windows package management is **experimental** through the
 [winget plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
 and the
 [curlpipe plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-curlpipe)
-for vendor PowerShell scripts. Chocolatey and Scoop are **planned**: Windows
-entries that use those methods describe intended installers, not working ones.
+for vendor PowerShell scripts. Chocolatey and Scoop have no DevEx plugin yet:
+the shipped catalog has no entries for them, and using either as a `provider:`
+produces an unknown-provider error.
 
 ## Prepare Windows
 
@@ -174,7 +175,10 @@ Common workstation apps with native Windows options:
 | Google Chrome | `winget` (`Google.Chrome`) | Machine | Machine-only installer. Run from an elevated terminal (**Run as administrator**), or DevEx fails. |
 | Tailscale | `winget` (`Tailscale.Tailscale`) | Machine | Machine-only installer. Run from an elevated terminal (**Run as administrator**), or DevEx fails. Sign in from the Tailscale app after install. |
 
-## Planned managers
+## Managers without plugins
+
+Neither manager has a DevEx plugin yet, so catalog entries naming them fail with
+an unknown-provider error:
 
 - [Chocolatey plugin #112](https://github.com/jameswlane/devex/issues/112)
 - [Scoop plugin #113](https://github.com/jameswlane/devex/issues/113)
