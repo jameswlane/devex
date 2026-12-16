@@ -103,6 +103,9 @@ var _ = Describe("Executor", func() {
 
 	Describe("Secure Executor", func() {
 		BeforeEach(func() {
+			// Strict mode also allows executables it finds on PATH (#1041);
+			// keep those out so the spec checks the strict patterns alone.
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 			exec = executor.NewSecure(security.SecurityLevelStrict, nil)
 		})
 
