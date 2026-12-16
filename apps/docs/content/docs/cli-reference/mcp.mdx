@@ -92,7 +92,7 @@ claude mcp add devex -- devex mcp serve --allow-mutations
 
 ## Behavior
 
-- **Applications** come from the local catalog cache when one exists, otherwise from the catalog bundled with DevEx. The registry is never contacted.
+- **Applications** come from the local catalog cache when one exists, otherwise from the catalog bundled with DevEx. Loading applications never contacts the registry.
 - **Stdout** carries only MCP messages. Diagnostics go to stderr.
 - **Deadlines**: each tool call or resource read ends after `--request-timeout` (default 30 seconds) with a `timeout` error, including time spent waiting behind other requests. Cancelling a request from the client stops it, even while it waits. The deadline also covers the registry index fetch the first request may make to learn install providers. A request that ends during that fetch leaves the index unread, and the next request fetches it again.
 - **Concurrency**: requests are handled one at a time, so concurrent calls cannot see each other's configuration access.
