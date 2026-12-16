@@ -421,6 +421,9 @@ func (s *server) effectiveConfig(ctx context.Context, req *mcp.ReadResourceReque
 	if err != nil {
 		return nil, toolError(err)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, toolError(err)
+	}
 	data, err := json.Marshal(effective)
 	if err != nil {
 		return nil, fmt.Errorf("internal: encode effective configuration: %w", err)

@@ -103,9 +103,6 @@ func ValidateConfig(ctx context.Context, settings CrossPlatformSettings, strict 
 
 // ValidateConfigDirs validates an explicitly staged precedence stream.
 func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, strict bool) (ValidationResult, error) {
-	// Schema checks already look providers up; their registry fetch stops
-	// with ctx too.
-	defer providers.UseContext(ctx)()
 	result := ValidationResult{Valid: true, Diagnostics: []Diagnostic{}}
 	sources := map[string]string{}
 	for _, dir := range dirs {
@@ -113,6 +110,9 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 			return result, err
 		}
 		validator := NewConfigValidator(settings.HomeDir, strict)
+		// Schema checks already look providers up: read the index within
+		// ctx first. A load ctx stopped is returned as ctx.Err() below.
+		validator.loadProviders = func() error { return providers.Load(ctx) }
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			_ = validator.validateEffectiveDirectory(dir, sources)
 		} else if err != nil && !os.IsNotExist(err) {

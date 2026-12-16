@@ -307,6 +307,8 @@ var _ = Describe("Read-only MCP server", func() {
 			// index again instead of seeing no providers.
 			Expect(fetches.Load()).To(Equal(int32(i+1)), tool)
 		}
+		_, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: mcpserver.EffectiveConfigURI})
+		Expect(err).To(MatchError(ContainSubstring("timeout")), "the effective configuration read")
 	})
 
 	It("stops a request when the client cancels it", func() {
