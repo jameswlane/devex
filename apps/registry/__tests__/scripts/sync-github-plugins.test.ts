@@ -557,7 +557,7 @@ describe("sync-github-plugins", () => {
 			if (url.includes("/main/packages/tool-git/metadata.yaml")) {
 				return Promise.resolve(
 					new Response(
-						"type: tool\ndescription: Test plugin\nplatforms:\n  linux: {}\napi_version: 2\nprovides:\n  - git\nrequires:\n  - git\n",
+						"type: tool\ndescription: Test plugin\nplatforms:\n  linux: {}\nsdk_version: 1.2.0\napi_version: 2\nprovides:\n  - git\nroles:\n  - vcs\nrequires:\n  - git\n",
 					),
 				);
 			}
@@ -571,6 +571,8 @@ describe("sync-github-plugins", () => {
 		expect(payload.version).toBe("0.0.1");
 		expect(payload.metadata.description).toBe("Test plugin");
 		expect(payload.metadata.apiVersion).toBeUndefined();
+		expect(payload.metadata.sdkVersion).toBeUndefined();
+		expect(payload.metadata.roles).toEqual([]);
 		expect(payload.metadata.provides).toEqual([]);
 		expect(payload.metadata.requires).toEqual([]);
 	});
