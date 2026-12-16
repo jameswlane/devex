@@ -99,10 +99,12 @@ for every operation and a macOS smoke procedure.
 
 ## Managers without plugins
 
-MacPorts has no DevEx plugin yet; catalog entries naming `provider: macports`
-are reported as an unknown provider unless a plugin (published or installed
-locally) declares it (see
-[`devex config validate`](/cli-reference/config#devex-config-validate)):
+MacPorts has no DevEx plugin yet: a provider is known only when a plugin
+declaring it is in the CLI's registry index or installed locally, so catalog
+entries naming `provider: macports` are reported as an unknown provider.
+Provider checks are skipped when the CLI knows no providers at all (for example
+a first offline run with no cached index); see
+[`devex config validate`](/cli-reference/config#devex-config-validate).
 
 - [MacPorts plugin #124](https://github.com/jameswlane/devex/issues/124)
 

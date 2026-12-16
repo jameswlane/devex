@@ -302,7 +302,7 @@ builds:
 
 The CLI fetches plugin metadata from `GET https://registry.devex.sh/api/v1/registry?resource=plugins` using `page` and `limit` pagination (`data.plugins[]`).
 
-`GET https://registry.devex.sh/api/v1/registry.json` returns a JSON map keyed by plugin name with each plugin's binaries and manifest fields (`api_version`, `provides`, `roles`, `requires`):
+`GET https://registry.devex.sh/api/v1/registry.json` returns a JSON object (`base_url`, `version`, `last_updated`, `plugins`) whose `plugins` map is keyed by plugin name with each plugin's binaries and manifest fields (`api_version`, `provides`, `roles`, `requires`):
 
 ```json
 {

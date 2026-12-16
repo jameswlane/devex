@@ -55,9 +55,12 @@ PowerShell script never reaches `bash`.
 DNF, YUM, Pacman, Yay, Zypper, Homebrew, Mac App Store (`mas`), `winget`, `npm`,
 `pnpm` and the other implemented managers have plugins and are listed with
 limitations and tracking links in the [matrix](/platforms). MacPorts, Chocolatey
-and Scoop have no plugins yet; a catalog entry naming one is reported as an
-unknown provider unless a plugin (published or installed locally) declares it
-(see [`devex config validate`](/cli-reference/config#devex-config-validate)).
+and Scoop have no plugins yet: a provider is known only when a plugin declaring
+it is in the CLI's registry index or installed locally, so a catalog entry
+naming one is reported as an unknown provider. Provider checks are skipped when
+the CLI knows no providers at all (for example a first offline run with no
+cached index); see
+[`devex config validate`](/cli-reference/config#devex-config-validate).
 
 See [Linux](/platforms/linux), [macOS](/platforms/macos) and
 [Windows](/platforms/windows) for platform-specific status.

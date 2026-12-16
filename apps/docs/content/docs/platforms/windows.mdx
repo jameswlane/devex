@@ -10,10 +10,12 @@ Native Windows package management is **experimental** through the
 and the
 [curlpipe plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-curlpipe)
 for vendor PowerShell scripts. Chocolatey and Scoop have no DevEx plugin yet:
-the shipped catalog has no entries for them, and using either as a `provider:`
-is reported as an unknown provider unless a plugin (published or installed
-locally) declares it (see
-[`devex config validate`](/cli-reference/config#devex-config-validate)).
+the shipped catalog has no entries for them, and a provider is known only when a
+plugin declaring it is in the CLI's registry index or installed locally, so
+using either as a `provider:` is reported as an unknown provider. Provider
+checks are skipped when the CLI knows no providers at all (for example a first
+offline run with no cached index); see
+[`devex config validate`](/cli-reference/config#devex-config-validate).
 
 ## Prepare Windows
 
@@ -179,9 +181,12 @@ Common workstation apps with native Windows options:
 
 ## Managers without plugins
 
-Neither manager has a DevEx plugin yet; catalog entries naming them are reported
-as an unknown provider unless a plugin (published or installed locally) declares
-them (see [`devex config validate`](/cli-reference/config#devex-config-validate)):
+Neither manager has a DevEx plugin yet: a provider is known only when a plugin
+declaring it is in the CLI's registry index or installed locally, so catalog
+entries naming them are reported as an unknown provider. Provider checks are
+skipped when the CLI knows no providers at all (for example a first offline run
+with no cached index); see
+[`devex config validate`](/cli-reference/config#devex-config-validate).
 
 - [Chocolatey plugin #112](https://github.com/jameswlane/devex/issues/112)
 - [Scoop plugin #113](https://github.com/jameswlane/devex/issues/113)

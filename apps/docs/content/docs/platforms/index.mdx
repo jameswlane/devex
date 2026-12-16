@@ -37,11 +37,12 @@ and root CLI help together when support changes.
 | Language / tool methods | mise, npm, pnpm, pip, Docker, curlpipe | experimental | [Plugin implementations](https://github.com/jameswlane/devex/tree/main/packages); availability depends on the host and selected method |
 
 Managers without a DevEx plugin — such as MacPorts, Chocolatey and Scoop — are
-not supported. Install providers come from plugin manifests, so a catalog entry
-naming one is reported as an unknown provider unless a plugin (published or
-installed locally) declares it (see
-[`devex config validate`](/cli-reference/config#devex-config-validate) for when
-no provider manifests are loaded, such as a first offline run).
+not supported. A provider is known only when a plugin declaring it is in the
+CLI's registry index or installed locally; otherwise a catalog entry naming it
+is reported as an unknown provider. Provider checks are skipped when the CLI
+knows no providers at all (for example a first offline run with no cached
+index); see
+[`devex config validate`](/cli-reference/config#devex-config-validate).
 
 These levels describe DevEx integration, not the upstream package manager's
 quality. Native command tests do not establish support for every OS release,
