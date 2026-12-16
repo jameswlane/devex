@@ -8,6 +8,7 @@
  * records plugin release versions in the registry database.
  */
 
+import YAML from "yaml";
 import { PrismaClient } from "../generated/prisma/client";
 import { requestPluginCdnPurge } from "../lib/cdn-cache";
 import { githubApi } from "../lib/github-api";
@@ -189,43 +190,89 @@ async function getPluginTags(
 }
 
 /**
- * Fetch a plugin's metadata.yaml as it was at the release tag, so each version
- * row records the manifest it shipped with rather than main's current one.
+ * Fetch a plugin's metadata.yaml at a git ref. Returns the content, null when
+ * GitHub confirms the file does not exist at that ref, or undefined when the
+ * lookup failed for another reason.
  */
 async function fetchMetadataYaml(
 	owner: string,
 	repo: string,
 	fullName: string,
-	tagName: string,
-): Promise<string | undefined> {
+	ref: string,
+): Promise<string | null | undefined> {
+	const path = `packages/${fullName}/metadata.yaml`;
+	let rawMissing = false;
 	try {
-		// refs/tags/ keeps slash-containing tags (packages/<name>/vX) unambiguous.
-		const metadataUrl = `https://raw.githubusercontent.com/${owner}/${repo}/refs/tags/${tagName}/packages/${fullName}/metadata.yaml`;
-		const response = await fetch(metadataUrl);
+		const response = await fetch(
+			`https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${path}`,
+		);
 		if (response.ok) {
 			return await response.text();
 		}
+		rawMissing = response.status === 404;
 	} catch (err) {
 		console.log(
-			`ℹ️ Could not fetch metadata.yaml from raw URL for ${fullName}: ${err instanceof Error ? err.message : String(err)}`,
+			`ℹ️ Could not fetch metadata.yaml from raw URL for ${fullName}@${ref}: ${err instanceof Error ? err.message : String(err)}`,
 		);
 	}
 
 	try {
-		const file = await githubApi.getFileContents(
-			owner,
-			repo,
-			`packages/${fullName}/metadata.yaml`,
-			`refs/tags/${tagName}`,
-		);
+		const file = await githubApi.getFileContents(owner, repo, path, ref);
 		if (file && typeof file.content === "string") {
 			return Buffer.from(file.content, "base64").toString("utf-8");
 		}
-	} catch {
-		// Fallback to undefined so default metadata is used
+	} catch (err) {
+		if (rawMissing && (err as { status?: number })?.status === 404) {
+			return null;
+		}
 	}
 
 	return undefined;
+}
+
+// Declarations a version row stores; a legacy tag never declared them.
+const VERSION_DECLARATION_KEYS = [
+	"sdk_version",
+	"api_version",
+	"provides",
+	"roles",
+	"requires",
+];
+
+/**
+ * Fetch the manifest a tag was released with, so each version row records its
+ * own declarations rather than main's (#928). Tags that predate metadata.yaml
+ * borrow main's descriptive fields, without its per-version declarations.
+ */
+async function fetchTagMetadataYaml(
+	owner: string,
+	repo: string,
+	fullName: string,
+	tagName: string,
+): Promise<string | undefined> {
+	// refs/tags/ keeps slash-containing tags (packages/<name>/vX) unambiguous.
+	const atTag = await fetchMetadataYaml(
+		owner,
+		repo,
+		fullName,
+		`refs/tags/${tagName}`,
+	);
+	if (atTag !== null) {
+		return atTag;
+	}
+	const onMain = await fetchMetadataYaml(owner, repo, fullName, "main");
+	if (!onMain) {
+		return undefined;
+	}
+	const parsed: unknown = YAML.parse(onMain);
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return onMain;
+	}
+	const legacy = { ...(parsed as Record<string, unknown>) };
+	for (const key of VERSION_DECLARATION_KEYS) {
+		delete legacy[key];
+	}
+	return YAML.stringify(legacy);
 }
 
 /**
@@ -302,7 +349,7 @@ async function processPluginTag(
 
 	try {
 		const [metadataYaml, checksumsContent] = await Promise.all([
-			fetchMetadataYaml(owner, repo, pluginInfo.fullName, tag.name),
+			fetchTagMetadataYaml(owner, repo, pluginInfo.fullName, tag.name),
 			fetchChecksumsContent(release),
 		]);
 

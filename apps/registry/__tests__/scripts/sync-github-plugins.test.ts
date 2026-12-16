@@ -534,6 +534,47 @@ describe("sync-github-plugins", () => {
 		expect(fetchedUrls.some((u) => u.includes("/main/"))).toBe(false);
 	});
 
+	it("records a tag that predates metadata.yaml without main's declarations", async () => {
+		const legacyTag = "packages/tool-git/v0.0.1";
+		vi.mocked(githubApi.listTags).mockResolvedValueOnce([
+			createMockTag(legacyTag),
+		]);
+		vi.mocked(githubApi.getReleaseByTag).mockResolvedValue(
+			createMockRelease(legacyTag, "0.0.1"),
+		);
+		vi.mocked(githubApi.getFileContents).mockRejectedValue(
+			Object.assign(new Error("Not Found"), { status: 404 }),
+		);
+		vi.mocked(global.fetch).mockImplementation((input) => {
+			const url = String(input);
+			if (url.includes("checksums.txt")) {
+				return Promise.resolve(
+					new Response(
+						`${validChecksum}  devex-plugin-tool-git_0.0.1_linux_amd64.tar.gz\n`,
+					),
+				);
+			}
+			if (url.includes("/main/packages/tool-git/metadata.yaml")) {
+				return Promise.resolve(
+					new Response(
+						"type: tool\ndescription: Test plugin\nplatforms:\n  linux: {}\napi_version: 2\nprovides:\n  - git\nrequires:\n  - git\n",
+					),
+				);
+			}
+			return Promise.resolve(new Response(null, { status: 404 }));
+		});
+
+		const result = await syncPlugins({ prisma: mockPrisma });
+
+		expect(result.succeeded).toBe(1);
+		const payload = vi.mocked(recordPluginRelease).mock.calls[0][1];
+		expect(payload.version).toBe("0.0.1");
+		expect(payload.metadata.description).toBe("Test plugin");
+		expect(payload.metadata.apiVersion).toBeUndefined();
+		expect(payload.metadata.provides).toEqual([]);
+		expect(payload.metadata.requires).toEqual([]);
+	});
+
 	it("throws if all tags fail to sync", async () => {
 		const tags = [createMockTag("packages/tool-git/v1.0.0")];
 		vi.mocked(githubApi.listTags).mockResolvedValueOnce(tags);
