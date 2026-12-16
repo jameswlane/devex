@@ -31,6 +31,9 @@ type ConfigValidator struct {
 	strict   bool
 	errors   []ValidationError
 	warnings []ValidationError
+	// loadProviders, when set, reads the provider index within the
+	// validation's context before the first app looks providers up.
+	loadProviders func() error
 }
 
 // NewConfigValidator creates a new configuration validator
@@ -69,6 +72,10 @@ func (v *ConfigValidator) validateCrossPlatformApp(app types.CrossPlatformApp, f
 	}
 	if len(app.Install) == 0 {
 		v.addError(filename, "install", "No install options found", nil)
+		return
+	}
+	if v.loadProviders != nil && v.loadProviders() != nil {
+		// The validation's context ended: its result is discarded.
 		return
 	}
 	for i, opt := range app.Install {

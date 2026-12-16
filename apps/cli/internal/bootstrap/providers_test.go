@@ -1,6 +1,7 @@
 package bootstrap_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -24,9 +26,10 @@ import (
 
 var _ = Describe("Providers from the plugin registry (#865)", func() {
 	var (
-		home     string
-		requests atomic.Int32
-		app      types.CrossPlatformApp
+		home        string
+		registryURL string
+		requests    atomic.Int32
+		app         types.CrossPlatformApp
 	)
 
 	BeforeEach(func() {
@@ -58,6 +61,7 @@ var _ = Describe("Providers from the plugin registry (#865)", func() {
 			}})
 		}))
 		DeferCleanup(server.Close)
+		registryURL = server.URL
 		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", server.URL)
 		bootstrap.ReloadProvidersForTesting()
 		DeferCleanup(bootstrap.ReloadProvidersForTesting)
@@ -123,6 +127,57 @@ var _ = Describe("Providers from the plugin registry (#865)", func() {
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{app})).To(ContainElement(HaveField("Message",
 			And(ContainSubstring(`unknown provider "fakepm"`), ContainSubstring("known providers: apk")))))
 		Expect(requests.Load()).To(BeZero())
+	})
+
+	It("stops the first registry fetch when the caller's context ends, and fetches again later (#930)", func() {
+		release := make(chan struct{})
+		hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		DeferCleanup(hanging.Close)
+		DeferCleanup(func() { close(release) })
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", hanging.URL)
+		bootstrap.ReloadProvidersForTesting()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		Expect(providers.Load(ctx)).To(MatchError(context.DeadlineExceeded))
+		Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second), "the fetch must not wait out its own 30s timeout")
+
+		// The cancelled fetch cached nothing: the next lookup reads the registry.
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", registryURL)
+		Expect(config.ClassifyInstallMethod("fakepm")).To(Equal(config.MethodSupported))
+		Expect(requests.Load()).To(Equal(int32(1)))
+	})
+
+	It("stops validation's registry fetch at the caller's deadline (#930)", func() {
+		release := make(chan struct{})
+		hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		DeferCleanup(hanging.Close)
+		DeferCleanup(func() { close(release) })
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", hanging.URL)
+		bootstrap.ReloadProvidersForTesting()
+
+		settings := config.CrossPlatformSettings{HomeDir: home}
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "fake.yaml")
+		Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
+		Expect(os.WriteFile(path, []byte("name: fake-tool\ndescription: Fake\ncategory: Development Tools\ninstall:\n  - provider: fakepm\n    platforms: [linux]\n"), 0o600)).To(Succeed())
+
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := config.ValidateConfig(ctx, settings, false)
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second), "validation must not wait out the fetch's own 30s timeout")
 	})
 
 	It("recognizes a locally installed provider plugin before bootstrap initializes", func() {

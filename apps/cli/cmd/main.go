@@ -27,6 +27,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/selfupdate"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -46,6 +47,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// A provider lookup's registry fetch stops when the command is interrupted.
+	defer providers.UseContext(ctx)()
 	dirs, err := devexpaths.Resolve()
 	if err != nil {
 		handleError("resolving directories", err)
@@ -143,7 +146,7 @@ func main() {
 	refreshShippedConfig(homeDir, dryRun)
 
 	// Load cross-platform configuration
-	crossPlatformSettings, err := config.LoadCrossPlatformSettings(homeDir)
+	crossPlatformSettings, err := config.LoadCrossPlatformSettingsContext(ctx, homeDir)
 	if err != nil {
 		handleError("loading cross-platform configuration", err)
 	}

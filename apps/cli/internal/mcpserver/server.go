@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -165,7 +166,12 @@ func (s *server) beginWithin(ctx context.Context, timeout time.Duration) (contex
 		cancel()
 		return nil, nil, toolError(err)
 	}
+	// The first provider lookup may fetch the registry index: keep that
+	// fetch within this request's deadline, not one of its own. Requests
+	// are serialized, so no other request's lookups share it.
+	restore := providers.UseContext(ctx)
 	return ctx, func() {
+		restore()
 		cancel()
 		<-s.slot
 	}, nil
@@ -263,6 +269,11 @@ func (s *server) listApps(ctx context.Context, _ *mcp.CallToolRequest, in ListAp
 	if err != nil {
 		return nil, out, toolError(err)
 	}
+	// A provider lookup's fetch that hit the deadline leaves no providers;
+	// report the timeout rather than that partial result.
+	if err := ctx.Err(); err != nil {
+		return nil, out, toolError(err)
+	}
 	out.Installed, out.Total, out.Truncated = capped(result.Installed, limit)
 	if kind == "available" {
 		out.Available, out.Total, out.Truncated = capped(result.Available, limit)
@@ -335,6 +346,11 @@ func (s *server) getStatus(ctx context.Context, _ *mcp.CallToolRequest, in Statu
 	if err != nil {
 		return nil, out, toolError(err)
 	}
+	// A provider lookup's fetch that hit the deadline leaves no providers;
+	// report the timeout rather than that partial result.
+	if err := ctx.Err(); err != nil {
+		return nil, out, toolError(err)
+	}
 	out.Apps = results
 	return nil, out, nil
 }
@@ -403,6 +419,9 @@ func (s *server) effectiveConfig(ctx context.Context, req *mcp.ReadResourceReque
 	defer done()
 	effective, err := agentapi.Effective(ctx, s.opts.Settings)
 	if err != nil {
+		return nil, toolError(err)
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, toolError(err)
 	}
 	data, err := json.Marshal(effective)

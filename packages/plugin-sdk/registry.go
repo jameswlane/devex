@@ -60,6 +60,14 @@ type RegistryClient struct {
 	searchIndex unsafe.Pointer // *SearchIndex - atomic pointer for lock-free reads
 }
 
+// Close stops the client's cache cleanup goroutine. Call it when a client
+// made for one request is done.
+func (c *RegistryClient) Close() {
+	if c != nil && c.cache != nil {
+		c.cache.Close()
+	}
+}
+
 // SearchIndex provides efficient searching capabilities with pre-sorted data
 type SearchIndex struct {
 	tagIndex    map[string][]string // tag -> plugin names (pre-sorted)

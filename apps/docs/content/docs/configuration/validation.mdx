@@ -37,7 +37,8 @@ registry index and locally installed plugins), plus the built-in `plugin` and
 `script` methods. When no index is cached (or the cache is older than an hour
 or declares no providers), the CLI fetches the registry index once in memory
 unless `--offline` or `--skip-plugin-download` is set; validation never
-downloads plugin binaries. When no manifest declares any install provider (for
+downloads plugin binaries. The fetch takes at most 30 seconds and stops as
+soon as the command is interrupted. When no manifest declares any install provider (for
 example, on a first offline run with no cache and no installed provider
 plugins), provider checks are skipped instead of rejecting every entry.
 Otherwise, any provider no manifest declares is reported as an
