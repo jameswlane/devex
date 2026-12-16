@@ -7,6 +7,7 @@
 package providers
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -58,23 +59,33 @@ func (p Provider) Supports(osFamily string) bool {
 }
 
 // IndexLoader returns plugin manifests: the cached registry index, fetched
-// first when nothing is cached and the CLI may use the network.
-type IndexLoader func() (map[string]sdk.PluginMetadata, error)
+// first when nothing is cached and the CLI may use the network. A fetch stops
+// when ctx ends.
+type IndexLoader func(ctx context.Context) (map[string]sdk.PluginMetadata, error)
+
+// InstalledLoader returns the manifests of plugins installed on this machine.
+type InstalledLoader func() (map[string]sdk.PluginMetadata, error)
 
 var state struct {
 	mu              sync.RWMutex
 	loader          IndexLoader
-	installedLoader IndexLoader
+	installedLoader InstalledLoader
 	loaded          bool
 	installedLoaded bool
 	index           map[string]sdk.PluginMetadata
 	installed       map[string]sdk.PluginMetadata
 	catalog         map[string]Provider
 	pinned          map[string]Provider
+	ctx             context.Context
+}
+
+// Lookups outside UseContext fetch with the loader's own timeout only.
+func init() {
+	state.ctx = context.Background()
 }
 
 // SetIndexLoader sets how the registry index is read. The plugin bootstrap
-// sets it; the index is read once, on the first lookup.
+// sets it; the index is read once, by Load or else on the first lookup.
 func SetIndexLoader(loader IndexLoader) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -86,7 +97,7 @@ func SetIndexLoader(loader IndexLoader) {
 // SetInstalledLoader sets how locally installed plugin manifests are read
 // before PluginBootstrap.Initialize runs (for example during startup
 // configuration loading and `devex config validate`).
-func SetInstalledLoader(loader IndexLoader) {
+func SetInstalledLoader(loader InstalledLoader) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.installedLoader = loader
@@ -147,6 +158,20 @@ func PinForTesting(providers ...Provider) func() {
 	}
 }
 
+// UnpinForTesting makes lookups read plugin manifests again, undoing any
+// PinForTesting, until the returned function restores the pinned providers.
+func UnpinForTesting() func() {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	previous := state.pinned
+	state.pinned = nil
+	return func() {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.pinned = previous
+	}
+}
+
 func current() map[string]Provider {
 	state.mu.RLock()
 	if state.pinned != nil {
@@ -168,14 +193,66 @@ func current() map[string]Provider {
 		return state.catalog
 	}
 	if !state.loaded && state.loader != nil {
-		// A failed load leaves the index empty; lookups then report each
-		// provider as unknown by name.
-		index, _ := state.loader()
+		ctx := state.ctx
+		// When the caller's context has ended, answer from what is known
+		// without caching it: the next lookup reads the index again.
+		if ctx.Err() != nil {
+			return Build(state.index, state.installed)
+		}
+		index, _ := state.loader(ctx)
+		if ctx.Err() != nil {
+			return Build(state.index, state.installed)
+		}
+		// Any other failure leaves the index empty; lookups then report
+		// each provider as unknown by name.
 		state.index = index
 	}
 	state.loaded = true
 	state.catalog = Build(state.index, state.installed)
 	return state.catalog
+}
+
+// UseContext makes lookups read the registry index within ctx until the
+// returned function restores the previous context. The one registry fetch a
+// lookup may make then stops when ctx ends, and a fetch it stopped is not
+// cached, so a later lookup reads the index again. Without a context,
+// lookups fetch with their own timeout only.
+func UseContext(ctx context.Context) func() { //nolint:contextcheck // the returned func restores the context set before, by design
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	previous := state.ctx
+	state.ctx = ctx
+	return func() {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.ctx = previous
+	}
+}
+
+// Load reads the registry index now, within ctx, unless it is already read.
+// Callers with a deadline or a cancellable command call it before their
+// first lookup, so the one registry fetch a lookup may make stops when they
+// do. When ctx ends first, Load returns ctx's error and leaves the index
+// unread: the next Load or lookup reads it again instead of every lookup
+// seeing an empty index. Any other failure is left to lookups, which then
+// report each provider as unknown by name.
+func Load(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.pinned != nil || state.loaded || state.loader == nil {
+		return nil
+	}
+	index, _ := state.loader(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	state.index = index
+	state.loaded = true
+	state.catalog = nil
+	return nil
 }
 
 // find returns the provider declared under name. Before the plugin bootstrap

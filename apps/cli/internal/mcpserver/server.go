@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -165,7 +166,12 @@ func (s *server) beginWithin(ctx context.Context, timeout time.Duration) (contex
 		cancel()
 		return nil, nil, toolError(err)
 	}
+	// The first provider lookup may fetch the registry index: keep that
+	// fetch within this request's deadline, not one of its own. Requests
+	// are serialized, so no other request's lookups share it.
+	restore := providers.UseContext(ctx)
 	return ctx, func() {
+		restore()
 		cancel()
 		<-s.slot
 	}, nil

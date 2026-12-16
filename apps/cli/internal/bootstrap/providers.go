@@ -65,10 +65,11 @@ func loadInstalledProviders() (map[string]sdk.PluginMetadata, error) {
 // registry index the plugin downloader caches. When that cache declares no
 // providers or is older than providerIndexMaxAge, it reads the index from the
 // registry once, in memory: lookups never write plugin state, so previews and
-// read-only commands stay free of it. Offline, with plugin downloads disabled
-// or when the registry cannot be read, it uses the cache alone; a provider no
-// manifest declares is then reported as unknown by name.
-func loadProviderIndex() (map[string]sdk.PluginMetadata, error) {
+// read-only commands stay free of it. The fetch stops when ctx ends. Offline,
+// with plugin downloads disabled or when the registry cannot be read, it uses
+// the cache alone; a provider no manifest declares is then reported as
+// unknown by name.
+func loadProviderIndex(ctx context.Context) (map[string]sdk.PluginMetadata, error) {
 	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
 	if err != nil {
 		return nil, err
@@ -87,7 +88,7 @@ func loadProviderIndex() (map[string]sdk.PluginMetadata, error) {
 		Logger:  NewSDKLoggerAdapter(true),
 	})
 	if err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), providerIndexTimeout)
+		ctx, cancel := context.WithTimeout(ctx, providerIndexTimeout)
 		defer cancel()
 		var registry *sdk.PluginRegistry
 		if registry, err = client.GetRegistry(ctx); err == nil {

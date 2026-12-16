@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -131,6 +133,14 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		return result, nil
 	}
 	apps := mergeApplications(loaded.GetAllApps(), settings.GetAllApps())
+	// Read the provider index within ctx before the graph looks providers
+	// up, so a cancelled validation returns ctx's error instead of
+	// reporting every provider as unknown.
+	if slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool { return len(app.Install) > 0 }) {
+		if err := providers.Load(ctx); err != nil {
+			return result, err
+		}
+	}
 	for _, e := range ValidateApplicationGraph(apps) {
 		category := CategoryInstallMethodUnknown
 		if strings.Contains(e.Message, "dependency cycle") {

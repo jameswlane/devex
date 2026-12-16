@@ -3,6 +3,8 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,10 +15,13 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -270,6 +275,38 @@ var _ = Describe("Read-only MCP server", func() {
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(toolErrorText(result)).To(HavePrefix("timeout:"))
+	})
+
+	It("ends the first provider index fetch at the request's deadline (#930)", func() {
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		DeferCleanup(providers.UnpinForTesting())
+		var fetches atomic.Int32
+		release := make(chan struct{})
+		registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fetches.Add(1)
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		DeferCleanup(registry.Close)
+		DeferCleanup(func() { close(release) })
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", registry.URL)
+		bootstrap.ReloadProvidersForTesting()
+		DeferCleanup(bootstrap.ReloadProvidersForTesting)
+		options.RequestTimeout = 200 * time.Millisecond
+		session := connect()
+
+		for i, tool := range []string{"validate_config", "plan_install"} {
+			start := time.Now()
+			result, err := call(session, tool, map[string]any{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.IsError).To(BeTrue(), tool)
+			Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second), "%s must not wait out the fetch's own 30s timeout", tool)
+			// A timed-out fetch caches nothing, so each request reads the
+			// index again instead of seeing no providers.
+			Expect(fetches.Load()).To(Equal(int32(i+1)), tool)
+		}
 	})
 
 	It("stops a request when the client cancels it", func() {

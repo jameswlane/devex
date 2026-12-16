@@ -1,6 +1,7 @@
 package providers_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -90,7 +91,7 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 
 	It("reads the index once, through the loader, on the first lookup", func() {
 		calls := 0
-		providers.SetIndexLoader(func() (map[string]sdk.PluginMetadata, error) {
+		providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) {
 			calls++
 			return map[string]sdk.PluginMetadata{
 				"package-manager-fakepm": manifest("package-manager-fakepm", "package-manager", []string{"linux"}, []string{"fakepm"}, []string{"system-packages"}, nil),
@@ -101,6 +102,90 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 		Expect(providers.HasRole("fakepm", "System-Packages")).To(BeTrue())
 		Expect(providers.WithRole("system-packages")).To(Equal([]string{"fakepm"}))
 		Expect(calls).To(Equal(1))
+	})
+
+	Describe("Load", func() {
+		fakepm := map[string]sdk.PluginMetadata{
+			"package-manager-fakepm": manifest("package-manager-fakepm", "package-manager", []string{"linux"}, []string{"fakepm"}, nil, nil),
+		}
+
+		It("passes the caller's context to the loader and stops when it ends", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			calls := 0
+			providers.SetIndexLoader(func(loadCtx context.Context) (map[string]sdk.PluginMetadata, error) {
+				calls++
+				if calls == 1 {
+					// The registry fetch is still running when the caller gives up.
+					cancel()
+					<-loadCtx.Done()
+					return nil, loadCtx.Err()
+				}
+				return fakepm, nil
+			})
+			DeferCleanup(func() { providers.SetIndexLoader(nil); providers.SetIndex(nil) })
+
+			Expect(providers.Load(ctx)).To(MatchError(context.Canceled))
+			Expect(providers.Load(context.Background())).To(Succeed(), "a cancelled load is retried, not cached as an empty index")
+			Expect(providers.Names()).To(Equal([]string{"fakepm"}))
+			Expect(calls).To(Equal(2))
+		})
+
+		It("does not read the index for a context that already ended", func() {
+			calls := 0
+			providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) {
+				calls++
+				return fakepm, nil
+			})
+			DeferCleanup(func() { providers.SetIndexLoader(nil); providers.SetIndex(nil) })
+			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+			defer cancel()
+			<-ctx.Done()
+
+			Expect(providers.Load(ctx)).To(MatchError(context.DeadlineExceeded))
+			Expect(calls).To(BeZero())
+			Expect(providers.Names()).To(Equal([]string{"fakepm"}), "the next lookup still reads the index")
+		})
+
+		It("fetches within the context lookups use, and retries a fetch that context stopped", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			calls := 0
+			providers.SetIndexLoader(func(loadCtx context.Context) (map[string]sdk.PluginMetadata, error) {
+				calls++
+				if calls == 1 {
+					cancel()
+					<-loadCtx.Done()
+					return nil, loadCtx.Err()
+				}
+				return fakepm, nil
+			})
+			DeferCleanup(func() { providers.SetIndexLoader(nil); providers.SetIndex(nil) })
+
+			restore := providers.UseContext(ctx)
+			_, ok := providers.Lookup("fakepm")
+			Expect(ok).To(BeFalse(), "the fetch stopped with the caller's context")
+			_, ok = providers.Lookup("fakepm")
+			Expect(ok).To(BeFalse())
+			Expect(calls).To(Equal(1), "no fetch starts for a context that already ended")
+			restore()
+
+			_, ok = providers.Lookup("fakepm")
+			Expect(ok).To(BeTrue(), "the stopped fetch was not cached as an empty index")
+			Expect(calls).To(Equal(2))
+		})
+
+		It("reads the index once across Load and lookups", func() {
+			calls := 0
+			providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) {
+				calls++
+				return fakepm, nil
+			})
+			DeferCleanup(func() { providers.SetIndexLoader(nil); providers.SetIndex(nil) })
+
+			Expect(providers.Load(context.Background())).To(Succeed())
+			Expect(providers.Load(context.Background())).To(Succeed())
+			Expect(providers.Names()).To(Equal([]string{"fakepm"}))
+			Expect(calls).To(Equal(1))
+		})
 	})
 
 	Describe("installed provider listings", func() {
@@ -130,7 +215,7 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 
 	It("reads installed manifests only when the index does not declare a provider, and only once", func() {
 		installedCalls := 0
-		providers.SetIndexLoader(func() (map[string]sdk.PluginMetadata, error) {
+		providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) {
 			return map[string]sdk.PluginMetadata{
 				"package-manager-fakepm": manifest("package-manager-fakepm", "package-manager", []string{"linux"}, []string{"fakepm"}, []string{"system-packages"}, nil),
 			}, nil
@@ -162,7 +247,7 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 	})
 
 	It("finds a locally installed provider for every caller that misses at the same time", func() {
-		providers.SetIndexLoader(func() (map[string]sdk.PluginMetadata, error) { return nil, nil })
+		providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) { return nil, nil })
 		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
 			time.Sleep(10 * time.Millisecond)
 			return map[string]sdk.PluginMetadata{
@@ -189,7 +274,7 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 	})
 
 	It("forgets installed manifests when the installed loader is replaced", func() {
-		providers.SetIndexLoader(func() (map[string]sdk.PluginMetadata, error) { return nil, nil })
+		providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) { return nil, nil })
 		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
 			return map[string]sdk.PluginMetadata{
 				"package-manager-localpm": manifest("package-manager-localpm", "", nil, []string{"localpm"}, nil, nil),
