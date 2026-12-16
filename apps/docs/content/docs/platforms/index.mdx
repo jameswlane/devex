@@ -14,14 +14,12 @@ fully tested setup experience.
 This matrix is manually maintained from the repository's
 [package manager metadata and implementations](https://github.com/jameswlane/devex/tree/main/packages).
 Metadata describes platform eligibility and capabilities, but does not encode
-stable/experimental/planned status or managers with no plugin. Review this page
+stable or experimental status. Review this page
 and root CLI help together when support changes.
 
 - **Stable**: the primary supported installation path, with automated coverage.
 - **Experimental**: a plugin exists, but full platform lifecycle validation or
   advertised capabilities remain incomplete. Review the linked limitations.
-- **Planned**: no package manager plugin exists; configuration entries alone do
-  not make a manager usable.
 
 | Platform / method | Manager | Status | Evidence / tracking |
 | --- | --- | --- | --- |
@@ -36,10 +34,15 @@ and root CLI help together when support changes.
 | Linux / macOS | Homebrew | experimental | [User execution and Cask support #109](https://github.com/jameswlane/devex/issues/109) |
 | macOS | Mac App Store (mas) | experimental | [Implementation and smoke procedure](https://github.com/jameswlane/devex/tree/main/packages/package-manager-mas) |
 | Windows native | winget | experimental | [Implementation and smoke test](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget) |
-| Language / tool methods | mise, pip, Docker, curlpipe | experimental | [Plugin implementations](https://github.com/jameswlane/devex/tree/main/packages); availability depends on the host and selected method |
-| macOS | MacPorts | planned | [Plugin #124](https://github.com/jameswlane/devex/issues/124) |
-| Windows native | Chocolatey | planned | [Plugin #112](https://github.com/jameswlane/devex/issues/112) |
-| Windows native | Scoop | planned | [Plugin #113](https://github.com/jameswlane/devex/issues/113) |
+| Language / tool methods | mise, npm, pnpm, pip, Docker, curlpipe | experimental | [Plugin implementations](https://github.com/jameswlane/devex/tree/main/packages); availability depends on the host and selected method |
+
+Managers without a DevEx plugin — such as MacPorts, Chocolatey and Scoop — are
+not supported. A provider is known only when a plugin declaring it is in the
+CLI's registry index or installed locally; otherwise a catalog entry naming it
+is reported as an unknown provider. Provider checks are skipped when the CLI
+knows no providers at all (for example a first offline run with no cached
+index); see
+[`devex config validate`](/cli-reference/config#devex-config-validate).
 
 These levels describe DevEx integration, not the upstream package manager's
 quality. Native command tests do not establish support for every OS release,

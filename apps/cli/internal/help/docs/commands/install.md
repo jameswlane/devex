@@ -15,7 +15,7 @@ The `install` command installs applications defined in your DevEx configuration 
 DevEx supports multiple package managers and can install:
 - System packages (apt, dnf, pacman, brew)
 - Universal packages (flatpak, snap, AppImage)
-- Programming language tools (mise, pip, npm, cargo)
+- Programming language tools (mise, pip, npm, pnpm)
 - Container applications (Docker)
 - Development tools and IDEs
 
@@ -85,27 +85,28 @@ DevEx automatically detects and uses the best available package manager:
 
 ### Linux
 - **apt** (Debian, Ubuntu) - `sudo apt install`
-- **dnf** (Fedora, RHEL) - `sudo dnf install`
-- **pacman** (Arch Linux) - `sudo pacman -S`
+- **dnf** / **yum** (Fedora, RHEL, CentOS) - `sudo dnf install` / `sudo yum install`
+- **pacman** / **yay** (Arch Linux) - `sudo pacman -S` / `yay -S`
 - **zypper** (openSUSE) - `sudo zypper install`
-- **flatpak** - Universal packages
-- **snap** - Universal packages
+- **apk**, **emerge**, **eopkg**, **xbps** - Alpine, Gentoo, Solus, and Void package managers
+- **deb**, **rpm** - Direct package files
+- **flatpak**, **snap**, **appimage** - Universal Linux desktop packages
+- **brew**, **nixpkgs**, **nixflake** - Homebrew on Linux and Nix
 
 ### macOS
 - **brew** (Homebrew) - Primary package manager
 - **mas** (Mac App Store) - App Store applications
+- **nixpkgs**, **nixflake** - Nix packages and flakes
 
 ### Windows
 - **winget** - Windows Package Manager
-- **chocolatey** - Community packages
-- **scoop** - Command-line installer
 
-### Universal
+### Cross-platform
 - **mise** - Language runtime manager
-- **docker** - Container applications
+- **npm**, **pnpm** - Global JavaScript packages
 - **pip** - Python packages
-- **npm** - Node.js packages
-- **cargo** - Rust packages
+- **docker** - Container applications
+- **curlpipe** - Verified install scripts (Bash on Linux/macOS, PowerShell on Windows)
 
 ## Installation Process
 

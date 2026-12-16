@@ -421,7 +421,7 @@ whole-catalog check. It walks every YAML file in `config/` and
 validators, and checks catalog app references, declared install methods,
 manifest files, and local config/theme assets. Errors include the source file
 and field and return a nonzero exit status. Native package dependencies remain
-native packages; recognized planned installers retain their runtime status.
+native packages; any provider not declared by a plugin manifest is reported as an unknown-provider error.
 
 This command is read-only: it does not install packages, execute template
 steps, generate SSH keys, or apply user configuration. Missing optional asset

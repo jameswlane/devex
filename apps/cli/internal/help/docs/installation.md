@@ -173,10 +173,10 @@ This should show the status of your development environment.
 
 DevEx automatically detects and uses available package managers:
 
-- **Linux**: apt, dnf, pacman, flatpak, snap, AppImage
-- **macOS**: brew, mas (Mac App Store)
-- **Windows**: winget, chocolatey, scoop
-- **Universal**: mise, docker, pip, npm, cargo
+- **Linux**: apt, dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, deb, rpm, flatpak, snap, appimage, brew, nixpkgs, nixflake
+- **macOS**: brew, mas (Mac App Store), nixpkgs, nixflake
+- **Windows**: winget
+- **Cross-platform**: mise, npm, pnpm, pip, docker, curlpipe
 
 ## Troubleshooting Installation
 
