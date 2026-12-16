@@ -475,6 +475,65 @@ describe("sync-github-plugins", () => {
 		);
 	});
 
+	it("records each version with the metadata.yaml at its own tag (#928)", async () => {
+		const oldTag = "packages/tool-git/v0.1.0";
+		const newTag = "packages/tool-git/v1.0.0";
+		const base =
+			"type: tool\ndescription: Test plugin\nplatforms:\n  linux: {}\n";
+		const oldManifest = `${base}api_version: "v1"\n`;
+		const newManifest = `${base}api_version: 2\nprovides:\n  - git\nrequires:\n  - git\n`;
+		vi.mocked(githubApi.listTags).mockResolvedValueOnce([
+			createMockTag(oldTag),
+			createMockTag(newTag),
+		]);
+		vi.mocked(githubApi.getReleaseByTag).mockImplementation(
+			(_owner, _repo, tag) => {
+				const version = tag.slice(tag.lastIndexOf("/v") + 2);
+				return Promise.resolve(createMockRelease(tag, version));
+			},
+		);
+		// The old tag is only reachable through the contents API fallback.
+		vi.mocked(githubApi.getFileContents).mockImplementation(
+			(_owner, _repo, _path, ref) =>
+				Promise.resolve(
+					ref === `refs/tags/${oldTag}`
+						? { content: Buffer.from(oldManifest).toString("base64") }
+						: null,
+				),
+		);
+		vi.mocked(global.fetch).mockImplementation((input) => {
+			const url = String(input);
+			if (url.includes("checksums.txt")) {
+				return Promise.resolve(
+					new Response(
+						`${validChecksum}  devex-plugin-tool-git_0.1.0_linux_amd64.tar.gz\n` +
+							`${validChecksum}  devex-plugin-tool-git_1.0.0_linux_amd64.tar.gz\n`,
+					),
+				);
+			}
+			if (
+				url ===
+				`https://raw.githubusercontent.com/jameswlane/devex/refs/tags/${newTag}/packages/tool-git/metadata.yaml`
+			) {
+				return Promise.resolve(new Response(newManifest));
+			}
+			return Promise.resolve(new Response(null, { status: 404 }));
+		});
+
+		await syncPlugins({ prisma: mockPrisma });
+
+		const payloads = vi.mocked(recordPluginRelease).mock.calls.map((c) => c[1]);
+		const byVersion = Object.fromEntries(payloads.map((p) => [p.version, p]));
+		expect(byVersion["0.1.0"].metadata.requires).toEqual([]);
+		expect(byVersion["0.1.0"].metadata.provides).toEqual([]);
+		expect(byVersion["1.0.0"].metadata.requires).toEqual(["git"]);
+		expect(byVersion["1.0.0"].metadata.provides).toEqual(["git"]);
+		const fetchedUrls = vi
+			.mocked(global.fetch)
+			.mock.calls.map((c) => String(c[0]));
+		expect(fetchedUrls.some((u) => u.includes("/main/"))).toBe(false);
+	});
+
 	it("throws if all tags fail to sync", async () => {
 		const tags = [createMockTag("packages/tool-git/v1.0.0")];
 		vi.mocked(githubApi.listTags).mockResolvedValueOnce(tags);

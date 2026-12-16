@@ -189,15 +189,18 @@ async function getPluginTags(
 }
 
 /**
- * Fetch metadata.yaml content for a plugin
+ * Fetch a plugin's metadata.yaml as it was at the release tag, so each version
+ * row records the manifest it shipped with rather than main's current one.
  */
 async function fetchMetadataYaml(
 	owner: string,
 	repo: string,
 	fullName: string,
+	tagName: string,
 ): Promise<string | undefined> {
 	try {
-		const metadataUrl = `https://raw.githubusercontent.com/${owner}/${repo}/main/packages/${fullName}/metadata.yaml`;
+		// refs/tags/ keeps slash-containing tags (packages/<name>/vX) unambiguous.
+		const metadataUrl = `https://raw.githubusercontent.com/${owner}/${repo}/refs/tags/${tagName}/packages/${fullName}/metadata.yaml`;
 		const response = await fetch(metadataUrl);
 		if (response.ok) {
 			return await response.text();
@@ -213,6 +216,7 @@ async function fetchMetadataYaml(
 			owner,
 			repo,
 			`packages/${fullName}/metadata.yaml`,
+			`refs/tags/${tagName}`,
 		);
 		if (file && typeof file.content === "string") {
 			return Buffer.from(file.content, "base64").toString("utf-8");
@@ -298,7 +302,7 @@ async function processPluginTag(
 
 	try {
 		const [metadataYaml, checksumsContent] = await Promise.all([
-			fetchMetadataYaml(owner, repo, pluginInfo.fullName),
+			fetchMetadataYaml(owner, repo, pluginInfo.fullName, tag.name),
 			fetchChecksumsContent(release),
 		]);
 
