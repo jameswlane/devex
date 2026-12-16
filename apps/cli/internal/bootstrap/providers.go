@@ -88,6 +88,9 @@ func loadProviderIndex(ctx context.Context) (map[string]sdk.PluginMetadata, erro
 		Logger:  NewSDKLoggerAdapter(true),
 	})
 	if err == nil {
+		// A load the caller cancels is retried; do not leave each attempt's
+		// cache cleanup goroutine running.
+		defer client.Close()
 		ctx, cancel := context.WithTimeout(ctx, providerIndexTimeout)
 		defer cancel()
 		var registry *sdk.PluginRegistry

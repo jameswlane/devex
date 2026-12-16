@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -92,6 +93,22 @@ var _ = Describe("Registry Client", func() {
 			client, err := sdk.NewRegistryClient(config)
 			Expect(err).To(HaveOccurred())
 			Expect(client).To(BeNil())
+		})
+	})
+
+	Describe("Close", func() {
+		It("stops the cache cleanup goroutine of each client", func() {
+			clients := make([]*sdk.RegistryClient, 50)
+			for i := range clients {
+				c, err := sdk.NewRegistryClient(sdk.RegistryConfig{BaseURL: "http://127.0.0.1:1"})
+				Expect(err).NotTo(HaveOccurred())
+				clients[i] = c
+			}
+			running := runtime.NumGoroutine()
+			for _, c := range clients {
+				c.Close()
+			}
+			Eventually(runtime.NumGoroutine).Should(BeNumerically("<=", running-len(clients)))
 		})
 	})
 
