@@ -30,25 +30,27 @@ var _ = Describe("Startup dependency checks", func() {
 	}, Entry("on a fresh HOME", false), Entry("after a legacy migration warning", true))
 })
 
+// Status and undo use installed plugins only (#940), so these specs exercise
+// bootstrap through list, which still initializes the plugin system.
 var _ = Describe("Plugin bootstrap failure modes", func() {
 	It("degrades clearly without downloading when offline and no plugins are installed", func() {
 		home := sandbox.isolatedHome()
 		// Leave the plugin location absent: this is the fresh-home offline case and
 		// lets bootstrap explain that plugin discovery is unavailable.
-		output, err := sandbox.run(home, sandbox.binary, 30*time.Second, map[string]string{"DEVEX_OFFLINE": "1"}, "status", "--all", "--no-tui", "--verbose")
-		Expect(err).NotTo(HaveOccurred(), "offline status should degrade successfully:\n%s", output)
+		output, err := sandbox.run(home, sandbox.binary, 30*time.Second, map[string]string{"DEVEX_OFFLINE": "1"}, "list", "installed", "--verbose")
+		Expect(err).NotTo(HaveOccurred(), "offline listing should degrade successfully:\n%s", output)
 		Expect(output).To(ContainSubstring("Failed to bootstrap plugins"), "offline bootstrap must explain missing plugins")
 		Expect(output).To(ContainSubstring("failed to read plugin directory"), "offline diagnostic must identify the empty plugin location")
-		Expect(output).To(ContainSubstring("No applications to check"), "status must still describe the empty application state")
+		Expect(output).To(ContainSubstring("No installed applications found."), "list must still describe the empty application state")
 		_, statErr := os.Stat(sandbox.paths(home, nil).Plugins())
 		Expect(os.IsNotExist(statErr)).To(BeTrue(), "offline bootstrap must not create or download plugins")
 
 		// Also exercise an existing, empty plugin directory. Discovery succeeds
 		// here and status clearly reports the empty app state without a warning.
 		Expect(os.MkdirAll(sandbox.paths(home, nil).Plugins(), 0750)).To(Succeed())
-		output, err = sandbox.run(home, sandbox.binary, 30*time.Second, map[string]string{"DEVEX_OFFLINE": "1"}, "status", "--all", "--no-tui", "--verbose")
-		Expect(err).NotTo(HaveOccurred(), "offline status with an empty plugin directory must finish: %s", output)
-		Expect(output).To(ContainSubstring("No applications to check"), "empty offline state must be clear")
+		output, err = sandbox.run(home, sandbox.binary, 30*time.Second, map[string]string{"DEVEX_OFFLINE": "1"}, "list", "installed", "--verbose")
+		Expect(err).NotTo(HaveOccurred(), "offline listing with an empty plugin directory must finish: %s", output)
+		Expect(output).To(ContainSubstring("No installed applications found."), "empty offline state must be clear")
 		entries, readErr := os.ReadDir(sandbox.paths(home, nil).Plugins())
 		Expect(readErr).NotTo(HaveOccurred())
 		Expect(entries).To(BeEmpty(), "offline mode must leave the plugin directory empty")
@@ -67,13 +69,13 @@ var _ = Describe("Plugin bootstrap failure modes", func() {
 			}
 		}
 		dirs := sandbox.paths(home, overrides)
-		output, err := sandbox.run(home, sandbox.binary, 45*time.Second, overrides, "status", "--all", "--no-tui", "--verbose")
+		output, err := sandbox.run(home, sandbox.binary, 45*time.Second, overrides, "list", "installed", "--verbose")
 		Expect(err).NotTo(HaveOccurred(), "registry failure should degrade successfully:\n%s", output)
 		// No provider manifest is known without the registry, so startup does not
 		// guess a package-manager plugin; the desktop and tool plugins still report.
 		Expect(output).To(ContainSubstring("Failed to download plugin "), "unreachable registry must produce a clear download diagnostic")
 		Expect(output).To(ContainSubstring("127.0.0.1:1"), "registry diagnostic must identify the unreachable endpoint")
-		Expect(output).To(ContainSubstring("No applications to check"), "status must remain usable after download failure")
+		Expect(output).To(ContainSubstring("No installed applications found."), "list must remain usable after download failure")
 		entries, readErr := os.ReadDir(dirs.Plugins())
 		Expect(readErr).NotTo(HaveOccurred(), "bootstrap creates the empty plugin directory")
 		Expect(entries).To(BeEmpty(), "failed downloads must leave no plugins or partial downloads")
