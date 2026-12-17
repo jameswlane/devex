@@ -77,6 +77,8 @@ var state struct {
 	catalog         map[string]Provider
 	pinned          map[string]Provider
 	ctx             context.Context
+	// unchecked makes provider names unverifiable: see SkipChecks.
+	unchecked bool
 }
 
 // Lookups outside UseContext fetch with the loader's own timeout only.
@@ -451,7 +453,31 @@ func Names() []string {
 func Known() bool {
 	// Only install providers count: a lone vcs-host tool must not make every
 	// catalog provider look unknown.
-	return len(Names()) > 0
+	return Checked() && len(Names()) > 0
+}
+
+// Checked reports whether provider names can be verified. It is false inside
+// SkipChecks.
+func Checked() bool {
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	return !state.unchecked
+}
+
+// SkipChecks makes provider names unverified until the returned function
+// restores the previous setting. Commands that read only cached and installed
+// manifests use it: that metadata can be incomplete, so a provider it omits
+// is not an error.
+func SkipChecks() func() {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	previous := state.unchecked
+	state.unchecked = true
+	return func() {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.unchecked = previous
+	}
 }
 
 // Unknown returns the error for a provider no manifest declares.

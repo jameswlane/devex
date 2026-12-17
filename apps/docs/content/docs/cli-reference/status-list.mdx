@@ -137,7 +137,7 @@ devex status [flags]
   <Card title="? Unknown" description="Cannot determine installation status" />
 </Cards>
 
-`devex status` probes an application's installed state whenever its provider plugin lists the `is-installed` command in `--plugin-info` (this applies to built-in and third-party provider plugins alike). Applications whose install step uses a built-in install method (`plugin` or `script`) have no provider-level installed query and report `unknown`, not an `error`. `plugin_unavailable` (status `error`) applies only to package-manager providers whose plugin cannot be loaded (not installed, offline, or denied). `unknown` is also used for loaded provider plugins that do not advertise `is-installed`, and for items under a plugin that declares `requires-installed-binary` (such as `curlpipe`) when `installed_binary` is not set.
+`devex status` uses only plugins that are already installed: it never downloads plugins or contacts the plugin registry (`--template` runs the template's status steps, which may). It probes an application's installed state whenever its provider plugin lists the `is-installed` command in `--plugin-info` (this applies to built-in and third-party provider plugins alike). Applications whose install step uses a built-in install method (`plugin` or `script`) have no provider-level installed query and report `unknown`, not an `error`. `plugin_unavailable` (status `error`) applies only to package-manager providers whose plugin cannot be loaded (not installed, offline, or denied). `unknown` is also used for loaded provider plugins that do not advertise `is-installed`, and for items under a plugin that declares `requires-installed-binary` (such as `curlpipe`) when `installed_binary` is not set.
 
 ### Channel Drift
 
