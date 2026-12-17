@@ -1252,6 +1252,19 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 			log.Info("Packages were installed in the batch transaction", "app", app.Name)
 			return nil
 		}
+		// A script option's command runs in the CLI's own shell, as in the
+		// TUI installer; no package-manager-script plugin exists.
+		if app.InstallMethod == "script" {
+			command := app.InstallCommand
+			if command == "" {
+				// The packages form runs its joined packages, as in the TUI.
+				command = strings.Join(app.Packages, " ")
+			}
+			if strings.TrimSpace(command) == "" {
+				return fmt.Errorf("script option for %s has no command", app.Name)
+			}
+			return runInstallCommands(ctx, []types.InstallCommand{{Shell: command}}, policy)
+		}
 		return executeInstallCommand(ctx, app, repo)
 	}); err != nil {
 		return fmt.Errorf("failed to execute install command: %w", err)

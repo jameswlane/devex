@@ -64,6 +64,34 @@ var _ = Describe("Noninteractive hook policy", func() {
 		Expect(PackagesInstalled(WithPackagesInstalled(context.Background(), "other"), "example")).To(BeFalse())
 	})
 
+	It("runs a script option's command as a user shell on the plain install path", func() {
+		app := types.CrossPlatformApp{
+			Name: "script-app",
+			Install: []types.InstallOption{{
+				Provider: "script",
+				Config:   map[string]any{"options": map[string]any{"command": "echo installed-by-script", "uninstall_command": "true"}},
+			}},
+		}
+		Expect(InstallCrossPlatformApp(context.Background(), app, config.CrossPlatformSettings{}, nil)).To(Succeed())
+		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{"-c", "echo installed-by-script"}}}))
+	})
+
+	It("runs a packages-form script option's joined packages, as the TUI does", func() {
+		app := types.CrossPlatformApp{
+			Name:    "script-app",
+			Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"packages": []string{"echo", "hello"}}}},
+		}
+		Expect(InstallCrossPlatformApp(context.Background(), app, config.CrossPlatformSettings{}, nil)).To(Succeed())
+		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{"-c", "echo hello"}}}))
+	})
+
+	It("applies the command policy to a script option's command", func() {
+		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "script-app"}, InstallMethod: "script", InstallCommand: "echo ok; rm -rf /"}
+		err := InstallApp(context.Background(), app, config.CrossPlatformSettings{}, nil)
+		Expect(err).To(MatchError(And(ContainSubstring(`app "script-app"`), ContainSubstring("policy rejected"))))
+		Expect(recorder.Calls("bash")).To(BeEmpty())
+	})
+
 	It("executes post-install hooks for hook-driven curlpipe apps without requiring a download URL", func() {
 		app := types.CrossPlatformApp{
 			Name:   "hook-curlpipe",
