@@ -313,6 +313,59 @@ var _ = Describe("Runtime registry catalog", func() {
 		}
 	}, SpecTimeout(30*time.Second))
 
+	It("makes no registry requests for undo or status with a populated catalog and a partial cache (#940)", func(ctx SpecContext) {
+		var hits atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); w.WriteHeader(503) }))
+		defer server.Close()
+		home := GinkgoT().TempDir()
+		goBin, env := isolatedGoRunEnv(home)
+		for i, entry := range env {
+			if strings.HasPrefix(entry, "DEVEX_OFFLINE=") {
+				env[i] = "DEVEX_OFFLINE=false"
+			}
+		}
+		env = append(env, "DEVEX_PLUGIN_REGISTRY_URL="+server.URL, "DEVEX_CACHE_DIR="+filepath.Join(home, "cache"), "DEVEX_DATA_DIR="+filepath.Join(home, "data"), "DEVEX_CONFIG_DIR="+filepath.Join(home, "config"), "DEVEX_NO_UPDATE_CHECK=1")
+		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
+		build := exec.CommandContext(ctx, goBin, "build", "-o", binary, "main.go")
+		build.Env = goBuildEnv(env)
+		output, err := build.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(output))
+		// A user catalog naming plugin providers makes startup validation look
+		// providers up.
+		shipped, err := os.ReadFile(filepath.Join("..", "config", "applications", "development", "git.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		catalogDir := filepath.Join(home, "config", "config", "applications")
+		Expect(os.MkdirAll(catalogDir, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(catalogDir, "git.yaml"), shipped, 0o600)).To(Succeed())
+		for _, name := range []string{"typescript.yaml"} {
+			data, err := os.ReadFile(filepath.Join("..", "config", "applications", "development", name))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(filepath.Join(catalogDir, name), data, 0o600)).To(Succeed())
+		}
+		// A stale registry index cache that lists apt but not mise, which the
+		// catalog uses: unverified, not invalid, for local-only commands.
+		cachePath, err := testhelper.SeedProviderIndex(env)
+		Expect(err).NotTo(HaveOccurred())
+		var cached sdk.PluginRegistry
+		data, err := os.ReadFile(cachePath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(json.Unmarshal(data, &cached)).To(Succeed())
+		Expect(cached.Plugins).To(HaveKey("package-manager-apt"))
+		Expect(cached.Plugins).To(HaveKey("package-manager-mise"))
+		cached.Plugins = map[string]sdk.PluginMetadata{"package-manager-apt": cached.Plugins["package-manager-apt"]}
+		cached.LastUpdated = time.Now().Add(-48 * time.Hour)
+		data, err = json.Marshal(cached)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(cachePath, data, 0o600)).To(Succeed())
+		for _, args := range [][]string{{"undo", "--list"}, {"status"}, {"status", "--all"}} {
+			command := exec.CommandContext(ctx, binary, args...)
+			command.Env = env
+			output, err = command.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), "args=%v output=%s", args, output)
+			Expect(hits.Load()).To(BeZero(), "args=%v output=%s", args, output)
+		}
+	}, SpecTimeout(60*time.Second))
+
 })
 
 var _ = Describe("Runtime logging CLI output", func() {

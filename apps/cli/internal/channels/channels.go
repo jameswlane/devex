@@ -132,7 +132,7 @@ func (s Stack) Validate() error {
 		// official and native never waits on the registry index.
 		known := providers.Known()
 		if role == "vcs-host" {
-			known = len(types.ProvidersWithRole(role)) > 0
+			known = providers.Checked() && len(types.ProvidersWithRole(role)) > 0
 		}
 		if !known {
 			continue

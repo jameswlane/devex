@@ -31,6 +31,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/selfupdate"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	"github.com/spf13/viper"
 )
 
 var (
@@ -144,6 +145,14 @@ func main() {
 	defer func() { _ = db.Close() }()
 
 	refreshShippedConfig(homeDir, dryRun)
+
+	// Undo and plain status use installed plugins only: validating the catalog
+	// reads provider metadata from the cache, never the registry, and does not
+	// reject providers that possibly stale cache omits (#940).
+	if resolveStartupRoute(os.Args[1:]).localPluginsOnly() {
+		viper.Set("skip-plugin-download", true)
+		defer providers.SkipChecks()()
+	}
 
 	// Load cross-platform configuration
 	crossPlatformSettings, err := config.LoadCrossPlatformSettingsContext(ctx, homeDir)
@@ -579,6 +588,19 @@ func (r startupRoute) configurationValidation() bool {
 // which needs neither installer tools nor writable state.
 func (r startupRoute) readOnlyMCPServe() bool {
 	return r.is("mcp", "serve") && !r.flagTrue("allow-mutations")
+}
+
+// localPluginsOnly identifies undo and status without a template flag, which
+// use installed plugins only and never contact the plugin registry.
+func (r startupRoute) localPluginsOnly() bool {
+	if !r.resolved || len(r.path) != 1 {
+		return false
+	}
+	templated := false
+	r.flags.Visit(func(flag *pflag.Flag) {
+		templated = templated || strings.HasPrefix(flag.Name, "template")
+	})
+	return r.path[0] == "undo" || (r.path[0] == "status" && !templated)
 }
 
 // read identifies side-effect-free inspection routes.

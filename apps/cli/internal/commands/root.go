@@ -23,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/selfupdate"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -93,6 +94,14 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 			if cmd.Name() == "help" || cmd.Name() == "completion" || cmd.Name() == "__complete" || cmd.Name() == "__completeNoDesc" {
 				return nil
 			}
+			// Local-only commands read provider metadata from the cache and
+			// installed plugins, so configuration validation never fetches the
+			// registry index for them; that metadata may be incomplete, so
+			// provider names it omits are not errors.
+			if localPluginsOnly(cmd) {
+				viper.Set("skip-plugin-download", true)
+				defer providers.SkipChecks()()
+			}
 			if err := initializeConfig(cmd); err != nil {
 				if f := cmd.Flags().Lookup("format"); f != nil && f.Value.String() == "json" {
 					return writeAPIJSON(cmd, nil, agentapi.APIError(err))
@@ -140,6 +149,15 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 			}
 
 			notification = startUpdateNotification(cmd, version)
+
+			// Undo restores from local history; Git identity uses the installed
+			// tool-git only. Plain status probes installed plugins without downloads.
+			if localPluginsOnly(cmd) {
+				if cmd.Name() == "undo" {
+					return nil
+				}
+				return runtime.discoverLocalPlugins(cmd.Context())
+			}
 
 			// Install resolves applications before initializing plugins so invalid input
 			// fails without downloads; bare devex and setup own their setup flow.
@@ -535,6 +553,15 @@ func readAPICommand(cmd *cobra.Command) bool {
 		return cmd.Parent() != nil && (cmd.Parent().Name() == "config" || (cmd.Name() == "show" && cmd.Parent().Name() == "policy"))
 	}
 	return false
+}
+
+// localPluginsOnly reports whether cmd uses only installed plugins and never
+// contacts the plugin registry: undo, and status without --template.
+func localPluginsOnly(cmd *cobra.Command) bool {
+	if cmd.Parent() == nil || cmd.Parent() != cmd.Root() {
+		return false
+	}
+	return cmd.Name() == "undo" || (cmd.Name() == "status" && !hasTemplateFlag(cmd))
 }
 
 func isAgentDiffCommand(cmd *cobra.Command) bool {
