@@ -1255,10 +1255,15 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 		// A script option's command runs in the CLI's own shell, as in the
 		// TUI installer; no package-manager-script plugin exists.
 		if app.InstallMethod == "script" {
-			if strings.TrimSpace(app.InstallCommand) == "" {
+			command := app.InstallCommand
+			if command == "" {
+				// The packages form runs its joined packages, as in the TUI.
+				command = strings.Join(app.Packages, " ")
+			}
+			if strings.TrimSpace(command) == "" {
 				return fmt.Errorf("script option for %s has no command", app.Name)
 			}
-			return runInstallCommands(ctx, []types.InstallCommand{{Shell: app.InstallCommand}}, policy)
+			return runInstallCommands(ctx, []types.InstallCommand{{Shell: command}}, policy)
 		}
 		return executeInstallCommand(ctx, app, repo)
 	}); err != nil {
