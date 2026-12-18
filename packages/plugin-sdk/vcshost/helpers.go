@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -129,8 +130,46 @@ func (h account) withHelpers(ctx context.Context, report *Report, run func() err
 	return runErr
 }
 
-func writeHelpers(ctx context.Context, host string, values []string) error {
+// writeHelpers replaces the host's whole helper chain in one step. Git
+// writes one value per command, so a lock taken by another writer between
+// commands would leave part of a chain. Instead it holds Git's own lock on
+// the global config file, edits a copy, and renames the copy into place, so
+// the chain is either fully written or left as it was. expect is the chain
+// the caller read; it must still be current once the lock is held.
+func writeHelpers(ctx context.Context, host string, expect, values []string) error {
 	key := helperKey(host)
+	path, err := globalConfig()
+	if err != nil {
+		return fmt.Errorf("write credential helper for %s: %w", host, err)
+	}
+	if !filepath.IsAbs(path) {
+		// Git resolves a relative GIT_CONFIG_GLOBAL from the repository
+		// root, so let Git write it, one value per command.
+		return writeEach(ctx, key, values)
+	}
+	// Git locks and replaces the target of a symlinked config file.
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	} else if info, lerr := os.Lstat(path); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("write credential helper for %s: resolve %s: %w", host, path, err)
+	}
+	check := func() error {
+		now, err := helpers(ctx, host)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(now, expect) {
+			return fmt.Errorf("credential helper for %s changed while writing; leaving it intact", host)
+		}
+		return nil
+	}
+	if err := replaceConfig(ctx, path, key, values, check); err != nil {
+		return fmt.Errorf("write credential helper for %s: %w", host, err)
+	}
+	return nil
+}
+
+func writeEach(ctx context.Context, key string, values []string) error {
 	if len(values) == 0 {
 		return exec.CommandContext(ctx, "git", "config", "--global", "--unset-all", key).Run()
 	}
@@ -140,8 +179,127 @@ func writeHelpers(ctx context.Context, host string, values []string) error {
 			op = "--replace-all"
 		}
 		if err := exec.CommandContext(ctx, "git", "config", "--global", op, key, value).Run(); err != nil {
-			return fmt.Errorf("write credential helper for %s: %w", host, err)
+			return fmt.Errorf("write %s: %w", key, err)
 		}
+	}
+	return nil
+}
+
+func readable(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
+// globalConfig is the file `git config --global` writes to.
+func globalConfig() (string, error) {
+	if path, ok := os.LookupEnv("GIT_CONFIG_GLOBAL"); ok {
+		if path == "" {
+			return "", errors.New("GIT_CONFIG_GLOBAL is empty")
+		}
+		return path, nil
+	}
+	home := os.Getenv("HOME")
+	if home == "" {
+		var err error
+		if home, err = os.UserHomeDir(); err != nil {
+			return "", err
+		}
+	}
+	user := filepath.Join(home, ".gitconfig")
+	xdg := os.Getenv("XDG_CONFIG_HOME")
+	if xdg == "" {
+		xdg = filepath.Join(home, ".config")
+	}
+	xdg = filepath.Join(xdg, "git", "config")
+	if !readable(user) && readable(xdg) {
+		return xdg, nil
+	}
+	return user, nil
+}
+
+func replaceConfig(ctx context.Context, path, key string, values []string, check func() error) (err error) {
+	mode, existing := os.FileMode(0o666), false
+	if info, statErr := os.Stat(path); statErr == nil {
+		mode, existing = info.Mode().Perm(), true
+	}
+	// The same lock file Git takes, so no Git command writes the file
+	// until the copy replaces it.
+	lockPath := path + ".lock"
+	lock, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return fmt.Errorf("lock %s: %w", path, err)
+	}
+	defer func() {
+		if lock != nil {
+			_ = lock.Close()
+			_ = os.Remove(lockPath)
+		}
+	}()
+	// The umask must not narrow an existing file's mode.
+	if existing {
+		if err := lock.Chmod(mode); err != nil {
+			return err
+		}
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	tmp, err := os.CreateTemp("", "devex-gitconfig-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	var edits [][]string
+	if len(values) == 0 {
+		edits = append(edits, []string{"--unset-all", key})
+	}
+	for i, value := range values {
+		op := "--add"
+		if i == 0 {
+			op = "--replace-all"
+		}
+		edits = append(edits, []string{op, key, value})
+	}
+	for _, edit := range edits {
+		args := append([]string{"config", "--file", tmpPath}, edit...)
+		if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	if data, err = os.ReadFile(tmpPath); err != nil {
+		return err
+	}
+	if _, err := lock.Write(data); err != nil {
+		return err
+	}
+	if err := lock.Sync(); err != nil {
+		return err
+	}
+	if err := lock.Close(); err != nil {
+		lock = nil
+		_ = os.Remove(lockPath)
+		return err
+	}
+	lock = nil
+	if err := os.Rename(lockPath, path); err != nil {
+		_ = os.Remove(lockPath)
+		return err
 	}
 	return nil
 }
@@ -169,7 +327,7 @@ func (h account) setupGit(ctx context.Context) error {
 		}
 		helper = current[0]
 	}
-	return writeHelpers(ctx, h.host, []string{"", helper})
+	return writeHelpers(ctx, h.host, current, []string{"", helper})
 }
 
 func (u Undo) Valid() bool {
@@ -191,5 +349,5 @@ func (s Service) restore(ctx context.Context, u Undo) error {
 	if digest(current) != u.Digest && (len(current) < 2 || current[0] != "" || digest(current[1:]) != u.Digest) {
 		return fmt.Errorf("credential helper for %s changed since setup; leaving it intact", u.Host)
 	}
-	return writeHelpers(ctx, u.Host, u.Previous)
+	return writeHelpers(ctx, u.Host, current, u.Previous)
 }

@@ -13,6 +13,8 @@ Unattended setup uses `auth-status` alone to check sign-in. If a host needs
 a login, run `gh auth login --hostname HOST` and repeat setup.
 
 Use the reported `devex undo` command while signed in. It removes keys added
-by that run and restores unchanged Git helper entries. Setup refuses to save
-arbitrary helper scripts that could contain credentials. Local keys remain.
-To sign out, run `gh auth logout --hostname HOST`.
+by that run and restores unchanged Git helper entries. Undo restores the whole
+helper chain or leaves it unchanged. If it fails because Git's config file is
+locked, run the same undo command again. Setup refuses to save arbitrary helper
+scripts that could contain credentials. Local keys remain. To sign out, run
+`gh auth logout --hostname HOST`.

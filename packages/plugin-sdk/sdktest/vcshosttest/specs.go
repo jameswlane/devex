@@ -342,6 +342,51 @@ func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(git("--get-all", key)).To(gomega.Equal("manager\n"))
 	})
+	ginkgo.It("restores the whole previous chain or leaves the current chain when Git config is locked", func(ctx ginkgo.SpecContext) {
+		key := "credential.https://" + host + ".helper"
+		git := func(args ...string) string {
+			data, err := exec.CommandContext(ctx, "git", append([]string{"config", "--global"}, args...)...).Output()
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			return string(data)
+		}
+		// A dotfile manager's symlink stays a symlink.
+		target := filepath.Join(home, "dotfiles-gitconfig")
+		gomega.Expect(os.WriteFile(target, nil, 0600)).To(gomega.Succeed())
+		gomega.Expect(os.Symlink(target, filepath.Join(home, ".gitconfig"))).To(gomega.Succeed())
+		git("--add", key, "cache")
+		git("--add", key, "store")
+		report := success(ctx, "setup-git")
+		gomega.Expect(report.Undo).To(gomega.HaveLen(1))
+		chain := git("--get-all", key)
+		item = vcshost.Item{Undo: &report.Undo[0]}
+
+		// Another writer holds the lock before the restore starts.
+		lock := target + ".lock"
+		gomega.Expect(os.WriteFile(lock, nil, 0600)).To(gomega.Succeed())
+		_, err := run(ctx, "undo")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(git("--get-all", key)).To(gomega.Equal(chain))
+		gomega.Expect(os.Remove(lock)).To(gomega.Succeed())
+
+		// The lock is taken partway: the first value is written, the next
+		// --add cannot lock the file.
+		real, err := os.Readlink(filepath.Join(home, "git"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.Remove(filepath.Join(home, "git"))).To(gomega.Succeed())
+		wrapper := "#!/bin/sh\ncase \" $* \" in *\" --add credential.\"*) echo 'error: could not lock config file' >&2; exit 255 ;; esac\nexec '" + real + "' \"$@\"\n"
+		gomega.Expect(os.WriteFile(filepath.Join(home, "git"), []byte(wrapper), 0700)).To(gomega.Succeed())
+		_, err = run(ctx, "undo")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(git("--get-all", key)).To(gomega.Equal(chain), "a failed restore leaves the current chain")
+		gomega.Expect(lock).NotTo(gomega.BeAnExistingFile())
+
+		gomega.Expect(os.Remove(filepath.Join(home, "git"))).To(gomega.Succeed())
+		gomega.Expect(os.Symlink(real, filepath.Join(home, "git"))).To(gomega.Succeed())
+		success(ctx, "undo")
+		gomega.Expect(git("--get-all", key)).To(gomega.Equal("cache\nstore\n"))
+		gomega.Expect(os.Readlink(filepath.Join(home, ".gitconfig"))).To(gomega.Equal(target))
+		gomega.Expect(filepath.Join(home, "dotfiles-gitconfig.lock")).NotTo(gomega.BeAnExistingFile())
+	})
 	ginkgo.It("never saves an embedded helper secret", func(ctx ginkgo.SpecContext) {
 		gomega.Expect(exec.CommandContext(ctx, "git", "config", "--global", "credential.https://"+host+".helper", "!echo SECRET-token").Run()).To(gomega.Succeed())
 		_, err := run(ctx, "setup-git")
