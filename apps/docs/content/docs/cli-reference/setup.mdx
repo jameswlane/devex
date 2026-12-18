@@ -497,8 +497,9 @@ Undo restores:
   An existing installation is never moved or removed.
 - your global Git `user.name` and `user.email`. A key that had no value before
   is unset again. Undo uses the installed `tool-git` plugin for this and never
-  downloads plugins; if `tool-git` is missing, undo reports that it is
-  unavailable.
+  downloads plugins. If `tool-git` is missing, undo asks you to install it
+  with `devex plugin install tool-git`, or to run `devex plugin update tool-git`
+  when it is older than 0.5.0. `devex status --app git` gives the same hint.
 - each GNOME (`gsettings`) or KDE (`kwriteconfig5`) setting setup changed, put
   back to its previous value. A KDE key that had no value is deleted.
 

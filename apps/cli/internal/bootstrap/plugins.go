@@ -12,6 +12,7 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -352,6 +353,22 @@ func (b *PluginBootstrap) GetAvailablePlugins(ctx context.Context) (map[string]s
 	return b.downloader.GetAvailablePlugins(ctx)
 }
 
+// ErrPluginNotInstalled and ErrPluginOutdated mark an EnsurePlugin failure
+// where the plugin is missing or too old and DevEx may not download it, so a
+// caller can replace the message with its own hint.
+var (
+	ErrPluginNotInstalled = errors.New("plugin is not installed")
+	ErrPluginOutdated     = errors.New("plugin is older than required")
+)
+
+// pluginError keeps err's message and also matches kind with errors.Is.
+type pluginError struct{ err, kind error }
+
+func (e pluginError) Error() string   { return e.err.Error() }
+func (e pluginError) Unwrap() []error { return []error{e.err, e.kind} }
+
+func markPluginError(kind, err error) error { return pluginError{err: err, kind: kind} }
+
 // EnsurePluginWithContext returns an installed plugin, downloading and verifying
 // a missing plugin before rediscovery. Installed plugins never require network access.
 func (b *PluginBootstrap) EnsurePluginWithContext(ctx context.Context, pluginName string) (sdk.PluginMetadata, error) {
@@ -364,20 +381,21 @@ func (b *PluginBootstrap) EnsurePluginWithContext(ctx context.Context, pluginNam
 	if err := ctx.Err(); err != nil {
 		return sdk.PluginMetadata{}, err
 	}
-	if err := b.manager.DiscoverPluginsWithContext(ctx); err != nil {
+	// A plugin folder that does not exist yet holds no plugins.
+	if err := b.manager.DiscoverPluginsWithContext(ctx); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return sdk.PluginMetadata{}, fmt.Errorf("discover plugin %s: %w", pluginName, err)
 	}
 	if plugin, installed := b.manager.ListPluginsWithContext(ctx)[pluginName]; installed {
 		return plugin, nil
 	}
 	if viper.GetBool("offline") {
-		return sdk.PluginMetadata{}, fmt.Errorf("plugin %s is not installed and downloads are disabled by --offline; run 'devex plugin install %s' while online, then retry setup", pluginName, pluginName)
+		return sdk.PluginMetadata{}, markPluginError(ErrPluginNotInstalled, fmt.Errorf("plugin %s is not installed and downloads are disabled by --offline; run 'devex plugin install %s' while online, then retry setup", pluginName, pluginName))
 	}
 	if b.skipDownload || viper.GetBool("skip-plugin-download") {
-		return sdk.PluginMetadata{}, fmt.Errorf("plugin %s is not installed and downloads are disabled by skip-plugin-download; retry setup without --skip-plugin-download or run 'devex plugin install %s' first", pluginName, pluginName)
+		return sdk.PluginMetadata{}, markPluginError(ErrPluginNotInstalled, fmt.Errorf("plugin %s is not installed and downloads are disabled by skip-plugin-download; retry setup without --skip-plugin-download or run 'devex plugin install %s' first", pluginName, pluginName))
 	}
 	if b.downloader == nil {
-		return sdk.PluginMetadata{}, fmt.Errorf("plugin %s is not installed and no plugin registry is configured; run 'devex plugin install %s' first", pluginName, pluginName)
+		return sdk.PluginMetadata{}, markPluginError(ErrPluginNotInstalled, fmt.Errorf("plugin %s is not installed and no plugin registry is configured; run 'devex plugin install %s' first", pluginName, pluginName))
 	}
 	if err := b.downloader.DownloadValidatedPluginWithContext(ctx, pluginName); err != nil {
 		return sdk.PluginMetadata{}, fmt.Errorf("download required plugin %s (retry with 'devex plugin install %s'): %w", pluginName, pluginName, err)
@@ -411,10 +429,10 @@ func (b *PluginBootstrap) EnsurePluginVersionWithContext(ctx context.Context, pl
 	}
 	installedVersion := plugin.Version
 	if viper.GetBool("offline") {
-		return sdk.PluginMetadata{}, fmt.Errorf("plugin %s %s is older than the required %s and downloads are disabled by --offline; run 'devex plugin update %s' while online, then retry", pluginName, installedVersion, minVersion, pluginName)
+		return sdk.PluginMetadata{}, markPluginError(ErrPluginOutdated, fmt.Errorf("plugin %s %s is older than the required %s and downloads are disabled by --offline; run 'devex plugin update %s' while online, then retry", pluginName, installedVersion, minVersion, pluginName))
 	}
 	if b.skipDownload || viper.GetBool("skip-plugin-download") || b.downloader == nil {
-		return sdk.PluginMetadata{}, fmt.Errorf("plugin %s %s is older than the required %s; run 'devex plugin update %s', then retry", pluginName, installedVersion, minVersion, pluginName)
+		return sdk.PluginMetadata{}, markPluginError(ErrPluginOutdated, fmt.Errorf("plugin %s %s is older than the required %s; run 'devex plugin update %s', then retry", pluginName, installedVersion, minVersion, pluginName))
 	}
 	// Check the registry release first so an update that would not satisfy the
 	// requirement never replaces the installed plugin.

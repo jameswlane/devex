@@ -4,6 +4,7 @@ package gitplugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -24,6 +25,20 @@ type Identity struct {
 	EmailSet bool   `json:"email_set"`
 }
 
+// unavailable gives health, integrity and undo one hint when tool-git is
+// missing or too old. The bootstrap error names setup flags these commands do
+// not take, so it is kept only for other failures.
+func unavailable(err error) error {
+	hint := fmt.Sprintf("install it with 'devex plugin install %s' (or 'devex plugin update %s' when it's older than %s)", Name, Name, MinVersion)
+	switch {
+	case errors.Is(err, bootstrap.ErrPluginNotInstalled):
+		return fmt.Errorf("%s is not installed; %s", Name, hint)
+	case errors.Is(err, bootstrap.ErrPluginOutdated):
+		return fmt.Errorf("%s is older than the required %s; %s", Name, MinVersion, hint)
+	}
+	return fmt.Errorf("%s unavailable: %w", Name, err)
+}
+
 // Probes and undo only use an installed provider. Setup can install or upgrade
 // it separately after the user has accepted the plan.
 func runInstalled(ctx context.Context, req sdk.Request, dest any) error {
@@ -34,7 +49,7 @@ func runInstalled(ctx context.Context, req sdk.Request, dest any) error {
 		return fmt.Errorf("initialize tool-git: %w", err)
 	}
 	if _, err = plugins.EnsurePluginVersionWithContext(ctx, Name, MinVersion); err != nil {
-		return fmt.Errorf("tool-git unavailable: %w", err)
+		return unavailable(err)
 	}
 	resp, err := plugins.RunInstalledPlugin(ctx, Name, req, sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}})
 	if failure := resp.Err(); failure != nil {
