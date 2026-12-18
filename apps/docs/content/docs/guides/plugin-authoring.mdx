@@ -632,7 +632,7 @@ EOF
 "$WORK/devex" uninstall --app sample-widget --offline --non-interactive
 ```
 
-When iterating on a first-party plugin inside `packages/<name>/`, `task install:local` builds the plugin and copies it directly into `go -C ../plugin-sdk run ./cmd/plugin-path`.
+When iterating on a first-party plugin inside `packages/<name>/`, `task install:local` builds the plugin and copies it directly into `go -C ../plugin-sdk run ./cmd/plugin-path`. On Windows it keeps the `.exe` suffix, because plugin discovery there only finds `.exe` files. In your own Taskfile, write the copy with Task's `{{exeExt}}` function, for example `cp dist/{{.PLUGIN_NAME}}-{{OS}}-{{ARCH}}{{exeExt}} "{{.PLUGIN_DIR}}"/{{.PLUGIN_NAME}}{{exeExt}}`.
 
 ## Releasing through the registry
 

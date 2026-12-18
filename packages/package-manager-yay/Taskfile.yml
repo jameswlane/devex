@@ -30,8 +30,8 @@ tasks:
     cmds:
       - task: build
       - mkdir -p "{{.PLUGIN_DIR}}"
-      - cp dist/\{{.PLUGIN_NAME}}-\{{OS}}-\{{ARCH}}* "{{.PLUGIN_DIR}}"/\{{.PLUGIN_NAME}}
-      - chmod +x "{{.PLUGIN_DIR}}"/\{{.PLUGIN_NAME}}
+      - cp dist/{{.PLUGIN_NAME}}-{{OS}}-{{ARCH}}{{exeExt}} "{{.PLUGIN_DIR}}"/{{.PLUGIN_NAME}}{{exeExt}}
+      - chmod +x "{{.PLUGIN_DIR}}"/{{.PLUGIN_NAME}}{{exeExt}}
   clean:
     desc: Clean build artifacts
     cmds:
