@@ -4,7 +4,7 @@ type: package-manager
 description: APT package manager support for Debian/Ubuntu systems
 version: 1.0.0
 author: DevEx Team
-license: MIT
+license: Apache-2.0
 # Repository Information
 repository: https://github.com/jameswlane/devex
 directory: packages/package-manager-apt
