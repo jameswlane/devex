@@ -137,7 +137,7 @@ describe("buildPayload from the GoReleaser snapshot fixture", () => {
 				type: "package-manager",
 				shortName: "apt",
 				author: "DevEx Team",
-				license: "MIT",
+				license: "Apache-2.0",
 				homepage:
 					"https://github.com/jameswlane/devex/tree/main/packages/package-manager-apt",
 				repository: "https://github.com/jameswlane/devex",

@@ -641,7 +641,7 @@ First-party plugins live under `packages/<name>/` as independent Go modules and 
 ### 1. Required files in `packages/<name>/`
 
 - `main.go` (defining `var version = "dev"` so GoReleaser can inject the tag version with `-X main.version={{ .Version }}`)
-- `metadata.yaml` (`name` must match the directory name, with `platforms.<os>.architectures` declared)
+- `metadata.yaml` (`name` must match the directory name, with `platforms.<os>.architectures` declared, and `license: Apache-2.0` matching `package.json`; `pnpm ci:test` checks the license)
 - `go.mod` / `go.sum` (using a local `replace github.com/jameswlane/devex/packages/plugin-sdk => ../plugin-sdk`)
 - `Taskfile.yml` (may include `../Taskfile.plugin.yml` for cross-platform `build`, plus `test`, `lint`, `install:local`, and `clean`)
 - `package.json` and `turbo.json` (workspace scripts and Turbo config)

@@ -114,8 +114,8 @@ jobs:
               - 'scripts/turbo/**'
               - 'packages/turbo-next/**'
               - 'apps/docs/**'
-      - name: Test plugin matrix selection
-        if: steps.changes.outputs.sdk == 'true'
+      - name: Test CI scripts and plugin manifest licenses
+        if: steps.changes.outputs.plugins == 'true' || steps.changes.outputs.sdk == 'true'
         run: node --test scripts/ci/*.test.mjs
       - name: Detect changed plugins
         if: steps.changes.outputs.plugins == 'true' || steps.changes.outputs.sdk == 'true'
