@@ -360,6 +360,22 @@ The Languages and Databases choices, and what non-interactive setup selects by d
 
 Setup knows nothing about specific tools. Each language or database entry says how it installs (its `install` option's `provider`) and what it needs first (`depends_on`). A provider's own tool comes from its plugin manifest's `requires`, not from `depends_on`: the mise plugin requires `mise`, and the Docker plugin requires `docker`. Setup installs those prerequisites first when they are missing, and the Confirmation screen lists them under "Required by your selections". It marks the ones you already have as already installed. In the shipped catalog, languages install through mise and databases run in containers, so choosing one plans mise or Docker without any `depends_on` entry. A language that installs some other way, for example `provider: apt`, doesn't add mise to the plan by itself.
 
+In a custom `setup.yaml` run with `devex setup --config <file>`, an `action` step with `type: plugin` runs `params.plugin_name` with `params.command` (default `setup`). Each entry in `params.config_mapping` is sent directly as that plugin's typed settings, with `{{answer_name}}` values resolved from earlier question answers and other values passed as literals. Keys must match the plugin's own settings schema (inspect with `devex plugin schema <plugin>`), and unrelated setup answers are not forwarded:
+
+```yaml
+steps:
+  - id: configure_git
+    title: Configure Git
+    type: action
+    action:
+      type: plugin
+      params:
+        plugin_name: tool-git
+        config_mapping:
+          name: "{{git_full_name}}"
+          email: "{{git_email}}"
+```
+
 ## Error Handling
 
 <Callout type="warn">

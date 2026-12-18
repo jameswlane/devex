@@ -163,3 +163,19 @@ var _ = Describe("Dynamic desktop installation", func() {
 		Expect(out.String()).To(ContainSubstring(agentapi.HeadlessSkipMessage("Cursor")))
 	})
 })
+
+var _ = Describe("resolveShellAnswer", func() {
+	It("resolves the shipped flow's {{.selected_shell}} reference from the answers", func() {
+		state := &types.SetupState{Answers: map[string]interface{}{"selected_shell": "zsh"}}
+		Expect(resolveShellAnswer("{{.selected_shell}}", state)).To(Equal("zsh"))
+	})
+
+	It("passes a literal shell name through", func() {
+		Expect(resolveShellAnswer("fish", nil)).To(Equal("fish"))
+	})
+
+	It("rejects a reference to a missing answer", func() {
+		_, err := resolveShellAnswer("{{.selected_shell}}", &types.SetupState{})
+		Expect(err).To(MatchError(ContainSubstring(`shell answer "selected_shell" is missing`)))
+	})
+})

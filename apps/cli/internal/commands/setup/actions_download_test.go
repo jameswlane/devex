@@ -75,7 +75,7 @@ var _ = Describe("Dynamic action plugin installation", func() {
 		pluginDir = b.GetManager().GetPluginDir()
 		executor = NewActionExecutor(b, config.CrossPlatformSettings{}, platform.DetectionResult{OS: runtime.GOOS}, nil)
 		action = &types.StepAction{Type: types.ActionTypePlugin, Params: map[string]interface{}{"plugin_name": "action-recorder", "config_mapping": map[string]interface{}{"selected": "{{choice}}"}}}
-		state = &types.SetupState{Answers: map[string]interface{}{"choice": "expected"}}
+		state = &types.SetupState{Answers: map[string]interface{}{"choice": "expected", "unrelated": "answer"}}
 	})
 
 	It("downloads, verifies, rediscovers and executes with the setup input, then reuses the installation offline", func() {
@@ -88,13 +88,10 @@ var _ = Describe("Dynamic action plugin installation", func() {
 		Expect(json.Unmarshal(data, &req)).To(Succeed())
 		Expect(req.APIVersion).To(Equal(sdk.APIVersion))
 		Expect(req.Command).To(Equal("setup"))
-		var settings struct {
-			Config     map[string]any `json:"config"`
-			Parameters map[string]any `json:"parameters"`
-		}
+		// The mapped values are the plugin's typed settings; other answers are not forwarded.
+		var settings map[string]any
 		Expect(json.Unmarshal(req.Settings, &settings)).To(Succeed())
-		Expect(settings.Config).To(HaveKeyWithValue("selected", "expected"))
-		Expect(settings.Parameters).To(HaveKeyWithValue("choice", "expected"))
+		Expect(settings).To(Equal(map[string]any{"selected": "expected"}))
 		count := requests.Load()
 		viper.Set("offline", true)
 		viper.Set("skip-plugin-download", true)

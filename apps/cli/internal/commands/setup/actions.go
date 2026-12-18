@@ -138,7 +138,7 @@ func (ae *ActionExecutor) executePlugin(ctx context.Context, action *types.StepA
 	}
 
 	// Execute plugin with setup protocol
-	return ae.executePluginWithSetup(ctx, pluginName, command, configData, state)
+	return ae.executePluginWithSetup(ctx, pluginName, command, configData)
 }
 
 // executeCommand executes a custom shell command
@@ -319,6 +319,10 @@ func (ae *ActionExecutor) configureShell(ctx context.Context, shell interface{},
 	if !ok {
 		return fmt.Errorf("invalid shell configuration format")
 	}
+	shellName, err := resolveShellAnswer(shellName, state)
+	if err != nil {
+		return err
+	}
 
 	// Prepare parameters
 	params := map[string]interface{}{
@@ -326,7 +330,24 @@ func (ae *ActionExecutor) configureShell(ctx context.Context, shell interface{},
 	}
 
 	// Execute tool-shell plugin
-	return ae.executePluginWithSetup(ctx, "tool-shell", "setup", params, state)
+	return ae.executePluginWithSetup(ctx, "tool-shell", "setup", params)
+}
+
+// resolveShellAnswer reads a "{{.variable}}" reference, as the shipped flow's
+// configure_shell: "{{.selected_shell}}" uses, from the setup answers.
+func resolveShellAnswer(shell string, state *types.SetupState) (string, error) {
+	if !strings.HasPrefix(shell, "{{.") || !strings.HasSuffix(shell, "}}") {
+		return shell, nil
+	}
+	variable := strings.TrimSpace(shell[3 : len(shell)-2])
+	var answer string
+	if state != nil {
+		answer, _ = state.Answers[variable].(string)
+	}
+	if answer == "" {
+		return "", fmt.Errorf("shell answer %q is missing", variable)
+	}
+	return answer, nil
 }
 
 // configureGit uses the same typed plugin requests and undo history as interactive setup.
@@ -369,18 +390,15 @@ func (ae *ActionExecutor) executePluginWithSetup(
 	pluginName string,
 	command string,
 	config map[string]interface{},
-	state *types.SetupState,
 ) error {
 	if ae.pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap is unavailable; initialize plugins before running setup actions")
 	}
 
-	settings := map[string]any{}
+	// The mapped values are the plugin's own typed settings; unrelated answers stay out.
+	var settings any
 	if len(config) > 0 {
-		settings["config"] = config
-	}
-	if state != nil && len(state.Answers) > 0 {
-		settings["parameters"] = state.Answers
+		settings = config
 	}
 	settingsRaw, err := sdk.MarshalSettings(settings)
 	if err != nil {

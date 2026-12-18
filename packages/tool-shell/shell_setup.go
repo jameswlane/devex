@@ -94,10 +94,6 @@ func (p *ShellPlugin) resolveSetupShell(items []ShellItem, settings ShellSetting
 	candidates := []string{
 		strings.TrimSpace(settings.SelectedShell),
 		strings.TrimSpace(settings.Shell),
-		stringFromMap(settings.Parameters, "selected_shell"),
-		stringFromMap(settings.Parameters, "shell"),
-		stringFromMap(settings.Config, "selected_shell"),
-		stringFromMap(settings.Config, "shell"),
 	}
 	if len(items) > 0 {
 		candidates = append(candidates, strings.TrimSpace(items[0].Shell), strings.TrimSpace(items[0].ID))
