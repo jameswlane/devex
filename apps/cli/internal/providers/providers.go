@@ -513,8 +513,10 @@ func WithRole(role string) []string {
 
 // Requirements returns the catalog apps that install provider's own tool
 // (mise for the mise provider). They are installed before anything that
-// provider installs.
+// provider installs. A name the catalog misses reads the installed
+// manifests, so a provider only an installed plugin declares reports its
+// requirements before the plugin bootstrap runs.
 func Requirements(provider string) []string {
-	p := current()[strings.TrimSpace(provider)]
+	p, _ := find(strings.TrimSpace(provider))
 	return append([]string(nil), p.Requires...)
 }
