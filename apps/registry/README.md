@@ -530,3 +530,12 @@ Existing cached responses acquire tags only after being refreshed or redeployed.
 References: [Vercel cache-control headers](https://vercel.com/docs/caching/cache-control-headers),
 [Vercel CDN invalidate-by-tag REST API](https://vercel.com/docs/rest-api/edge-cache/invalidate-by-tag),
 and [Vercel Functions tag API](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package).
+
+### Application catalog sync
+
+`scripts/sync-database.ts` upserts one row for each YAML file under
+`apps/cli/config/applications/`. It never deletes a row just because its YAML
+file is gone, because applications created through `POST /api/v1/applications`
+have no YAML file. To stop serving a removed application, add its name to
+`RETIRED_APPLICATIONS` in the script. Once every file has synced, the script
+deletes those rows. If any file fails to sync, nothing is deleted.

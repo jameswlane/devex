@@ -12,9 +12,14 @@ import {
 // The script resolves config paths from apps/registry.
 const registryDir = path.resolve(__dirname, "../..");
 
-function prismaWith(upsert: ReturnType<typeof vi.fn>) {
+function prismaWith(
+	upsert: ReturnType<typeof vi.fn>,
+	deleteMany: ReturnType<typeof vi.fn> = vi
+		.fn()
+		.mockResolvedValue({ count: 0 }),
+) {
 	return {
-		application: { upsert },
+		application: { upsert, deleteMany },
 		config: { upsert },
 		stack: { upsert },
 	} as unknown as PrismaClient;
@@ -50,10 +55,25 @@ describe("sync-database", () => {
 			return {};
 		});
 
-		await expect(syncApplications(prismaWith(upsert))).rejects.toThrow(
-			/^1 of \d+ applications failed to sync: docker\.yaml$/,
-		);
+		const deleteMany = vi.fn();
+
+		await expect(
+			syncApplications(prismaWith(upsert, deleteMany)),
+		).rejects.toThrow(/^1 of \d+ applications failed to sync: docker\.yaml$/);
 		expect(upsert.mock.calls.length).toBeGreaterThan(1);
+		expect(deleteMany).not.toHaveBeenCalled();
+	});
+
+	it("removes only retired applications by name", async () => {
+		const upsert = vi.fn().mockResolvedValue({});
+		const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
+
+		await expect(
+			syncApplications(prismaWith(upsert, deleteMany)),
+		).resolves.toBeUndefined();
+		expect(deleteMany).toHaveBeenCalledExactlyOnceWith({
+			where: { name: { in: ["Agoragentic"] } },
+		});
 	});
 
 	it("rejects when configs or stacks fail", async () => {

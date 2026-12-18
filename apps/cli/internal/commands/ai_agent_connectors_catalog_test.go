@@ -70,7 +70,6 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 
 	It("ships and strictly validates every connector as an opt-in AI Agent Connectors entry", func() {
 		Expect(files).To(Equal([]string{
-			"agoragentic.yaml",
 			"amp-acp.yaml",
 			"claude-agent-acp.yaml",
 			"codex-acp.yaml",
@@ -138,7 +137,6 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 			Expect(out.String()).To(ContainSubstring("Would install " + name))
 		},
 		Entry("GLM Agent", "GLM Agent", "mise", "node@24 npm:glm-acp-agent@latest", "npm:glm-acp-agent", []string{"mise"}),
-		Entry("Agoragentic", "Agoragentic", "mise", "node@24 npm:agoragentic-mcp@latest", "npm:agoragentic-mcp", []string{"mise"}),
 		Entry("pi-acp", "pi-acp", "mise", "node@24 npm:pi-acp@latest", "npm:pi-acp", []string{"mise", "Pi"}),
 		Entry("Claude Agent ACP", "Claude Agent ACP", "mise", "node@24 npm:@agentclientprotocol/claude-agent-acp@latest", "npm:@agentclientprotocol/claude-agent-acp", []string{"mise", "Claude Code"}),
 		Entry("Codex ACP", "Codex ACP", "mise", "node@24 npm:@agentclientprotocol/codex-acp@latest", "npm:@agentclientprotocol/codex-acp", []string{"mise", "Codex CLI"}),
@@ -220,7 +218,6 @@ var _ = Describe("AI Agent Connectors catalog", func() {
 		Entry("Codex ACP", "Codex ACP", `devex-plugin-package-manager-mise "upgrade" "Codex ACP"`, "mise: package-manager-mise removes its catalog item"),
 		Entry("MiniMax Code ACP", "MiniMax Code ACP", `devex-plugin-package-manager-mise "upgrade" "MiniMax Code ACP"`, "mise: package-manager-mise removes its catalog item"),
 		Entry("DeepAgents ACP", "DeepAgents ACP", `devex-plugin-package-manager-mise "upgrade" "DeepAgents ACP"`, "mise: package-manager-mise removes its catalog item"),
-		Entry("Agoragentic", "Agoragentic", `devex-plugin-package-manager-mise "upgrade" "Agoragentic"`, "mise: package-manager-mise removes its catalog item"),
 		Entry("amp-acp", "amp-acp", `devex-plugin-package-manager-mise "upgrade" "amp-acp"`, "mise: package-manager-mise removes its catalog item"),
 	)
 })

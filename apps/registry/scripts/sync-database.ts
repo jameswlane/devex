@@ -30,6 +30,12 @@ function assertNoFailures(kind: string, failed: string[], total: number) {
 	}
 }
 
+// Applications removed from apps/cli/config/applications that the registry
+// must stop serving.
+const RETIRED_APPLICATIONS = [
+	"Agoragentic", // withdrawn by its maintainer (#1037)
+];
+
 interface ApplicationConfig extends ApplicationYaml {
 	name: string;
 	description: string;
@@ -199,6 +205,16 @@ async function syncApplications(prisma: PrismaClient = defaultPrisma) {
 	}
 
 	assertNoFailures("applications", failed, total);
+
+	// Sync only upserts, so a deleted YAML file would stay in the catalog.
+	// Remove retired applications by name; rows created through the API have
+	// no YAML file and must survive.
+	const { count } = await prisma.application.deleteMany({
+		where: { name: { in: RETIRED_APPLICATIONS } },
+	});
+	if (count > 0) {
+		console.log(`  🗑️ Removed ${count} retired application(s)`);
+	}
 }
 
 async function syncConfigs(prisma: PrismaClient = defaultPrisma) {
