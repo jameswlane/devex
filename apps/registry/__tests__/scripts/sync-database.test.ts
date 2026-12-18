@@ -55,37 +55,25 @@ describe("sync-database", () => {
 			return {};
 		});
 
-		await expect(syncApplications(prismaWith(upsert))).rejects.toThrow(
-			/^1 of \d+ applications failed to sync: docker\.yaml$/,
-		);
+		const deleteMany = vi.fn();
+
+		await expect(
+			syncApplications(prismaWith(upsert, deleteMany)),
+		).rejects.toThrow(/^1 of \d+ applications failed to sync: docker\.yaml$/);
 		expect(upsert.mock.calls.length).toBeGreaterThan(1);
+		expect(deleteMany).not.toHaveBeenCalled();
 	});
 
-	it("removes applications whose YAML file no longer exists", async () => {
+	it("removes only retired applications by name", async () => {
 		const upsert = vi.fn().mockResolvedValue({});
 		const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
 
 		await expect(
 			syncApplications(prismaWith(upsert, deleteMany)),
 		).resolves.toBeUndefined();
-		expect(deleteMany).toHaveBeenCalledTimes(1);
-		const kept: string[] = deleteMany.mock.calls[0][0].where.name.notIn;
-		expect(kept).toHaveLength(upsert.mock.calls.length);
-		expect(kept).toContain("Docker");
-		expect(kept).not.toContain("Agoragentic");
-	});
-
-	it("never removes applications when any YAML file failed to sync", async () => {
-		const upsert = vi.fn(async (args: { where: { name: string } }) => {
-			if (args.where.name === "Docker") throw new Error("P6004");
-			return {};
+		expect(deleteMany).toHaveBeenCalledExactlyOnceWith({
+			where: { name: { in: ["Agoragentic"] } },
 		});
-		const deleteMany = vi.fn().mockResolvedValue({ count: 0 });
-
-		await expect(
-			syncApplications(prismaWith(upsert, deleteMany)),
-		).rejects.toThrow(/failed to sync/);
-		expect(deleteMany).not.toHaveBeenCalled();
 	});
 
 	it("rejects when configs or stacks fail", async () => {

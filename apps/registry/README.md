@@ -522,9 +522,11 @@ release recording. Request credentials and API error bodies are never logged.
 ### Application catalog sync
 
 `scripts/sync-database.ts` upserts one row for each YAML file under
-`apps/cli/config/applications/`. Once every file has synced, it deletes the rows
-whose YAML file is gone, so the catalog stops offering a removed application. If
-any file fails to sync, nothing is deleted.
+`apps/cli/config/applications/`. It never deletes a row just because its YAML
+file is gone, because applications created through `POST /api/v1/applications`
+have no YAML file. To stop serving a removed application, add its name to
+`RETIRED_APPLICATIONS` in the script. Once every file has synced, the script
+deletes those rows. If any file fails to sync, nothing is deleted.
 
 Invalidation marks CDN entries stale; the next request can receive stale content
 while Vercel refreshes it in the background. Next.js `revalidateTag` addresses a
