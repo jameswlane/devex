@@ -25,7 +25,7 @@ tasks:
       - task: build
       - mkdir -p "{{.PLUGIN_DIR}}"
       # Windows runs plugins only with their .exe suffix.
-      - cp dist/\{{.PLUGIN_NAME}}-\{{OS}}-\{{ARCH}}.exe "{{.PLUGIN_DIR}}"/\{{.PLUGIN_NAME}}.exe
+      - cp dist/{{.PLUGIN_NAME}}-{{OS}}-{{ARCH}}.exe "{{.PLUGIN_DIR}}"/{{.PLUGIN_NAME}}.exe
   clean:
     desc: Clean build artifacts
     cmds:
