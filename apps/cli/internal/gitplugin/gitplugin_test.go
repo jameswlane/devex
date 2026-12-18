@@ -52,7 +52,9 @@ var _ = Describe("Missing tool-git", func() {
 		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
 		viper.Reset()
 		DeferCleanup(viper.Reset)
-		pluginDir = filepath.Join(home, ".devex", "plugins")
+		dataDir := filepath.Join(home, "data")
+		GinkgoT().Setenv("DEVEX_DATA_DIR", dataDir)
+		pluginDir = filepath.Join(dataDir, "plugins")
 	})
 
 	It("gives the install hint when the plugin folder does not exist", func() {
