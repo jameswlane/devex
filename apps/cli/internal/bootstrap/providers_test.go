@@ -212,4 +212,31 @@ fi
 		Expect(types.ProviderHasRole("localpm", "local-tools")).To(BeTrue())
 		Expect(requests.Load()).To(BeZero())
 	})
+
+	It("resolves a vcs-host only an installed plugin declares, with its requirements, before bootstrap initializes (#960)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX shell fixture")
+		}
+		_, err := testhelper.SeedProviderIndex(testhelper.ProfileEnv(home))
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoT().Setenv("DEVEX_SKIP_PLUGIN_DOWNLOAD", "true")
+
+		pluginDir := sdk.PathsForHome(home).Plugins()
+		Expect(os.MkdirAll(pluginDir, 0o755)).To(Succeed())
+		script := `#!/bin/sh
+if [ "$1" = "--plugin-info" ]; then
+  printf '{"api_version":2,"name":"tool-localhost","version":"0.1.0","description":"local","provides":["localhost"],"roles":["vcs-host"],"requires":["local-cli"],"schemas":["settings"],"commands":[]}'
+fi
+`
+		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-tool-localhost"), []byte(script), 0o755)).To(Succeed())
+
+		bootstrap.ReloadProvidersForTesting()
+		// Requirements is asked first, as the setup plan's dependency walk
+		// may: it must not depend on an earlier lookup loading the plugin.
+		Expect(types.ProviderRequirements("localhost")).To(Equal([]string{"local-cli"}))
+		p, ok := providers.VCSHost("localhost")
+		Expect(ok).To(BeTrue())
+		Expect(p.Requires).To(Equal([]string{"local-cli"}))
+		Expect(requests.Load()).To(BeZero())
+	})
 })
