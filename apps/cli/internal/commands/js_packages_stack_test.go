@@ -167,7 +167,7 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 			}
 			Expect(app.SelectedOption().Provider).NotTo(BeElementOf("npm", "pnpm"), "default for %s should remain unchanged", app.Name)
 		}
-		Expect(jsApps).To(BeNumerically(">=", 32))
+		Expect(jsApps).To(BeNumerically(">=", 31))
 	})
 
 	It("registers installed-state queries for both npm and pnpm", func() {

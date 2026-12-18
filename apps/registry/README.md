@@ -519,6 +519,13 @@ and release webhook call `invalidateByTag` from `@vercel/functions` inside Verce
 no Vercel account token is needed. Runtime purge failures warn without failing
 release recording. Request credentials and API error bodies are never logged.
 
+### Application catalog sync
+
+`scripts/sync-database.ts` upserts one row for each YAML file under
+`apps/cli/config/applications/`. Once every file has synced, it deletes the rows
+whose YAML file is gone, so the catalog stops offering a removed application. If
+any file fails to sync, nothing is deleted.
+
 Invalidation marks CDN entries stale; the next request can receive stale content
 while Vercel refreshes it in the background. Next.js `revalidateTag` addresses a
 separate data cache and does not replace this CDN purge. The bounded TTL remains

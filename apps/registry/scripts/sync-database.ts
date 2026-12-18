@@ -114,6 +114,7 @@ async function loadYamlFile<T>(filePath: string): Promise<T> {
 async function syncApplications(prisma: PrismaClient = defaultPrisma) {
 	console.log("📦 Syncing applications...");
 	const failed: string[] = [];
+	const synced: string[] = [];
 	let total = 0;
 
 	// Scan all application directories for individual YAML files
@@ -187,6 +188,7 @@ async function syncApplications(prisma: PrismaClient = defaultPrisma) {
 					},
 				});
 
+				synced.push(app.name);
 				console.log(`  ✅ Synced application: ${app.name}`);
 			} catch (error) {
 				failed.push(yamlFile);
@@ -199,6 +201,17 @@ async function syncApplications(prisma: PrismaClient = defaultPrisma) {
 	}
 
 	assertNoFailures("applications", failed, total);
+
+	// Remove applications whose YAML file was deleted, so the catalog stops
+	// offering them. Runs only after every file synced, so a partial scan never
+	// deletes rows.
+	if (synced.length === 0) return;
+	const { count } = await prisma.application.deleteMany({
+		where: { name: { notIn: synced } },
+	});
+	if (count > 0) {
+		console.log(`  🗑️ Removed ${count} application(s) no longer in the catalog`);
+	}
 }
 
 async function syncConfigs(prisma: PrismaClient = defaultPrisma) {
