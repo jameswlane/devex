@@ -101,7 +101,7 @@ func (ae *ActionExecutor) executeConfigure(ctx context.Context, action *types.St
 
 	// Handle shell configuration
 	if shell, ok := params["configure_shell"]; ok {
-		return ae.configureShell(ctx, shell)
+		return ae.configureShell(ctx, shell, state)
 	}
 
 	// Handle git configuration
@@ -314,10 +314,14 @@ func (ae *ActionExecutor) installDesktopApps(ctx context.Context, items interfac
 }
 
 // configureShell configures the user's shell
-func (ae *ActionExecutor) configureShell(ctx context.Context, shell interface{}) error {
+func (ae *ActionExecutor) configureShell(ctx context.Context, shell interface{}, state *types.SetupState) error {
 	shellName, ok := shell.(string)
 	if !ok {
 		return fmt.Errorf("invalid shell configuration format")
+	}
+	shellName, err := resolveShellAnswer(shellName, state)
+	if err != nil {
+		return err
 	}
 
 	// Prepare parameters
@@ -327,6 +331,23 @@ func (ae *ActionExecutor) configureShell(ctx context.Context, shell interface{})
 
 	// Execute tool-shell plugin
 	return ae.executePluginWithSetup(ctx, "tool-shell", "setup", params)
+}
+
+// resolveShellAnswer reads a "{{.variable}}" reference, as the shipped flow's
+// configure_shell: "{{.selected_shell}}" uses, from the setup answers.
+func resolveShellAnswer(shell string, state *types.SetupState) (string, error) {
+	if !strings.HasPrefix(shell, "{{.") || !strings.HasSuffix(shell, "}}") {
+		return shell, nil
+	}
+	variable := strings.TrimSpace(shell[3 : len(shell)-2])
+	var answer string
+	if state != nil {
+		answer, _ = state.Answers[variable].(string)
+	}
+	if answer == "" {
+		return "", fmt.Errorf("shell answer %q is missing", variable)
+	}
+	return answer, nil
 }
 
 // configureGit uses the same typed plugin requests and undo history as interactive setup.
