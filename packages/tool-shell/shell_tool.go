@@ -29,8 +29,6 @@ type ShellSettings struct {
 	Plugins       json.RawMessage `json:"plugins,omitempty"`
 	BackupDir     string          `json:"backup_dir,omitempty"`
 	ConfigPath    string          `json:"config_path,omitempty"`
-	Config        map[string]any  `json:"config,omitempty"`
-	Parameters    map[string]any  `json:"parameters,omitempty"`
 }
 
 // ShellPlugin implements the Shell configuration plugin over protocol v2.
@@ -118,13 +116,6 @@ func (p *ShellPlugin) validatePayload(items []ShellItem, settings ShellSettings)
 		settings.BackupDir,
 		settings.ConfigPath,
 	}
-	for _, m := range []map[string]any{settings.Config, settings.Parameters} {
-		for _, v := range m {
-			if s, ok := v.(string); ok {
-				values = append(values, s)
-			}
-		}
-	}
 	for _, item := range items {
 		values = append(values, item.ID, item.Shell, item.Action, item.Path)
 		values = append(values, item.Packages...)
@@ -161,14 +152,4 @@ func (p *ShellPlugin) validateArgument(arg string) error {
 	}
 
 	return nil
-}
-
-func stringFromMap(m map[string]any, key string) string {
-	if m == nil {
-		return ""
-	}
-	if s, ok := m[key].(string); ok {
-		return strings.TrimSpace(s)
-	}
-	return ""
 }

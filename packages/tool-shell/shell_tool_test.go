@@ -51,21 +51,27 @@ var _ = Describe("Shell Tool", func() {
 				Expect(filepath.Join(home, ".zshrc")).NotTo(BeAnExistingFile())
 			})
 
-			It("configures shell from actions.go config/parameters shape", func() {
+			It("configures shell from the typed shell setting setup actions send", func() {
 				home := GinkgoT().TempDir()
 				GinkgoT().Setenv("HOME", home)
 				GinkgoT().Setenv("SHELL", "/bin/bash")
 
 				req := sdktest.NewRequest("setup").
-					Settings(map[string]any{
-						"config":     map[string]any{"shell": "fish"},
-						"parameters": map[string]any{},
-					}).
+					Settings(map[string]any{"shell": "fish"}).
 					Build()
 				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.Results[0].Item).To(Equal("fish"))
 				Expect(filepath.Join(home, ".config", "fish", "config.fish")).To(BeAnExistingFile())
+			})
+
+			It("rejects the removed config/parameters wrappers under strict settings", func() {
+				req := sdktest.NewRequest("setup").
+					Settings(map[string]any{"config": map[string]any{"shell": "fish"}}).
+					Build()
+				req.Options.StrictSettings = true
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).To(MatchError(ContainSubstring("unsupported flag --config")))
 			})
 
 			It("honors dry_run without modifying rc files", func() {
