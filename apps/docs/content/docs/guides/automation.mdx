@@ -29,97 +29,95 @@ For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-se
     ```yaml
     # .github/workflows/devex-setup.yml
     name: Development Environment Setup
-    
+
     on:
       push:
         branches: [main, develop]
       pull_request:
         branches: [main]
-    
+
     jobs:
       setup-environment:
         runs-on: ubuntu-latest
         steps:
           - name: Checkout code
             uses: actions/checkout@v4
-            
+
           - name: Install DevEx
             run: |
-              # Install DevEx with version pinning for CI reproducibility
-              set -euo pipefail  # Enable strict error handling
-              curl -fsSL https://get.devex.sh/install | bash
-              echo "$HOME/.local/share/devex/bin" >> $GITHUB_PATH
-              
-          - name: Configure DevEx
-            run: |
+              # Set DEVEX_VERSION (for example "0.90.18") to pin a release; unset installs the latest.
               set -euo pipefail
-              devex config init
-              devex config apply --file .devex/ci.yaml
-              
-          - name: Install development tools
+              curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+          - name: Validate DevEx configuration
             run: |
+              # Checks the DevEx configuration directory; the dry-run plan below checks .devex/ci.yaml
               set -euo pipefail
-              devex install --category development --non-interactive
-              
-          - name: Verify installation
+              devex config validate
+
+          - name: Plan and install development tools
+            run: |
+              # .devex/ci.yaml lists the required catalog apps under `applications:`
+              set -euo pipefail
+              DIGEST=$(devex install --config .devex/ci.yaml --non-interactive --dry-run --format json | jq -r .digest)
+              devex install --config .devex/ci.yaml --non-interactive --expect-plan "$DIGEST"
+
+          - name: Verify installation and check drift
             run: |
               set -euo pipefail
               devex status
-              devex config validate
-              # Fail if any required tools are missing
-              devex install --dry-run --category development
+              devex inventory --check
     ```
   </Tab>
-  
+
   <Tab value="Matrix Builds">
     ```yaml
     # .github/workflows/cross-platform.yml
     name: Cross-Platform Environment Setup
-    
+
     on: [push, pull_request]
-    
+
     jobs:
       test-environments:
         strategy:
           matrix:
             os: [ubuntu-latest, macos-latest, windows-latest]
             environment: [frontend, backend, fullstack]
-            
+
         runs-on: ${{ matrix.os }}
-        
+
         steps:
           - uses: actions/checkout@v4
-          
+
           - name: Install DevEx (Unix)
             if: runner.os != 'Windows'
             run: |
               set -euo pipefail
-              # Install DevEx with security considerations
-              curl -fsSL https://get.devex.sh/install | bash
-            
+              curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
           - name: Install DevEx (Windows)
             if: runner.os == 'Windows'
+            shell: pwsh
             run: |
-              winget install jameswlane.devex
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              
+              curl.exe -fsSL https://get.devex.sh/install.ps1 -o install.ps1
+              .\install.ps1 -NoSetup
+              echo "$env:LOCALAPPDATA\Programs\DevEx\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
           - name: Setup Environment
             run: |
-              set -euo pipefail
-              devex config apply --file .devex/${{ matrix.environment }}.yaml
-              devex install --non-interactive
-              
+              devex install --config ".devex/${{ matrix.environment }}.yaml" --non-interactive
+
           - name: Validate Environment
             run: |
-              set -euo pipefail
               devex status --format json > environment-status.json
               devex config validate
-              # Check if all required tools are available
-              devex install --dry-run --category development --timeout 10m
-              
+              devex inventory --check
+
           - name: Test Application
+            shell: bash
             run: |
-              # Run tests specific to environment
               if [ "${{ matrix.environment }}" = "frontend" ]; then
                 npm test
               elif [ "${{ matrix.environment }}" = "backend" ]; then
@@ -127,88 +125,102 @@ For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-se
               fi
     ```
   </Tab>
-  
+
   <Tab value="Caching">
     ```yaml
     # .github/workflows/cached-setup.yml
     name: Cached DevEx Setup
-    
+
+    on: [push, pull_request]
+
     jobs:
       setup-with-cache:
         runs-on: ubuntu-latest
         steps:
           - uses: actions/checkout@v4
-          
-          - name: Cache DevEx installation
-            uses: actions/cache@v3
+
+          - name: Cache DevEx installation and downloads
+            uses: actions/cache@v4
             with:
               path: |
+                ~/.local/bin/devex
                 ~/.local/share/devex
-                ~/.devex/cache
+                ~/.cache/devex
               key: devex-${{ runner.os }}-${{ hashFiles('.devex/**/*.yaml') }}
               restore-keys: |
                 devex-${{ runner.os }}-
-                
+
           - name: Install DevEx (if not cached)
             run: |
               set -euo pipefail
-              if [ ! -f ~/.local/share/devex/bin/devex ]; then
-                # Install DevEx with caching support
-                curl -fsSL https://get.devex.sh/install | bash
-                # Verify installation succeeded
-                if [ ! -f ~/.local/share/devex/bin/devex ]; then
-                  echo "DevEx installation failed" >&2
-                  exit 1
-                fi
+              if [ ! -x "$HOME/.local/bin/devex" ]; then
+                curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
               fi
-              echo "$HOME/.local/share/devex/bin" >> $GITHUB_PATH
-              
-          - name: Update environment
+              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+          - name: Install configured packages
             run: |
               set -euo pipefail
-              devex install --update-only
-              
+              devex install --config .devex/ci.yaml --non-interactive
+
           - name: Cache validation
             run: |
               set -euo pipefail
-              # Verify cached installation works
               devex --version
               devex config validate
+              devex cache stats
     ```
   </Tab>
-  
+
   <Tab value="Security">
     ```yaml
     # .github/workflows/secure-setup.yml
     name: Secure DevEx Setup
-    
+
+    on: [push, pull_request]
+
     jobs:
       secure-environment:
         runs-on: ubuntu-latest
         steps:
           - uses: actions/checkout@v4
-          
+
           - name: Download a reviewed DevEx installer
             env:
               # Pin the commit whose apps/get/public/install you reviewed.
               DEVEX_INSTALLER_REF: <commit-sha>
             run: |
               curl -fsSL "https://raw.githubusercontent.com/jameswlane/devex/${DEVEX_INSTALLER_REF}/apps/get/public/install" -o installer.sh
-              
+
           - name: Install DevEx securely
             run: |
-              bash installer.sh
-              echo "$HOME/.local/share/devex/bin" >> $GITHUB_PATH
-              
-          - name: Audit installation
+              set -euo pipefail
+              bash installer.sh --no-setup
+              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+          - name: Validate config and install confirmed plan
             run: |
-              devex security audit --output security-report.json
-              
-          - name: Upload security report
-            uses: actions/upload-artifact@v3
+              set -euo pipefail
+              # Checks the DevEx configuration directory; the dry-run plan checks .devex/ci.yaml
+              devex config validate --strict --format json > config-validation.json
+              DIGEST=$(devex install --config .devex/ci.yaml --non-interactive --dry-run --format json | jq -r .digest)
+              # When organization policy sets approval.required, also pass --approval approval.json
+              devex install --config .devex/ci.yaml --non-interactive --expect-plan "$DIGEST"
+
+          - name: Export audit and inventory records
+            run: |
+              set -euo pipefail
+              devex runs audit --format json > audit-log.json
+              devex inventory --format json > inventory.json
+
+          - name: Upload verification artifacts
+            uses: actions/upload-artifact@v4
             with:
-              name: security-report
-              path: security-report.json
+              name: devex-verification
+              path: |
+                config-validation.json
+                audit-log.json
+                inventory.json
     ```
   </Tab>
 </Tabs>
@@ -223,26 +235,25 @@ stages:
   - deploy
 
 variables:
-  # Set DEVEX_VERSION (for example "0.3.0") to pin a release; unset installs the latest.
+  # Set DEVEX_VERSION (for example "0.90.18") to pin a release; unset installs the latest.
   DEVEX_CONFIG: ".devex/gitlab-ci.yaml"
 
 .devex_setup: &devex_setup
   before_script:
-    # Install DevEx with GitLab CI considerations
-    - curl -fsSL https://get.devex.sh/install | bash
-    - export PATH="$PATH:$HOME/.local/share/devex/bin"
-    - devex config apply --file $DEVEX_CONFIG
+    - curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+    - export PATH="$HOME/.local/bin:$PATH"
 
 setup_environment:
   stage: setup
   <<: *devex_setup
   script:
-    - devex install --category development --non-interactive
+    - devex install --categories "Development Tools" --non-interactive
     - devex status
+    - devex inventory --check
+    - devex inventory --format json > inventory.json
   artifacts:
-    reports:
-      junit: devex-report.xml
     paths:
+      - inventory.json
       - ~/.local/share/devex/
     expire_in: 1 hour
 
@@ -252,7 +263,7 @@ test_frontend:
     - setup_environment
   <<: *devex_setup
   script:
-    - devex config apply --file .devex/frontend.yaml
+    - devex install --config .devex/frontend.yaml --non-interactive
     - npm ci
     - npm test
   only:
@@ -265,7 +276,7 @@ test_backend:
     - setup_environment
   <<: *devex_setup
   script:
-    - devex config apply --file .devex/backend.yaml
+    - devex install --config .devex/backend.yaml --non-interactive
     - go mod download
     - go test ./...
   only:
@@ -279,57 +290,54 @@ test_backend:
 // Jenkinsfile
 pipeline {
     agent any
-    
+
     environment {
-        DEVEX_HOME = "${env.HOME}/.local/share/devex"
-        PATH = "${env.PATH}:${DEVEX_HOME}/bin"
+        DEVEX_BIN = "${env.HOME}/.local/bin"
+        PATH = "${DEVEX_BIN}:${env.PATH}"
     }
-    
+
     stages {
         stage('Setup DevEx') {
             steps {
-                script {
-                    // Install DevEx if not present
-                    sh '''
-                        if [ ! -f ${DEVEX_HOME}/bin/devex ]; then
-                            # Install DevEx for Jenkins pipeline
-                            curl -fsSL https://get.devex.sh/install | bash
-                        fi
-                    '''
-                }
+                sh '''
+                    if [ ! -x "${DEVEX_BIN}/devex" ]; then
+                        curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+                    fi
+                '''
             }
         }
-        
+
         stage('Configure Environment') {
             parallel {
                 stage('Development Tools') {
                     steps {
-                        sh 'devex install --category development --non-interactive'
+                        sh 'devex install --categories "Development Tools" --install-concurrency 4 --non-interactive'
                     }
                 }
                 stage('Database Setup') {
                     steps {
-                        sh 'devex install --category databases --non-interactive'
+                        sh 'devex install --categories "Databases" --non-interactive'
                     }
                 }
             }
         }
-        
+
         stage('Validate Setup') {
             steps {
                 sh '''
                     devex status
-                    devex config validate
-                    devex security audit --format json > security-audit.json
+                    devex config validate --strict
+                    devex inventory --check
+                    devex inventory --format json > inventory.json
                 '''
-                archiveArtifacts artifacts: 'security-audit.json'
+                archiveArtifacts artifacts: 'inventory.json'
             }
         }
-        
+
         stage('Run Tests') {
             steps {
                 sh '''
-                    # Tests now run in consistent environment
+                    # Tests now run in a consistent environment
                     npm test
                     go test ./...
                     python -m pytest
@@ -337,20 +345,14 @@ pipeline {
             }
         }
     }
-    
+
     post {
         always {
-            // Clean up resources
-            sh 'devex clean --cache --logs'
+            sh 'devex cache cleanup --no-tui'
         }
         failure {
-            // Send notification with DevEx status
-            sh '''
-                devex report generate --format slack > devex-status.json
-                curl -X POST -H 'Content-type: application/json' \
-                    --data @devex-status.json \
-                    $SLACK_WEBHOOK_URL
-            '''
+            sh 'devex status --format json > devex-status.json || true'
+            archiveArtifacts artifacts: 'devex-status.json', allowEmptyArchive: true
         }
     }
 }
@@ -358,66 +360,68 @@ pipeline {
 
 ## Container Integration
 
+<Callout type="tip">
+To generate a `.devcontainer/devcontainer.json` and `Dockerfile` directly from your DevEx applications, run `devex devcontainer generate --dry-run` to preview the generated files before writing them.
+</Callout>
+
 ### Dockerfile Integration
 
 <Tabs items={['Development Container', 'Multi-stage Build', 'CI Container']}>
   <Tab value="Development Container">
     ```dockerfile
     # Dockerfile.dev
-    FROM ubuntu:22.04
-    
+    FROM ubuntu:24.04
+
     # Install basic dependencies
     RUN apt-get update && apt-get install -y \
         curl \
-        wget \
-        sudo \
         git \
+        unzip \
+        sudo \
+        ca-certificates \
         && rm -rf /var/lib/apt/lists/*
-    
+
     # Create development user
-    RUN useradd -m -s /bin/bash -G sudo developer
+    # DevEx elevates with `sudo -n` in unattended runs, so the build user needs passwordless sudo
+    RUN useradd -m -s /bin/bash -G sudo developer \
+        && echo "developer ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/developer \
+        && chmod 0440 /etc/sudoers.d/developer
     USER developer
     WORKDIR /home/developer
-    
-    # Install DevEx with security considerations
-    RUN curl -fsSL https://get.devex.sh/install | bash
-    ENV PATH="/home/developer/.local/share/devex/bin:${PATH}"
-    
-    # Copy team configuration
-    COPY --chown=developer:developer .devex/ /home/developer/.devex/
-    
-    # Install development environment
-    RUN devex install --non-interactive --category development
-    
-    # Set up shell
-    RUN echo 'source ~/.local/share/devex/shell/setup.sh' >> ~/.bashrc
-    
+
+    # Install DevEx without interactive setup
+    RUN curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+    ENV PATH="/home/developer/.local/bin:${PATH}"
+
+    # Install development tools
+    RUN devex install --categories "Development Tools" --non-interactive
+
     # Expose common ports
     EXPOSE 3000 8000 8080 5000
-    
+
     CMD ["/bin/bash"]
     ```
   </Tab>
-  
+
   <Tab value="Multi-stage Build">
     ```dockerfile
     # Multi-stage build with DevEx
-    
+
     # Stage 1: Environment setup
-    FROM ubuntu:22.04 AS devex-setup
-    RUN apt-get update && apt-get install -y curl git unzip sudo ca-certificates
-    # Install DevEx in multi-stage build
-    RUN curl -fsSL https://get.devex.sh/install | bash
-    COPY .devex/ /root/.devex/
-    RUN /root/.local/share/devex/bin/devex install --category build-tools --non-interactive
-    
+    FROM ubuntu:24.04 AS devex-setup
+    RUN apt-get update && apt-get install -y curl git unzip sudo ca-certificates \
+        && rm -rf /var/lib/apt/lists/*
+    RUN curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+    ENV PATH="/root/.local/bin:${PATH}"
+    COPY .devex/build.yaml /root/.devex/build.yaml
+    RUN devex install --config /root/.devex/build.yaml --non-interactive
+
     # Stage 2: Build stage
     FROM devex-setup AS builder
     WORKDIR /app
     COPY . .
-    RUN /root/.local/share/devex/bin/devex config apply --file .devex/build.yaml
     RUN npm ci && npm run build
-    
+
     # Stage 3: Production image
     FROM nginx:alpine AS production
     COPY --from=builder /app/dist /usr/share/nginx/html
@@ -426,37 +430,36 @@ pipeline {
     CMD ["nginx", "-g", "daemon off;"]
     ```
   </Tab>
-  
+
   <Tab value="CI Container">
     ```dockerfile
     # CI-specific container
-    FROM ubuntu:22.04
-    
+    FROM ubuntu:24.04
+
     # Install CI dependencies
     RUN apt-get update && apt-get install -y \
         curl \
         git \
+        unzip \
         sudo \
+        ca-certificates \
         build-essential \
         && rm -rf /var/lib/apt/lists/*
-    
-    # Install DevEx with production considerations
-    RUN curl -fsSL https://get.devex.sh/install | bash
-    ENV PATH="/root/.local/share/devex/bin:${PATH}"
-    
+
+    # Install DevEx without interactive setup
+    RUN curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+    ENV PATH="/root/.local/bin:${PATH}"
+    ENV DEVEX_NONINTERACTIVE=1
+
     # Pre-install common CI tools
-    COPY ci-config.yaml /root/.devex/
-    RUN devex install --config /root/.devex/ci-config.yaml --non-interactive
-    
-    # Set up CI environment
-    RUN devex config set ci_mode true
-    RUN devex config set parallel_installations true
-    
+    COPY ci-config.yaml /root/.devex/ci-config.yaml
+    RUN devex install --config /root/.devex/ci-config.yaml --install-concurrency 4 --non-interactive
+
     # Create workspace
     WORKDIR /workspace
-    
-    # Default command
-    CMD ["devex", "install", "--update", "--non-interactive"]
+
+    # Upgrade configured packages when the container starts
+    CMD ["devex", "upgrade", "--config", "/root/.devex/ci-config.yaml", "--non-interactive"]
     ```
   </Tab>
 </Tabs>
@@ -474,24 +477,23 @@ services:
       dockerfile: Dockerfile.dev
     volumes:
       - .:/workspace
-      - devex-cache:/home/developer/.devex/cache
+      - devex-cache:/home/developer/.cache/devex
       - node-modules:/workspace/node_modules
     ports:
       - "3000:3000"
       - "8000:8000"
     environment:
-      - DEVEX_WORKSPACE=/workspace
+      - DEVEX_NONINTERACTIVE=1
       - NODE_ENV=development
     command: >
       bash -c "
         cd /workspace &&
-        devex config apply --file .devex/development.yaml &&
-        devex install --update &&
+        devex install --config .devex/development.yaml --non-interactive &&
         npm run dev
       "
 
   database:
-    image: postgres:14
+    image: postgres:16
     environment:
       POSTGRES_DB: devapp
       POSTGRES_USER: developer
@@ -514,71 +516,47 @@ volumes:
 
 ## Infrastructure as Code
 
-### Terraform Integration
+### Provisioning VMs (Cloud-Init and Remote SSH)
+
+DevEx does not ship a Terraform provider. To provision cloud VMs from Terraform, pass a cloud-init script via `user_data` that installs the CLI and runs `devex install --config ... --non-interactive`:
 
 ```hcl
-# terraform/devex-setup.tf
-terraform {
-  required_providers {
-    devex = {
-      source = "jameswlane/devex"
-      version = "~> 1.0"
-    }
-  }
-}
+# terraform/dev-workstation.tf
+resource "aws_instance" "dev_workstation" {
+  ami           = var.ubuntu_ami_id
+  instance_type = "t3.large"
 
-# Configure development workstations
-resource "devex_configuration" "team_frontend" {
-  name = "frontend-team"
-  
-  applications = [
-    {
-      name = "node"
-      version = "18.17.0"
-      provider = "mise"
-      default = true
-    },
-    {
-      name = "vscode"
-      default = true
-      extensions = [
-        "ms-vscode.vscode-typescript-next",
-        "esbenp.prettier-vscode"
-      ]
-    }
-  ]
-  
-  environment = {
-    NODE_ENV = "development"
-    API_URL = var.api_url
-  }
-  
-  themes = {
-    name = "company-theme"
-    vscode_theme = "GitHub Dark"
-  }
+  user_data = <<-EOF
+    #cloud-config
+    package_update: true
+    packages:
+      - curl
+      - git
+      - unzip
+      - ca-certificates
+    write_files:
+      - path: /etc/devex/workstation.yaml
+        permissions: "0644"
+        content: |
+          applications:
+            - git
+            - Node.js
+            - Docker
+    runcmd:
+      - curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup --install-dir /usr/local/bin
+      - devex install --config /etc/devex/workstation.yaml --non-interactive
+  EOF
 }
+```
 
-# Apply configuration to development VMs
-resource "devex_deployment" "dev_workstations" {
-  configuration_id = devex_configuration.team_frontend.id
-  
-  targets = [
-    for vm in var.dev_vms : {
-      host = vm.ip_address
-      user = "developer"
-      ssh_key = file("~/.ssh/id_ed25519")
-    }
-  ]
-  
-  deployment_strategy = "rolling"
-  max_parallel = 3
-}
+For hosts that already have DevEx installed and SSH access configured, you can also plan and install applications remotely with `devex remote install`:
 
-# Output deployment status
-output "deployment_status" {
-  value = devex_deployment.dev_workstations.status
-}
+```bash
+# Preview the remote plan without installing
+devex remote install git Node.js --host developer@workstation.internal --dry-run
+
+# Install the confirmed plan unattended over SSH
+devex remote install git Node.js --host developer@workstation.internal --yes
 ```
 
 ### Ansible Integration
@@ -590,46 +568,49 @@ output "deployment_status" {
   hosts: developers
   become: yes
   become_user: "{{ developer_user }}"
-  
+
   vars:
-    devex_version: "latest"
     devex_config_repo: "https://github.com/company/devex-config.git"
-    
+
   tasks:
     - name: Check if DevEx is installed
       command: which devex
       register: devex_check
       failed_when: false
       changed_when: false
-      
+
     - name: Install DevEx
       shell: |
-        # Install DevEx via Ansible with error handling
-        curl -fsSL https://get.devex.sh/install | bash
+        curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+      args:
+        executable: /bin/bash
       when: devex_check.rc != 0
-      
+
     - name: Add DevEx to PATH
       lineinfile:
         path: "{{ ansible_env.HOME }}/.bashrc"
-        line: 'export PATH="$PATH:$HOME/.local/share/devex/bin"'
+        line: 'export PATH="$HOME/.local/bin:$PATH"'
         create: yes
       when: devex_check.rc != 0
-      
+
     - name: Clone team configuration
       git:
         repo: "{{ devex_config_repo }}"
-        dest: "{{ ansible_env.HOME }}/.devex"
+        dest: "{{ ansible_env.HOME }}/devex-config"
         version: main
         force: yes
-        
-    - name: Apply team configuration
+
+    - name: Validate and apply team configuration
       shell: |
-        export PATH="$PATH:{{ ansible_env.HOME }}/.local/share/devex/bin"
+        set -euo pipefail
+        export PATH="{{ ansible_env.HOME }}/.local/bin:$PATH"
         devex config validate
-        devex install --config {{ ansible_env.HOME }}/.devex/team.yaml --non-interactive
+        # A dry-run plan fails early if team.yaml lists unknown applications
+        devex install --config "{{ ansible_env.HOME }}/devex-config/team.yaml" --non-interactive --dry-run
+        devex install --config "{{ ansible_env.HOME }}/devex-config/team.yaml" --non-interactive
       args:
         executable: /bin/bash
-        
+
     - name: Configure Git
       git_config:
         name: "{{ item.name }}"
@@ -639,7 +620,7 @@ output "deployment_status" {
         - { name: "user.name", value: "{{ git_user_name }}" }
         - { name: "user.email", value: "{{ git_user_email }}" }
         - { name: "core.editor", value: "code --wait" }
-        
+
     - name: Generate SSH key if needed
       openssh_keypair:
         path: "{{ ansible_env.HOME }}/.ssh/id_ed25519"
@@ -647,7 +628,7 @@ output "deployment_status" {
         comment: "{{ git_user_email }}"
         state: present
       register: ssh_key
-      
+
     - name: Display SSH public key
       debug:
         msg: "Add this SSH key to GitHub: {{ ssh_key.public_key }}"
@@ -668,22 +649,21 @@ spec:
     spec:
       containers:
       - name: devex-setup
-        image: ubuntu:22.04
+        image: ubuntu:24.04
         command: ["/bin/bash"]
         args:
           - -c
           - |
-            # Install DevEx with security considerations
+            set -euo pipefail
             apt-get update && apt-get install -y curl git unzip ca-certificates
-            curl -fsSL https://get.devex.sh/install | bash
-            export PATH="$PATH:/root/.local/share/devex/bin"
-            
-            # Apply configuration from ConfigMap
-            devex config apply --file /config/development.yaml
-            devex install --non-interactive
-            
-            # Export environment for other containers
-            devex env export --format k8s > /shared/environment.yaml
+            curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+            export PATH="/root/.local/bin:$PATH"
+
+            # Install applications listed in the ConfigMap
+            devex install --config /config/development.yaml --non-interactive
+
+            # Export the managed software inventory for downstream steps
+            devex inventory --format json > /shared/inventory.json
         volumeMounts:
         - name: config-volume
           mountPath: /config
@@ -705,13 +685,9 @@ metadata:
 data:
   development.yaml: |
     applications:
-      development:
-        - name: kubectl
-          default: true
-        - name: helm
-          default: true
-        - name: skaffold
-          default: true
+      - git
+      - Node.js
+      - ripgrep
 ```
 
 ## Automation Scripts
@@ -723,184 +699,179 @@ data:
     ```bash
     #!/bin/bash
     # scripts/deploy-production.sh
-    
+
     set -euo pipefail
-    
-    # Configuration
-    ENVIRONMENT="production"
+
     CONFIG_REPO="https://github.com/company/devex-production-config.git"
-    BACKUP_DIR="/backup/devex-$(date +%Y%m%d-%H%M%S)"
-    
+    WORK_DIR="$(mktemp -d)"
+    trap 'rm -rf "$WORK_DIR"' EXIT
+
     echo "🚀 Starting production deployment with DevEx..."
-    
+
     # Pre-deployment checks
     echo "🔍 Running pre-deployment checks..."
     devex config validate --strict
-    devex security audit --fail-on-issues
-    devex system check --requirements production
-    
-    # Backup current configuration
-    echo "💾 Creating backup..."
-    mkdir -p "$BACKUP_DIR"
-    cp -r ~/.devex "$BACKUP_DIR/"
-    cp -r ~/.local/share/devex "$BACKUP_DIR/"
-    
-    # Update to production configuration
-    echo "⚙️ Applying production configuration..."
-    git clone "$CONFIG_REPO" /tmp/prod-config
-    cp -r /tmp/prod-config/* ~/.devex/
-    
-    # Dry run first
-    echo "🧪 Testing configuration (dry run)..."
-    devex install --dry-run --environment "$ENVIRONMENT"
-    
+
+    # Back up existing local configuration if present
+    if [[ -d "${XDG_CONFIG_HOME:-$HOME/.config}/devex/config" ]]; then
+        echo "💾 Creating configuration backup..."
+        devex config backup create --description "Pre-deployment backup" --no-tui
+    fi
+
+    # Fetch production application list
+    echo "⚙️ Fetching production configuration..."
+    git clone --depth 1 "$CONFIG_REPO" "$WORK_DIR/prod-config"
+    CONFIG_FILE="$WORK_DIR/prod-config/production.yaml"
+
+    # Preview and pin the exact installation plan digest
+    echo "🧪 Computing installation plan (dry run)..."
+    PLAN_DIGEST=$(devex install \
+        --config "$CONFIG_FILE" \
+        --rollback-on-failure \
+        --non-interactive \
+        --dry-run \
+        --format json | jq -r .digest)
+    echo "Plan digest: $PLAN_DIGEST"
+
     # Prompt for confirmation
-    read -p "Deploy to production? (yes/no): " confirm
-    if [[ $confirm != "yes" ]]; then
+    read -p "Deploy this plan to production? (yes/no): " confirm
+    if [[ "$confirm" != "yes" ]]; then
         echo "❌ Deployment cancelled"
         exit 1
     fi
-    
-    # Deploy with rollback capability
+
+    # Deploy the confirmed plan with automatic rollback on failure
     echo "📦 Deploying applications..."
-    if ! devex install --environment "$ENVIRONMENT" --timeout 30m; then
-        echo "❌ Deployment failed, rolling back..."
-        cp -r "$BACKUP_DIR/.devex" ~/
-        cp -r "$BACKUP_DIR/devex" ~/.local/share/
-        devex install --rollback
-        exit 1
-    fi
-    
+    devex install \
+        --config "$CONFIG_FILE" \
+        --rollback-on-failure \
+        --non-interactive \
+        --expect-plan "$PLAN_DIGEST"
+
     # Post-deployment verification
     echo "✅ Verifying deployment..."
-    devex status --detailed
-    devex test --suite production
-    
-    # Notify team
-    echo "📢 Notifying team..."
-    devex notify slack "Production environment updated successfully"
-    
+    devex status --verbose
+    devex inventory --check
+
+    # Optional webhook notification
+    if [[ -n "${SLACK_WEBHOOK_URL:-}" ]]; then
+        curl -fsS -X POST -H 'Content-type: application/json' \
+            --data '{"text":"Production DevEx environment updated successfully"}' \
+            "$SLACK_WEBHOOK_URL"
+    fi
+
     echo "🎉 Production deployment complete!"
     ```
   </Tab>
-  
+
   <Tab value="Staging Setup">
     ```bash
     #!/bin/bash
     # scripts/setup-staging.sh
-    
+
     set -euo pipefail
-    
-    STAGING_BRANCH="${1:-staging}"
-    CONFIG_BRANCH="${2:-main}"
-    
+
+    STAGING_CONFIG="${1:-.devex/staging.yaml}"
+
     echo "🔧 Setting up staging environment..."
-    
-    # Prepare staging configuration
-    echo "📋 Preparing staging configuration..."
-    devex template generate staging \
-        --branch "$CONFIG_BRANCH" \
-        --output /tmp/staging-config.yaml \
-        --vars environment=staging,debug=true
-    
-    # Apply staging configuration
-    echo "⚙️ Applying staging configuration..."
-    devex config apply --file /tmp/staging-config.yaml
-    
-    # Install with staging-specific settings
+
+    # Validate existing configuration
+    echo "🔍 Validating DevEx configuration..."
+    devex config validate
+
+    # Install staging applications concurrently with rollback on failure
     echo "📦 Installing staging applications..."
     devex install \
-        --category development \
-        --category staging-tools \
-        --parallel \
-        --timeout 15m
-    
-    # Set up staging data
-    echo "🗃️ Setting up staging data..."
-    devex script run setup-staging-db
-    devex script run import-test-data
-    
-    # Configure monitoring
-    echo "📊 Setting up monitoring..."
-    devex install monitoring-agent
-    devex config set monitoring.environment staging
-    devex config set monitoring.endpoint https://monitoring.company.com
-    
-    # Validate staging environment
+        --config "$STAGING_CONFIG" \
+        --install-concurrency 4 \
+        --rollback-on-failure \
+        --non-interactive
+
+    # Provision local database containers using the built-in databases template
+    echo "🗃️ Provisioning staging database containers..."
+    devex install \
+        --template databases \
+        --answer databases=postgres,redis \
+        --non-interactive
+
+    # Verify installation and check for drift
     echo "✅ Validating staging environment..."
-    devex test --suite staging
-    devex health-check --environment staging
-    
+    devex status --verbose
+    devex inventory --check
+
     echo "🎯 Staging environment ready!"
     ```
   </Tab>
-  
+
   <Tab value="Developer Onboarding">
     ```bash
     #!/bin/bash
     # scripts/onboard-developer.sh
-    
+
     set -euo pipefail
-    
+
     echo "👋 Welcome to the team! Let's set up your development environment..."
-    
+
     # Collect developer information
     echo "📝 Please provide some information:"
     read -p "Full name: " FULL_NAME
     read -p "Email address: " EMAIL
     read -p "Team (frontend/backend/fullstack): " TEAM
     read -p "Primary OS (linux/macos/windows): " OS_TYPE
-    
+
     # Validate inputs
     if [[ ! "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
         echo "❌ Invalid email format"
         exit 1
     fi
-    
+
     # Install DevEx
     echo "📦 Installing DevEx..."
     if ! command -v devex &> /dev/null; then
         if [[ "$OS_TYPE" == "windows" ]]; then
-            winget install jameswlane.devex
+            powershell.exe -NoProfile -Command "& ([scriptblock]::Create((irm https://get.devex.sh/install.ps1))) -NoSetup"
         else
             # Install DevEx for Unix-like systems
-            curl -fsSL https://get.devex.sh/install | bash
+            curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
         fi
-        
+
         # Add to PATH
-        if [[ "$OS_TYPE" != "windows" ]]; then
-            echo 'export PATH="$PATH:$HOME/.local/share/devex/bin"' >> ~/.bashrc
-            export PATH="$PATH:$HOME/.local/share/devex/bin"
+        if [[ "$OS_TYPE" == "windows" ]]; then
+            # The installer updates the user PATH for new shells only
+            export PATH="$(cygpath -u "$LOCALAPPDATA")/Programs/DevEx/bin:$PATH"
+        else
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+            export PATH="$HOME/.local/bin:$PATH"
         fi
     fi
-    
+
     # Clone team configuration
     # Each teams/<team>.yaml lists that team's applications under `applications`
     echo "⚙️ Setting up team configuration..."
     git clone https://github.com/company/devex-config.git ~/devex-config
-    
+
     # Install development tools
     echo "🛠️ Installing development tools..."
     devex install --categories "Development Tools" --non-interactive
     devex install --config ~/devex-config/teams/${TEAM}.yaml --non-interactive
-    
+
     # Set global Git identity through tool-git (replaces any existing name and email)
     echo "🔗 Configuring Git..."
     devex plugin install tool-git
     devex plugin run tool-git identity set --name="$FULL_NAME" --email="$EMAIL"
-    
+
     # Generate SSH key
     echo "🔐 Generating SSH key..."
     if [[ ! -f ~/.ssh/id_ed25519 ]]; then
         ssh-keygen -t ed25519 -C "$EMAIL" -f ~/.ssh/id_ed25519 -N ""
-        
+
         echo "📋 Add this SSH key to GitHub:"
         cat ~/.ssh/id_ed25519.pub
         echo ""
         echo "GitHub SSH settings: https://github.com/settings/keys"
         read -p "Press Enter after adding the SSH key to GitHub..."
     fi
-    
+
     # Test GitHub access
     echo "🧪 Testing GitHub access..."
     if ssh -T git@github.com 2>&1 | grep -q "successfully authenticated"; then
@@ -909,18 +880,18 @@ data:
         echo "⚠️ GitHub access not configured properly"
         echo "Please add your SSH key to GitHub and try again"
     fi
-    
+
     # Set up development workspace
     echo "📁 Setting up workspace..."
     mkdir -p ~/workspace
     cd ~/workspace
-    
+
     # Clone team repositories (one repository URL per line)
     echo "📂 Cloning team repositories..."
     while IFS= read -r repo || [[ -n "$repo" ]]; do
         git clone "$repo"
     done < ~/devex-config/teams/${TEAM}-repos.txt
-    
+
     # Install zsh and make it the login shell on Linux (prompts for your password);
     # macOS already defaults to zsh
     if [[ "$OS_TYPE" == "linux" ]]; then
@@ -928,11 +899,11 @@ data:
         command -v zsh >/dev/null || devex install zsh --non-interactive
         devex shell zsh
     fi
-    
+
     # Final verification
     echo "✅ Verifying setup..."
     devex status
-    
+
     echo "🎉 Welcome to the team! Your development environment is ready!"
     echo "📚 Next steps:"
     echo "  1. Review team documentation: https://docs.company.com"
@@ -943,113 +914,42 @@ data:
   </Tab>
 </Tabs>
 
-## Monitoring and Alerting
+## Monitoring and Drift Detection
 
-### Environment Monitoring
+### Inventory and Status Checks
+
+Use `devex inventory`, `devex status`, `devex runs audit`, and `devex cache` in scheduled jobs to detect drift, collect structured status output, and monitor cache health:
 
 ```bash
 #!/bin/bash
-# scripts/monitor-environments.sh
+# scripts/monitor-environment.sh
 
-# Monitor development environments across the team
+set -euo pipefail
 
-WEBHOOK_URL="${SLACK_WEBHOOK_URL}"
-ALERT_THRESHOLD=80
+REPORT_DIR="/tmp/devex-monitor"
+mkdir -p "$REPORT_DIR"
 
-echo "📊 Monitoring team development environments..."
+echo "📊 Checking DevEx environment..."
 
-# Collect environment data
-devex report generate \
-    --team \
-    --format json \
-    --output /tmp/team-report.json
+# Export current inventory, application status, and installation audit log
+devex inventory --format json > "$REPORT_DIR/inventory.json"
+devex status --format json > "$REPORT_DIR/status.json" || true
+devex runs audit --format json > "$REPORT_DIR/audit.json"
 
-# Check for issues
-ISSUES=$(devex report analyze \
-    --file /tmp/team-report.json \
-    --threshold "$ALERT_THRESHOLD" \
-    --format count)
+# Inspect cache usage and installation metrics
+devex cache stats
+devex cache metrics --no-tui
 
-if [[ "$ISSUES" -gt 0 ]]; then
-    echo "⚠️ Found $ISSUES environment issues"
-    
-    # Generate detailed report
-    devex report analyze \
-        --file /tmp/team-report.json \
-        --format detailed \
-        --output /tmp/issues-report.txt
-    
-    # Send alert
-    curl -X POST -H 'Content-type: application/json' \
-        --data "{
-            \"text\": \"🚨 DevEx Alert: $ISSUES environment issues detected\",
-            \"attachments\": [{
-                \"color\": \"warning\",
-                \"text\": \"$(cat /tmp/issues-report.txt)\"
-            }]
-        }" \
-        "$WEBHOOK_URL"
+# Exit non-zero and optionally alert when drift is detected
+if ! devex inventory --check; then
+    echo "⚠️ Configuration drift detected"
+    if [[ -n "${SLACK_WEBHOOK_URL:-}" ]]; then
+        curl -fsS -X POST -H 'Content-type: application/json' \
+            --data '{"text":"DevEx drift detected on host — inspect inventory.json for details"}' \
+            "$SLACK_WEBHOOK_URL"
+    fi
+    exit 1
 fi
-
-# Generate daily metrics
-devex metrics collect \
-    --team \
-    --period daily \
-    --output /var/log/devex/metrics-$(date +%Y%m%d).json
-```
-
-### Performance Monitoring
-
-```yaml
-# monitoring/devex-monitoring.yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: devex-monitoring
-data:
-  monitor.sh: |
-    #!/bin/bash
-    while true; do
-        # Collect metrics
-        devex metrics collect --json > /tmp/metrics.json
-        
-        # Check resource usage
-        CPU=$(devex system cpu-usage)
-        MEMORY=$(devex system memory-usage)
-        DISK=$(devex system disk-usage)
-        
-        # Send to monitoring system
-        curl -X POST http://prometheus:9090/metrics \
-            -H "Content-Type: application/json" \
-            -d @/tmp/metrics.json
-        
-        sleep 300  # 5 minutes
-    done
----
-apiVersion: apps/v1
-kind: DaemonSet
-metadata:
-  name: devex-monitor
-spec:
-  selector:
-    matchLabels:
-      app: devex-monitor
-  template:
-    metadata:
-      labels:
-        app: devex-monitor
-    spec:
-      containers:
-      - name: monitor
-        image: devex:latest
-        command: ["/bin/bash", "/config/monitor.sh"]
-        volumeMounts:
-        - name: config
-          mountPath: /config
-      volumes:
-      - name: config
-        configMap:
-          name: devex-monitoring
 ```
 
 ## Best Practices for Automation
@@ -1058,13 +958,13 @@ spec:
 **DevEx Automation Best Practices:**
 
 1. **Idempotent Operations**: Ensure scripts can run multiple times safely
-2. **Error Handling**: Implement comprehensive error handling and rollback
-3. **Logging**: Log all operations for debugging and auditing
-4. **Validation**: Always validate configurations before applying
-5. **Testing**: Test automation scripts in staging environments
-6. **Monitoring**: Monitor automated deployments and environments
-7. **Security**: Secure credentials and validate inputs
-8. **Documentation**: Document automation processes and procedures
+2. **Reproducible Plans**: Generate a JSON dry-run plan and pass `--expect-plan <digest>` so the applied install matches the reviewed plan
+3. **Rollback Safety**: Use `--rollback-on-failure` and `devex config backup create` before risky changes
+4. **Validation**: Always run `devex config validate` before applying configurations
+5. **Drift Detection**: Run `devex inventory --check` in CI or scheduled checks to catch manual drift
+6. **Non-Interactive Execution**: Pass `--non-interactive` (or set `DEVEX_NONINTERACTIVE=1`) and install the CLI with `--no-setup`
+7. **Security**: Pin installer revisions or release versions and archive `devex runs audit` output
+8. **Cache Hygiene**: Run `devex cache cleanup --no-tui` on long-lived CI runners
 </Callout>
 
 ### Automation Testing
@@ -1073,33 +973,42 @@ spec:
 #!/bin/bash
 # scripts/test-automation.sh
 
+set -euo pipefail
+
 echo "🧪 Testing DevEx automation..."
 
 # Test configuration validation
 echo "Testing configuration validation..."
-devex config validate --all --strict
+devex config validate --strict
 
-# Test dry-run installations
+# Test dry-run planning (table and JSON digest)
 echo "Testing dry-run installations..."
-devex install --dry-run --all
+devex install --dry-run
+devex install --dry-run --format json | jq -e '.digest' > /dev/null
 
-# Test rollback capability
-echo "Testing rollback capability..."
-devex backup create test-backup
-devex install test-application
-devex rollback test-backup
-devex backup delete test-backup
+# Test backup listing (and creation/deletion when local config exists)
+echo "Testing configuration backups..."
+devex config backup list
+if [[ -d "${XDG_CONFIG_HOME:-$HOME/.config}/devex/config" ]]; then
+    devex config backup create --description "automation test" --no-tui
+fi
 
-# Test error handling
+# Test error handling for unknown applications
 echo "Testing error handling..."
-devex install non-existent-application 2>/dev/null && {
+if devex install --dry-run non-existent-application 2>/dev/null; then
     echo "❌ Error handling test failed"
     exit 1
-} || echo "✅ Error handling test passed"
+else
+    echo "✅ Error handling test passed"
+fi
 
-# Test parallel installations
-echo "Testing parallel installations..."
-time devex install --category test-tools --parallel
+# Test concurrent category dry-run
+echo "Testing concurrent category planning..."
+devex install --categories "Development Tools" --install-concurrency 4 --dry-run --non-interactive
+
+# Test drift check
+echo "Testing inventory drift check..."
+devex inventory --check
 
 echo "✅ All automation tests passed!"
 ```

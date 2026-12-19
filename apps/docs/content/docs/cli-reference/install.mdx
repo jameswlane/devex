@@ -73,36 +73,36 @@ devex install --dry-run
   <Tab value="Development">
     ```bash
     # Install only development tools
-    devex install --category development
+    devex install --categories "Development Tools"
     
-    # Includes: git, docker, vscode, curl, etc.
+    # Run `devex list available --category "Development Tools"` to see included apps
     ```
   </Tab>
   
   <Tab value="Databases">
     ```bash
     # Install only databases
-    devex install --category databases
+    devex install --categories "Databases"
     
-    # Includes: postgresql, mysql, redis, sqlite
+    # Includes: PostgreSQL, MySQL, Redis, MongoDB, SQLite Libraries
     ```
   </Tab>
   
   <Tab value="Optional">
     ```bash
     # Install optional applications
-    devex install --category optional
+    devex install --categories "Optional Apps"
     
-    # Includes: slack, chrome, postman, etc.
+    # Run `devex list available --category "Optional Apps"` to see included apps
     ```
   </Tab>
   
   <Tab value="Languages">
     ```bash
     # Programming languages are managed via mise
-    devex install --category environment
+    devex install --categories "Programming Languages"
     
-    # Includes: node, python, go, ruby, etc.
+    # Includes: Node.js, Python, Go, Ruby, Rust, etc.
     ```
   </Tab>
 </Tabs>
@@ -480,14 +480,14 @@ install:
 ### Environment-Specific Installation
 
 ```bash
-# Production server setup (minimal)
-devex install --category development --skip slack --skip chrome
+# Development tools category
+devex install --categories "Development Tools" --non-interactive
 
-# Development workstation (full setup)
-devex install --category all
+# Default applications
+devex install --non-interactive
 
-# CI/CD environment (tools only)
-devex install --app git --app docker --app kubectl
+# Specific applications
+devex install git Docker --non-interactive
 ```
 
 ## Integration with Other Commands

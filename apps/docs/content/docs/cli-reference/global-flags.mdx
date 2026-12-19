@@ -471,22 +471,26 @@ devex
       development environment based on your configuration files.
     
     Flags:
-      -c, --category string    Install specific category (development, databases, optional)
-      -a, --app stringArray    Install specific applications only
-      -f, --force              Force reinstall even if already installed
-      -h, --help               help for install
-      -n, --dry-run            Show what would be installed without executing
-      -v, --verbose            Enable verbose output
+          --categories strings                 Install apps from specific categories
+          --channel string                     Install channel to use (for example official, mise, brew)
+          --expect-plan string                 Install only if the plan digest still matches
+          --format string                      Output format (table, json; JSON requires --dry-run) (default "table")
+      -h, --help                               help for install
+          --non-interactive                    Install without the TUI
+          --rollback-on-failure                Roll back reversible steps if installation fails
+          --template string                    Install a DevEx lifecycle template by ID or path
     
     Global Flags:
-          --config-dir string   Override default config directory
-          --no-color           Disable colored output
-          --debug              Enable debug logging
+          --config string                      Config file (default: $DEVEX_CONFIG_DIR/config.yaml)
+          --dry-run                            Show what would be done without executing
+          --install-concurrency int            Maximum concurrent installations (at least 1) (default 1)
+          --log-level string                   Log level (debug, info, warn, error) (default "info")
+      -v, --verbose                            Enable debug logging unless log-level is configured
     
     Examples:
       devex install
-      devex install --category development
-      devex install --app docker --app vscode
+      devex install --categories "Development Tools"
+      devex install git Docker
     ```
   </Tab>
   
