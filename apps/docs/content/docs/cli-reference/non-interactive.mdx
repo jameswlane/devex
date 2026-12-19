@@ -65,3 +65,15 @@ devex install --config ./devex.yaml
 DevEx also runs non-interactively, whatever the setting says, when it detects CI (`CI`, `GITHUB_ACTIONS` or `GITLAB_CI` is set) or a dumb terminal (`TERM=dumb`). Outside those environments, `--non-interactive=false` overrides `DEVEX_NONINTERACTIVE` and the configuration file.
 
 On template commands, `--non-interactive` keeps its existing meaning: fail rather than prompt for missing template input.
+
+## Sudo and privilege escalation
+
+Non-interactive `devex install` checks sudo credentials non-interactively (`sudo -n -v`, then `sudo -n true`) before each application whose selected install option requires elevation (system package managers, system-scope `curlpipe` installers on Linux, commands or hooks containing `sudo `, and system-scope hooks). It never prompts for a password.
+
+If credentials are not cached, that application fails before any of its own install steps run with:
+
+```text
+sudo authorization failed or cancelled: sudo authorization expired; run `sudo -v` and retry
+```
+
+In non-interactive runs, run `sudo -v` first so credentials are cached, or configure passwordless `sudo` in CI and automated environments. Running as root skips the check.
