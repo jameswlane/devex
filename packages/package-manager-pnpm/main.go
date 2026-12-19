@@ -15,10 +15,11 @@ var version = "dev" // Set by goreleaser
 // PNPMPlugin implements the pnpm global package manager over protocol v2.
 type PNPMPlugin struct {
 	*sdk.PackageManagerPlugin
-	provider    *sdk.Provider[PNPMItem, PNPMSettings]
-	logger      sdk.Logger
-	versionOnce sync.Once
-	pnpmVersion *semver.Version
+	provider       *sdk.Provider[PNPMItem, PNPMSettings]
+	logger         sdk.Logger
+	versionMu      sync.Mutex
+	versionChecked bool
+	pnpmVersion    *semver.Version
 }
 
 // NewPNPMPlugin creates a new pnpm plugin wired for protocol v2.

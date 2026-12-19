@@ -28,11 +28,12 @@ accept the flag and run every script anyway.
 
 ## Version checks
 
-`is-installed` and `ensure-installed` check each installed package as follows.
+`is-installed` and `ensure-installed` check each installed package as follows:
 
 - Omit `version` to accept any installed version. New installs and named upgrades
   default to `latest`.
-- Exact versions such as `5.4.2` must match. Ranges such as `^5`, `~5.1`, `5`,
+- Exact versions ignore build metadata (for example, `5.4.2+local` matches
+  `5.4.2`). Ranges such as `^5`, `~5.1`, `5`,
   `5.x` and `5.1` are checked locally. A prerelease can satisfy a range only
   when the range names a prerelease of the same major, minor and patch.
 - An explicit dist-tag such as `latest` or `next` runs

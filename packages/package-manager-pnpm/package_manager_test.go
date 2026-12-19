@@ -207,6 +207,17 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(resp.Results[0].Status).To(Equal(status))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: ls}}))
 		},
+			Entry("accepts a v-prefixed exact version", "v5.4.2", "5.4.2", sdk.StatusInstalled),
+			Entry("ignores build metadata in an exact version", "1.2.3+build.1", "1.2.3", sdk.StatusInstalled),
+			Entry("ignores installed build metadata", "1.2.3", "1.2.3+local", sdk.StatusInstalled),
+			Entry("rejects an invalid installed version", "1.2.3", "1.2", sdk.StatusNotInstalled),
+			Entry("checks a v-prefixed major", "^v5", "5.4.2", sdk.StatusInstalled),
+			Entry("checks a v-prefixed minor", "~v5.1", "5.2.0", sdk.StatusNotInstalled),
+			Entry("checks a v-prefixed prerelease", "^v5.1.0-beta.1", "5.1.0-beta.2", sdk.StatusInstalled),
+			Entry("accepts a caret wildcard", "^x", "5.4.2", sdk.StatusInstalled),
+			Entry("accepts an uppercase wildcard", "^X", "5.4.2", sdk.StatusInstalled),
+			Entry("accepts a multi-part wildcard", "~x.x.x", "5.4.2", sdk.StatusInstalled),
+			Entry("excludes prereleases from wildcards", "^x", "5.4.2-rc.1", sdk.StatusNotInstalled),
 			Entry("rejects the previous major", "^5", "4.9.5", sdk.StatusNotInstalled),
 			Entry("accepts a later minor", "^5", "5.4.2", sdk.StatusInstalled),
 			Entry("accepts a patch", "~5.1", "5.1.9", sdk.StatusInstalled),
@@ -221,6 +232,32 @@ var _ = Describe("package-manager-pnpm", func() {
 			Entry("bounds a zero tilde", "~0.0.0", "0.1.0", sdk.StatusNotInstalled),
 			Entry("accepts any installed version when omitted", "", "5.1.1-beta.2", sdk.StatusInstalled),
 		)
+		DescribeTable("looks up tags that resemble ranges", func(tag string) {
+			installed("5.4.2")
+			view := []string{"view", "typescript@" + tag, "version"}
+			recorder.Script("pnpm", view, sdktest.Response{Stdout: "5.4.2"})
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(PNPMItem{Package: "typescript", Version: tag}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: view}}))
+		},
+			Entry(nil, "v1-lts"),
+			Entry(nil, "v2-beta"),
+			Entry(nil, "5-beta"),
+			Entry(nil, "5.1-beta"),
+			Entry(nil, "x-foo"),
+			Entry(nil, "1.x.2"),
+			Entry(nil, "01.2.3"),
+			Entry(nil, "1.2.3-01"),
+			Entry(nil, "5.1+build"),
+		)
+		It("preserves cancellation when resolving a tag", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, err := plugin.resolveTag(ctx, PNPMSettings{}, "typescript@beta")
+			Expect(err).To(Equal(context.Canceled))
+		})
 		It("installs the requested range over an older major", func() {
 			installed("4.9.5")
 			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).Item(PNPMItem{Package: "typescript", Version: "^5"}).Build()
@@ -248,21 +285,92 @@ var _ = Describe("package-manager-pnpm", func() {
 			}))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: latest}, {Args: next}}))
 		})
-		DescribeTable("fails when a tag cannot be resolved", func(command string, response sdktest.Response) {
+		DescribeTable("fails when a tag cannot be resolved", func(command string, response sdktest.Response, detail string) {
 			installed("5.4.2")
 			recorder.Script("pnpm", []string{"view", "typescript@beta", "version"}, response)
 			req := sdktest.NewRequest(command).Item(PNPMItem{Package: "typescript", Version: "beta"}).Build()
 			_, err := sdktest.RunProvider(context.Background(), plugin, req)
-			Expect(err).To(MatchError(ContainSubstring("typescript@beta")))
+			Expect(err).To(MatchError(And(ContainSubstring("typescript@beta"), HaveSuffix(detail))))
 			Expect(recorder.Calls("pnpm")).To(HaveLen(2))
 		},
-			Entry("offline check", sdk.CommandIsInstalled, sdktest.Response{Stderr: "offline", ExitCode: 1}),
-			Entry("offline ensure", sdk.CommandEnsureInstalled, sdktest.Response{ExitCode: 1}),
-			Entry("invalid view response", sdk.CommandEnsureInstalled, sdktest.Response{Stdout: "unknown"}),
+			Entry("offline check", sdk.CommandIsInstalled, sdktest.Response{Stdout: "ignored", Stderr: "  offline\n", ExitCode: 1}, "offline"),
+			Entry("offline ensure", sdk.CommandEnsureInstalled, sdktest.Response{Stderr: "  ", Stdout: "  not found\n", ExitCode: 1}, "not found"),
+			Entry("invalid view response", sdk.CommandEnsureInstalled, sdktest.Response{Stdout: "unknown"}, "unknown"),
 		)
 	})
 
 	Describe("build approvals", func() {
+		It("disables project version switching across pnpm versions", func() {
+			GinkgoT().Setenv("npm_config_manage_package_manager_versions", "true")
+			GinkgoT().Setenv("pnpm_config_pm_on_fail", "download")
+			env := buildPNPMEnv(PNPMSettings{})
+			Expect(env).To(ContainElements("npm_config_manage_package_manager_versions=false", "pnpm_config_pm_on_fail=ignore"))
+			Expect(env).NotTo(ContainElement("npm_config_manage_package_manager_versions=true"))
+			Expect(env).NotTo(ContainElement("pnpm_config_pm_on_fail=download"))
+		})
+		It("ignores ANSI styling in a colored build conflict", func() {
+			msg := "\x1b[31mERR_PNPM_OVERRIDING_IGNORED_BUILT_DEPENDENCIES\x1b[0m current command: \x1b[1mesbuild\x1b[0m, \x1b[33m@scope/pkg\x1b[39m\n"
+			Expect(deniedNames(msg)).To(Equal([]string{"esbuild", "@scope/pkg"}))
+		})
+		DescribeTable("stops before add when the global root is unavailable", func(response sdktest.Response, detail string) {
+			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: "11.29.1"})
+			recorder.Script("pnpm", []string{"root", "-g"}, response)
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(PNPMItem{Package: "esbuild"}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(And(ContainSubstring("pnpm root -g"), HaveSuffix(detail))))
+			Expect(recorder.Calls("pnpm")).To(HaveLen(2))
+		},
+			Entry("stderr first", sdktest.Response{ExitCode: 1, Stderr: "  access denied\n", Stdout: "ignored"}, "access denied"),
+			Entry("stdout fallback", sdktest.Response{ExitCode: 1, Stdout: " bad config\n"}, "bad config"),
+			Entry("relative path", sdktest.Response{Stdout: "relative/path"}, "relative/path"))
+		It("preserves cancellation during root discovery", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			Expect(plugin.readDeniedBuilds(ctx, PNPMSettings{}, map[string]bool{})).To(Equal(context.Canceled))
+		})
+		It("reprobes after cancellation during version detection", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			original := sdk.NewCommandContext
+			defer func() { sdk.NewCommandContext = original }()
+			sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				cmd := original(ctx, name, args...)
+				Expect(args).To(Equal([]string{"--version"}))
+				cancel()
+				return cmd
+			}
+			items := []resolvedPNPMItem{{pkg: "esbuild", id: "esbuild"}}
+			_, err := plugin.add(ctx, PNPMSettings{}, items, sdk.StatusInstalled)
+			Expect(err).To(Equal(context.Canceled))
+			sdk.NewCommandContext = original
+			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: "9.15.9"})
+			_, err = plugin.add(context.Background(), PNPMSettings{}, items, sdk.StatusInstalled)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: []string{"--version"}}, {Args: []string{"add", "-g", "esbuild@latest"}}}))
+		})
+		It("preserves order and per-item warnings when ensuring a mixed batch", func() {
+			dir := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(dir, "pnpm-workspace.yaml"), []byte("allowBuilds: {esbuild: false, other: warn}"), 0o600)).To(Succeed())
+			recorder.Script("pnpm", []string{"ls", "-g", "--json"}, sdktest.Response{Stdout: `[{"dependencies":{"typescript":{"version":"5.4.2"}}}]`})
+			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: "11.29.1"})
+			recorder.Script("pnpm", []string{"root", "-g"}, sdktest.Response{Stdout: dir})
+			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+				Item(PNPMItem{Package: "other"}).
+				Item(PNPMItem{Package: "typescript", Version: "^5"}).
+				Item(PNPMItem{Package: "esbuild"}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(3))
+			Expect(resp.Results[0].Item).To(Equal("other"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[0].Data).To(BeEmpty())
+			Expect(resp.Results[1]).To(Equal(sdk.Result{Item: "typescript", Status: sdk.StatusAlreadyInstalled, Version: "5.4.2"}))
+			Expect(resp.Results[2].Item).To(Equal("esbuild"))
+			Expect(resp.Results[2].Status).To(Equal(sdk.StatusInstalled))
+			Expect(string(resp.Results[2].Data)).To(ContainSubstring("postinstall"))
+			Expect(recorder.Calls("pnpm")).To(ContainElement(sdktest.Call{Args: []string{"add", "-g", "--allow-build=other", "other@latest", "esbuild@latest"}}))
+		})
+
 		DescribeTable("detects flag support once per plugin", func(version string, allow bool) {
 			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: version + "\n"})
 			recorder.Script("pnpm", []string{"root", "-g"}, sdktest.Response{Stdout: filepath.Join(GinkgoT().TempDir(), "node_modules")})
@@ -300,6 +408,10 @@ var _ = Describe("package-manager-pnpm", func() {
 		}, Entry("10.4.0 predates the conflict error", "10.4.0", "node_modules", "package.json", `{"pnpm":{"ignoredBuiltDependencies":["esbuild"]}}`),
 			Entry("10 can override a workspace denial", "10.18.2", "node_modules", "pnpm-workspace.yaml", "ignoredBuiltDependencies: [esbuild]"),
 			Entry("10 supports allowBuilds in package.json", "10.34.10", "node_modules", "package.json", `{"pnpm":{"allowBuilds":{"esbuild":false}}}`),
+			Entry("reads the global project root even when version reports 10", "10.18.2", "", "pnpm-workspace.yaml", "allowBuilds: {esbuild: false}"),
+			Entry("reads package.json for a node_modules root even when version reports 11", "11.29.1", "node_modules", "package.json", `{"pnpm":{"allowBuilds":{"esbuild":false,"other":"warn"}}}`),
+			Entry("allows string policy values alongside an explicit denial", "12.30.1", "", "pnpm-workspace.yaml", "allowBuilds: {esbuild: false, other: warn, pending: set this to true or false}"),
+			Entry("only boolean false denies a build", "11.29.1", "", "pnpm-workspace.yaml", "allowBuilds: {esbuild: false, other: 'false'}"),
 			Entry("11 uses allowBuilds", "11.29.1", "", "pnpm-workspace.yaml", "allowBuilds:\n  esbuild: false\n  other: true\n"))
 
 		It("stops before add if the build policy is unreadable", func() {

@@ -6,6 +6,8 @@ Inspect the plugin's item and settings schemas with:
 devex plugin schema package-manager-pnpm
 ```
 
+The plugin uses pnpm from `PATH` and ignores the project's `packageManager` pin.
+
 ## Catalog item section
 
 ```yaml
@@ -18,11 +20,12 @@ devex plugin schema package-manager-pnpm
 
 ## Version checks
 
-`is-installed` and `ensure-installed` check each installed package as follows.
+`is-installed` and `ensure-installed` check each installed package as follows:
 
 - Omit `version` to accept any installed version. New installs and named upgrades
   default to `latest`.
-- Exact versions such as `5.4.2` must match. Ranges such as `^5`, `~5.1`, `5`,
+- Exact versions ignore build metadata (for example, `5.4.2+local` matches
+  `5.4.2`). Ranges such as `^5`, `~5.1`, `5`,
   `5.x` and `5.1` are checked locally. A prerelease can satisfy a range only
   when the range names a prerelease of the same major, minor and patch.
 - An explicit dist-tag such as `latest` or `next` runs
@@ -34,18 +37,19 @@ devex plugin schema package-manager-pnpm
 
 ## Build scripts
 
-For install, ensure-installed and named upgrades, the plugin passes
-`--allow-build` for each requested package on pnpm 10.4.0 and later, or when
-the version is unknown. Older versions use pnpm's own build policy. pnpm 9
-runs dependency scripts by default. pnpm 10.0–10.3 skips them by default.
+For `install`, `ensure-installed`, and named `upgrade` runs, the plugin passes
+`--allow-build` for each requested package on pnpm 10.4.0 and later (or when
+pnpm's version cannot be determined). Older versions use pnpm's own defaults:
+pnpm 9 runs build scripts by default, while pnpm 10.0–10.3 skips them by
+default.
 
-On supported versions the plugin checks the global project's
-`pnpm-workspace.yaml` and, on pnpm 10, the `pnpm` field of `package.json`.
-It omits approvals for names in `ignoredBuiltDependencies` or set to `false`
-in `allowBuilds` (the pnpm 11 setting). If pnpm still reports a conflict, the
-plugin retries once without approvals for the reported names. Successful
-installs and upgrades of denied packages include a postinstall warning in
-`data.warnings` and on stderr.
+When pnpm reports version 10.4.0 or later, the plugin reads the global
+project's `pnpm-workspace.yaml` (and the `pnpm` field of `package.json` in
+pnpm 10's layout) and omits `--allow-build` for packages listed in
+`ignoredBuiltDependencies` or set to `false` in `allowBuilds`. If pnpm still
+rejects an approval conflict, the plugin retries once without `--allow-build`
+for the reported packages. Any denied package installed or upgraded this way
+gets a warning on stderr and in `data.warnings`.
 
 ## Settings
 

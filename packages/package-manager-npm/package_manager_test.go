@@ -269,6 +269,17 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(resp.Results[0].Status).To(Equal(status))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{{Args: ls}}))
 		},
+			Entry("accepts a v-prefixed exact version", "v5.4.2", "5.4.2", sdk.StatusInstalled),
+			Entry("ignores build metadata in an exact version", "1.2.3+build.1", "1.2.3", sdk.StatusInstalled),
+			Entry("ignores installed build metadata", "1.2.3", "1.2.3+local", sdk.StatusInstalled),
+			Entry("rejects an invalid installed version", "1.2.3", "1.2", sdk.StatusNotInstalled),
+			Entry("checks a v-prefixed major", "^v5", "5.4.2", sdk.StatusInstalled),
+			Entry("checks a v-prefixed minor", "~v5.1", "5.2.0", sdk.StatusNotInstalled),
+			Entry("checks a v-prefixed prerelease", "^v5.1.0-beta.1", "5.1.0-beta.2", sdk.StatusInstalled),
+			Entry("accepts a caret wildcard", "^x", "5.4.2", sdk.StatusInstalled),
+			Entry("accepts an uppercase wildcard", "^X", "5.4.2", sdk.StatusInstalled),
+			Entry("accepts a multi-part wildcard", "~x.x.x", "5.4.2", sdk.StatusInstalled),
+			Entry("excludes prereleases from wildcards", "^x", "5.4.2-rc.1", sdk.StatusNotInstalled),
 			Entry("rejects the previous major", "^5", "4.9.5", sdk.StatusNotInstalled),
 			Entry("accepts a later minor", "^5", "5.4.2", sdk.StatusInstalled),
 			Entry("accepts a patch", "~5.1", "5.1.9", sdk.StatusInstalled),
@@ -283,6 +294,32 @@ var _ = Describe("package-manager-npm", func() {
 			Entry("bounds a zero tilde", "~0.0.0", "0.1.0", sdk.StatusNotInstalled),
 			Entry("accepts any installed version when omitted", "", "5.1.1-beta.2", sdk.StatusInstalled),
 		)
+		DescribeTable("looks up tags that resemble ranges", func(tag string) {
+			installed("5.4.2")
+			view := []string{"view", "typescript@" + tag, "version"}
+			recorder.Script("npm", view, sdktest.Response{Stdout: "5.4.2"})
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(NPMItem{Package: "typescript", Version: tag}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: view}}))
+		},
+			Entry(nil, "v1-lts"),
+			Entry(nil, "v2-beta"),
+			Entry(nil, "5-beta"),
+			Entry(nil, "5.1-beta"),
+			Entry(nil, "x-foo"),
+			Entry(nil, "1.x.2"),
+			Entry(nil, "01.2.3"),
+			Entry(nil, "1.2.3-01"),
+			Entry(nil, "5.1+build"),
+		)
+		It("preserves cancellation when resolving a tag", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, err := plugin.resolveTag(ctx, NPMSettings{}, nil, "typescript@beta")
+			Expect(err).To(Equal(context.Canceled))
+		})
 		It("installs the requested range over an older major", func() {
 			installed("4.9.5")
 			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).Item(NPMItem{Package: "typescript", Version: "^5"}).Build()
@@ -310,17 +347,17 @@ var _ = Describe("package-manager-npm", func() {
 			}))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: latest}, {Args: next}}))
 		})
-		DescribeTable("fails when a tag cannot be resolved", func(command string, response sdktest.Response) {
+		DescribeTable("fails when a tag cannot be resolved", func(command string, response sdktest.Response, detail string) {
 			installed("5.4.2")
 			recorder.Script("npm", []string{"view", "typescript@beta", "version"}, response)
 			req := sdktest.NewRequest(command).Item(NPMItem{Package: "typescript", Version: "beta"}).Build()
 			_, err := sdktest.RunProvider(context.Background(), plugin, req)
-			Expect(err).To(MatchError(ContainSubstring("typescript@beta")))
+			Expect(err).To(MatchError(And(ContainSubstring("typescript@beta"), HaveSuffix(detail))))
 			Expect(recorder.Calls("npm")).To(HaveLen(2))
 		},
-			Entry("offline check", sdk.CommandIsInstalled, sdktest.Response{Stderr: "offline", ExitCode: 1}),
-			Entry("offline ensure", sdk.CommandEnsureInstalled, sdktest.Response{ExitCode: 1}),
-			Entry("invalid view response", sdk.CommandEnsureInstalled, sdktest.Response{Stdout: "unknown"}),
+			Entry("offline check", sdk.CommandIsInstalled, sdktest.Response{Stdout: "ignored", Stderr: "  offline\n", ExitCode: 1}, "offline"),
+			Entry("offline ensure", sdk.CommandEnsureInstalled, sdktest.Response{Stderr: "  ", Stdout: "  not found\n", ExitCode: 1}, "not found"),
+			Entry("invalid view response", sdk.CommandEnsureInstalled, sdktest.Response{Stdout: "unknown"}, "unknown"),
 		)
 	})
 
