@@ -213,6 +213,31 @@ fi
 		Expect(requests.Load()).To(BeZero())
 	})
 
+	It("lets a stack select a provider only an installed plugin declares, offline (#976)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX shell fixture")
+		}
+		_, err := testhelper.SeedProviderIndex(testhelper.ProfileEnv(home))
+		Expect(err).NotTo(HaveOccurred())
+		viper.Set("offline", true)
+
+		// A locally built js-packages plugin the registry index does not list.
+		pluginDir := sdk.PathsForHome(home).Plugins()
+		Expect(os.MkdirAll(pluginDir, 0o755)).To(Succeed())
+		script := `#!/bin/sh
+if [ "$1" = "--plugin-info" ]; then
+  printf '{"api_version":2,"name":"package-manager-localjs","version":"dev","description":"local","provides":["localjs"],"roles":["js-packages"],"requires":["Node.js"],"schemas":["item","settings"],"commands":[]}'
+fi
+`
+		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-package-manager-localjs"), []byte(script), 0o755)).To(Succeed())
+
+		bootstrap.ReloadProvidersForTesting()
+		Expect(channels.Stack{Roles: map[string]string{"js-packages": "localjs"}}.Validate()).To(Succeed())
+		Expect(types.ProvidersWithRole("js-packages")).To(ContainElement("localjs"))
+		Expect(types.ProviderRequirements("localjs")).To(Equal([]string{"Node.js"}))
+		Expect(requests.Load()).To(BeZero())
+	})
+
 	It("resolves a vcs-host only an installed plugin declares, with its requirements, before bootstrap initializes (#960)", func() {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX shell fixture")
