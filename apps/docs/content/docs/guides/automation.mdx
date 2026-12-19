@@ -602,6 +602,7 @@ devex remote install git Node.js --host developer@workstation.internal --yes
 
     - name: Validate and apply team configuration
       shell: |
+        set -euo pipefail
         export PATH="{{ ansible_env.HOME }}/.local/bin:$PATH"
         devex config validate
         # A dry-run plan fails early if team.yaml lists unknown applications
