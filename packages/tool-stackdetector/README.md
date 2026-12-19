@@ -1,7 +1,7 @@
 # DevEx Stack Detector Tool Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Detection](https://img.shields.io/badge/Stack-Detection-FF6B6B?logo=detective)](https://github.com/jameswlane/devex)
 
 Automatic technology stack detection plugin for DevEx. Intelligently detects project technologies, frameworks, and tools to provide tailored development environment setup recommendations.
@@ -67,4 +67,4 @@ devex detect apply --dry-run
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).

@@ -1,7 +1,7 @@
 # DevEx Mise Package Manager Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Mise](https://img.shields.io/badge/Mise-Dev%20Tools-FF6B6B?logo=rust)](https://mise.jdx.dev/)
 
 This plugin owns [mise](https://mise.jdx.dev/) for DevEx. It installs mise, installs
@@ -99,12 +99,12 @@ Linux and macOS. Windows is not supported, because mise.run is a POSIX shell scr
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ---
 
 <div align="center">
 
-**[DevEx CLI](../../cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
+**[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>

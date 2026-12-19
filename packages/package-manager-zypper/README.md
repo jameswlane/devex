@@ -1,7 +1,7 @@
 # DevEx Zypper Package Manager Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![openSUSE](https://img.shields.io/badge/openSUSE-Package%20Manager-73BA25?logo=opensuse)](https://en.opensuse.org/Portal:Zypper)
 
 openSUSE Zypper package management plugin for DevEx. Provides comprehensive package management for openSUSE distributions with advanced dependency resolution, repository management, and system maintenance capabilities.
@@ -70,12 +70,12 @@ Names are checked before any native command runs. Package names may carry a vers
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ---
 
 <div align="center">
 
-**[DevEx CLI](../../cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
+**[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>

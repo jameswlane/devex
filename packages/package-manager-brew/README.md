@@ -1,6 +1,6 @@
 # DevEx Homebrew Package Manager Plugin
 
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Homebrew](https://img.shields.io/badge/Homebrew-Package%20Manager-FBB040?logo=homebrew)](https://brew.sh/)
 
 Homebrew package manager plugin for DevEx. Manages Homebrew formulae, Casks, third-party taps, tap ownership, and plugin-wide Homebrew settings on macOS and Linux.
@@ -125,4 +125,4 @@ See [USAGE.md](./USAGE.md) for detailed configuration rules, tap ownership seman
 
 ## License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).

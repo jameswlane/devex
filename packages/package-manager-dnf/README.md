@@ -1,7 +1,7 @@
 # DevEx DNF Package Manager Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![DNF](https://img.shields.io/badge/DNF-Package%20Manager-294172?logo=fedora)](https://github.com/rpm-software-management/dnf)
 
 DNF package manager plugin for DevEx. Provides comprehensive package management for Fedora, RHEL, CentOS, and derivative distributions using the DNF package management system.
@@ -98,7 +98,7 @@ dnf:
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ## Installed queries and repository commands
 

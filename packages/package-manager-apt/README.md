@@ -1,6 +1,6 @@
 # DevEx APT Package Manager Plugin
 
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![APT](https://img.shields.io/badge/APT-Package%20Manager-e95420?logo=ubuntu)](https://wiki.debian.org/Apt)
 
 Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb822 repository configuration, fingerprint-pinned GPG keyrings, APT preferences pins, debconf preseeds, ownership tracking, and single-update batching for Debian, Ubuntu, and derivative distributions.
@@ -94,4 +94,4 @@ golangci-lint run ./...
 
 ## License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).

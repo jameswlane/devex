@@ -1,7 +1,7 @@
 # DevEx Pip Package Manager Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Python](https://img.shields.io/badge/Python-Package%20Installer-3776AB?logo=python)](https://pip.pypa.io/)
 
 Python package management plugin for DevEx. Provides comprehensive Python package installation, virtual environment management, and dependency resolution using pip and the Python Package Index (PyPI).
@@ -42,12 +42,12 @@ devex plugin run package-manager-pip list
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ---
 
 <div align="center">
 
-**[DevEx CLI](../../cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
+**[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>

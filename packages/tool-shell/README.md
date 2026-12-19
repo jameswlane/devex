@@ -1,7 +1,7 @@
 # DevEx Shell Tool Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Shell](https://img.shields.io/badge/Shell-Configuration-4EAA25?logo=gnubash)](https://www.gnu.org/software/bash/)
 
 Shell configuration and management plugin for DevEx. Provides comprehensive setup for Bash, Zsh, Fish, and other shells with framework integration and optimization.
@@ -74,4 +74,4 @@ records nothing to undo.
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).

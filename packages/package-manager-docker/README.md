@@ -1,7 +1,7 @@
 # DevEx Docker Package Manager Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Docker](https://img.shields.io/badge/Docker-Container%20Platform-2496ED?logo=docker)](https://www.docker.com/)
 
 Container-based application management plugin for DevEx. Provides container, image, and Docker Compose management across platforms, plus Docker Engine installation on Fedora, RHEL, Arch Linux, and openSUSE. On Debian and Ubuntu, Docker Engine is installed through the `apt` provider (`devex install docker`).
@@ -89,12 +89,12 @@ values in a plan, a log or `devex config show`.
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ---
 
 <div align="center">
 
-**[DevEx CLI](../../cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
+**[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>
