@@ -23,7 +23,7 @@ for each requested package, so its own `postinstall` runs. List a dependency
 in `allow_scripts` when the package needs that dependency's install script,
 such as a native build (MiniMax Code lists `better-sqlite3`). npm ignores
 your configured `allow-scripts` when the flag is passed, so the plugin reads it
-with `npm config get allow-scripts` and passes those entries too. npm 10 and 11
+with `npm config get -g allow-scripts` and passes those entries too. npm 10 and 11
 accept the flag and run every script anyway.
 
 ## Settings

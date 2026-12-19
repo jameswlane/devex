@@ -738,19 +738,20 @@ func buildNPMInstallArgs(settings NPMSettings, configured []string, items []reso
 	return buildNPMArgs("install", settings, true, extra...)
 }
 
-// configuredAllowScripts returns the allow-scripts entries from the user's npm
-// config (.npmrc or npm_config_allow_scripts). npm before 12 has no such
+// configuredAllowScripts returns the allow-scripts entries from the user's or
+// global npm config (.npmrc or npm_config_allow_scripts). npm before 12 has no such
 // setting and prints nothing.
 func (p *NPMPlugin) configuredAllowScripts(ctx context.Context, settings NPMSettings, extraPaths []string) []string {
-	stdout, _, err := p.runNPMOutput(ctx, settings, extraPaths, "config", "get", "allow-scripts")
+	// -g reads the config a global install uses, not a project's .npmrc.
+	stdout, _, err := p.runNPMOutput(ctx, settings, extraPaths, "config", "get", "-g", "allow-scripts")
 	if err != nil {
 		return nil
 	}
 	var names []string
-	for _, field := range strings.FieldsFunc(string(stdout), func(r rune) bool {
-		return r == ',' || r == '\n' || r == '\r' || r == ' ' || r == '\t'
-	}) {
-		if field != "undefined" && field != "null" {
+	// Entries are comma-separated; one may hold spaces ("pkg@1.0.0 || 1.0.1").
+	for _, field := range strings.Split(strings.TrimSpace(string(stdout)), ",") {
+		field = strings.TrimSpace(field)
+		if field != "" && field != "undefined" && field != "null" {
 			names = append(names, field)
 		}
 	}
