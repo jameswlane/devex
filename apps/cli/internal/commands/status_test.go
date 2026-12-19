@@ -1,6 +1,7 @@
 package commands_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -9,6 +10,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
@@ -484,6 +487,98 @@ func captureStatusStdout(fn func()) string {
 	Expect(readPipe.Close()).To(Succeed())
 	return string(output)
 }
+
+var _ = Describe("Plain status diagnostics", func() {
+	It("reports the Git health and integrity issues that --fix reports", func() {
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{
+			"apt": {Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}}},
+		}))
+		// No ~/.gitconfig and no tool-git plugin in this HOME.
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		GinkgoT().Setenv("USERPROFILE", home)
+
+		db := datastore.NewInMemorySQLite()
+		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
+		repo := repository.NewRepository(db)
+		Expect(repo.AddApp("git")).To(Succeed())
+		settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{{
+			Name:     "git",
+			Category: "development",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config:   map[string]any{"packages": []string{"git"}},
+			}},
+		}}}
+
+		cmd := commands.NewStatusCmd(repo, settings)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"--app", "git", "--format", "json"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		var results []status.AppStatus
+		Expect(json.Unmarshal(out.Bytes(), &results)).To(Succeed(), out.String())
+		Expect(results).To(HaveLen(1))
+		Expect(results[0].Installed).To(BeTrue())
+		Expect(results[0].Status).To(Equal("warning"))
+		Expect(results[0].Issues).To(ContainElement("Git configuration file missing (~/.gitconfig)"))
+		Expect(results[0].Issues).To(ContainElement(ContainSubstring("tool-git is not installed; install it with 'devex plugin install tool-git'")))
+	})
+})
+
+var _ = Describe("Plain status dependency diagnostics", func() {
+	It("checks a dependency defined only by --config through its provider", func() {
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{
+			"apt": {Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}}},
+		}))
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		GinkgoT().Setenv("USERPROFILE", home)
+		// The dependency is not on PATH, so only its provider can find it.
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		viper.Set("applications", []any{map[string]any{
+			"name": "config-only-dep",
+			"install": []any{map[string]any{
+				"provider": "apt",
+				"apt":      map[string]any{"packages": []string{"config-only-dep"}},
+			}},
+		}})
+		DeferCleanup(func() { viper.Set("applications", nil) })
+
+		db := datastore.NewInMemorySQLite()
+		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
+		repo := repository.NewRepository(db)
+		Expect(repo.AddApp("needs-dep")).To(Succeed())
+		settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{{
+			Name:      "needs-dep",
+			DependsOn: []string{"config-only-dep"},
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config:   map[string]any{"packages": []string{"needs-dep"}},
+			}},
+		}}}
+
+		cmd := commands.NewStatusCmd(repo, settings)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"--app", "needs-dep", "--format", "json"})
+		err := cmd.Execute()
+
+		var results []status.AppStatus
+		Expect(json.Unmarshal(out.Bytes(), &results)).To(Succeed(), out.String())
+		Expect(results).To(HaveLen(1))
+		Expect(results[0].Dependencies).To(ConsistOf(HaveField("Installed", BeTrue())))
+		Expect(results[0].Issues).NotTo(ContainElement("Missing dependency: config-only-dep"))
+		Expect(err).NotTo(HaveOccurred())
+	})
+})
 
 var _ = Describe("Status error summary", func() {
 	It("returns nil when every application is healthy, warned, or unknown", func() {

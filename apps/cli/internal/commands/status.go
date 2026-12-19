@@ -103,7 +103,7 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 				return fmt.Errorf("load application catalog: %w", err)
 			}
 			if !fix {
-				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category}, probeAppInstalled)
+				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category, Diagnose: statusDiagnostics(verbose)}, probeAppInstalled)
 				if format == "json" {
 					if len(results) == 0 && err != nil && agentapi.APIError(err).Category != "not_found" {
 						return writeAPIJSON(cmd, nil, err)
@@ -480,6 +480,42 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, settings config.C
 		return appStatus
 	}
 
+	diagnoseInstalledApp(ctx, app, settings, verbose, &appStatus)
+
+	// Determine overall status
+	switch {
+	case len(appStatus.Issues) == 0:
+		appStatus.Status = "healthy"
+	case containsCriticalIssue(appStatus.Issues):
+		appStatus.Status = "error"
+	default:
+		appStatus.Status = "warning"
+	}
+
+	return appStatus
+}
+
+// statusDiagnostics runs the checks --fix reports for an installed application
+// on plain status too, without repairing anything. Issues found here set the
+// result to warning or error; an earlier note such as channel drift does not.
+func statusDiagnostics(verbose bool) agentapi.StatusDiagnose {
+	return func(ctx context.Context, settings config.CrossPlatformSettings, app types.AppConfig, appStatus *status.AppStatus) {
+		before := len(appStatus.Issues)
+		diagnoseInstalledApp(ctx, &app, settings, verbose, appStatus)
+		found := appStatus.Issues[before:]
+		switch {
+		case len(found) == 0:
+		case containsCriticalIssue(found):
+			appStatus.Status = "error"
+		default:
+			appStatus.Status = "warning"
+		}
+	}
+}
+
+// diagnoseInstalledApp adds version, dependency, PATH, service, configuration,
+// integrity and health details to an installed application's status.
+func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, settings config.CrossPlatformSettings, verbose bool, appStatus *status.AppStatus) {
 	// Get version information
 	appStatus.Version = getAppVersion(ctx, app)
 	if verbose {
@@ -577,18 +613,6 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, settings config.C
 	if appStatus.Installed {
 		appStatus.UninstallInfo = collectUninstallInfo(ctx, app, settings)
 	}
-
-	// Determine overall status
-	switch {
-	case len(appStatus.Issues) == 0:
-		appStatus.Status = "healthy"
-	case containsCriticalIssue(appStatus.Issues):
-		appStatus.Status = "error"
-	default:
-		appStatus.Status = "warning"
-	}
-
-	return appStatus
 }
 
 func outputResults(results []status.AppStatus, format string, verbose bool) error {
