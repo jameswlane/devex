@@ -57,20 +57,16 @@ func (m *MisePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 		}
 	}
 
-	installedIn := m.pinsLookup(ctx, settings, true)
+	installedIn, err := m.installedLookup(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
 	var missingItems []MiseItem
 	already := make([]bool, len(resolved))
 	for idx, item := range resolved {
-		installed, err := installedIn(item.global)
+		allInstalled, err := installedIn(item.global, item.primary)
 		if err != nil {
 			return nil, err
-		}
-		allInstalled := true
-		for _, spec := range item.primary {
-			if !specIsInstalled(installed, spec) {
-				allInstalled = false
-				break
-			}
 		}
 		if allInstalled {
 			already[idx] = true

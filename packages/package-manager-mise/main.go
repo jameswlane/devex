@@ -64,7 +64,7 @@ func NewMisePlugin() *MisePlugin {
 			{
 				Name:        sdk.CommandIsInstalled,
 				Description: "Check if tools are installed",
-				Usage:       "Reports per-item installed/not_installed status in one mise query",
+				Usage:       "Reports per-item installed/not_installed status for the requested scope",
 			},
 			{
 				Name:        sdk.CommandDescribe,

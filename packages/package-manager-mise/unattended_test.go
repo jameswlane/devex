@@ -31,7 +31,7 @@ var _ = Describe("Unattended mise execution", func() {
 
 		Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
 			{Args: []string{"use", "--global", "node@22"}},
-			{Args: []string{"ls", "--global", "--json"}},
+			{Args: globalPinsArgs()},
 			{Args: []string{"unuse", "--yes", "--global", "node"}},
 			{Args: []string{"upgrade"}},
 		}))

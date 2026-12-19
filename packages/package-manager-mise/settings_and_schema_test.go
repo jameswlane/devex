@@ -2,7 +2,6 @@ package main_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -162,26 +161,17 @@ printf 'EXP=%%s\nJOBS=%%s\nPY=%%s\nTRUSTED=%%s\nARGS=%%s\n' "${MISE_EXPERIMENTAL
 			}))
 		})
 
-		It("discovers a user's custom global write_targets file via mise ls --global --json on uninstall (#616)", func() {
+		It("discovers a user's custom global write_targets file via mise config ls --json on uninstall (#616)", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			customTarget := filepath.Join(GinkgoT().TempDir(), "conf.d", "tools.toml")
-			listed, err := json.Marshal(map[string]any{
-				"node": []map[string]any{{
-					"version":           "24.5.0",
-					"requested_version": "24",
-					"installed":         true,
-					"source":            map[string]any{"type": "mise.toml", "path": customTarget},
-				}},
-			})
-			Expect(err).NotTo(HaveOccurred())
-			recorder.Script("mise", []string{"ls", "--global", "--json"}, sdktest.Response{Stdout: string(listed)})
+			recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools(customTarget, "node")})
 
 			item := main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}}
-			_, err = sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, item))
+			_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, item))
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
-				{Args: []string{"ls", "--global", "--json"}},
+				{Args: globalPinsArgs()},
 				{Args: []string{"unuse", "--yes", "--path", customTarget, "node"}},
 			}))
 		})
@@ -211,8 +201,8 @@ printf 'EXP=%%s\nJOBS=%%s\nPY=%%s\nTRUSTED=%%s\nARGS=%%s\n' "${MISE_EXPERIMENTAL
 	Describe("CLI operand compatibility for plugin run and starter templates", func() {
 		It("accepts positional CLI operands via RequestFromArgs", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			recorder.Script("mise", []string{"-C", main.OutsideProjectDir(), "ls", "--global", "--json"}, sdktest.Response{
-				Stdout: `{"kubectl":[{"version":"1.37.1","requested_version":"1.37"}],"helm":[{"version":"3.19.0","requested_version":"3.19"}]}`,
+			recorder.Script("mise", globalPinsArgs(), sdktest.Response{
+				Stdout: configWithTools("config.toml", "kubectl", "helm"),
 			})
 			req, err := sdk.RequestFromArgs(sdk.CommandUpgrade, []string{"kubectl@1.37", "helm@3.19"})
 			Expect(err).NotTo(HaveOccurred())
