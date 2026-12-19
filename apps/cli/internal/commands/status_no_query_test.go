@@ -109,7 +109,8 @@ var _ = Describe("Status for apps without a package query", func() {
 		result, err := runStatus("no-query")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Installed).To(BeTrue())
-		Expect(result.Status).To(Equal("healthy"))
+		// Plain status also runs health checks; the empty PATH can add a warning.
+		Expect(result.Status).To(BeElementOf("healthy", "warning"))
 	})
 
 	It("requires installed_binary only when the query declares that constraint", func(ctx SpecContext) {

@@ -66,8 +66,8 @@ func checkGitHealth(ctx context.Context) string {
 }
 
 func checkNodeHealth(ctx context.Context) string {
-	// Check Node.js health via npm doctor (if available)
-	cmd := exec.CommandContext(ctx, "npm", "doctor")
+	// npm doctor can rewrite the npm cache; status only checks that npm runs.
+	cmd := exec.CommandContext(ctx, "npm", "--version")
 	if err := cmd.Run(); err != nil {
 		return "Node.js environment issues detected"
 	}

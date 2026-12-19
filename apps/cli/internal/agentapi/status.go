@@ -14,14 +14,22 @@ import (
 type StatusRequest struct {
 	Names    []string
 	Category string
+	// Diagnose, when set, adds health and integrity checks to an installed
+	// application's result. It must not repair anything.
+	Diagnose StatusDiagnose
 }
+
+// StatusDiagnose inspects an installed application and records its issues.
+// It receives the settings with --config applications merged in.
+type StatusDiagnose func(context.Context, config.CrossPlatformSettings, types.AppConfig, *status.AppStatus)
 type StatusReader interface {
 	ListApps() ([]types.AppConfig, error)
 	GetApp(string) (*types.AppConfig, error)
 }
 type StatusProbe func(context.Context, types.AppConfig) (bool, error)
 
-// Status checks installation only. It never repairs, runs lifecycle health hooks,
+// Status checks installation, plus the caller's Diagnose checks for installed
+// applications. Status itself never repairs, runs lifecycle health hooks,
 // creates backup managers, or initializes/downloads plugins.
 func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusReader, r StatusRequest, probe StatusProbe) ([]status.AppStatus, error) {
 	results := []status.AppStatus{}
@@ -138,6 +146,15 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 				result.Installed = installed
 				if installed {
 					result.Status = "healthy"
+					if r.Diagnose != nil {
+						r.Diagnose(ctx, s, app, &result)
+						if ctx.Err() != nil {
+							return results, APIError(ctx.Err())
+						}
+						if result.Status == "error" {
+							failed = true
+						}
+					}
 				} else {
 					result.Status = "not_installed"
 					failed = true
