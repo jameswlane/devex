@@ -22,6 +22,7 @@ var _ = Describe("Setup authorization", func() {
 			Skip("root does not require sudo authorization")
 		}
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get")
+		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
 		recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
 		settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{{Name: "git", Default: true, Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"git"}}}}}}}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -30,7 +31,7 @@ var _ = Describe("Setup authorization", func() {
 		Expect(err).To(MatchError(ContainSubstring("sudo authorization expired; run `sudo -v` and retry")))
 		Expect(ctx.Err()).NotTo(HaveOccurred())
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
-		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "true"}}}))
+		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "-v"}}, {Args: []string{"-n", "true"}}}))
 	})
 	It("only requests elevation for selected system operations", func() {
 		app := types.CrossPlatformApp{Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "node"}}}}}}

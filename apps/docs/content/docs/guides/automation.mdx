@@ -19,7 +19,7 @@ DevEx excels in automated environments, making it perfect for CI/CD pipelines, i
 ## CI/CD Integration
 
 <Callout type="info">
-For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-setup). For troubleshooting CI/CD issues, check our [Troubleshooting Guide](/docs/guides/troubleshooting). On Linux, non-interactive `devex install` checks `sudo -n true` before each application that needs elevation and never prompts for a password—run `sudo -v` first so credentials are cached, or run as root / with passwordless `sudo` in CI.
+For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-setup). For troubleshooting CI/CD issues, check our [Troubleshooting Guide](/docs/guides/troubleshooting). On Linux, non-interactive `devex install` checks sudo credentials without prompting before each application that needs elevation and never prompts for a password—run `sudo -v` first so credentials are cached, or run as root / with passwordless `sudo` in CI.
 </Callout>
 
 ### GitHub Actions

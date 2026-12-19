@@ -250,7 +250,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 			return sdk.Description{}, errors.New(`invalid Oh My Zsh plugin "bad;name": use letters, digits, dots, underscores, or hyphens`)
 		}
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get")
-		recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{})
+		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{})
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		viper.Set("setup.shell", "zsh")

@@ -511,7 +511,7 @@ devex config edit applications && devex install
 
 <Tabs items={['Permission Errors', 'Network Issues', 'Dependency Conflicts', 'Space Issues']}>
   <Tab value="Permission Errors">
-    In interactive mode, DevEx prompts for `sudo` when an application needs elevation. In non-interactive runs (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, or CI), DevEx checks `sudo -n true` before each application that needs elevation and never prompts for a password. If credentials are not cached, that application fails before any of its own install steps run, with ``sudo authorization failed or cancelled: sudo authorization expired; run `sudo -v` and retry``. Run `sudo -v` first so credentials are cached; running as root skips the check.
+    In interactive mode, DevEx prompts for `sudo` when an application needs elevation. In non-interactive runs (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, or CI), DevEx checks sudo credentials without prompting before each application that needs elevation and never prompts for a password. If credentials are not cached, that application fails before any of its own install steps run, with ``sudo authorization failed or cancelled: sudo authorization expired; run `sudo -v` and retry``. Run `sudo -v` first so credentials are cached; running as root skips the check.
 
     ```bash
     # Cache sudo credentials before a non-interactive Linux install
