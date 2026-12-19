@@ -1,6 +1,6 @@
 # DevEx Mac App Store (mas) Plugin
 
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 
 Installs, checks, upgrades, and removes Mac App Store apps for DevEx through
 [mas](https://github.com/mas-cli/mas), the Mac App Store command-line tool.
@@ -121,4 +121,4 @@ requirement. Then sign in again.
 
 ## License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).

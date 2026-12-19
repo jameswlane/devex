@@ -1,7 +1,7 @@
 # DevEx Snap Package Manager Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Snap](https://img.shields.io/badge/Snap-Package%20Manager-82BEA0?logo=snapcraft)](https://snapcraft.io/)
 
 Universal snap package management plugin for DevEx. Provides cross-distribution application delivery with automatic updates, security confinement, and dependency management for snap packages across Linux distributions.
@@ -42,13 +42,13 @@ devex plugin run package-manager-snap upgrade
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ---
 
 <div align="center">
 
-**[DevEx CLI](../../cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
+**[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>
 

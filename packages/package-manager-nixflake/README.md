@@ -1,7 +1,7 @@
 # DevEx Nix Flakes Package Manager Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Nix](https://img.shields.io/badge/Nix-Flakes-5277C3?logo=nixos)](https://nixos.wiki/wiki/Flakes)
 
 Nix Flakes package manager plugin for DevEx. Provides next-generation Nix package management with hermetic builds, lockfile-based reproducibility, and composable package definitions for modern development workflows.
@@ -63,13 +63,13 @@ Nothing here prompts, so unattended mode (`CI=true`, `DEVEX_UNATTENDED=1`) needs
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ---
 
 <div align="center">
 
-**[DevEx CLI](../../cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
+**[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>
 

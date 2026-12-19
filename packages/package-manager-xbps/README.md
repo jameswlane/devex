@@ -1,7 +1,7 @@
 # DevEx XBPS Package Manager Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Void Linux](https://img.shields.io/badge/Void%20Linux-Package%20Manager-478061?logo=voidlinux)](https://docs.voidlinux.org/xbps/)
 
 X Binary Package System (XBPS) plugin for DevEx. Provides fast, reliable package management for Void Linux with advanced features like atomic transactions, parallel operations, and comprehensive dependency handling.
@@ -58,12 +58,12 @@ Package arguments that are empty or start with `-` are rejected before any nativ
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ---
 
 <div align="center">
 
-**[DevEx CLI](../../cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
+**[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>

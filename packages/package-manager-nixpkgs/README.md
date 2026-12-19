@@ -1,7 +1,7 @@
 # DevEx Nixpkgs Package Manager Plugin
 
 [![Plugin Version](https://img.shields.io/badge/Version-1.0.0-green)](../../CHANGELOG.md)
-[![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
+[![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Nix](https://img.shields.io/badge/Nix-Package%20Manager-5277C3?logo=nixos)](https://nixos.org/)
 
 Nix package manager plugin for DevEx. Provides functional package management with reproducible builds, atomic upgrades, rollbacks, and isolated environments using the Nix store and nixpkgs collection.
@@ -63,13 +63,13 @@ Nothing here prompts, so unattended mode (`CI=true`, `DEVEX_UNATTENDED=1`) needs
 
 ## 📄 License
 
-Licensed under the [Apache-2.0 License](../../../LICENSE).
+Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ---
 
 <div align="center">
 
-**[DevEx CLI](../../cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
+**[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>
 
