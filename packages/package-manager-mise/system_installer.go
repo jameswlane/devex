@@ -57,10 +57,7 @@ func (m *MisePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 		}
 	}
 
-	installedIn, err := m.installedLookup(ctx, settings)
-	if err != nil {
-		return nil, err
-	}
+	installedIn := m.installedLookup(ctx, settings)
 	var missingItems []MiseItem
 	already := make([]bool, len(resolved))
 	for idx, item := range resolved {

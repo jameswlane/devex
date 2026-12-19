@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -60,6 +61,25 @@ func (p projectScope) isGlobal(path string) bool {
 	return slices.ContainsFunc(p.global, func(g miseConfigFile) bool { return samePath(g.Path, path) })
 }
 
+// config ls also includes files imported by [env] _.file. Only mise
+// configs can establish a project without declaring any tools.
+func isMiseConfig(path string) bool {
+	name := filepath.Base(path)
+	if name == ".tool-versions" {
+		return true
+	}
+	if filepath.Ext(name) != ".toml" {
+		return false
+	}
+	name = strings.TrimPrefix(name, ".")
+	return strings.HasPrefix(name, "mise.") || strings.HasPrefix(name, "config.") || isConfigFragment(path)
+}
+
+func isConfigFragment(path string) bool {
+	dir := filepath.Dir(path)
+	return filepath.Base(dir) == "conf.d" || filepath.Base(filepath.Dir(dir)) == "conf.d"
+}
+
 // nearestProject keeps only the nearest root's files, even when a global
 // write target in that directory shadows a pin in another project file.
 func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) (projectScope, error) {
@@ -84,6 +104,9 @@ func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) 
 	home, _ := os.UserHomeDir()
 	project := projectScope{global: global}
 	for _, f := range loaded {
+		if len(f.Tools) == 0 && !isMiseConfig(f.Path) {
+			continue
+		}
 		root := projectRoot(f.Path)
 		if samePath(root, home) || !isWithin(wd, root) {
 			continue
@@ -125,9 +148,12 @@ func (p projectScope) writePath() (string, error) {
 	if !slices.ContainsFunc(p.global, func(g miseConfigFile) bool { return samePath(projectRoot(g.Path), p.dir) }) {
 		return p.dir, nil
 	}
-	if len(p.files) > 0 {
-		// mise lists higher-priority overrides first, but writes the base file.
-		return p.files[len(p.files)-1].Path, nil
+	// mise lists higher-priority overrides first. Idiomatic files and
+	// conf.d fragments can supply pins, but aren't base write targets.
+	for _, file := range slices.Backward(p.files) {
+		if isMiseConfig(file.Path) && !isConfigFragment(file.Path) {
+			return file.Path, nil
+		}
 	}
 	base := filepath.Join(p.dir, "mise.toml")
 	if p.isGlobal(base) {
@@ -166,6 +192,9 @@ func canonicalPath(p string) string {
 	}
 	if resolved, err := filepath.EvalSymlinks(p); err == nil {
 		p = resolved
+	} else if errors.Is(err, os.ErrNotExist) && filepath.Dir(p) != p {
+		// A reserved config may not exist yet, but its parents can be links.
+		return filepath.Join(canonicalPath(filepath.Dir(p)), filepath.Base(p))
 	}
 	return filepath.Clean(p)
 }

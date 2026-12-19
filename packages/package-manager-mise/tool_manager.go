@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 
@@ -605,10 +607,7 @@ func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 		return results, nil
 	}
 
-	installedIn, err := m.installedLookup(ctx, settings)
-	if err != nil {
-		return nil, err
-	}
+	installedIn := m.installedLookup(ctx, settings)
 	results := make([]sdk.Result, 0, len(resolved))
 	for _, item := range resolved {
 		allInstalled, err := installedIn(item.global, item.allSpecs)
@@ -630,9 +629,25 @@ func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 // --all-sources associates each installed version with every config that
 // requests it, including shadowed pins. It also lists unrelated tracked files,
 // so specIsInstalled must match the source path against the item's scope.
-func (m *MisePlugin) installedLookup(ctx context.Context, settings MiseSettings) (func(bool, []MiseToolSpec) (bool, error), error) {
-	output, err := m.runMiseOutput(ctx, settings, globalScopeEnv(settings), "ls", "--installed", "--all-sources", "--json")
+func (m *MisePlugin) installedTools(ctx context.Context, settings MiseSettings, global bool) (map[string][]miseListEntry, error) {
+	args := []string{"ls", "--installed", "--all-sources", "--json"}
+	var env []string
+	if global {
+		// A global check must work even in an untrusted or invalid project.
+		args = append([]string{"-C", outsideProjectDir()}, args...)
+		env = globalScopeEnv(settings)
+	}
+	output, err := m.runMiseOutput(ctx, settings, env, args...)
 	if err != nil {
+		// The SDK's cmd.Output keeps stderr on ExitError. With custom
+		// environment settings runMiseOutput includes it in the message.
+		message := err.Error()
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
+			message = string(exitErr.Stderr)
+		}
+		if strings.Contains(message, "unexpected argument '--all-sources'") {
+			return nil, fmt.Errorf("installed checks require mise 2026.2.6 or newer for --all-sources: upgrade mise with 'mise self-update' or your package manager: %w", err)
+		}
 		return nil, fmt.Errorf("failed to list mise tools: %w", err)
 	}
 	var listed map[string][]miseListEntry
@@ -641,8 +656,22 @@ func (m *MisePlugin) installedLookup(ctx context.Context, settings MiseSettings)
 			return nil, fmt.Errorf("failed to parse mise ls --installed --all-sources --json output: %w", err)
 		}
 	}
+	return listed, nil
+}
+
+func (m *MisePlugin) installedLookup(ctx context.Context, settings MiseSettings) func(bool, []MiseToolSpec) (bool, error) {
 	pinsIn := m.pinsLookup(ctx, settings)
+	cache := make(map[bool]map[string][]miseListEntry)
 	return func(global bool, specs []MiseToolSpec) (bool, error) {
+		listed, ok := cache[global]
+		if !ok {
+			var err error
+			listed, err = m.installedTools(ctx, settings, global)
+			if err != nil {
+				return false, err
+			}
+			cache[global] = listed
+		}
 		pins, err := pinsIn(global)
 		if err != nil {
 			return false, err
@@ -653,7 +682,7 @@ func (m *MisePlugin) installedLookup(ctx context.Context, settings MiseSettings)
 			}
 		}
 		return true, nil
-	}, nil
+	}
 }
 
 func lookupListedEntries[T any](listed map[string][]T, key string) []T {
