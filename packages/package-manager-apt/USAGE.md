@@ -167,6 +167,16 @@ cat /etc/apt/sources.list
 ls -la /etc/apt/sources.list.d/
 ```
 
+### No trusted CA certificates
+
+`package-manager-apt` downloads each source's `key_url` over HTTPS and checks the server against the host's CA certificates. If the host has none (the `ca-certificates` package is missing or its bundle is empty), the plugin stops before it writes any source, key, or pin, with:
+
+```text
+cannot download APT repository keys: no trusted CA certificates on this host; install them with 'sudo apt-get install ca-certificates' and retry
+```
+
+Install `ca-certificates`, then run the command again. If the host has CA certificates but does not trust a key server's certificate, the key download fails with the TLS error and the same `ca-certificates` hint.
+
 ### Force a package list refresh
 
 Set `lists_max_age: "0"` in `plugins.package-manager-apt` or run `devex plugin run package-manager-apt update`.

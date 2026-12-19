@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -74,6 +76,62 @@ func pinnedAptKey(data []byte, fingerprint string) ([]byte, error) {
 		want, strings.Join(found, ", "))
 }
 
+// errNoCARoots names the missing prerequisite when Go's TLS client has no
+// CA roots to verify a key_url's certificate against (#1018).
+var errNoCARoots = errors.New("no trusted CA certificates on this host; install them with 'sudo apt-get install ca-certificates' and retry")
+
+// systemCertPool is x509.SystemCertPool, replaceable in tests.
+var systemCertPool = x509.SystemCertPool
+
+// checkCARoots stops before any APT source change when a source's keyring must
+// be downloaded and the host has no CA roots, since that key_url download would
+// then fail its TLS handshake.
+func (a *APTInstaller) checkCARoots(st *ownershipState, groups ...[]APTSource) error {
+	if a.httpClient != nil {
+		// An injected client brings its own trust configuration.
+		return nil
+	}
+	needsDownload := false
+	for _, sources := range groups {
+		for _, src := range sources {
+			if a.needsKeyDownload(src, st) {
+				needsDownload = true
+			}
+		}
+	}
+	if !needsDownload {
+		return nil
+	}
+	pool, err := systemCertPool()
+	if err != nil {
+		return fmt.Errorf("cannot download APT repository keys: %w (%v)", errNoCARoots, err)
+	}
+	// With the CA bundle missing, Go's Linux loader returns an empty pool and
+	// no error. Platform verifier pools (macOS, Windows) never equal a new pool.
+	if pool == nil || pool.Equal(x509.NewCertPool()) {
+		return fmt.Errorf("cannot download APT repository keys: %w", errNoCARoots)
+	}
+	return nil
+}
+
+// needsKeyDownload mirrors applySource's skips: a source already configured
+// outside DevEx (#705) or whose keyring already matches its pin needs no download.
+func (a *APTInstaller) needsKeyDownload(src APTSource, st *ownershipState) bool {
+	if _, found := a.findPreExistingSourceForURI(src.URI, st); found {
+		return false
+	}
+	sourcePath := a.sourceFilePath(src.Name)
+	if _, err := os.Lstat(sourcePath); err == nil && !st.isOwned(sourcePath) {
+		return false
+	}
+	keyPath := a.keyringFilePath(src.Name)
+	if _, err := os.Lstat(keyPath); err == nil && !st.isOwned(keyPath) {
+		// applySource keeps an unowned keyring and only checks its pin.
+		return false
+	}
+	return !keyringMatchesFingerprint(keyPath, src.KeyFingerprint)
+}
+
 // downloadAptKey fetches an APT key over HTTPS with a size limit.
 func (a *APTInstaller) downloadAptKey(ctx context.Context, keyURL string) ([]byte, error) {
 	if err := a.validateKeyURL(keyURL); err != nil {
@@ -92,6 +150,14 @@ func (a *APTInstaller) downloadAptKey(ctx context.Context, keyURL string) ([]byt
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		var systemRoots x509.SystemRootsError
+		if errors.As(err, &systemRoots) {
+			return nil, fmt.Errorf("download GPG key %s: %w (%v)", keyURL, errNoCARoots, err)
+		}
+		var unknownAuthority x509.UnknownAuthorityError
+		if errors.As(err, &unknownAuthority) {
+			return nil, fmt.Errorf("download GPG key %s: %w; the server's certificate is not trusted by this host, and if 'ca-certificates' is missing, install it with 'sudo apt-get install ca-certificates' and retry", keyURL, err)
+		}
 		return nil, fmt.Errorf("download GPG key %s: %w", keyURL, err)
 	}
 	defer func() {

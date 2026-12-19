@@ -518,6 +518,16 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 				itemSourceErr[i] = dupErr
 			}
 		}
+		groups := [][]APTSource{settingsSources}
+		for i := range items {
+			if itemSourceErr[i] == nil {
+				groups = append(groups, itemSources[i])
+			}
+		}
+		if err := a.checkCARoots(st, groups...); err != nil {
+			unlock()
+			return nil, err
+		}
 
 		stateDirty := false
 		for _, src := range settingsSources {
