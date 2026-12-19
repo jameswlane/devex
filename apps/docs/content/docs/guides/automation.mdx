@@ -925,7 +925,7 @@ data:
     # macOS already defaults to zsh
     if [[ "$OS_TYPE" == "linux" ]]; then
         echo "🌟 Switching your shell to zsh..."
-        devex install zsh --non-interactive
+        command -v zsh >/dev/null || devex install zsh --non-interactive
         devex shell zsh
     fi
     
