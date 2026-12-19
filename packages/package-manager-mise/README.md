@@ -75,6 +75,7 @@ plugins:
     settings:              # passed to mise as MISE_* environment variables
       experimental: true
       jobs: 4
+      "python.compile": true   # MISE_PYTHON_COMPILE=true
     write_targets:
       tools: ~/work/mise.toml   # write tools here instead of ~/.config/mise/config.toml
     trusted_config_paths:

@@ -641,6 +641,7 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 	var agentsFromYAML AgentsConfig
 	var hasAgentsYAML bool
 	var consolidatedApps consolidatedAppSections
+	var pluginSection map[string]any
 	for _, configDir := range configDirs {
 		configDir = devexpaths.ForHome(homeDir).ReadPath(configDir)
 		tier, err := loadLegacyConfigDirectory(configDir)
@@ -652,14 +653,17 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 			return CrossPlatformSettings{}, fmt.Errorf("decode config directory %s: %w", configDir, err)
 		}
 		for key, value := range tier.AllSettings() {
-			if key == "plugins" {
-				// Each block under `plugins:` belongs to one plugin, so a
-				// tier that configures one plugin must not drop what a lower
-				// tier said about the others.
-				v.Set(key, mergePluginSections(v.Get(key), value))
-				continue
-			}
 			v.Set(key, value)
+		}
+		// Each block under `plugins:` belongs to one plugin, so a tier that
+		// configures one plugin must not drop what a lower tier said about
+		// the others.
+		tierPlugins, err := loadTierPluginsConfig(configDir)
+		if err != nil {
+			return CrossPlatformSettings{}, err
+		}
+		if len(tierPlugins) > 0 {
+			pluginSection, _ = mergePluginSections(pluginSection, tierPlugins).(map[string]any)
 		}
 		if tierAgents, ok, err := loadTierAgentsConfig(configDir); err != nil {
 			return CrossPlatformSettings{}, err
@@ -722,6 +726,11 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 	if hasAgentsYAML {
 		settings.Agents = agentsFromYAML
 	}
+	plugins, err := pluginBlocks(pluginSection)
+	if err != nil {
+		return CrossPlatformSettings{}, fmt.Errorf("decode cross-platform settings: %w", err)
+	}
+	settings.Plugins = plugins
 	consolidatedApps.assignTo(&settings)
 	settings.ApplicationOverrides = catalog
 	settings.DesktopEnvironments = desktops
