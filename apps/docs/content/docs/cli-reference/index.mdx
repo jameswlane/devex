@@ -177,7 +177,7 @@ Many commands support different output formats:
 DevEx includes several security features:
 
 - **Input validation**: All user inputs are validated and sanitized
-- **Privilege escalation**: Only prompts for sudo when necessary
+- **Privilege escalation**: Only prompts for sudo when necessary in interactive mode; non-interactive Linux runs check cached sudo credentials (`sudo -n -v`) instead of prompting
 - **GPG verification**: Package signatures are verified when available
 - **Audit trail**: All operations are logged for review
 

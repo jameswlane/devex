@@ -37,10 +37,16 @@ devex inventory --check
     **Symptoms:**
     - `Permission denied` errors
     - `sudo` required messages
+    - ``sudo authorization failed or cancelled: sudo authorization expired; run `sudo -v` and retry``
     - Cannot write to directories
     
     **Solutions:**
+    In non-interactive Linux runs (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, or CI), DevEx never prompts for a password and checks `sudo -n -v` before each application that needs elevation. Run `sudo -v` first so credentials are cached, then retry.
+
     ```bash
+    # Cache sudo credentials before non-interactive Linux installs
+    sudo -v
+
     # Fix ownership of DevEx directories
     sudo chown -R $USER:$USER ~/.local/share/devex
     sudo chown -R $USER:$USER ~/.devex
