@@ -18,13 +18,6 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Specs never consult host sudo credentials unless they ask for the real check.
-var _ = BeforeEach(func() {
-	previous := authorizeApplicationInstall
-	authorizeApplicationInstall = func(context.Context, []types.CrossPlatformApp, bool) error { return nil }
-	DeferCleanup(func() { authorizeApplicationInstall = previous })
-})
-
 var _ = Describe("Plain install sudo authorization", func() {
 	It("fails before an app's own steps with the sudo -v guidance when credentials are missing", func() {
 		if os.Geteuid() == 0 || runtime.GOOS == "darwin" {
