@@ -24,6 +24,8 @@ type metadataFile struct {
 	Provides  []string `yaml:"provides"`
 	Roles     []string `yaml:"roles"`
 	Requires  []string `yaml:"requires"`
+	// ItemFromOperand is served in the registry under supports (#1036).
+	ItemFromOperand []sdk.OperandRule `yaml:"item_from_operand"`
 }
 
 // ReadMetadataDir reads every <dir>/*/metadata.yaml, such as the repository's
@@ -64,7 +66,7 @@ func ReadMetadataDir(dir string) (map[string]sdk.PluginMetadata, error) {
 			Conflicts: doc.Conflicts,
 			Platforms: osFamilies(platforms),
 			Priority:  doc.Priority,
-			Supports:  sdk.PluginSupport{Distributions: doc.Platforms["linux"].Distros},
+			Supports:  sdk.PluginSupport{Distributions: doc.Platforms["linux"].Distros, ItemFromOperand: doc.ItemFromOperand},
 			Type:      doc.Type,
 		}
 	}

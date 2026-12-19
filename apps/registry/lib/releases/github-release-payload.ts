@@ -237,6 +237,15 @@ export function parseMetadataYaml(
 			),
 		),
 	];
+	const itemFromOperand = Array.isArray(parsed.item_from_operand)
+		? parsed.item_from_operand.filter(
+				(rule): rule is { match: string; item: Record<string, unknown> } =>
+					isRecord(rule) &&
+					typeof rule.match === "string" &&
+					rule.match !== "" &&
+					isRecord(rule.item),
+			)
+		: [];
 	const sdkVersion =
 		parsed.sdk_version === undefined ? undefined : String(parsed.sdk_version);
 	const apiVersion =
@@ -264,6 +273,7 @@ export function parseMetadataYaml(
 			: {}),
 		...(supports ? { supports } : {}),
 		...(distributions.length > 0 ? { distributions } : {}),
+		...(itemFromOperand.length > 0 ? { itemFromOperand } : {}),
 		...(sdkVersion !== undefined ? { sdkVersion } : {}),
 		...(apiVersion !== undefined ? { apiVersion } : {}),
 		provides: stringList(parsed.provides),

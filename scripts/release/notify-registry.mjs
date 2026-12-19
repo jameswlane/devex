@@ -138,6 +138,21 @@ export function metadataFromYaml(plugin, doc, repo) {
 		),
 	];
 
+	// Declarative item-from-operand rules, for where the plugin cannot run (#1036).
+	const itemFromOperand = Array.isArray(doc.item_from_operand)
+		? doc.item_from_operand.filter(
+				(rule) =>
+					rule &&
+					typeof rule === "object" &&
+					!Array.isArray(rule) &&
+					typeof rule.match === "string" &&
+					rule.match !== "" &&
+					rule.item &&
+					typeof rule.item === "object" &&
+					!Array.isArray(rule.item),
+			)
+		: [];
+
 	const metadata = {
 		description: doc.description,
 		type: doc.type,
@@ -151,6 +166,7 @@ export function metadataFromYaml(plugin, doc, repo) {
 		priority: Number.isInteger(doc.priority) ? doc.priority : undefined,
 		supports,
 		distributions: distributions.length > 0 ? distributions : undefined,
+		itemFromOperand: itemFromOperand.length > 0 ? itemFromOperand : undefined,
 		sdkVersion:
 			doc.sdk_version === undefined ? undefined : String(doc.sdk_version),
 		apiVersion:

@@ -51,6 +51,9 @@ type Provider struct {
 	Roles []string
 	// Requires are the catalog apps that install the provider's own tool.
 	Requires []string
+	// OperandRules convert a package operand into a catalog item without
+	// running the plugin (#1036).
+	OperandRules []sdk.OperandRule
 }
 
 // Supports reports whether the provider supports an OS family.
@@ -308,6 +311,7 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			}
 			metadata.Platforms = orElse(metadata.Platforms, registry.Platforms)
 			metadata.Supports.Distributions = orElse(metadata.Supports.Distributions, registry.Supports.Distributions)
+			metadata.Supports.ItemFromOperand = orElse(metadata.Supports.ItemFromOperand, registry.Supports.ItemFromOperand)
 			if metadata.Priority == 0 {
 				metadata.Priority = registry.Priority
 			}
@@ -348,13 +352,14 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 				Priority:      metadata.Priority,
 				Roles:         clean(metadata.Roles),
 				Requires:      clean(metadata.Requires),
+				OperandRules:  metadata.Supports.ItemFromOperand,
 			}
 		}
 	}
 	return out
 }
 
-func orElse(values, fallback []string) []string {
+func orElse[T any](values, fallback []T) []T {
 	if len(values) > 0 {
 		return values
 	}

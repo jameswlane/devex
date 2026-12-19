@@ -437,6 +437,15 @@ func buildCustomApp(ctx context.Context, settings config.CrossPlatformSettings, 
 			if err != nil {
 				problems = append(problems, fmt.Errorf("%s: %w", platform.Key, err))
 			}
+		} else if err == nil && customTargetOnly(input.Method) {
+			// The plugin cannot run here, so use the conversion its manifest
+			// declares, such as the tap a tap-qualified brew formula needs.
+			provider, _ := providers.Lookup(input.Method)
+			if item, ok, ruleErr := provider.ItemFromOperand(input.Package); ruleErr != nil {
+				problems = append(problems, fmt.Errorf("%s: %w", platform.Key, ruleErr))
+			} else if ok {
+				providerConfig = item
+			}
 		}
 		opt := types.InstallOption{
 			Provider: input.Method,

@@ -315,6 +315,62 @@ requires: [fakepm-cli]
 	})
 })
 
+var _ = Describe("Declarative item-from-operand (#1036)", func() {
+	tapRule := sdk.OperandRule{
+		Match: `([a-z]+/[a-z]+)/[a-z]+`,
+		Item:  map[string]any{"packages": []any{"$0"}, "tap": map[string]any{"name": "$1"}},
+	}
+
+	It("expands the first matching rule and reports no match otherwise", func() {
+		provider := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{tapRule}}
+		item, ok, err := provider.ItemFromOperand("acme/tap/mytool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(item).To(Equal(map[string]any{"packages": []any{"acme/tap/mytool"}, "tap": map[string]any{"name": "acme/tap"}}))
+		Expect(tapRule.Item).To(HaveKeyWithValue("packages", []any{"$0"}), "the rule itself is not changed")
+
+		_, ok, err = provider.ItemFromOperand("mytool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+		_, ok, err = provider.ItemFromOperand("x-acme/tap/mytool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse(), "the pattern must match the whole operand")
+	})
+
+	It("reports an invalid pattern", func() {
+		provider := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{{Match: "(", Item: map[string]any{"packages": []any{"$0"}}}}}
+		_, _, err := provider.ItemFromOperand("mytool")
+		Expect(err).To(MatchError(ContainSubstring("invalid match")))
+	})
+
+	It("reads rules from metadata.yaml and from the registry's supports", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(dir, "package-manager-fakepm"), 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "package-manager-fakepm", "metadata.yaml"), []byte(`name: package-manager-fakepm
+type: package-manager
+platforms:
+  darwin: {distros: []}
+provides: [fakepm]
+item_from_operand:
+  - match: '([a-z]+/[a-z]+)/[a-z]+'
+    item:
+      packages: ["$0"]
+      tap: {name: "$1"}
+`), 0o600)).To(Succeed())
+		manifests, err := providers.ReadMetadataDir(dir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(providers.Build(manifests, nil)["fakepm"].OperandRules).To(Equal([]sdk.OperandRule{tapRule}))
+
+		var index sdk.RegistryResponse
+		Expect(json.Unmarshal([]byte(`{"data":{"plugins":[{"name":"package-manager-fakepm","type":"package-manager","provides":["fakepm"],"supports":{"distributions":[],"item_from_operand":[{"match":"([a-z]+/[a-z]+)/[a-z]+","item":{"packages":["$0"],"tap":{"name":"$1"}}}]}}]}}`), &index)).To(Succeed())
+		registry := map[string]sdk.PluginMetadata{"package-manager-fakepm": index.Data.Plugins[0]}
+		Expect(providers.Build(registry, nil)["fakepm"].OperandRules).To(Equal([]sdk.OperandRule{tapRule}))
+		// An installed plugin's --plugin-info has no rules; the registry's stay.
+		installed := map[string]sdk.PluginMetadata{"package-manager-fakepm": manifest("package-manager-fakepm", "", nil, []string{"fakepm"}, nil, nil)}
+		Expect(providers.Build(registry, installed)["fakepm"].OperandRules).To(Equal([]sdk.OperandRule{tapRule}))
+	})
+})
+
 var _ = Describe("vcs-host manifest routing", func() {
 	It("keeps tool roles separate from catalog installers, including installed manifests without a type", func() {
 		index := map[string]sdk.PluginMetadata{

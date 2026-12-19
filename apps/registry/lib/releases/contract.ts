@@ -88,6 +88,21 @@ export const releasePayloadSchema = z.object({
 		platforms: z.array(z.enum(["linux", "macos", "windows"])).min(1),
 		priority: z.number().int().optional(),
 		supports: z.record(z.string(), z.boolean()).optional(),
+		/**
+		 * Declarative item-from-operand rules (#1036): when `match` (RE2)
+		 * matches a whole package operand, `item` is the catalog item, with
+		 * $n group references expanded. The CLI uses them where the plugin
+		 * cannot run.
+		 */
+		itemFromOperand: z
+			.array(
+				z.object({
+					match: z.string().min(1).max(500),
+					item: z.record(z.string(), z.unknown()),
+				}),
+			)
+			.max(20)
+			.optional(),
 		/** Linux distros from platforms.linux.distros; absent means any distro. */
 		distributions: z.array(z.string().min(1).max(50)).max(100).optional(),
 		sdkVersion: z.string().max(50).optional(),

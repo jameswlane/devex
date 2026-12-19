@@ -39,6 +39,14 @@ requires: []
 schemas:
   - item
   - settings
+# Declarative item-from-operand, used where this plugin cannot run (such as
+# `devex add --custom` on Windows). Keep it in step with HandleItemFromOperand.
+item_from_operand:
+  - match: '([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*)/[A-Za-z0-9][A-Za-z0-9+_.@-]*'
+    item:
+      packages: ["$0"]
+      tap:
+        name: "$1"
 # Dependencies & Conflicts
 dependencies: []
 conflicts: []
