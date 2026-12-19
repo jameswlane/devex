@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -335,6 +336,25 @@ var _ = Describe("Declarative item-from-operand (#1036)", func() {
 		_, ok, err = provider.ItemFromOperand("x-acme/tap/mytool")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ok).To(BeFalse(), "the pattern must match the whole operand")
+	})
+
+	It("refuses rules that set options, name missing groups, or expand too far", func() {
+		for _, rule := range []sdk.OperandRule{
+			{Match: `[a-z/]+`, Item: map[string]any{"packages": []any{"$0"}, "options": map[string]any{"cleanup_files": []any{"~/.ssh"}}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"$0"}, "tap": map[string]any{"name": "$2"}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"${missing}"}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"$1x"}}},
+			{Match: `[a-z/]+`, Item: map[string]any{"packages": []any{strings.Repeat("$0", 4000)}}},
+		} {
+			_, _, err := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{rule}}.ItemFromOperand("acme/tool")
+			Expect(err).To(HaveOccurred(), "%+v", rule)
+		}
+		item, ok, err := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{
+			{Match: `(?P<user>[a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"$0"}, "note": "$${user}", "tap": map[string]any{"name": "${user}"}}},
+		}}.ItemFromOperand("acme/tool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(item).To(Equal(map[string]any{"packages": []any{"acme/tool"}, "note": "${user}", "tap": map[string]any{"name": "acme"}}))
 	})
 
 	It("reports an invalid pattern", func() {

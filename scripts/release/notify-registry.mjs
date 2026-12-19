@@ -105,6 +105,19 @@ function shortNameFor(name, type) {
 		: undefined;
 }
 
+// Plain JSON only: YAML tags such as !!timestamp parse to other types.
+function isPlainJson(value) {
+	if (value === null || typeof value === "string" || typeof value === "boolean")
+		return true;
+	if (typeof value === "number") return Number.isFinite(value);
+	if (Array.isArray(value)) return value.every(isPlainJson);
+	return (
+		typeof value === "object" &&
+		Object.getPrototypeOf(value) === Object.prototype &&
+		Object.values(value).every(isPlainJson)
+	);
+}
+
 export function metadataFromYaml(plugin, doc, repo) {
 	if (!doc || typeof doc !== "object") {
 		throw new Error(`${plugin}: metadata.yaml is empty or not a mapping`);
@@ -149,7 +162,8 @@ export function metadataFromYaml(plugin, doc, repo) {
 					rule.match !== "" &&
 					rule.item &&
 					typeof rule.item === "object" &&
-					!Array.isArray(rule.item),
+					!Array.isArray(rule.item) &&
+					isPlainJson(rule.item),
 			)
 		: [];
 

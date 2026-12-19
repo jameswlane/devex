@@ -209,6 +209,9 @@ item_from_operand:
   - match: ""
     item: {}
   - match: x
+  - match: y
+    item:
+      when: !!timestamp 2026-01-01
 `,
 				pluginInfo,
 			);

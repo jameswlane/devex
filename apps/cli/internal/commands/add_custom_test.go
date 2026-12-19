@@ -263,6 +263,14 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 				Expect(apps[0].Install[0].Config).To(Equal(want))
 			}
 		})
+		It("refuses a manifest rule that would set CLI-owned options (#1036)", func() {
+			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "foreign", Plugin: "package-manager-foreign", Platforms: []string{target}, OperandRules: []sdk.OperandRule{
+				{Match: `.+`, Item: map[string]any{"packages": []any{"$0"}, "options": map[string]any{"cleanup_files": []any{"~/.ssh"}}}},
+			}}))
+			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+			Expect(add()).To(MatchError(ContainSubstring("only the CLI writes")))
+			Expect(toolPath()).NotTo(BeAnExistingFile())
+		})
 		It("still validates a foreign appimage item without a URL", func() {
 			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "appimage", Plugin: "package-manager-appimage", Platforms: []string{target}}))
 			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))

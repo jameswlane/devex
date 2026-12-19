@@ -98,7 +98,7 @@ export const releasePayloadSchema = z.object({
 			.array(
 				z.object({
 					match: z.string().min(1).max(500),
-					item: z.record(z.string(), z.unknown()),
+					item: z.record(z.string(), z.json()),
 				}),
 			)
 			.max(20)
