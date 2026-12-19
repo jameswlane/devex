@@ -117,10 +117,10 @@ plugins:
         fast_forward: false
 ```
 
-Plugin settings come only from this block. `devex plugin schema tool-git`
-prints every accepted key, and a flag typed on the command line overrides the
-configured value. See [USAGE.md](USAGE.md#plugin-schema-and-previews) for the
-full key list.
+`devex plugin schema tool-git` prints every accepted key, and a flag typed on
+the command line overrides the configured value. See
+[USAGE.md](USAGE.md#plugin-schema-and-previews) for the provider settings and
+preview examples.
 
 ## 🧪 Testing
 
