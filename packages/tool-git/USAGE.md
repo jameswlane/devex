@@ -102,10 +102,10 @@ When `devex undo` calls `identity set` with a recorded undo item, it restores pr
 
 ## Alias Management
 
-If custom aliases are configured (via `--alias=` / `--command=` or `plugins.tool-git.aliases`), `aliases` sets those custom aliases as given (overwriting existing values) and returns without applying the recommended set. When no custom aliases are configured, `aliases --defaults` installs missing recommended Git aliases without overwriting existing ones.
+Without `--defaults`, `aliases` sets configured custom aliases (via `--alias=` / `--command=` or `plugins.tool-git.aliases`) as given, overwriting existing values; with no custom aliases configured, it installs nothing and prints a hint. With `--defaults`, nothing is overwritten: configured custom aliases are set first if not already set globally (so a custom alias wins over a recommended alias of the same name when unset), and then missing recommended Git aliases are installed.
 
 ```bash
-# Install recommended aliases without overwriting existing ones (when no custom aliases are configured)
+# Install missing configured custom aliases and missing recommended aliases without overwriting existing ones
 devex plugin run tool-git aliases --defaults
 
 # Set a custom global alias (overwrites any existing alias.st value)
