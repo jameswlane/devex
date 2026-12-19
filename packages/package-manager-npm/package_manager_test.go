@@ -474,6 +474,7 @@ var _ = Describe("package-manager-npm", func() {
 				writeNPM(systemDir, "exit 0")
 				GinkgoT().Setenv("PATH", systemDir)
 				GinkgoT().Setenv("MISE_SHIMS_DIR", shimDir)
+				GinkgoT().Setenv("MISE_DATA_DIR", "")
 			})
 
 			It("uses mise's npm even when a system npm comes first on PATH", func() {
