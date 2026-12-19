@@ -169,16 +169,27 @@ export function metadataFromYaml(plugin, doc, repo) {
 						!Array.isArray(rule) &&
 						typeof rule.match === "string" &&
 						rule.match !== "" &&
-						rule.match.length <= MAX_OPERAND_MATCH_LENGTH &&
 						rule.item &&
 						typeof rule.item === "object" &&
 						!Array.isArray(rule.item) &&
 						isPlainJson(rule.item),
 				)
-				// Keep only the fields the contract defines, within its limits.
-				.slice(0, MAX_OPERAND_RULES)
+				// Keep only the fields the contract defines.
 				.map(({ match, item }) => ({ match, item }))
 		: [];
+	// Fail the release rather than silently drop a rule an author relies on.
+	if (itemFromOperand.length > MAX_OPERAND_RULES) {
+		throw new Error(
+			`${plugin}: metadata.yaml declares more than ${MAX_OPERAND_RULES} item_from_operand rules`,
+		);
+	}
+	for (const rule of itemFromOperand) {
+		if (rule.match.length > MAX_OPERAND_MATCH_LENGTH) {
+			throw new Error(
+				`${plugin}: item_from_operand match is longer than ${MAX_OPERAND_MATCH_LENGTH} characters`,
+			);
+		}
+	}
 
 	const metadata = {
 		description: doc.description,

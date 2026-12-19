@@ -269,14 +269,25 @@ export function parseMetadataYaml(
 						isRecord(rule) &&
 						typeof rule.match === "string" &&
 						rule.match !== "" &&
-						rule.match.length <= MAX_OPERAND_MATCH_LENGTH &&
 						isRecord(rule.item) &&
 						isPlainJson(rule.item),
 				)
-				// Keep only the fields the contract defines, within its limits.
-				.slice(0, MAX_OPERAND_RULES)
+				// Keep only the fields the contract defines.
 				.map(({ match, item }) => ({ match, item }))
 		: [];
+	// Fail the release rather than silently drop a rule an author relies on.
+	if (itemFromOperand.length > MAX_OPERAND_RULES) {
+		throw new Error(
+			`${pluginInfo.fullName}: metadata.yaml declares more than ${MAX_OPERAND_RULES} item_from_operand rules`,
+		);
+	}
+	for (const rule of itemFromOperand) {
+		if (rule.match.length > MAX_OPERAND_MATCH_LENGTH) {
+			throw new Error(
+				`${pluginInfo.fullName}: item_from_operand match is longer than ${MAX_OPERAND_MATCH_LENGTH} characters`,
+			);
+		}
+	}
 	const sdkVersion =
 		parsed.sdk_version === undefined ? undefined : String(parsed.sdk_version);
 	const apiVersion =

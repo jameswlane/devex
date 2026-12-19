@@ -272,28 +272,27 @@ describe("metadataFromYaml item_from_operand (#1036)", () => {
 			{ match: "shared", item: { a: shared, b: shared } },
 		]);
 	});
-	it("keeps rules within the contract's limits and fields", () => {
-		const rules = Array.from({ length: 22 }, (_, i) => ({
-			match: `r${i}`,
+	it("refuses rules beyond the contract's limits and keeps only its fields", () => {
+		const rule = (match) => ({
+			match,
 			extra: "dropped",
 			item: { packages: ["$0"] },
-		}));
-		const metadata = metadataFromYaml(
-			"package-manager-brew",
-			{
-				...base,
-				item_from_operand: [
-					{ match: "x".repeat(501), item: { packages: ["$0"] } },
-					...rules,
-				],
-			},
-			"jameswlane/devex",
-		);
+		});
+		const twenty = Array.from({ length: 20 }, (_, i) => rule(`r${i}`));
+		const build = (rules) =>
+			metadataFromYaml(
+				"package-manager-brew",
+				{ ...base, item_from_operand: rules },
+				"jameswlane/devex",
+			);
+		const metadata = build(twenty);
 		assert.equal(metadata.itemFromOperand.length, 20);
 		assert.deepEqual(metadata.itemFromOperand[0], {
 			match: "r0",
 			item: { packages: ["$0"] },
 		});
+		assert.throws(() => build([...twenty, rule("r20")]), /more than 20/);
+		assert.throws(() => build([rule("x".repeat(501))]), /longer than 500/);
 	});
 	it("omits the field when the manifest declares no rules", () => {
 		const metadata = metadataFromYaml(
