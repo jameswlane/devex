@@ -82,6 +82,7 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
 				{Args: []string{"prefix", "-g"}},
+				{Args: []string{"config", "get", "allow-scripts"}},
 				{Args: []string{"install", "-g", "--allow-scripts=typescript", "typescript@latest"}},
 			}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
@@ -101,7 +102,21 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
 				{Args: []string{"prefix", "-g"}},
+				{Args: []string{"config", "get", "allow-scripts"}},
 				{Args: []string{"install", "-g", "--allow-scripts=@minimax-ai/code", "--allow-scripts=better-sqlite3", "@minimax-ai/code@latest"}},
+			}))
+		})
+
+		It("keeps the allow-scripts entries the user configured for npm", func() {
+			recorder.Script("npm", []string{"config", "get", "allow-scripts"}, sdktest.Response{Stdout: "esbuild,better-sqlite3\n"})
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(NPMItem{Package: "@minimax-ai/code", AllowScripts: []string{"better-sqlite3"}}).
+				Build()
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("npm")).To(ContainElement(sdktest.Call{
+				Args: []string{"install", "-g", "--allow-scripts=esbuild", "--allow-scripts=better-sqlite3", "--allow-scripts=@minimax-ai/code", "@minimax-ai/code@latest"},
 			}))
 		})
 
@@ -131,6 +146,7 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(resp.Results).To(HaveLen(1))
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"config", "get", "allow-scripts"}},
 				{Args: []string{"install", "-g", "--registry", "https://registry.example.test", "--prefix", globalDir, "--allow-scripts=@google/gemini-cli", "@google/gemini-cli@0.2.1"}},
 			}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
@@ -217,6 +233,7 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
 				{Args: []string{"prefix", "-g"}},
+				{Args: []string{"config", "get", "allow-scripts"}},
 				{Args: []string{"install", "-g", "--registry", "https://registry.example.test", "--allow-scripts=typescript", "--allow-scripts=@biomejs/biome", "typescript@latest", "@biomejs/biome@1.9.4"}},
 			}))
 		})
@@ -321,6 +338,7 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
 				{Args: []string{"ls", "-g", "--json", "--depth=0"}},
 				{Args: []string{"prefix", "-g"}},
+				{Args: []string{"config", "get", "allow-scripts"}},
 				{Args: []string{"install", "-g", "--allow-scripts=@google/gemini-cli", "@google/gemini-cli@latest"}},
 			}))
 		})

@@ -287,7 +287,7 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		if err := p.ensureWritablePrefix(ctx, settings, extraPaths); err != nil {
 			return nil, err
 		}
-		args := buildNPMInstallArgs(settings, missingItems)
+		args := buildNPMInstallArgs(settings, p.configuredAllowScripts(ctx, settings, extraPaths), missingItems)
 		if err := p.runNPM(ctx, settings, extraPaths, args...); err != nil {
 			return nil, err
 		}
@@ -335,7 +335,7 @@ func (p *NPMPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 		return nil, err
 	}
 
-	args := buildNPMInstallArgs(settings, resolved)
+	args := buildNPMInstallArgs(settings, p.configuredAllowScripts(ctx, settings, extraPaths), resolved)
 	if err := p.runNPM(ctx, settings, extraPaths, args...); err != nil {
 		return nil, err
 	}
@@ -435,7 +435,7 @@ func (p *NPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		return []sdk.Result{{Item: "npm", Status: sdk.StatusUpgraded}}, nil
 	}
 
-	args := buildNPMInstallArgs(settings, resolved)
+	args := buildNPMInstallArgs(settings, p.configuredAllowScripts(ctx, settings, extraPaths), resolved)
 	if err := p.runNPM(ctx, settings, extraPaths, args...); err != nil {
 		return nil, err
 	}
@@ -711,9 +711,10 @@ func buildNPMArgs(subcommand string, settings NPMSettings, includeRegistry bool,
 // blocks install scripts that allow-scripts does not cover, so each requested
 // package's own scripts (Junie's postinstall, for example) are allowed, plus
 // the dependencies an item lists in allow_scripts (MiniMax Code's
-// better-sqlite3 native build). Older npm accepts the flag and runs every
-// script anyway.
-func buildNPMInstallArgs(settings NPMSettings, items []resolvedNPMItem) []string {
+// better-sqlite3 native build). A command-line --allow-scripts replaces the
+// user's configured allow-scripts, so configured entries are passed too.
+// Older npm accepts the flag and runs every script anyway.
+func buildNPMInstallArgs(settings NPMSettings, configured []string, items []resolvedNPMItem) []string {
 	seen := make(map[string]bool)
 	var extra []string
 	allow := func(name string) {
@@ -721,6 +722,9 @@ func buildNPMInstallArgs(settings NPMSettings, items []resolvedNPMItem) []string
 			seen[name] = true
 			extra = append(extra, "--allow-scripts="+name)
 		}
+	}
+	for _, name := range configured {
+		allow(name)
 	}
 	for _, item := range items {
 		allow(item.pkg)
@@ -732,6 +736,25 @@ func buildNPMInstallArgs(settings NPMSettings, items []resolvedNPMItem) []string
 		extra = append(extra, item.spec())
 	}
 	return buildNPMArgs("install", settings, true, extra...)
+}
+
+// configuredAllowScripts returns the allow-scripts entries from the user's npm
+// config (.npmrc or npm_config_allow_scripts). npm before 12 has no such
+// setting and prints nothing.
+func (p *NPMPlugin) configuredAllowScripts(ctx context.Context, settings NPMSettings, extraPaths []string) []string {
+	stdout, _, err := p.runNPMOutput(ctx, settings, extraPaths, "config", "get", "allow-scripts")
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, field := range strings.FieldsFunc(string(stdout), func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r' || r == ' ' || r == '\t'
+	}) {
+		if field != "undefined" && field != "null" {
+			names = append(names, field)
+		}
+	}
+	return names
 }
 
 func (p *NPMPlugin) ensureNPMAvailable() ([]string, error) {
