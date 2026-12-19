@@ -548,6 +548,42 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 			Entry("successful uninstall command", "configured", true, false),
 		)
 
+		It("runs a stored script option's uninstall command and clears its records (#1044)", func() {
+			if runtime.GOOS == "windows" {
+				Skip("script options run in POSIX sh")
+			}
+			marker := filepath.Join(tempDir, "script-probe-marker")
+			Expect(os.WriteFile(marker, []byte("SCRIPT-RAN"), 0600)).To(Succeed())
+			definition := types.CrossPlatformApp{
+				Name: "script-probe",
+				Install: []types.InstallOption{{
+					Provider:  "script",
+					Platforms: []string{runtime.GOOS},
+					Config: map[string]any{"options": map[string]any{
+						"command":           fmt.Sprintf("echo SCRIPT-RAN > '%s'", marker),
+						"uninstall_command": fmt.Sprintf("rm -f '%s'", marker),
+					}},
+				}},
+			}
+			data, err := json.Marshal(definition)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mockRepo.AddApp("script-probe")).To(Succeed())
+			Expect(mockRepo.Set("installed-app-definition:script-probe", string(data))).To(Succeed())
+			installer := &recordingInstaller{}
+			useRecordingInstaller(installer)
+			cmd := commands.NewUninstallCmd(mockRepo, settings)
+			cmd.SetArgs([]string{"--app", "script-probe", "--force"})
+
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(marker).NotTo(BeAnExistingFile())
+			_, err = mockRepo.GetApp("script-probe")
+			Expect(err).To(HaveOccurred())
+			stored, err := mockRepo.Get("installed-app-definition:script-probe")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored).To(BeEmpty())
+			Expect(installer.uninstallCommands).To(BeEmpty())
+		})
+
 		It("executes a stored inline definition with the install-command fallback and clears its records", func() {
 			definition := types.CrossPlatformApp{
 				Name: "inline-app",

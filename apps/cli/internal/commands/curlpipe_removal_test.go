@@ -15,6 +15,7 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -23,7 +24,7 @@ var _ = Describe("Inline curlpipe removal", func() {
 		app := types.CrossPlatformApp{Name: "neovim", Install: []types.InstallOption{{
 			Provider: "curlpipe", Config: map[string]any{"url": "https://example.com/install.sh"},
 		}}}
-		err := uninstallApplication(&cobra.Command{}, app, nil)
+		err := uninstallApplication(&cobra.Command{}, app, config.CrossPlatformSettings{}, nil)
 		var manual *sdk.ManualRemovalRequiredError
 		Expect(errors.As(err, &manual)).To(BeTrue())
 		Expect(manual.Applications).To(Equal([]string{app.Name}))
@@ -49,10 +50,42 @@ var _ = Describe("Inline curlpipe removal", func() {
 		}}}
 		cmd := &cobra.Command{}
 		cmd.SetContext(context.Background())
-		Expect(uninstallApplication(cmd, app, nil)).To(Succeed())
+		Expect(uninstallApplication(cmd, app, config.CrossPlatformSettings{}, nil)).To(Succeed())
 		contents, err := os.ReadFile(marker)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(contents)).To(Equal("removed"))
+	})
+
+	It("runs a script option's uninstall command in the CLI's own shell (#1044)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("script options run in POSIX sh")
+		}
+		marker := filepath.Join(GinkgoT().TempDir(), "script-probe-marker")
+		Expect(os.WriteFile(marker, []byte("SCRIPT-RAN"), 0600)).To(Succeed())
+		app := types.CrossPlatformApp{Name: "script-probe", Install: []types.InstallOption{{
+			Provider: "script", Platforms: []string{runtime.GOOS},
+			Config: map[string]any{"options": map[string]any{
+				"command":           fmt.Sprintf("echo SCRIPT-RAN > '%s'", marker),
+				"uninstall_command": fmt.Sprintf("rm -f '%s'", marker),
+			}},
+		}}}
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		Expect(uninstallApplication(cmd, app, config.CrossPlatformSettings{}, nil)).To(Succeed())
+		Expect(marker).NotTo(BeAnExistingFile())
+	})
+
+	It("requires manual removal for a script option with no uninstall command (#1044)", func() {
+		app := types.CrossPlatformApp{Name: "script-probe", Install: []types.InstallOption{{
+			Provider: "script", Platforms: []string{runtime.GOOS},
+			Config: map[string]any{"options": map[string]any{"command": "true"}},
+		}}}
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		err := uninstallApplication(cmd, app, config.CrossPlatformSettings{}, nil)
+		var manual *sdk.ManualRemovalRequiredError
+		Expect(errors.As(err, &manual)).To(BeTrue())
+		Expect(manual.Applications).To(Equal([]string{"script-probe"}))
 	})
 
 	It("honors the caller's cancellation before running the uninstall command", func() {
@@ -67,7 +100,7 @@ var _ = Describe("Inline curlpipe removal", func() {
 		cancel()
 		cmd := &cobra.Command{}
 		cmd.SetContext(ctx)
-		err := uninstallApplication(cmd, app, nil)
+		err := uninstallApplication(cmd, app, config.CrossPlatformSettings{}, nil)
 		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 		Expect(marker).NotTo(BeAnExistingFile())
 	})

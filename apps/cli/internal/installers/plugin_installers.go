@@ -1301,6 +1301,18 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 	return nil
 }
 
+// RunScriptCommand runs a script option's shell command, such as its
+// uninstall_command, in the CLI's own shell under the configured command
+// policy, as InstallApp runs its install command.
+func RunScriptCommand(ctx context.Context, settings config.CrossPlatformSettings, appName, command string) error {
+	validator, err := settings.GetCommandValidator()
+	if err != nil {
+		return err
+	}
+	policy := utils.InstallHookPolicy{Validator: validator, AppName: appName}
+	return runInstallCommands(ctx, []types.InstallCommand{{Shell: command}}, policy)
+}
+
 func runInstallCommands(ctx context.Context, commands []types.InstallCommand, policies ...utils.InstallHookPolicy) error {
 	if len(commands) == 0 {
 		return nil
