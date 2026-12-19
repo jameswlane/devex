@@ -511,13 +511,12 @@ devex config edit applications && devex install
 
 <Tabs items={['Permission Errors', 'Network Issues', 'Dependency Conflicts', 'Space Issues']}>
   <Tab value="Permission Errors">
+    In interactive mode, DevEx prompts for `sudo` when an application needs elevation. In non-interactive runs (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, or CI), DevEx checks sudo credentials without prompting before each application that needs elevation and never prompts for a password. If credentials are not cached, that application fails before any of its own install steps run, with ``sudo authorization failed or cancelled: sudo authorization expired; run `sudo -v` and retry``. Run `sudo -v` first so credentials are cached; running as root skips the check.
+
     ```bash
-    # DevEx will prompt for sudo when needed
-    # If you get permission errors:
-    
-    # Check sudo access
+    # Cache sudo credentials before a non-interactive Linux install
     sudo -v
-    
+
     # Fix common permission issues
     sudo chown -R $USER:$USER ~/.local/share/devex
     sudo chmod 755 /usr/local/bin
@@ -571,7 +570,10 @@ DevEx ships an [Agent Skill](https://agentskills.io) for coding agents at
 It teaches the safe workflow: discover with `devex list available --format json`,
 preview with `devex install APP --dry-run`, get the user's approval, then run
 `devex install APP --non-interactive`. Removals follow the same preview-then-approve
-pattern. Every command in the skill is tested against the CLI's real command tree.
+pattern. On Linux, non-interactive installs never prompt for a password, so run `sudo -v`
+first when installing an application that needs elevation (see
+[non-interactive installs](/docs/cli-reference/non-interactive)). Every command in the
+skill is tested against the CLI's real command tree.
 
 ## Related Commands
 
