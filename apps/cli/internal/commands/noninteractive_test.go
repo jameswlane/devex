@@ -80,7 +80,7 @@ var _ = Describe("Non-interactive application commands", func() {
 			installed = append(installed, a.Name)
 			return nil
 		}
-		uninstallApplication = func(_ *cobra.Command, a types.CrossPlatformApp, _ types.Repository) error {
+		uninstallApplication = func(_ *cobra.Command, a types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
 			removed = append(removed, a.Name)
 			return nil
 		}
