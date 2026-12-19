@@ -47,10 +47,10 @@ var _ = Describe("Curlpipe install authorization", func() {
 			Skip("root and macOS do not use the sudo pre-authorization")
 		}
 		recorder := sdktest.NewRecorder(GinkgoT())
-		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
+		recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
 		err := AuthorizeInstallation(context.Background(), curlpipe("", map[string]any{"url": "https://example.com/install.sh"}), false)
 		Expect(errors.Is(err, ErrSudoAuthorization)).To(BeTrue())
-		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "-v"}}}))
+		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "true"}}}))
 	})
 })
 
@@ -65,7 +65,7 @@ var _ = Describe("Noninteractive installer authorization", func() {
 		if os.Geteuid() == 0 {
 			Skip("root does not require sudo authorization")
 		}
-		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1})
+		recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{ExitCode: 1})
 		stdin, err := os.Open(os.DevNull)
 		Expect(err).NotTo(HaveOccurred())
 		originalStdin := os.Stdin
@@ -79,7 +79,6 @@ var _ = Describe("Noninteractive installer authorization", func() {
 	It("fails promptly with guidance when credentials are missing without prompting", func() {
 		recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{ExitCode: 1})
 		recorder.Script("sudo", []string{"-n", "--", "apt-get", "update"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
-		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1})
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		err := installer.executeCommandStream(ctx, "sudo -n apt-get update")
@@ -106,7 +105,7 @@ var _ = Describe("Noninteractive installer authorization", func() {
 		GinkgoT().Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(bash))
 		recorder.Script("sudo", []string{"-n", "-n", "apt-get", "update"}, sdktest.Response{ExitCode: 1})
 		recorder.Script("sudo", []string{"-n", "apt-get", "update"}, sdktest.Response{ExitCode: 1})
-		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1})
+		recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{ExitCode: 1})
 		err = installer.executeCommandStream(context.Background(), "echo ready | sudo apt-get update")
 		Expect(err).To(MatchError(ContainSubstring("sudo authorization expired")))
 		// The recorded fake, not the host's sudo, must have handled the pipeline.
