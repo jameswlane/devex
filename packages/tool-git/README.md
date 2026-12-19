@@ -4,121 +4,124 @@
 [![License](https://img.shields.io/github/license/jameswlane/devex)](../../../LICENSE)
 [![Git](https://img.shields.io/badge/Git-Version%20Control-F05032?logo=git)](https://git-scm.com/)
 
-Git version control system configuration plugin for DevEx. Provides comprehensive Git setup, configuration management, and credential handling for development workflows.
+Git version control system configuration plugin for DevEx. Owns global Git identity, aliases, pull settings, global excludes inspection, status reporting, and optional Linux SSH key setup over DevEx plugin protocol v2.
 
 ## 🚀 Features
 
-- **⚙️ Configuration Management**: Complete Git configuration setup and management
-- **🔐 Credential Handling**: SSH keys, GPG signing, and credential storage
-- **🌿 Workflow Optimization**: Branch management, aliases, and hooks setup
-- **🛡️ Security**: GPG commit signing and verification setup
-- **🔄 Repository Management**: Clone, initialize, and configure repositories
-- **📊 Performance**: Git performance optimization and large repository handling
+- **⚙️ Identity & Settings**: Read and update global `user.name` and `user.email` with undo records; apply missing aliases and pull settings (`pull.rebase`, `pull.ff`) without overwriting existing values
+- **🌿 Aliases & Defaults**: Install custom aliases or opt into recommended aliases and global settings with `--defaults`
+- **🔐 Explicit SSH Setup (Linux)**: Preview and generate an unencrypted Ed25519 key pair or display an existing public key without touching SSH or Git config
+- **📊 Inspection & Previews**: Check `core.excludesfile`, inspect Git status, publish `item` and `settings` JSON Schemas, and preview planned changes with `describe`
 
-## 📦 Supported Operations
+## 📦 Supported Commands
 
-### Configuration
-- **User Setup**: Name, email, and global preferences
-- **Aliases**: Useful Git command shortcuts and workflows
-- **Editor Integration**: Configure default editor and merge tools
-- **Credential Storage**: SSH keys, GPG keys, and credential managers
-- **Hooks**: Pre-commit, post-commit, and other Git hooks
-
-### Security Features  
-- **SSH Key Management**: Generate, configure, and manage SSH keys
-- **GPG Signing**: Set up commit and tag signing with GPG
-- **Credential Storage**: Secure credential caching and storage
-- **Repository Verification**: Signature verification and security checks
+- `identity get` / `identity set [--name=NAME] [--email=EMAIL]` — read or update global `user.name` and `user.email`; `identity get` prints `key: value` lines (`(unset)` when unset) and returns `name`, `email`, `name_set`, and `email_set` in protocol result data; `identity set` returns `{changes, undo}` in protocol result data (prints nothing under `devex plugin run` and does not add to `devex undo` history)
+- `excludes-file` — print `core.excludesfile: <path>` (or `(unset)`)
+- `setup [--name=NAME] [--email=EMAIL] [--defaults]` — set `user.name`/`user.email` when given, apply missing configured aliases and pull settings (`pull.rebase`, `pull.ff`), and optionally apply `--defaults`; its `{changes, undo}` protocol result data covers only the missing configured aliases and pull settings it created (use `identity set` for identity undo records)
+- `config [--name=NAME] [--email=EMAIL] [--defaults]` — configure global `user.name` and `user.email`, plus missing recommended settings when `--defaults` is set
+- `aliases [--defaults | --alias=NAME --command=CMD]` — set custom aliases (overwriting existing values) or, when no custom aliases are configured, install missing recommended aliases with `--defaults`
+- `ssh --mode=generate|existing --path=/abs/path [--apply]` — preview/generate an Ed25519 key pair or display an existing public key (Linux only)
+- `status` — display Git version, user config, key settings, and configured alias count
+- `is-installed` — report whether `git` is installed
+- `schema` / `describe <command>` — emit item and settings JSON Schemas or preview planned changes
 
 ## 🚀 Quick Start
 
 ```bash
+# Read global Git identity (prints user.name and user.email lines)
+devex plugin run tool-git identity get
+
+# Update global Git identity
+devex plugin run tool-git identity set --name="Your Name" --email="your@email.com"
+
+# Read global core.excludesfile path
+devex plugin run tool-git excludes-file
+
 # Configure only the Git identity
 devex plugin run tool-git config --name="Your Name" --email="your@email.com"
 
 # Also apply recommended settings that are not already configured
 devex plugin run tool-git config --name="Your Name" --email="your@email.com" --defaults
 
-# Generate and configure SSH key
+# Preview SSH key generation (Linux), then add --apply to consent to an unencrypted key
 devex plugin run tool-git ssh --mode=generate --path="$HOME/.ssh/id_devex"
-# Review the preview, then add --apply to consent to an unencrypted key
 
 # Install recommended aliases that are not already configured
+# (only when no custom aliases are configured in plugins.tool-git.aliases)
 devex plugin run tool-git aliases --defaults
 
 # Show Git configuration status
 devex plugin run tool-git status
-
-# Read global Git identity
-devex plugin run tool-git identity get
 ```
 
-`config` and the setup protocol change only `user.name` and `user.email` by
-default. Their `--defaults` flag opts into the nine recommended settings, and
-`aliases --defaults` opts into the recommended aliases. Every opt-in checks
-each global key first, reports whether it was set or kept, and never overwrites
-an existing value. DevEx CLI setup does not pass `--defaults`.
+`config` changes only `user.name` and `user.email` by default. `setup` sets
+`user.name` and `user.email` when provided and applies missing `aliases` and
+`settings.pull.rebase` / `settings.pull.fast_forward` from settings (keeping
+existing global values). Its `{changes, undo}` protocol result data covers only
+the missing configured aliases and pull settings it created; use `identity set`
+for identity undo records. Passing `--defaults` to `config` or `setup` opts into
+the nine recommended settings without overwriting existing values.
+`aliases --defaults` installs missing recommended aliases without overwriting
+existing values only when no custom aliases are configured; if custom aliases
+are provided via `--alias`/`--command` or `plugins.tool-git.aliases`, those
+custom aliases take precedence, are set as given (overwriting existing values),
+and the recommended aliases are not applied. `devex setup` uses `identity set`
+for `user.name`/`user.email` and `setup` for `system/git.yaml` aliases and pull
+settings, and does not pass `--defaults`. For Git changes, only `devex setup`
+records an undoable operation in `devex undo` history; running `tool-git` commands via
+`devex plugin run` does not add to `devex undo` history.
 
 ## 🔧 Configuration
 
-### Git Configuration
+### Shared Git settings (`system/git.yaml`)
+
+`devex setup` reads shared Git defaults from `system/git.yaml` (under
+`$DEVEX_DATA_DIR/config/system/git.yaml` or `$DEVEX_CONFIG_DIR/config/system/git.yaml`):
+
 ```yaml
-# ~/.devex/tool-git.yaml
-git:
-  user:
-    name: "Your Name"
-    email: "your@email.com"
-    
-  core:
-    editor: "code --wait"
-    autocrlf: false
-    filemode: true
-    
-  aliases:
-    st: "status -s"
-    co: "checkout"
-    br: "branch"
-    ci: "commit"
-    unstage: "reset HEAD --"
-    
-  signing:
-    enabled: true
-    key_id: "your-gpg-key-id"
-    
-  credential:
-    helper: "manager-core"
-    
-  hooks:
-    pre_commit: true
-    commit_msg: true
-    pre_push: true
+name: "Your Name"       # optional default when global user.name is unset
+email: "your@email.com" # optional default when global user.email is unset
+aliases:
+  co: checkout
+  br: branch
+  ci: commit
+  st: status
+settings:
+  pull:
+    rebase: true
+    fast_forward: false
 ```
 
-### SSH Configuration
+`settings.pull.rebase` maps to `pull.rebase` and `settings.pull.fast_forward`
+maps to `pull.ff`. `devex setup` applies only missing aliases and pull settings
+(keeping existing global values). Alias names must match `^[a-zA-Z][a-zA-Z0-9-]*$`
+and commands cannot start with `!` or contain shell metacharacters.
+
+### Plugin settings (`plugins.yaml`)
+
+`tool-git` declares `item` and `settings` JSON Schemas (`devex plugin schema tool-git`)
+and rejects unknown settings keys. Persistent plugin settings live under
+`plugins.tool-git` in `$DEVEX_CONFIG_DIR/config/plugins.yaml`:
+
 ```yaml
-ssh:
-  key_type: "ed25519"
-  key_file: "~/.ssh/id_ed25519"
-  hosts:
-    - hostname: "github.com"
-      user: "git"
-      identity_file: "~/.ssh/id_ed25519"
-    - hostname: "gitlab.com"
-      user: "git"
-      identity_file: "~/.ssh/id_ed25519"
+plugins:
+  tool-git:
+    aliases:
+      co: checkout
+      st: status
+    settings:
+      pull:
+        rebase: true
 ```
 
 ## 🧪 Testing
 
 ```bash
-# Test Git configuration
-go test -run TestGitConfig
+# Run the plugin test suite
+go test -v ./...
 
-# Test SSH key generation
-go test -run TestSSHKeyManagement
-
-# Test GPG setup
-go test -run TestGPGSigning
+# Or with Task
+task test
 ```
 
 ## 🚀 Platform Support

@@ -24,9 +24,15 @@ Use these rules when reviewing application YAML and plugins:
 4. Check whether an app is already installed; skip it and report the skip.
 5. Back up user files and settings before writing, and record restoration data
    for undo. Use managed shell actions and backed-up config-file handling.
-   Setup snapshots the managed rc blocks, the global Git identity and every
-   desktop key in the accepted plan before changing them, then records one
-   `setup` undo operation (`internal/setupundo`). Desktop plans must use
+   Setup snapshots the managed rc blocks and every desktop key in the accepted
+   plan before changing them, collects `git-config` undo records returned by
+   `tool-git` (`identity set` for global `user.name`/`user.email` and `setup`
+   for missing `system/git.yaml` aliases and pull settings), and records one
+   `setup` undo operation (`internal/setupundo`). `devex undo` restores each
+   `git-config` record through the installed `tool-git` plugin: it removes a
+   setup-created alias or pull setting only when its single value still matches
+   what setup wrote, skips one already removed, preserves a changed single
+   value, and fails if a key now has several values. Desktop plans must use
    `gsettings set SCHEMA KEY VALUE` or `kwriteconfig5 --file F --group G --key K
    VALUE` records; setup reports any other command as not undoable.
 6. Report installed, skipped and failed items accurately. Propagate failures;

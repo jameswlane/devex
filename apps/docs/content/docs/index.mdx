@@ -24,7 +24,7 @@ DevEx uses four main configuration files:
   <Card title="applications.yaml" href="#applications-configuration" />
   <Card title="environment.yaml" href="#environment-configuration" />
   <Card title="desktop.yaml" href="#desktop-configuration" />
-  <Card title="system.yaml" href="#system-configuration" />
+  <Card title="system/" href="#system-configuration" />
 </Cards>
 
 ---
@@ -245,67 +245,45 @@ desktop_environments:
 
 ## System Configuration
 
-**File**: `system.yaml`  
-**Purpose**: Git configuration, SSH settings, and terminal preferences
+**Directory**: `system/` (`system/git.yaml`, `system/global.yaml`, optional `system/ssh.yaml` and `system/terminal.yaml`)
+
+**Purpose**: Shared Git defaults, global theme, SSH, and terminal settings
 
 ### Structure
 
 ```yaml
-git:
-  user:
-    name: "Your Name"
-    email: "your.email@example.com"
-  
-  aliases:
-    co: "checkout"
-    br: "branch"
-    ci: "commit"
-    st: "status"
-    unstage: "reset HEAD --"
-    last: "log -1 HEAD"
-    visual: "!gitk"
-  
-  settings:
-    - key: "core.editor"
-      value: "nvim"
-    - key: "init.defaultBranch"
-      value: "main"
-    - key: "pull.rebase"
-      value: "false"
+# system/git.yaml
+name: "Your Name"       # Optional default when global user.name is unset
+email: "your.email@example.com" # Optional default when global user.email is unset
+aliases:
+  co: "checkout"
+  br: "branch"
+  ci: "commit"
+  st: "status"
+settings:
+  pull:
+    rebase: true
+    fast_forward: false # Optional; maps to pull.ff
+```
 
-ssh:
-  config:
-    - host: "github.com"
-      hostname: "github.com"
-      user: "git"
-      identity_file: "~/.ssh/id_ed25519"
-    
-    - host: "production"
-      hostname: "prod.example.com"
-      user: "deploy"
-      port: 2222
-
-terminal:
-  default: "gnome-terminal"
-  profiles:
-    - name: "Development"
-      background_color: "#1e1e1e"
-      foreground_color: "#d4d4d4"
-      font: "JetBrains Mono 12"
+```yaml
+# system/global.yaml
+global_theme: "Tokyo Night"
 ```
 
 ### Git Configuration
 
-DevEx automatically configures Git with:
-- **User information**: Name and email
-- **Useful aliases**: Common Git shortcuts
-- **Best practices**: Default branch, pull behavior, editor settings
+`devex setup` manages global Git configuration through the `tool-git` plugin:
+- **User identity**: Reads and writes global `user.name` and `user.email` via `tool-git identity get` / `identity set` (falling back to `name` and `email` in `system/git.yaml` only when unset)
+- **Aliases and pull settings**: Applies missing `aliases` and `settings.pull` (`pull.rebase`, `pull.ff`) from `system/git.yaml` via `tool-git setup`, keeping existing global values
+- **Guarded undo**: `devex undo` restores previous identity values and removes setup-created aliases and pull settings when their single value still matches what setup wrote, skips keys already removed, preserves a changed single value, and fails if a key now has several values
+
+See [System Configuration](/configuration/system#git) for full details.
 
 ### SSH Configuration
 
-- **Host configurations**: Predefined SSH connections
-- **Key management**: SSH key generation and configuration
-- **Security settings**: Proper permissions and key types
+- **Linux SSH setup**: Optional Ed25519 key generation (previewed before applying) or existing public-key selection through `tool-git ssh`
+- **Permission checks**: Requires mode `0700` on the key directory and `0600` or stricter on private keys without modifying existing SSH or Git config
 
 ---
 

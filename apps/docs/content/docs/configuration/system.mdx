@@ -20,6 +20,8 @@ system/
 `system/git.yaml` contains a Git settings object at the root:
 
 ```yaml
+name: "Your Name"       # Optional default when global user.name is unset
+email: "you@example.com" # Optional default when global user.email is unset
 aliases:
   co: checkout
   br: branch
@@ -28,9 +30,17 @@ aliases:
 settings:
   pull:
     rebase: true
+    fast_forward: false # Optional; maps to pull.ff
 ```
 
 The loader also accepts a YAML list of Git settings objects in this file. Do not add a `git:` wrapper inside `system/git.yaml`.
+
+`devex setup` reads and writes global Git configuration through the `tool-git` plugin:
+
+- **`name` and `email`** supply default values when global `user.name` or `user.email` is unset (existing global values and `--git-name`/`--git-email` or `setup.git.name`/`setup.git.email` take precedence).
+- **`aliases`** and **`settings.pull`** (`rebase` -> `pull.rebase`, `fast_forward` -> `pull.ff`) are applied only when the corresponding global key is unset; existing global values are kept. Alias names must match `^[a-zA-Z][a-zA-Z0-9-]*$` and commands cannot start with `!` or contain shell metacharacters.
+- The setup Confirmation screen lists both the planned Git identity and applying missing aliases and pull settings from `system/git.yaml`.
+- `devex undo` restores previous global `user.name`/`user.email` values and removes setup-created aliases and pull settings through `tool-git` when they still match what setup wrote, skipping already-removed keys, preserving a changed single value, and failing if a key now has several values.
 
 ## Global theme
 

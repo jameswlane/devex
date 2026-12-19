@@ -187,15 +187,16 @@ If you prefer manual control over the installation process:
   <Step>
     ### Configure Your Environment
     
-    Set up personal configurations:
+    Run `devex setup` to configure your global Git identity and apply missing Git aliases and pull settings from `system/git.yaml` through the `tool-git` plugin (existing values are kept), or set your identity directly with `tool-git`:
     
     ```bash
-    # Configure Git (required for development)
-    git config --global user.name "Your Name"
-    git config --global user.email "your.email@example.com"
-    
-    # Apply system configurations
-    devex system configure
+    # Guided setup (manages Git identity, missing system/git.yaml aliases/pull settings, and shell)
+    devex setup
+
+    # Or manage global Git identity directly via tool-git
+    devex plugin install tool-git
+    devex plugin run tool-git identity set --name="Your Name" --email="your.email@example.com"
+    devex plugin run tool-git identity get
     ```
   </Step>
 </Steps>
@@ -211,7 +212,7 @@ DevEx uses four main configuration files:
 | `applications.yaml` | Defines installable software | `~/.local/share/devex/config/` |
 | `environment.yaml` | Programming languages, fonts | `~/.local/share/devex/config/` |
 | `desktop.yaml` | Desktop themes and settings | `~/.local/share/devex/config/` |
-| `system.yaml` | Git, SSH, terminal config | `~/.local/share/devex/config/` |
+| `system/` (`system/git.yaml`, `system/global.yaml`) | Git, SSH, terminal, theme config | `~/.local/share/devex/config/` |
 
 ### Directory Structure
 
@@ -222,7 +223,9 @@ DevEx uses four main configuration files:
 │   ├── applications.yaml
 │   ├── environment.yaml
 │   ├── desktop.yaml
-│   └── system.yaml
+│   └── system/
+│       ├── git.yaml
+│       └── global.yaml
 └── assets/               # Configuration templates and files
 
 ~/.devex/                 # User overrides (optional)

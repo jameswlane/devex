@@ -303,9 +303,9 @@ read -p "Enter your full name: " fullname
 read -p "Enter your email: " email
 read -p "Enter your team (frontend/backend/devops/qa): " team
 
-# Configure Git
-git config --global user.name "$fullname"
-git config --global user.email "$email"
+# Set global Git identity through tool-git (replaces any existing name and email)
+devex plugin install tool-git
+devex plugin run tool-git identity set --name="$fullname" --email="$email"
 
 # Apply team configuration
 echo "🔧 Installing team tools..."

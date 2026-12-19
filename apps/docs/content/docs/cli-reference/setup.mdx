@@ -39,6 +39,8 @@ The setup command includes:
 | `--verbose` | `-v` | `bool` | `false` | Enable verbose output |
 | `--dry-run` | `-n` | `bool` | `false` | Show what would be installed without executing |
 | `--channel` | | `string` | | Install channel to use for applications (for example `official`, `mise`, `brew`; env `DEVEX_CHANNEL`) |
+| `--git-name` | | `string` | | Git name for automated setup, only when global `user.name` is unset (config key `setup.git.name`, env `DEVEX_SETUP_GIT_NAME`) |
+| `--git-email` | | `string` | | Git email for automated setup, only when global `user.email` is unset (config key `setup.git.email`, env `DEVEX_SETUP_GIT_EMAIL`) |
 | `--ai-agents` | | `strings` | | Optional AI coding agents to install, matched case-insensitively against catalog names (repeatable or comma-separated; config key `setup.ai_agents.apps`, env `DEVEX_SETUP_AI_AGENTS_APPS`) |
 | `--ai-agents-preset` | | `string` | | Permission preset written to a new `agents.yaml` (`balanced` or `strict`; omitted leaves permission modes unchanged; config key `setup.ai_agents.preset`, env `DEVEX_SETUP_AI_AGENTS_PRESET`) |
 | `--windows-prerequisites` | | `strings` | | On Windows, fix these prerequisites without asking: `developer-mode`, `long-paths`, `powershell`, `windows-terminal` or `all` (config key `setup.windows.prerequisites`) |
@@ -147,19 +149,13 @@ The setup command includes:
   
   <Step>
     **Git Configuration**
-    
-    Set up your Git identity and preferences:
-    
-    ```
-    Full Name: [Your Name]
-    Email: [your.email@example.com]
-    
-    Git aliases will be configured:
-    ✓ git co (checkout)
-    ✓ git br (branch)  
-    ✓ git ci (commit)
-    ✓ git st (status)
-    ```
+
+    Setup reads and writes global Git configuration only through the `tool-git` plugin:
+
+    - Reads any existing global `user.name` and `user.email` via `tool-git identity get` and pre-fills the fields (falling back to `name` and `email` defaults in `system/git.yaml`). When a valid global identity is already set, setup skips this screen—except on Linux when a Git host (`stack.vcs-host`) was chosen, where it still opens so you can pick an SSH key. Otherwise, press `p` from Confirmation to edit the identity or configure a Linux SSH key.
+    - Writes changed global `user.name` and `user.email` via `tool-git identity set`, and applies missing aliases and pull settings (`pull.rebase`, `pull.ff`) from `system/git.yaml` via `tool-git setup`. Existing global values are kept.
+    - Lists the planned Git identity (marked `(existing, unchanged)` if unchanged) and `Apply missing Git aliases and pull settings from system/git.yaml. Existing values are kept.` on the Confirmation screen.
+    - In automated setup, `--git-name` / `--git-email` (or `setup.git.name` / `setup.git.email`, then `system/git.yaml`) fill only unset identity fields and never overwrite an existing global identity.
   </Step>
   
   <Step>
@@ -323,7 +319,7 @@ The setup command works with your configuration files in `~/.local/share/devex/c
     # - applications.yaml
     # - environment.yaml  
     # - desktop.yaml
-    # - system.yaml
+    # - system/git.yaml, system/global.yaml
     ```
   </Tab>
   
@@ -470,8 +466,8 @@ After setup completes:
 
 The final screen lists **What changed**: which apps were installed, already
 installed (skipped), failed, canceled or not run, the default tools you chose to
-skip, and each configuration change (shell, desktop settings, Git identity, SSH
-key, theme).
+skip, and each configuration change (shell, desktop settings, Git identity,
+aliases and pull settings, SSH key, theme).
 
 Setup also records an undo operation for the changes it makes outside DevEx's
 own configuration, and the final screen shows its ID:
@@ -495,10 +491,18 @@ Undo restores:
   Undo moves the clone to a unique sibling directory and reports the preserved
   path, so themes, plugins, and other content you added later are not deleted.
   An existing installation is never moved or removed.
-- your global Git `user.name` and `user.email`. A key that had no value before
-  is unset again. Undo uses the installed `tool-git` plugin for this and never
-  downloads plugins. If `tool-git` is missing, undo asks you to install it
-  with `devex plugin install tool-git`, or to run `devex plugin update tool-git`
+- your global Git `user.name` and `user.email`, plus any aliases and pull
+  settings (`pull.rebase`, `pull.ff`) setup created from `system/git.yaml`.
+  A `user.name` or `user.email` key that had no value before is unset again.
+  An alias or pull setting that setup created is removed only if it still has
+  the single value setup wrote: if it was already removed, undo skips it; if
+  it now has a single different value, undo keeps your value and prints
+  `Preserved global Git <key> because it changed after setup`; if it now has
+  several values, undo fails and asks you to review them with
+  `git config --global --get-all <key>` and remove unwanted entries before
+  retrying. Undo uses the installed `tool-git` plugin for this and never
+  downloads plugins. If `tool-git` is missing, undo asks you to install it with
+  `devex plugin install tool-git`, or to run `devex plugin update tool-git`
   when it is older than 0.5.0. `devex status --app git --fix` gives the same hint.
 - each GNOME (`gsettings`) or KDE (`kwriteconfig5`) setting setup changed, put
   back to its previous value. A KDE key that had no value is deleted.

@@ -101,6 +101,36 @@ writable by your user (such as a distro Node.js under `/usr`), DevEx fails with
 an actionable message telling you to configure `global_dir` or use a user-level
 Node.js runtime such as `mise`.
 
+## Git
+
+The `tool-git` plugin owns global Git identity, aliases, pull settings, global
+excludes inspection, and optional Linux SSH key setup. Inspect its `item` and
+`settings` schemas with `devex plugin schema tool-git`.
+
+```yaml
+plugins:
+  tool-git:
+    name: "Your Name"
+    email: "you@example.com"
+    aliases:
+      co: checkout
+      br: branch
+      ci: commit
+      st: status
+    settings:
+      pull:
+        rebase: true
+        fast_forward: false
+```
+
+DevEx merges this block into operational `tool-git` requests (including
+`devex plugin run tool-git ...`), excluding `schema` requests. A top-level key
+the request already carries wins: a typed flag, or the identity and the
+`system/git.yaml` aliases and pull settings that `devex setup` sends. `devex setup`
+loads shared Git defaults from [`system/git.yaml`](/configuration/system#git)
+and applies only missing aliases and pull settings (`pull.rebase`, `pull.ff`),
+keeping existing global values.
+
 ## Git hosts
 
 The `tool-github` and `tool-gitlab` plugins implement the `vcs-host` role.
