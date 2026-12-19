@@ -691,8 +691,14 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			continue
 		}
 
-		installer := getUninstallInstaller(ctx, app.InstallMethod)
-		if installer == nil && app.InstallMethod != "curlpipe" {
+		// A script option has no installer: its uninstall_command runs in the
+		// CLI's own shell, and like curlpipe it has no installed-state probe.
+		script := app.InstallMethod == "script"
+		var installer types.BaseInstaller
+		if !script {
+			installer = getUninstallInstaller(ctx, app.InstallMethod)
+		}
+		if installer == nil && app.InstallMethod != "curlpipe" && !script {
 			fmt.Printf("  %s Invalid install method: %s\n", red("❌"), app.InstallMethod)
 			failures = append(failures, fmt.Errorf("%s: invalid install method %q", app.Name, app.InstallMethod))
 			continue
@@ -704,7 +710,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		_, canRemoveItem := installer.(providerItemRemover)
 		structured := canRemoveItem && installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig)
 		var err error
-		if app.InstallMethod != "curlpipe" {
+		if app.InstallMethod != "curlpipe" && !script {
 			installed, err = probeUninstallTarget(&app, installer, structured, out)
 		}
 		if err != nil {
@@ -730,7 +736,9 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		}
 
 		var uninstallResp sdk.Response
-		if installed || structured || app.HasProviderSources() {
+		if script {
+			err = removeScriptApplication(ctx, opts.settings, app)
+		} else if installed || structured || app.HasProviderSources() {
 			uninstallResp, err = uninstallConfiguredApplication(ctx, app, installer, repo, keepData)
 		}
 		printUninstallChanges(out, uninstallResp)
