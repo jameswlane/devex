@@ -68,7 +68,7 @@ On template commands, `--non-interactive` keeps its existing meaning: fail rathe
 
 ## Sudo and privilege escalation
 
-Non-interactive `devex install` checks sudo credentials non-interactively (`sudo -n -v`) before each application whose selected install option requires elevation (system package managers, system-scope `curlpipe` installers on Linux, commands or hooks containing `sudo `, and system-scope hooks). It never prompts for a password.
+Non-interactive `devex install` checks sudo credentials non-interactively (`sudo -n true`) before each application whose selected install option requires elevation (system package managers, system-scope `curlpipe` installers on Linux, commands or hooks containing `sudo `, and system-scope hooks). It never prompts for a password.
 
 If credentials are not cached, that application fails before any of its own install steps run with:
 

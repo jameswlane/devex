@@ -63,7 +63,10 @@ func AuthorizeInstallation(ctx context.Context, apps []types.CrossPlatformApp, i
 }
 
 func authorizeSudo(ctx context.Context, interactive bool) error {
-	args := []string{"-n", "-v"}
+	// Probe what plugins run (`sudo -n CMD`). `sudo -n -v` fails under a
+	// NOPASSWD rule when another sudoers entry still requires a password
+	// (sudo's verifypw=all default, e.g. openSUSE's `ALL ALL=(ALL) ALL`).
+	args := []string{"-n", "true"}
 	if interactive && term.IsTerminal(int(os.Stdin.Fd())) {
 		args = []string{"-v"}
 	}
