@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -90,11 +92,17 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 				}, settings, getPluginBootstrap)
 			}
 
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			// Resolve names from the local cache or the bundled catalog, so
+			// status works before devex init writes a configuration. Status
+			// never contacts the registry or writes a cache.
+			if err := config.LoadCatalogOffline(ctx, settings); err != nil {
+				return fmt.Errorf("load application catalog: %w", err)
+			}
 			if !fix {
-				ctx := cmd.Context()
-				if ctx == nil {
-					ctx = context.Background()
-				}
 				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category}, probeAppInstalled)
 				if format == "json" {
 					if len(results) == 0 && err != nil && agentapi.APIError(err).Category != "not_found" {
@@ -120,13 +128,14 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 					fmt.Fprintln(cmd.OutOrStdout(), "No applications to check")
 				} else {
 					outputTable(results, verbose)
+					printMissingPluginHints(cmd.ErrOrStderr(), results)
 				}
 				return err
 			}
 			if format == "json" {
 				return writeAPIJSON(cmd, nil, &agentapi.Error{Category: "invalid_request", Message: "--fix is not supported with JSON inspection"})
 			}
-			return runStatus(repo, settings, apps, all, category, format, verbose, fix)
+			return runStatus(cmd.ErrOrStderr(), repo, settings, apps, all, category, format, verbose, fix)
 		},
 	}
 
@@ -148,7 +157,7 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 	return cmd
 }
 
-func runStatus(repo types.Repository, settings config.CrossPlatformSettings, apps []string, all bool, category string, format string, verbose bool, fix bool) error {
+func runStatus(errOut io.Writer, repo types.Repository, settings config.CrossPlatformSettings, apps []string, all bool, category string, format string, verbose bool, fix bool) error {
 	ctx := context.Background()
 
 	// Resolve applications defined by --config exactly as install does, so
@@ -247,6 +256,9 @@ func runStatus(repo types.Repository, settings config.CrossPlatformSettings, app
 
 	if err := outputResults(results, format, verbose); err != nil {
 		return err
+	}
+	if format == "table" || format == "" {
+		printMissingPluginHints(errOut, results)
 	}
 
 	// Exit non-zero when any application is in an error state so scripts and
@@ -397,6 +409,31 @@ func probeAppInstalled(ctx context.Context, app types.AppConfig) (bool, error) {
 	return installer.IsInstalled(app.PackageQueryCommand())
 }
 
+// pluginUnavailableIssue starts the issue --fix reports when a check cannot
+// load the package-manager plugin it needs.
+const pluginUnavailableIssue = "Package-manager plugin unavailable: "
+
+// printMissingPluginHints tells the user how to install the package-manager
+// plugin a status check needed but could not load, such as on a profile where
+// devex init or install has not downloaded any plugins yet.
+func printMissingPluginHints(w io.Writer, results []status.AppStatus) {
+	seen := map[string]bool{}
+	for _, result := range results {
+		if result.InstallMethod == "" || seen[result.InstallMethod] {
+			continue
+		}
+		for _, issue := range result.Issues {
+			if issue != "plugin_unavailable" && !strings.HasPrefix(issue, pluginUnavailableIssue) {
+				continue
+			}
+			seen[result.InstallMethod] = true
+			plugin := providers.PluginPrefix + result.InstallMethod
+			fmt.Fprintf(w, "Hint: DevEx needs the %s plugin to check %s applications; install it with 'devex plugin install %s' and run status again.\n", plugin, result.InstallMethod, plugin)
+			break
+		}
+	}
+}
+
 func noInstalledCheckMessage(method string) string {
 	return fmt.Sprintf("Install method %q has no installed-state check and the application declares no installed_binary", method)
 }
@@ -423,6 +460,11 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, settings config.C
 	if errors.As(err, &unchecked) && unchecked.Category == "unsupported" {
 		appStatus.Status = "unknown"
 		appStatus.Issues = append(appStatus.Issues, unchecked.Message)
+		return appStatus
+	}
+	if errors.As(err, &unchecked) && unchecked.Category == "plugin_unavailable" {
+		appStatus.Status = "error"
+		appStatus.Issues = append(appStatus.Issues, pluginUnavailableIssue+unchecked.Message)
 		return appStatus
 	}
 	if err != nil {
