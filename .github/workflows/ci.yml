@@ -104,6 +104,9 @@ jobs:
               - 'scripts/turbo/**'
               - 'packages/turbo-next/**'
               - 'apps/registry/**'
+              # The registry tests check every plugin manifest against the release contract.
+              - 'packages/*/metadata.yaml'
+              - 'scripts/release/**'
             docs:
               - 'turbo.json'
               - 'package.json'
