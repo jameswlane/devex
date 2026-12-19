@@ -23,8 +23,12 @@ to stderr. Empty discovery and status results are `[]`. Unknown status names
 return an array containing any known results and exit nonzero. A failed probe
 preserves other results and exits nonzero. Unavailable local plugin runtimes
 produce `unknown` status; inspection never downloads or bootstraps a plugin.
-Read status checks installation presence; lifecycle health checks and repair
-remain explicit operations. `--fix` cannot be combined with JSON inspection.
+For installed applications, `devex status --format json` also runs health,
+file-integrity, dependency, PATH, service, configuration, and security checks
+and includes their diagnostics (`issues`, `version`, `in_path`, `config_valid`,
+`health_check`, `uninstall_info`), without repairing anything or downloading
+plugins. Repairs remain explicit operations, and `--fix` cannot be combined
+with JSON inspection.
 
 Other service failures use the error object below. Consumers must check the
 exit status as well as JSON. Validation failures return the validation result
