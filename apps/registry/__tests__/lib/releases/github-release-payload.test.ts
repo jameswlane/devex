@@ -193,6 +193,73 @@ conflicts:
 			expect(meta.conflicts).toEqual(["package-manager-dnf"]);
 		});
 
+		it("keeps well-formed item_from_operand rules like the webhook sender (#1036)", () => {
+			const meta = parseMetadataYaml(
+				`
+name: package-manager-apt
+type: package-manager
+description: APT support
+platforms:
+  darwin: {}
+item_from_operand:
+  - match: '([a-z]+/[a-z]+)/[a-z]+'
+    item:
+      packages: ["$0"]
+      tap: {name: "$1"}
+  - match: ""
+    item: {}
+  - match: x
+  - match: y
+    item:
+      when: !!timestamp 2026-01-01
+  - match: cyclic
+    item: &loop
+      self: *loop
+  - match: shared
+    item:
+      a: &shared {k: v}
+      b: *shared
+`,
+				pluginInfo,
+			);
+			expect(meta.itemFromOperand).toEqual([
+				{
+					match: "([a-z]+/[a-z]+)/[a-z]+",
+					item: { packages: ["$0"], tap: { name: "$1" } },
+				},
+				{ match: "shared", item: { a: { k: "v" }, b: { k: "v" } } },
+			]);
+		});
+
+		it("refuses item_from_operand beyond the contract's limits and keeps only its fields", () => {
+			const manifest = (rules: string) => `name: package-manager-apt
+type: package-manager
+description: APT support
+platforms:
+  darwin: {}
+item_from_operand:
+${rules}
+`;
+			const rule = (match: string) =>
+				`  - match: ${match}\n    extra: dropped\n    item: {packages: ["$0"]}`;
+			const twenty = Array.from({ length: 20 }, (_, i) => rule(`r${i}`));
+			const meta = parseMetadataYaml(manifest(twenty.join("\n")), pluginInfo);
+			expect(meta.itemFromOperand).toHaveLength(20);
+			expect(meta.itemFromOperand?.[0]).toEqual({
+				match: "r0",
+				item: { packages: ["$0"] },
+			});
+			expect(() =>
+				parseMetadataYaml(
+					manifest([...twenty, rule("r20")].join("\n")),
+					pluginInfo,
+				),
+			).toThrow("more than 20 item_from_operand rules");
+			expect(() =>
+				parseMetadataYaml(manifest(rule("x".repeat(501))), pluginInfo),
+			).toThrow("longer than 500 characters");
+		});
+
 		it("rejects empty metadata like the webhook sender", () => {
 			expect(() => parseMetadataYaml(undefined, pluginInfo)).toThrow(
 				"metadata.yaml is empty or not a mapping",

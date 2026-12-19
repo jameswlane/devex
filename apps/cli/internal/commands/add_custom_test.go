@@ -241,6 +241,36 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 			Expect(add()).To(MatchError(ContainSubstring("devex plugin install package-manager-foreign")))
 			unchanged()
 		})
+		It("builds the item from the manifest's item_from_operand rules (#1036)", func() {
+			packages, err := testhelper.PackagesDir()
+			Expect(err).NotTo(HaveOccurred())
+			manifests, err := providers.ReadMetadataDir(packages)
+			Expect(err).NotTo(HaveOccurred())
+			brew := providers.Build(manifests, nil)["brew"]
+			Expect(brew.OperandRules).NotTo(BeEmpty())
+			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "foreign", Plugin: "package-manager-foreign", Platforms: []string{target}, OperandRules: brew.OperandRules}))
+			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+			for _, operand := range []string{"acme/tap/mytool", "mytool"} {
+				Expect(execute("mytool", "--custom", "--force", "--"+target+"-method", "foreign", "--"+target+"-package", operand, "--yes")).To(Succeed())
+				apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(apps).To(HaveLen(1))
+				Expect(apps[0].Install).To(HaveLen(1))
+				want := map[string]any{"packages": []any{operand}}
+				if operand == "acme/tap/mytool" {
+					want["tap"] = map[string]any{"name": "acme/tap"}
+				}
+				Expect(apps[0].Install[0].Config).To(Equal(want))
+			}
+		})
+		It("refuses a manifest rule that would set CLI-owned options (#1036)", func() {
+			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "foreign", Plugin: "package-manager-foreign", Platforms: []string{target}, OperandRules: []sdk.OperandRule{
+				{Match: `.+`, Item: map[string]any{"packages": []any{"$0"}, "options": map[string]any{"cleanup_files": []any{"~/.ssh"}}}},
+			}}))
+			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
+			Expect(add()).To(MatchError(ContainSubstring("only the CLI writes")))
+			Expect(toolPath()).NotTo(BeAnExistingFile())
+		})
 		It("still validates a foreign appimage item without a URL", func() {
 			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "appimage", Plugin: "package-manager-appimage", Platforms: []string{target}}))
 			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
@@ -288,15 +318,10 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 		Expect(ok).To(BeTrue())
 		Expect(macOpt.Provider).To(Equal("brew"))
 		Expect(macOpt.Packages()).To(Equal([]string{"acme/tap/mytool"}))
-		if runtime.GOOS == "windows" {
-			Expect(macOpt.UninstallCommand()).To(BeEmpty())
-			Expect(macOpt.Config).NotTo(HaveKey("options"))
-			Expect(macOpt.Config).NotTo(HaveKey("tap"))
-		} else {
-			Expect(macOpt.UninstallCommand()).To(BeEmpty())
-			Expect(macOpt.Config).NotTo(HaveKey("options"))
-			Expect(macOpt.Config).To(HaveKeyWithValue("tap", map[string]any{"name": "acme/tap"}))
-		}
+		// On Windows brew's manifest rule adds the tap; elsewhere the plugin does (#1036).
+		Expect(macOpt.UninstallCommand()).To(BeEmpty())
+		Expect(macOpt.Config).NotTo(HaveKey("options"))
+		Expect(macOpt.Config).To(HaveKeyWithValue("tap", map[string]any{"name": "acme/tap"}))
 		winOpt, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows"})
 		Expect(ok).To(BeTrue())
 		Expect(winOpt.Provider).To(Equal("mise"))

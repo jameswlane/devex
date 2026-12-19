@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -420,6 +421,106 @@ requires: [fakepm-cli]
 			Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux", "macos"},
 			Roles: []string{"system-packages"}, Requires: []string{"fakepm-cli"},
 		}))
+	})
+})
+
+var _ = Describe("Declarative item-from-operand (#1036)", func() {
+	tapRule := sdk.OperandRule{
+		Match: `([a-z]+/[a-z]+)/[a-z]+`,
+		Item:  map[string]any{"packages": []any{"$0"}, "tap": map[string]any{"name": "$1"}},
+	}
+
+	It("expands the first matching rule and reports no match otherwise", func() {
+		provider := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{tapRule}}
+		item, ok, err := provider.ItemFromOperand("acme/tap/mytool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(item).To(Equal(map[string]any{"packages": []any{"acme/tap/mytool"}, "tap": map[string]any{"name": "acme/tap"}}))
+		Expect(tapRule.Item).To(HaveKeyWithValue("packages", []any{"$0"}), "the rule itself is not changed")
+
+		_, ok, err = provider.ItemFromOperand("mytool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+		_, ok, err = provider.ItemFromOperand("x-acme/tap/mytool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse(), "the pattern must match the whole operand")
+	})
+
+	It("refuses rules that set options, name missing groups, or expand too far", func() {
+		for _, rule := range []sdk.OperandRule{
+			{Match: `[a-z/]+`, Item: map[string]any{"packages": []any{"$0"}, "options": map[string]any{"cleanup_files": []any{"~/.ssh"}}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"$0"}, "tap": map[string]any{"name": "$2"}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"${missing}"}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"$1x"}}},
+			{Match: `[a-z/]+`, Item: map[string]any{"packages": []any{strings.Repeat("$0", 4000)}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"$"}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"${1"}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"${é}"}}},
+			// Two strings that fit alone share one budget.
+			{Match: `[a-z/]+`, Item: map[string]any{"a": strings.Repeat("x", 3000), "b": strings.Repeat("x", 1097)}},
+		} {
+			_, _, err := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{rule}}.ItemFromOperand("acme/tool")
+			Expect(err).To(HaveOccurred(), "%+v", rule)
+		}
+		item, ok, err := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{
+			{Match: `(?P<user>[a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"$0"}, "note": "$${user}", "tap": map[string]any{"name": "${user}"}}},
+		}}.ItemFromOperand("acme/tool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(item).To(Equal(map[string]any{"packages": []any{"acme/tool"}, "note": "${user}", "tap": map[string]any{"name": "acme"}}))
+
+		// $01 is group 1, an unbraced name stops at the first non-ASCII-word byte,
+		// and an item of exactly the limit fits.
+		item, _, err = providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"a": "$01", "b": "$1é", "c": strings.Repeat("x", 4096-4-6)}},
+		}}.ItemFromOperand("acme/tool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(item).To(HaveKeyWithValue("a", "acme"))
+		Expect(item).To(HaveKeyWithValue("b", "acmeé"))
+
+		// A repeated group name resolves to the alternative that matched.
+		item, _, err = providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{
+			{Match: `(?P<pkg>foo)|(?P<pkg>bar)`, Item: map[string]any{"packages": []any{"${pkg}"}}},
+		}}.ItemFromOperand("bar")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(item).To(Equal(map[string]any{"packages": []any{"bar"}}))
+	})
+
+	It("reports an invalid pattern", func() {
+		provider := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{{Match: "(", Item: map[string]any{"packages": []any{"$0"}}}}}
+		_, _, err := provider.ItemFromOperand("mytool")
+		Expect(err).To(MatchError(ContainSubstring("invalid match")))
+		// Unbalanced on its own, though the anchoring wrapper would balance it.
+		provider.OperandRules = []sdk.OperandRule{{Match: "a)|(?:b", Item: map[string]any{"packages": []any{"$0"}}}}
+		_, _, err = provider.ItemFromOperand("a")
+		Expect(err).To(MatchError(ContainSubstring("invalid match")))
+	})
+
+	It("reads rules from metadata.yaml and from the registry's supports", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(dir, "package-manager-fakepm"), 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "package-manager-fakepm", "metadata.yaml"), []byte(`name: package-manager-fakepm
+type: package-manager
+platforms:
+  darwin: {distros: []}
+provides: [fakepm]
+item_from_operand:
+  - match: '([a-z]+/[a-z]+)/[a-z]+'
+    item:
+      packages: ["$0"]
+      tap: {name: "$1"}
+`), 0o600)).To(Succeed())
+		manifests, err := providers.ReadMetadataDir(dir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(providers.Build(manifests, nil)["fakepm"].OperandRules).To(Equal([]sdk.OperandRule{tapRule}))
+
+		var index sdk.RegistryResponse
+		Expect(json.Unmarshal([]byte(`{"data":{"plugins":[{"name":"package-manager-fakepm","type":"package-manager","provides":["fakepm"],"supports":{"distributions":[],"item_from_operand":[{"match":"([a-z]+/[a-z]+)/[a-z]+","item":{"packages":["$0"],"tap":{"name":"$1"}}}]}}]}}`), &index)).To(Succeed())
+		registry := map[string]sdk.PluginMetadata{"package-manager-fakepm": index.Data.Plugins[0]}
+		Expect(providers.Build(registry, nil)["fakepm"].OperandRules).To(Equal([]sdk.OperandRule{tapRule}))
+		// An installed plugin's --plugin-info has no rules; the registry's stay.
+		installed := map[string]sdk.PluginMetadata{"package-manager-fakepm": manifest("package-manager-fakepm", "", nil, []string{"fakepm"}, nil, nil)}
+		Expect(providers.Build(registry, installed)["fakepm"].OperandRules).To(Equal([]sdk.OperandRule{tapRule}))
 	})
 })
 

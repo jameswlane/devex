@@ -138,6 +138,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// The release contract's limits for item_from_operand (contract.ts).
+const MAX_OPERAND_RULES = 20;
+const MAX_OPERAND_MATCH_LENGTH = 500;
+
+/** Plain JSON only: YAML tags such as !!timestamp parse to other types. */
+function isPlainJson(value: unknown, path: Set<unknown> = new Set()): boolean {
+	if (value === null || typeof value === "string" || typeof value === "boolean")
+		return true;
+	if (typeof value === "number") return Number.isFinite(value);
+	// YAML aliases can build a cycle, which is not JSON.
+	if (path.has(value)) return false;
+	path.add(value);
+	const plain = Array.isArray(value)
+		? value.every((inner) => isPlainJson(inner, path))
+		: isRecord(value) &&
+			Object.getPrototypeOf(value) === Object.prototype &&
+			Object.values(value).every((inner) => isPlainJson(inner, path));
+	path.delete(value);
+	return plain;
+}
+
 function optionalString(value: unknown): string | undefined {
 	if (value === undefined) return undefined;
 	if (typeof value !== "string") {
@@ -237,6 +258,36 @@ export function parseMetadataYaml(
 			),
 		),
 	];
+	const itemFromOperand = Array.isArray(parsed.item_from_operand)
+		? parsed.item_from_operand
+				.filter(
+					(
+						rule,
+					): rule is NonNullable<
+						ReleasePayload["metadata"]["itemFromOperand"]
+					>[number] =>
+						isRecord(rule) &&
+						typeof rule.match === "string" &&
+						rule.match !== "" &&
+						isRecord(rule.item) &&
+						isPlainJson(rule.item),
+				)
+				// Keep only the fields the contract defines.
+				.map(({ match, item }) => ({ match, item }))
+		: [];
+	// Fail the release rather than silently drop a rule an author relies on.
+	if (itemFromOperand.length > MAX_OPERAND_RULES) {
+		throw new Error(
+			`${pluginInfo.fullName}: metadata.yaml declares more than ${MAX_OPERAND_RULES} item_from_operand rules`,
+		);
+	}
+	for (const rule of itemFromOperand) {
+		if (rule.match.length > MAX_OPERAND_MATCH_LENGTH) {
+			throw new Error(
+				`${pluginInfo.fullName}: item_from_operand match is longer than ${MAX_OPERAND_MATCH_LENGTH} characters`,
+			);
+		}
+	}
 	const sdkVersion =
 		parsed.sdk_version === undefined ? undefined : String(parsed.sdk_version);
 	const apiVersion =
@@ -264,6 +315,7 @@ export function parseMetadataYaml(
 			: {}),
 		...(supports ? { supports } : {}),
 		...(distributions.length > 0 ? { distributions } : {}),
+		...(itemFromOperand.length > 0 ? { itemFromOperand } : {}),
 		...(sdkVersion !== undefined ? { sdkVersion } : {}),
 		...(apiVersion !== undefined ? { apiVersion } : {}),
 		provides: stringList(parsed.provides),

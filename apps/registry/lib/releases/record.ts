@@ -17,7 +17,8 @@ async function recordInTransaction(
 	// Serialize even the first release of a plugin. All release writers use this
 	// transaction-scoped lock so concurrent older releases cannot regress latest.
 	await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${payload.plugin}, 0))::text`;
-	const { distributions, ...payloadMetadata } = payload.metadata;
+	const { distributions, itemFromOperand, ...payloadMetadata } =
+		payload.metadata;
 	const metadata = {
 		...payloadMetadata,
 		shortName: payload.metadata.shortName ?? null,
@@ -31,6 +32,13 @@ async function recordInTransaction(
 		supports: {
 			...(payload.metadata.supports ?? {}),
 			...(distributions ? { distributions } : {}),
+			// Served as supports.item_from_operand, like distributions (#1036).
+			...(itemFromOperand
+				? {
+						// Zod checked the shape; the items are JSON from metadata.yaml.
+						item_from_operand: itemFromOperand as Prisma.InputJsonValue,
+					}
+				: {}),
 		},
 		priority: payload.metadata.priority ?? 50,
 	};

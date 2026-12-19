@@ -105,6 +105,27 @@ function shortNameFor(name, type) {
 		: undefined;
 }
 
+// The registry contract's limits for item_from_operand (contract.ts).
+const MAX_OPERAND_RULES = 20;
+const MAX_OPERAND_MATCH_LENGTH = 500;
+
+// Plain JSON only: YAML tags such as !!timestamp parse to other types.
+function isPlainJson(value, path = new Set()) {
+	if (value === null || typeof value === "string" || typeof value === "boolean")
+		return true;
+	if (typeof value === "number") return Number.isFinite(value);
+	// YAML aliases can build a cycle, which is not JSON.
+	if (path.has(value)) return false;
+	path.add(value);
+	const plain = Array.isArray(value)
+		? value.every((inner) => isPlainJson(inner, path))
+		: typeof value === "object" &&
+			Object.getPrototypeOf(value) === Object.prototype &&
+			Object.values(value).every((inner) => isPlainJson(inner, path));
+	path.delete(value);
+	return plain;
+}
+
 export function metadataFromYaml(plugin, doc, repo) {
 	if (!doc || typeof doc !== "object") {
 		throw new Error(`${plugin}: metadata.yaml is empty or not a mapping`);
@@ -138,6 +159,38 @@ export function metadataFromYaml(plugin, doc, repo) {
 		),
 	];
 
+	// Declarative item-from-operand rules, for where the plugin cannot run (#1036).
+	const itemFromOperand = Array.isArray(doc.item_from_operand)
+		? doc.item_from_operand
+				.filter(
+					(rule) =>
+						rule &&
+						typeof rule === "object" &&
+						!Array.isArray(rule) &&
+						typeof rule.match === "string" &&
+						rule.match !== "" &&
+						rule.item &&
+						typeof rule.item === "object" &&
+						!Array.isArray(rule.item) &&
+						isPlainJson(rule.item),
+				)
+				// Keep only the fields the contract defines.
+				.map(({ match, item }) => ({ match, item }))
+		: [];
+	// Fail the release rather than silently drop a rule an author relies on.
+	if (itemFromOperand.length > MAX_OPERAND_RULES) {
+		throw new Error(
+			`${plugin}: metadata.yaml declares more than ${MAX_OPERAND_RULES} item_from_operand rules`,
+		);
+	}
+	for (const rule of itemFromOperand) {
+		if (rule.match.length > MAX_OPERAND_MATCH_LENGTH) {
+			throw new Error(
+				`${plugin}: item_from_operand match is longer than ${MAX_OPERAND_MATCH_LENGTH} characters`,
+			);
+		}
+	}
+
 	const metadata = {
 		description: doc.description,
 		type: doc.type,
@@ -151,6 +204,7 @@ export function metadataFromYaml(plugin, doc, repo) {
 		priority: Number.isInteger(doc.priority) ? doc.priority : undefined,
 		supports,
 		distributions: distributions.length > 0 ? distributions : undefined,
+		itemFromOperand: itemFromOperand.length > 0 ? itemFromOperand : undefined,
 		sdkVersion:
 			doc.sdk_version === undefined ? undefined : String(doc.sdk_version),
 		apiVersion:

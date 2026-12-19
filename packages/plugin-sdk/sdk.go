@@ -540,6 +540,19 @@ func IsRoot() bool {
 // PluginSupport describes the registry's platform-specific constraints.
 type PluginSupport struct {
 	Distributions []string `json:"distributions,omitempty"`
+	// ItemFromOperand converts a package operand into a catalog item without
+	// running the plugin, for a provider whose plugin cannot run on this
+	// machine, such as brew when the author is on Windows.
+	ItemFromOperand []OperandRule `json:"item_from_operand,omitempty"`
+}
+
+// OperandRule is one declarative item-from-operand conversion from a plugin's
+// metadata.yaml. When Match, an RE2 pattern, matches the whole operand, Item
+// is the catalog item. In each string of Item, $0 is the operand, $1 or ${1}
+// a group, $name or ${name} a named group and $$ a literal $.
+type OperandRule struct {
+	Match string         `json:"match" yaml:"match"`
+	Item  map[string]any `json:"item" yaml:"item"`
 }
 
 // PluginMetadata represents plugin metadata with path and platform information

@@ -158,6 +158,30 @@ describe("recordPluginRelease", () => {
 		});
 		expect(data).not.toHaveProperty("distributions");
 	});
+	it("stores item_from_operand rules in supports, which registry.json serves (#1036)", async () => {
+		const rule = {
+			match: "([a-z]+/[a-z]+)/[a-z]+",
+			item: { packages: ["$0"], tap: { name: "$1" } },
+		};
+		await recordPluginRelease(
+			db,
+			{
+				...payload,
+				metadata: {
+					...payload.metadata,
+					supports: { install: true },
+					itemFromOperand: [rule],
+				},
+			},
+			"webhook",
+		);
+		const { data } = updatePlugin.mock.calls[0][0];
+		expect(data.supports).toEqual({
+			install: true,
+			item_from_operand: [rule],
+		});
+		expect(data).not.toHaveProperty("itemFromOperand");
+	});
 	it("retains an older release without changing latest or metadata", async () => {
 		upsertPlugin.mockResolvedValue({ ...plugin, latestVersion: "9.0.0" });
 		await expect(

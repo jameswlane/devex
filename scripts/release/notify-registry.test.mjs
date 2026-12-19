@@ -16,6 +16,7 @@ import {
 	computeSignature,
 	isPrerelease,
 	main,
+	metadataFromYaml,
 	parseTag,
 	SECRET_ENV,
 	SIGNATURE_HEADER,
@@ -221,6 +222,85 @@ describe("buildPayload from the GoReleaser snapshot fixture", () => {
 				}),
 			/built for version 0\.0\.2-next/,
 		);
+	});
+});
+
+describe("metadataFromYaml item_from_operand (#1036)", () => {
+	const base = {
+		name: "package-manager-brew",
+		type: "package-manager",
+		description: "Homebrew",
+		platforms: { darwin: {} },
+	};
+	it("passes well-formed rules through and drops malformed ones", () => {
+		const rule = {
+			match: "([a-z]+/[a-z]+)/[a-z]+",
+			item: { packages: ["$0"], tap: { name: "$1" } },
+		};
+		const metadata = metadataFromYaml(
+			"package-manager-brew",
+			{
+				...base,
+				item_from_operand: [
+					rule,
+					{ match: "", item: {} },
+					{ match: "x" },
+					["x"],
+					{ match: "y", item: { when: new Date(0) } },
+				],
+			},
+			"jameswlane/devex",
+		);
+		assert.deepEqual(metadata.itemFromOperand, [rule]);
+	});
+	it("drops cyclic items and keeps shared aliases", () => {
+		const loop = {};
+		loop.self = loop;
+		const shared = { k: "v" };
+		const metadata = metadataFromYaml(
+			"package-manager-brew",
+			{
+				...base,
+				item_from_operand: [
+					{ match: "cyclic", item: loop },
+					{ match: "shared", item: { a: shared, b: shared } },
+				],
+			},
+			"jameswlane/devex",
+		);
+		assert.deepEqual(metadata.itemFromOperand, [
+			{ match: "shared", item: { a: shared, b: shared } },
+		]);
+	});
+	it("refuses rules beyond the contract's limits and keeps only its fields", () => {
+		const rule = (match) => ({
+			match,
+			extra: "dropped",
+			item: { packages: ["$0"] },
+		});
+		const twenty = Array.from({ length: 20 }, (_, i) => rule(`r${i}`));
+		const build = (rules) =>
+			metadataFromYaml(
+				"package-manager-brew",
+				{ ...base, item_from_operand: rules },
+				"jameswlane/devex",
+			);
+		const metadata = build(twenty);
+		assert.equal(metadata.itemFromOperand.length, 20);
+		assert.deepEqual(metadata.itemFromOperand[0], {
+			match: "r0",
+			item: { packages: ["$0"] },
+		});
+		assert.throws(() => build([...twenty, rule("r20")]), /more than 20/);
+		assert.throws(() => build([rule("x".repeat(501))]), /longer than 500/);
+	});
+	it("omits the field when the manifest declares no rules", () => {
+		const metadata = metadataFromYaml(
+			"package-manager-brew",
+			base,
+			"jameswlane/devex",
+		);
+		assert.equal("itemFromOperand" in metadata, false);
 	});
 });
 
