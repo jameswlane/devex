@@ -37,6 +37,9 @@ DevEx knows none of these fields. Each plugin owns its own configuration, and
 publishes a JSON Schema describing it. DevEx reads that schema, validates your
 block against it, and sends the block to the plugin in every request.
 
+DevEx keeps every key inside a block as you wrote it. A key with a dot, such as
+`"python.compile"`, stays one key, and a key keeps its case.
+
 For Homebrew, settings `taps` only adds the tap repositories (`brew tap`); DevEx
 never trusts a whole tap for you. Under Homebrew's
 [tap trust](https://github.com/Homebrew/brew/blob/main/docs/Tap-Trust.md) model,
@@ -55,6 +58,7 @@ plugins:
   package-manager-mise:
     settings:
       experimental: true
+      "python.compile": true   # becomes MISE_PYTHON_COMPILE=true
     write_targets:
       tools: ~/work/mise.toml
     trusted_config_paths:
