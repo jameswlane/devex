@@ -85,7 +85,7 @@ plugins:
 | Setting | Meaning |
 | --- | --- |
 | `settings` | mise settings. Each key becomes `MISE_<KEY>`. A key is dot-separated parts that each start with a letter and contain only letters, digits and underscores. |
-| `write_targets.tools` | The mise config file that global tool installs, upgrades, removals and installed checks use. When placed inside a project directory, it is never treated as project config: project (`global: false`) installs write to the project's own existing config file or `<project>/mise.toml`, and refuse if that `mise.toml` is the global file. |
+| `write_targets.tools` | The mise config file that global tool installs, upgrades, removals and installed checks use. When placed inside a project directory, it is never treated as project config: project (`global: false`) installs write to the project's own existing base config file or `<project>/mise.toml`, and refuse if that `mise.toml` is the global file. |
 | `trusted_config_paths` | Paths mise trusts, passed as `MISE_TRUSTED_CONFIG_PATHS`. |
 | `shell_activation` | Set up shell activation during `ensure-installed`. Defaults to `true`. |
 

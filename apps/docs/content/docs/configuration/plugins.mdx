@@ -52,7 +52,7 @@ lists paths mise trusts, and `shell_activation: false` skips shell activation
 when the plugin installs mise. A global config file inside a project directory
 (`write_targets.tools`, `settings.global_config_file` or
 `MISE_GLOBAL_CONFIG_FILE`) is never treated as project config: project-scoped
-(`global: false`) installs write to the project's own existing config file or
+(`global: false`) installs write to the project's own existing base config file or
 `<project>/mise.toml`, and refuse if that `mise.toml` is itself the global file:
 
 ```yaml

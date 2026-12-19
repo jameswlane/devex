@@ -139,6 +139,7 @@ var _ = Describe("Tool Manager", func() {
 				Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{Args: []string{"use", "--path", base, "go@latest"}}))
 			},
 			Entry("ignores env files", ".env", true),
+			Entry("ignores TOML env files named config.toml", "config.toml", true),
 			Entry("skips idiomatic files", ".node-version", false),
 			Entry("skips conf.d fragments", ".config/mise/conf.d/a.toml", false),
 			Entry("skips folder fragments", "mise/conf.d/git/mise.toml", false),
@@ -175,16 +176,17 @@ var _ = Describe("Tool Manager", func() {
 			Expect(recorder.Calls("mise")).NotTo(ContainElement(HaveField("Args", ContainElement("use"))))
 		})
 
-		DescribeTable("suggests an upgrade if mise rejects --all-sources", func(settings main.MiseSettings) {
+		DescribeTable("suggests an upgrade if mise rejects --all-sources", func(settings main.MiseSettings, stderr string) {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			recorder.Script("mise", installedArgs(), sdktest.Response{ExitCode: 2, Stderr: "error: unexpected argument '--all-sources' found"})
+			recorder.Script("mise", installedArgs(), sdktest.Response{ExitCode: 2, Stderr: stderr})
 
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).
 				Item(localGo()).Settings(settings).Build())
 			Expect(err).To(MatchError(And(ContainSubstring("2026.2.6"), ContainSubstring("mise self-update"))))
 		},
-			Entry("default environment", main.MiseSettings{}),
-			Entry("custom environment", main.MiseSettings{Settings: map[string]any{"jobs": 2}}),
+			Entry("default environment", main.MiseSettings{}, "error: unexpected argument '--all-sources' found"),
+			Entry("custom environment", main.MiseSettings{Settings: map[string]any{"jobs": 2}}, "error: unexpected argument '--all-sources' found"),
+			Entry("colored error", main.MiseSettings{}, "error: unexpected argument '\x1b[33m--all-sources\x1b[0m' found"),
 		)
 	})
 

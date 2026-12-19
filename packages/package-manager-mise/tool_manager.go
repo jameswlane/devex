@@ -645,7 +645,8 @@ func (m *MisePlugin) installedTools(ctx context.Context, settings MiseSettings, 
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
 			message = string(exitErr.Stderr)
 		}
-		if strings.Contains(message, "unexpected argument '--all-sources'") {
+		// clap may color the flag name, so match the parts separately.
+		if strings.Contains(message, "unexpected argument") && strings.Contains(message, "--all-sources") {
 			return nil, fmt.Errorf("installed checks require mise 2026.2.6 or newer for --all-sources: upgrade mise with 'mise self-update' or your package manager: %w", err)
 		}
 		return nil, fmt.Errorf("failed to list mise tools: %w", err)

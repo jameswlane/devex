@@ -71,8 +71,12 @@ func isMiseConfig(path string) bool {
 	if filepath.Ext(name) != ".toml" {
 		return false
 	}
-	name = strings.TrimPrefix(name, ".")
-	return strings.HasPrefix(name, "mise.") || strings.HasPrefix(name, "config.") || isConfigFragment(path)
+	// mise reads config.*.toml only inside a mise or .mise directory; a bare
+	// config.toml elsewhere is an [env] _.file import.
+	if parent := filepath.Base(filepath.Dir(path)); strings.HasPrefix(name, "config.") && (parent == "mise" || parent == ".mise") {
+		return true
+	}
+	return strings.HasPrefix(strings.TrimPrefix(name, "."), "mise.") || isConfigFragment(path)
 }
 
 func isConfigFragment(path string) bool {
