@@ -38,6 +38,11 @@ var (
 // preparePackageBatch shares the TUI's batched package transactions; tests replace it.
 var preparePackageBatch = tui.PreparePackageBatch
 
+// authorizeApplicationInstall checks sudo credentials before an app's own steps,
+// as the TUI does, so a run without them fails early with ErrSudoAuthorization's
+// guidance rather than partway through (#1046); tests replace it.
+var authorizeApplicationInstall = tui.AuthorizeInstallation
+
 // nativeInstaller resolves the installer for native state queries; tests replace it.
 var nativeInstaller = installers.GetInstaller
 
@@ -203,6 +208,9 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 		if err == nil {
 			err = batch.BatchErrors[app.Name]
+		}
+		if err == nil {
+			err = authorizeApplicationInstall(appCtx, []types.CrossPlatformApp{app}, false)
 		}
 		if err == nil {
 			// Until registration finishes, a rerun must not skip this app as installed.
