@@ -224,7 +224,7 @@ devex install
 
 # Stay updated with team changes
 cd ~/.devex && git pull
-devex install --update
+devex upgrade --non-interactive
 ```
 
 ### Option 2: Configuration Templates
@@ -240,7 +240,7 @@ devex template create --name company-standard \
 devex template apply company-standard
 
 # Customize per developer needs
-devex install additional-tools --category optional
+devex install --categories "Optional Apps"
 ```
 
 ### Option 3: Layered Configuration
@@ -410,21 +410,19 @@ FROM ubuntu:22.04
 
 # Install DevEx with security considerations
 RUN apt-get update && apt-get install -y curl git unzip sudo ca-certificates
-RUN curl -fsSL https://get.devex.sh/install | bash
+RUN curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+ENV PATH="/root/.local/bin:${PATH}"
 
 # Copy team configuration
 COPY configs/ /opt/devex-config/
 
 # Install team tools
-RUN /root/.local/share/devex/bin/devex install --config /opt/devex-config/shared/applications.yaml
+RUN devex install --config /opt/devex-config/shared/applications.yaml --non-interactive
 
 # Set up development user
 RUN useradd -m -s /bin/bash developer
 USER developer
 WORKDIR /home/developer
-
-# Apply user configuration
-RUN /root/.local/share/devex/bin/devex config apply --user
 ```
 
 ## Team Policies and Standards
@@ -513,11 +511,11 @@ roles:
 Track tool usage across the team:
 
 ```bash
-# Generate team usage report
-devex report usage --team --output team-usage.json
+# Export managed applications and installed versions
+devex inventory --format json > inventory.json
 
-# Check compliance with team standards
-devex report compliance --standards configs/standards.yaml
+# Check for configuration drift (exits non-zero on drift)
+devex inventory --check
 ```
 
 ### Update Management
@@ -555,8 +553,8 @@ devex update apply --group all --after-validation
                     version: "18.17.0"  # Specific version
     ```
     ```bash
-    # Verify team alignment
-    devex report versions --team
+    # Verify installed versions and detect drift
+    devex inventory --check
     ```
   </Tab>
   
@@ -627,11 +625,12 @@ case "$1" in
   "sync")
     echo "🔄 Syncing with team configuration..."
     cd ~/.devex && git pull
-    devex install --update
+    devex upgrade --non-interactive
     ;;
   "status")
     echo "📊 Team environment status:"
-    devex report compliance --standards ~/.devex/configs/standards.yaml
+    devex status
+    devex inventory --check
     ;;
   "reset")
     echo "🔄 Resetting to team defaults..."
@@ -717,14 +716,9 @@ Track the impact of DevEx on your team:
 ### Reporting Dashboard
 
 ```bash
-# Generate team metrics
-devex metrics generate --team --period monthly
-
-# Key metrics to track:
-# - Setup time (average minutes to productive environment)
-# - Issue resolution (setup-related support tickets)
-# - Compliance rate (% using standard tools)
-# - Update adoption (% on latest configurations)
+# Inspect installation cache metrics and audit events
+devex cache metrics --no-tui
+devex runs audit --format json
 ```
 
 <Cards>

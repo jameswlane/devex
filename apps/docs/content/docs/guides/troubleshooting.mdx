@@ -19,19 +19,13 @@ When encountering issues, start with these diagnostic commands:
 ```bash
 # Check DevEx status and version
 devex --version
-devex status
+devex status --verbose
 
 # Validate configuration
-devex config validate
+devex config validate --strict
 
-# Check system requirements
-devex system check
-
-# Generate diagnostic report
-devex doctor --comprehensive
-
-# Check logs
-devex logs --level error --tail 50
+# Check for configuration drift
+devex inventory --check
 ```
 
 ## Installation Issues
@@ -172,13 +166,10 @@ When some applications install successfully but others fail:
     
     ```bash
     # Check installation status
-    devex status --detailed
-    
-    # List failed installations
-    devex list --status failed
+    devex status --verbose
     
     # Check specific application
-    devex status docker
+    devex status --app docker
     ```
   </Step>
   
@@ -186,14 +177,11 @@ When some applications install successfully but others fail:
     ### Analyze Failure Reasons
     
     ```bash
-    # View detailed logs
-    devex logs --application docker --level error
-    
-    # Check system requirements
-    devex system check --application docker
-    
     # Validate configuration
-    devex config validate --application docker
+    devex config validate --strict
+
+    # Check application status with details
+    devex status --app docker --verbose
     ```
   </Step>
   
@@ -247,18 +235,14 @@ ls -la ~/.local/share/devex/config/
 
 **Solutions:**
 ```bash
-# Reset to default configuration
-devex config reset
+# Initialize configuration directory
+devex init
 
-# Recreate configuration directory
-mkdir -p ~/.devex
-devex config init
+# Fix common validation issues
+devex config validate --fix
 
-# Fix configuration syntax
-devex config lint --fix
-
-# Use specific configuration file
-devex config apply --file /path/to/config.yaml
+# Preview installation with a specific config file
+devex install --config /path/to/config.yaml --dry-run
 ```
 
 ### Variable Resolution Issues

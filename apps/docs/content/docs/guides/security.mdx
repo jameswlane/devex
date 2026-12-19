@@ -576,14 +576,14 @@ devex data export --user-data-only
 Regular security audits:
 
 ```bash
-# Weekly security check
-devex security audit --comprehensive
+# Validate configuration strictly
+devex config validate --strict
 
-# Vulnerability scanning
-devex security scan --installed-packages
+# Export installation audit records
+devex runs audit --format json
 
-# Configuration compliance check
-devex config compliance --standard=SOC2
+# Check managed software inventory for drift
+devex inventory --check
 ```
 
 ## Community Security
@@ -606,14 +606,12 @@ If you discover security vulnerabilities:
 Stay informed about security updates:
 
 ```bash
-# Subscribe to security notifications
-devex security subscribe
+# Check for CLI updates
+devex self-update --check
 
-# Check for security updates
-devex update --security-only
-
-# Enable automatic security updates
-devex config set auto_update.security true
+# Refresh package metadata and upgrade configured apps
+devex update --non-interactive
+devex upgrade --non-interactive
 ```
 
 ## Security Checklist

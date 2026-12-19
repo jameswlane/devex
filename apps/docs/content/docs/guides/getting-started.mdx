@@ -147,11 +147,10 @@ If you prefer manual control over the installation process:
     
     ```bash
     # Initialize DevEx configuration
-    devex config init
+    devex init
     
-    # Verify configuration files
-    ls ~/.local/share/devex/config/
-    # Should show: applications.yaml, environment.yaml, desktop.yaml, system.yaml
+    # Show resolved configuration and data paths
+    devex paths
     ```
   </Step>
   
@@ -176,11 +175,11 @@ If you prefer manual control over the installation process:
     
     ```bash
     # Install all default applications
-    sudo devex install
+    devex install
     
     # Or install specific categories
-    sudo devex install --category development
-    sudo devex install --category databases
+    devex install --categories "Development Tools"
+    devex install --categories "Databases"
     ```
   </Step>
   
@@ -263,8 +262,8 @@ devex install vscode
 devex install postgresql
 
 # Install by category
-devex install --category databases
-devex install --category optional
+devex install --categories "Databases"
+devex install --categories "Optional Apps"
 ```
 
 ### Managing Your Environment
@@ -280,7 +279,7 @@ devex uninstall firefox
 devex update
 
 # Clean up cached files
-devex clean
+devex cache cleanup
 ```
 
 ## Common Use Cases
@@ -436,8 +435,8 @@ source ~/.bashrc
 ### Installation Failures
 
 ```bash
-# Check system requirements
-devex system check
+# Check installation status with details
+devex status --verbose
 
 # Validate configuration
 devex config validate

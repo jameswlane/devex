@@ -112,11 +112,11 @@ echo 'export PATH="$HOME/.local/share/devex/bin:$PATH"' >> ~/.bashrc
 ### 2. Initialize Configuration
 
 ```bash
-# Create configuration directory
-mkdir -p ~/.local/share/devex/config
+# Initialize DevEx configuration
+devex init
 
-# Download default configurations
-devex config init
+# Validate configuration files
+devex config validate
 ```
 
 ### 3. Run Setup
@@ -126,10 +126,10 @@ devex config init
 devex install --dry-run
 
 # Install default applications
-sudo devex install
+devex install
 
 # Or install specific categories
-sudo devex install --category development
+devex install --categories "Development Tools"
 ```
 
 ## Platform-Specific Instructions
@@ -224,12 +224,12 @@ jobs:
       
       - name: Install DevEx
         run: |
-          # Pin to specific version for CI reproducibility
-          wget -qO- https://get.devex.sh/install | bash
-          echo "$HOME/.local/share/devex/bin" >> $GITHUB_PATH
+          # Set DEVEX_VERSION to pin a specific release for CI reproducibility
+          curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       
       - name: Setup environment
-        run: devex install --category development
+        run: devex install --categories "Development Tools" --non-interactive
 ```
 
 ### GitLab CI

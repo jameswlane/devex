@@ -407,10 +407,8 @@ devex template apply development-env \
   --param include_databases=true \
   --param team_tools=slack,discord
 
-# Generate configuration from template
-devex template generate development-env \
-  --output ~/.devex/my-project.yaml \
-  --param primary_language=go
+# Preview a template execution plan
+devex template plan databases --answer databases=postgres,redis
 ```
 
 ## Advanced Automation
@@ -598,14 +596,14 @@ security:
 Generate compliance reports:
 
 ```bash
-# Generate security compliance report
-devex security audit --format json --output security-audit.json
+# Strict configuration validation in JSON format
+devex config validate --strict --format json > config-validation.json
 
-# Check for vulnerabilities
-devex security scan --applications --output vuln-report.json
+# Export installation audit log
+devex runs audit --format json > audit-log.json
 
-# Validate against security policies
-devex security validate --policy ~/.devex/security-policy.yaml
+# Inspect active organization installation policy
+devex policy show --format json > policy.json
 ```
 
 ## Custom Installer Development
