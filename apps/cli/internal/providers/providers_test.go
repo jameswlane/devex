@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -171,6 +172,113 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 			_, ok = providers.Lookup("fakepm")
 			Expect(ok).To(BeTrue(), "the stopped fetch was not cached as an empty index")
 			Expect(calls).To(Equal(2))
+		})
+
+		It("stops a waiter at its own deadline while another caller's fetch is blocked (#1042)", func() {
+			release := make(chan struct{})
+			started := make(chan struct{})
+			var calls int32
+			var mu sync.Mutex
+			providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) {
+				mu.Lock()
+				calls++
+				mu.Unlock()
+				close(started)
+				<-release
+				return map[string]sdk.PluginMetadata{
+					"package-manager-slowpm": manifest("package-manager-slowpm", "package-manager", []string{"linux"}, []string{"slowpm"}, nil, nil),
+				}, nil
+			})
+			DeferCleanup(func() { providers.SetIndexLoader(nil); providers.SetIndex(nil) })
+
+			first := make(chan error, 1)
+			go func() { first <- providers.Load(context.Background()) }()
+			Eventually(started).Should(BeClosed())
+
+			released := false
+			DeferCleanup(func() {
+				if !released {
+					close(release)
+				}
+			})
+
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			waiter := make(chan error, 1)
+			go func() { waiter <- providers.Load(ctx) }()
+			Eventually(waiter, 2*time.Second).Should(Receive(MatchError(context.DeadlineExceeded)), "the waiter returns at its own deadline")
+
+			lookupCtx, cancelLookup := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancelLookup()
+			restore := providers.UseContext(lookupCtx)
+			lookup := make(chan bool, 1)
+			go func() { _, ok := providers.Lookup("slowpm"); lookup <- ok }()
+			Eventually(lookup, 2*time.Second).Should(Receive(BeFalse()), "a lazy lookup also stops at its own deadline")
+			restore()
+			Consistently(first, 50*time.Millisecond).ShouldNot(Receive(), "the first fetch is still blocked")
+
+			released = true
+			close(release)
+			Eventually(first).Should(Receive(BeNil()))
+			_, ok := providers.Lookup("slowpm")
+			Expect(ok).To(BeTrue())
+			mu.Lock()
+			defer mu.Unlock()
+			Expect(calls).To(Equal(int32(1)), "the waiter did not start a second fetch")
+		})
+
+		It("does not cache a fetch started before the loader was replaced", func() {
+			release := make(chan struct{})
+			started := make(chan struct{})
+			providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) {
+				close(started)
+				<-release
+				return map[string]sdk.PluginMetadata{
+					"package-manager-stalepm": manifest("package-manager-stalepm", "package-manager", []string{"linux"}, []string{"stalepm"}, nil, nil),
+				}, nil
+			})
+			DeferCleanup(func() { providers.SetIndexLoader(nil); providers.SetIndex(nil) })
+
+			first := make(chan error, 1)
+			go func() { first <- providers.Load(context.Background()) }()
+			Eventually(started).Should(BeClosed())
+			providers.SetIndex(map[string]sdk.PluginMetadata{
+				"package-manager-freshpm": manifest("package-manager-freshpm", "package-manager", []string{"linux"}, []string{"freshpm"}, nil, nil),
+			})
+			close(release)
+			Eventually(first).Should(Receive(BeNil()))
+
+			_, fresh := providers.Lookup("freshpm")
+			_, stale := providers.Lookup("stalepm")
+			Expect(fresh).To(BeTrue())
+			Expect(stale).To(BeFalse())
+		})
+
+		It("reads the replacement loader's index when a new loader supersedes the fetch", func() {
+			release := make(chan struct{})
+			started := make(chan struct{})
+			providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) {
+				close(started)
+				<-release
+				return nil, nil
+			})
+			DeferCleanup(func() { providers.SetIndexLoader(nil); providers.SetIndex(nil) })
+
+			first := make(chan error, 1)
+			go func() { first <- providers.Load(context.Background()) }()
+			Eventually(started).Should(BeClosed())
+			var newCalls int32
+			providers.SetIndexLoader(func(context.Context) (map[string]sdk.PluginMetadata, error) {
+				atomic.AddInt32(&newCalls, 1)
+				return map[string]sdk.PluginMetadata{
+					"package-manager-newpm": manifest("package-manager-newpm", "package-manager", []string{"linux"}, []string{"newpm"}, nil, nil),
+				}, nil
+			})
+			close(release)
+			Eventually(first).Should(Receive(BeNil()))
+			Expect(atomic.LoadInt32(&newCalls)).To(Equal(int32(1)), "Load read the replacement index before returning")
+			_, ok := providers.Lookup("newpm")
+			Expect(ok).To(BeTrue())
 		})
 
 		It("reads the index once across Load and lookups", func() {
