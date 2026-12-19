@@ -345,6 +345,11 @@ var _ = Describe("Declarative item-from-operand (#1036)", func() {
 			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"${missing}"}}},
 			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"$1x"}}},
 			{Match: `[a-z/]+`, Item: map[string]any{"packages": []any{strings.Repeat("$0", 4000)}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"$"}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"${1"}}},
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"packages": []any{"${é}"}}},
+			// Two strings that fit alone share one budget.
+			{Match: `[a-z/]+`, Item: map[string]any{"a": strings.Repeat("x", 3000), "b": strings.Repeat("x", 1097)}},
 		} {
 			_, _, err := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{rule}}.ItemFromOperand("acme/tool")
 			Expect(err).To(HaveOccurred(), "%+v", rule)
@@ -355,6 +360,15 @@ var _ = Describe("Declarative item-from-operand (#1036)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ok).To(BeTrue())
 		Expect(item).To(Equal(map[string]any{"packages": []any{"acme/tool"}, "note": "${user}", "tap": map[string]any{"name": "acme"}}))
+
+		// $01 is group 1, an unbraced name stops at the first non-ASCII-word byte,
+		// and an item of exactly the limit fits.
+		item, _, err = providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{
+			{Match: `([a-z]+)/[a-z]+`, Item: map[string]any{"a": "$01", "b": "$1é", "c": strings.Repeat("x", 4096-4-6)}},
+		}}.ItemFromOperand("acme/tool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(item).To(HaveKeyWithValue("a", "acme"))
+		Expect(item).To(HaveKeyWithValue("b", "acmeé"))
 	})
 
 	It("reports an invalid pattern", func() {

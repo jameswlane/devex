@@ -548,8 +548,8 @@ type PluginSupport struct {
 
 // OperandRule is one declarative item-from-operand conversion from a plugin's
 // metadata.yaml. When Match, an RE2 pattern, matches the whole operand, Item
-// is the catalog item. Each string in Item is expanded as in
-// regexp.Regexp.Expand: $0 is the operand and $1 the first group.
+// is the catalog item. In each string of Item, $0 is the operand, $1 or ${1}
+// a group, $name or ${name} a named group and $$ a literal $.
 type OperandRule struct {
 	Match string         `json:"match" yaml:"match"`
 	Item  map[string]any `json:"item" yaml:"item"`

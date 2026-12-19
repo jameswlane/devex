@@ -139,16 +139,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Plain JSON only: YAML tags such as !!timestamp parse to other types. */
-function isPlainJson(value: unknown): boolean {
+function isPlainJson(value: unknown, path: Set<unknown> = new Set()): boolean {
 	if (value === null || typeof value === "string" || typeof value === "boolean")
 		return true;
 	if (typeof value === "number") return Number.isFinite(value);
-	if (Array.isArray(value)) return value.every(isPlainJson);
-	return (
-		isRecord(value) &&
-		Object.getPrototypeOf(value) === Object.prototype &&
-		Object.values(value).every(isPlainJson)
-	);
+	// YAML aliases can build a cycle, which is not JSON.
+	if (path.has(value)) return false;
+	path.add(value);
+	const plain = Array.isArray(value)
+		? value.every((inner) => isPlainJson(inner, path))
+		: isRecord(value) &&
+			Object.getPrototypeOf(value) === Object.prototype &&
+			Object.values(value).every((inner) => isPlainJson(inner, path));
+	path.delete(value);
+	return plain;
 }
 
 function optionalString(value: unknown): string | undefined {

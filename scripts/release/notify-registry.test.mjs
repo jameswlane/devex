@@ -253,6 +253,25 @@ describe("metadataFromYaml item_from_operand (#1036)", () => {
 		);
 		assert.deepEqual(metadata.itemFromOperand, [rule]);
 	});
+	it("drops cyclic items and keeps shared aliases", () => {
+		const loop = {};
+		loop.self = loop;
+		const shared = { k: "v" };
+		const metadata = metadataFromYaml(
+			"package-manager-brew",
+			{
+				...base,
+				item_from_operand: [
+					{ match: "cyclic", item: loop },
+					{ match: "shared", item: { a: shared, b: shared } },
+				],
+			},
+			"jameswlane/devex",
+		);
+		assert.deepEqual(metadata.itemFromOperand, [
+			{ match: "shared", item: { a: shared, b: shared } },
+		]);
+	});
 	it("omits the field when the manifest declares no rules", () => {
 		const metadata = metadataFromYaml(
 			"package-manager-brew",

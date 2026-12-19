@@ -106,16 +106,20 @@ function shortNameFor(name, type) {
 }
 
 // Plain JSON only: YAML tags such as !!timestamp parse to other types.
-function isPlainJson(value) {
+function isPlainJson(value, path = new Set()) {
 	if (value === null || typeof value === "string" || typeof value === "boolean")
 		return true;
 	if (typeof value === "number") return Number.isFinite(value);
-	if (Array.isArray(value)) return value.every(isPlainJson);
-	return (
-		typeof value === "object" &&
-		Object.getPrototypeOf(value) === Object.prototype &&
-		Object.values(value).every(isPlainJson)
-	);
+	// YAML aliases can build a cycle, which is not JSON.
+	if (path.has(value)) return false;
+	path.add(value);
+	const plain = Array.isArray(value)
+		? value.every((inner) => isPlainJson(inner, path))
+		: typeof value === "object" &&
+			Object.getPrototypeOf(value) === Object.prototype &&
+			Object.values(value).every((inner) => isPlainJson(inner, path));
+	path.delete(value);
+	return plain;
 }
 
 export function metadataFromYaml(plugin, doc, repo) {
