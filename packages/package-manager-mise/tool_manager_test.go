@@ -45,7 +45,7 @@ var _ = Describe("Tool Manager", func() {
 			GinkgoT().Setenv("MISE_NODE_VERSION", "20")
 			recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools("config.toml", "node")})
 			recorder.Script("mise", installedArgs(), sdktest.Response{
-				Stdout: `{"node":[{"version":"22.12.0","installed":true},{"version":"20.1.0","installed":true,"source":{"type":"env"}}]}`,
+				Stdout: `{"node":[{"version":"22.12.0","installed":true,"sources":[{"path":"config.toml","requested_version":"22"}]}]}`,
 			})
 
 			node := main.MiseItem{ID: "Node", Tools: []main.MiseToolSpec{{Tool: "nodejs", Version: "22"}}}
@@ -530,11 +530,75 @@ esac
 	})
 
 	Describe("is-installed", func() {
+		DescribeTable("requires the installed version to come from the requested scope (#1028 R1)",
+			func(global bool, pinned string) {
+				recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+				project := inProject(recorder)
+				projectFile := filepath.Join(project, "mise.toml")
+				globalFile := filepath.Join(filepath.Dir(project), ".config", "mise", "config.toml")
+				recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools(globalFile, "node")})
+				recorder.Script("mise", projectLookupCalls()[1].Args, sdktest.Response{Stdout: configWithTools(projectFile, "node")})
+				selected, other := projectFile, globalFile
+				use := []string{"use", "--path", project, "node@22"}
+				if global {
+					selected, other = globalFile, projectFile
+					use = []string{"use", "--global", "node@22"}
+				}
+				recorder.Script("mise", installedArgs(), sdktest.Response{
+					Stdout: fmt.Sprintf(`{"node":[
+						{"version":"%s.1.0","installed":true,"sources":[{"path":%s,"requested_version":"%s"}]},
+						{"version":"22.12.0","installed":true,"sources":[{"path":%s,"requested_version":"22"}]}
+					]}`, pinned, jsonString(selected), pinned, jsonString(other)),
+				})
+				item := main.MiseItem{ID: "Node", Global: &global, Tools: []main.MiseToolSpec{{Tool: "node", Version: "22"}}}
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled, item))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+				resp, err = sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandEnsureInstalled, item))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{Args: use}))
+			},
+			Entry("global node 20 with node 22 in a project", true, "20"),
+			Entry("project node 18 with node 22 globally", false, "18"),
+		)
+
+		It("matches aliases only against the in-scope request for a shared version", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools("config.toml", "node")})
+			recorder.Script("mise", installedArgs(), sdktest.Response{Stdout: `{"node":[
+				{"version":"22.12.0","installed":true,"sources":[
+					{"path":"other.toml","requested_version":"stable"},
+					{"path":"config.toml","requested_version":"lts-jod"}
+				]},
+				{"version":"24.0.0","installed":false,"sources":[{"path":"config.toml","requested_version":"24"}]}
+			]}`})
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled,
+				main.MiseItem{ID: "Alias", Tools: []main.MiseToolSpec{{Tool: "node", Version: "lts-jod"}}},
+				main.MiseItem{ID: "Other", Tools: []main.MiseToolSpec{{Tool: "node", Version: "stable"}}},
+				main.MiseItem{ID: "Prefix", Tools: []main.MiseToolSpec{{Tool: "node", Version: "v22"}}},
+				main.MiseItem{ID: "Missing", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}},
+			))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "Alias", Status: sdk.StatusInstalled},
+				{Item: "Other", Status: sdk.StatusNotInstalled},
+				{Item: "Prefix", Status: sdk.StatusInstalled},
+				{Item: "Missing", Status: sdk.StatusNotInstalled},
+			}))
+		})
+
 		It("checks multiple global items with one installed and one config listing", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools("config.toml", "node", "go", "npm:@google/gemini-cli")})
 			recorder.Script("mise", installedArgs(), sdktest.Response{
-				Stdout: `{"node":[{"version":"24.5.0","requested_version":"24","installed":true}],"go":[{"version":"1.26.2","requested_version":"latest","installed":true}],"npm:@google/gemini-cli":[{"version":"0.2.0","requested_version":"latest","installed":true}]}`,
+				Stdout: `{
+					"node":[{"version":"24.5.0","installed":true,"sources":[{"path":"config.toml","requested_version":"24"}]}],
+					"go":[{"version":"1.26.2","installed":true,"sources":[{"path":"config.toml","requested_version":"latest"}]}],
+					"npm:@google/gemini-cli":[{"version":"0.2.0","installed":true,"sources":[{"path":"config.toml","requested_version":"latest"}]}]
+				}`,
 			})
 
 			req := miseItemReq(sdk.CommandIsInstalled,
@@ -565,7 +629,7 @@ esac
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools("config.toml", "node", "npm:@google/gemini-cli")})
 			recorder.Script("mise", installedArgs(), sdktest.Response{
-				Stdout: `{"npm:@google/gemini-cli":[{"version":"0.2.0","requested_version":"latest","installed":true}]}`,
+				Stdout: `{"npm:@google/gemini-cli":[{"version":"0.2.0","installed":true,"sources":[{"path":"config.toml","requested_version":"latest"}]}]}`,
 			})
 			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled,
 				main.MiseItem{ID: "Gemini CLI", Tools: []main.MiseToolSpec{
@@ -583,7 +647,10 @@ esac
 			recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools("config.toml", "go")})
 			recorder.Script("mise", projectLookupCalls()[1].Args, sdktest.Response{Stdout: configWithTools(projectConfig, "node")})
 			recorder.Script("mise", installedArgs(), sdktest.Response{
-				Stdout: `{"go":[{"version":"1.26.2","installed":true}],"node":[{"version":"24.5.0","installed":true}]}`,
+				Stdout: fmt.Sprintf(`{
+					"go":[{"version":"1.26.2","installed":true,"sources":[{"path":"config.toml","requested_version":"latest"}]}],
+					"node":[{"version":"24.5.0","installed":true,"sources":[{"path":%s,"requested_version":"24"}]}]
+				}`, jsonString(projectConfig)),
 			})
 			local := false
 			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled,
@@ -667,7 +734,7 @@ func inProject(recorder *sdktest.Recorder) string {
 }
 
 func installedArgs() []string {
-	return []string{"ls", "--installed", "--json"}
+	return []string{"ls", "--installed", "--all-sources", "--json"}
 }
 
 func configWithTools(path string, tools ...string) string {

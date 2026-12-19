@@ -13,9 +13,12 @@ import (
 )
 
 type miseListEntry struct {
-	Version          string `json:"version"`
-	RequestedVersion string `json:"requested_version"`
-	Installed        bool   `json:"installed"`
+	Version   string `json:"version"`
+	Installed bool   `json:"installed"`
+	Sources   []struct {
+		Path             string `json:"path"`
+		RequestedVersion string `json:"requested_version"`
+	} `json:"sources"`
 }
 
 func (m *MisePlugin) itemGlobalConfig(item MiseItem, settings MiseSettings) bool {
@@ -577,8 +580,7 @@ func (m *MisePlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []
 }
 
 // handleIsInstalled checks whether each requested item's tools are installed
-// and pinned in the config of the item's scope, with one `mise ls --installed
-// --json` call for the whole request. When mise itself is not yet installed on the host,
+// and pinned in the config of the item's scope. When mise itself is missing,
 // every item reports not_installed with exit 0.
 func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -625,17 +627,18 @@ func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	return results, nil
 }
 
-// installedLookup checks file membership independently of the active version.
-// An installed version can satisfy a spec even if mise lists no source for it.
+// --all-sources associates each installed version with every config that
+// requests it, including shadowed pins. It also lists unrelated tracked files,
+// so specIsInstalled must match the source path against the item's scope.
 func (m *MisePlugin) installedLookup(ctx context.Context, settings MiseSettings) (func(bool, []MiseToolSpec) (bool, error), error) {
-	output, err := m.runMiseOutput(ctx, settings, nil, "ls", "--installed", "--json")
+	output, err := m.runMiseOutput(ctx, settings, globalScopeEnv(settings), "ls", "--installed", "--all-sources", "--json")
 	if err != nil {
 		return nil, fmt.Errorf("failed to list mise tools: %w", err)
 	}
 	var listed map[string][]miseListEntry
 	if strings.TrimSpace(output) != "" {
 		if err := json.Unmarshal([]byte(output), &listed); err != nil {
-			return nil, fmt.Errorf("failed to parse mise ls --installed --json output: %w", err)
+			return nil, fmt.Errorf("failed to parse mise ls --installed --all-sources --json output: %w", err)
 		}
 	}
 	pinsIn := m.pinsLookup(ctx, settings)
@@ -672,30 +675,33 @@ func lookupListedEntries[T any](listed map[string][]T, key string) []T {
 
 func specIsInstalled(listed map[string][]miseListEntry, pins pinSources, spec MiseToolSpec) bool {
 	key, err := spec.ToolKey()
-	if err != nil || len(lookupListedEntries(pins, key)) == 0 {
+	if err != nil {
 		return false
 	}
-	entries := lookupListedEntries(listed, key)
-	for _, entry := range entries {
+	paths := lookupListedEntries(pins, key)
+	for _, entry := range lookupListedEntries(listed, key) {
 		if !entry.Installed {
 			continue
 		}
-		if versionMatches(spec.Version, entry) {
-			return true
+		for _, source := range entry.Sources {
+			if versionMatches(spec.Version, source.RequestedVersion, entry.Version) &&
+				slices.ContainsFunc(paths, func(path string) bool { return samePath(path, source.Path) }) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func versionMatches(want string, entry miseListEntry) bool {
+func versionMatches(want, requested, installed string) bool {
 	if want == "" || want == "latest" || want == "lts" {
 		return true
 	}
-	if entry.RequestedVersion == want || entry.Version == want {
+	if requested == want || installed == want {
 		return true
 	}
 	cleanWant := strings.TrimPrefix(want, "v")
-	cleanHave := strings.TrimPrefix(entry.Version, "v")
+	cleanHave := strings.TrimPrefix(installed, "v")
 	if cleanHave == cleanWant || strings.HasPrefix(cleanHave, cleanWant+".") {
 		return true
 	}
