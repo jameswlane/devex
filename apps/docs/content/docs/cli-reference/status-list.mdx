@@ -25,9 +25,11 @@ devex status [flags]
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
+| `--app` | `-a` | `strings` | | Specific applications to check (repeatable or comma-separated) |
 | `--format` | `-f` | `string` | `table` | Output format (table, json, yaml, csv) |
 | `--category` | `-c` | `string` | `all` | Filter by category |
 | `--verbose` | `-v` | `bool` | `false` | Show detailed information |
+| `--fix` | | `bool` | `false` | Run extended health and file-integrity checks and attempt supported fixes (rejected with `--format json`; Git checks report issues only) |
 | `--check-updates` | `-u` | `bool` | `false` | Check for available updates |
 | `--problems-only` | `-p` | `bool` | `false` | Show only problematic installations |
 
@@ -138,6 +140,10 @@ devex status [flags]
 </Cards>
 
 `devex status` uses only plugins that are already installed: it never downloads plugins or contacts the plugin registry (`--template` runs the template's status steps, which may). It probes an application's installed state whenever its provider plugin lists the `is-installed` command in `--plugin-info` (this applies to built-in and third-party provider plugins alike). Applications whose install step uses a built-in install method (`plugin` or `script`) have no provider-level installed query and report `unknown`, not an `error`. `plugin_unavailable` (status `error`) applies only to package-manager providers whose plugin cannot be loaded (not installed, offline, or denied). `unknown` is also used for loaded provider plugins that do not advertise `is-installed`, and for items under a plugin that declares `requires-installed-binary` (such as `curlpipe`) when `installed_binary` is not set.
+
+### Git Health and Integrity Checks
+
+With `--fix` (for example `devex status --app git --fix --verbose`; `--verbose` shows each issue and hint in the table), DevEx runs application health and file-integrity checks in addition to checking installed state. `--fix` cannot be combined with `--format json` (`--fix is not supported with JSON inspection`). These checks run only after the installed-state probe reports the application as installed; if that probe fails, status reports the probe error instead. For `git`, the checks call the installed `tool-git` plugin (`identity get` for global identity health, which checks that `user.name` is set and `excludes-file` for global gitignore integrity) and require `tool-git` `0.5.0` or newer. Git checks only report issues; `--fix` does not repair Git configuration. Because `status` never downloads plugins, if `tool-git` is missing or older than `0.5.0`, the check reports an issue pointing to `devex plugin install tool-git` (or `devex plugin update tool-git`). Plain `devex status` without `--fix` checks only installed state and does not invoke `tool-git`.
 
 ### Channel Drift
 

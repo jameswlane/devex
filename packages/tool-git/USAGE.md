@@ -33,7 +33,9 @@ devex plugin run tool-git is-installed
 
 Flag values must be passed inline (`--key=value`). Bare flags mean `true`.
 
-`config` and `setup` change only `user.name` and `user.email` by default. Pass `--defaults` to apply the nine recommended global settings without overwriting existing values.
+`config` changes only `user.name` and `user.email` by default. `setup` sets `user.name` and `user.email` when given, applies missing `aliases` and `settings.pull.rebase` (`pull.rebase`) / `settings.pull.fast_forward` (`pull.ff`) from plugin settings without overwriting existing global values, and returns `{changes, undo}` in its protocol v2 result data covering only the missing configured aliases and pull settings it created (use `identity set` for identity undo records). Pass `--defaults` to either command to also apply the nine recommended global settings without overwriting existing values.
+
+In `setup`, alias names must match `^[a-zA-Z][a-zA-Z0-9-]*$` and commands cannot start with `!` or contain shell metacharacters.
 
 ```bash
 # Configure Git user name and email
@@ -78,28 +80,35 @@ git config core.sshCommand "ssh -i ~/.ssh/project_key"
 
 ## Identity Management
 
-`identity` reads or updates global `user.name` and `user.email` and returns structured undo records in its protocol v2 result data. `excludes-file` prints `core.excludesfile`.
+`identity get` prints `user.name` and `user.email` as `key: value` lines (`(unset)` when unset) and returns `name`, `email`, `name_set`, and `email_set` in protocol v2 result data. `excludes-file` prints `core.excludesfile: <path>` (or `(unset)`).
+
+`identity set` updates global `user.name` and `user.email` and returns `{changes, undo}` records in protocol v2 result data. Running `identity set` through `devex plugin run` prints nothing to the terminal and does not add entries to `devex undo` history; for Git changes, only `devex setup` records an undoable operation.
 
 ```bash
 # Read global Git identity
 devex plugin run tool-git identity get
+# user.name: Your Name
+# user.email: your.email@example.com
 
-# Update global Git identity
+# Update global Git identity (no terminal output; does not add to devex undo history)
 devex plugin run tool-git identity set --name="Your Name" --email="your.email@example.com"
 
 # Read the global excludes file path
 devex plugin run tool-git excludes-file
+# core.excludesfile: /home/you/.gitignore_global
 ```
+
+When `devex undo` calls `identity set` with a recorded undo item, it restores previous `user.name` and `user.email` values (unsetting keys that were unset before setup) and handles setup-created aliases or pull settings as follows: if a key still has the single value setup wrote, it is removed; if it was already removed, it is skipped; if it now has a single different value, `tool-git` keeps it and reports `Preserved global Git <key> because it changed after setup`; if it now has several values, undo fails and asks you to review them with `git config --global --get-all <key>` and remove unwanted entries before retrying.
 
 ## Alias Management
 
-`aliases` installs missing recommended Git aliases with `--defaults`, or sets a custom alias with `--alias=` and `--command=`.
+If custom aliases are configured (via `--alias=` / `--command=` or `plugins.tool-git.aliases`), `aliases` sets those custom aliases as given (overwriting existing values) and returns without applying the recommended set. When no custom aliases are configured, `aliases --defaults` installs missing recommended Git aliases without overwriting existing ones.
 
 ```bash
-# Install recommended aliases without overwriting existing ones
+# Install recommended aliases without overwriting existing ones (when no custom aliases are configured)
 devex plugin run tool-git aliases --defaults
 
-# Set a custom global alias
+# Set a custom global alias (overwrites any existing alias.st value)
 devex plugin run tool-git aliases --alias=st --command="status -sb"
 
 # List installed Git aliases
@@ -136,9 +145,27 @@ devex plugin schema tool-git
 devex plugin run tool-git schema
 
 # Preview planned changes as JSON without modifying Git config
+devex plugin run tool-git describe identity set --name="Your Name" --email="your.email@example.com"
+devex plugin run tool-git describe setup --name="Your Name" --email="your.email@example.com"
 devex plugin run tool-git describe config --name="Your Name" --email="your.email@example.com" --defaults
 devex plugin run tool-git describe aliases --defaults
 devex plugin run tool-git describe ssh --mode=generate --path="$HOME/.ssh/id_devex"
 ```
 
-Persistent settings for `tool-git` go under `plugins.tool-git` in `$DEVEX_CONFIG_DIR/config/plugins.yaml` (normally `~/.config/devex/config/plugins.yaml`; see [Files and directories](https://docs.devex.sh/files-and-directories) for XDG and Windows paths), validated against the schema above.
+Persistent settings for `tool-git` go under `plugins.tool-git` in `$DEVEX_CONFIG_DIR/config/plugins.yaml` (normally `~/.config/devex/config/plugins.yaml`; see [Files and directories](https://docs.devex.sh/files-and-directories) for XDG and Windows paths). Requests validate settings strictly against the `settings` schema (`name`, `email`, `aliases`, `settings.pull.rebase`, `settings.pull.fast_forward`, `defaults`, `mode`, `path`, `apply`, `alias`, `command`) and reject unknown fields:
+
+```yaml
+plugins:
+  tool-git:
+    name: "Your Name"
+    email: "your.email@example.com"
+    aliases:
+      co: checkout
+      br: branch
+      ci: commit
+      st: status
+    settings:
+      pull:
+        rebase: true
+        fast_forward: false
+```

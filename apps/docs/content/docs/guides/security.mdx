@@ -317,22 +317,27 @@ DevEx configuration files should never contain:
 - Database connection strings with credentials
 </Callout>
 
-**Use Environment Variables:**
+**Use Environment Variables and Flags Instead of Hardcoding Secrets:**
+
+```bash
+# ✅ Good: Pass sensitive or per-user values through environment variables or flags
+devex plugin install tool-git
+devex plugin run tool-git identity set --name="$GIT_NAME" --email="$GIT_EMAIL"
+```
 
 ```yaml
-# ✅ Good: Reference environment variables
-system:
-  git:
-    username: "${GIT_USERNAME}"
-    email: "${GIT_EMAIL}"
-  
-  ssh:
-    key_path: "${HOME}/.ssh/id_rsa"
+# ✅ Good: Keep only non-secret defaults in system/git.yaml
+aliases:
+  co: checkout
+  st: status
+settings:
+  pull:
+    rebase: true
 
-# ❌ Bad: Hardcoded secrets
-system:
-  api:
-    key: "sk-1234567890abcdef"  # Never do this!
+# ❌ Bad: Hardcoded secrets in configuration files
+plugins:
+  tool-github:
+    token: "ghp_1234567890abcdef"  # Never store tokens in config files!
 ```
 
 **Secure Secret Storage:**

@@ -111,16 +111,17 @@ install:
 
 ```yaml
 # config/system/git.yaml
-git:
-  global_config:
-    - key: user.name
-      value: "${GIT_USER_NAME}"
-    - key: user.email
-      value: "${GIT_USER_EMAIL}"
-    - key: init.defaultBranch
-      value: main
-    - key: pull.rebase
-      value: false
+name: "Your Name"       # optional default when global user.name is unset
+email: "you@example.com" # optional default when global user.email is unset
+aliases:
+  co: checkout
+  br: branch
+  ci: commit
+  st: status
+settings:
+  pull:
+    rebase: true
+    fast_forward: false # optional; maps to pull.ff
 ```
 
 ### Desktop Environment Configuration

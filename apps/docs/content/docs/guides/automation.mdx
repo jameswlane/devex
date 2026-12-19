@@ -890,12 +890,10 @@ data:
     devex install --category development --non-interactive
     devex install --team "$TEAM" --non-interactive
     
-    # Configure Git
+    # Set global Git identity through tool-git (replaces any existing name and email)
     echo "🔗 Configuring Git..."
-    git config --global user.name "$FULL_NAME"
-    git config --global user.email "$EMAIL"
-    git config --global core.editor "code --wait"
-    git config --global init.defaultBranch main
+    devex plugin install tool-git
+    devex plugin run tool-git identity set --name="$FULL_NAME" --email="$EMAIL"
     
     # Generate SSH key
     echo "🔐 Generating SSH key..."
