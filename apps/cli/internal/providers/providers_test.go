@@ -490,6 +490,10 @@ var _ = Describe("Declarative item-from-operand (#1036)", func() {
 		provider := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{{Match: "(", Item: map[string]any{"packages": []any{"$0"}}}}}
 		_, _, err := provider.ItemFromOperand("mytool")
 		Expect(err).To(MatchError(ContainSubstring("invalid match")))
+		// Unbalanced on its own, though the anchoring wrapper would balance it.
+		provider.OperandRules = []sdk.OperandRule{{Match: "a)|(?:b", Item: map[string]any{"packages": []any{"$0"}}}}
+		_, _, err = provider.ItemFromOperand("a")
+		Expect(err).To(MatchError(ContainSubstring("invalid match")))
 	})
 
 	It("reads rules from metadata.yaml and from the registry's supports", func() {

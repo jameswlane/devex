@@ -272,6 +272,29 @@ describe("metadataFromYaml item_from_operand (#1036)", () => {
 			{ match: "shared", item: { a: shared, b: shared } },
 		]);
 	});
+	it("keeps rules within the contract's limits and fields", () => {
+		const rules = Array.from({ length: 22 }, (_, i) => ({
+			match: `r${i}`,
+			extra: "dropped",
+			item: { packages: ["$0"] },
+		}));
+		const metadata = metadataFromYaml(
+			"package-manager-brew",
+			{
+				...base,
+				item_from_operand: [
+					{ match: "x".repeat(501), item: { packages: ["$0"] } },
+					...rules,
+				],
+			},
+			"jameswlane/devex",
+		);
+		assert.equal(metadata.itemFromOperand.length, 20);
+		assert.deepEqual(metadata.itemFromOperand[0], {
+			match: "r0",
+			item: { packages: ["$0"] },
+		});
+	});
 	it("omits the field when the manifest declares no rules", () => {
 		const metadata = metadataFromYaml(
 			"package-manager-brew",

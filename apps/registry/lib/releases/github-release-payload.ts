@@ -138,6 +138,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// The release contract's limits for item_from_operand (contract.ts).
+const MAX_OPERAND_RULES = 20;
+const MAX_OPERAND_MATCH_LENGTH = 500;
+
 /** Plain JSON only: YAML tags such as !!timestamp parse to other types. */
 function isPlainJson(value: unknown, path: Set<unknown> = new Set()): boolean {
 	if (value === null || typeof value === "string" || typeof value === "boolean")
@@ -255,18 +259,23 @@ export function parseMetadataYaml(
 		),
 	];
 	const itemFromOperand = Array.isArray(parsed.item_from_operand)
-		? parsed.item_from_operand.filter(
-				(
-					rule,
-				): rule is NonNullable<
-					ReleasePayload["metadata"]["itemFromOperand"]
-				>[number] =>
-					isRecord(rule) &&
-					typeof rule.match === "string" &&
-					rule.match !== "" &&
-					isRecord(rule.item) &&
-					isPlainJson(rule.item),
-			)
+		? parsed.item_from_operand
+				.filter(
+					(
+						rule,
+					): rule is NonNullable<
+						ReleasePayload["metadata"]["itemFromOperand"]
+					>[number] =>
+						isRecord(rule) &&
+						typeof rule.match === "string" &&
+						rule.match !== "" &&
+						rule.match.length <= MAX_OPERAND_MATCH_LENGTH &&
+						isRecord(rule.item) &&
+						isPlainJson(rule.item),
+				)
+				// Keep only the fields the contract defines, within its limits.
+				.slice(0, MAX_OPERAND_RULES)
+				.map(({ match, item }) => ({ match, item }))
 		: [];
 	const sdkVersion =
 		parsed.sdk_version === undefined ? undefined : String(parsed.sdk_version);

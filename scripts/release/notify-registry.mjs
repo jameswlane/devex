@@ -105,6 +105,10 @@ function shortNameFor(name, type) {
 		: undefined;
 }
 
+// The registry contract's limits for item_from_operand (contract.ts).
+const MAX_OPERAND_RULES = 20;
+const MAX_OPERAND_MATCH_LENGTH = 500;
+
 // Plain JSON only: YAML tags such as !!timestamp parse to other types.
 function isPlainJson(value, path = new Set()) {
 	if (value === null || typeof value === "string" || typeof value === "boolean")
@@ -157,18 +161,23 @@ export function metadataFromYaml(plugin, doc, repo) {
 
 	// Declarative item-from-operand rules, for where the plugin cannot run (#1036).
 	const itemFromOperand = Array.isArray(doc.item_from_operand)
-		? doc.item_from_operand.filter(
-				(rule) =>
-					rule &&
-					typeof rule === "object" &&
-					!Array.isArray(rule) &&
-					typeof rule.match === "string" &&
-					rule.match !== "" &&
-					rule.item &&
-					typeof rule.item === "object" &&
-					!Array.isArray(rule.item) &&
-					isPlainJson(rule.item),
-			)
+		? doc.item_from_operand
+				.filter(
+					(rule) =>
+						rule &&
+						typeof rule === "object" &&
+						!Array.isArray(rule) &&
+						typeof rule.match === "string" &&
+						rule.match !== "" &&
+						rule.match.length <= MAX_OPERAND_MATCH_LENGTH &&
+						rule.item &&
+						typeof rule.item === "object" &&
+						!Array.isArray(rule.item) &&
+						isPlainJson(rule.item),
+				)
+				// Keep only the fields the contract defines, within its limits.
+				.slice(0, MAX_OPERAND_RULES)
+				.map(({ match, item }) => ({ match, item }))
 		: [];
 
 	const metadata = {

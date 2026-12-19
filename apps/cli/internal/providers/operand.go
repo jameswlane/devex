@@ -24,7 +24,12 @@ var errOperandItemTooLarge = fmt.Errorf("expanded item exceeds %d bytes", maxOpe
 // letters, digits and underscores; any other use of $ is an error.
 func (p Provider) ItemFromOperand(operand string) (item map[string]any, ok bool, err error) {
 	for _, rule := range p.OperandRules {
-		pattern, err := regexp.Compile(`^(?:` + rule.Match + `)$`)
+		var pattern *regexp.Regexp
+		// Check the pattern alone first: wrapping `a)|(?:b` would make it valid.
+		_, err := regexp.Compile(rule.Match)
+		if err == nil {
+			pattern, err = regexp.Compile(`^(?:` + rule.Match + `)$`)
+		}
 		if err != nil {
 			return nil, false, fmt.Errorf("%s item_from_operand: invalid match %q: %w", p.Name, rule.Match, err)
 		}

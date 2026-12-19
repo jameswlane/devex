@@ -231,6 +231,32 @@ item_from_operand:
 			]);
 		});
 
+		it("keeps item_from_operand within the contract's limits and fields", () => {
+			const rules = Array.from(
+				{ length: 22 },
+				(_, i) =>
+					`  - match: r${i}\n    extra: dropped\n    item: {packages: ["$0"]}`,
+			).join("\n");
+			const meta = parseMetadataYaml(
+				`name: package-manager-apt
+type: package-manager
+description: APT support
+platforms:
+  darwin: {}
+item_from_operand:
+  - match: ${"x".repeat(501)}
+    item: {packages: ["$0"]}
+${rules}
+`,
+				pluginInfo,
+			);
+			expect(meta.itemFromOperand).toHaveLength(20);
+			expect(meta.itemFromOperand?.[0]).toEqual({
+				match: "r0",
+				item: { packages: ["$0"] },
+			});
+		});
+
 		it("rejects empty metadata like the webhook sender", () => {
 			expect(() => parseMetadataYaml(undefined, pluginInfo)).toThrow(
 				"metadata.yaml is empty or not a mapping",
