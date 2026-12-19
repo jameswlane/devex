@@ -106,13 +106,21 @@ and rejects unknown settings keys. Persistent plugin settings live under
 ```yaml
 plugins:
   tool-git:
+    name: "Your Name"
+    email: "your@email.com"
     aliases:
       co: checkout
       st: status
     settings:
       pull:
         rebase: true
+        fast_forward: false
 ```
+
+Plugin settings come only from this block. `devex plugin schema tool-git`
+prints every accepted key, and a flag typed on the command line overrides the
+configured value. See [USAGE.md](USAGE.md#plugin-schema-and-previews) for the
+full key list.
 
 ## 🧪 Testing
 
