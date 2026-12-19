@@ -175,21 +175,24 @@ func (p *GitPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		}
 		return desc, nil
 	case "aliases":
+		for _, pair := range p.extractCustomAliases(items, settings) {
+			detail := fmt.Sprintf("Set Git alias %s", pair.name)
+			if settings.Defaults {
+				detail = fmt.Sprintf("Set Git alias %s if missing", pair.name)
+			}
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionFile,
+				Target: "alias." + pair.name,
+				Scope:  sdk.ScopeUser,
+				Detail: detail,
+			})
+		}
 		if settings.Defaults {
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionFile,
 				Target: "git config --global alias.*",
 				Scope:  sdk.ScopeUser,
 				Detail: "Install missing recommended Git aliases",
-			})
-			return desc, nil
-		}
-		for _, pair := range p.extractCustomAliases(items, settings) {
-			desc.Actions = append(desc.Actions, sdk.PlannedAction{
-				Kind:   sdk.ActionFile,
-				Target: "alias." + pair.name,
-				Scope:  sdk.ScopeUser,
-				Detail: fmt.Sprintf("Set Git alias %s", pair.name),
 			})
 		}
 		if len(desc.Actions) == 0 {

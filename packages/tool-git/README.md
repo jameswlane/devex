@@ -9,7 +9,7 @@ Git version control system configuration plugin for DevEx. Owns global Git ident
 ## 🚀 Features
 
 - **⚙️ Identity & Settings**: Read and update global `user.name` and `user.email` with undo records; apply missing aliases and pull settings (`pull.rebase`, `pull.ff`) without overwriting existing values
-- **🌿 Aliases & Defaults**: Install custom aliases or opt into recommended aliases and global settings with `--defaults`
+- **🌿 Aliases & Defaults**: Install custom aliases and optionally apply missing recommended aliases and global settings with `--defaults`
 - **🔐 Explicit SSH Setup (Linux)**: Preview and generate an unencrypted Ed25519 key pair or display an existing public key without touching SSH or Git config
 - **📊 Inspection & Previews**: Check `core.excludesfile`, inspect Git status, publish `item` and `settings` JSON Schemas, and preview planned changes with `describe`
 
@@ -19,7 +19,7 @@ Git version control system configuration plugin for DevEx. Owns global Git ident
 - `excludes-file` — print `core.excludesfile: <path>` (or `(unset)`)
 - `setup [--name=NAME] [--email=EMAIL] [--defaults]` — set `user.name`/`user.email` when given, apply missing configured aliases and pull settings (`pull.rebase`, `pull.ff`), and optionally apply `--defaults`; its `{changes, undo}` protocol result data covers only the missing configured aliases and pull settings it created (use `identity set` for identity undo records)
 - `config [--name=NAME] [--email=EMAIL] [--defaults]` — configure global `user.name` and `user.email`, plus missing recommended settings when `--defaults` is set
-- `aliases [--defaults | --alias=NAME --command=CMD]` — set custom aliases (overwriting existing values) or, when no custom aliases are configured, install missing recommended aliases with `--defaults`
+- `aliases [--defaults] [--alias=NAME --command=CMD]` — without `--defaults`, set configured custom aliases as given (overwriting existing values); with `--defaults`, install missing configured custom aliases first (taking precedence over matching recommended names) and then missing recommended aliases without overwriting existing values
 - `ssh --mode=generate|existing --path=/abs/path [--apply]` — preview/generate an Ed25519 key pair or display an existing public key (Linux only)
 - `status` — display Git version, user config, key settings, and configured alias count
 - `is-installed` — report whether `git` is installed
@@ -46,8 +46,8 @@ devex plugin run tool-git config --name="Your Name" --email="your@email.com" --d
 # Preview SSH key generation (Linux), then add --apply to consent to an unencrypted key
 devex plugin run tool-git ssh --mode=generate --path="$HOME/.ssh/id_devex"
 
-# Install recommended aliases that are not already configured
-# (only when no custom aliases are configured in plugins.tool-git.aliases)
+# Install missing configured custom aliases and missing recommended aliases
+# without overwriting existing values
 devex plugin run tool-git aliases --defaults
 
 # Show Git configuration status
@@ -61,11 +61,12 @@ existing global values). Its `{changes, undo}` protocol result data covers only
 the missing configured aliases and pull settings it created; use `identity set`
 for identity undo records. Passing `--defaults` to `config` or `setup` opts into
 the nine recommended settings without overwriting existing values.
-`aliases --defaults` installs missing recommended aliases without overwriting
-existing values only when no custom aliases are configured; if custom aliases
-are provided via `--alias`/`--command` or `plugins.tool-git.aliases`, those
-custom aliases take precedence, are set as given (overwriting existing values),
-and the recommended aliases are not applied. `devex setup` uses `identity set`
+Without `--defaults`, `aliases` sets configured custom aliases (from
+`--alias`/`--command` or `plugins.tool-git.aliases`) as given, overwriting
+existing values, and installs nothing when none are configured. With
+`--defaults`, nothing is overwritten: configured custom aliases are applied
+first where missing (so a custom alias wins over a recommended alias of the
+same name when unset), followed by the missing recommended aliases. `devex setup` uses `identity set`
 for `user.name`/`user.email` and `setup` for `system/git.yaml` aliases and pull
 settings, and does not pass `--defaults`. For Git changes, only `devex setup`
 records an undoable operation in `devex undo` history; running `tool-git` commands via
