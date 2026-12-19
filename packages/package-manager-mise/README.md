@@ -53,7 +53,7 @@ install:
 | `tools[].backend` | The mise backend: `aqua`, `cargo`, `github`, `go`, `npm`, `pipx` or `ubi`. Leave it out for mise's default. |
 | `tools[].backend_options` | Backend options, written into the spec as `[key=value]`. |
 | `tools[].keep_on_uninstall` | Leave this tool installed when the app is removed, for a runtime other apps share. |
-| `global` | `false` manages the tool in the nearest project's mise config (the working directory's config when there is no project) instead of the global one. Run it from a project, not the home directory: mise doesn't read config there as project config, so the plugin refuses. Install, uninstall, upgrade and is-installed then use only that config: uninstall skips a tool the project doesn't pin, and a global pin doesn't count as installed. Defaults to `true`. |
+| `global` | `false` manages the tool in the nearest project's mise config (the working directory's config when there is no project) instead of the global config. Run it from a project, not the home directory: mise doesn't read config there as project config, so the plugin refuses. Scope lookups read each config file's pins separately (`mise config ls --json`): global lookups see any global config file (including `~/.tool-versions`, or only `write_targets.tools` when set) even under a `MISE_<TOOL>_VERSION` override, and project lookups see pins in the nearest project's own files (such as `mise.toml`) even when another file outranks them. `is-installed` and `ensure-installed` count a tool as installed only when a config file in that scope requests a matching version and that version is installed, and project uninstall skips a tool the project doesn't pin. A global config file inside the project directory (`write_targets.tools`, `settings.global_config_file` or `MISE_GLOBAL_CONFIG_FILE`) is never treated as project config: a project install writes to the project's existing base config file or to `<project>/mise.toml`, and refuses if that `mise.toml` is itself the global file. Defaults to `true`. |
 | `runtime_deps` | Shared libraries to install with the system package manager when they are missing. |
 
 Run `devex plugin schema package-manager-mise` for the full schema.
@@ -85,7 +85,7 @@ plugins:
 | Setting | Meaning |
 | --- | --- |
 | `settings` | mise settings. Each key becomes `MISE_<KEY>`. A key is dot-separated parts that each start with a letter and contain only letters, digits and underscores. |
-| `write_targets.tools` | The mise config file that installs, upgrades and removals of global tools use. |
+| `write_targets.tools` | The mise config file that global tool installs, upgrades, removals and installed checks use. When placed inside a project directory, it is never treated as project config: project (`global: false`) installs write to the project's own existing config file or `<project>/mise.toml`, and refuse if that `mise.toml` is the global file. |
 | `trusted_config_paths` | Paths mise trusts, passed as `MISE_TRUSTED_CONFIG_PATHS`. |
 | `shell_activation` | Set up shell activation during `ensure-installed`. Defaults to `true`. |
 
