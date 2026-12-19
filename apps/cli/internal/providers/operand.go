@@ -28,9 +28,15 @@ func (p Provider) ItemFromOperand(operand string) (item map[string]any, ok bool,
 		if err != nil {
 			return nil, false, fmt.Errorf("%s item_from_operand: invalid match %q: %w", p.Name, rule.Match, err)
 		}
-		match := pattern.FindStringSubmatch(operand)
-		if match == nil {
+		indices := pattern.FindStringSubmatchIndex(operand)
+		if indices == nil {
 			continue
+		}
+		match := make([]string, len(indices)/2)
+		for i := range match {
+			if indices[2*i] >= 0 {
+				match[i] = operand[indices[2*i]:indices[2*i+1]]
+			}
 		}
 		if len(rule.Item) == 0 {
 			return nil, false, fmt.Errorf("%s item_from_operand: rule %q has no item", p.Name, rule.Match)
@@ -40,7 +46,7 @@ func (p Provider) ItemFromOperand(operand string) (item map[string]any, ok bool,
 		if _, ok := rule.Item["options"]; ok {
 			return nil, false, fmt.Errorf("%s item_from_operand: rule %q sets options, which only the CLI writes", p.Name, rule.Match)
 		}
-		expander := operandExpander{pattern: pattern, groups: match, budget: maxOperandItemBytes}
+		expander := operandExpander{pattern: pattern, groups: match, indices: indices, budget: maxOperandItemBytes}
 		expanded, err := expander.expand(rule.Item)
 		if err != nil {
 			return nil, false, fmt.Errorf("%s item_from_operand: rule %q: %w", p.Name, rule.Match, err)
@@ -54,6 +60,7 @@ func (p Provider) ItemFromOperand(operand string) (item map[string]any, ok bool,
 type operandExpander struct {
 	pattern *regexp.Regexp
 	groups  []string
+	indices []int
 	budget  int
 }
 
@@ -159,8 +166,19 @@ func (e *operandExpander) group(name string) (string, error) {
 		}
 		return e.groups[n], nil
 	}
-	if i := e.pattern.SubexpIndex(name); i >= 0 {
-		return e.groups[i], nil
+	// A name can repeat across alternatives: use the one that matched.
+	found := false
+	for i, groupName := range e.pattern.SubexpNames() {
+		if groupName != name {
+			continue
+		}
+		found = true
+		if e.indices[2*i] >= 0 {
+			return e.groups[i], nil
+		}
+	}
+	if found {
+		return "", nil
 	}
 	return "", fmt.Errorf("reference ${%s} names a group the match does not have", name)
 }
