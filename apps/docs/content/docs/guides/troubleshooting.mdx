@@ -238,8 +238,8 @@ ls -la ~/.local/share/devex/config/
 # Initialize configuration directory
 devex init
 
-# Fix common validation issues
-devex config validate --fix
+# Report validation issues, then correct the files it names
+devex config validate --strict
 
 # Preview installation with a specific config file
 devex install --config /path/to/config.yaml --dry-run

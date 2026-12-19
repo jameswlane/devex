@@ -50,8 +50,9 @@ For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-se
               curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-          - name: Validate configuration
+          - name: Validate DevEx configuration
             run: |
+              # Checks the DevEx configuration directory; the dry-run plan below checks .devex/ci.yaml
               set -euo pipefail
               devex config validate
 
@@ -102,7 +103,7 @@ For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-se
             run: |
               curl.exe -fsSL https://get.devex.sh/install.ps1 -o install.ps1
               .\install.ps1 -NoSetup
-              echo "$env:LOCALAPPDATA\Programs\DevEx" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              echo "$env:LOCALAPPDATA\Programs\DevEx\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
           - name: Setup Environment
             run: |
@@ -130,6 +131,8 @@ For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-se
     # .github/workflows/cached-setup.yml
     name: Cached DevEx Setup
 
+    on: [push, pull_request]
+
     jobs:
       setup-with-cache:
         runs-on: ubuntu-latest
@@ -155,10 +158,10 @@ For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-se
               fi
               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-          - name: Upgrade configured packages
+          - name: Install configured packages
             run: |
               set -euo pipefail
-              devex upgrade --config .devex/ci.yaml --non-interactive
+              devex install --config .devex/ci.yaml --non-interactive
 
           - name: Cache validation
             run: |
@@ -173,6 +176,8 @@ For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-se
     ```yaml
     # .github/workflows/secure-setup.yml
     name: Secure DevEx Setup
+
+    on: [push, pull_request]
 
     jobs:
       secure-environment:
@@ -196,6 +201,7 @@ For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-se
           - name: Validate config and install confirmed plan
             run: |
               set -euo pipefail
+              # Checks the DevEx configuration directory; the dry-run plan checks .devex/ci.yaml
               devex config validate --strict --format json > config-validation.json
               DIGEST=$(devex install --config .devex/ci.yaml --non-interactive --dry-run --format json | jq -r .digest)
               # When organization policy sets approval.required, also pass --approval approval.json
@@ -376,7 +382,10 @@ To generate a `.devcontainer/devcontainer.json` and `Dockerfile` directly from y
         && rm -rf /var/lib/apt/lists/*
 
     # Create development user
-    RUN useradd -m -s /bin/bash -G sudo developer
+    # DevEx elevates with `sudo -n` in unattended runs, so the build user needs passwordless sudo
+    RUN useradd -m -s /bin/bash -G sudo developer \
+        && echo "developer ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/developer \
+        && chmod 0440 /etc/sudoers.d/developer
     USER developer
     WORKDIR /home/developer
 
@@ -595,6 +604,8 @@ devex remote install git Node.js --host developer@workstation.internal --yes
       shell: |
         export PATH="{{ ansible_env.HOME }}/.local/bin:$PATH"
         devex config validate
+        # A dry-run plan fails early if team.yaml lists unknown applications
+        devex install --config "{{ ansible_env.HOME }}/devex-config/team.yaml" --non-interactive --dry-run
         devex install --config "{{ ansible_env.HOME }}/devex-config/team.yaml" --non-interactive
       args:
         executable: /bin/bash
@@ -824,7 +835,10 @@ data:
         fi
 
         # Add to PATH
-        if [[ "$OS_TYPE" != "windows" ]]; then
+        if [[ "$OS_TYPE" == "windows" ]]; then
+            # The installer updates the user PATH for new shells only
+            export PATH="$(cygpath -u "$LOCALAPPDATA")/Programs/DevEx/bin:$PATH"
+        else
             echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
             export PATH="$HOME/.local/bin:$PATH"
         fi
