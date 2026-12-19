@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 
@@ -13,15 +15,12 @@ import (
 )
 
 type miseListEntry struct {
-	Version          string `json:"version"`
-	RequestedVersion string `json:"requested_version"`
-	InstallPath      string `json:"install_path"`
-	Installed        bool   `json:"installed"`
-	Active           bool   `json:"active"`
-	Source           struct {
-		Type string `json:"type"`
-		Path string `json:"path"`
-	} `json:"source"`
+	Version   string `json:"version"`
+	Installed bool   `json:"installed"`
+	Sources   []struct {
+		Path             string `json:"path"`
+		RequestedVersion string `json:"requested_version"`
+	} `json:"sources"`
 }
 
 func (m *MisePlugin) itemGlobalConfig(item MiseItem, settings MiseSettings) bool {
@@ -336,7 +335,7 @@ func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 	// global pin and prune the tool (#907).
 	removedLocal := make(map[string]bool)
 	if len(localKeys) > 0 {
-		listed, err := m.pinsInScope(ctx, settings, false, false)
+		listed, err := m.pinsInScope(ctx, settings, false)
 		if err != nil {
 			return nil, err
 		}
@@ -380,12 +379,10 @@ func (m *MisePlugin) unuseWithArgs(ctx context.Context, settings MiseSettings, b
 	return nil
 }
 
-// groupGlobalRemovalPaths queries `mise ls --global --json` so tools declared
-// in a custom write_targets global config file (such as
-// ~/.config/mise/conf.d/tools.toml, #616) are removed with `--path <file>`
-// instead of `--global`, while local project pins are ignored (#554).
+// groupGlobalRemovalPaths removes each global pin from its own file (#616).
+// Use --global for tools with no known source, never an unscoped unuse.
 func (m *MisePlugin) groupGlobalRemovalPaths(ctx context.Context, settings MiseSettings, keys []string) []sourceGroup {
-	listed, err := m.listTools(ctx, settings, nil, "ls", "--global", "--json")
+	listed, err := m.pinsInScope(ctx, settings, true)
 	if err != nil {
 		return []sourceGroup{{keys: keys}}
 	}
@@ -457,7 +454,7 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		if err := m.checkAvailable(); err != nil {
 			return nil, err
 		}
-		pinsIn := m.pinsLookup(ctx, settings, false)
+		pinsIn := m.pinsLookup(ctx, settings)
 		for i, item := range resolved {
 			if len(item.primary) == 0 {
 				continue
@@ -482,10 +479,8 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		if len(targets) == 0 {
 			continue
 		}
-		var env []string
-		if group.global {
-			env = globalScopeEnv(settings)
-		}
+		// --no-global must also know about an in-project global write target.
+		env := globalScopeEnv(settings)
 		m.logger.Printf("Updating tools with Mise: %s\n", strings.Join(targets, ", "))
 		if err := m.runMise(ctx, settings, env, upgradeArgs(group.global, targets)...); err != nil {
 			return nil, fmt.Errorf("failed to update tools %s: %w", strings.Join(targets, ", "), err)
@@ -587,8 +582,7 @@ func (m *MisePlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []
 }
 
 // handleIsInstalled checks whether each requested item's tools are installed
-// and pinned in the config of the item's scope, with one `mise ls --installed
-// --json` call per scope. When mise itself is not yet installed on the host,
+// and pinned in the config of the item's scope. When mise itself is missing,
 // every item reports not_installed with exit 0.
 func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -613,19 +607,12 @@ func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 		return results, nil
 	}
 
-	installedIn := m.pinsLookup(ctx, settings, true)
+	installedIn := m.installedLookup(ctx, settings)
 	results := make([]sdk.Result, 0, len(resolved))
 	for _, item := range resolved {
-		installed, err := installedIn(item.global)
+		allInstalled, err := installedIn(item.global, item.allSpecs)
 		if err != nil {
 			return nil, err
-		}
-		allInstalled := true
-		for _, spec := range item.allSpecs {
-			if !specIsInstalled(installed, spec) {
-				allInstalled = false
-				break
-			}
 		}
 		status := sdk.StatusInstalled
 		if !allInstalled {
@@ -639,24 +626,67 @@ func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	return results, nil
 }
 
-// listTools runs a `mise ls ... --json` invocation and parses its output.
-func (m *MisePlugin) listTools(ctx context.Context, settings MiseSettings, extraEnv []string, args ...string) (map[string][]miseListEntry, error) {
-	output, err := m.runMiseOutput(ctx, settings, extraEnv, args...)
+// --all-sources associates each installed version with every config that
+// requests it, including shadowed pins. It also lists unrelated tracked files,
+// so specIsInstalled must match the source path against the item's scope.
+func (m *MisePlugin) installedTools(ctx context.Context, settings MiseSettings, global bool) (map[string][]miseListEntry, error) {
+	args := []string{"ls", "--installed", "--all-sources", "--json"}
+	var env []string
+	if global {
+		// A global check must work even in an untrusted or invalid project.
+		args = append([]string{"-C", outsideProjectDir()}, args...)
+		env = globalScopeEnv(settings)
+	}
+	output, err := m.runMiseOutput(ctx, settings, env, args...)
 	if err != nil {
+		// The SDK's cmd.Output keeps stderr on ExitError. With custom
+		// environment settings runMiseOutput includes it in the message.
+		message := err.Error()
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
+			message = string(exitErr.Stderr)
+		}
+		// clap may color the flag name, so match the parts separately.
+		if strings.Contains(message, "unexpected argument") && strings.Contains(message, "--all-sources") {
+			return nil, fmt.Errorf("installed checks require mise 2026.2.6 or newer for --all-sources: upgrade mise with 'mise self-update' or your package manager: %w", err)
+		}
 		return nil, fmt.Errorf("failed to list mise tools: %w", err)
 	}
-	trimmed := strings.TrimSpace(output)
-	if trimmed == "" {
-		return map[string][]miseListEntry{}, nil
-	}
 	var listed map[string][]miseListEntry
-	if err := json.Unmarshal([]byte(trimmed), &listed); err != nil {
-		return nil, fmt.Errorf("failed to parse mise %s output: %w", strings.Join(args, " "), err)
+	if strings.TrimSpace(output) != "" {
+		if err := json.Unmarshal([]byte(output), &listed); err != nil {
+			return nil, fmt.Errorf("failed to parse mise ls --installed --all-sources --json output: %w", err)
+		}
 	}
 	return listed, nil
 }
 
-func lookupListedEntries(listed map[string][]miseListEntry, key string) []miseListEntry {
+func (m *MisePlugin) installedLookup(ctx context.Context, settings MiseSettings) func(bool, []MiseToolSpec) (bool, error) {
+	pinsIn := m.pinsLookup(ctx, settings)
+	cache := make(map[bool]map[string][]miseListEntry)
+	return func(global bool, specs []MiseToolSpec) (bool, error) {
+		listed, ok := cache[global]
+		if !ok {
+			var err error
+			listed, err = m.installedTools(ctx, settings, global)
+			if err != nil {
+				return false, err
+			}
+			cache[global] = listed
+		}
+		pins, err := pinsIn(global)
+		if err != nil {
+			return false, err
+		}
+		for _, spec := range specs {
+			if !specIsInstalled(listed, pins, spec) {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+}
+
+func lookupListedEntries[T any](listed map[string][]T, key string) []T {
 	if entries, ok := listed[key]; ok {
 		return entries
 	}
@@ -673,32 +703,35 @@ func lookupListedEntries(listed map[string][]miseListEntry, key string) []miseLi
 	return nil
 }
 
-func specIsInstalled(listed map[string][]miseListEntry, spec MiseToolSpec) bool {
+func specIsInstalled(listed map[string][]miseListEntry, pins pinSources, spec MiseToolSpec) bool {
 	key, err := spec.ToolKey()
 	if err != nil {
 		return false
 	}
-	entries := lookupListedEntries(listed, key)
-	for _, entry := range entries {
+	paths := lookupListedEntries(pins, key)
+	for _, entry := range lookupListedEntries(listed, key) {
 		if !entry.Installed {
 			continue
 		}
-		if versionMatches(spec.Version, entry) {
-			return true
+		for _, source := range entry.Sources {
+			if versionMatches(spec.Version, source.RequestedVersion, entry.Version) &&
+				slices.ContainsFunc(paths, func(path string) bool { return samePath(path, source.Path) }) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func versionMatches(want string, entry miseListEntry) bool {
+func versionMatches(want, requested, installed string) bool {
 	if want == "" || want == "latest" || want == "lts" {
 		return true
 	}
-	if entry.RequestedVersion == want || entry.Version == want {
+	if requested == want || installed == want {
 		return true
 	}
 	cleanWant := strings.TrimPrefix(want, "v")
-	cleanHave := strings.TrimPrefix(entry.Version, "v")
+	cleanHave := strings.TrimPrefix(installed, "v")
 	if cleanHave == cleanWant || strings.HasPrefix(cleanHave, cleanWant+".") {
 		return true
 	}

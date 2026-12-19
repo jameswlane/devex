@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,14 +29,15 @@ func outsideProjectDir() string {
 }
 
 type miseConfigFile struct {
-	Path string `json:"path"`
+	Path  string   `json:"path"`
+	Tools []string `json:"tools"`
 }
 
-// configPaths lists the config files mise loads, from `mise config ls --json`.
-// prefix holds global flags such as -C <dir>.
-func (m *MisePlugin) configPaths(ctx context.Context, settings MiseSettings, prefix ...string) ([]string, error) {
+// configFiles keeps each file's tools separate. A merged mise ls result can
+// hide a pin behind an environment override or a higher-priority file.
+func (m *MisePlugin) configFiles(ctx context.Context, settings MiseSettings, env []string, prefix ...string) ([]miseConfigFile, error) {
 	args := append(slices.Clone(prefix), "config", "ls", "--json")
-	out, err := m.runMiseOutput(ctx, settings, nil, args...)
+	out, err := m.runMiseOutput(ctx, settings, env, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list mise config files: %w", err)
 	}
@@ -46,70 +48,122 @@ func (m *MisePlugin) configPaths(ctx context.Context, settings MiseSettings, pre
 	if err := json.Unmarshal([]byte(out), &files); err != nil {
 		return nil, fmt.Errorf("failed to parse mise config ls --json output: %w", err)
 	}
-	paths := make([]string, 0, len(files))
-	for _, f := range files {
-		if p := strings.TrimSpace(f.Path); p != "" {
-			paths = append(paths, p)
-		}
-	}
-	return paths, nil
+	return slices.DeleteFunc(files, func(f miseConfigFile) bool { return strings.TrimSpace(f.Path) == "" }), nil
 }
 
-// nearestProject returns the directory of the nearest project mise config
-// above the working directory, and whether there is one. Global config files
-// don't count, even when they sit below the home directory.
-func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) (string, bool, error) {
+type projectScope struct {
+	dir    string
+	files  []miseConfigFile
+	global []miseConfigFile
+}
+
+func (p projectScope) isGlobal(path string) bool {
+	return slices.ContainsFunc(p.global, func(g miseConfigFile) bool { return samePath(g.Path, path) })
+}
+
+// config ls also includes files imported by [env] _.file. Only mise
+// configs can establish a project without declaring any tools.
+func isMiseConfig(path string) bool {
+	name := filepath.Base(path)
+	if name == ".tool-versions" {
+		return true
+	}
+	if filepath.Ext(name) != ".toml" {
+		return false
+	}
+	// mise reads config.*.toml only inside a mise or .mise directory; a bare
+	// config.toml elsewhere is an [env] _.file import.
+	if parent := filepath.Base(filepath.Dir(path)); strings.HasPrefix(name, "config.") && (parent == "mise" || parent == ".mise") {
+		return true
+	}
+	return strings.HasPrefix(strings.TrimPrefix(name, "."), "mise.") || isConfigFragment(path)
+}
+
+func isConfigFragment(path string) bool {
+	dir := filepath.Dir(path)
+	return filepath.Base(dir) == "conf.d" || filepath.Base(filepath.Dir(dir)) == "conf.d"
+}
+
+// nearestProject keeps only the nearest root's files, even when a global
+// write target in that directory shadows a pin in another project file.
+func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) (projectScope, error) {
 	wd, err := os.Getwd()
 	if err != nil {
-		return "", false, fmt.Errorf("failed to resolve the working directory: %w", err)
+		return projectScope{}, fmt.Errorf("failed to resolve the working directory: %w", err)
 	}
-	global, err := m.configPaths(ctx, settings, "-C", outsideProjectDir())
+	global, err := m.configFiles(ctx, settings, nil, "-C", outsideProjectDir())
 	if err != nil {
-		return "", false, err
+		return projectScope{}, err
 	}
-	// The write_targets.tools file holds global pins even inside a project.
-	if writeTarget := resolveWriteTargetTools(settings); writeTarget != "" {
-		global = append(global, writeTarget)
+	// Reserve explicit paths even before mise creates the files.
+	for _, path := range []string{resolveWriteTargetTools(settings), globalConfigPath(settings)} {
+		if path != "" {
+			global = append(global, miseConfigFile{Path: path})
+		}
 	}
-	loaded, err := m.configPaths(ctx, settings)
+	loaded, err := m.configFiles(ctx, settings, nil)
 	if err != nil {
-		return "", false, err
+		return projectScope{}, err
 	}
 	home, _ := os.UserHomeDir()
-	best := ""
-	for _, p := range loaded {
-		if slices.ContainsFunc(global, func(g string) bool { return samePath(g, p) }) {
+	project := projectScope{global: global}
+	for _, f := range loaded {
+		if len(f.Tools) == 0 && !isMiseConfig(f.Path) {
 			continue
 		}
-		root := projectRoot(p)
-		// mise never treats the home directory as a project.
-		if samePath(root, home) {
+		root := projectRoot(f.Path)
+		if samePath(root, home) || !isWithin(wd, root) {
 			continue
 		}
-		if isWithin(wd, root) && len(root) > len(best) {
-			best = root
+		if project.isGlobal(f.Path) {
+			// Keep the loaded name too, in case it symlinks to a global file.
+			project.global = append(project.global, f)
+			continue
+		}
+		if len(root) > len(project.dir) {
+			project.dir = root
+			project.files = nil
+		}
+		if samePath(root, project.dir) {
+			project.files = append(project.files, f)
 		}
 	}
-	return best, best != "", nil
+	if project.dir == "" {
+		project.dir = wd
+	}
+	return project, nil
 }
 
-// projectConfigDir returns the nearest project's directory, or the working
-// directory when there is no project. The home directory is refused: mise
-// doesn't read a config there as project config. `mise use --path <dir>` then writes the
-// config file mise would pick in that directory, and never the global config.
-func (m *MisePlugin) projectConfigDir(ctx context.Context, settings MiseSettings) (string, error) {
-	dir, ok, err := m.nearestProject(ctx, settings)
-	if err != nil || ok {
-		return dir, err
+func globalConfigPath(settings MiseSettings) string {
+	for key, value := range settings.Settings {
+		if strings.EqualFold(strings.ReplaceAll(key, ".", "_"), "global_config_file") {
+			return expandHomePath(fmt.Sprint(value))
+		}
 	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve the working directory: %w", err)
-	}
-	if home, err := os.UserHomeDir(); err == nil && samePath(wd, home) {
+	return expandHomePath(os.Getenv("MISE_GLOBAL_CONFIG_FILE"))
+}
+
+// mise use --path <directory> can select a global file inside that directory.
+// In a shared directory name the project file explicitly or refuse the write.
+func (p projectScope) writePath() (string, error) {
+	if home, err := os.UserHomeDir(); err == nil && samePath(p.dir, home) {
 		return "", fmt.Errorf("project-scoped (global: false) mise tools need a project directory: run DevEx from the project, not the home directory")
 	}
-	return wd, nil
+	if !slices.ContainsFunc(p.global, func(g miseConfigFile) bool { return samePath(projectRoot(g.Path), p.dir) }) {
+		return p.dir, nil
+	}
+	// mise lists higher-priority overrides first. Idiomatic files and
+	// conf.d fragments can supply pins, but aren't base write targets.
+	for _, file := range slices.Backward(p.files) {
+		if isMiseConfig(file.Path) && !isConfigFragment(file.Path) {
+			return file.Path, nil
+		}
+	}
+	base := filepath.Join(p.dir, "mise.toml")
+	if p.isGlobal(base) {
+		return "", fmt.Errorf("project install could overwrite global mise config %s: move the global file or create a separate project config in %s", base, p.dir)
+	}
+	return base, nil
 }
 
 // projectRoot maps a project config file to its project directory:
@@ -142,6 +196,9 @@ func canonicalPath(p string) string {
 	}
 	if resolved, err := filepath.EvalSymlinks(p); err == nil {
 		p = resolved
+	} else if errors.Is(err, os.ErrNotExist) && filepath.Dir(p) != p {
+		// A reserved config may not exist yet, but its parents can be links.
+		return filepath.Join(canonicalPath(filepath.Dir(p)), filepath.Base(p))
 	}
 	return filepath.Clean(p)
 }
@@ -170,11 +227,15 @@ func isWithin(child, parent string) bool {
 // config of its scope.
 func (m *MisePlugin) useScopeArgs(ctx context.Context, settings MiseSettings, global bool) ([]string, error) {
 	if !global {
-		dir, err := m.projectConfigDir(ctx, settings)
+		project, err := m.nearestProject(ctx, settings)
 		if err != nil {
 			return nil, err
 		}
-		return []string{"--path", dir}, nil
+		path, err := project.writePath()
+		if err != nil {
+			return nil, err
+		}
+		return []string{"--path", path}, nil
 	}
 	writeTarget := resolveWriteTargetTools(settings)
 	if writeTarget == "" {
@@ -188,10 +249,13 @@ func (m *MisePlugin) useScopeArgs(ctx context.Context, settings MiseSettings, gl
 	return []string{"--path", writeTarget}, nil
 }
 
-// globalScopeEnv makes mise load write_targets.tools as the global config, so
-// global-scope commands read and upgrade exactly that file.
+// globalScopeEnv makes mise treat write_targets.tools as global. Resolve
+// relative paths here, before -C changes the directory for global lookups.
 func globalScopeEnv(settings MiseSettings) []string {
 	writeTarget := resolveWriteTargetTools(settings)
+	if writeTarget == "" {
+		writeTarget = globalConfigPath(settings)
+	}
 	if writeTarget == "" {
 		return nil
 	}
@@ -202,7 +266,7 @@ func globalScopeEnv(settings MiseSettings) []string {
 }
 
 // upgradeArgs returns the `mise upgrade` invocation that upgrades only the
-// pins of one scope. Global scope runs with globalScopeEnv.
+// pins of one scope.
 func upgradeArgs(global bool, targets []string) []string {
 	scope := "--no-global"
 	if global {
@@ -211,61 +275,50 @@ func upgradeArgs(global bool, targets []string) []string {
 	return append([]string{"upgrade", scope}, targets...)
 }
 
-// pinsInScope lists the tools pinned by the config of one scope: the global
-// config (write_targets.tools when set), or the nearest project's config
-// files. installed limits it to installed versions. A project pin never
-// stands in for a global one, nor the other way round.
-func (m *MisePlugin) pinsInScope(ctx context.Context, settings MiseSettings, global, installed bool) (map[string][]miseListEntry, error) {
-	flags := []string{"--project"}
-	if global {
-		flags = []string{"--global"}
-	}
-	if installed {
-		flags = append(flags, "--installed")
-	}
-	flags = append(flags, "--json")
-	if global {
-		// From outside any project, so a project pin can't hide the global one.
-		return m.listTools(ctx, settings, globalScopeEnv(settings), append([]string{"-C", outsideProjectDir(), "ls"}, flags...)...)
-	}
-	root, ok, err := m.nearestProject(ctx, settings)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return map[string][]miseListEntry{}, nil
-	}
-	// --project sees the project's pins even under a global override file.
-	listed, err := m.listTools(ctx, settings, nil, append([]string{"ls"}, flags...)...)
-	if err != nil {
-		return nil, err
-	}
-	writeTarget := resolveWriteTargetTools(settings)
-	pinned := make(map[string][]miseListEntry, len(listed))
-	for key, entries := range listed {
-		for _, entry := range entries {
-			p := entry.Source.Path
-			if p != "" && samePath(projectRoot(p), root) && !samePath(p, writeTarget) {
-				pinned[key] = append(pinned[key], entry)
-			}
-		}
-	}
-	return pinned, nil
-}
+// pinSources maps a tool key to every config file that pins it.
+type pinSources map[string][]string
 
-// pinsLookup returns pinsInScope with one listing per scope.
-func (m *MisePlugin) pinsLookup(ctx context.Context, settings MiseSettings, installed bool) func(global bool) (map[string][]miseListEntry, error) {
-	cache := make(map[bool]map[string][]miseListEntry)
-	return func(global bool) (map[string][]miseListEntry, error) {
-		if listed, ok := cache[global]; ok {
-			return listed, nil
-		}
-		listed, err := m.pinsInScope(ctx, settings, global, installed)
+func (m *MisePlugin) pinsInScope(ctx context.Context, settings MiseSettings, global bool) (pinSources, error) {
+	var files []miseConfigFile
+	if global {
+		var err error
+		files, err = m.configFiles(ctx, settings, globalScopeEnv(settings), "-C", outsideProjectDir())
 		if err != nil {
 			return nil, err
 		}
-		cache[global] = listed
-		return listed, nil
+	} else {
+		project, err := m.nearestProject(ctx, settings)
+		if err != nil {
+			return nil, err
+		}
+		files = project.files
+	}
+	pins := make(pinSources)
+	target := resolveWriteTargetTools(settings)
+	for _, f := range files {
+		if global && target != "" && !samePath(f.Path, target) {
+			continue
+		}
+		for _, key := range f.Tools {
+			pins[key] = append(pins[key], f.Path)
+		}
+	}
+	return pins, nil
+}
+
+// pinsLookup returns pinsInScope with one listing per scope.
+func (m *MisePlugin) pinsLookup(ctx context.Context, settings MiseSettings) func(global bool) (pinSources, error) {
+	cache := make(map[bool]pinSources)
+	return func(global bool) (pinSources, error) {
+		if pins, ok := cache[global]; ok {
+			return pins, nil
+		}
+		pins, err := m.pinsInScope(ctx, settings, global)
+		if err != nil {
+			return nil, err
+		}
+		cache[global] = pins
+		return pins, nil
 	}
 }
 
@@ -276,13 +329,12 @@ type sourceGroup struct {
 
 // groupBySource groups tool keys by the config files that pin them in listed.
 // Keys with no pinning config are returned in missing.
-func groupBySource(listed map[string][]miseListEntry, keys []string) (groups []sourceGroup, missing []string) {
+func groupBySource(listed pinSources, keys []string) (groups []sourceGroup, missing []string) {
 	groupIdx := make(map[string]int)
 	for _, key := range keys {
 		var found bool
 		seenPath := make(map[string]bool)
-		for _, entry := range lookupListedEntries(listed, key) {
-			p := strings.TrimSpace(entry.Source.Path)
+		for _, p := range lookupListedEntries(listed, key) {
 			if p == "" || seenPath[p] {
 				continue
 			}
