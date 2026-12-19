@@ -342,6 +342,120 @@ plugins:
 			"cask": true,
 		}))
 	})
+
+	It("keeps dotted and uppercase setting keys as written", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+plugins:
+  Package-Manager-Mise:
+    settings:
+      "python.compile": true
+      "python.bad key!": 1
+      Experimental: true
+`)
+
+		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{
+			"settings": map[string]any{
+				"python.compile":  true,
+				"python.bad key!": 1,
+				"Experimental":    true,
+			},
+		}))
+	})
+
+	It("lets a blank value or an empty mapping in a higher tier keep the lower tier's setting", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		writeConfigFile(filepath.Join(homeDir, ".local/share/devex/config/plugins.yaml"), `
+plugins:
+  package-manager-mise:
+    enabled: false
+    settings:
+      jobs: 4
+`)
+		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+plugins:
+  package-manager-mise:
+    enabled:
+    settings: {}
+    write_targets:
+      1: one
+    nested:
+      - [{2: two}]
+      - {options: {3: three, keep: null}}
+`)
+
+		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{
+			"enabled":       false,
+			"settings":      map[string]any{"jobs": 4},
+			"write_targets": map[string]any{"1": "one"},
+			"nested": []any{
+				[]any{map[string]any{"2": "two"}},
+				map[string]any{"options": map[string]any{"3": "three", "keep": nil}},
+			},
+		}))
+	})
+
+	It("lets the first of several merged mappings supply plugins, as YAML does", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+first: &first
+  plugins:
+    package-manager-mise:
+      jobs: 1
+second: &second
+  plugins:
+    package-manager-mise:
+      jobs: 2
+<<: [*first, *second]
+`)
+
+		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{"jobs": 1}))
+	})
+
+	It("reads the plugins key when another spelling of it is also present", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+Plugins:
+  package-manager-mise:
+    jobs: 1
+plugins:
+  package-manager-mise:
+    jobs: 2
+`)
+
+		for range 5 {
+			settings, err := config.LoadCrossPlatformSettings(homeDir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{"jobs": 2}))
+		}
+	})
+
+	It("rejects a plugin block that is not a mapping", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+plugins:
+  package-manager-mise: true
+`)
+
+		_, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).To(MatchError(ContainSubstring("plugins.package-manager-mise must be a mapping")))
+	})
 })
 
 var _ = Describe("Shipped APT catalog debconf preseeds", func() {

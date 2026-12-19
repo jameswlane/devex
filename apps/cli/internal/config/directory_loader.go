@@ -3,8 +3,10 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -164,17 +166,139 @@ func loadLegacyConfigDirectory(configDir string) (*viper.Viper, error) {
 					continue
 				}
 			}
+			// Viper splits dotted keys and lowercases them, so plugin blocks
+			// are read with yaml.v3 by loadTierPluginsConfig instead.
 			if key == "plugins" {
-				// Each block under `plugins:` belongs to one plugin, so a
-				// tier that configures one plugin must not drop what a lower
-				// tier said about the others.
-				v.Set(key, mergePluginSections(v.Get(key), value))
 				continue
 			}
 			v.Set(key, value)
 		}
 	}
 	return v, nil
+}
+
+// loadTierPluginsConfig decodes the top-level `plugins` mapping with yaml.v3
+// from every YAML file a tier loads, in CrossPlatformFiles order, so setting
+// keys reach their plugin as written: a dotted key such as `python.compile`
+// stays one key and keeps its case. Plugin names are lowercased, as Viper
+// did, because plugins are looked up by their lowercase names.
+func loadTierPluginsConfig(configDir string) (map[string]any, error) {
+	var plugins map[string]any
+	for _, filename := range CrossPlatformFiles {
+		path := filepath.Join(configDir, filename)
+		exists, err := fs.Exists(path)
+		if err != nil {
+			return nil, fmt.Errorf("check configuration %s: %w", path, err)
+		}
+		if !exists {
+			continue
+		}
+		data, err := readConfigYAML(path)
+		if err != nil {
+			return nil, fmt.Errorf("load configuration %s: %w", path, err)
+		}
+		var doc yaml.Node
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			return nil, fmt.Errorf("decode configuration %s: %w", path, err)
+		}
+		// Decoding the root as a map lets yaml.v3 apply merge-key precedence.
+		var root map[string]yaml.Node
+		if err := yaml.Unmarshal(data, &root); err != nil {
+			continue
+		}
+		// Sorted keys put `plugins` after other spellings such as `Plugins`,
+		// so the same section is chosen on every run.
+		var sectionNode *yaml.Node
+		for _, key := range slices.Sorted(maps.Keys(root)) {
+			if strings.EqualFold(strings.TrimSpace(key), "plugins") {
+				node := root[key]
+				sectionNode = &node
+			}
+		}
+		if sectionNode == nil {
+			continue
+		}
+		var section map[string]any
+		if err := sectionNode.Decode(&section); err != nil {
+			return nil, fmt.Errorf("decode plugins (%s): %w", path, err)
+		}
+		named := make(map[string]any, len(section))
+		for name, block := range section {
+			if block = pruneEmpty(stringKeys(block)); block != nil {
+				named[strings.ToLower(name)] = block
+			}
+		}
+		merged, _ := mergePluginSections(plugins, named).(map[string]any)
+		plugins = merged
+	}
+	return plugins, nil
+}
+
+// stringKeys turns every non-string mapping key, at any depth, into a string,
+// as Viper did, so a plugin block still encodes as JSON.
+func stringKeys(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, item := range typed {
+			out[key] = stringKeys(item)
+		}
+		return out
+	case map[any]any:
+		out := make(map[string]any, len(typed))
+		for key, item := range typed {
+			out[fmt.Sprint(key)] = stringKeys(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = stringKeys(item)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+// pruneEmpty leaves out a null value or an empty mapping, as Viper did, so it
+// does not override what a lower tier set. Lists are kept as written. It
+// returns nil for a value to leave out.
+func pruneEmpty(value any) any {
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	out := make(map[string]any, len(typed))
+	for key, item := range typed {
+		if item = pruneEmpty(item); item != nil {
+			out[key] = item
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// pluginBlocks converts a merged `plugins:` section into the shape
+// CrossPlatformSettings keeps: one settings map per plugin.
+func pluginBlocks(section map[string]any) (map[string]map[string]any, error) {
+	if len(section) == 0 {
+		return nil, nil
+	}
+	blocks := make(map[string]map[string]any, len(section))
+	for name, block := range section {
+		switch typed := block.(type) {
+		case nil:
+			blocks[name] = nil
+		case map[string]any:
+			blocks[name] = typed
+		default:
+			return nil, fmt.Errorf("plugins.%s must be a mapping of settings, got %T", name, block)
+		}
+	}
+	return blocks, nil
 }
 
 // mergePluginSections merges a higher tier's `plugins:` section into the one
