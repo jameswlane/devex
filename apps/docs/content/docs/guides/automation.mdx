@@ -875,20 +875,14 @@ data:
     fi
     
     # Clone team configuration
+    # Each teams/<team>.yaml lists that team's applications under `applications`
     echo "⚙️ Setting up team configuration..."
-    git clone https://github.com/company/devex-config.git ~/.devex
-    
-    # Apply team-specific configuration
-    echo "🔧 Applying team configuration..."
-    devex config apply --file ~/.devex/teams/${TEAM}.yaml
-    devex config set user.name "$FULL_NAME"
-    devex config set user.email "$EMAIL"
-    devex config set user.team "$TEAM"
+    git clone https://github.com/company/devex-config.git ~/devex-config
     
     # Install development tools
     echo "🛠️ Installing development tools..."
-    devex install --category development --non-interactive
-    devex install --team "$TEAM" --non-interactive
+    devex install --categories "Development Tools" --non-interactive
+    devex install --config ~/devex-config/teams/${TEAM}.yaml --non-interactive
     
     # Set global Git identity through tool-git (replaces any existing name and email)
     echo "🔗 Configuring Git..."
@@ -921,18 +915,23 @@ data:
     mkdir -p ~/workspace
     cd ~/workspace
     
-    # Clone team repositories
+    # Clone team repositories (one repository URL per line)
     echo "📂 Cloning team repositories..."
-    devex repos clone --team "$TEAM" --workspace ~/workspace
+    while IFS= read -r repo || [[ -n "$repo" ]]; do
+        git clone "$repo"
+    done < ~/devex-config/teams/${TEAM}-repos.txt
     
-    # Apply development environment
-    echo "🌟 Applying development environment..."
-    devex theme apply company-theme
-    devex shell setup zsh
+    # Install zsh and make it the login shell on Linux (prompts for your password);
+    # macOS already defaults to zsh
+    if [[ "$OS_TYPE" == "linux" ]]; then
+        echo "🌟 Switching your shell to zsh..."
+        command -v zsh >/dev/null || devex install zsh --non-interactive
+        devex shell zsh
+    fi
     
     # Final verification
     echo "✅ Verifying setup..."
-    devex doctor --comprehensive
+    devex status
     
     echo "🎉 Welcome to the team! Your development environment is ready!"
     echo "📚 Next steps:"
