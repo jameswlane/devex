@@ -763,10 +763,14 @@ func (p *NPMPlugin) configuredAllowScripts(ctx context.Context, settings NPMSett
 // Node.js puts another npm earlier on PATH, as long as its shim resolves to a
 // runtime here; otherwise the npm on PATH is used.
 func (p *NPMPlugin) ensureNPMAvailable(ctx context.Context) ([]string, error) {
-	if dirs := findMiseShimsWithNPM(); len(dirs) > 0 && miseNPMRuns(ctx, dirs[0]) {
-		prependToProcessPath(dirs)
-		if _, err := exec.LookPath("npm"); err == nil {
-			return dirs, nil
+	if dirs := findMiseShimsWithNPM(); len(dirs) > 0 {
+		if miseNPMRuns(ctx, dirs[0]) {
+			prependToProcessPath(dirs)
+			if _, err := exec.LookPath("npm"); err == nil {
+				return dirs, nil
+			}
+		} else if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 	}
 	if _, err := exec.LookPath("npm"); err == nil {
@@ -852,11 +856,13 @@ func hasExecutable(dir, name string) bool {
 func executablePath(dir, name string) string {
 	candidates := []string{filepath.Join(dir, name)}
 	if runtime.GOOS == "windows" {
-		candidates = append(candidates,
-			filepath.Join(dir, name+".cmd"),
+		// Windows cannot start the extensionless script mise's file shim mode
+		// writes beside npm.cmd.
+		candidates = []string{
 			filepath.Join(dir, name+".exe"),
+			filepath.Join(dir, name+".cmd"),
 			filepath.Join(dir, name+".bat"),
-		)
+		}
 	}
 	for _, path := range candidates {
 		info, err := os.Stat(path)

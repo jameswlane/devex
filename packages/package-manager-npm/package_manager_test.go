@@ -444,6 +444,17 @@ var _ = Describe("package-manager-npm", func() {
 			}))
 		})
 
+		It("picks the Windows npm.cmd shim over mise's extensionless file shim", func() {
+			if runtime.GOOS != "windows" {
+				Skip("Windows executable lookup")
+			}
+			dir := GinkgoT().TempDir()
+			for _, name := range []string{"npm", "npm.cmd"} {
+				Expect(os.WriteFile(filepath.Join(dir, name), []byte("@echo off\r\n"), 0o755)).To(Succeed())
+			}
+			Expect(executablePath(dir, "npm")).To(Equal(filepath.Join(dir, "npm.cmd")))
+		})
+
 		It("uses XDG_DATA_HOME, then ~/.local/share elsewhere", func() {
 			Expect(miseShimDirs("linux", env(map[string]string{"XDG_DATA_HOME": "X", "LOCALAPPDATA": "L"}), "H")).To(Equal([]string{
 				filepath.Join("X", "mise", "shims"),
@@ -494,6 +505,15 @@ var _ = Describe("package-manager-npm", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(dirs).To(BeEmpty())
 				Expect(exec.LookPath("npm")).To(Equal(filepath.Join(systemDir, "npm")))
+			})
+
+			It("stops when the context is cancelled instead of falling back to the system npm", func() {
+				writeNPM(shimDir, "exit 0")
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+
+				_, err := plugin.ensureNPMAvailable(ctx)
+				Expect(err).To(MatchError(context.Canceled))
 			})
 
 			It("keeps the system npm when mise has no npm shim", func() {
