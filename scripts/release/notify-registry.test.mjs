@@ -246,6 +246,7 @@ describe("metadataFromYaml item_from_operand (#1036)", () => {
 					{ match: "", item: {} },
 					{ match: "x" },
 					["x"],
+					{ match: "y", item: { when: new Date(0) } },
 				],
 			},
 			"jameswlane/devex",

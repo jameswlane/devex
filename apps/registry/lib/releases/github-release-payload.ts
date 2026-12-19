@@ -138,6 +138,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Plain JSON only: YAML tags such as !!timestamp parse to other types. */
+function isPlainJson(value: unknown): boolean {
+	if (value === null || typeof value === "string" || typeof value === "boolean")
+		return true;
+	if (typeof value === "number") return Number.isFinite(value);
+	if (Array.isArray(value)) return value.every(isPlainJson);
+	return (
+		isRecord(value) &&
+		Object.getPrototypeOf(value) === Object.prototype &&
+		Object.values(value).every(isPlainJson)
+	);
+}
+
 function optionalString(value: unknown): string | undefined {
 	if (value === undefined) return undefined;
 	if (typeof value !== "string") {
@@ -239,11 +252,16 @@ export function parseMetadataYaml(
 	];
 	const itemFromOperand = Array.isArray(parsed.item_from_operand)
 		? parsed.item_from_operand.filter(
-				(rule): rule is { match: string; item: Record<string, unknown> } =>
+				(
+					rule,
+				): rule is NonNullable<
+					ReleasePayload["metadata"]["itemFromOperand"]
+				>[number] =>
 					isRecord(rule) &&
 					typeof rule.match === "string" &&
 					rule.match !== "" &&
-					isRecord(rule.item),
+					isRecord(rule.item) &&
+					isPlainJson(rule.item),
 			)
 		: [];
 	const sdkVersion =
