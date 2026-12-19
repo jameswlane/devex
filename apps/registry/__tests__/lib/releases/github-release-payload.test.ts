@@ -212,6 +212,13 @@ item_from_operand:
   - match: y
     item:
       when: !!timestamp 2026-01-01
+  - match: cyclic
+    item: &loop
+      self: *loop
+  - match: shared
+    item:
+      a: &shared {k: v}
+      b: *shared
 `,
 				pluginInfo,
 			);
@@ -220,6 +227,7 @@ item_from_operand:
 					match: "([a-z]+/[a-z]+)/[a-z]+",
 					item: { packages: ["$0"], tap: { name: "$1" } },
 				},
+				{ match: "shared", item: { a: { k: "v" }, b: { k: "v" } } },
 			]);
 		});
 
