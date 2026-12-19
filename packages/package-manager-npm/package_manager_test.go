@@ -82,9 +82,53 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
 				{Args: []string{"prefix", "-g"}},
-				{Args: []string{"install", "-g", "typescript@latest"}},
+				{Args: []string{"config", "get", "-g", "allow-scripts"}},
+				{Args: []string{"install", "-g", "--allow-scripts=typescript", "typescript@latest"}},
 			}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
+		})
+
+		It("allows install scripts for the package and the dependencies it lists", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(NPMItem{
+					ItemBase:     sdk.ItemBase{ID: "MiniMax Code"},
+					Package:      "@minimax-ai/code",
+					AllowScripts: []string{"better-sqlite3", "@minimax-ai/code"},
+				}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: []string{"prefix", "-g"}},
+				{Args: []string{"config", "get", "-g", "allow-scripts"}},
+				{Args: []string{"install", "-g", "--allow-scripts=@minimax-ai/code", "--allow-scripts=better-sqlite3", "@minimax-ai/code@latest"}},
+			}))
+		})
+
+		It("keeps the allow-scripts entries the user configured for npm", func() {
+			recorder.Script("npm", []string{"config", "get", "-g", "allow-scripts"}, sdktest.Response{Stdout: "esbuild@0.25.0 || 0.25.1, better-sqlite3\n"})
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(NPMItem{Package: "@minimax-ai/code", AllowScripts: []string{"better-sqlite3"}}).
+				Build()
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("npm")).To(ContainElement(sdktest.Call{
+				Args: []string{"install", "-g", "--allow-scripts=esbuild@0.25.0 || 0.25.1", "--allow-scripts=better-sqlite3", "--allow-scripts=@minimax-ai/code", "@minimax-ai/code@latest"},
+			}))
+		})
+
+		It("rejects an invalid allow_scripts package name before running npm", func() {
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(NPMItem{Package: "typescript", AllowScripts: []string{"--dangerously-allow-all-scripts"}}).
+				Build()
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("allow_scripts"))
+			Expect(recorder.Calls("npm")).To(BeEmpty())
 		})
 
 		It("honors pinned version, registry, and global_dir", func() {
@@ -102,7 +146,8 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(resp.Results).To(HaveLen(1))
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
-				{Args: []string{"install", "-g", "--registry", "https://registry.example.test", "--prefix", globalDir, "@google/gemini-cli@0.2.1"}},
+				{Args: []string{"config", "get", "-g", "allow-scripts"}},
+				{Args: []string{"install", "-g", "--registry", "https://registry.example.test", "--prefix", globalDir, "--allow-scripts=@google/gemini-cli", "@google/gemini-cli@0.2.1"}},
 			}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})
@@ -135,7 +180,7 @@ var _ = Describe("package-manager-npm", func() {
 		})
 
 		It("wraps EACCES errors with an actionable message without escalating", func() {
-			recorder.Script("npm", []string{"install", "-g", "typescript@latest"}, sdktest.Response{
+			recorder.Script("npm", []string{"install", "-g", "--allow-scripts=typescript", "typescript@latest"}, sdktest.Response{
 				ExitCode: 243,
 				Stderr:   "npm error code EACCES\nnpm error permission denied, mkdir '/usr/lib/node_modules/typescript'\n",
 			})
@@ -188,7 +233,8 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
 				{Args: []string{"prefix", "-g"}},
-				{Args: []string{"install", "-g", "--registry", "https://registry.example.test", "typescript@latest", "@biomejs/biome@1.9.4"}},
+				{Args: []string{"config", "get", "-g", "allow-scripts"}},
+				{Args: []string{"install", "-g", "--registry", "https://registry.example.test", "--allow-scripts=typescript", "--allow-scripts=@biomejs/biome", "typescript@latest", "@biomejs/biome@1.9.4"}},
 			}))
 		})
 
@@ -292,7 +338,8 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
 				{Args: []string{"ls", "-g", "--json", "--depth=0"}},
 				{Args: []string{"prefix", "-g"}},
-				{Args: []string{"install", "-g", "@google/gemini-cli@latest"}},
+				{Args: []string{"config", "get", "-g", "allow-scripts"}},
+				{Args: []string{"install", "-g", "--allow-scripts=@google/gemini-cli", "@google/gemini-cli@latest"}},
 			}))
 		})
 

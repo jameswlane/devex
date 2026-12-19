@@ -25,6 +25,10 @@ type NPMItem struct {
 	sdk.ItemBase
 	Package string `json:"package" devex:"required,description=npm package name to install globally"`
 	Version string `json:"version,omitempty" devex:"description=Package version or dist-tag (default latest)"`
+	// AllowScripts names dependencies whose install scripts npm may run. npm
+	// 12 blocks install scripts it is not told to allow; the requested
+	// package's own scripts are always allowed.
+	AllowScripts []string `json:"allow_scripts,omitempty" devex:"description=Dependency packages whose install scripts npm may run (the requested package's own are always allowed)"`
 }
 
 // NPMSettings holds provider-wide settings under plugins.package-manager-npm.
@@ -35,9 +39,10 @@ type NPMSettings struct {
 }
 
 type resolvedNPMItem struct {
-	id      string
-	pkg     string
-	version string
+	id           string
+	pkg          string
+	version      string
+	allowScripts []string
 }
 
 func (r resolvedNPMItem) spec() string {
@@ -70,11 +75,19 @@ func (i NPMItem) resolve() (resolvedNPMItem, error) {
 			return resolvedNPMItem{}, err
 		}
 	}
+	allow := make([]string, 0, len(i.AllowScripts))
+	for _, raw := range i.AllowScripts {
+		name := strings.TrimSpace(raw)
+		if err := validateNPMPackageName(name); err != nil {
+			return resolvedNPMItem{}, fmt.Errorf("allow_scripts: %w", err)
+		}
+		allow = append(allow, name)
+	}
 	id := strings.TrimSpace(i.ID)
 	if id == "" {
 		id = pkg
 	}
-	return resolvedNPMItem{id: id, pkg: pkg, version: ver}, nil
+	return resolvedNPMItem{id: id, pkg: pkg, version: ver, allowScripts: allow}, nil
 }
 
 // splitPackageSpec splits "pkg@ver" or "@scope/pkg@ver" into package name and
@@ -261,20 +274,20 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		return nil, err
 	}
 
-	var missingSpecs []string
+	var missingItems []resolvedNPMItem
 	itemMissing := make([]bool, len(resolved))
 	for i, item := range resolved {
 		if !isPackageSatisfied(installed, item.pkg, item.version) {
-			missingSpecs = append(missingSpecs, item.spec())
+			missingItems = append(missingItems, item)
 			itemMissing[i] = true
 		}
 	}
 
-	if len(missingSpecs) > 0 {
+	if len(missingItems) > 0 {
 		if err := p.ensureWritablePrefix(ctx, settings, extraPaths); err != nil {
 			return nil, err
 		}
-		args := buildNPMArgs("install", settings, true, missingSpecs...)
+		args := buildNPMInstallArgs(settings, p.configuredAllowScripts(ctx, settings, extraPaths), missingItems)
 		if err := p.runNPM(ctx, settings, extraPaths, args...); err != nil {
 			return nil, err
 		}
@@ -322,11 +335,7 @@ func (p *NPMPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 		return nil, err
 	}
 
-	specs := make([]string, 0, len(resolved))
-	for _, item := range resolved {
-		specs = append(specs, item.spec())
-	}
-	args := buildNPMArgs("install", settings, true, specs...)
+	args := buildNPMInstallArgs(settings, p.configuredAllowScripts(ctx, settings, extraPaths), resolved)
 	if err := p.runNPM(ctx, settings, extraPaths, args...); err != nil {
 		return nil, err
 	}
@@ -426,11 +435,7 @@ func (p *NPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		return []sdk.Result{{Item: "npm", Status: sdk.StatusUpgraded}}, nil
 	}
 
-	specs := make([]string, 0, len(resolved))
-	for _, item := range resolved {
-		specs = append(specs, item.spec())
-	}
-	args := buildNPMArgs("install", settings, true, specs...)
+	args := buildNPMInstallArgs(settings, p.configuredAllowScripts(ctx, settings, extraPaths), resolved)
 	if err := p.runNPM(ctx, settings, extraPaths, args...); err != nil {
 		return nil, err
 	}
@@ -700,6 +705,57 @@ func buildNPMArgs(subcommand string, settings NPMSettings, includeRegistry bool,
 	}
 	args = append(args, extra...)
 	return args
+}
+
+// buildNPMInstallArgs builds `npm install -g` for the given items. npm 12
+// blocks install scripts that allow-scripts does not cover, so each requested
+// package's own scripts (Junie's postinstall, for example) are allowed, plus
+// the dependencies an item lists in allow_scripts (MiniMax Code's
+// better-sqlite3 native build). A command-line --allow-scripts replaces the
+// user's configured allow-scripts, so configured entries are passed too.
+// Older npm accepts the flag and runs every script anyway.
+func buildNPMInstallArgs(settings NPMSettings, configured []string, items []resolvedNPMItem) []string {
+	seen := make(map[string]bool)
+	var extra []string
+	allow := func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			extra = append(extra, "--allow-scripts="+name)
+		}
+	}
+	for _, name := range configured {
+		allow(name)
+	}
+	for _, item := range items {
+		allow(item.pkg)
+		for _, dep := range item.allowScripts {
+			allow(dep)
+		}
+	}
+	for _, item := range items {
+		extra = append(extra, item.spec())
+	}
+	return buildNPMArgs("install", settings, true, extra...)
+}
+
+// configuredAllowScripts returns the allow-scripts entries from the user's or
+// global npm config (.npmrc or npm_config_allow_scripts). npm before 12 has no such
+// setting and prints nothing.
+func (p *NPMPlugin) configuredAllowScripts(ctx context.Context, settings NPMSettings, extraPaths []string) []string {
+	// -g reads the config a global install uses, not a project's .npmrc.
+	stdout, _, err := p.runNPMOutput(ctx, settings, extraPaths, "config", "get", "-g", "allow-scripts")
+	if err != nil {
+		return nil
+	}
+	var names []string
+	// Entries are comma-separated; one may hold spaces ("pkg@1.0.0 || 1.0.1").
+	for _, field := range strings.Split(strings.TrimSpace(string(stdout)), ",") {
+		field = strings.TrimSpace(field)
+		if field != "" && field != "undefined" && field != "null" {
+			names = append(names, field)
+		}
+	}
+	return names
 }
 
 func (p *NPMPlugin) ensureNPMAvailable() ([]string, error) {
