@@ -16,6 +16,7 @@ import {
 	computeSignature,
 	isPrerelease,
 	main,
+	metadataFromYaml,
 	parseTag,
 	SECRET_ENV,
 	SIGNATURE_HEADER,
@@ -221,6 +222,43 @@ describe("buildPayload from the GoReleaser snapshot fixture", () => {
 				}),
 			/built for version 0\.0\.2-next/,
 		);
+	});
+});
+
+describe("metadataFromYaml item_from_operand (#1036)", () => {
+	const base = {
+		name: "package-manager-brew",
+		type: "package-manager",
+		description: "Homebrew",
+		platforms: { darwin: {} },
+	};
+	it("passes well-formed rules through and drops malformed ones", () => {
+		const rule = {
+			match: "([a-z]+/[a-z]+)/[a-z]+",
+			item: { packages: ["$0"], tap: { name: "$1" } },
+		};
+		const metadata = metadataFromYaml(
+			"package-manager-brew",
+			{
+				...base,
+				item_from_operand: [
+					rule,
+					{ match: "", item: {} },
+					{ match: "x" },
+					["x"],
+				],
+			},
+			"jameswlane/devex",
+		);
+		assert.deepEqual(metadata.itemFromOperand, [rule]);
+	});
+	it("omits the field when the manifest declares no rules", () => {
+		const metadata = metadataFromYaml(
+			"package-manager-brew",
+			base,
+			"jameswlane/devex",
+		);
+		assert.equal("itemFromOperand" in metadata, false);
 	});
 });
 

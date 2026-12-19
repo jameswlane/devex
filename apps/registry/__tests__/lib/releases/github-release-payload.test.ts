@@ -193,6 +193,33 @@ conflicts:
 			expect(meta.conflicts).toEqual(["package-manager-dnf"]);
 		});
 
+		it("keeps well-formed item_from_operand rules like the webhook sender (#1036)", () => {
+			const meta = parseMetadataYaml(
+				`
+name: package-manager-apt
+type: package-manager
+description: APT support
+platforms:
+  darwin: {}
+item_from_operand:
+  - match: '([a-z]+/[a-z]+)/[a-z]+'
+    item:
+      packages: ["$0"]
+      tap: {name: "$1"}
+  - match: ""
+    item: {}
+  - match: x
+`,
+				pluginInfo,
+			);
+			expect(meta.itemFromOperand).toEqual([
+				{
+					match: "([a-z]+/[a-z]+)/[a-z]+",
+					item: { packages: ["$0"], tap: { name: "$1" } },
+				},
+			]);
+		});
+
 		it("rejects empty metadata like the webhook sender", () => {
 			expect(() => parseMetadataYaml(undefined, pluginInfo)).toThrow(
 				"metadata.yaml is empty or not a mapping",
