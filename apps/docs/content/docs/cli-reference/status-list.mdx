@@ -21,6 +21,10 @@ Check the installation status of applications in your development environment.
 devex status [flags]
 ```
 
+`--app` accepts any application DevEx knows: one it tracks as installed, one in your configuration, or one in the application catalog (the local catalog cache, or the catalog built into the CLI). Status reads the catalog without contacting the registry, so `devex status --app git` works before you run `devex init`. Names that are in none of these make the command exit 1.
+
+Status checks each application with its package-manager plugin and never downloads plugins. If the plugin is not installed yet, as on a new profile, the application shows `error` with a plugin-unavailable issue (`plugin_unavailable` in JSON output), and the table output prints the command that installs the plugin, such as `devex plugin install package-manager-apt`.
+
 ### Options
 
 | Flag | Short | Type | Default | Description |
