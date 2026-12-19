@@ -13,7 +13,7 @@ devex plugin schema package-manager-npm
   platforms: [linux, macos, windows]
   npm:
     package: typescript
-    version: latest # optional, defaults to latest
+    version: "^5" # optional
     allow_scripts: [esbuild] # optional dependencies whose install scripts may run
 ```
 
@@ -25,6 +25,22 @@ such as a native build (MiniMax Code lists `better-sqlite3`). npm ignores
 your configured `allow-scripts` when the flag is passed, so the plugin reads it
 with `npm config get -g allow-scripts` and passes those entries too. npm 10 and 11
 accept the flag and run every script anyway.
+
+## Version checks
+
+`is-installed` and `ensure-installed` check each installed package as follows.
+
+- Omit `version` to accept any installed version. New installs and named upgrades
+  default to `latest`.
+- Exact versions such as `5.4.2` must match. Ranges such as `^5`, `~5.1`, `5`,
+  `5.x` and `5.1` are checked locally. A prerelease can satisfy a range only
+  when the range names a prerelease of the same major, minor and patch.
+- An explicit dist-tag such as `latest` or `next` runs
+  `npm view <package>@<tag> version` against the configured registry once
+  per package and tag per request. A failed lookup or invalid response returns
+  an error.
+
+`ensure-installed` installs missing packages and replaces mismatched versions.
 
 ## Settings
 

@@ -255,6 +255,75 @@ var _ = Describe("package-manager-npm", func() {
 		})
 	})
 
+	Describe("version checks", func() {
+		ls := []string{"ls", "-g", "--json", "--depth=0"}
+		const registry = "https://registry.example.test"
+		installed := func(v string) {
+			recorder.Script("npm", ls, sdktest.Response{Stdout: `{"dependencies":{"typescript":{"version":"` + v + `"}}}`})
+		}
+		DescribeTable("checks ranges locally", func(want, got string, status sdk.ResultStatus) {
+			installed(got)
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(NPMItem{Package: "typescript", Version: want}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(status))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{{Args: ls}}))
+		},
+			Entry("rejects the previous major", "^5", "4.9.5", sdk.StatusNotInstalled),
+			Entry("accepts a later minor", "^5", "5.4.2", sdk.StatusInstalled),
+			Entry("accepts a patch", "~5.1", "5.1.9", sdk.StatusInstalled),
+			Entry("rejects the next minor", "~5.1", "5.2.0", sdk.StatusNotInstalled),
+			Entry("checks a major", "5", "6.0.0", sdk.StatusNotInstalled),
+			Entry("checks a wildcard", "5.x", "4.9.5", sdk.StatusNotInstalled),
+			Entry("accepts a wildcard match", "5.x", "5.4.2", sdk.StatusInstalled),
+			Entry("checks a partial minor", "5.1", "5.2.0", sdk.StatusNotInstalled),
+			Entry("excludes prereleases", "^5", "5.4.2-beta.1", sdk.StatusNotInstalled),
+			Entry("accepts a later prerelease of the named patch", "^5.1.0-beta.1", "5.1.0-beta.2", sdk.StatusInstalled),
+			Entry("excludes prereleases of other patches", "^5.1.0-beta.1", "5.1.1-beta.2", sdk.StatusNotInstalled),
+			Entry("bounds a zero tilde", "~0.0.0", "0.1.0", sdk.StatusNotInstalled),
+			Entry("accepts any installed version when omitted", "", "5.1.1-beta.2", sdk.StatusInstalled),
+		)
+		It("installs the requested range over an older major", func() {
+			installed("4.9.5")
+			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).Item(NPMItem{Package: "typescript", Version: "^5"}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("npm")).To(ContainElement(sdktest.Call{Args: []string{"install", "-g", "typescript@^5"}}))
+		})
+		It("resolves each distinct package tag once per request through the configured registry", func() {
+			installed("5.4.2")
+			latest := []string{"view", "typescript@latest", "version", "--registry", registry}
+			next := []string{"view", "typescript@next", "version", "--registry", registry}
+			recorder.Script("npm", latest, sdktest.Response{Stdout: "5.4.2\n"})
+			recorder.Script("npm", next, sdktest.Response{Stdout: "6.0.0-beta.1\n"})
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).Settings(NPMSettings{Registry: registry}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "first"}, Package: "typescript", Version: "latest"}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "second"}, Package: "typescript", Version: "next"}).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "third"}, Package: "typescript", Version: "latest"}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "first", Status: sdk.StatusInstalled, Version: "5.4.2"},
+				{Item: "second", Status: sdk.StatusNotInstalled},
+				{Item: "third", Status: sdk.StatusInstalled, Version: "5.4.2"},
+			}))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: latest}, {Args: next}}))
+		})
+		DescribeTable("fails when a tag cannot be resolved", func(command string, response sdktest.Response) {
+			installed("5.4.2")
+			recorder.Script("npm", []string{"view", "typescript@beta", "version"}, response)
+			req := sdktest.NewRequest(command).Item(NPMItem{Package: "typescript", Version: "beta"}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring("typescript@beta")))
+			Expect(recorder.Calls("npm")).To(HaveLen(2))
+		},
+			Entry("offline check", sdk.CommandIsInstalled, sdktest.Response{Stderr: "offline", ExitCode: 1}),
+			Entry("offline ensure", sdk.CommandEnsureInstalled, sdktest.Response{ExitCode: 1}),
+			Entry("invalid view response", sdk.CommandEnsureInstalled, sdktest.Response{Stdout: "unknown"}),
+		)
+	})
+
 	Describe("is-installed and JSON parsing", func() {
 		It("parses npm ls -g --json --depth=0 for scoped and unscoped packages", func() {
 			recorder.Script("npm", []string{"ls", "-g", "--json", "--depth=0"}, sdktest.Response{

@@ -81,6 +81,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(resp.Results[0].Item).To(Equal("TypeScript"))
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
+				{Args: []string{"--version"}},
 				{Args: []string{"add", "-g", "--allow-build=typescript", "typescript@latest"}},
 			}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
@@ -101,6 +102,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(resp.Results).To(HaveLen(1))
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
+				{Args: []string{"--version"}},
 				{Args: []string{"add", "-g", "--registry", "https://registry.example.test", "--global-dir", globalDir, "--allow-build=@google/gemini-cli", "@google/gemini-cli@0.2.1"}},
 			}))
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
@@ -171,6 +173,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
+				{Args: []string{"--version"}},
 				{Args: []string{"add", "-g", "--registry", "https://registry.example.test", "--allow-build=typescript", "--allow-build=@biomejs/biome", "typescript@latest", "@biomejs/biome@1.9.4"}},
 			}))
 		})
@@ -187,6 +190,160 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
 				{Args: []string{"update", "-g", "--registry", "https://registry.example.test"}},
 			}))
+		})
+	})
+
+	Describe("version checks", func() {
+		ls := []string{"ls", "-g", "--json"}
+		const registry = "https://registry.example.test"
+		installed := func(v string) {
+			recorder.Script("pnpm", ls, sdktest.Response{Stdout: `{"dependencies":{"typescript":{"version":"` + v + `"}}}`})
+		}
+		DescribeTable("checks ranges locally", func(want, got string, status sdk.ResultStatus) {
+			installed(got)
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(PNPMItem{Package: "typescript", Version: want}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(status))
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: ls}}))
+		},
+			Entry("rejects the previous major", "^5", "4.9.5", sdk.StatusNotInstalled),
+			Entry("accepts a later minor", "^5", "5.4.2", sdk.StatusInstalled),
+			Entry("accepts a patch", "~5.1", "5.1.9", sdk.StatusInstalled),
+			Entry("rejects the next minor", "~5.1", "5.2.0", sdk.StatusNotInstalled),
+			Entry("checks a major", "5", "6.0.0", sdk.StatusNotInstalled),
+			Entry("checks a wildcard", "5.x", "4.9.5", sdk.StatusNotInstalled),
+			Entry("accepts a wildcard match", "5.x", "5.4.2", sdk.StatusInstalled),
+			Entry("checks a partial minor", "5.1", "5.2.0", sdk.StatusNotInstalled),
+			Entry("excludes prereleases", "^5", "5.4.2-beta.1", sdk.StatusNotInstalled),
+			Entry("accepts a later prerelease of the named patch", "^5.1.0-beta.1", "5.1.0-beta.2", sdk.StatusInstalled),
+			Entry("excludes prereleases of other patches", "^5.1.0-beta.1", "5.1.1-beta.2", sdk.StatusNotInstalled),
+			Entry("bounds a zero tilde", "~0.0.0", "0.1.0", sdk.StatusNotInstalled),
+			Entry("accepts any installed version when omitted", "", "5.1.1-beta.2", sdk.StatusInstalled),
+		)
+		It("installs the requested range over an older major", func() {
+			installed("4.9.5")
+			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).Item(PNPMItem{Package: "typescript", Version: "^5"}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("pnpm")).To(ContainElement(sdktest.Call{Args: []string{"add", "-g", "--allow-build=typescript", "typescript@^5"}}))
+		})
+		It("resolves each distinct package tag once per request through the configured registry", func() {
+			installed("5.4.2")
+			latest := []string{"view", "typescript@latest", "version", "--registry", registry}
+			next := []string{"view", "typescript@next", "version", "--registry", registry}
+			recorder.Script("pnpm", latest, sdktest.Response{Stdout: "5.4.2\n"})
+			recorder.Script("pnpm", next, sdktest.Response{Stdout: "6.0.0-beta.1\n"})
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).Settings(PNPMSettings{Registry: registry}).
+				Item(PNPMItem{ItemBase: sdk.ItemBase{ID: "first"}, Package: "typescript", Version: "latest"}).
+				Item(PNPMItem{ItemBase: sdk.ItemBase{ID: "second"}, Package: "typescript", Version: "next"}).
+				Item(PNPMItem{ItemBase: sdk.ItemBase{ID: "third"}, Package: "typescript", Version: "latest"}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "first", Status: sdk.StatusInstalled, Version: "5.4.2"},
+				{Item: "second", Status: sdk.StatusNotInstalled},
+				{Item: "third", Status: sdk.StatusInstalled, Version: "5.4.2"},
+			}))
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: latest}, {Args: next}}))
+		})
+		DescribeTable("fails when a tag cannot be resolved", func(command string, response sdktest.Response) {
+			installed("5.4.2")
+			recorder.Script("pnpm", []string{"view", "typescript@beta", "version"}, response)
+			req := sdktest.NewRequest(command).Item(PNPMItem{Package: "typescript", Version: "beta"}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring("typescript@beta")))
+			Expect(recorder.Calls("pnpm")).To(HaveLen(2))
+		},
+			Entry("offline check", sdk.CommandIsInstalled, sdktest.Response{Stderr: "offline", ExitCode: 1}),
+			Entry("offline ensure", sdk.CommandEnsureInstalled, sdktest.Response{ExitCode: 1}),
+			Entry("invalid view response", sdk.CommandEnsureInstalled, sdktest.Response{Stdout: "unknown"}),
+		)
+	})
+
+	Describe("build approvals", func() {
+		DescribeTable("detects flag support once per plugin", func(version string, allow bool) {
+			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: version + "\n"})
+			recorder.Script("pnpm", []string{"root", "-g"}, sdktest.Response{Stdout: filepath.Join(GinkgoT().TempDir(), "node_modules")})
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(PNPMItem{Package: "typescript"}).Build()
+			for range 2 {
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			add := sdktest.Call{Args: []string{"add", "-g", "typescript@latest"}}
+			if allow {
+				add.Args = []string{"add", "-g", "--allow-build=typescript", "typescript@latest"}
+			}
+			calls := recorder.Calls("pnpm")
+			Expect(calls).To(ContainElements(add, add))
+			Expect(calls).To(ContainElement(sdktest.Call{Args: []string{"--version"}}))
+			Expect(calls[1:]).NotTo(ContainElement(sdktest.Call{Args: []string{"--version"}}))
+		},
+			Entry("pnpm 9", "9.15.9", false),
+			Entry("last unsupported release", "10.3.0", false),
+			Entry("first supported release", "10.4.0", true),
+			Entry("later release", "10.18.2", true),
+			Entry("unrecognized version", "unknown", true),
+		)
+		DescribeTable("omits an approval when global add would silently override policy", func(version, root, file, config string) {
+			dir := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(dir, file), []byte(config), 0o600)).To(Succeed())
+			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: version})
+			recorder.Script("pnpm", []string{"root", "-g"}, sdktest.Response{Stdout: filepath.Join(dir, root) + "\n"})
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(PNPMItem{Package: "esbuild"}).Item(PNPMItem{Package: "other"}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pnpm")).To(ContainElement(sdktest.Call{Args: []string{"add", "-g", "--allow-build=other", "esbuild@latest", "other@latest"}}))
+			Expect(string(resp.Results[0].Data)).To(ContainSubstring("postinstall"))
+			Expect(resp.Results[1].Data).To(BeEmpty())
+		}, Entry("10.4.0 predates the conflict error", "10.4.0", "node_modules", "package.json", `{"pnpm":{"ignoredBuiltDependencies":["esbuild"]}}`),
+			Entry("10 can override a workspace denial", "10.18.2", "node_modules", "pnpm-workspace.yaml", "ignoredBuiltDependencies: [esbuild]"),
+			Entry("10 supports allowBuilds in package.json", "10.34.10", "node_modules", "package.json", `{"pnpm":{"allowBuilds":{"esbuild":false}}}`),
+			Entry("11 uses allowBuilds", "11.29.1", "", "pnpm-workspace.yaml", "allowBuilds:\n  esbuild: false\n  other: true\n"))
+
+		It("stops before add if the build policy is unreadable", func() {
+			dir := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(dir, "pnpm-workspace.yaml"), []byte("allowBuilds: ["), 0o600)).To(Succeed())
+			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: "11.29.1"})
+			recorder.Script("pnpm", []string{"root", "-g", "--config.global-dir=" + dir}, sdktest.Response{Stdout: dir})
+			req := sdktest.NewRequest(sdk.CommandInstall).Settings(PNPMSettings{GlobalDir: dir}).Item(PNPMItem{Package: "esbuild"}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring("build policy")))
+			Expect(recorder.Calls("pnpm")).To(HaveLen(2))
+		})
+		const denial = "ERR_PNPM_OVERRIDING_IGNORED_BUILT_DEPENDENCIES  The following dependencies are ignored by the root project, but are allowed to be built by the current command: esbuild, @scope/tool\n"
+		first := []string{"add", "-g", "--allow-build=esbuild", "--allow-build=@scope/tool", "--allow-build=other", "esbuild@latest", "@scope/tool@latest", "other@latest"}
+		retry := []string{"add", "-g", "--allow-build=other", "esbuild@latest", "@scope/tool@latest", "other@latest"}
+		request := func(command string) sdk.Request {
+			return sdktest.NewRequest(command).Item(PNPMItem{Package: "esbuild"}).Item(PNPMItem{Package: "@scope/tool"}).Item(PNPMItem{Package: "other"}).Build()
+		}
+		DescribeTable("retries only with approvals for non-denied packages", func(command string, status sdk.ResultStatus) {
+			recorder.Script("pnpm", first, sdktest.Response{Stdout: denial, ExitCode: 1})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, request(command))
+			Expect(err).NotTo(HaveOccurred())
+			calls := recorder.Calls("pnpm")
+			Expect(calls[len(calls)-1].Args).To(Equal(retry))
+			Expect(resp.Results).To(HaveLen(3))
+			for i, r := range resp.Results {
+				Expect(r.Status).To(Equal(status))
+				if i == 2 {
+					Expect(r.Data).To(BeEmpty())
+					continue
+				}
+				var data struct {
+					Warnings []string `json:"warnings"`
+				}
+				Expect(json.Unmarshal(r.Data, &data)).To(Succeed())
+				Expect(data.Warnings).To(ContainElement(And(ContainSubstring(r.Item), ContainSubstring("postinstall"), ContainSubstring("pnpm"))))
+			}
+		}, Entry("install", sdk.CommandInstall, sdk.StatusInstalled), Entry("ensure", sdk.CommandEnsureInstalled, sdk.StatusInstalled), Entry("upgrade", sdk.CommandUpgrade, sdk.StatusUpgraded))
+		It("propagates a failed retry without retrying again", func() {
+			recorder.Script("pnpm", first, sdktest.Response{Stderr: denial, ExitCode: 1})
+			recorder.Script("pnpm", retry, sdktest.Response{Stderr: "retry failed", ExitCode: 1})
+			_, err := sdktest.RunProvider(context.Background(), plugin, request(sdk.CommandInstall))
+			Expect(err).To(MatchError(ContainSubstring("retry failed")))
+			Expect(recorder.Calls("pnpm")).To(HaveLen(3))
 		})
 	})
 
@@ -273,6 +430,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
 			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
 				{Args: []string{"ls", "-g", "--json"}},
+				{Args: []string{"--version"}},
 				{Args: []string{"add", "-g", "--allow-build=@google/gemini-cli", "@google/gemini-cli@latest"}},
 			}))
 		})
