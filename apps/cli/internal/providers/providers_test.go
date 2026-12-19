@@ -369,6 +369,13 @@ var _ = Describe("Declarative item-from-operand (#1036)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(item).To(HaveKeyWithValue("a", "acme"))
 		Expect(item).To(HaveKeyWithValue("b", "acmeé"))
+
+		// A repeated group name resolves to the alternative that matched.
+		item, _, err = providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{
+			{Match: `(?P<pkg>foo)|(?P<pkg>bar)`, Item: map[string]any{"packages": []any{"${pkg}"}}},
+		}}.ItemFromOperand("bar")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(item).To(Equal(map[string]any{"packages": []any{"bar"}}))
 	})
 
 	It("reports an invalid pattern", func() {
