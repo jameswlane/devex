@@ -177,6 +177,42 @@ var _ = Describe("Global Git configuration", func() {
 			Expect(output).To(ContainSubstring("Set alias.co"))
 			Expect(output).To(ContainSubstring("Kept alias.st"))
 		})
+
+		It("keeps existing aliases and still applies the recommended set when custom aliases are configured with defaults", func() {
+			aliases := plugin.GetGitAliases()
+			settings := make([]defaultSetting, 0, len(aliases))
+			for alias, command := range aliases {
+				settings = append(settings, defaultSetting{key: fmt.Sprintf("alias.%s", alias), value: command})
+			}
+			existing := map[string]string{"alias.st": "my-status"}
+			scriptSettings(settings, existing)
+			recorder.Script("git", []string{"config", "--global", "--get", "alias.sw"}, sdktest.Response{ExitCode: 1})
+
+			req := sdktest.NewRequest("aliases").
+				Settings(main.GitSettings{Defaults: true, Aliases: map[string]string{"st": "status -sb", "sw": "switch"}}).
+				Build()
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			calls := recorder.Calls("git")
+			Expect(calls).NotTo(ContainElement(sdktest.Call{Args: []string{"config", "--global", "alias.st", "status -sb"}}))
+			Expect(calls).NotTo(ContainElement(sdktest.Call{Args: []string{"config", "--global", "alias.st", "status"}}))
+			Expect(calls).To(ContainElement(sdktest.Call{Args: []string{"config", "--global", "alias.sw", "switch"}}))
+			Expect(calls).To(ContainElement(sdktest.Call{Args: []string{"config", "--global", "alias.co", "checkout"}}))
+			Expect(output).To(ContainSubstring("Kept alias.st"))
+			Expect(output).To(ContainSubstring("Set alias.co"))
+		})
+
+		It("sets configured custom aliases as given without defaults", func() {
+			req := sdktest.NewRequest("aliases").
+				Settings(main.GitSettings{Aliases: map[string]string{"st": "status -sb"}}).
+				Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("git")).To(Equal([]sdktest.Call{{Args: []string{"config", "--global", "alias.st", "status -sb"}}}))
+		})
 	})
 
 	Describe("command metadata", func() {
