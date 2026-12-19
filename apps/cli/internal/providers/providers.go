@@ -77,6 +77,13 @@ var state struct {
 	catalog         map[string]Provider
 	pinned          map[string]Provider
 	ctx             context.Context
+	// fetching is closed when the registry fetch in flight ends. Other
+	// callers wait on it without holding mu, so each stops at its own
+	// context's end.
+	fetching chan struct{}
+	// generation changes whenever the index or its loader is replaced, so a
+	// fetch that started before does not overwrite the newer state.
+	generation uint64
 	// unchecked makes provider names unverifiable: see SkipChecks.
 	unchecked bool
 }
@@ -94,6 +101,7 @@ func SetIndexLoader(loader IndexLoader) {
 	state.loader = loader
 	state.loaded = false
 	state.catalog = nil
+	state.generation++
 }
 
 // SetInstalledLoader sets how locally installed plugin manifests are read
@@ -116,6 +124,7 @@ func SetIndex(index map[string]sdk.PluginMetadata) {
 	state.index = index
 	state.loaded = true
 	state.catalog = nil
+	state.generation++
 }
 
 // Refresh sets the index loader and the installed manifests together, so no
@@ -130,6 +139,7 @@ func Refresh(loader IndexLoader, installed map[string]sdk.PluginMetadata) {
 	state.installed = installed
 	state.installedLoaded = installed != nil
 	state.catalog = nil
+	state.generation++
 }
 
 // SetInstalled records the manifests of the plugins installed on this
@@ -184,7 +194,12 @@ func current() map[string]Provider {
 		defer state.mu.RUnlock()
 		return state.catalog
 	}
+	ctx := state.ctx
 	state.mu.RUnlock()
+
+	// When the caller's context ends first, answer from what is known
+	// without caching it: the next lookup reads the index again.
+	fetchErr := fetchIndex(ctx)
 
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -194,24 +209,76 @@ func current() map[string]Provider {
 	if state.catalog != nil {
 		return state.catalog
 	}
-	if !state.loaded && state.loader != nil {
-		ctx := state.ctx
-		// When the caller's context has ended, answer from what is known
-		// without caching it: the next lookup reads the index again.
-		if ctx.Err() != nil {
-			return Build(state.index, state.installed)
-		}
-		index, _ := state.loader(ctx)
-		if ctx.Err() != nil {
-			return Build(state.index, state.installed)
-		}
-		// Any other failure leaves the index empty; lookups then report
-		// each provider as unknown by name.
-		state.index = index
+	// A loader set after the fetch leaves the index unread: answer without
+	// caching, as for a stopped fetch.
+	if fetchErr != nil || (!state.loaded && state.loader != nil) {
+		return Build(state.index, state.installed)
 	}
 	state.loaded = true
 	state.catalog = Build(state.index, state.installed)
 	return state.catalog
+}
+
+// fetchIndex reads the registry index within ctx unless it is already read.
+// Only one fetch runs at a time; other callers wait for it without holding
+// the lock and stop waiting when their own ctx ends. A fetch whose ctx ended
+// is not cached, so a waiter then starts its own. Any other failure caches an
+// empty index; lookups then report each provider as unknown by name.
+func fetchIndex(ctx context.Context) error {
+	for {
+		state.mu.Lock()
+		// Check ctx under the lock that publishes a fetch, so a result is
+		// accepted only while ctx is live.
+		if err := ctx.Err(); err != nil {
+			state.mu.Unlock()
+			return err
+		}
+		if state.pinned != nil || state.loaded || state.loader == nil {
+			state.mu.Unlock()
+			return nil
+		}
+		if inFlight := state.fetching; inFlight != nil {
+			state.mu.Unlock()
+			select {
+			case <-inFlight:
+				// Recheck ctx and the state before accepting the result.
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		done := make(chan struct{})
+		state.fetching = done
+		loader, generation := state.loader, state.generation
+		state.mu.Unlock()
+
+		if err := runFetch(ctx, loader, generation, done); err != nil {
+			return err
+		}
+		// A loader or index set during the fetch superseded it: look again,
+		// and fetch within ctx if the index is still unread.
+	}
+}
+
+// runFetch runs one registry fetch and releases its waiters however the
+// loader returns. It returns ctx's error, as seen when the result is
+// published, so a fetch it does not cache never reports success.
+func runFetch(ctx context.Context, loader IndexLoader, generation uint64, done chan struct{}) (err error) {
+	var index map[string]sdk.PluginMetadata
+	defer func() {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.fetching = nil
+		close(done)
+		err = ctx.Err()
+		if err == nil && generation == state.generation {
+			state.index = index
+			state.loaded = true
+			state.catalog = nil
+		}
+	}()
+	index, _ = loader(ctx)
+	return nil
 }
 
 // UseContext makes lookups read the registry index within ctx until the
@@ -239,22 +306,7 @@ func UseContext(ctx context.Context) func() { //nolint:contextcheck // the retur
 // seeing an empty index. Any other failure is left to lookups, which then
 // report each provider as unknown by name.
 func Load(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if state.pinned != nil || state.loaded || state.loader == nil {
-		return nil
-	}
-	index, _ := state.loader(ctx)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	state.index = index
-	state.loaded = true
-	state.catalog = nil
-	return nil
+	return fetchIndex(ctx)
 }
 
 // find returns the provider declared under name. Before the plugin bootstrap
