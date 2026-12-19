@@ -1590,6 +1590,16 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 				itemErrs[i] = dupErr
 			}
 		}
+		groups := [][]APTSource{settingsSources}
+		for i := range items {
+			if itemErrs[i] == nil {
+				groups = append(groups, itemSources[i])
+			}
+		}
+		if err := a.checkCARoots(st, groups...); err != nil {
+			unlock()
+			return nil, err
+		}
 
 		stateDirty := false
 		for _, src := range settingsSources {

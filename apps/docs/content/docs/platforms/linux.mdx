@@ -43,7 +43,10 @@ OpenPGP key pinning, debconf preseeding, and multi-app batching:
   HTTPS, verifies its primary fingerprint, writes a binary keyring to
   `/etc/apt/keyrings/<name>.gpg`, writes a deb822
   `/etc/apt/sources.list.d/<name>.sources` file, and (when `pin` is set) writes
-  `/etc/apt/preferences.d/<name>.pref`.
+  `/etc/apt/preferences.d/<name>.pref`. The key download checks the server
+  against the host's CA certificates; if the host has none, the plugin stops
+  before writing any source, key or pin and asks you to install
+  `ca-certificates`.
 - **Pre-existing source and keyring protection:** Before writing a repository,
   the plugin scans `/etc/apt/sources.list` and
   `/etc/apt/sources.list.d/*.{list,sources}`. If an unmanaged entry for the
