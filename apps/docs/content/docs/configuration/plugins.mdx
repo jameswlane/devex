@@ -110,6 +110,11 @@ writable by your user (such as a distro Node.js under `/usr`), DevEx fails with
 an actionable message telling you to configure `global_dir` or use a user-level
 Node.js runtime such as `mise`.
 
+The npm plugin prefers the Node.js runtime mise manages: when mise's shims
+directory has an `npm` that resolves to a Node.js version, the plugin runs it
+even if a distro `npm` comes first on `PATH`, and falls back to the `npm` on
+`PATH` otherwise.
+
 ## Git
 
 The `tool-git` plugin owns global Git identity, aliases, pull settings, global

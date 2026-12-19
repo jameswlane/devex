@@ -251,7 +251,7 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		if cc != nil && cc.Options.DryRun {
 			return []sdk.Result{{Item: "npm", Status: sdk.StatusPlanned}}, nil
 		}
-		if _, err := p.ensureNPMAvailable(); err != nil {
+		if _, err := p.ensureNPMAvailable(ctx); err != nil {
 			return nil, err
 		}
 		return []sdk.Result{{Item: "npm", Status: sdk.StatusAlreadyInstalled}}, nil
@@ -264,7 +264,7 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 	if cc != nil && cc.Options.DryRun {
 		return plannedResults(resolved, "install"), nil
 	}
-	extraPaths, err := p.ensureNPMAvailable()
+	extraPaths, err := p.ensureNPMAvailable(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +327,7 @@ func (p *NPMPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	if cc != nil && cc.Options.DryRun {
 		return plannedResults(resolved, "install"), nil
 	}
-	extraPaths, err := p.ensureNPMAvailable()
+	extraPaths, err := p.ensureNPMAvailable(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +366,7 @@ func (p *NPMPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	if cc != nil && cc.Options.DryRun {
 		return plannedResults(resolved, "remove"), nil
 	}
-	extraPaths, err := p.ensureNPMAvailable()
+	extraPaths, err := p.ensureNPMAvailable(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +419,7 @@ func (p *NPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		}
 		return plannedResults(resolved, "upgrade"), nil
 	}
-	extraPaths, err := p.ensureNPMAvailable()
+	extraPaths, err := p.ensureNPMAvailable(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -464,7 +464,7 @@ func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	if err != nil {
 		return nil, err
 	}
-	extraPaths, err := p.ensureNPMAvailable()
+	extraPaths, err := p.ensureNPMAvailable(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -500,7 +500,7 @@ func (p *NPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []N
 	if err := validateNPMSettings(settings); err != nil {
 		return nil, err
 	}
-	extraPaths, err := p.ensureNPMAvailable()
+	extraPaths, err := p.ensureNPMAvailable(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -758,15 +758,19 @@ func (p *NPMPlugin) configuredAllowScripts(ctx context.Context, settings NPMSett
 	return names
 }
 
-func (p *NPMPlugin) ensureNPMAvailable() ([]string, error) {
-	if _, err := exec.LookPath("npm"); err == nil {
-		return nil, nil
-	}
-	if dirs := findMiseShimsWithNPM(); len(dirs) > 0 {
+// ensureNPMAvailable picks the npm to run. The npm of the Node.js runtime mise
+// manages (the one a DevEx stack installs) comes first, even when a distro
+// Node.js puts another npm earlier on PATH, as long as its shim resolves to a
+// runtime here; otherwise the npm on PATH is used.
+func (p *NPMPlugin) ensureNPMAvailable(ctx context.Context) ([]string, error) {
+	if dirs := findMiseShimsWithNPM(); len(dirs) > 0 && miseNPMRuns(ctx, dirs[0]) {
 		prependToProcessPath(dirs)
 		if _, err := exec.LookPath("npm"); err == nil {
 			return dirs, nil
 		}
+	}
+	if _, err := exec.LookPath("npm"); err == nil {
+		return nil, nil
 	}
 	return nil, fmt.Errorf("npm is not available on this system; install Node.js first (for example: devex install Node.js)")
 }
@@ -826,7 +830,26 @@ func miseShimDirs(goos string, getenv func(string) string, home string) []string
 	return dirs
 }
 
+// miseNPMRuns reports whether the npm shim in shimDir resolves to a Node.js
+// runtime here. A shim for a runtime mise has only for another directory fails
+// with "No version is set", and then the npm on PATH must be used instead.
+func miseNPMRuns(ctx context.Context, shimDir string) bool {
+	shim := executablePath(shimDir, "npm")
+	if shim == "" {
+		return false
+	}
+	cmd := sdk.NewCommandContext(ctx, shim, "--version")
+	cmd.Env = buildNPMEnv(NPMSettings{}, []string{shimDir})
+	return cmd.Run() == nil
+}
+
 func hasExecutable(dir, name string) bool {
+	return executablePath(dir, name) != ""
+}
+
+// executablePath returns the path of the executable name in dir, trying the
+// Windows extensions mise shims use, or "" when there is none.
+func executablePath(dir, name string) string {
 	candidates := []string{filepath.Join(dir, name)}
 	if runtime.GOOS == "windows" {
 		candidates = append(candidates,
@@ -841,10 +864,10 @@ func hasExecutable(dir, name string) bool {
 			continue
 		}
 		if runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0 {
-			return true
+			return path
 		}
 	}
-	return false
+	return ""
 }
 
 func (p *NPMPlugin) ensureWritablePrefix(ctx context.Context, settings NPMSettings, extraPaths []string) error {
