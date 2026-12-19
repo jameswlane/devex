@@ -189,7 +189,7 @@ var _ = Describe("Global Git configuration", func() {
 			recorder.Script("git", []string{"config", "--global", "--get", "alias.sw"}, sdktest.Response{ExitCode: 1})
 
 			req := sdktest.NewRequest("aliases").
-				Settings(main.GitSettings{Defaults: true, Aliases: map[string]string{"st": "status -sb", "sw": "switch"}}).
+				Settings(main.GitSettings{Defaults: true, Aliases: map[string]string{"st": "status -sb", "sw": "switch", "lg": "log --oneline"}}).
 				Build()
 			output := sdktest.CaptureStdout(GinkgoT(), func() {
 				_, err := sdktest.RunProvider(context.Background(), plugin, req)
@@ -201,6 +201,16 @@ var _ = Describe("Global Git configuration", func() {
 			Expect(calls).NotTo(ContainElement(sdktest.Call{Args: []string{"config", "--global", "alias.st", "status"}}))
 			Expect(calls).To(ContainElement(sdktest.Call{Args: []string{"config", "--global", "alias.sw", "switch"}}))
 			Expect(calls).To(ContainElement(sdktest.Call{Args: []string{"config", "--global", "alias.co", "checkout"}}))
+			// Custom aliases go first, so a missing name gets the custom value
+			// (real Git then reports it set when the recommended pass checks).
+			var lgWrites [][]string
+			for _, call := range calls {
+				if len(call.Args) == 4 && call.Args[2] == "alias.lg" {
+					lgWrites = append(lgWrites, call.Args)
+				}
+			}
+			Expect(lgWrites).NotTo(BeEmpty())
+			Expect(lgWrites[0]).To(Equal([]string{"config", "--global", "alias.lg", "log --oneline"}))
 			Expect(output).To(ContainSubstring("Kept alias.st"))
 			Expect(output).To(ContainSubstring("Set alias.co"))
 		})
