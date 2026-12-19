@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -28,8 +29,19 @@ func setCurlpipeRemovalOSForTesting(goos string) func() {
 // with no uninstall_command: neither has a package to remove, and falling back
 // to the install command would run the installer again.
 func validateCurlpipeRemoval(app types.AppConfig) error {
-	if (app.InstallMethod == "curlpipe" || app.InstallMethod == types.InstallMethodPlugin) && strings.TrimSpace(app.UninstallCommand) == "" {
+	if (app.InstallMethod == "curlpipe" || app.InstallMethod == "script" || app.InstallMethod == types.InstallMethodPlugin) && strings.TrimSpace(app.UninstallCommand) == "" {
 		return &sdk.ManualRemovalRequiredError{Applications: []string{app.Name}}
+	}
+	return nil
+}
+
+// removeScriptApplication runs a script option's uninstall_command, which the
+// caller has checked with validateCurlpipeRemoval, in the CLI's own shell under
+// the configured command policy, as its install command runs; no
+// package-manager-script plugin exists.
+func removeScriptApplication(ctx context.Context, settings config.CrossPlatformSettings, app types.AppConfig) error {
+	if err := installers.RunScriptCommand(ctx, settings, app.Name, app.UninstallCommand); err != nil {
+		return fmt.Errorf("uninstall command for %s failed: %w", app.Name, err)
 	}
 	return nil
 }

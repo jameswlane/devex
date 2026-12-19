@@ -13,11 +13,14 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, repo types.Repository) error {
+var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, settings config.CrossPlatformSettings, repo types.Repository) error {
 	opt := app.SelectedOption()
 	legacy := app.ToLegacyAppConfig()
 	if err := validateCurlpipeRemoval(legacy); err != nil {
 		return err
+	}
+	if opt.Provider == "script" {
+		return removeScriptApplication(cmd.Context(), settings, legacy)
 	}
 	installer := installers.GetInstaller(cmd.Context(), opt.Provider)
 	if installer == nil && opt.Provider != "curlpipe" {
@@ -65,7 +68,7 @@ func removeInstalledApplication(cmd *cobra.Command, name string, settings config
 	if err := prepareApplicationInstallers(cmd.Context(), provider); err != nil {
 		return true, err
 	}
-	if err := uninstallApplication(cmd, app, repo); err != nil {
+	if err := uninstallApplication(cmd, app, settings, repo); err != nil {
 		return true, fmt.Errorf("failed to remove %s: %w", app.Name, err)
 	}
 	if err := repo.DeleteApp(app.Name); err != nil {
