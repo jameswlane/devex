@@ -47,7 +47,7 @@ devex logs --level error --tail 50
     - Cannot write to directories
     
     **Solutions:**
-    In non-interactive Linux runs (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, or CI), DevEx never prompts for a password and checks `sudo -n true` before each application that needs elevation. Run `sudo -v` first so credentials are cached, then retry.
+    In non-interactive Linux runs (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, or CI), DevEx never prompts for a password and checks sudo credentials without prompting before each application that needs elevation. Run `sudo -v` first so credentials are cached, then retry.
 
     ```bash
     # Cache sudo credentials before non-interactive Linux installs

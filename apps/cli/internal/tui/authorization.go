@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -63,15 +64,22 @@ func AuthorizeInstallation(ctx context.Context, apps []types.CrossPlatformApp, i
 }
 
 func authorizeSudo(ctx context.Context, interactive bool) error {
-	// Probe what plugins run (`sudo -n CMD`). `sudo -n -v` fails under a
-	// NOPASSWD rule when another sudoers entry still requires a password
-	// (sudo's verifypw=all default, e.g. openSUSE's `ALL ALL=(ALL) ALL`).
-	args := []string{"-n", "true"}
 	if interactive && term.IsTerminal(int(os.Stdin.Fd())) {
-		args = []string{"-v"}
+		return runSudoProbe(ctx, os.Stderr, "-v")
 	}
+	// `sudo -n -v` proves cached credentials, but under sudo's verifypw=all
+	// default it fails for a NOPASSWD user when another sudoers entry needs
+	// a password (openSUSE's `ALL ALL=(ALL) ALL`). Plugins run `sudo -n CMD`,
+	// so `sudo -n true` succeeding is enough too.
+	if runSudoProbe(ctx, io.Discard, "-n", "-v") == nil {
+		return nil
+	}
+	return runSudoProbe(ctx, os.Stderr, "-n", "true")
+}
+
+func runSudoProbe(ctx context.Context, stderr io.Writer, args ...string) error {
 	cmd := exec.CommandContext(ctx, "sudo", args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("sudo authorization failed or cancelled: %w: %w", ErrSudoAuthorization, err)
 	}

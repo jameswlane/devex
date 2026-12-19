@@ -38,7 +38,7 @@ var _ = Describe("Automated setup plugin initialization", func() {
 		}
 		installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool { return map[string]bool{} }
 		recorder := sdktest.NewRecorder(GinkgoT())
-		recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{})
+		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{})
 
 		settings := config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir(), ApplicationOverrides: []types.CrossPlatformApp{{
 			Name: "example-tool", Default: true,

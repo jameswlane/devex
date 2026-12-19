@@ -32,6 +32,7 @@ var _ = Describe("Plain install sudo authorization", func() {
 		}
 		authorizeApplicationInstall = tui.AuthorizeInstallation
 		recorder := sdktest.NewRecorder(GinkgoT())
+		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
 		recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
 
 		oldPrepare, oldInstall, oldBatch := prepareApplicationInstallers, installApplication, preparePackageBatch
@@ -59,7 +60,7 @@ var _ = Describe("Plain install sudo authorization", func() {
 		Expect(errors.Is(err, tui.ErrSudoAuthorization)).To(BeTrue())
 		Expect(output.String()).To(ContainSubstring("run `sudo -v` and retry"))
 		Expect(calls).To(BeZero())
-		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "true"}}}))
+		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "-v"}}, {Args: []string{"-n", "true"}}}))
 	})
 
 	It("skips the check for an app that needs no elevation", func() {
