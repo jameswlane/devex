@@ -345,10 +345,44 @@ install:
 				"darwin/amd64",
 				"windows/amd64",
 				"pop_os",
+				"linux:glibc",
+				"linux/amd64:glibc",
+				"alpine/arm64:musl",
+				"ubuntu@>=22.04/amd64:GLIBC",
 			} {
 				_, err := types.ParsePlatformSpec(good)
 				Expect(err).NotTo(HaveOccurred(), "expected %q to be accepted", good)
 			}
+		})
+
+		It("parses a libc constraint and rejects unknown or non-Linux ones", func() {
+			spec, err := types.ParsePlatformSpec("debian@>=12/x86_64:glibc")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(spec).To(Equal(types.PlatformSpec{Target: "debian", Version: ">=12", Arch: "amd64", Libc: "glibc"}))
+
+			for _, bad := range []string{"linux:uclibc", "linux:", "macos:glibc", "windows/amd64:musl", "linux:glibc:musl"} {
+				_, err := types.ParsePlatformSpec(bad)
+				Expect(err).To(HaveOccurred(), "expected %q to be rejected", bad)
+			}
+		})
+	})
+
+	Describe("libc platform matching", func() {
+		glibcOnly := types.InstallOption{Provider: "npm", Platforms: []string{"linux/amd64:glibc", "macos"}}
+		host := func(libc string) platform.DetectionResult {
+			return platform.DetectionResult{OS: "linux", Distribution: "alpine", Architecture: "amd64", Libc: libc}
+		}
+
+		It("skips a glibc-only option on a musl host", func() {
+			Expect(glibcOnly.MatchesHost("linux", host("musl"))).To(BeFalse())
+		})
+
+		It("matches a glibc-only option on a glibc host", func() {
+			Expect(glibcOnly.MatchesHost("linux", host("glibc"))).To(BeTrue())
+		})
+
+		It("matches when the host libc is unknown", func() {
+			Expect(glibcOnly.MatchesHost("linux", host(""))).To(BeTrue())
 		})
 	})
 })

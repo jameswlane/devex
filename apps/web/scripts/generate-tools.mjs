@@ -45,7 +45,7 @@ function optionalBoolean(config, field) {
 }
 
 function osFamilyForPlatformSpec(spec) {
-	const withoutArch = spec.split("/")[0];
+	const withoutArch = spec.split(/[/:]/)[0];
 	const target = withoutArch.split("@")[0].trim().toLowerCase();
 	if (!target) return null;
 	if (target === "macos" || target === "darwin") return "macos";

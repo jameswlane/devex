@@ -48,6 +48,21 @@ describe("application writes keep the platform columns in sync (#494)", () => {
 		prisma.application.update.mockResolvedValue({ id: "app-1" });
 	});
 
+	it("reads the OS family from arch- and libc-qualified platforms (#983)", () => {
+		expect(
+			platformSupportFlags({
+				install: [
+					{ provider: "npm", platforms: ["linux:glibc", "macos/arm64"] },
+					{ provider: "mise", platforms: ["windows/amd64"] },
+				],
+			}),
+		).toEqual({
+			supportsLinux: true,
+			supportsMacOS: true,
+			supportsWindows: true,
+		});
+	});
+
 	it("derives the columns from the stored catalog v2 platforms", () => {
 		expect(
 			platformSupportFlags({

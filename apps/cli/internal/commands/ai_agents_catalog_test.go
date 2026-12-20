@@ -142,6 +142,38 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Expect(cmd.Run()).To(HaveOccurred())
 	})
 
+	It("offers Amp's npm-based options only where @ampcode/cli ships a native binary (#983)", func() {
+		var npmBased []types.InstallOption
+		for _, opt := range agents["Amp"].Install {
+			switch opt.Provider {
+			case "mise", "npm", "pnpm":
+				npmBased = append(npmBased, opt)
+			}
+		}
+		Expect(npmBased).To(HaveLen(3))
+
+		glibc := func(arch string) platform.DetectionResult {
+			return platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: arch, Libc: platform.LibcGlibc}
+		}
+		alpine := func(arch string) platform.DetectionResult {
+			return platform.DetectionResult{OS: "linux", Distribution: "alpine", Architecture: arch, Libc: platform.LibcMusl}
+		}
+		for _, opt := range npmBased {
+			provider := opt.Provider
+			Expect(opt.MatchesHost("linux", glibc("amd64"))).To(BeTrue(), provider)
+			Expect(opt.MatchesHost("linux", glibc("arm64"))).To(BeTrue(), provider)
+			Expect(opt.MatchesHost("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})).To(BeTrue(), provider)
+			Expect(opt.MatchesHost("darwin", platform.DetectionResult{OS: "darwin", Architecture: "amd64"})).To(BeTrue(), provider)
+			Expect(opt.MatchesHost("linux", alpine("amd64"))).To(BeFalse(), provider)
+			Expect(opt.MatchesHost("linux", alpine("arm64"))).To(BeFalse(), provider)
+			Expect(opt.MatchesHost("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})).To(BeTrue(), provider)
+			Expect(opt.MatchesHost("windows", platform.DetectionResult{OS: "windows", Architecture: "arm64"})).To(BeFalse(), provider)
+		}
+
+		_, ok := agents["Amp"].SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "arm64"})
+		Expect(ok).To(BeFalse())
+	})
+
 	Describe("uninstall commands run against a temporary home", func() {
 		var home string
 		BeforeEach(func() {

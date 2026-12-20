@@ -51,7 +51,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function osFamilyForPlatformSpec(
 	spec: string,
 ): "linux" | "macos" | "windows" | null {
-	const withoutArch = spec.split("/")[0];
+	const withoutArch = spec.split(/[/:]/)[0];
 	const target = withoutArch.split("@")[0].trim().toLowerCase();
 	if (!target) return null;
 	if (target === "macos" || target === "darwin") return "macos";

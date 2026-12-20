@@ -606,22 +606,33 @@ func stringSliceValue(raw any) []string {
 }
 
 // PlatformSpec is the parsed form of a platform constraint string:
-// `<os-or-distro>[@<version-constraint>][/<arch>]`.
+// `<os-or-distro>[@<version-constraint>][/<arch>][:<libc>]`.
 type PlatformSpec struct {
 	Target  string // lowercased OS or distro ID ("linux", "macos", "windows", "ubuntu", "debian", ...)
 	Version string // optional semver constraint (for example ">=12", "<25.10")
 	Arch    string // optional normalized architecture ("amd64", "arm64", ...)
+	Libc    string // optional Linux C library ("glibc" or "musl")
 }
 
 var platformTargetPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
-// ParsePlatformSpec parses `<os-or-distro>[@<version-constraint>][/<arch>]`.
+// ParsePlatformSpec parses `<os-or-distro>[@<version-constraint>][/<arch>][:<libc>]`.
 func ParsePlatformSpec(raw string) (PlatformSpec, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return PlatformSpec{}, fmt.Errorf("platform entry must not be empty")
 	}
 	var spec PlatformSpec
+	s, libcPart, hasLibc := strings.Cut(s, ":")
+	if hasLibc {
+		libcPart = strings.ToLower(strings.TrimSpace(libcPart))
+		switch libcPart {
+		case platform.LibcGlibc, platform.LibcMusl:
+			spec.Libc = libcPart
+		default:
+			return PlatformSpec{}, fmt.Errorf("unsupported platform libc %q in %q (use glibc or musl)", libcPart, raw)
+		}
+	}
 	osPart, archPart, hasArch := strings.Cut(s, "/")
 	if hasArch {
 		archPart = strings.ToLower(strings.TrimSpace(archPart))
@@ -648,6 +659,9 @@ func ParsePlatformSpec(raw string) (PlatformSpec, error) {
 		targetPart = "macos"
 	}
 	spec.Target = targetPart
+	if spec.Libc != "" && spec.OSFamily() != "linux" {
+		return PlatformSpec{}, fmt.Errorf("platform libc constraints are only supported on Linux in %q", raw)
+	}
 	if hasVer {
 		if spec.Target == "macos" || spec.Target == "windows" {
 			return PlatformSpec{}, fmt.Errorf("platform version constraints are not supported on %s in %q", spec.Target, raw)
@@ -728,6 +742,7 @@ func (opt InstallOption) PlatformRank(goos string, detected platform.DetectionRe
 		hostOS = "linux"
 	}
 	hostArch := catalogArchitecture(strings.ToLower(strings.TrimSpace(detected.Architecture)))
+	hostLibc := strings.ToLower(strings.TrimSpace(detected.Libc))
 	hostDistro := strings.ToLower(strings.TrimSpace(detected.Distribution))
 
 	best := rankNoMatch
@@ -737,6 +752,11 @@ func (opt InstallOption) PlatformRank(goos string, detected platform.DetectionRe
 			continue
 		}
 		if spec.Arch != "" && (hostArch == "" || spec.Arch != hostArch) {
+			continue
+		}
+		// An undetected libc does not exclude the option: DevEx cannot tell,
+		// and the provider reports its own failure.
+		if spec.Libc != "" && hostLibc != "" && spec.Libc != hostLibc {
 			continue
 		}
 		if spec.Version != "" {

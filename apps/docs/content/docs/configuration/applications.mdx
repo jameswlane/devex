@@ -101,6 +101,7 @@ The plugin downloads `key_url` over HTTPS, keeps only the key whose primary Open
 DevEx ships **official by default, community by choice**:
 
 - Each application defines an ordered `install` list of install options. Every option whose `platforms` constraint matches the current host (or omits `platforms`) is eligible.
+- Each `platforms` entry is `<os-or-distro>[@<version>][/<arch>][:<libc>]`: an OS (`linux`, `macos`, `windows`) or Linux distribution ID (`ubuntu`, `fedora`, ...), an optional version constraint for Linux distributions (`ubuntu@>=22.04`), an optional architecture (`amd64`, `arm64`, `386`, `arm`; `x86_64` and `aarch64` also work), and an optional Linux C library (`glibc` or `musl`). DevEx reads the libc from `/usr/bin/ldd`; when it cannot tell, a libc constraint does not exclude the option. For example, Amp's npm-based options use `[linux/amd64:glibc, linux/arm64:glibc, macos, windows/amd64]` because `@ampcode/cli` ships no musl or Windows ARM64 binary.
 - An option's channel name defaults to its `provider` (for example `apt`, `curlpipe`, `mise`, `brew`). Set `id:` explicitly when two matching options share the same `provider` (such as `dnf` for Fedora and `dnf-rhel` for RHEL).
 - Option channel IDs must be unique among options that can match the same platform, and `official` is reserved to select the vendor-official option.
 - The first matching option for a platform cannot set `official: false` when a later matching option has `official: true`.
