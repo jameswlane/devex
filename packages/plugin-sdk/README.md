@@ -110,7 +110,7 @@ Download-verifying plugins read a catalog item's structured `verification` field
 
 ### Catalog policy
 
-Embed the plugin’s `metadata.yaml` and set `PluginInfo.Catalog` to `sdk.CatalogFromMetadata(data)`. The registry publishes the same block as `supports.catalog` so hosts can plan operations across platforms. Declare `catalog: {}` for default behavior. An omitted declaration leaves policy unknown.
+Embed the plugin’s `metadata.yaml` and set `PluginInfo.Catalog` to `sdk.CatalogFromMetadata(data)`. The registry publishes the same block as `supports.catalog` so hosts can plan operations across platforms. Declare `catalog: {}` for default behavior. An installed plugin's `catalog` declaration takes precedence as a unit (including an explicit `catalog: {}`), while an installed plugin that omits it uses the registry's `supports.catalog`. Policy is unknown only when neither source declares one (for example, offline before the registry is cached, or a local-only plugin without `catalog:`): the catalog still loads and `config validate` warns, while installing, removing, switching channels, updating/upgrading, or rolling back refuses with `plugin_unavailable: missing catalog metadata` naming `devex plugin update package-manager-<name>`. `devex update`/`upgrade` also require the installed executable's own declaration and refresh an older plugin first when downloads are allowed, and rollback removes a package automatically only when the installed executable itself declares `reversible`.
 
 | Field under `catalog` | Meaning |
 | --- | --- |
