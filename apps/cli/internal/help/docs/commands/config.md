@@ -60,7 +60,6 @@ devex config validate [files...] [flags]
 
 **Options:**
 ```
-      --fix              Attempt to fix common issues automatically
       --strict           Use strict validation rules
       --schema string    Path to custom schema file
 ```
@@ -72,9 +71,6 @@ devex config validate
 
 # Validate specific file
 devex config validate ~/.devex/applications.yaml
-
-# Validate and auto-fix issues
-devex config validate --fix
 
 # Strict validation with all rules
 devex config validate --strict
@@ -493,8 +489,6 @@ devex config validate
 # Strict validation with all rules
 devex config validate --strict
 
-# Auto-fix common issues
-devex config validate --fix
 ```
 
 ### Test Configuration Changes

@@ -204,7 +204,6 @@ Examples:
 // newConfigValidateCmd creates the validate subcommand
 func newConfigValidateCmd(settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
-		fix    bool
 		strict bool
 		format string
 	)
@@ -233,20 +232,16 @@ Examples:
   devex config validate
   
   # Strict validation with detailed checks
-  devex config validate --strict
-  
-  # Validate and attempt to fix common issues
-  devex config validate --fix`,
+  devex config validate --strict`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if format != "table" && format != "json" {
 				return fmt.Errorf("unsupported output format %q: use table or json", format)
 			}
 			settings.PluginSchemas = pluginSchemaChecker(settings.HomeDir, getPluginBootstrap)
-			return validateConfigurationFiles(cmd.Context(), cmd.OutOrStdout(), settings, fix, strict, format)
+			return validateConfigurationFiles(cmd.Context(), cmd.OutOrStdout(), settings, strict, format)
 		},
 	}
 
-	cmd.Flags().BoolVar(&fix, "fix", false, "Attempt to fix common validation issues")
 	cmd.Flags().BoolVar(&strict, "strict", false, "Perform strict validation checks")
 	cmd.Flags().StringVarP(&format, "format", "f", "table", "Output format (table, json)")
 	// A failed validation is a result, not a usage error: keep stdout to the report
@@ -639,7 +634,7 @@ func yamlFilesInDirectory(dir string) ([]string, error) {
 }
 
 // validateConfigurationFiles validates all configuration files
-func validateConfigurationFiles(ctx context.Context, out io.Writer, settings config.CrossPlatformSettings, fix, strict bool, format string) error {
+func validateConfigurationFiles(ctx context.Context, out io.Writer, settings config.CrossPlatformSettings, strict bool, format string) error {
 	summary, err := buildConfigSummary(settings)
 	if err != nil {
 		return fmt.Errorf("failed to build config summary: %w", err)
@@ -677,7 +672,7 @@ func validateConfigurationFiles(ctx context.Context, out io.Writer, settings con
 			return fmt.Errorf("failed to encode validation result: %w", err)
 		}
 	} else {
-		renderValidationTable(out, configs, result, fix)
+		renderValidationTable(out, configs, result)
 	}
 
 	if result.Errors > 0 {
@@ -691,7 +686,7 @@ func renderValidationTable(out io.Writer, configs []struct {
 	name     string
 	info     ConfigInfo
 	required bool
-}, result agentapi.ValidationResult, fix bool) {
+}, result agentapi.ValidationResult) {
 	green := color.New(color.FgGreen).SprintFunc()
 	red := color.New(color.FgRed).SprintFunc()
 	yellow := color.New(color.FgYellow).SprintFunc()
@@ -766,10 +761,6 @@ func renderValidationTable(out io.Writer, configs []struct {
 	}
 	if result.Warnings > 0 {
 		_, _ = fmt.Fprintf(out, "%s Found %d warning(s)\n", yellow("⚠️"), result.Warnings)
-	}
-	if fix && result.Errors > 0 {
-		_, _ = fmt.Fprintf(out, "\n%s Attempting to fix issues...\n", yellow("🔧"))
-		_, _ = fmt.Fprintf(out, "%s Auto-fix not yet implemented\n", yellow("ℹ️"))
 	}
 }
 

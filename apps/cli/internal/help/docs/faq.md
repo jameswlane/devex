@@ -225,9 +225,6 @@ devex system doctor
 # Get detailed error information
 devex config validate --verbose
 
-# Auto-fix common issues
-devex config validate --fix
-
 # Reset to defaults if corrupted
 devex config reset --backup
 ```

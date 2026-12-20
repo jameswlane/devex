@@ -466,15 +466,14 @@ configure_ssh: false`,
 			Expect(detailedFlag.Value.String()).To(Equal("true"))
 		})
 
-		It("should parse fix flag for validate command", func() {
+		It("should reject the removed fix flag for validate command", func() {
 			cmd := commands.NewConfigCmd(mockRepo, *settings)
 			validateCmd := findSubcommand(cmd, "validate")
 
 			err := validateCmd.ParseFlags([]string{"--fix"})
-			Expect(err).ToNot(HaveOccurred())
-
-			fixFlag := validateCmd.Flags().Lookup("fix")
-			Expect(fixFlag.Value.String()).To(Equal("true"))
+			Expect(err).To(MatchError(ContainSubstring("unknown flag: --fix")))
+			Expect(validateCmd.Flags().Lookup("fix")).To(BeNil())
+			Expect(validateCmd.Long).ToNot(ContainSubstring("--fix"))
 		})
 
 		It("should parse strict flag for validate command", func() {

@@ -181,7 +181,7 @@ Examples:
   devex init --import team-config.yaml`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if validate {
-				return validateConfigurationFiles(cmd.Context(), cmd.OutOrStdout(), settings, false, false, "table")
+				return validateConfigurationFiles(cmd.Context(), cmd.OutOrStdout(), settings, false, "table")
 			}
 
 			if export {
