@@ -56,6 +56,8 @@ Package arguments that are empty or start with `-` are rejected before any nativ
 - **Container Images**: Void Linux Docker images
 - **Custom Builds**: xbps-src template system support
 
+DevEx detects XBPS via `xbps-install` on `PATH` and pre-downloads this plugin at startup when found.
+
 ## 📄 License
 
 Licensed under the [Apache-2.0 License](../../LICENSE).

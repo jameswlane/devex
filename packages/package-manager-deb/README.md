@@ -87,6 +87,8 @@ scheme and are not checked.
 - **Elementary OS**: 6+, 7+
 - **Zorin OS**: 16+, 17+
 
+DevEx detects DEB support via `dpkg` on `PATH` and pre-downloads this plugin at startup on supported distributions when found.
+
 ## 📄 License
 
 Licensed under the [Apache-2.0 License](../../LICENSE).

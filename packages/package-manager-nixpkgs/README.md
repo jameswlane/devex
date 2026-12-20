@@ -61,6 +61,8 @@ Nothing here prompts, so unattended mode (`CI=true`, `DEVEX_UNATTENDED=1`) needs
 - **WSL**: Windows Subsystem for Linux support
 - **Container**: Docker and Podman integration
 
+DevEx detects Nix via `nix-env` or `nix` on `PATH` and pre-downloads this plugin at startup on supported distributions when either is found.
+
 ## 📄 License
 
 Licensed under the [Apache-2.0 License](../../LICENSE).
