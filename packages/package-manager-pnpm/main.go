@@ -1,6 +1,12 @@
 package main
 
 import (
+	"fmt"
+	"os"
+	"sync"
+
+	"github.com/Masterminds/semver/v3"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -9,8 +15,11 @@ var version = "dev" // Set by goreleaser
 // PNPMPlugin implements the pnpm global package manager over protocol v2.
 type PNPMPlugin struct {
 	*sdk.PackageManagerPlugin
-	provider *sdk.Provider[PNPMItem, PNPMSettings]
-	logger   sdk.Logger
+	provider       *sdk.Provider[PNPMItem, PNPMSettings]
+	logger         sdk.Logger
+	versionMu      sync.Mutex
+	versionChecked bool
+	pnpmVersion    *semver.Version
 }
 
 // NewPNPMPlugin creates a new pnpm plugin wired for protocol v2.
@@ -74,10 +83,17 @@ func NewPNPMPlugin() *PNPMPlugin {
 
 	plugin := &PNPMPlugin{
 		PackageManagerPlugin: sdk.NewPackageManagerPlugin(info, "pnpm"),
-		logger:               sdk.NewDefaultLogger(false),
+		logger:               warningLogger{sdk.NewDefaultLogger(false)},
 	}
 	plugin.initProvider(info)
 	return plugin
+}
+
+// The SDK default logger writes warnings to stdout. Keep diagnostics on stderr.
+type warningLogger struct{ sdk.Logger }
+
+func (warningLogger) Warning(msg string, args ...any) {
+	_, _ = fmt.Fprintf(os.Stderr, "Warning: "+msg+"\n", args...)
 }
 
 // SetLogger overrides the plugin logger (used in tests).

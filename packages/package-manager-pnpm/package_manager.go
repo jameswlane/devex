@@ -6,14 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Masterminds/semver/v3"
+	"go.yaml.in/yaml/v3"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -24,7 +29,7 @@ const pluginName = "package-manager-pnpm"
 type PNPMItem struct {
 	sdk.ItemBase
 	Package string `json:"package" devex:"required,description=npm package name to install globally"`
-	Version string `json:"version,omitempty" devex:"description=Package version or dist-tag (default latest)"`
+	Version string `json:"version,omitempty" devex:"description=Package version, range or dist-tag (default latest on install)"`
 }
 
 // PNPMSettings holds provider-wide settings under plugins.package-manager-pnpm.
@@ -255,45 +260,34 @@ func (p *PNPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 		return nil, err
 	}
 
-	installed, err := p.listInstalled(ctx, settings)
+	matched, err := p.checkInstalled(ctx, settings, resolved)
 	if err != nil {
 		return nil, err
 	}
 
-	var missingSpecs []string
-	itemMissing := make([]bool, len(resolved))
+	results := make([]sdk.Result, len(resolved))
+	var missing []resolvedPNPMItem
 	for i, item := range resolved {
-		if !isPackageSatisfied(installed, item.pkg, item.version) {
-			missingSpecs = append(missingSpecs, item.spec())
-			itemMissing[i] = true
-		}
-	}
-
-	if len(missingSpecs) > 0 {
-		if err := ensureWritableGlobalDir(settings); err != nil {
-			return nil, err
-		}
-		args := buildPNPMArgs("add", settings, true, missingSpecs...)
-		if err := p.runPNPM(ctx, settings, args...); err != nil {
-			return nil, err
-		}
-	}
-
-	results := make([]sdk.Result, 0, len(resolved))
-	for i, item := range resolved {
-		if !itemMissing[i] {
-			results = append(results, sdk.Result{
-				Item:    item.id,
-				Status:  sdk.StatusAlreadyInstalled,
-				Version: installed[item.pkg],
-			})
+		if matched[i] == "" {
+			missing = append(missing, item)
 			continue
 		}
-		results = append(results, sdk.Result{
-			Item:    item.id,
-			Status:  sdk.StatusInstalled,
-			Changes: []sdk.Change{{Kind: "package", Action: "installed", Name: item.spec()}},
-		})
+		results[i] = sdk.Result{Item: item.id, Status: sdk.StatusAlreadyInstalled, Version: matched[i]}
+	}
+	if len(missing) == 0 {
+		return results, nil
+	}
+	if err := ensureWritableGlobalDir(settings); err != nil {
+		return nil, err
+	}
+	added, err := p.add(ctx, settings, missing, sdk.StatusInstalled)
+	if err != nil {
+		return nil, err
+	}
+	for i, v := range matched {
+		if v == "" {
+			results[i], added = added[0], added[1:]
+		}
 	}
 	return results, nil
 }
@@ -320,24 +314,7 @@ func (p *PNPMPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, 
 		return nil, err
 	}
 
-	specs := make([]string, 0, len(resolved))
-	for _, item := range resolved {
-		specs = append(specs, item.spec())
-	}
-	args := buildPNPMArgs("add", settings, true, specs...)
-	if err := p.runPNPM(ctx, settings, args...); err != nil {
-		return nil, err
-	}
-
-	results := make([]sdk.Result, 0, len(resolved))
-	for _, item := range resolved {
-		results = append(results, sdk.Result{
-			Item:    item.id,
-			Status:  sdk.StatusInstalled,
-			Changes: []sdk.Change{{Kind: "package", Action: "installed", Name: item.spec()}},
-		})
-	}
-	return results, nil
+	return p.add(ctx, settings, resolved, sdk.StatusInstalled)
 }
 
 // handleUninstall removes global JavaScript packages via pnpm remove -g.
@@ -422,24 +399,7 @@ func (p *PNPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		return []sdk.Result{{Item: "pnpm", Status: sdk.StatusUpgraded}}, nil
 	}
 
-	specs := make([]string, 0, len(resolved))
-	for _, item := range resolved {
-		specs = append(specs, item.spec())
-	}
-	args := buildPNPMArgs("add", settings, true, specs...)
-	if err := p.runPNPM(ctx, settings, args...); err != nil {
-		return nil, err
-	}
-
-	results := make([]sdk.Result, 0, len(resolved))
-	for _, item := range resolved {
-		results = append(results, sdk.Result{
-			Item:    item.id,
-			Status:  sdk.StatusUpgraded,
-			Changes: []sdk.Change{{Kind: "package", Action: "upgraded", Name: item.spec()}},
-		})
-	}
-	return results, nil
+	return p.add(ctx, settings, resolved, sdk.StatusUpgraded)
 }
 
 // handleIsInstalled checks whether packages are installed globally using
@@ -459,18 +419,18 @@ func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 		return nil, err
 	}
 
-	installed, err := p.listInstalled(ctx, settings)
+	matched, err := p.checkInstalled(ctx, settings, resolved)
 	if err != nil {
 		return nil, err
 	}
 
 	results := make([]sdk.Result, 0, len(resolved))
-	for _, item := range resolved {
-		if isPackageSatisfied(installed, item.pkg, item.version) {
+	for i, item := range resolved {
+		if matched[i] != "" {
 			results = append(results, sdk.Result{
 				Item:    item.id,
 				Status:  sdk.StatusInstalled,
-				Version: installed[item.pkg],
+				Version: matched[i],
 			})
 		} else {
 			results = append(results, sdk.Result{
@@ -669,20 +629,292 @@ func (p *PNPMPlugin) listInstalled(ctx context.Context, settings PNPMSettings) (
 	return nil, fmt.Errorf("failed to parse pnpm ls -g --json output: %w", parseErr)
 }
 
-func isPackageSatisfied(installed map[string]string, pkg, version string) bool {
-	got, ok := installed[pkg]
-	if !ok {
-		return false
+// checkInstalled returns the matching installed version (or "" for a mismatch)
+// for each item. Tag lookups are shared only within this request.
+func (p *PNPMPlugin) checkInstalled(ctx context.Context, settings PNPMSettings, items []resolvedPNPMItem) ([]string, error) {
+	installed, err := p.listInstalled(ctx, settings)
+	if err != nil {
+		return nil, err
 	}
-	if !exactVersionRegex.MatchString(version) {
-		// A range or dist-tag was resolved by the package manager at install
-		// time; whatever it installed satisfies it.
-		return true
+	tags := make(map[string]*semver.Version)
+	matched := make([]string, len(items))
+	for i, item := range items {
+		got := installed[item.pkg]
+		if got == "" || item.version == "" {
+			matched[i] = got
+			continue
+		}
+		if isVersionRange(item.version) {
+			if matchesRange(got, item.version) {
+				matched[i] = got
+			}
+			continue
+		}
+		want, err := semver.StrictNewVersion(strings.TrimPrefix(item.version, "v"))
+		if err != nil {
+			spec := item.spec()
+			want = tags[spec]
+			if want == nil {
+				want, err = p.resolveTag(ctx, settings, spec)
+				if err != nil {
+					return nil, err
+				}
+				tags[spec] = want
+			}
+		}
+		// npm ignores build metadata when comparing exact versions.
+		v, err := semver.StrictNewVersion(got)
+		if err == nil && v.Equal(want) {
+			matched[i] = got
+		}
 	}
-	return got == strings.TrimPrefix(version, "v")
+	return matched, nil
 }
 
-var exactVersionRegex = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$`)
+func (p *PNPMPlugin) resolveTag(ctx context.Context, settings PNPMSettings, spec string) (*semver.Version, error) {
+	args := []string{"view", spec, "version"}
+	if reg := strings.TrimSpace(settings.Registry); reg != "" {
+		args = append(args, "--registry", reg)
+	}
+	stdout, stderr, err := p.runPNPMOutput(ctx, settings, args...)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot resolve %s with pnpm view: check the tag, registry and network connection: %w", spec, commandError(err, stdout, stderr))
+	}
+	v, err := semver.StrictNewVersion(strings.TrimSpace(string(stdout)))
+	if err != nil {
+		return nil, commandError(fmt.Errorf("cannot resolve %s: pnpm view returned an invalid version, check the tag and registry", spec), stdout, nil)
+	}
+	return v, nil
+}
+
+func commandError(err error, stdout, stderr []byte) error {
+	detail := strings.TrimSpace(string(stderr))
+	if detail == "" {
+		detail = strings.TrimSpace(string(stdout))
+	}
+	if detail == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, detail)
+}
+
+// Masterminds also accepts npm tags like v1-lts and 1.x.2 as constraints.
+// Only full versions can carry a prerelease or build suffix in an npm range.
+var partialRange = regexp.MustCompile(`^[~^]?v?(?:[xX](?:\.[xX]){0,2}|(?:0|[1-9]\d*)(?:\.[xX]){0,2}|(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.[xX])?)$`)
+
+func isVersionRange(want string) bool {
+	if partialRange.MatchString(want) {
+		return true
+	}
+	if !strings.HasPrefix(want, "^") && !strings.HasPrefix(want, "~") {
+		return false
+	}
+	_, err := semver.StrictNewVersion(strings.TrimPrefix(want[1:], "v"))
+	return err == nil
+}
+
+func matchesRange(got, want string) bool {
+	v, err := semver.StrictNewVersion(got)
+	if err != nil {
+		return false
+	}
+	baseVersion := strings.TrimLeft(want, "^~v")
+	if strings.HasPrefix(baseVersion, "x") || strings.HasPrefix(baseVersion, "X") {
+		return v.Prerelease() == ""
+	}
+	constraint, err := semver.NewConstraint(want)
+	if err != nil || !constraint.Check(v) {
+		return false
+	}
+	// npm only admits prereleases on the exact major.minor.patch named in the range.
+	if v.Prerelease() != "" {
+		base, err := semver.StrictNewVersion(baseVersion)
+		if err != nil || base.Prerelease() == "" || base.Major() != v.Major() || base.Minor() != v.Minor() || base.Patch() != v.Patch() {
+			return false
+		}
+	}
+	// Masterminds treats ~0.0.0 as unbounded. npm keeps it below 0.1.0.
+	if strings.HasPrefix(want, "~") && strings.HasPrefix(baseVersion, "0.0.0") {
+		return v.Major() == 0 && v.Minor() == 0
+	}
+	return true
+}
+
+var firstAllowBuildVersion = semver.MustParse("10.4.0")
+
+// Probe lazily on the first add. A cancelled probe must not cause a later
+// request to skip reading the user's build policy.
+func (p *PNPMPlugin) detectVersion(ctx context.Context, settings PNPMSettings) (*semver.Version, error) {
+	p.versionMu.Lock()
+	defer p.versionMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !p.versionChecked {
+		stdout, _, err := p.runPNPMOutput(ctx, settings, "--version")
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err == nil {
+			p.pnpmVersion, _ = semver.NewVersion(strings.TrimSpace(string(stdout)))
+		}
+		p.versionChecked = true
+	}
+	return p.pnpmVersion, nil
+}
+
+func (p *PNPMPlugin) add(ctx context.Context, settings PNPMSettings, items []resolvedPNPMItem, status sdk.ResultStatus) ([]sdk.Result, error) {
+	v, err := p.detectVersion(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+	allow := v == nil || !v.LessThan(firstAllowBuildVersion)
+	denied := map[string]bool{}
+	if allow && v != nil {
+		if err := p.readDeniedBuilds(ctx, settings, denied); err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			return nil, fmt.Errorf("cannot check pnpm build policy: %w", err)
+		}
+	}
+	args := buildPNPMArgs("add", settings, true)
+	if allow {
+		for _, item := range items {
+			if !denied[item.pkg] {
+				args = append(args, "--allow-build="+item.pkg)
+			}
+		}
+	}
+	for _, item := range items {
+		args = append(args, item.spec())
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	stdout, stderr, err := p.runPNPMStreaming(ctx, settings, args...)
+	if err != nil && allow && ctx.Err() == nil {
+		for _, name := range deniedNames(string(stdout) + "\n" + string(stderr)) {
+			denied[name] = true
+		}
+		retry := slices.DeleteFunc(args, func(arg string) bool {
+			name, flag := strings.CutPrefix(arg, "--allow-build=")
+			return flag && denied[name]
+		})
+		if len(retry) < len(args) {
+			_, stderr, err = p.runPNPMStreaming(ctx, settings, retry...)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := finishPNPM("add", stderr, err); err != nil {
+		return nil, err
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		result := sdk.Result{
+			Item:    item.id,
+			Status:  status,
+			Changes: []sdk.Change{{Kind: "package", Action: string(status), Name: item.spec()}},
+		}
+		if denied[item.pkg] {
+			warning := fmt.Sprintf("%s: build scripts (postinstall) did not run because your pnpm configuration denies them", item.pkg)
+			p.logger.Warning("%s", warning)
+			result.Data, _ = json.Marshal(map[string][]string{"warnings": {warning}})
+		}
+		results = append(results, result)
+	}
+	return results, nil
+}
+
+var ansiCSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+
+// pnpm 10.4.1+ reports all conflicting names together, usually on stdout.
+func deniedNames(output string) []string {
+	output = ansiCSI.ReplaceAllString(output, "")
+	_, msg, ok := strings.Cut(output, "ERR_PNPM_OVERRIDING_IGNORED_BUILT_DEPENDENCIES")
+	if !ok {
+		return nil
+	}
+	_, list, ok := strings.Cut(msg, "current command: ")
+	if !ok {
+		return nil
+	}
+	line, _, _ := strings.Cut(list, "\n")
+	return strings.Split(strings.TrimSpace(line), ", ")
+}
+
+// Global add can silently override workspace denials, even on releases that
+// reject conflicts with package.json. Ask pnpm for the global project path
+// so this also honors a global-dir configured outside DevEx.
+func (p *PNPMPlugin) readDeniedBuilds(ctx context.Context, settings PNPMSettings, denied map[string]bool) error {
+	args := []string{"root", "-g"}
+	if dir := strings.TrimSpace(settings.GlobalDir); dir != "" {
+		args = append(args, "--config.global-dir="+expandHomePath(dir))
+	}
+	stdout, stderr, err := p.runPNPMOutput(ctx, settings, args...)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("pnpm root -g: %w", commandError(err, stdout, stderr))
+	}
+	root := strings.TrimSpace(string(stdout))
+	if !filepath.IsAbs(root) {
+		return commandError(errors.New("pnpm root -g returned an invalid path"), stdout, stderr)
+	}
+	// In pnpm 10 root points at node_modules. In 11 it is the global project.
+	if filepath.Base(root) == "node_modules" {
+		root = filepath.Dir(root)
+		var manifest struct {
+			PNPM buildPolicy `json:"pnpm"`
+		}
+		raw, err := os.ReadFile(filepath.Join(root, "package.json"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			if err := json.Unmarshal(raw, &manifest); err != nil {
+				return err
+			}
+			manifest.PNPM.collectDenied(denied)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "pnpm-workspace.yaml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var policy buildPolicy
+	if err := yaml.Unmarshal(raw, &policy); err != nil {
+		return err
+	}
+	policy.collectDenied(denied)
+	return nil
+}
+
+type buildPolicy struct {
+	Ignored     []string       `json:"ignoredBuiltDependencies" yaml:"ignoredBuiltDependencies"`
+	AllowBuilds map[string]any `json:"allowBuilds" yaml:"allowBuilds"`
+}
+
+func (policy buildPolicy) collectDenied(denied map[string]bool) {
+	for _, name := range policy.Ignored {
+		denied[name] = true
+	}
+	for name, allowed := range policy.AllowBuilds {
+		if allowed == false {
+			denied[name] = true
+		}
+	}
+}
 
 func buildPNPMArgs(subcommand string, settings PNPMSettings, includeRegistry bool, extra ...string) []string {
 	args := []string{subcommand, "-g"}
@@ -693,15 +925,6 @@ func buildPNPMArgs(subcommand string, settings PNPMSettings, includeRegistry boo
 	}
 	if dir := strings.TrimSpace(settings.GlobalDir); dir != "" {
 		args = append(args, "--global-dir", expandHomePath(dir))
-	}
-	if subcommand == "add" {
-		// pnpm skips dependency build scripts unless approved. The user asked
-		// for these packages, so their own postinstall scripts (Junie's
-		// launcher, for example) run as they would under npm.
-		for _, spec := range extra {
-			name, _ := splitPackageSpec(spec, "")
-			args = append(args, "--allow-build="+name)
-		}
 	}
 	args = append(args, extra...)
 	return args
@@ -893,22 +1116,26 @@ func (p *PNPMPlugin) runPNPM(ctx context.Context, settings PNPMSettings, args ..
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	if stderr.Len() > 0 {
-		_, _ = os.Stderr.Write(stderr.Bytes())
+	return finishPNPM(args[0], stderr.Bytes(), err)
+}
+
+func finishPNPM(command string, stderr []byte, err error) error {
+	if len(stderr) > 0 {
+		_, _ = os.Stderr.Write(stderr)
 	}
 	if err != nil {
-		errText := stderr.String()
+		errText := string(stderr)
 		if isPermissionError(errText) {
 			return fmt.Errorf(
 				"pnpm %s failed with permission denied; DevEx never runs pnpm under sudo. Set plugins.package-manager-pnpm.global_dir to a user-writable directory: %s",
-				args[0],
+				command,
 				strings.TrimSpace(errText),
 			)
 		}
 		if msg := strings.TrimSpace(errText); msg != "" {
-			return fmt.Errorf("pnpm %s failed: %w: %s", args[0], err, msg)
+			return fmt.Errorf("pnpm %s failed: %w: %s", command, err, msg)
 		}
-		return fmt.Errorf("pnpm %s failed: %w", args[0], err)
+		return fmt.Errorf("pnpm %s failed: %w", command, err)
 	}
 	return nil
 }
@@ -923,8 +1150,27 @@ func (p *PNPMPlugin) runPNPMOutput(ctx context.Context, settings PNPMSettings, a
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
+// runPNPMStreaming shows pnpm's stdout as it runs, as runPNPM does, and also
+// returns it so callers can read pnpm's error codes.
+func (p *PNPMPlugin) runPNPMStreaming(ctx context.Context, settings PNPMSettings, args ...string) ([]byte, []byte, error) {
+	cmd := sdk.NewCommandContext(ctx, "pnpm", args...)
+	cmd.Env = buildPNPMEnv(settings)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = io.MultiWriter(os.Stdout, &stdout)
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
 func buildPNPMEnv(settings PNPMSettings) []string {
-	var overrides []string
+	// Global commands ignore the project's packageManager pin. Keep the
+	// version probe and view on that same binary, including pnpm 11.
+	overrides := []string{
+		"npm_config_manage_package_manager_versions=false",
+		"pnpm_config_pm_on_fail=ignore",
+		// pnpm 9 and 10 refuse --version in a project pinned to yarn or npm.
+		"npm_config_package_manager_strict=false",
+	}
 	home := strings.TrimSpace(os.Getenv("PNPM_HOME"))
 	if dir := strings.TrimSpace(settings.GlobalDir); dir != "" {
 		home = expandHomePath(dir)

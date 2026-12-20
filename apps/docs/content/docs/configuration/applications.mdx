@@ -261,7 +261,7 @@ Removing a pattern removes only the pattern itself, as `zypper remove -t pattern
 
 ### Global JavaScript packages (`npm` and `pnpm`)
 
-Applications with `role: js-packages` can offer `npm` and `pnpm` install options alongside `mise` or native installers. The shipped catalog offers them on Linux and macOS; Windows support is tracked in [#985](https://github.com/jameswlane/devex/issues/985). Each option carries a `package` name (required) and an optional `version` (default `latest`):
+Applications with `role: js-packages` can offer `npm` and `pnpm` install options alongside `mise` or native installers. The shipped catalog offers them on Linux and macOS; Windows support is tracked in [#985](https://github.com/jameswlane/devex/issues/985). Each option carries a `package` name (required) and an optional `version`.
 
 ```yaml
 role: js-packages
@@ -291,9 +291,11 @@ install:
       package: typescript
 ```
 
+Omitting `version` accepts any installed version and uses `latest` for new installs and named upgrades. Both providers check exact versions and ranges such as `^5` or `~5.1` locally. An explicit dist-tag such as `latest` or `next` requires a registry lookup to check an installed version. If the lookup fails, the check returns an error.
+
 When `stack.js-packages` is set to `npm`, DevEx selects the `npm` option and installs `Node.js` first; when set to `pnpm`, DevEx selects the `pnpm` option and installs `Node.js` and `pnpm` (via its official standalone installer) first. Both providers run at user level without `sudo`, support `devex upgrade` and `devex uninstall`, and accept `registry` and `global_dir` under `plugins.package-manager-npm` or `plugins.package-manager-pnpm`.
 
-Leave an option out when the package cannot install through it, and say why in a comment. On a machine with no Node.js yet, the `npm` and `pnpm` options run packages on the shared `Node.js` runtime DevEx installs (the current LTS), so a package whose `engines.node` excludes the LTS gets neither option; Dirac is one. If you already have Node.js, which version runs depends on the package manager and runtime found first on your `PATH` (a mise-managed `npm`, for example, runs mise's Node). Check that it meets the package's `engines.node` before you pick `npm` or `pnpm`. pnpm runs build scripts only for the package you ask for, not for its dependencies, so a package that needs a dependency's native build (MiniMax Code, through `better-sqlite3`) gets no `pnpm` option.
+Leave an option out when the package cannot install through it, and say why in a comment. On a machine with no Node.js yet, the `npm` and `pnpm` options run packages on the shared `Node.js` runtime DevEx installs (the current LTS), so a package whose `engines.node` excludes the LTS gets neither option; Dirac is one. If you already have Node.js, which version runs depends on the package manager and runtime found first on your `PATH` (a mise-managed `npm`, for example, runs mise's Node). Check that it meets the package's `engines.node` before you pick `npm` or `pnpm`. On pnpm 10.4.0 and later, DevEx approves build scripts only for the requested package (not its dependencies), keeps explicit denials in your pnpm config, and warns when a package's scripts are skipped. Earlier versions use pnpm's own defaults and configuration. Because dependency build scripts are not approved, a package that needs a dependency's native build (MiniMax Code, through `better-sqlite3`) gets no `pnpm` option.
 
 ### Download providers (`curlpipe`, `deb`, `appimage`)
 

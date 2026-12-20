@@ -29,4 +29,8 @@ distro-packaged `npm` comes first on `PATH`. It uses the `npm` on `PATH` only
 when mise has no `npm` shim, or the shim has no Node.js version for the current
 directory.
 
+For version checks, omit `version` to accept any installed version. Set an exact
+version or range such as `^5` for a local check, or a dist-tag such as `latest`
+to resolve against the configured registry.
+
 [Usage and commands](USAGE.md)

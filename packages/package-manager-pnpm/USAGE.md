@@ -6,6 +6,8 @@ Inspect the plugin's item and settings schemas with:
 devex plugin schema package-manager-pnpm
 ```
 
+The plugin uses pnpm from `PATH` and ignores the project's `packageManager` pin.
+
 ## Catalog item section
 
 ```yaml
@@ -13,8 +15,41 @@ devex plugin schema package-manager-pnpm
   platforms: [linux, macos, windows]
   pnpm:
     package: typescript
-    version: latest # optional, defaults to latest
+    version: "^5" # optional
 ```
+
+## Version checks
+
+`is-installed` and `ensure-installed` check each installed package as follows:
+
+- Omit `version` to accept any installed version. New installs and named upgrades
+  default to `latest`.
+- Exact versions ignore build metadata (for example, `5.4.2+local` matches
+  `5.4.2`). Ranges such as `^5`, `~5.1`, `5`,
+  `5.x` and `5.1` are checked locally. A prerelease can satisfy a range only
+  when the range names a prerelease of the same major, minor and patch.
+- An explicit dist-tag such as `latest` or `next` runs
+  `pnpm view <package>@<tag> version` against the configured registry once
+  per package and tag per request. A failed lookup or invalid response returns
+  an error.
+
+`ensure-installed` installs missing packages and replaces mismatched versions.
+
+## Build scripts
+
+For `install`, `ensure-installed`, and named `upgrade` runs, the plugin passes
+`--allow-build` for each requested package on pnpm 10.4.0 and later (or when
+pnpm's version cannot be determined). Older versions use pnpm's own defaults:
+pnpm 9 runs build scripts by default, while pnpm 10.0–10.3 skips them by
+default.
+
+When pnpm reports version 10.4.0 or later, the plugin reads the global
+project's `pnpm-workspace.yaml` (and the `pnpm` field of `package.json` in
+pnpm 10's layout) and omits `--allow-build` for packages listed in
+`ignoredBuiltDependencies` or set to `false` in `allowBuilds`. If pnpm still
+rejects an approval conflict, the plugin retries once without `--allow-build`
+for the reported packages. Any denied package installed or upgraded this way
+gets a warning on stderr and in `data.warnings`.
 
 ## Settings
 

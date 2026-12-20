@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -24,7 +26,7 @@ const pluginName = "package-manager-npm"
 type NPMItem struct {
 	sdk.ItemBase
 	Package string `json:"package" devex:"required,description=npm package name to install globally"`
-	Version string `json:"version,omitempty" devex:"description=Package version or dist-tag (default latest)"`
+	Version string `json:"version,omitempty" devex:"description=Package version, range or dist-tag (default latest on install)"`
 	// AllowScripts names dependencies whose install scripts npm may run. npm
 	// 12 blocks install scripts it is not told to allow; the requested
 	// package's own scripts are always allowed.
@@ -269,7 +271,7 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		return nil, err
 	}
 
-	installed, err := p.listInstalled(ctx, settings, extraPaths)
+	matched, err := p.checkInstalled(ctx, settings, extraPaths, resolved)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +279,7 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 	var missingItems []resolvedNPMItem
 	itemMissing := make([]bool, len(resolved))
 	for i, item := range resolved {
-		if !isPackageSatisfied(installed, item.pkg, item.version) {
+		if matched[i] == "" {
 			missingItems = append(missingItems, item)
 			itemMissing[i] = true
 		}
@@ -299,7 +301,7 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 			results = append(results, sdk.Result{
 				Item:    item.id,
 				Status:  sdk.StatusAlreadyInstalled,
-				Version: installed[item.pkg],
+				Version: matched[i],
 			})
 			continue
 		}
@@ -469,18 +471,18 @@ func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 		return nil, err
 	}
 
-	installed, err := p.listInstalled(ctx, settings, extraPaths)
+	matched, err := p.checkInstalled(ctx, settings, extraPaths, resolved)
 	if err != nil {
 		return nil, err
 	}
 
 	results := make([]sdk.Result, 0, len(resolved))
-	for _, item := range resolved {
-		if isPackageSatisfied(installed, item.pkg, item.version) {
+	for i, item := range resolved {
+		if matched[i] != "" {
 			results = append(results, sdk.Result{
 				Item:    item.id,
 				Status:  sdk.StatusInstalled,
-				Version: installed[item.pkg],
+				Version: matched[i],
 			})
 		} else {
 			results = append(results, sdk.Result{
@@ -678,20 +680,119 @@ func (p *NPMPlugin) listInstalled(ctx context.Context, settings NPMSettings, ext
 	return nil, fmt.Errorf("failed to parse npm ls -g --json output: %w", parseErr)
 }
 
-func isPackageSatisfied(installed map[string]string, pkg, version string) bool {
-	got, ok := installed[pkg]
-	if !ok {
-		return false
+// checkInstalled returns the matching installed version (or "" for a mismatch)
+// for each item. Tag lookups are shared only within this request.
+func (p *NPMPlugin) checkInstalled(ctx context.Context, settings NPMSettings, extraPaths []string, items []resolvedNPMItem) ([]string, error) {
+	installed, err := p.listInstalled(ctx, settings, extraPaths)
+	if err != nil {
+		return nil, err
 	}
-	if !exactVersionRegex.MatchString(version) {
-		// A range or dist-tag was resolved by the package manager at install
-		// time; whatever it installed satisfies it.
-		return true
+	tags := make(map[string]*semver.Version)
+	matched := make([]string, len(items))
+	for i, item := range items {
+		got := installed[item.pkg]
+		if got == "" || item.version == "" {
+			matched[i] = got
+			continue
+		}
+		if isVersionRange(item.version) {
+			if matchesRange(got, item.version) {
+				matched[i] = got
+			}
+			continue
+		}
+		want, err := semver.StrictNewVersion(strings.TrimPrefix(item.version, "v"))
+		if err != nil {
+			spec := item.spec()
+			want = tags[spec]
+			if want == nil {
+				want, err = p.resolveTag(ctx, settings, extraPaths, spec)
+				if err != nil {
+					return nil, err
+				}
+				tags[spec] = want
+			}
+		}
+		// npm ignores build metadata when comparing exact versions.
+		v, err := semver.StrictNewVersion(got)
+		if err == nil && v.Equal(want) {
+			matched[i] = got
+		}
 	}
-	return got == strings.TrimPrefix(version, "v")
+	return matched, nil
 }
 
-var exactVersionRegex = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$`)
+func (p *NPMPlugin) resolveTag(ctx context.Context, settings NPMSettings, extraPaths []string, spec string) (*semver.Version, error) {
+	args := []string{"view", spec, "version"}
+	if reg := strings.TrimSpace(settings.Registry); reg != "" {
+		args = append(args, "--registry", reg)
+	}
+	stdout, stderr, err := p.runNPMOutput(ctx, settings, extraPaths, args...)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot resolve %s with npm view: check the tag, registry and network connection: %w", spec, commandError(err, stdout, stderr))
+	}
+	v, err := semver.StrictNewVersion(strings.TrimSpace(string(stdout)))
+	if err != nil {
+		return nil, commandError(fmt.Errorf("cannot resolve %s: npm view returned an invalid version, check the tag and registry", spec), stdout, nil)
+	}
+	return v, nil
+}
+
+func commandError(err error, stdout, stderr []byte) error {
+	detail := strings.TrimSpace(string(stderr))
+	if detail == "" {
+		detail = strings.TrimSpace(string(stdout))
+	}
+	if detail == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, detail)
+}
+
+// Masterminds also accepts npm tags like v1-lts and 1.x.2 as constraints.
+// Only full versions can carry a prerelease or build suffix in an npm range.
+var partialRange = regexp.MustCompile(`^[~^]?v?(?:[xX](?:\.[xX]){0,2}|(?:0|[1-9]\d*)(?:\.[xX]){0,2}|(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.[xX])?)$`)
+
+func isVersionRange(want string) bool {
+	if partialRange.MatchString(want) {
+		return true
+	}
+	if !strings.HasPrefix(want, "^") && !strings.HasPrefix(want, "~") {
+		return false
+	}
+	_, err := semver.StrictNewVersion(strings.TrimPrefix(want[1:], "v"))
+	return err == nil
+}
+
+func matchesRange(got, want string) bool {
+	v, err := semver.StrictNewVersion(got)
+	if err != nil {
+		return false
+	}
+	baseVersion := strings.TrimLeft(want, "^~v")
+	if strings.HasPrefix(baseVersion, "x") || strings.HasPrefix(baseVersion, "X") {
+		return v.Prerelease() == ""
+	}
+	constraint, err := semver.NewConstraint(want)
+	if err != nil || !constraint.Check(v) {
+		return false
+	}
+	// npm only admits prereleases on the exact major.minor.patch named in the range.
+	if v.Prerelease() != "" {
+		base, err := semver.StrictNewVersion(baseVersion)
+		if err != nil || base.Prerelease() == "" || base.Major() != v.Major() || base.Minor() != v.Minor() || base.Patch() != v.Patch() {
+			return false
+		}
+	}
+	// Masterminds treats ~0.0.0 as unbounded. npm keeps it below 0.1.0.
+	if strings.HasPrefix(want, "~") && strings.HasPrefix(baseVersion, "0.0.0") {
+		return v.Major() == 0 && v.Minor() == 0
+	}
+	return true
+}
 
 func buildNPMArgs(subcommand string, settings NPMSettings, includeRegistry bool, extra ...string) []string {
 	args := []string{subcommand, "-g"}

@@ -20,4 +20,12 @@ plugins:
 
 The plugin always runs at user level and never escalates with `sudo`.
 
+For version checks, omit `version` to accept any installed version. Set an exact
+version or range such as `^5` for a local check, or a dist-tag such as `latest`
+to resolve against the configured registry.
+
+Starting with pnpm 10.4.0, the plugin passes `--allow-build` for requested
+packages unless your pnpm configuration explicitly denies them, in which case
+it keeps the denial and warns that their build scripts did not run.
+
 [Usage and commands](USAGE.md)
