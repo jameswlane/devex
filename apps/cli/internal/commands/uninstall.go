@@ -757,7 +757,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		}
 		if !installed && keepConfig && keepData {
 			if uninstallResponseRemovedNonPackage(uninstallResp) {
-				fmt.Fprintf(out, "  %s Package already absent; cleaned up its DevEx-owned repository\n", yellow("⚠️"))
+				fmt.Fprintf(out, "  %s Package already absent; cleaned up DevEx-owned repository files\n", yellow("⚠️"))
 			} else {
 				fmt.Fprintf(out, "  %s Not installed (skipping)\n", yellow("⚠️"))
 			}

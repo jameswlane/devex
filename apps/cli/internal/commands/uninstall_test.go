@@ -1376,7 +1376,7 @@ var _ = Describe("structured uninstall presence", func() {
 			Packages: []string{"tool"}, ProviderConfig: map[string]any{"packages": []string{"tool"}, "formula": true},
 		})).To(Succeed())
 		recorder := &recordingProviderItemInstaller{uninstallResp: sdk.Response{Results: []sdk.Result{{
-			Item: "tool", Status: sdk.StatusNotInstalled,
+			Item: "tool", Status: sdk.StatusRemoved,
 			Changes: []sdk.Change{{Kind: "repository", Action: "removed", Name: "acme/tools"}},
 		}}}}
 		DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller {
@@ -1388,7 +1388,7 @@ var _ = Describe("structured uninstall presence", func() {
 		cmd.SetArgs([]string{"--app", "tool", "--force", "--backup=false", "--keep-config", "--keep-data"})
 		Expect(cmd.Execute()).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Removed repository: acme/tools"))
-		Expect(out.String()).To(ContainSubstring("Package already absent; cleaned up its DevEx-owned repository"))
+		Expect(out.String()).To(ContainSubstring("Package already absent; cleaned up DevEx-owned repository files"))
 		Expect(out.String()).NotTo(ContainSubstring("Not installed (skipping)"))
 		_, err := repo.GetApp("tool")
 		Expect(err).To(HaveOccurred())
@@ -1415,7 +1415,7 @@ var _ = Describe("structured uninstall presence", func() {
 		cmd.SetArgs([]string{"--app", "tool", "--force", "--backup=false", "--keep-config", "--keep-data"})
 		Expect(cmd.Execute()).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Not installed (skipping)"))
-		Expect(out.String()).NotTo(ContainSubstring("cleaned up its DevEx-owned repository"))
+		Expect(out.String()).NotTo(ContainSubstring("cleaned up DevEx-owned repository files"))
 	})
 
 	DescribeTable("limits services and backups to installed packages", func(packages []string, installed string) {
