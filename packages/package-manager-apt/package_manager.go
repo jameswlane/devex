@@ -270,7 +270,7 @@ func (a *APTInstaller) queryPackageState(packageName string) (installed bool, ve
 	for _, line := range strings.Split(output, "\n") {
 		status, v, _ := strings.Cut(line, "\t")
 		fields := strings.Fields(status)
-		if len(fields) == 3 && fields[2] == "installed" {
+		if len(fields) == 3 && fields[1] == "ok" && fields[2] == "installed" {
 			return true, strings.TrimSpace(v), false, nil
 		}
 	}
@@ -293,7 +293,7 @@ func (a *APTInstaller) queryInstalledPackages(packages []string) map[string]bool
 	for _, line := range strings.Split(output, "\n") {
 		name, status, found := strings.Cut(line, "\t")
 		fields := strings.Fields(status)
-		if found && len(fields) == 3 && fields[2] == "installed" {
+		if found && len(fields) == 3 && fields[1] == "ok" && fields[2] == "installed" {
 			installed[strings.TrimSpace(name)] = true
 		}
 	}

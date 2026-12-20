@@ -29,6 +29,10 @@ func setCurlpipeRemovalOSForTesting(goos string) func() {
 // with no uninstall_command: neither has a package to remove, and falling back
 // to the install command would run the installer again.
 func validateExplicitRemoval(app types.AppConfig) error {
+	if strings.TrimSpace(app.InstallMethod) == "" {
+		// Callers report a missing install method themselves.
+		return nil
+	}
 	policy := providers.Policy(app.InstallMethod)
 	if !policy.Known {
 		return providers.MissingPolicyError(app.InstallMethod)

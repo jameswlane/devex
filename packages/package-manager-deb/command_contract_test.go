@@ -319,7 +319,7 @@ var _ = Describe("DEB command contracts", func() {
 					Expect(result.Version).To(BeEmpty())
 					Expect(result.Data).To(MatchJSON(`{"residual":true}`))
 				}
-			}, Entry("held", "hold ok installed", true), Entry("residual state", "deinstall ok config-files", false), Entry("partial", "install ok half-installed", false))
+			}, Entry("held", "hold ok installed", true), Entry("residual state", "deinstall ok config-files", false), Entry("partial", "install ok half-installed", false), Entry("reinstall required", "install reinstreq installed", false))
 			It("reports dpkg-query's not-found exit status 1 as not_installed with exit 0", func() {
 				c := contracts[i]
 				recorder.Script(c.executable, c.argv, sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching example\n"})

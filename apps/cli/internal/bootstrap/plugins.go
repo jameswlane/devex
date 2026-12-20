@@ -521,6 +521,7 @@ func (b *PluginBootstrap) refreshOutdatedPlugin(ctx context.Context, pluginName 
 	if checkErr := sdk.CheckAPIVersion(pluginName, updated.APIVersion); checkErr != nil {
 		return sdk.PluginMetadata{}, checkErr
 	}
+	b.refreshProviders(ctx)
 	return updated, nil
 }
 

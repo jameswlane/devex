@@ -734,7 +734,7 @@ func (d *DebInstaller) queryPackageState(ctx context.Context, packageName string
 	for _, line := range strings.Split(output, "\n") {
 		status, v, _ := strings.Cut(line, "\t")
 		fields := strings.Fields(status)
-		if len(fields) == 3 && fields[2] == "installed" {
+		if len(fields) == 3 && fields[1] == "ok" && fields[2] == "installed" {
 			return true, strings.TrimSpace(v), false, nil
 		}
 	}

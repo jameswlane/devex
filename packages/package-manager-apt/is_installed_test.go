@@ -36,7 +36,7 @@ var _ = Describe("is-installed result", func() {
 			Expect(result.Version).To(BeEmpty())
 			Expect(result.Data).To(MatchJSON(`{"residual":true}`))
 		}
-	}, Entry("held", "hold ok installed", true), Entry("residual state", "deinstall ok config-files", false), Entry("partial", "install ok half-installed", false))
+	}, Entry("held", "hold ok installed", true), Entry("residual state", "deinstall ok config-files", false), Entry("partial", "install ok half-installed", false), Entry("reinstall required", "install reinstreq installed", false))
 	It("reports installed when dpkg reports the package installed", func() {
 		recorder.Script("dpkg-query", query, sdktest.Response{Stdout: "install ok installed"})
 		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), req)

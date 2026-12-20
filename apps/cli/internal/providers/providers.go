@@ -33,9 +33,10 @@ const PluginPrefix = PackageManagerType + "-"
 
 // Provider is one provider and what its plugin's manifest declares.
 type Provider struct {
-	// Catalog can carry registry hints for planning an update to an older
-	// installed plugin. CatalogKnown requires an actual declaration from the
-	// installed executable when one exists, including an explicit empty policy.
+	// Catalog comes from the installed executable when it declares one
+	// (an explicit empty policy included), else from the registry, so an
+	// installed release older than the declaration plans like a fresh one.
+	// CatalogKnown is false only when neither source declares a policy.
 	Catalog      sdk.CatalogPolicy
 	CatalogKnown bool
 	// Name is the value catalog entries use in `provider:`.
@@ -373,10 +374,8 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 		merged[pluginName(name, metadata)] = metadata
 	}
 	installedOnly := make(map[string]bool, len(installed))
-	missingCatalog := make(map[string]bool)
 	for name, metadata := range installed {
 		name = pluginName(name, metadata)
-		missingCatalog[name] = metadata.Catalog == nil
 		if registry, ok := merged[name]; ok {
 			if metadata.Type == "" {
 				metadata.Type = registry.Type
@@ -427,7 +426,7 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			}
 			out[key] = Provider{
 				Catalog:       policy,
-				CatalogKnown:  !missingCatalog[name] && (metadata.Catalog != nil || metadata.Supports.Catalog != nil),
+				CatalogKnown:  metadata.Catalog != nil || metadata.Supports.Catalog != nil,
 				Name:          key,
 				Plugin:        name,
 				InstalledOnly: installedOnly[name],

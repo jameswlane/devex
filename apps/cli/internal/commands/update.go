@@ -233,7 +233,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			continue
 		}
 		provider, found := providers.Lookup(opt.Provider)
-		if !found || (!provider.CatalogKnown && len(provider.Catalog.Maintenance) == 0) {
+		if !found || !provider.CatalogKnown {
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, providers.MissingPolicyError(opt.Provider)))
 			continue
 		}
