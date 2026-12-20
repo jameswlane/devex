@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -358,6 +359,9 @@ func (p *BrewPlugin) lockTapsForInstall(ctx context.Context, cc *sdk.CommandCont
 	return added, unlock, nil
 }
 
+// tapRecheckTimeout bounds the tap listing after a failed brew tap.
+const tapRecheckTimeout = 30 * time.Second
+
 // ensureTapsLocked adds the missing taps; the caller holds the ownership lock.
 func (p *BrewPlugin) ensureTapsLocked(ctx context.Context, cc *sdk.CommandContext, settings BrewSettings, taps []BrewTap) (map[string]sdk.Change, error) {
 	present, err := p.listTappedRepos(ctx, settings)
@@ -389,8 +393,11 @@ func (p *BrewPlugin) ensureTapsLocked(ctx context.Context, cc *sdk.CommandContex
 		cc.Progress("", fmt.Sprintf("Adding Homebrew tap %s", tap.Name), 20)
 		if err := p.runBrew(ctx, settings, false, args...); err != nil {
 			tapErr := fmt.Errorf("add Homebrew tap %s: %w", tap.Name, err)
-			// A failing tap may still have created the repository.
-			current, listErr := p.listTappedRepos(ctx, settings)
+			// A failing tap may still have created the repository. Recheck even
+			// when ctx was cancelled, so a cancelled tap does not keep its intent.
+			probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tapRecheckTimeout)
+			current, listErr := p.listTappedRepos(probeCtx, settings)
+			cancel()
 			if listErr != nil || current[key] {
 				return nil, errors.Join(tapErr, listErr)
 			}

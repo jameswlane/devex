@@ -92,6 +92,11 @@ case "$cmd" in
     fi
     tap_name=$(printf '%%s' "$1" | tr '[:upper:]' '[:lower:]')
     if [ -f "$TAPS.fail" ]; then exit 1; fi
+    if [ -f "$TAPS.hang" ]; then
+      : > "$TAPS.started"
+      while [ -d "$(dirname "$TAPS")" ]; do sleep 0.05; done
+      exit 1
+    fi
     if ! grep -Fxq "$tap_name" "$TAPS"; then
       printf '%%s\n' "$tap_name" >> "$TAPS"
     fi
@@ -328,6 +333,26 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 			Expect(harness.calls()).To(HaveLen(3))
 			Expect(harness.calls()[2].Args).To(Equal([]string{"tap"}))
 			Expect(harness.ownershipPath()).To(BeAnExistingFile())
+			Expect(harness.readOwnedTaps()).To(BeEmpty())
+		})
+
+		It("rechecks a cancelled tap and drops the intent when the tap is absent", func() {
+			Expect(os.WriteFile(harness.tapsFile+".hang", nil, 0o600)).To(Succeed())
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				defer GinkgoRecover()
+				_, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
+				done <- err
+			}()
+			Eventually(harness.tapsFile+".started", "10s", "20ms").Should(BeAnExistingFile())
+			cancel()
+			var err error
+			Eventually(done, "10s").Should(Receive(&err))
+			Expect(err).To(MatchError(ContainSubstring("add Homebrew tap acme/tools")))
+			Expect(harness.calls()).To(HaveLen(3))
+			Expect(harness.calls()[2].Args).To(Equal([]string{"tap"}))
 			Expect(harness.readOwnedTaps()).To(BeEmpty())
 		})
 

@@ -148,6 +148,19 @@ func printUninstallChanges(out io.Writer, resp sdk.Response) {
 	}
 }
 
+// uninstallResponseRemovedNonPackage reports whether a plugin response removed
+// anything other than a package, such as a DevEx-owned apt source or brew tap.
+func uninstallResponseRemovedNonPackage(resp sdk.Response) bool {
+	for _, res := range resp.Results {
+		for _, ch := range res.Changes {
+			if ch.Kind != "package" && ch.Action == "removed" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // uninstallResponseAllAbsent reports whether a structured plugin response
 // returned at least one result and every result reported StatusNotInstalled.
 func uninstallResponseAllAbsent(resp sdk.Response) bool {

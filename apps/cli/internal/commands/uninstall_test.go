@@ -1366,6 +1366,58 @@ var _ = Describe("structured uninstall presence", func() {
 		Expect(repo.GetApp("tool")).NotTo(BeNil())
 	})
 
+	It("says the package was absent when only an owned repository was cleaned up", func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		repo := mocks.NewMockRepository()
+		Expect(repo.SaveApp(types.AppConfig{
+			BaseConfig: types.BaseConfig{Name: "tool"}, InstallMethod: "brew",
+			Packages: []string{"tool"}, ProviderConfig: map[string]any{"packages": []string{"tool"}, "formula": true},
+		})).To(Succeed())
+		recorder := &recordingProviderItemInstaller{uninstallResp: sdk.Response{Results: []sdk.Result{{
+			Item: "tool", Status: sdk.StatusRemoved,
+			Changes: []sdk.Change{{Kind: "repository", Action: "removed", Name: "acme/tools"}},
+		}}}}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller {
+			return recorder
+		}))
+		var out bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"--app", "tool", "--force", "--backup=false", "--keep-config", "--keep-data"})
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Removed repository: acme/tools"))
+		Expect(out.String()).To(ContainSubstring("Package already absent; cleaned up DevEx-owned repository files"))
+		Expect(out.String()).NotTo(ContainSubstring("Not installed (skipping)"))
+		_, err := repo.GetApp("tool")
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("still says not installed when nothing was cleaned up", func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		repo := mocks.NewMockRepository()
+		Expect(repo.SaveApp(types.AppConfig{
+			BaseConfig: types.BaseConfig{Name: "tool"}, InstallMethod: "brew",
+			Packages: []string{"tool"}, ProviderConfig: map[string]any{"packages": []string{"tool"}, "formula": true},
+		})).To(Succeed())
+		recorder := &recordingProviderItemInstaller{uninstallResp: sdk.Response{Results: []sdk.Result{{
+			Item: "tool", Status: sdk.StatusNotInstalled,
+		}}}}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller {
+			return recorder
+		}))
+		var out bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"--app", "tool", "--force", "--backup=false", "--keep-config", "--keep-data"})
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Not installed (skipping)"))
+		Expect(out.String()).NotTo(ContainSubstring("cleaned up DevEx-owned repository files"))
+	})
+
 	DescribeTable("limits services and backups to installed packages", func(packages []string, installed string) {
 		if runtime.GOOS == "windows" {
 			Skip("fake sudo uses a POSIX shell")
