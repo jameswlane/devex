@@ -908,9 +908,6 @@ func OptionsDisjointOnPlatforms(a, b InstallOption) bool {
 			if sameProvider && sa.Arch != "" && sb.Arch != "" && sa.Arch != sb.Arch {
 				continue
 			}
-			if sameProvider && sa.Libc != "" && sb.Libc != "" && sa.Libc != sb.Libc {
-				continue
-			}
 			return false
 		}
 	}

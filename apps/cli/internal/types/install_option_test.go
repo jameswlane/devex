@@ -384,11 +384,5 @@ install:
 		It("matches when the host libc is unknown", func() {
 			Expect(glibcOnly.MatchesHost("linux", host(""))).To(BeTrue())
 		})
-
-		It("treats same-provider options for different libcs as disjoint", func() {
-			musl := types.InstallOption{Provider: "npm", Platforms: []string{"linux/amd64:musl"}}
-			Expect(types.OptionsDisjointOnPlatforms(types.InstallOption{Provider: "npm", Platforms: []string{"linux/amd64:glibc"}}, musl)).To(BeTrue())
-			Expect(types.OptionsDisjointOnPlatforms(types.InstallOption{Provider: "npm", Platforms: []string{"linux/amd64"}}, musl)).To(BeFalse())
-		})
 	})
 })
