@@ -66,7 +66,9 @@ Without `--defaults`, `aliases` sets configured custom aliases (from
 existing values, and installs nothing when none are configured. With
 `--defaults`, nothing is overwritten: configured custom aliases are applied
 first where missing (so a custom alias wins over a recommended alias of the
-same name when unset), followed by the missing recommended aliases. `devex setup` uses `identity set`
+same name when unset), followed by the missing recommended aliases. A value
+that the global config pulls in through an `[include]` section counts as
+existing, so these missing-only writes never shadow it. `devex setup` uses `identity set`
 for `user.name`/`user.email` and `setup` for `system/git.yaml` aliases and pull
 settings, and does not pass `--defaults`. For Git changes, only `devex setup`
 records an undoable operation in `devex undo` history; running `tool-git` commands via

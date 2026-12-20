@@ -160,7 +160,9 @@ func (p *GitPlugin) setGlobalConfigIfUnset(ctx context.Context, key, value strin
 	ctx, cancel := context.WithTimeout(ctx, p.GetTimeout("shell"))
 	defer cancel()
 
-	_, err := sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--get", key)
+	// --includes: with --global, Git skips [include] sections unless asked, so
+	// a value from an included file would otherwise look unset and be shadowed.
+	_, err := sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--includes", "--get", key)
 	if err == nil {
 		fmt.Printf("Kept %s\n", key)
 		return false, nil
