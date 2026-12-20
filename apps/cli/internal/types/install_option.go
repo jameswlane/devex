@@ -875,10 +875,13 @@ func (opt InstallOption) SupportedArchitectures() []string {
 	return arches
 }
 
-// OptionsDisjointOnPlatforms reports whether two options can never match the
-// same host because every pair of their platform specs targets either a
-// different OS family or, for options sharing a provider, a different explicit
-// architecture.
+// OptionsDisjointOnPlatforms reports whether two options can share an option
+// id because selection never has to choose between them on one host: every
+// pair of their platform specs targets a different OS family or, for options
+// sharing a provider, a different explicit architecture or a different
+// distribution. Two distribution specs can both match one host through
+// ID_LIKE (Ubuntu matches `debian`), but selection always prefers the more
+// specific one, so each host still resolves the id to exactly one option.
 func OptionsDisjointOnPlatforms(a, b InstallOption) bool {
 	if len(a.Platforms) == 0 || len(b.Platforms) == 0 {
 		return false
@@ -906,6 +909,9 @@ func OptionsDisjointOnPlatforms(a, b InstallOption) bool {
 				continue
 			}
 			if sameProvider && sa.Arch != "" && sb.Arch != "" && sa.Arch != sb.Arch {
+				continue
+			}
+			if sameProvider && sa.OSFamily() == "linux" && sa.Target != sb.Target && sa.Target != "linux" && sb.Target != "linux" {
 				continue
 			}
 			return false

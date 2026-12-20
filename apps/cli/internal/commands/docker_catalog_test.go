@@ -11,8 +11,10 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -109,8 +111,54 @@ var _ = Describe("Docker application catalog", func() {
 		Entry("Ubuntu", "ubuntu", nil, "apt", "ubuntu"),
 		Entry("Mint (Ubuntu derivative)", "linuxmint", []string{"ubuntu", "debian"}, "apt", "ubuntu"),
 		Entry("Pop!_OS (Ubuntu derivative)", "pop", []string{"ubuntu", "debian"}, "apt", "ubuntu"),
-		Entry("Debian", "debian", nil, "apt-debian", "debian"),
+		Entry("Debian", "debian", nil, "apt", "debian"),
 	)
+
+	// #1010: earlier releases recorded Docker on Debian under channel "apt";
+	// the recorded channel must still resolve to Docker's Debian repository.
+	DescribeTable("resolves a Docker install recorded under channel apt to the host's repository",
+		func(distribution string, parents []string, distroPath string) {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+				OS: "linux", Distribution: distribution, DistributionLike: parents, Architecture: "amd64",
+			}))
+			Expect(docker.Channels()).To(ContainElement(types.ChannelInfo{
+				Name: "apt", InstallMethod: "apt", Official: true, Default: true, Available: true,
+			}))
+			selected, channel, err := channels.ResolveForInstall(docker, channels.Preferences{}, "apt")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(channel).To(Equal("apt"))
+			rawSources, ok := selected.SelectedOption().Config["sources"].([]any)
+			Expect(ok).To(BeTrue())
+			Expect(rawSources).To(HaveLen(1))
+			Expect(rawSources[0]).To(HaveKeyWithValue("uri", "https://download.docker.com/linux/"+distroPath))
+		},
+		Entry("Debian", "debian", nil, "debian"),
+		Entry("Ubuntu", "ubuntu", []string{"debian"}, "ubuntu"),
+	)
+
+	It("previews devex install Docker on Debian with Docker recorded under channel apt (#1010)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS: "linux", Distribution: "debian", Version: "12", Architecture: "amd64",
+		}))
+		repo := mocks.NewMockRepository()
+		Expect(repo.AddApp("Docker")).To(Succeed())
+		Expect(repo.Set(inventory.ReceiptKey("Docker"), `{"manager":"apt","channel":"apt","packages":["docker-ce","docker-ce-cli","containerd.io","docker-buildx-plugin","docker-compose-plugin"]}`)).To(Succeed())
+		Expect(channels.InstalledChannelForApp(repo, docker)).To(Equal("apt"))
+
+		var out, errOut bytes.Buffer
+		cmd := commands.NewInstallCmd(repo, config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{docker}})
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		viper.Set("dry-run", true)
+		DeferCleanup(func() { viper.Set("dry-run", false) })
+		cmd.SetArgs([]string{"Docker", "--format", "json"})
+		Expect(cmd.ExecuteContext(context.Background())).To(Succeed(), "stdout: %s\nstderr: %s", out.String(), errOut.String())
+		Expect(out.String() + errOut.String()).NotTo(ContainSubstring("no longer offers"))
+		Expect(out.String()).To(ContainSubstring(`"channel":"apt"`))
+		GinkgoWriter.Printf("stdout:\n%s\nstderr:\n%s\n", out.String(), errOut.String())
+	})
 
 	DescribeTable("hands Docker Engine to the Docker plugin on Fedora, RHEL, and Arch",
 		func(distribution string, parents []string, channel string) {

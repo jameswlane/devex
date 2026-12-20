@@ -162,7 +162,7 @@ install:
 				Name: "btop",
 				Install: []types.InstallOption{
 					{Provider: "dnf", Platforms: []string{"fedora"}, Config: map[string]any{"packages": []string{"btop"}}},
-					{Provider: "dnf", Platforms: []string{"rhel"}, Config: map[string]any{"packages": []string{"btop"}}},
+					{Provider: "dnf", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"btop"}}},
 				},
 			}
 			Expect(app.Install[0].OptionID()).To(Equal("dnf"))
@@ -200,6 +200,58 @@ install:
 			}
 			Expect(app.Validate()).To(Succeed())
 		})
+
+		It("shares one channel id between per-distribution variants and resolves each host to its most specific one", func() {
+			app := types.CrossPlatformApp{
+				Name: "Docker",
+				Install: []types.InstallOption{
+					{Provider: "apt", Platforms: []string{"ubuntu"}, Config: map[string]any{"packages": []string{"docker-ubuntu"}}},
+					{Provider: "apt", Platforms: []string{"debian"}, Config: map[string]any{"packages": []string{"docker-debian"}}},
+				},
+			}
+			for _, host := range []struct {
+				distro string
+				like   []string
+				pkg    string
+			}{
+				{"ubuntu", []string{"debian"}, "docker-ubuntu"},
+				{"linuxmint", []string{"ubuntu", "debian"}, "docker-ubuntu"},
+				{"debian", nil, "docker-debian"},
+				{"kali", []string{"debian"}, "docker-debian"},
+			} {
+				restoreOS := types.PinCatalogOSForTesting("linux")
+				restorePlatform := types.PinCatalogPlatformForTesting(platform.DetectionResult{
+					OS: "linux", Distribution: host.distro, DistributionLike: host.like, Architecture: "amd64",
+				})
+				Expect(app.Validate()).To(Succeed(), host.distro)
+				Expect(app.Channels()).To(Equal([]types.ChannelInfo{
+					{Name: "apt", InstallMethod: "apt", Default: true, Available: true},
+				}), host.distro)
+				selected, err := app.WithChannel("apt")
+				Expect(err).NotTo(HaveOccurred(), host.distro)
+				Expect(selected.SelectedOption().Packages()).To(Equal([]string{host.pkg}), host.distro)
+				restorePlatform()
+				restoreOS()
+			}
+		})
+
+		DescribeTable("still rejects a shared id when one entry can shadow the other on a host",
+			func(first, second string) {
+				app := types.CrossPlatformApp{
+					Name: "tool",
+					Install: []types.InstallOption{
+						{Provider: "apt", Platforms: []string{first}, Config: map[string]any{"packages": []string{"a"}}},
+						{Provider: "apt", Platforms: []string{second}, Config: map[string]any{"packages": []string{"b"}}},
+					},
+				}
+				err := app.Validate()
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring(`duplicate install option id "apt"`))
+			},
+			Entry("a distribution and the whole OS family", "ubuntu", "linux"),
+			Entry("two versions of one distribution", "ubuntu@<24", "ubuntu@>=24"),
+			Entry("macos and darwin", "macos", "darwin"),
+		)
 
 		It("allows the same channel id across disjoint OS families even with different providers", func() {
 			DeferCleanup(types.PinCatalogOSForTesting("windows"))

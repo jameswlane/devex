@@ -96,6 +96,28 @@ install:
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 	})
 
+	It("accepts per-distribution variants of one provider sharing an id", func() {
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "development", "distro-variants.yaml")
+		write(path, `name: distro-variant-tool
+description: Tool with per-distribution repositories
+category: Development Tools
+install:
+  - provider: apt
+    platforms: [ubuntu]
+    official: true
+    apt:
+      packages: [distro-variant-tool]
+  - provider: apt
+    platforms: [debian]
+    official: true
+    apt:
+      packages: [distro-variant-tool]
+`)
+		result, err := config.ValidateConfig(context.Background(), settings, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+	})
+
 	DescribeTable("rejects same-id entries that are not disjoint platform/arch builds of one provider",
 		func(altProvider, extraYAML string) {
 			path := filepath.Join(settings.GetUserConfigDir(), "applications", "development", "shadow.yaml")
@@ -119,6 +141,7 @@ install:
 		Entry("same architecture", "apt", "platforms: [linux/x86_64]\n    official: true\n    apt:\n      packages: [shadow-tool]"),
 		Entry("an amd64 entry followed by two arm64 entries", "apt", "platforms: [linux/arm64]\n    official: true\n    apt:\n      packages: [shadow-tool]\n  - id: apt\n    provider: apt\n    platforms: [linux/arm64]\n    official: true\n    apt:\n      packages: [shadow-tool]"),
 		Entry("different providers", "snap", "platforms: [linux/arm64]\n    official: true\n    snap:\n      packages: [shadow-tool]"),
+		Entry("a distribution under the whole OS family", "apt", "platforms: [ubuntu/amd64]\n    official: true\n    apt:\n      packages: [shadow-tool]"),
 	)
 
 	It("rejects the reserved option id 'official'", func() {
