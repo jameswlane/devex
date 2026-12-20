@@ -182,13 +182,21 @@ func expectedPlugins() []string {
 	Expect(distro).To(BeElementOf("ubuntu", "debian", "fedora", "centos", "opensuse-tumbleweed", "opensuse-leap", "arch"), "unsupported distro %q", distro)
 	plugins := []string{"package-manager-" + nativeMethod(), "tool-shell", "tool-git"}
 	// Bootstrap pre-downloads every system-packages provider whose manifest
-	// lists this distro (or its ID_LIKE) and whose tool is on PATH. rpm's
-	// manifest lists Fedora, CentOS and openSUSE; yay's lists Arch. Universal
+	// lists this distro (or its ID_LIKE) and whose detect executable is on
+	// PATH (#1034). rpm's manifest lists Fedora, CentOS and openSUSE; deb's
+	// lists Debian and Ubuntu and detects dpkg; yay's lists Arch. Universal
 	// managers (flatpak, snap, appimage) are installed on first use instead.
-	extra := map[string][]string{"rpm": {"fedora", "centos", "opensuse-tumbleweed", "opensuse-leap"}, "yay": {"arch"}}
-	for command, distros := range extra {
-		if _, err := exec.LookPath(command); err == nil && slices.Contains(distros, distro) {
-			plugins = append(plugins, "package-manager-"+command)
+	extra := map[string]struct {
+		detect  string
+		distros []string
+	}{
+		"rpm": {"rpm", []string{"fedora", "centos", "opensuse-tumbleweed", "opensuse-leap"}},
+		"deb": {"dpkg", []string{"ubuntu", "debian"}},
+		"yay": {"yay", []string{"arch"}},
+	}
+	for provider, want := range extra {
+		if _, err := exec.LookPath(want.detect); err == nil && slices.Contains(want.distros, distro) {
+			plugins = append(plugins, "package-manager-"+provider)
 		}
 	}
 	if sandbox.desktop != "none" {
