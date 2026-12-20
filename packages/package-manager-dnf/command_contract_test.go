@@ -119,7 +119,7 @@ var _ = Describe("DNF command contracts", func() {
 		for _, command := range info.Commands {
 			advertised = append(advertised, command.Name)
 		}
-		covered := []string{sdk.CommandEnsureInstalled, sdk.CommandIsInstalled, "add-repository", "enable-repository", "enable-copr", "import-key"}
+		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandSecurityUpdates, sdk.CommandPackageInfo, sdk.CommandDependents, sdk.CommandAutoremove, sdk.CommandEnsureInstalled, sdk.CommandIsInstalled, "add-repository", "enable-repository", "enable-copr", "import-key"}
 		for _, contract := range dnfContracts {
 			covered = append(covered, contract.command)
 		}

@@ -71,3 +71,5 @@ tags:
   - darwin
   - linux
   - cross-platform
+catalog:
+  setup_platforms: ["darwin"]

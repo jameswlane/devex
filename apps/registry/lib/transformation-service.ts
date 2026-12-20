@@ -385,7 +385,7 @@ export class RegistryTransformationService {
 					type: plugin.type,
 					priority: plugin.priority,
 					status: plugin.status,
-					supports: plugin.supports as Record<string, boolean>,
+					supports: plugin.supports as Record<string, unknown>,
 					platforms: plugin.platforms,
 					tags: [],
 					version: plugin.version,

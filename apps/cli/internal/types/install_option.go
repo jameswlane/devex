@@ -7,8 +7,10 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"gopkg.in/yaml.v3"
+
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
 
 // Hooks defines shell or declarative commands run before and after installation.
@@ -365,13 +367,13 @@ func (opt InstallOption) InstallCommand() string {
 		}
 		return stringValue(opt.optionsMap(), "command")
 	}
-	if opt.Provider == "docker" {
+	if verb := providers.Policy(opt.Provider).Verb; verb != "" {
 		if cmd := stringValue(opt.optionsMap(), "command"); cmd != "" {
 			return cmd
 		}
 		if len(pkgs) > 0 {
 			flags := opt.Flags()
-			tokens := []string{"docker", "run"}
+			tokens := []string{opt.Provider, verb}
 			for _, flag := range flags {
 				if name, val, ok := strings.Cut(flag, "="); ok {
 					tokens = append(tokens, name, val)
@@ -448,12 +450,14 @@ func (opt InstallOption) UsesStructuredItem(hasItemSchema func(string) bool) boo
 		return false
 	}
 	switch opt.Provider {
-	case "", "script", InstallMethodPlugin, "docker":
+	case "", "script", InstallMethodPlugin:
 		return false
-	case "apt":
-		return true
 	}
-	return HasStructuredProviderFields(opt.Config) || (hasItemSchema != nil && hasItemSchema(opt.Provider))
+	policy := providers.Policy(opt.Provider)
+	if policy.Verb != "" {
+		return false
+	}
+	return policy.Structured || HasStructuredProviderFields(opt.Config) || (hasItemSchema != nil && hasItemSchema(opt.Provider))
 }
 
 // HasStructuredProviderFields reports whether a provider section carries any
@@ -507,7 +511,7 @@ func hasProviderSources(config map[string]any) bool {
 // IsHookDrivenCurlpipe reports whether this option uses curlpipe purely as a
 // hook-driven installation (hooks with no download URL or packages).
 func (opt InstallOption) IsHookDrivenCurlpipe() bool {
-	return opt.Provider == "curlpipe" &&
+	return providers.Policy(opt.Provider).ScriptDownload &&
 		opt.DownloadURL() == "" &&
 		len(opt.Packages()) == 0 &&
 		!opt.Hooks.IsEmpty()

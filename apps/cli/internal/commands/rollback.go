@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -15,11 +14,12 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // UninstallHistoryEntry represents an entry in the uninstall history
@@ -257,19 +257,19 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 		return fmt.Errorf("failed to load rollback configuration: %w", err)
 	}
 	settings = mergedSettings
+	app, err := settings.GetApplicationByName(appName)
+	if err != nil {
+		return fmt.Errorf("cannot resolve rollback for %s: %w", appName, err)
+	}
+	if _, ok := providers.Lookup(app.InstallMethod); !ok || app.IsHookDrivenCurlpipe() {
+		return fmt.Errorf("unsupported install method: %s", app.InstallMethod)
+	}
+	if !providers.Policy(app.InstallMethod).Known {
+		return providers.MissingPolicyError(app.InstallMethod)
+	}
 	if dryRun {
-		name, args, err := rollbackInstallCommand(appName, settings)
-		if err != nil {
-			return err
-		}
-		// Reuse the privilege planner: resolving elevation never prompts or runs sudo.
-		plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{
-			Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: name, Args: args,
-		})
-		if err != nil {
-			return fmt.Errorf("cannot preview rollback privileges for %s: %w", appName, err)
-		}
-		fmt.Fprintf(out, "Would reinstall %s: %s %s (scope: system, intended user: %s, elevation required: %t)\n", appName, name, strings.Join(args, " "), plan.IntendedUser.Username, plan.Elevate)
+		operation := strings.Join(append([]string{providers.PluginPrefix + app.InstallMethod, "install"}, app.Packages...), " ")
+		fmt.Fprintf(out, "Would reinstall %s: %s (privileges determined by plugin)\n", appName, operation)
 		if restoreConfig {
 			fmt.Fprintf(out, "Would restore configuration from %s\n", selectedBackup.BackupPath)
 		}
@@ -293,7 +293,7 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 
 	// Step 1: Reinstall the application
 	fmt.Printf("%s Reinstalling application...\n", cyan("📦"))
-	if err := reinstallApplication(ctx, appName, settings); err != nil {
+	if err := installers.ReinstallPackage(ctx, *app, repo); err != nil {
 		return fmt.Errorf("failed to reinstall application: %w", err)
 	}
 	fmt.Printf("  %s Application reinstalled successfully\n", green("✅"))
@@ -330,40 +330,6 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	fmt.Printf("Application '%s' has been restored.\n", appName)
 
 	return nil
-}
-
-func rollbackInstallCommand(appName string, settings config.CrossPlatformSettings) (string, []string, error) {
-	// Try to find the application in the configuration
-	app, err := settings.GetApplicationByName(appName)
-	if err != nil {
-		return "", nil, fmt.Errorf("application '%s' not found in configuration: %w", appName, err)
-	}
-
-	// Use the original install method
-	switch app.InstallMethod {
-	case "apt":
-		return "sudo", []string{"apt", "install", "-y", appName}, nil
-	case "dnf":
-		return "sudo", []string{"dnf", "install", "-y", appName}, nil
-	case "pacman":
-		return "sudo", []string{"pacman", "-S", "--noconfirm", appName}, nil
-	case "zypper":
-		return "sudo", []string{"zypper", "install", "-y", appName}, nil
-	case "snap":
-		return "sudo", []string{"snap", "install", appName}, nil
-	case "flatpak":
-		return "flatpak", []string{"install", "-y", appName}, nil
-	default:
-		return "", nil, fmt.Errorf("unsupported install method: %s", app.InstallMethod)
-	}
-}
-
-func reinstallApplication(ctx context.Context, appName string, settings config.CrossPlatformSettings) error {
-	name, args, err := rollbackInstallCommand(appName, settings)
-	if err != nil {
-		return err
-	}
-	return exec.CommandContext(ctx, name, args...).Run()
 }
 
 func restartAppServices(ctx context.Context, appName string) error {

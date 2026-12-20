@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"strings"
 
@@ -52,6 +53,7 @@ func NewXbpsPlugin() *XbpsPlugin {
 	system := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-xbps",
 		Version:     version,
@@ -505,3 +507,6 @@ func searchPhrase(items []XbpsItem, settings XbpsSettings) (string, error) {
 func main() {
 	sdk.Serve(NewXbpsPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

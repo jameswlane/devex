@@ -54,3 +54,10 @@ tags:
   - curl
   - download
   - cross-platform
+# Offline catalog parsing and planning
+catalog:
+  script_download: true
+  refresh_pin: true
+  require_url: true
+  maintenance: ["upgrade"]
+  upgrade_item: true

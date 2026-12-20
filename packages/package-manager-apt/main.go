@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -9,6 +11,7 @@ var version = "dev" // Set by goreleaser
 // NewAPTPlugin creates a new APT plugin wired for protocol v2.
 func NewAPTPlugin() *APTInstaller {
 	info := sdk.PluginInfo{
+		Catalog:      sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:   sdk.APIVersion,
 		Name:         "package-manager-apt",
 		Version:      version,
@@ -120,3 +123,6 @@ func NewAPTPlugin() *APTInstaller {
 func main() {
 	sdk.Serve(NewAPTPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

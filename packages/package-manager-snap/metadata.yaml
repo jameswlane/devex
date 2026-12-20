@@ -55,3 +55,10 @@ tags:
   - universal
 # Commands are complete but not yet verified on a real system (fake-exec tests only).
 status: experimental
+# Offline catalog parsing and planning
+catalog:
+  flags: ["--classic", "--devmode", "--jailmode", "--edge", "--beta", "--candidate", "--stable"]
+  values: ["--channel", "--revision"]
+  inventory: true
+  maintenance: ["upgrade"]
+  container_exclusion: "snap packages need snapd, which containers do not run"

@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
+	var issues []string
+
+	cmd := sdk.NewCommandContext(ctx, "dnf", "info", packageName)
+	output, err := cmd.Output()
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("Failed to check %s repository status for %s", "DNF", packageName))
+		return issues, nil
+	}
+
+	outputStr := string(output)
+	if strings.Contains(outputStr, "From repo") {
+		if !strings.Contains(outputStr, "fedora") &&
+			!strings.Contains(outputStr, "updates") &&
+			!strings.Contains(outputStr, "rhel") &&
+			!strings.Contains(outputStr, "centos") &&
+			!strings.Contains(outputStr, "base") {
+			if strings.Contains(outputStr, "epel") {
+				issues = append(issues, fmt.Sprintf("Package %s installed from EPEL (third-party repository)", packageName))
+			} else {
+				issues = append(issues, fmt.Sprintf("Package %s may be from non-official repository", packageName))
+			}
+		}
+	}
+
+	return issues, nil
+}
+
+func securityUpdates(ctx context.Context, packageName string) ([]string, error) {
+	var issues []string
+
+	cmd := sdk.NewCommandContext(ctx, "dnf", "updateinfo", "list", "security", packageName)
+	output, err := cmd.Output()
+	if err == nil && strings.TrimSpace(string(output)) != "" {
+		issues = append(issues, fmt.Sprintf("Security updates available for %s", packageName))
+	}
+
+	return issues, nil
+}
+
+func packageInfo(ctx context.Context, name string) ([]string, error) {
+	out, err := sdk.NewCommandContext(ctx, "rpm", "-qi", name).Output()
+	return []string{string(out)}, err
+}
+
+func getDnfDependents(ctx context.Context, packageName string) ([]string, error) {
+	cmd := sdk.NewCommandContext(ctx, "dnf", "repoquery", "--whatrequires", packageName)
+	output, err := cmd.Output()
+	if err != nil {
+		// Try rpm as fallback
+		return getRpmDependents(ctx, packageName)
+	}
+
+	var dependents []string
+	lines := strings.Split(string(output), "\n")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			dependents = append(dependents, line)
+		}
+	}
+
+	return dependents, nil
+}
+
+func getRpmDependents(ctx context.Context, packageName string) ([]string, error) {
+	cmd := sdk.NewCommandContext(ctx, "rpm", "-q", "--whatrequires", packageName)
+	output, err := cmd.Output()
+	if err != nil {
+		if strings.Contains(string(output), "no package requires") {
+			return []string{}, nil
+		}
+		return nil, fmt.Errorf("failed to get RPM dependents: %w", err)
+	}
+
+	var dependents []string
+	lines := strings.Split(string(output), "\n")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.Contains(line, "no package requires") {
+			dependents = append(dependents, line)
+		}
+	}
+
+	return dependents, nil
+}
+
+func handleAutoremove(ctx context.Context, cc *sdk.CommandContext, items []DnfItem, _ DnfSettings) ([]sdk.Result, error) {
+	if len(items) > 0 {
+		return nil, fmt.Errorf("autoremove accepts no packages")
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: sdk.CommandAutoremove, Status: sdk.StatusPlanned}}, nil
+	}
+	args := []string{"autoremove", "-y"}
+	if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, "dnf", args...); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: sdk.CommandAutoremove, Status: sdk.StatusRemoved}}, nil
+}

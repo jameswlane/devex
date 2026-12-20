@@ -23,6 +23,20 @@ var _ = Describe("is-installed result", func() {
 		Item(sdk.PackagesItem{ID: "example", Packages: []string{"example"}}).
 		Build()
 
+	DescribeTable("distinguishes an installed package from residual dpkg state", func(status string, installed bool) {
+		recorder.Script("dpkg-query", query, sdktest.Response{Stdout: status + "\t1.2.3\n"})
+		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		result := resp.Results[0]
+		if installed {
+			Expect(result.Status).To(Equal(sdk.StatusInstalled))
+			Expect(result.Version).To(Equal("1.2.3"))
+		} else {
+			Expect(result.Status).To(Equal(sdk.StatusNotInstalled))
+			Expect(result.Version).To(BeEmpty())
+			Expect(result.Data).To(MatchJSON(`{"residual":true}`))
+		}
+	}, Entry("held", "hold ok installed", true), Entry("residual state", "deinstall ok config-files", false), Entry("partial", "install ok half-installed", false), Entry("reinstall required", "install reinstreq installed", false))
 	It("reports installed when dpkg reports the package installed", func() {
 		recorder.Script("dpkg-query", query, sdktest.Response{Stdout: "install ok installed"})
 		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), req)

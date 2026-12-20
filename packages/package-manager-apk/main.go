@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -60,6 +61,7 @@ type APKPlugin struct {
 // NewAPKPlugin creates a new APK plugin wired for protocol v2.
 func NewAPKPlugin() *APKPlugin {
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-apk",
 		Version:     version,
@@ -149,6 +151,8 @@ func (p *APKPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getApkDependents)
+
 	prov.Handle("update", p.handleUpdate)
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle("search", p.handleSearch)
@@ -589,3 +593,6 @@ func (p *APKPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 func main() {
 	sdk.Serve(NewAPKPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

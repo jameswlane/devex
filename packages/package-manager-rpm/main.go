@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
 	"io"
 	"os"
@@ -59,6 +60,7 @@ func NewRpmPlugin() *RpmPlugin {
 	system := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-rpm",
 		Version:     version,
@@ -373,31 +375,27 @@ func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	if err != nil {
 		return nil, err
 	}
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "remove"),
-			})
+	for i, pkg := range packages {
+		packages[i], err = p.packageName(ctx, pkg)
+		if err != nil {
+			return nil, err
 		}
-		return results, nil
 	}
+	status, action := sdk.StatusPlanned, "remove"
+	if !cc.Options.DryRun {
+		cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packages, ", ")), 50)
+		fmt.Printf("Removing packages: %s\n", strings.Join(packages, ", "))
 
-	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packages, ", ")), 50)
-	fmt.Printf("Removing packages: %s\n", strings.Join(packages, ", "))
-
-	if err := p.run(ctx, sdk.CommandUninstall, append([]string{"--erase"}, packages...)...); err != nil {
-		return nil, err
+		if err := p.run(ctx, sdk.CommandUninstall, append([]string{"--erase"}, packages...)...); err != nil {
+			return nil, err
+		}
+		status, action = sdk.StatusRemoved, "removed"
 	}
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusRemoved,
-			Changes: packageChanges(item.effectivePackages(), "removed"),
-		})
+		count := len(item.effectivePackages())
+		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Changes: packageChanges(packages[:count], action)})
+		packages = packages[count:]
 	}
 	return results, nil
 }
@@ -526,3 +524,6 @@ func packageChanges(packages []string, action string) []sdk.Change {
 func main() {
 	sdk.Serve(NewRpmPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

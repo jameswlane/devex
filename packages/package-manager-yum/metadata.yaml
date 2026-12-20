@@ -55,3 +55,7 @@ tags:
   - centos
   - linux
   - system
+# Offline catalog parsing and planning
+catalog:
+  resource: "rpm"
+  setup_platforms: ["centos"]

@@ -214,6 +214,27 @@ detect: [xbps-install, " xbps-install ", "../bin/sh", "", 3, xbps-query]
 			).not.toHaveProperty("detect");
 		});
 
+		it("preserves catalog policy for offline provider planning", () => {
+			const meta = parseMetadataYaml(
+				`
+name: package-manager-apt
+type: package-manager
+description: APT support
+platforms:
+  linux: {}
+catalog:
+  resource: shared
+  maintenance: ["upgrade"]
+  flags: ["--locked"]
+`,
+				pluginInfo,
+			);
+			expect(meta.catalog).toEqual({
+				resource: "shared",
+				maintenance: ["upgrade"],
+				flags: ["--locked"],
+			});
+		});
 		it("keeps well-formed item_from_operand rules like the webhook sender (#1036)", () => {
 			const meta = parseMetadataYaml(
 				`

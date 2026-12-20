@@ -73,7 +73,7 @@ var _ = Describe("EMERGE command contracts", func() {
 	})
 
 	It("has a contract for every advertised command", func() {
-		covered := []string{sdk.CommandEnsureInstalled, sdk.CommandIsInstalled, sdk.CommandList}
+		covered := []string{sdk.CommandDependents, sdk.CommandEnsureInstalled, sdk.CommandIsInstalled, sdk.CommandList}
 		for _, contract := range contracts {
 			covered = append(covered, contract.command)
 		}

@@ -46,7 +46,11 @@ func (p *RpmPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	for _, item := range items {
 		allInstalled := true
 		for _, pkg := range item.effectivePackages() {
-			installed, err := p.checkSingleInstalled(ctx, pkg)
+			name, err := p.packageName(ctx, pkg)
+			if err != nil {
+				return results, err
+			}
+			installed, err := p.checkSingleInstalled(ctx, name)
 			if err != nil {
 				return results, err
 			}
@@ -69,4 +73,23 @@ func (p *RpmPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 func rpmPackageAbsent(pkg string, err error, stdout, stderr string) bool {
 	var exitErr *exec.ExitError
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.Contains(stdout, "package "+pkg+" is not installed") && !strings.Contains(stderr, "error:")
+}
+
+// Query and removal use the NAME tag, never the path or a guessed filename.
+func (p *RpmPlugin) packageName(ctx context.Context, pkg string) (string, error) {
+	if !strings.HasSuffix(strings.ToLower(pkg), ".rpm") {
+		return pkg, nil
+	}
+	if err := validateRPMFile(pkg); err != nil {
+		return "", fmt.Errorf("%w; set uninstall_command to the package name", err)
+	}
+	var out bytes.Buffer
+	if err := p.runWithIO(ctx, sdk.CommandIsInstalled, &out, io.Discard, []string{"LC_ALL=C"}, "--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", pkg); err != nil {
+		return "", fmt.Errorf("cannot read the RPM package name from %s: %w; set uninstall_command to the package name", pkg, err)
+	}
+	name := strings.TrimSpace(out.String())
+	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\r\n") {
+		return "", fmt.Errorf("invalid RPM NAME tag for %s", pkg)
+	}
+	return name, nil
 }

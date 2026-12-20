@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -9,6 +11,7 @@ var version = "dev" // Set by goreleaser
 // NewAppimagePlugin creates a new AppImage plugin wired for protocol v2.
 func NewAppimagePlugin() *AppimagePlugin {
 	info := sdk.PluginInfo{
+		Catalog:      sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:   sdk.APIVersion,
 		Name:         "package-manager-appimage",
 		Version:      version,
@@ -75,3 +78,6 @@ func NewAppimagePlugin() *AppimagePlugin {
 func main() {
 	sdk.Serve(NewAppimagePlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

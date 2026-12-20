@@ -9,7 +9,13 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -17,9 +23,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/spf13/viper"
 )
 
 type schemaAdvertisingPluginExecutor struct {
@@ -178,17 +181,40 @@ var _ = Describe("Lifecycle compensation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal("later edit"))
 	})
-	DescribeTable("requires proven APT prior state", func(script, kind string) {
-		if goruntime.GOOS == "windows" {
-			Skip("APT dpkg-query compensation requires Linux")
-		}
-		dir := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/bin/sh\n"+script), 0o700)).To(Succeed())
-		GinkgoT().Setenv("PATH", dir)
-		comp, err := (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), templates.PlannedStep{ID: "package", Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install", Args: []string{"git"}}})
+	reversibleInfo := func(catalog *sdk.CatalogPolicy) sdk.PluginInfo {
+		return sdk.PluginInfo{Name: "package-manager-other", Catalog: catalog, Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}, {Name: sdk.CommandUninstall}}}
+	}
+	DescribeTable("requires an explicit provider result before authorizing removal", func(status sdk.ResultStatus, data, kind string) {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Reversible: true}}))
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"other": reversibleInfo(&sdk.CatalogPolicy{Reversible: true})}))
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			Expect(provider).To(Equal("other"))
+			Expect(req.Command).To(Equal(sdk.CommandIsInstalled))
+			return sdk.Response{Results: []sdk.Result{{Item: "git", Status: status, Data: []byte(data)}}}, nil
+		}))
+		comp, err := (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), templates.PlannedStep{ID: "package", Request: templates.ExecutionRequest{Plugin: "package-manager-other", Command: "install", Args: []string{"git"}}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(comp.Kind).To(Equal(kind))
-	}, Entry("installed", "echo 'install ok installed'", "noop"), Entry("absent", "exit 1", "apt-remove"), Entry("query fails", "exit 2", "manual"), Entry("residual state", "echo 'deinstall ok config-files'", "manual"))
+	},
+		Entry("installed", sdk.StatusInstalled, "", "noop"),
+		Entry("absent", sdk.StatusNotInstalled, "", "package-remove"),
+		Entry("residual state", sdk.StatusNotInstalled, `{"residual":true}`, "manual"),
+		Entry("query fails", sdk.StatusFailed, "", "manual"),
+		Entry("ambiguous", sdk.StatusPlanned, "", "manual"),
+	)
+
+	It("keeps manual recovery when only the registry declares the provider reversible (#1032)", func() {
+		// An installed release older than the catalog declaration cannot
+		// report residual package state, so its "not installed" is not proof.
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Reversible: true}}))
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"other": reversibleInfo(nil)}))
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+			return sdk.Response{Results: []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}}, nil
+		}))
+		comp, err := (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), templates.PlannedStep{ID: "package", Request: templates.ExecutionRequest{Plugin: "package-manager-other", Command: "install", Args: []string{"git"}}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+	})
 
 	It("removes only directories created by the step and preserves later user files", func() {
 		dir := GinkgoT().TempDir()
@@ -261,7 +287,7 @@ var _ = Describe("Lifecycle compensation", func() {
 
 		// Compensation also uses the app name as item id when removing.
 		Expect(executor.Compensate(context.Background(), templateexec.Compensation{
-			Kind:    "apt-remove",
+			Kind:    "package-remove",
 			AppName: "Visual Studio Code",
 			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "uninstall", Args: []string{"code"}},
 		})).To(Succeed())
@@ -328,6 +354,7 @@ var _ = Describe("Lifecycle compensation", func() {
 	})
 
 	It("rejects packages-only catalog overrides in both planning and execution when the plugin advertises item", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "custompkg", CatalogKnown: true}))
 		recorder := &schemaAdvertisingPluginExecutor{installed: map[string]sdk.PluginMetadata{
 			"package-manager-custompkg": {PluginInfo: sdk.PluginInfo{Schemas: []string{"item"}}},
 		}}
@@ -405,12 +432,10 @@ lifecycle:
 	})
 
 	It("marks compensation manual when provider section has sources or debconf, or plugin settings carry sources", func() {
-		if goruntime.GOOS == "windows" {
-			Skip("APT dpkg-query compensation requires Linux")
-		}
-		dir := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/bin/sh\nexit 1\n"), 0o700)).To(Succeed())
-		GinkgoT().Setenv("PATH", dir)
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+			Fail("must not probe a step with side effects")
+			return sdk.Response{}, nil
+		}))
 
 		baseStep := templates.PlannedStep{
 			ID:      "app-step",
@@ -448,12 +473,10 @@ lifecycle:
 	})
 
 	It("returns manual rather than noop when package is already installed but step has provider sources or debconf", func() {
-		if goruntime.GOOS == "windows" {
-			Skip("APT dpkg-query compensation requires Linux")
-		}
-		dir := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/bin/sh\necho 'install ok installed'\n"), 0o700)).To(Succeed())
-		GinkgoT().Setenv("PATH", dir)
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+			Fail("must not probe a step with side effects")
+			return sdk.Response{}, nil
+		}))
 
 		baseStep := templates.PlannedStep{
 			ID:      "app-step",

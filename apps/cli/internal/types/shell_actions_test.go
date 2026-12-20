@@ -1,6 +1,11 @@
 package types_test
 
 import (
+	"errors"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -41,5 +46,26 @@ var _ = Describe("Consent validation for user configuration", func() {
 		}
 		Expect(app.Install[0].ValidateShellActions()).To(HaveOccurred())
 		Expect(app.Validate()).To(HaveOccurred())
+	})
+	It("defers option checks for a provider whose policy is unknown, and refuses them at install time (#1032)", func() {
+		// No pinned provider declares winget's policy, as when the registry
+		// is unreachable on first run or serves no catalog for it yet.
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", CatalogKnown: true}))
+		var app types.CrossPlatformApp
+		Expect(yaml.Unmarshal([]byte(`
+name: Antigravity
+install:
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [Google.AntigravityIDE]
+      options:
+        flags: [--scope=user]
+`), &app)).To(Succeed())
+		opt := app.Install[0]
+		Expect(opt.ValidateShellActions()).To(Succeed())
+		_, err := opt.ResolvePackages()
+		Expect(errors.Is(err, providers.ErrMissingPolicy)).To(BeTrue(), "got %v", err)
+		Expect(err).To(MatchError(ContainSubstring("devex plugin update package-manager-winget")))
 	})
 })

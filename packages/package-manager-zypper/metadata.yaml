@@ -52,3 +52,13 @@ tags:
   - suse
   - linux
   - system
+# Offline catalog parsing and planning
+catalog:
+  values: ["--type"]
+  choices: {"--type": ["package", "pattern"]}
+  short: {"-t": "--type"}
+  selector: "--type"
+  probe_tracked: true
+  maintenance: ["update", "upgrade"]
+  dependents: true
+  setup_platforms: ["opensuse", "suse"]

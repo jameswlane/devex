@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -16,6 +18,7 @@ type NPMPlugin struct {
 // NewNPMPlugin creates a new npm plugin wired for protocol v2.
 func NewNPMPlugin() *NPMPlugin {
 	info := sdk.PluginInfo{
+		Catalog:      sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:   sdk.APIVersion,
 		Name:         "package-manager-npm",
 		Version:      version,
@@ -90,3 +93,6 @@ func (p *NPMPlugin) SetLogger(logger sdk.Logger) {
 func main() {
 	sdk.Serve(NewNPMPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

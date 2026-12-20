@@ -8,11 +8,11 @@ import (
 	"runtime"
 	"strings"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
-
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // curlpipeRemovalOS defaults to runtime.GOOS; tests override it via
@@ -25,18 +25,26 @@ func setCurlpipeRemovalOSForTesting(goos string) func() {
 	return func() { curlpipeRemovalOS = previous }
 }
 
-// validateCurlpipeRemoval refuses removal of a script or plugin-step install
+// validateExplicitRemoval refuses removal of a script or plugin-step install
 // with no uninstall_command: neither has a package to remove, and falling back
 // to the install command would run the installer again.
-func validateCurlpipeRemoval(app types.AppConfig) error {
-	if (app.InstallMethod == "curlpipe" || app.InstallMethod == "script" || app.InstallMethod == types.InstallMethodPlugin) && strings.TrimSpace(app.UninstallCommand) == "" {
+func validateExplicitRemoval(app types.AppConfig) error {
+	if strings.TrimSpace(app.InstallMethod) == "" {
+		// Callers report a missing install method themselves.
+		return nil
+	}
+	policy := providers.Policy(app.InstallMethod)
+	if !policy.Known {
+		return providers.MissingPolicyError(app.InstallMethod)
+	}
+	if (policy.ScriptDownload || app.InstallMethod == "script" || app.InstallMethod == types.InstallMethodPlugin) && strings.TrimSpace(app.UninstallCommand) == "" {
 		return &sdk.ManualRemovalRequiredError{Applications: []string{app.Name}}
 	}
 	return nil
 }
 
 // removeScriptApplication runs a script option's uninstall_command, which the
-// caller has checked with validateCurlpipeRemoval, in the CLI's own shell under
+// caller has checked with validateExplicitRemoval, in the CLI's own shell under
 // the configured command policy, as its install command runs; no
 // package-manager-script plugin exists.
 func removeScriptApplication(ctx context.Context, settings config.CrossPlatformSettings, app types.AppConfig) error {
@@ -68,10 +76,10 @@ const windowsPowerShellModulePathReset = "$env:PSModulePath = [Environment]::Get
 // For structured provider removals it returns the plugin's sdk.Response so
 // callers can report non-package changes and installed state.
 func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, installer types.BaseInstaller, repo types.Repository, keepData bool) (sdk.Response, error) {
-	if err := validateCurlpipeRemoval(app); err != nil {
+	if err := validateExplicitRemoval(app); err != nil {
 		return sdk.Response{}, err
 	}
-	if app.InstallMethod == "curlpipe" {
+	if providers.Policy(app.InstallMethod).ScriptDownload {
 		// Set or clear it explicitly so a value inherited from the caller's
 		// environment never changes what a full uninstall removes.
 		var shell string

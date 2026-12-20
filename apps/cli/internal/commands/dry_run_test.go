@@ -12,6 +12,10 @@ import (
 	"strings"
 	"sync"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore"
@@ -20,9 +24,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/spf13/viper"
 )
 
 var (
@@ -269,6 +270,14 @@ var _ = Describe("Mutation-free command previews", func() {
 		assertUnchanged(before)
 	})
 
+	It("prints a single space before the rollback privilege note without packages", func() {
+		backup := filepath.Join(devexpaths.ForHome(home).Backups(), "nginx_20261030_120000")
+		Expect(os.MkdirAll(backup, 0o700)).To(Succeed())
+		settings.Terminal.Utilities = append(settings.Terminal.Utilities, types.CrossPlatformApp{Name: "nginx", Install: []types.InstallOption{{Provider: "curlpipe", Config: map[string]any{"url": "https://example.org/install.sh"}}}})
+		Expect(repo.Repository.AddApp("nginx")).To(Succeed())
+		Expect(execute("rollback", "--dry-run", "--app", "nginx")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("package-manager-curlpipe install (privileges determined by plugin)"))
+	})
 	It("previews rollback before confirmation, package installation, file restoration and service restart", func() {
 		backup := filepath.Join(devexpaths.ForHome(home).Backups(), "nginx_20261030_120000")
 		Expect(os.MkdirAll(backup, 0o700)).To(Succeed())
@@ -282,8 +291,8 @@ var _ = Describe("Mutation-free command previews", func() {
 		Expect(repo.Repository.AddApp("nginx")).To(Succeed())
 		before := snapshotPreviewHome(home)
 		Expect(execute("rollback", "--dry-run", "--app", "nginx", "--restore-config", "--restore-data")).To(Succeed())
-		Expect(out.String()).To(ContainSubstring("Would reinstall nginx: sudo apt install -y nginx"))
-		Expect(out.String()).To(ContainSubstring("scope: system"))
+		Expect(out.String()).To(ContainSubstring("Would reinstall nginx: package-manager-apt install nginx"))
+		Expect(out.String()).To(ContainSubstring("privileges determined by plugin"))
 		Expect(out.String()).To(ContainSubstring("Would restore configuration from " + backup))
 		Expect(out.String()).To(ContainSubstring("Would restore data from " + backup))
 		Expect(out.String()).To(ContainSubstring("Would enable and start services: nginx.service"))
@@ -374,9 +383,7 @@ var _ = Describe("Mutation-free command previews", func() {
 	It("still attempts rollback execution when preview is explicitly disabled", func() {
 		Expect(os.MkdirAll(filepath.Join(devexpaths.ForHome(home).Backups(), "preview-app_20261030_120000"), 0o700)).To(Succeed())
 		Expect(execute("rollback", "--dry-run=false", "--offline", "--force", "--app", "preview-app")).To(MatchError(ContainSubstring("failed to reinstall application")))
-		data, err := os.ReadFile(record)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(data)).To(ContainSubstring("sudo apt install -y preview-app"))
+		Expect(record).NotTo(BeAnExistingFile())
 		Expect(out.String()).NotTo(ContainSubstring("Would reinstall"))
 	})
 })

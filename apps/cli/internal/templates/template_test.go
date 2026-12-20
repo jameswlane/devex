@@ -8,11 +8,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
-
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 func TestTemplates(t *testing.T) {
@@ -677,3 +676,5 @@ func findStepApp(steps []templates.TemplateStepSpec, name string) *templates.Tem
 	}
 	return nil
 }
+
+var _ = BeforeSuite(func() { DeferCleanup(testhelper.PinFirstPartyProviders()) })

@@ -57,3 +57,7 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 **[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>
+
+## DevEx package queries
+
+Read-only package queries include `dependents`.

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -85,6 +86,7 @@ func (p *BrewPlugin) SetOwnershipPath(path string) { p.ownershipPath = path }
 // NewBrewPlugin creates a new Homebrew plugin wired for protocol v2.
 func NewBrewPlugin() *BrewPlugin {
 	info := sdk.PluginInfo{
+		Catalog:      sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:   sdk.APIVersion,
 		Name:         "package-manager-brew",
 		Version:      version,
@@ -185,6 +187,8 @@ func (p *BrewPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+
 	prov.Handle("update", p.handleUpdate)
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle("search", p.handleSearch)
@@ -1074,3 +1078,6 @@ func (p *BrewPlugin) runBrew(ctx context.Context, settings BrewSettings, include
 		Env:       brewSettingsEnv(settings, true, includeCaskOpts),
 	}, sdk.OperationIO{Stdout: os.Stdout, Stderr: os.Stderr})
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

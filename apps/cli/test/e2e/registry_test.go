@@ -37,6 +37,10 @@ func sourceRegistry(upstream string, metadata map[string]sdk.PluginMetadata, fil
 		r.Out.Header.Set(ciMarkerHeader, "1")
 	}}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/registry" && len(metadata) > 0 {
+			serveSourceIndex(w, r, target, metadata)
+			return
+		}
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		if len(parts) >= 4 && strings.Join(parts[:3], "/") == "api/v1/plugins" {
 			name := parts[3]
@@ -59,6 +63,62 @@ func sourceRegistry(upstream string, metadata map[string]sdk.PluginMetadata, fil
 		}
 		proxy.ServeHTTP(w, r)
 	}))
+}
+
+// serveSourceIndex forwards the registry index and replaces each staged
+// plugin's catalog policy with the one its source build declares, so the
+// suite plans with the metadata this change releases rather than the
+// registry's copy of the previous release.
+func serveSourceIndex(w http.ResponseWriter, r *http.Request, upstream *url.URL, metadata map[string]sdk.PluginMetadata) {
+	forward := *upstream
+	forward.Path, forward.RawQuery = r.URL.Path, r.URL.RawQuery
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, forward.String(), nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	request.Header.Set(ciMarkerHeader, "1")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK {
+		w.WriteHeader(response.StatusCode)
+		_, _ = w.Write(body)
+		return
+	}
+	var index map[string]any
+	if json.Unmarshal(body, &index) == nil {
+		if data, ok := index["data"].(map[string]any); ok {
+			if plugins, ok := data["plugins"].([]any); ok {
+				for _, entry := range plugins {
+					plugin, ok := entry.(map[string]any)
+					if !ok {
+						continue
+					}
+					name, _ := plugin["name"].(string)
+					staged, ok := metadata[name]
+					if !ok || staged.Catalog == nil {
+						continue
+					}
+					supports, _ := plugin["supports"].(map[string]any)
+					if supports == nil {
+						supports = map[string]any{}
+					}
+					supports["catalog"] = staged.Catalog
+					plugin["supports"] = supports
+				}
+			}
+		}
+		if patched, err := json.Marshal(index); err == nil {
+			body = patched
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }
 
 func configureSourceRegistry() {

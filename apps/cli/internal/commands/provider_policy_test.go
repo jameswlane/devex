@@ -1,0 +1,155 @@
+package commands
+
+import (
+	"context"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/devcontainer"
+	"github.com/jameswlane/devex/apps/cli/internal/installretry"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
+	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+)
+
+var _ = Describe("Third-party catalog policy", func() {
+	BeforeEach(func() {
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+	})
+	pin := func(policy sdk.CatalogPolicy) {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Plugin: "package-manager-other", Platforms: []string{"linux"}, Roles: []string{"system-packages"}, Distributions: []string{"demo"}, CatalogKnown: true, Catalog: policy}))
+	}
+	app := func(config map[string]any) types.CrossPlatformApp {
+		return types.CrossPlatformApp{Name: "example", Install: []types.InstallOption{{Provider: "other", Platforms: []string{"linux"}, Config: config}}}
+	}
+	It("updates the artifact pin and passes the complete item to upgrades only", func() {
+		pin(sdk.CatalogPolicy{Maintenance: []string{"upgrade"}, UpgradeItem: true, RefreshPin: true})
+		current := currentDownloadPin(app(map[string]any{"url": "https://example.org/new"}), app(map[string]any{"url": "https://example.org/old"}))
+		ops, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{current})
+		Expect(failures).To(BeEmpty())
+		Expect(ops).To(HaveLen(1))
+		Expect(ops[0].items).To(HaveLen(1))
+		Expect(string(ops[0].items[0])).To(ContainSubstring("https://example.org/new"))
+		_, _, failures = planPackageMaintenance("update", []types.CrossPlatformApp{current})
+		Expect(failures).To(HaveLen(1))
+	})
+	It("reports missing manifests instead of scheduling an upgrade", func() {
+		DeferCleanup(providers.PinForTesting())
+		ops, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{app(nil)})
+		Expect(ops).To(BeEmpty())
+		Expect(failures).To(HaveLen(1))
+		Expect(failures[0]).To(MatchError(ContainSubstring("plugin_unavailable")))
+	})
+	It("uses package aliases, remotes, option constraints and identity selectors", func() {
+		pin(sdk.CatalogPolicy{Aliases: []string{"alternate"}, DefaultRemote: "public", Flags: []string{"--fast"}, Values: []string{"--kind"}, Short: map[string]string{"-k": "--kind"}, Choices: map[string][]string{"--kind": {"group", "package"}}, Selector: "--kind"})
+		request, err := types.ResolvePackageInstall("other", "alternate install public -k group --fast tool", nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(request.Packages).To(Equal([]string{"tool"}))
+		Expect(request.Options).To(Equal([]string{"--kind=group", "--fast"}))
+		cfg := types.AppConfig{InstallMethod: "other", Packages: request.Packages, Options: request.Options}
+		Expect(cfg.PackageQueryCommand()).To(Equal("other install '--kind=group' 'tool'"))
+		_, err = types.ResolvePackageInstall("other", "other install -k invalid tool", nil, nil)
+		Expect(err).To(HaveOccurred())
+	})
+	It("probes tracked applications and uses the declared removal identity", func() {
+		pin(sdk.CatalogPolicy{ProbeTracked: true, QueryUninstall: true})
+		original := nativeInstaller
+		DeferCleanup(func() { nativeInstaller = original })
+		nativeInstaller = func(_ context.Context, name string) types.BaseInstaller {
+			Expect(name).To(Equal("other"))
+			return &mcpRecordingInstaller{}
+		}
+		Expect(nativeApplicationInstalled(context.Background(), app(map[string]any{"packages": []string{"tool"}}))).To(BeTrue())
+		cfg := types.AppConfig{InstallMethod: "other", InstallCommand: "pkg.file", UninstallCommand: "tool"}
+		Expect(cfg.PackageQueryCommand()).To(Equal("tool"))
+	})
+	It("uses the structured item protocol even for a simple package when requested", func() {
+		pin(sdk.CatalogPolicy{Structured: true})
+		opt := app(map[string]any{"packages": []string{"tool"}}).SelectedOption()
+		Expect(opt.UsesStructuredItem(nil)).To(BeTrue())
+	})
+	It("refuses removal without a policy even when an uninstall command is present", func() {
+		DeferCleanup(providers.PinForTesting())
+		cfg := types.AppConfig{BaseConfig: types.BaseConfig{Name: "tool"}, InstallMethod: "curlpipe"}
+		Expect(validateExplicitRemoval(cfg)).To(MatchError(ContainSubstring("devex plugin update package-manager-curlpipe")))
+		cfg.UninstallCommand = "remove-tool"
+		_, err := uninstallConfiguredApplication(context.Background(), cfg, &mcpRecordingInstaller{}, nil, false)
+		Expect(err).To(MatchError(ContainSubstring("plugin_unavailable")))
+	})
+	It("reports missing metadata for hook-only definitions instead of a missing command", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "curlpipe"}))
+		cfg := types.AppConfig{BaseConfig: types.BaseConfig{Name: "tool"}, InstallMethod: "curlpipe", PostInstall: []types.InstallCommand{{Shell: "echo ready"}}}
+		Expect(cfg.Validate()).To(MatchError(ContainSubstring("missing catalog metadata")))
+	})
+	It("keeps an explicit container name separate from the query target", func() {
+		cfg := types.AppConfig{InstallMethod: "docker", InstallCommand: "docker run --name pg16 postgres", UninstallCommand: "pg-old"}
+		Expect(cfg.WithKindSelector(cfg.UninstallCommand)).To(Equal("pg-old"))
+	})
+	It("maps a custom scope and drops unrelated installation flags", func() {
+		pin(sdk.CatalogPolicy{Maintenance: []string{"upgrade"}, ScopeOption: "--level", Values: []string{"--level"}, Flags: []string{"--fast"}})
+		cfg := app(map[string]any{"packages": []string{"tool"}, "options": map[string]any{"flags": []string{"--level=machine", "--fast"}}})
+		ops, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{cfg})
+		Expect(failures).To(BeEmpty())
+		Expect(ops).To(HaveLen(1))
+		req, err := maintenanceRequest(ops[0])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Options.Scope).To(Equal("machine"))
+		Expect(ops[0].packages).To(Equal([]string{"tool"}))
+	})
+	It("requires explicit removal for script downloads", func() {
+		pin(sdk.CatalogPolicy{ScriptDownload: true})
+		cfg := types.AppConfig{BaseConfig: types.BaseConfig{Name: "tool"}, InstallMethod: "other"}
+		Expect(validateExplicitRemoval(cfg)).To(HaveOccurred())
+		cfg.UninstallCommand = "remove-tool"
+		Expect(validateExplicitRemoval(cfg)).To(Succeed())
+	})
+	It("selects the system provider and protects its reserved packages", func() {
+		pin(sdk.CatalogPolicy{Dependents: true, Protect: []string{"reserved-*"}})
+		name := detectPackageManager(&platform.DetectionResult{OS: "linux", Distribution: "demo"})
+		Expect(name).To(Equal("other"))
+		manager := DependencyManager{packageManager: name}
+		Expect(manager.IsSystemPackage("reserved-tool")).To(BeTrue())
+		Expect(manager.IsSystemPackage("ordinary-tool")).To(BeFalse())
+	})
+	It("shares a database lock and restricts retries to eligible operations", func() {
+		pin(sdk.CatalogPolicy{Resource: "shared-db", Retry: "acquisition"})
+		Expect(scheduler.ManagerResource("package-manager-other")).To(Equal("shared-db"))
+		request := sdktest.NewRequest(sdk.CommandInstall).Item(sdk.PackagesItem{ID: "tool", Packages: []string{"tool"}}).Build()
+		_, eligible := installretry.Eligible("package-manager-other", request)
+		Expect(eligible).To(BeTrue())
+		request.Command = sdk.CommandUninstall
+		_, eligible = installretry.Eligible("package-manager-other", request)
+		Expect(eligible).To(BeFalse())
+	})
+	It("exports compatible packages and honors container exclusions", func() {
+		pin(sdk.CatalogPolicy{DebianPackages: true})
+		apps := []types.CrossPlatformApp{app(map[string]any{"packages": []string{"tool"}})}
+		result, err := devcontainer.Generate(apps, devcontainer.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.AptPackages).To(Equal([]string{"tool"}))
+		pin(sdk.CatalogPolicy{DebianPackages: true, ContainerExclusion: "requires desktop"})
+		result, err = devcontainer.Generate(apps, devcontainer.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.AptPackages).To(BeEmpty())
+		Expect(result.Skipped).To(ContainElement(HaveField("Reason", "requires desktop")))
+	})
+	It("ensures the provider tool exactly once before its template applications", func() {
+		pin(sdk.CatalogPolicy{EnsureTool: true})
+		spec := templates.ConvertLegacyTemplateToSpec(templates.Template{Applications: []types.AppConfig{
+			{BaseConfig: types.BaseConfig{Name: "one"}, InstallMethod: "other", Packages: []string{"one"}},
+			{BaseConfig: types.BaseConfig{Name: "two"}, InstallMethod: "other", Packages: []string{"two"}},
+		}})
+		steps := spec.Lifecycle[templates.LifecycleInstall]
+		Expect(steps).To(HaveLen(3))
+		Expect(steps[0].Plugin.Name).To(Equal("package-manager-other"))
+		Expect(steps[0].Plugin.Command).To(Equal("ensure-installed"))
+		Expect(steps[1].DependsOn).To(Equal([]string{steps[0].ID}))
+		Expect(steps[2].DependsOn).To(Equal(steps[1].DependsOn))
+	})
+})

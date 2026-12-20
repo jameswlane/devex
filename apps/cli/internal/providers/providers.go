@@ -8,6 +8,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -33,6 +34,12 @@ const PluginPrefix = PackageManagerType + "-"
 
 // Provider is one provider and what its plugin's manifest declares.
 type Provider struct {
+	// Catalog comes from the installed executable when it declares one
+	// (an explicit empty policy included), else from the registry, so an
+	// installed release older than the declaration plans like a fresh one.
+	// CatalogKnown is false only when neither source declares a policy.
+	Catalog      sdk.CatalogPolicy
+	CatalogKnown bool
 	// Name is the value catalog entries use in `provider:`.
 	Name string
 	// Plugin is the plugin whose manifest provides it.
@@ -374,6 +381,10 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			if metadata.Type == "" {
 				metadata.Type = registry.Type
 			}
+			if metadata.Catalog == nil && metadata.Supports.Catalog == nil {
+				metadata.Catalog = registry.Catalog
+				metadata.Supports.Catalog = registry.Supports.Catalog
+			}
 			metadata.Platforms = orElse(metadata.Platforms, registry.Platforms)
 			metadata.Supports.Distributions = orElse(metadata.Supports.Distributions, registry.Supports.Distributions)
 			metadata.Supports.ItemFromOperand = orElse(metadata.Supports.ItemFromOperand, registry.Supports.ItemFromOperand)
@@ -408,7 +419,15 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			if !install && (!tool || out[key].Name != "") {
 				continue
 			}
+			var policy sdk.CatalogPolicy
+			if metadata.Catalog != nil {
+				policy = *metadata.Catalog
+			} else if metadata.Supports.Catalog != nil {
+				policy = *metadata.Supports.Catalog
+			}
 			out[key] = Provider{
+				Catalog:       policy,
+				CatalogKnown:  metadata.Catalog != nil || metadata.Supports.Catalog != nil,
 				Name:          key,
 				Plugin:        name,
 				InstalledOnly: installedOnly[name],
@@ -591,4 +610,31 @@ func WithRole(role string) []string {
 func Requirements(provider string) []string {
 	p, _ := find(strings.TrimSpace(provider))
 	return append([]string(nil), p.Requires...)
+}
+
+// CatalogDeclaration distinguishes default behavior (catalog: {}) from
+// missing metadata. Optional features stay disabled without a declaration.
+type CatalogDeclaration struct {
+	sdk.CatalogPolicy
+	Known bool
+}
+
+func Policy(name string) CatalogDeclaration {
+	if name == "script" || name == "plugin" {
+		return CatalogDeclaration{Known: true}
+	}
+	if name != "" {
+		if p, ok := Lookup(name); ok {
+			return CatalogDeclaration{CatalogPolicy: p.Catalog, Known: p.CatalogKnown}
+		}
+	}
+	return CatalogDeclaration{}
+}
+
+// ErrMissingPolicy marks a decision that needs a provider's catalog policy
+// when neither its installed plugin nor the registry declares one.
+var ErrMissingPolicy = errors.New("plugin_unavailable: missing catalog metadata")
+
+func MissingPolicyError(name string) error {
+	return fmt.Errorf("%w for %q; connect to refresh the registry or run 'devex plugin update %s%s' while online", ErrMissingPolicy, name, PluginPrefix, name)
 }

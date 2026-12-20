@@ -59,3 +59,9 @@ tags:
   - containers
   - cross-platform
   - devops
+# Offline catalog parsing and planning
+catalog:
+  verb: "run"
+  values: ["--name", "--restart", "-p", "--port", "-e", "--env", "-v", "--volume"]
+  flags: ["-d", "--detach"]
+  target_option: "--name"

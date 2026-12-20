@@ -46,3 +46,6 @@ tags:
   - app-store
   - macos
   - darwin
+# Offline catalog parsing and planning
+catalog:
+  maintenance: ["upgrade"]

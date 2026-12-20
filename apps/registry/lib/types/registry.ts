@@ -16,7 +16,7 @@ export interface PluginResponse {
 	type: string;
 	priority: number;
 	status: string;
-	supports: Record<string, boolean>;
+	supports: Record<string, unknown>;
 	platforms: string[];
 	tags: string[];
 	version: string;

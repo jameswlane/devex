@@ -16,13 +16,12 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
-
 	"github.com/jameswlane/devex/apps/cli/internal/datastore"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 // toolText returns the text content of a tool result.
@@ -196,6 +195,7 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 	serveMutations := func(ctx SpecContext, home string, stderr *processLogBuffer, args ...string) *mcp.ClientSession {
 		command := exec.CommandContext(ctx, binary, append([]string{"mcp", "serve", "--allow-mutations"}, args...)...)
 		command.Env = append(testhelper.ProfileEnv(home), "PATH="+os.Getenv("PATH"), "DEVEX_PLUGIN_REGISTRY_URL=http://127.0.0.1:9", "DEVEX_OFFLINE=true")
+		seedProviders(command.Env)
 		if systemRoot := os.Getenv("SYSTEMROOT"); systemRoot != "" {
 			command.Env = append(command.Env, "SYSTEMROOT="+systemRoot)
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
@@ -42,12 +43,17 @@ func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compen
 	if c.Kind == "noop" {
 		return nil
 	}
-	if c.Kind != "apt-remove" {
+	if c.Kind != "package-remove" {
 		return fmt.Errorf("unsupported batch compensation %q", c.Kind)
 	}
-	installer := getBatchRollbackInstaller(ctx, "apt")
+	method, ok := strings.CutPrefix(c.Request.Plugin, providers.PluginPrefix)
+	policy := providers.Policy(method)
+	if !ok || !policy.Known || !policy.Reversible {
+		return fmt.Errorf("cannot reverse %s", c.Request.Plugin)
+	}
+	installer := getBatchRollbackInstaller(ctx, method)
 	if installer == nil {
-		return fmt.Errorf("apt installer unavailable")
+		return fmt.Errorf("%s installer unavailable", method)
 	}
 	if err := installer.Uninstall(strings.Join(c.Request.Args, " "), e.repo); err != nil {
 		return err

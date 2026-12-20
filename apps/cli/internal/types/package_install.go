@@ -2,8 +2,11 @@ package types
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
 
 // PackageInstallRequest separates identifiers from native manager options. It is
@@ -23,6 +26,7 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 	if len(packages) > 0 && command != "" {
 		return request, fmt.Errorf("use packages or install_command, not both")
 	}
+	policy := providers.Policy(method)
 	tokens := options
 	if len(packages) == 0 {
 		var err error
@@ -34,19 +38,25 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 		if len(tokens) > 1 && tokens[0] == "sudo" {
 			start++
 		}
-		if start < len(tokens)-1 && (tokens[start] == method || ((method == "apt" || method == "deb") && (tokens[start] == "apt" || tokens[start] == "apt-get"))) {
+		if start < len(tokens)-1 && (tokens[start] == method || slices.Contains(policy.Aliases, tokens[start])) {
 			start++
 		}
-		if start < len(tokens)-1 && isPackageManager(tokens[start]) && tokens[start] != method && (method != "deb" || (tokens[start] != "apt" && tokens[start] != "apt-get")) {
+		if start < len(tokens)-1 && isPackageManager(tokens[start]) && tokens[start] != method && !slices.Contains(policy.Aliases, tokens[start]) {
+			if !policy.Known {
+				return request, providers.MissingPolicyError(method)
+			}
 			return request, fmt.Errorf("unexpected manager executable %q for %s", tokens[start], method)
 		}
 		// A consumed executable must introduce a recognized operation. Setup's
 		// database containers spell Docker's as `docker run`.
 		isVerb := func(token string) bool {
-			return token == "install" || token == "remove" || token == "uninstall" || (method == "docker" && token == "run")
+			return token == "install" || token == "remove" || token == "uninstall" || (policy.Verb != "" && token == policy.Verb)
 		}
 		if start > 0 {
 			if start >= len(tokens) || !isVerb(tokens[start]) {
+				if !policy.Known {
+					return request, providers.MissingPolicyError(method)
+				}
 				return request, fmt.Errorf("manager executable requires install, remove or uninstall")
 			}
 		}
@@ -56,7 +66,7 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 			start++
 		}
 		tokens = tokens[start:]
-		if method == "flatpak" && verb == "install" && len(tokens) > 1 && tokens[0] == "flathub" {
+		if policy.DefaultRemote != "" && verb == "install" && len(tokens) > 1 && tokens[0] == policy.DefaultRemote {
 			tokens = tokens[1:]
 		}
 		if len(options) > 0 {
@@ -77,12 +87,17 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 			continue
 		}
 		name, value, inline := strings.Cut(token, "=")
-		if method == "zypper" && name == "-t" {
-			// Zypper's short spelling; the plugin argv uses the long form.
-			name = "--type"
+		if long := policy.Short[name]; long != "" {
+			name = long
 		}
-		takesValue, ok := packageOption(method, name)
+		takesValue := slices.Contains(policy.Values, name)
+		ok := takesValue || slices.Contains(policy.Flags, name) || name == "-y" || name == "--yes" || (method == InstallMethodPlugin && pluginFlagPattern.MatchString(name))
 		if !ok {
+			if !policy.Known {
+				// Options are the provider's to define; without its policy
+				// they cannot be checked here, only refused.
+				return request, providers.MissingPolicyError(method)
+			}
 			return request, fmt.Errorf("unsupported %s package option %q", method, name)
 		}
 		if takesValue {
@@ -96,11 +111,8 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 			if value == "" || strings.ContainsAny(value, "\x00\n\r") {
 				return request, fmt.Errorf("option %s requires a nonempty single-line value", name)
 			}
-			if method == "zypper" && value != "package" && value != "pattern" {
-				return request, fmt.Errorf("zypper option --type must be package or pattern, not %q", value)
-			}
-			if method == "winget" && value != "user" && value != "machine" {
-				return request, fmt.Errorf("winget option --scope must be user or machine, not %q", value)
+			if allowed := policy.Choices[name]; len(allowed) > 0 && !slices.Contains(allowed, value) {
+				return request, fmt.Errorf("%s option %s must be %s, not %q", method, name, strings.Join(allowed, " or "), value)
 			}
 			request.Options = append(request.Options, name+"="+value)
 		} else {
@@ -119,52 +131,6 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 		}
 	}
 	return request, nil
-}
-
-func packageOption(method, name string) (takesValue, supported bool) {
-	if name == "-y" || name == "--yes" {
-		return false, true
-	}
-	switch method {
-	case InstallMethodPlugin:
-		// A plugin step's own flags, such as `ensure-installed --add-user`;
-		// the plugin validates them itself.
-		return false, pluginFlagPattern.MatchString(name)
-	case "appimage":
-		if name == "--cli" || name == "--gui" {
-			return false, true
-		}
-	case "snap":
-		switch name {
-		case "--channel", "--revision":
-			return true, true
-		case "--classic", "--devmode", "--jailmode", "--edge", "--beta", "--candidate", "--stable":
-			return false, true
-		}
-	case "cargo":
-		if name == "--locked" {
-			return false, true
-		}
-	case "zypper":
-		// --type selects packages or SUSE software patterns.
-		if name == "--type" {
-			return true, true
-		}
-	case "winget":
-		// --scope selects a user or machine installer; machine needs elevation.
-		if name == "--scope" {
-			return true, true
-		}
-	case "docker":
-		// The docker plugin's run flags; it validates each value itself.
-		switch name {
-		case "--name", "--restart", "-p", "--port", "-e", "--env", "-v", "--volume":
-			return true, true
-		case "-d", "--detach":
-			return false, true
-		}
-	}
-	return false, false
 }
 
 // splitPackageCommand handles quotes and escapes without expansion or execution.
@@ -232,9 +198,16 @@ func splitPackageCommand(command string) ([]string, error) {
 }
 
 func isPackageManager(name string) bool {
-	switch name {
-	case "sudo", "apt", "apt-get", "snap", "dnf", "yum", "brew", "flatpak", "mas", "pip", "pacman", "winget", "zypper":
+	if name == "sudo" {
 		return true
+	}
+	if _, ok := providers.Lookup(name); ok {
+		return true
+	}
+	for _, provider := range providers.Names() {
+		if slices.Contains(providers.Policy(provider).Aliases, name) {
+			return true
+		}
 	}
 	return false
 }
@@ -242,7 +215,7 @@ func isPackageManager(name string) bool {
 // PackageQueryCommand adapts structured identifiers for the existing read/remove
 // interface. Installation options are never applied to a read operation.
 func (a AppConfig) PackageQueryCommand() string {
-	if a.InstallMethod == "rpm" && strings.TrimSpace(a.UninstallCommand) != "" {
+	if providers.Policy(a.InstallMethod).QueryUninstall && strings.TrimSpace(a.UninstallCommand) != "" {
 		// rpm installs a file but queries a package name; uninstall_command
 		// names the package even after the installed file is gone.
 		return a.UninstallCommand
@@ -251,11 +224,13 @@ func (a AppConfig) PackageQueryCommand() string {
 		return a.WithKindSelector(a.InstallCommand)
 	}
 	args := append([]string{}, a.Packages...)
-	if a.InstallMethod == "zypper" || a.InstallMethod == "winget" {
+	if kindOption(providers.Policy(a.InstallMethod)) != "" {
 		// Keep zypper's package or pattern selection, which names what to
 		// query, and winget's scope, which checks at the scope that installed.
 		if request, err := ResolvePackageInstall(a.InstallMethod, "", a.Packages, a.Options); err == nil {
-			args = append(append([]string{}, request.Options...), args...)
+			if selector := kindSelector(a.InstallMethod, request.Options); selector != "" {
+				args = append([]string{selector}, args...)
+			}
 		}
 	}
 	for i, arg := range args {
@@ -268,7 +243,7 @@ func (a AppConfig) PackageQueryCommand() string {
 // string that does not select a kind itself, so query and removal act on the
 // same kind that installation chose: Zypper's --type or winget's --scope.
 func (a AppConfig) WithKindSelector(command string) string {
-	if (a.InstallMethod != "zypper" && a.InstallMethod != "winget") || strings.TrimSpace(command) == "" {
+	if kindOption(providers.Policy(a.InstallMethod)) == "" || strings.TrimSpace(command) == "" {
 		return command
 	}
 	tokens, err := splitPackageCommand(command)
@@ -288,20 +263,33 @@ func (a AppConfig) WithKindSelector(command string) string {
 	return command + " " + selector
 }
 
+// A query target such as a container name never overrides an explicit
+// uninstall operand. Only a kind or installation scope carries over.
+func kindOption(policy providers.CatalogDeclaration) string {
+	if policy.ScopeOption != "" {
+		return policy.ScopeOption
+	}
+	return policy.Selector
+}
+
 // kindSelector returns the last kind selection in tokens, normalized to one
 // token, or "" when there is none.
 func kindSelector(method string, tokens []string) string {
+	policy := providers.Policy(method)
+	kind := kindOption(policy)
 	selector := ""
 	for i, token := range tokens {
-		switch {
-		case method == "zypper" && strings.HasPrefix(token, "--type="):
-			selector = token
-		case method == "zypper" && (token == "-t" || token == "--type") && i+1 < len(tokens):
-			selector = "--type=" + tokens[i+1]
-		case method == "winget" && strings.HasPrefix(token, "--scope="):
-			selector = token
-		case method == "winget" && token == "--scope" && i+1 < len(tokens):
-			selector = "--scope=" + tokens[i+1]
+		name, value, inline := strings.Cut(token, "=")
+		if long := policy.Short[name]; long != "" {
+			name = long
+		}
+		if name == "" || name != kind {
+			continue
+		}
+		if inline {
+			selector = name + "=" + value
+		} else if i+1 < len(tokens) {
+			selector = name + "=" + tokens[i+1]
 		}
 	}
 	return selector

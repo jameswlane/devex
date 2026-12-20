@@ -26,6 +26,32 @@ func manifest(name, kind string, platforms []string, provides, roles, requires [
 }
 
 var _ = Describe("Providers from plugin manifests (#865)", func() {
+	It("falls back to the registry policy for a legacy executable, but not over explicit defaults", func() {
+		meta := manifest("package-manager-other", "package-manager", []string{"linux"}, []string{"other"}, nil, nil)
+		remote := meta
+		remote.Supports.Catalog = &sdk.CatalogPolicy{ScriptDownload: true}
+		index := map[string]sdk.PluginMetadata{remote.Name: remote}
+		legacy := providers.Build(index, map[string]sdk.PluginMetadata{meta.Name: meta})["other"]
+		Expect(legacy.CatalogKnown).To(BeTrue())
+		Expect(legacy.Catalog.ScriptDownload).To(BeTrue())
+		unknown := providers.Build(map[string]sdk.PluginMetadata{}, map[string]sdk.PluginMetadata{meta.Name: meta})["other"]
+		Expect(unknown.CatalogKnown).To(BeFalse())
+		meta.Catalog = &sdk.CatalogPolicy{}
+		current := providers.Build(index, map[string]sdk.PluginMetadata{meta.Name: meta})["other"]
+		Expect(current.CatalogKnown).To(BeTrue())
+		Expect(current.Catalog.ScriptDownload).To(BeFalse())
+	})
+	It("reads catalog policy before download and respects installed overrides", func() {
+		remote := manifest("package-manager-other", "package-manager", []string{"linux"}, []string{"other"}, nil, nil)
+		remote.Supports.Catalog = &sdk.CatalogPolicy{Maintenance: []string{"update"}}
+		index := map[string]sdk.PluginMetadata{remote.Name: remote}
+		Expect(providers.Build(index, nil)["other"].Catalog.Maintenance).To(Equal([]string{"update"}))
+		local := manifest(remote.Name, "", nil, []string{"other"}, nil, nil)
+		local.Catalog = &sdk.CatalogPolicy{Structured: true}
+		policy := providers.Build(index, map[string]sdk.PluginMetadata{local.Name: local})["other"].Catalog
+		Expect(policy.Structured).To(BeTrue())
+		Expect(policy.Maintenance).To(BeEmpty())
+	})
 	It("retains registry distro constraints and priority after local discovery", func() {
 		var index sdk.RegistryResponse
 		Expect(json.Unmarshal([]byte(`{"data":{"plugins":[{"name":"package-manager-pm","platforms":["linux"],"priority":17,"supports":{"distributions":["FeDoRa"]}}]}}`), &index)).To(Succeed())

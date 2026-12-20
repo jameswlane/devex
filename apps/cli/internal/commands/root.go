@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/term"
@@ -28,6 +26,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/selfupdate"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 type rootRuntime struct {
@@ -140,9 +139,9 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 				return nil
 			}
 			if readAPICommand(cmd) {
-				// JSON status and agent diff probe plugins that are already installed;
+				// Inventory, JSON status and agent diff probe already installed plugins;
 				// they never download plugins or create plugin state.
-				if cmd.Name() == "status" || isAgentDiffCommand(cmd) {
+				if cmd.Name() == "status" || cmd.Name() == "inventory" || isAgentDiffCommand(cmd) {
 					return runtime.discoverLocalPlugins(cmd.Context())
 				}
 				return nil

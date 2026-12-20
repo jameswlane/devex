@@ -76,7 +76,7 @@ var _ = Describe("Interactive winget install", func() {
 	})
 
 	It("sends a newly declared provider's packages to its plugin instead of running them (#865)", func() {
-		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"}}))
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"}, CatalogKnown: true}))
 		Expect(install(types.InstallOption{Provider: "fakepm", Config: map[string]any{"packages": []string{"fake-tool"}}})).To(Succeed())
 		Expect(requests).To(Equal([]request{{method: "fakepm", packages: []string{"fake-tool"}, deadline: true}}))
 		Expect(executor.GetCommands()).To(BeEmpty())
@@ -89,7 +89,7 @@ var _ = Describe("Interactive winget install", func() {
 	})
 
 	It("keeps a newly declared provider's install scope (#865)", func() {
-		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"}}))
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"}, CatalogKnown: true}))
 		var scope string
 		installPackagesWithPlugin = func(ctx context.Context, method, command string, packages, options []string) error {
 			scope = installers.ItemScopeForTesting(ctx)

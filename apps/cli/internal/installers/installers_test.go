@@ -39,7 +39,7 @@ var _ = Describe("Installers Package", func() {
 
 			err := installers.InstallApp(context.Background(), app, settings, repo)
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("is not supported on this platform"))
+			Expect(err.Error()).To(ContainSubstring("devex plugin update package-manager-unsupported"))
 		})
 	})
 

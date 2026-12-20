@@ -126,3 +126,7 @@ See [USAGE.md](./USAGE.md) for detailed configuration rules, tap ownership seman
 ## License
 
 Licensed under the [Apache-2.0 License](../../LICENSE).
+
+## DevEx package queries
+
+Read-only package queries include `repository-status`.

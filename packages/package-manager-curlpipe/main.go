@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -14,6 +16,7 @@ func NewCurlpipePlugin() *CurlpipePlugin {
 		"user": userPriv,
 	}
 	info := sdk.PluginInfo{
+		Catalog:      sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:   sdk.APIVersion,
 		Name:         "package-manager-curlpipe",
 		Version:      version,
@@ -102,3 +105,6 @@ func NewCurlpipePlugin() *CurlpipePlugin {
 func main() {
 	sdk.Serve(NewCurlpipePlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

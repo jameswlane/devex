@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -9,6 +11,7 @@ var version = "dev" // Set by goreleaser
 // NewMisePlugin creates a new Mise plugin wired for protocol v2.
 func NewMisePlugin() *MisePlugin {
 	info := sdk.PluginInfo{
+		Catalog:      sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:   sdk.APIVersion,
 		Name:         "package-manager-mise",
 		Version:      version,
@@ -90,3 +93,6 @@ func NewMisePlugin() *MisePlugin {
 func main() {
 	sdk.Serve(NewMisePlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

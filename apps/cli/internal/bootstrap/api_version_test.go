@@ -87,6 +87,41 @@ var _ = Describe("Plugin API version enforcement in bootstrap", func() {
 		Expect(marker).NotTo(BeAnExistingFile())
 	})
 
+	It("updates an API-compatible plugin missing catalog metadata before maintenance", func() {
+		const name = "package-manager-other"
+		old := makePluginScript(name, "1.0.0", sdk.APIVersion, "exit 99")
+		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-"+name), old, 0o700)).To(Succeed())
+		payload := []byte(`#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"package-manager-other","api_version":2,"version":"2.0.0","catalog":{"maintenance":["upgrade"]},"commands":[{"name":"upgrade"}]}'
+else
+ exit 99
+fi
+`)
+		platformKey := runtime.GOOS + "-" + runtime.GOARCH
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/plugins/" + name:
+				_ = json.NewEncoder(w).Encode(sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Name: name, Version: "2.0.0", APIVersion: sdk.APIVersion}, Binaries: map[string]sdk.PlatformBinary{platformKey: {URL: "http://example.invalid/bin", Checksum: fmt.Sprintf("%x", sha256.Sum256(payload)), Size: int64(len(payload))}}})
+			case "/api/v1/plugins/" + name + "/download/" + platformKey:
+				_, _ = w.Write(payload)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		DeferCleanup(server.Close)
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", server.URL)
+		pb, err := bootstrap.NewPluginBootstrap(false)
+		Expect(err).NotTo(HaveOccurred())
+		viper.Set("offline", true)
+		_, err = pb.EnsureMaintenancePlugin(context.Background(), name)
+		Expect(err).To(MatchError(ContainSubstring("devex plugin update package-manager-other")))
+		viper.Set("offline", false)
+		updated, err := pb.EnsureMaintenancePlugin(context.Background(), name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updated.Catalog).NotTo(BeNil())
+		Expect(updated.Catalog.Maintenance).To(Equal([]string{"upgrade"}))
+	})
 	It("auto-updates an outdated plugin through the registry and succeeds once updated to v2", func() {
 		oldScript := makePluginScript("upgradable", "1.0.0", 1, "exit 99")
 		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-upgradable"), oldScript, 0o700)).To(Succeed())

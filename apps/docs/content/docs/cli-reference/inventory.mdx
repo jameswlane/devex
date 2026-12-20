@@ -27,7 +27,7 @@ For every application DevEx tracks:
 | `recorded_version` | The version the package manager reported right after DevEx installed the application (omitted when it was not recorded) |
 | `installed_at` | When DevEx installed the application (omitted for installs from before DevEx recorded it) |
 
-Versions come from `dpkg-query` for apt and deb packages, `snap list` and `flatpak info`. Other methods (mise, curlpipe, Docker, ...) are reported as `unknown`. For applications installed by DevEx versions that did not record definitions, the current catalog definition is used and the drift entry says so.
+DevEx asks locally installed providers that declare `catalog.inventory` for the package state and version through `is-installed`. An unavailable provider or failed query leaves the state `unknown`. For applications installed by DevEx versions that did not record definitions, the current catalog definition is used and the drift entry says so.
 
 An application is `missing` only when its package manager answers that the package is not installed. When the check itself fails (the manager is not on `PATH`, snapd is unreachable, a permission error), the application is `unknown` with the error in `detail`, and no drift is reported. Applications installed from a downloaded `.deb` file or URL are `unknown`: DevEx does not record the dpkg package name such a file installs, so it cannot be checked. If the command is canceled or times out, it fails instead of printing a partial export.
 
@@ -51,7 +51,7 @@ When DevEx installs an application, it records a receipt: the manager, the nativ
 
 ## Unmanaged software
 
-`--include-unmanaged` also checks every catalog application DevEx does not track and lists those the package manager reports installed, with `managed_by: none` and an `unmanaged` drift entry. Only apt, deb, snap and flatpak applications are checked, and only verified installs are listed. It is off by default because it queries the package manager once per catalog package, and because software installed outside DevEx is usually expected; turn it on to find software to bring under DevEx management. With `--check`, unmanaged software counts as drift.
+`--include-unmanaged` also checks every catalog application DevEx does not track and lists those the package manager reports installed, with `managed_by: none` and an `unmanaged` drift entry. The bundled apt, deb, snap and flatpak providers support these checks. Only verified installs are listed. It is off by default because it queries the package manager once per catalog package, and because software installed outside DevEx is usually expected; turn it on to find software to bring under DevEx management. With `--check`, unmanaged software counts as drift.
 
 ## Machine identity
 

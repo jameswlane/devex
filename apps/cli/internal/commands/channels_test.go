@@ -18,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -216,6 +217,16 @@ var _ = Describe("Install Channels CLI", func() {
 		})
 	})
 
+	It("blocks a channel switch when the old provider has no catalog metadata", func() {
+		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "Ghostty"}, Channel: "apt", InstallMethod: "apt", UninstallCommand: "old-ghostty"})).To(Succeed())
+		next, err := settings.ApplicationOverrides[1].WithChannel("snap")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(providers.PinForTesting())
+		plan, switching := detectChannelSwitch(repo, next)
+		Expect(switching).To(BeTrue())
+		Expect(plan.CanRemove).To(BeFalse())
+		Expect(plan.Reason).To(ContainSubstring("missing catalog metadata"))
+	})
 	It("removes the tracked package, not today's catalog package, when switching without a receipt (CR r10)", func() {
 		Expect(repo.SaveApp(types.AppConfig{
 			BaseConfig:       types.BaseConfig{Name: "Ghostty"},

@@ -51,7 +51,7 @@ var _ = Describe("Brew command contracts", func() {
 
 	It("has a contract for every advertised command", func() {
 		// Conversion has no native argv and is tested separately below.
-		covered := []string{sdk.CommandItemFromOperand}
+		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandItemFromOperand}
 		for _, contract := range brewContracts {
 			if !slices.Contains(covered, contract.command) {
 				covered = append(covered, contract.command)

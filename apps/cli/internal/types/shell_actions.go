@@ -1,9 +1,12 @@
 package types
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
 
 // Match redirection targets, including quoted HOME and tilde paths.
@@ -40,7 +43,10 @@ func (command InstallCommand) Validate() error {
 // ValidateShellActions validates package options and hooks on an install option.
 func (opt InstallOption) ValidateShellActions() error {
 	if len(opt.Packages()) > 0 || len(opt.Flags()) > 0 {
-		if _, err := opt.ResolvePackages(); err != nil {
+		// A provider with no known policy (offline before the registry was
+		// cached, say) cannot have its options checked while loading the
+		// catalog; resolving them again at install time refuses with the fix.
+		if _, err := opt.ResolvePackages(); err != nil && !errors.Is(err, providers.ErrMissingPolicy) {
 			return err
 		}
 	}

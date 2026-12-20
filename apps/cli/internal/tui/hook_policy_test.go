@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -43,6 +44,17 @@ var _ = Describe("Interactive hook policy", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("system requirements failed"), ContainSubstring("DEVEX_MISSING_REQUIREMENT_TEST"))))
 		Expect(recorder.Calls("bash")).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
+		Expect(providerCalls).To(BeZero())
+	})
+
+	It("refuses a provider with no known catalog policy before pre-install hooks (#1032)", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Plugin: "package-manager-other", Platforms: []string{"linux", "macos", "windows"}}))
+		app := providerApp("example", "other", "example")
+		app.Hooks.PreInstall = []types.InstallCommand{{Shell: "echo mutated"}}
+		installer := &StreamingInstaller{}
+		err := installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})
+		Expect(err).To(MatchError(ContainSubstring("devex plugin update package-manager-other")))
+		Expect(recorder.Calls("bash")).To(BeEmpty())
 		Expect(providerCalls).To(BeZero())
 	})
 

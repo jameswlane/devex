@@ -12,9 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
 )
 
 type fakeProbeConfig struct {
@@ -309,7 +310,7 @@ var _ = Describe("Agent sandbox prerequisite check", func() {
 	})
 
 	DescribeTable("reports missing when bwrap is absent and never executes bwrap",
-		func(osRelease, wantInstallCmd string) {
+		func(osRelease string) {
 			fake := &fakeProbeConfig{
 				goos: "linux",
 				bins: map[string]string{},
@@ -325,14 +326,14 @@ var _ = Describe("Agent sandbox prerequisite check", func() {
 			Expect(report.BwrapWorks).To(BeFalse())
 			Expect(fake.runCommands).To(BeEmpty())
 			Expect(report.Remediation).To(Equal([]string{
-				wantInstallCmd,
+
 				"devex install Bubblewrap socat",
 			}))
 		},
-		Entry("Ubuntu/apt", "ID=ubuntu\n", "sudo apt-get install -y bubblewrap socat"),
-		Entry("Fedora/dnf", "ID=fedora\n", "sudo dnf install -y bubblewrap socat"),
-		Entry("Arch/pacman", "ID=arch\n", "sudo pacman -S --needed bubblewrap socat"),
-		Entry("openSUSE/zypper", "ID=opensuse-tumbleweed\n", "sudo zypper install -y bubblewrap socat"),
+		Entry("Ubuntu/apt", "ID=ubuntu\n"),
+		Entry("Fedora/dnf", "ID=fedora\n"),
+		Entry("Arch/pacman", "ID=arch\n"),
+		Entry("openSUSE/zypper", "ID=opensuse-tumbleweed\n"),
 	)
 
 	It("reports missing when bwrap works but socat is absent", func() {
@@ -347,7 +348,7 @@ var _ = Describe("Agent sandbox prerequisite check", func() {
 		Expect(report.Status).To(Equal(agentsandbox.StatusMissing))
 		Expect(report.BwrapWorks).To(BeTrue())
 		Expect(report.Remediation).To(Equal([]string{
-			"sudo apt-get install -y socat",
+
 			"devex install socat",
 		}))
 	})

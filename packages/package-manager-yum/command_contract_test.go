@@ -78,7 +78,7 @@ var _ = Describe("YUM command contracts", func() {
 		Expect(info.Roles).To(Equal([]string{"system-packages"}))
 		Expect(info.SupportsDescribe).To(BeTrue())
 
-		covered := []string{sdk.CommandEnsureInstalled, sdk.CommandIsInstalled, "add-repository"}
+		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandEnsureInstalled, sdk.CommandIsInstalled, "add-repository"}
 		for _, contract := range contracts {
 			covered = append(covered, contract.command)
 		}

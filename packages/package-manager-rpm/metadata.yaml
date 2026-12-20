@@ -50,3 +50,7 @@ tags:
   - redhat
   - fedora
   - linux
+# Offline catalog parsing and planning
+catalog:
+  resource: "rpm"
+  query_uninstall: true

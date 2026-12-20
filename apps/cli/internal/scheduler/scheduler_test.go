@@ -6,10 +6,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
-	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 func TestScheduler(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Installation scheduler") }
@@ -113,3 +115,5 @@ var _ = Describe("Scheduling", func() {
 		Expect(order[len(order)-1]).To(Equal("Claude Squad"))
 	})
 })
+
+var _ = BeforeSuite(func() { DeferCleanup(testhelper.PinFirstPartyProviders()) })

@@ -10,11 +10,13 @@ import (
 	"testing"
 	"time"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
-	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 func TestRetry(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Install Retry Suite") }
@@ -27,6 +29,7 @@ var _ = Describe("Bounded install retries", func() {
 	failure := errors.New("exit status 100")
 	transient := "E: Failed to fetch https://repo/p.deb 503 Service Unavailable\n"
 	BeforeEach(func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
 		waits = nil
 		attempts = 0
 		output.Reset()

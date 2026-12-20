@@ -104,24 +104,6 @@ var _ = Describe("Installer Pipeline", func() {
 	})
 })
 
-var _ = Describe("System Paths Configuration", func() {
-	Describe("when getting default system paths", func() {
-		It("should return default paths when no env vars set", func() {
-			paths := utilities.GetSystemPaths()
-
-			Expect(paths.YumReposDir).To(Equal("/etc/yum.repos.d"))
-		})
-	})
-
-	Describe("when generating repository file paths", func() {
-		It("should generate correct DNF repository file path", func() {
-			paths := utilities.GetSystemPaths()
-			dnfPath := paths.GetRepositoryFilePath("dnf", "test-repo")
-			Expect(dnfPath).To(Equal("/etc/yum.repos.d/test-repo.repo"))
-		})
-	})
-})
-
 var _ = Describe("Common Utilities", func() {
 	Describe("GetCurrentUser", func() {
 		It("should return consistent results", func() {

@@ -58,3 +58,8 @@ tags:
   - version-manager
   - development
   - cross-platform
+# Offline catalog parsing and planning
+catalog:
+  ensure_tool: true
+  maintenance: ["upgrade"]
+  upgrade_item: true

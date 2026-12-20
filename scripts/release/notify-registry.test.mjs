@@ -269,6 +269,34 @@ describe("metadataFromYaml item_from_operand (#1036)", () => {
 		description: "Homebrew",
 		platforms: { darwin: {} },
 	};
+	it("omits empty YAML values and non-object catalog declarations", () => {
+		for (const catalog of [null, [], false, 1, "invalid"]) {
+			const metadata = metadataFromYaml(
+				base.name,
+				{ ...base, catalog },
+				"jameswlane/devex",
+			);
+			assert.equal(metadata.catalog, undefined);
+		}
+		assert.deepEqual(
+			metadataFromYaml(base.name, { ...base, catalog: {} }, "jameswlane/devex")
+				.catalog,
+			{},
+		);
+	});
+	it("passes the provider catalog policy to the registry", () => {
+		const catalog = {
+			resource: "shared",
+			maintenance: ["upgrade"],
+			flags: ["--locked"],
+		};
+		const metadata = metadataFromYaml(
+			base.name,
+			{ ...base, catalog },
+			"jameswlane/devex",
+		);
+		assert.deepEqual(metadata.catalog, catalog);
+	});
 	it("passes well-formed rules through and drops malformed ones", () => {
 		const rule = {
 			match: "([a-z]+/[a-z]+)/[a-z]+",

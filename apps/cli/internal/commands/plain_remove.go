@@ -9,6 +9,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -16,14 +17,14 @@ import (
 var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, settings config.CrossPlatformSettings, repo types.Repository) error {
 	opt := app.SelectedOption()
 	legacy := app.ToLegacyAppConfig()
-	if err := validateCurlpipeRemoval(legacy); err != nil {
+	if err := validateExplicitRemoval(legacy); err != nil {
 		return err
 	}
 	if opt.Provider == "script" {
 		return removeScriptApplication(cmd.Context(), settings, legacy)
 	}
 	installer := installers.GetInstaller(cmd.Context(), opt.Provider)
-	if installer == nil && opt.Provider != "curlpipe" {
+	if installer == nil && !providers.Policy(opt.Provider).ScriptDownload {
 		return fmt.Errorf("install method %q is not supported on this platform", opt.Provider)
 	}
 	resp, err := uninstallConfiguredApplication(cmd.Context(), legacy, installer, repo, false)
@@ -59,6 +60,9 @@ func removeInstalledApplication(cmd *cobra.Command, name string, settings config
 		}
 	}
 	if dryRun {
+		if err := validateExplicitRemoval(app.ToLegacyAppConfig()); err != nil {
+			return true, err
+		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Would remove application '%s'\n", app.Name)
 		return true, nil
 	}

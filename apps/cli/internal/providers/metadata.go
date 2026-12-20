@@ -6,17 +6,19 @@ import (
 	"path/filepath"
 	"sort"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"gopkg.in/yaml.v3"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // metadataFile is the part of a plugin's metadata.yaml the registry serves
 // as provider metadata.
 type metadataFile struct {
-	Name       string `yaml:"name"`
-	Type       string `yaml:"type"`
-	APIVersion int    `yaml:"api_version"`
-	Priority   int    `yaml:"priority"`
+	Catalog    *sdk.CatalogPolicy `yaml:"catalog"`
+	Name       string             `yaml:"name"`
+	Type       string             `yaml:"type"`
+	APIVersion int                `yaml:"api_version"`
+	Priority   int                `yaml:"priority"`
 	Platforms  map[string]struct {
 		Distros []string `yaml:"distros"`
 	} `yaml:"platforms"`
@@ -59,6 +61,7 @@ func ReadMetadataDir(dir string) (map[string]sdk.PluginMetadata, error) {
 		sort.Strings(platforms)
 		out[doc.Name] = sdk.PluginMetadata{
 			PluginInfo: sdk.PluginInfo{
+				Catalog:    doc.Catalog,
 				APIVersion: doc.APIVersion,
 				Name:       doc.Name,
 				Provides:   doc.Provides,

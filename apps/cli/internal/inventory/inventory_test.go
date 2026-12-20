@@ -5,17 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type fakeRepo struct {
@@ -270,19 +271,6 @@ var _ = Describe("Inventory", func() {
 		Expect(err).To(MatchError(context.Canceled))
 	})
 
-	It("queries dpkg for real apt packages when dpkg-query exists", func() {
-		if _, err := os.Stat("/usr/bin/dpkg-query"); err != nil {
-			Skip("dpkg-query is not available")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		installed, _, err := inventory.NativeQuery(ctx, "apt", "definitely-not-a-real-package-xyz")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(installed).To(BeFalse())
-		_, _, err = inventory.NativeQuery(ctx, "apt", "-bad")
-		Expect(err).To(HaveOccurred())
-	})
-
 	Context("when a query is canceled", func() {
 		It("fails instead of exporting when the final query is canceled", func() {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -324,6 +312,25 @@ var _ = Describe("Inventory", func() {
 			Expect(result.Items).To(HaveLen(1))
 			return result.Items[0]
 		}
+
+		It("reports a missing manifest separately from an unsupported query", func() {
+			DeferCleanup(providers.PinForTesting())
+			item := build(types.CrossPlatformApp{Name: "example", Install: []types.InstallOption{{Provider: "missing", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool"}}}}})
+			Expect(item.Detail).To(ContainSubstring("plugin_unavailable"))
+			Expect(queried).To(BeEmpty())
+		})
+		It("queries third-party package identifiers only when inventory is declared", func() {
+			provider := providers.Provider{Name: "other", Platforms: []string{"linux"}}
+			app := types.CrossPlatformApp{Name: "example", Install: []types.InstallOption{{Provider: "other", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"tool"}}}}}
+			DeferCleanup(providers.PinForTesting(provider))
+			build(app)
+			Expect(queried).To(BeEmpty())
+			provider.CatalogKnown = true
+			provider.Catalog.Inventory = true
+			DeferCleanup(providers.PinForTesting(provider))
+			Expect(build(app).State).To(Equal("installed"))
+			Expect(queried).To(Equal([]string{"tool"}))
+		})
 
 		It("queries only the application ID of a flatpak package", func() {
 			item := build(types.CrossPlatformApp{Name: "zen", Install: []types.InstallOption{{Provider: "flatpak", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"io.github.zen_browser.zen"}}}}})
@@ -374,7 +381,7 @@ var _ = Describe("Inventory", func() {
 				result, err := inventory.Build(context.Background(), repo, options)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(queried).To(BeEmpty())
-				Expect(result.Items[0]).To(SatisfyAll(HaveField("State", "unknown"), HaveField("Detail", ContainSubstring("not a dpkg package name"))))
+				Expect(result.Items[0]).To(SatisfyAll(HaveField("State", "unknown"), HaveField("Detail", ContainSubstring("not an installed package name"))))
 				Expect(result.Drift).To(BeEmpty())
 			},
 			Entry("a deb URL", "deb", "https://proton.me/download/pass/linux/proton-pass_1.23.1_amd64.deb"),
@@ -398,86 +405,32 @@ var _ = Describe("Inventory", func() {
 })
 
 var _ = Describe("NativeQuery", func() {
-	var bin, sleep string
-
-	// tool installs a fake package manager; PATH holds only the fakes.
-	tool := func(name, script string) {
-		Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755)).To(Succeed())
-	}
-
-	BeforeEach(func() {
-		if runtime.GOOS == "windows" {
-			Skip("NativeQuery shell-stub specs test Unix package managers")
-		}
-		var err error
-		sleep, err = exec.LookPath("sleep")
+	It("queries a third-party provider and distinguishes absent, installed and unknown", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Inventory: true}}))
+		result := sdk.Result{Item: "pkg", Status: sdk.StatusInstalled, Version: "3.1"}
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, name string, req sdk.Request) (sdk.Response, error) {
+			Expect(name).To(Equal("other"))
+			Expect(req.Command).To(Equal(sdk.CommandIsInstalled))
+			return sdk.Response{Results: []sdk.Result{result}}, nil
+		}))
+		ctx := context.Background()
+		present, version, err := inventory.NativeQuery(ctx, "other", "pkg")
 		Expect(err).NotTo(HaveOccurred())
-		bin = GinkgoT().TempDir()
-		GinkgoT().Setenv("PATH", bin)
-	})
-
-	query := func(manager, pkg string) (bool, string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return inventory.NativeQuery(ctx, manager, pkg)
-	}
-
-	DescribeTable("reports a package as absent only when the manager says so",
-		func(manager, name, script string) {
-			tool(name, script)
-			installed, version, err := query(manager, "pkg")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(installed).To(BeFalse())
-			Expect(version).To(BeEmpty())
-		},
-		Entry("dpkg-query", "apt", "dpkg-query", `echo "dpkg-query: no packages found matching $4" >&2; exit 1`),
-		Entry("dpkg-query for a removed package with config files", "deb", "dpkg-query", `printf 'deinstall ok config-files\t1.0'`),
-		Entry("dpkg-query for a half-installed package", "apt", "dpkg-query", `printf 'install reinstreq half-installed\t1.0'`),
-		Entry("snap", "snap", "snap", `echo "error: no matching snaps installed" >&2; exit 1`),
-		Entry("flatpak", "flatpak", "flatpak", `echo "error: pkg/*unspecified*/*unspecified* not installed" >&2; exit 1`),
-	)
-
-	DescribeTable("returns operational failures instead of reporting absence",
-		func(manager, name, script, detail string) {
-			tool(name, script)
-			installed, _, err := query(manager, "pkg")
-			Expect(installed).To(BeFalse())
-			Expect(err).To(MatchError(ContainSubstring(detail)))
-		},
-		Entry("snapd unreachable", "snap", "snap", `echo "error: cannot communicate with server: connection refused" >&2; exit 1`, "cannot communicate with server"),
-		Entry("flatpak permission failure", "flatpak", "flatpak", `echo "error: Permission denied" >&2; exit 1`, "Permission denied"),
-		Entry("dpkg database failure", "apt", "dpkg-query", `echo "dpkg-query: error: parsing file '/var/lib/dpkg/status'" >&2; exit 2`, "status 2"),
-		Entry("snap killed without output", "snap", "snap", `exit 3`, "no error output"),
-	)
-
-	DescribeTable("returns an actionable error when the manager is unavailable",
-		func(manager, name string) {
-			_, _, err := query(manager, "pkg")
-			Expect(err).To(MatchError(SatisfyAll(ContainSubstring(name), ContainSubstring("not on PATH"))))
-		},
-		Entry("dpkg-query", "apt", "dpkg-query"),
-		Entry("snap", "snap", "snap"),
-		Entry("flatpak", "flatpak", "flatpak"),
-	)
-
-	It("reports installed versions", func() {
-		tool("dpkg-query", `printf 'install ok installed\t1:2.43.0-1'`)
-		tool("snap", `printf 'Name  Version  Rev\nnvim  0.10.2   3780\n'`)
-		tool("flatpak", `echo 1.2.3`)
-		for manager, want := range map[string]string{"apt": "1:2.43.0-1", "snap": "0.10.2", "flatpak": "1.2.3"} {
-			installed, version, err := query(manager, "pkg")
-			Expect(err).NotTo(HaveOccurred(), manager)
-			Expect(installed).To(BeTrue(), manager)
-			Expect(version).To(Equal(want), manager)
-		}
-	})
-
-	It("returns the context error when the query is canceled while it runs", func() {
-		tool("snap", "exec "+sleep+" 30")
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer cancel()
-		installed, _, err := inventory.NativeQuery(ctx, "snap", "pkg")
-		Expect(installed).To(BeFalse())
-		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(present).To(BeTrue())
+		Expect(version).To(Equal("3.1"))
+		result.Status = sdk.StatusNotInstalled
+		present, _, err = inventory.NativeQuery(ctx, "other", "pkg")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(present).To(BeFalse())
+		result.Item = "unrelated"
+		_, _, err = inventory.NativeQuery(ctx, "other", "pkg")
+		Expect(err).To(HaveOccurred())
+		_, _, err = inventory.NativeQuery(ctx, "other", "-bad")
+		Expect(err).To(HaveOccurred())
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _, err = inventory.NativeQuery(canceled, "other", "pkg")
+		Expect(err).To(MatchError(context.Canceled))
 	})
 })

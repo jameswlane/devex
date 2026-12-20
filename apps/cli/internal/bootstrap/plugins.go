@@ -475,11 +475,39 @@ func (b *PluginBootstrap) ensurePluginAPIVersion(ctx context.Context, pluginName
 		return sdk.PluginMetadata{}, err
 	}
 
+	return b.refreshOutdatedPlugin(ctx, pluginName, err)
+}
+
+// EnsureMaintenancePlugin upgrades older executables that predate catalog
+// declarations. The caller must verify the refreshed operation and scope.
+func (b *PluginBootstrap) EnsureMaintenancePlugin(ctx context.Context, pluginName string) (sdk.PluginMetadata, error) {
+	plugin, err := b.EnsurePluginWithContext(ctx, pluginName)
+	if err != nil {
+		return sdk.PluginMetadata{}, err
+	}
+	if plugin, err = b.ensurePluginAPIVersion(ctx, pluginName, plugin); err != nil {
+		return sdk.PluginMetadata{}, err
+	}
+	if plugin.Catalog != nil {
+		return plugin, nil
+	}
+	missing := fmt.Errorf("plugin %s lacks catalog metadata; run 'devex plugin update %s' while online, then retry", pluginName, pluginName)
+	updated, err := b.refreshOutdatedPlugin(ctx, pluginName, missing)
+	if err != nil {
+		return sdk.PluginMetadata{}, err
+	}
+	if updated.Catalog == nil {
+		return sdk.PluginMetadata{}, missing
+	}
+	return updated, nil
+}
+
+func (b *PluginBootstrap) refreshOutdatedPlugin(ctx context.Context, pluginName string, err error) (sdk.PluginMetadata, error) {
 	if viper.GetBool("offline") || b.skipDownload || viper.GetBool("skip-plugin-download") || b.downloader == nil {
 		return sdk.PluginMetadata{}, err
 	}
 
-	log.Info("Updating outdated plugin to match protocol version", "plugin", pluginName, "plugin_api_version", plugin.APIVersion, "required_api_version", sdk.APIVersion)
+	log.Info("Updating outdated plugin", "plugin", pluginName, "reason", err)
 	if downloadErr := b.downloader.DownloadValidatedPluginWithContext(ctx, pluginName); downloadErr != nil {
 		return sdk.PluginMetadata{}, fmt.Errorf("%w: automatic update failed: %w", err, downloadErr)
 	}
@@ -493,6 +521,7 @@ func (b *PluginBootstrap) ensurePluginAPIVersion(ctx context.Context, pluginName
 	if checkErr := sdk.CheckAPIVersion(pluginName, updated.APIVersion); checkErr != nil {
 		return sdk.PluginMetadata{}, checkErr
 	}
+	b.refreshProviders(ctx)
 	return updated, nil
 }
 

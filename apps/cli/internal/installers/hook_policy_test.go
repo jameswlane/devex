@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -43,11 +44,18 @@ var _ = Describe("Noninteractive hook policy", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	}, Entry("user", "user"), Entry("system", "system"))
 
+	It("does not run pre-install hooks while provider policy is unknown", func() {
+		DeferCleanup(providers.PinForTesting())
+		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "example"}, InstallMethod: "other", PreInstall: []types.InstallCommand{{Shell: "echo hello"}}}
+		Expect(InstallApp(context.Background(), app, config.CrossPlatformSettings{}, nil)).To(MatchError(ContainSubstring("plugin_unavailable")))
+		Expect(recorder.Calls("bash")).To(BeEmpty())
+	})
 	It("honors the configured application override without changing shell argument boundaries", func() {
 		script := "curl https://example.test/install | bash"
 		settings := config.CrossPlatformSettings{Security: config.SecurityConfigField{Level: 1, AppSpecificOverrides: map[string][]config.SecurityOverrideField{
 			"example": {{Pattern: `^curl https://example\.test/install \| bash$`, Reason: "reviewed hook"}},
 		}}}
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "unsupported-test-method", CatalogKnown: true}))
 		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "example"}, InstallMethod: "unsupported-test-method", PreInstall: []types.InstallCommand{{Shell: script}}}
 		err := InstallApp(context.Background(), app, settings, nil)
 		Expect(err).To(MatchError(ContainSubstring("not supported")))
@@ -55,6 +63,7 @@ var _ = Describe("Noninteractive hook policy", func() {
 	})
 
 	It("skips only the install step for packages a batch already installed", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "unsupported-test-method", CatalogKnown: true}))
 		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "example"}, InstallMethod: "unsupported-test-method", PostInstall: []types.InstallCommand{{Shell: "echo configured"}}}
 		Expect(InstallApp(context.Background(), app, config.CrossPlatformSettings{}, nil)).To(MatchError(ContainSubstring("not supported")))
 		Expect(recorder.Calls("bash")).To(BeEmpty())

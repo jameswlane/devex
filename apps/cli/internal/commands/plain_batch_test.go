@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -24,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
@@ -136,7 +136,11 @@ var _ = Describe("Plain install package batching", func() {
 		apps := []types.CrossPlatformApp{aptApp("bat", "bat"), aptApp("fzf", "fzf"), aptApp("GitHub CLI", "gh"), aptApp("databases", "sqlite3 libsqlite3-0")}
 		Expect(runPlainInstall(context.Background(), &output, apps, repo, config.CrossPlatformSettings{}, nil)).To(Succeed())
 
-		Expect(*calls).To(HaveLen(2))
+		// The install batch is followed by version probes for the receipts.
+		Expect(*calls).To(HaveLen(5))
+		for _, probe := range (*calls)[2:] {
+			Expect(probe.req.Command).To(Equal(sdk.CommandIsInstalled))
+		}
 		Expect((*calls)[0].provider).To(Equal("apt"))
 		Expect((*calls)[0].req.Command).To(Equal(sdk.CommandIsInstalled))
 		Expect((*calls)[1].provider).To(Equal("apt"))

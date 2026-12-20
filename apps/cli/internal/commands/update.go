@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -19,11 +19,14 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type packageMaintenanceExecutor interface {
+	EnsureMaintenancePlugin(context.Context, string) (sdk.PluginMetadata, error)
 	RunPluginWithIO(context.Context, string, sdk.Request, sdk.OperationIO) (sdk.Response, error)
 }
 
@@ -140,9 +143,6 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		}
 		for _, op := range plan {
 			cmd.Println("Plugin invocation: " + maintenanceInvocation(op))
-			for _, native := range maintenanceNativeCommands(op) {
-				cmd.Println("Native invocation: " + native)
-			}
 		}
 		if viper.GetBool("dry-run") {
 			return maintenanceFailures(action, failures)
@@ -163,7 +163,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				failures = append(failures, err)
 				break
 			}
-			req, reqErr := maintenanceRequest(op)
+			req, reqErr := checkedMaintenanceRequest(ctx, executor, op)
 			if reqErr != nil {
 				failure := fmt.Errorf("%s %s: %w", op.manager, action, reqErr)
 				cmd.PrintErrln(failure)
@@ -189,9 +189,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 // what it recorded. Other providers, and channels the catalog no longer
 // offers, keep the installed definition.
 func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPlatformApp {
-	switch installed.SelectedOption().Provider {
-	case "curlpipe", "deb", "appimage":
-	default:
+	if !providers.Policy(installed.SelectedOption().Provider).RefreshPin {
 		return installed
 	}
 	current, err := catalog.WithChannel(installed.SelectedChannel())
@@ -218,8 +216,9 @@ func maintenanceFailures(action string, failures []error) error {
 }
 
 type maintenanceGroupKey struct {
-	manager string
-	scope   string
+	manager    string
+	scope      string
+	structured bool
 }
 
 func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]packageMaintenanceOperation, []string, []error) {
@@ -233,15 +232,13 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			skipped = append(skipped, app.Name)
 			continue
 		}
-		supported := false
-		switch opt.Provider {
-		case "apt", "dnf", "zypper", "xbps", "eopkg", "winget":
-			supported = true
-		case "apk", "emerge":
-			supported = action == "update"
-		case "snap", "nixpkgs", "mas", "mise", "curlpipe", "deb", "appimage", "npm", "pnpm":
-			supported = action == "upgrade"
+		provider, found := providers.Lookup(opt.Provider)
+		if !found || !provider.CatalogKnown {
+			failures = append(failures, fmt.Errorf("%s: %w", app.Name, providers.MissingPolicyError(opt.Provider)))
+			continue
 		}
+		policy := provider.Catalog
+		supported := slices.Contains(policy.Maintenance, action)
 		if !supported {
 			failures = append(failures, fmt.Errorf("%s: manager %q does not support safe %s through this CLI", app.Name, opt.Provider, action))
 			continue
@@ -254,7 +251,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			failures = append(failures, fmt.Errorf("%s: install hooks have no upgrade step; reinstall it with devex install", app.Name))
 			continue
 		}
-		if opt.Provider != "apt" && types.HasStructuredProviderFields(opt.Config) {
+		if policy.UpgradeItem && types.HasStructuredProviderFields(opt.Config) {
 			raw, err := installers.BuildProviderItem(app.Name, opt.Config)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
@@ -262,7 +259,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			}
 			// Download providers decide from the artifact pin whether the
 			// catalog entry changed and reinstall only then.
-			key := maintenanceGroupKey{manager: opt.Provider}
+			key := maintenanceGroupKey{manager: opt.Provider, structured: true}
 			if opt.Scope == "user" {
 				key.scope = "--scope=user"
 			}
@@ -270,7 +267,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			structured[key] = append(structured[key], raw)
 			continue
 		}
-		if opt.Provider == "curlpipe" || opt.Provider == "deb" || opt.Provider == "appimage" {
+		if policy.RefreshPin {
 			failures = append(failures, fmt.Errorf("%s: the %s option has no url to upgrade from", app.Name, opt.Provider))
 			continue
 		}
@@ -304,7 +301,10 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		if keys[i].manager != keys[j].manager {
 			return keys[i].manager < keys[j].manager
 		}
-		return keys[i].scope < keys[j].scope
+		if keys[i].scope != keys[j].scope {
+			return keys[i].scope < keys[j].scope
+		}
+		return !keys[i].structured && keys[j].structured
 	})
 	plan := make([]packageMaintenanceOperation, 0, len(keys))
 	for _, key := range keys {
@@ -313,9 +313,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		scope := ""
 		if key.scope != "" {
 			args = append(args, key.scope)
-			if strings.HasPrefix(key.scope, "--scope=") {
-				scope = strings.TrimPrefix(key.scope, "--scope=")
-			}
+			_, scope, _ = strings.Cut(key.scope, "=")
 		}
 		var pkgs []string
 		seen := map[string]bool{}
@@ -336,6 +334,26 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		})
 	}
 	return plan, skipped, failures
+}
+
+// Registry metadata supports planning. The executable must independently
+// confirm that the operation is safe for the requested scope.
+func checkedMaintenanceRequest(ctx context.Context, executor packageMaintenanceExecutor, op packageMaintenanceOperation) (sdk.Request, error) {
+	name := providers.PluginPrefix + op.manager
+	meta, err := executor.EnsureMaintenancePlugin(ctx, name)
+	if err != nil {
+		return sdk.Request{}, fmt.Errorf("plugin_unavailable: %s: %w", name, err)
+	}
+	if err := sdk.CheckAPIVersion(name, meta.APIVersion); err != nil {
+		return sdk.Request{}, err
+	}
+	if meta.Catalog == nil {
+		return sdk.Request{}, providers.MissingPolicyError(op.manager)
+	}
+	if meta.Name != name || !meta.HasCommand(op.command) || !slices.Contains(meta.Catalog.Maintenance, op.command) {
+		return sdk.Request{}, fmt.Errorf("%s does not declare safe %s", name, op.command)
+	}
+	return maintenanceRequest(op)
 }
 
 func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
@@ -365,66 +383,29 @@ func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
 	return req, nil
 }
 
-// maintenancePackages resolves identifiers the way installation does, from
-// install_command or from packages and options, so an upgrade targets the
-// packages that were installed. Zypper keeps its --type selection in packages,
-// which the identifier check refuses rather than upgrading a different kind of
-// package. Winget returns its --scope separately so user-scope, machine-scope,
-// and unscoped upgrades stay grouped by scope and unattended runs keep the
-// explicit scope required by the winget plugin.
+// maintenancePackages keeps the declared scope and omits install-only
+// options. A kind selection cannot be expressed by a package name alone.
 func maintenancePackages(opt types.InstallOption) ([]string, string, error) {
 	request, err := opt.ResolvePackages()
 	if err != nil {
 		return nil, "", err
 	}
-	switch opt.Provider {
-	case "zypper":
-		return append(request.Options, request.Packages...), "", nil
-	case "winget":
-		scope := ""
-		var extra []string
-		for _, flag := range request.Options {
-			if strings.HasPrefix(flag, "--scope=") {
-				if scope != "" && scope != flag {
-					return nil, "", fmt.Errorf("conflicting --scope values %q and %q", strings.TrimPrefix(scope, "--scope="), strings.TrimPrefix(flag, "--scope="))
-				}
-				scope = flag
-			} else {
-				extra = append(extra, flag)
-			}
+	policy := providers.Policy(opt.Provider)
+	var scope string
+	for _, flag := range request.Options {
+		key, value, _ := strings.Cut(flag, "=")
+		if key == policy.Selector {
+			// A kind-specific upgrade cannot safely fall back to a package upgrade.
+			return nil, "", fmt.Errorf("unsafe package identifier: cannot upgrade with %s", key)
 		}
-		return append(extra, request.Packages...), scope, nil
-	default:
-		return request.Packages, "", nil
-	}
-}
-
-// maintenanceNativeCommands documents the audited plugin contracts.
-func maintenanceNativeCommands(op packageMaintenanceOperation) []string {
-	if len(op.items) > 0 {
-		// The plugin builds the native command from structured items itself.
-		return nil
-	}
-	commands := map[string][]string{
-		"apt:update": {"apt-get update"}, "dnf:update": {"dnf makecache --assumeyes"},
-		"zypper:update": {"zypper --non-interactive refresh"}, "xbps:update": {"xbps-install --sync"},
-		"eopkg:update": {"eopkg update-repo"}, "emerge:update": {"emerge --ask=n --sync"}, "apk:update": {"apk update"},
-		"apt:upgrade": {"apt-get update", "apt-get install --only-upgrade -y"},
-		"dnf:upgrade": {"dnf upgrade --assumeyes"}, "zypper:upgrade": {"zypper --non-interactive update"},
-		"xbps:upgrade": {"xbps-install --yes --update"}, "eopkg:upgrade": {"eopkg upgrade --yes-all"},
-		"snap:upgrade": {"snap refresh"}, "nixpkgs:upgrade": {"nix-env --upgrade"}, "mas:upgrade": {"mas upgrade"},
-		"winget:update": {"winget source update"}, "winget:upgrade": {"winget upgrade"},
-	}
-	result := append([]string(nil), commands[op.manager+":"+op.args[0]]...)
-	if op.manager == "apt" && interaction.IsInteractiveMode() {
-		for i := range result {
-			result[i] = strings.Replace(result[i], "apt-get update", "apt update", 1)
+		if key != policy.ScopeOption {
+			continue
 		}
-	}
-	if len(op.args) > 1 && len(result) > 0 {
-		for _, pkg := range op.args[1:] {
-			result[len(result)-1] += " " + strconv.Quote(pkg)
+		if scope != "" && scope != flag {
+			_, previous, _ := strings.Cut(scope, "=")
+			return nil, "", fmt.Errorf("conflicting %s values %q and %q", key, previous, value)
 		}
+		scope = flag
 	}
-	return result
+	return request.Packages, scope, nil
 }

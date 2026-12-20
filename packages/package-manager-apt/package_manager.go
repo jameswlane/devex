@@ -127,11 +127,18 @@ func (a *APTInstaller) listsPath() string {
 }
 
 func (a *APTInstaller) initProvider(info sdk.PluginInfo) {
+	info.Commands = append(info.Commands, sdk.PluginCommand{Name: sdk.CommandAutoremove, Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Description: "Remove orphaned packages"})
 	p := sdk.NewProvider[APTItem, APTSettings](info)
 	p.Handle(sdk.CommandEnsureInstalled, a.handleEnsureInstalled)
+	p.Handle(sdk.CommandAutoremove, handleAutoremove)
 	p.Handle(sdk.CommandInstall, a.handleInstall)
 	p.Handle(sdk.CommandUninstall, a.handleUninstall)
 	p.Handle(sdk.CommandIsInstalled, a.handleIsInstalled)
+	p.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+	p.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", securityUpdates)
+	p.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", packageInfo)
+	p.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getAptDependents)
+
 	p.Handle(sdk.CommandUpgrade, a.handleUpgrade)
 	p.Handle(sdk.CommandList, a.handleList)
 	p.Handle("update", a.handleUpdate)
@@ -241,25 +248,33 @@ func (a *APTInstaller) isPackageInstalled(packageName string) (bool, error) {
 }
 
 func (a *APTInstaller) packageState(packageName string) (bool, string, error) {
+	installed, version, _, err := a.queryPackageState(packageName)
+	return installed, version, err
+}
+
+// A successful query with no installed record still describes existing dpkg
+// state. Only exit 1 establishes absence for automatic compensation.
+func (a *APTInstaller) queryPackageState(packageName string) (installed bool, version string, residual bool, err error) {
 	if err := a.validatePackageName(packageName); err != nil {
-		return false, "", err
+		return false, "", false, err
 	}
 
 	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "dpkg-query", "-W", "-f=${Status}\t${Version}\n", packageName)
 	if err != nil {
 		if dpkgPackageAbsent(err) {
-			return false, "", nil
+			return false, "", false, nil
 		}
-		return false, "", fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
+		return false, "", false, fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
 	}
 
 	for _, line := range strings.Split(output, "\n") {
-		status, version, _ := strings.Cut(strings.TrimSpace(line), "\t")
-		if strings.Contains(status, "install ok installed") {
-			return true, version, nil
+		status, v, _ := strings.Cut(line, "\t")
+		fields := strings.Fields(status)
+		if len(fields) == 3 && fields[1] == "ok" && fields[2] == "installed" {
+			return true, strings.TrimSpace(v), false, nil
 		}
 	}
-	return false, "", nil
+	return false, "", true, nil
 }
 
 // queryInstalledPackages probes all packages in one dpkg-query invocation.
@@ -277,7 +292,8 @@ func (a *APTInstaller) queryInstalledPackages(packages []string) map[string]bool
 	}
 	for _, line := range strings.Split(output, "\n") {
 		name, status, found := strings.Cut(line, "\t")
-		if found && strings.HasSuffix(strings.TrimSpace(status), "install ok installed") {
+		fields := strings.Fields(status)
+		if found && len(fields) == 3 && fields[1] == "ok" && fields[2] == "installed" {
 			installed[strings.TrimSpace(name)] = true
 		}
 	}
@@ -1297,15 +1313,19 @@ func (a *APTInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		allInstalled := true
+		var data []byte
 		version := ""
 		pkgs := item.effectivePackages()
 		for _, pkg := range pkgs {
-			installed, v, err := a.packageState(pkg)
+			installed, v, residual, err := a.queryPackageState(pkg)
 			if err != nil {
 				return results, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
 			}
 			if len(pkgs) == 1 {
 				version = v
+			}
+			if residual {
+				data = []byte(`{"residual":true}`)
 			}
 			if installed {
 				a.getLogger().Success("Package %s is installed", pkg)
@@ -1319,6 +1339,7 @@ func (a *APTInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 			status = sdk.StatusNotInstalled
 		}
 		results = append(results, sdk.Result{
+			Data:    data,
 			Item:    item.itemID(),
 			Status:  status,
 			Version: version,

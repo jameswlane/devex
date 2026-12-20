@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -328,16 +327,6 @@ func (dc *DependencyChecker) CheckAndInstallPlatformDependencies(ctx context.Con
 					found = true
 					log.Info("Verified package installation", "package", dep, "command", cmd)
 					break
-				}
-			}
-
-			// If not found via which, try dpkg for debian-based systems
-			if !found && dc.packageManager.GetName() == "apt" {
-				checkCmd := exec.CommandContext(ctx, "dpkg", "-l", dep)
-				output, err := checkCmd.Output()
-				if err == nil && strings.Contains(string(output), "ii") {
-					found = true
-					log.Info("Verified package installation via dpkg", "package", dep)
 				}
 			}
 

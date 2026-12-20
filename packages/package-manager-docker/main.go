@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -10,6 +12,7 @@ var version = "dev" // Set by goreleaser
 func NewDockerPlugin() *DockerInstaller {
 
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-docker",
 		Version:     version,
@@ -181,3 +184,6 @@ func NewDockerPlugin() *DockerInstaller {
 func main() {
 	sdk.Serve(NewDockerPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

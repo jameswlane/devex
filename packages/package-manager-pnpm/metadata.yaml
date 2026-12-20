@@ -58,3 +58,7 @@ tags:
   - nodejs
   - js-packages
   - cross-platform
+# Offline catalog parsing and planning
+catalog:
+  maintenance: ["upgrade"]
+  upgrade_item: true

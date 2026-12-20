@@ -10,8 +10,10 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Install plan and Confirmation screen", func() {
@@ -175,11 +177,22 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 		}
 	})
 
+	It("uses the setup platform, list refresh and preview verb of a third-party provider", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Plugin: "package-manager-other", Platforms: []string{"linux"}, Roles: []string{"system-packages"}, CatalogKnown: true, Catalog: sdk.CatalogPolicy{SetupPlatforms: []string{"ubuntu"}, RefreshLists: true, Verb: "launch"}}))
+		Expect(DetectRequiredPlugins(model.system.detectedPlatform)).To(ContainElement("package-manager-other"))
+		app := aptDefault("example")
+		app.Install[0].Provider = "other"
+		model.settings.ApplicationOverrides = []types.CrossPlatformApp{app}
+		model.selections.selectedLangs = nil
+		Expect(model.View()).To(ContainSubstring("Update package lists once"))
+		Expect(model.planItemDetails(planItem{app: app})).To(ContainElement(ContainSubstring("other launch example")))
+	})
+
 	It("shows the package list update only when something installs through apt", func() {
-		Expect(model.View()).To(ContainSubstring("apt-get update"))
+		Expect(model.View()).To(ContainSubstring("Update package lists once"))
 
 		model.selections.skipDefaultApps = true
-		Expect(model.View()).NotTo(ContainSubstring("apt-get update"))
+		Expect(model.View()).NotTo(ContainSubstring("Update package lists once"))
 	})
 })
 

@@ -81,3 +81,7 @@ The plugin forwards install arguments verbatim, so it accepts the options the
 CLI sends and still works with older CLIs. Release the Snap plugin before the
 CLI that sends `--classic` / `--channel` arrays (see the package-options guide)
 so installs on machines with an older plugin never see unforwarded options.
+
+## DevEx package queries
+
+Read-only package queries include `repository-status`. Inventory uses the version from a single-package `is-installed` result.

@@ -283,38 +283,6 @@ func (pd *PlatformDetector) IsSupported() bool {
 	}
 }
 
-// GetSystemPackageManager returns the default system package manager
-func GetSystemPackageManager() string {
-	detector := NewPlatformDetector()
-	return detector.GetSystemPackageManager()
-}
-
-// GetSystemPackageManager returns the system package manager for this platform
-func (pd *PlatformDetector) GetSystemPackageManager() string {
-	switch pd.runtime.GOOS() {
-	case "linux":
-		distro := pd.detectDistribution()
-		switch distro {
-		case "ubuntu", "debian":
-			return "apt"
-		case "fedora", "rhel", "centos":
-			return "dnf"
-		case "arch", "manjaro", "endeavouros", "arcolinux", "garuda":
-			return "pacman"
-		case "opensuse", "sles", "sled", "opensuse-leap", "opensuse-tumbleweed":
-			return "zypper"
-		default:
-			return "unknown"
-		}
-	case "darwin":
-		return "brew"
-	case "windows":
-		return "winget"
-	default:
-		return "unknown"
-	}
-}
-
 // detectDistributionLike reads the ordered parent distributions from os-release.
 func (pd *PlatformDetector) detectDistributionLike() []string {
 	if pd.runtime.GOOS() != "linux" {

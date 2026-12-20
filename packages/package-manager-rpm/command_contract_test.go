@@ -116,6 +116,31 @@ var _ = Describe("RPM command contracts", func() {
 		expectNoNativeCalls()
 	})
 
+	It("previews the resolved name without erasing an RPM", func() {
+		args := []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", "testdata/git.rpm"}
+		recorder.Script("rpm", args, sdktest.Response{Stdout: "git"})
+		req := rpmReq(sdk.CommandUninstall, "testdata/git.rpm")
+		req.Options.DryRun = true
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Changes[0].Name).To(Equal("git"))
+		Expect(recorder.Calls("rpm")).To(Equal([]sdktest.Call{{Args: args}}))
+	})
+	It("resolves file identity without elevation before querying or erasing by name", func() {
+		recorder.Script("rpm", []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", "testdata/git.rpm"}, sdktest.Response{Stdout: "git"})
+		for _, command := range []string{sdk.CommandIsInstalled, sdk.CommandUninstall} {
+			_, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(command, "testdata/git.rpm"))
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(recorder.Calls("rpm")).To(ContainElements(sdktest.Call{Args: []string{"--query", "git"}}, sdktest.Call{Args: []string{"--erase", "git"}, ElevationRequested: true}))
+	})
+	It("refuses to query remote or missing RPM files", func() {
+		for _, file := range []string{"https://example.invalid/tool.rpm", "missing.rpm"} {
+			_, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandUninstall, file))
+			Expect(err).To(MatchError(ContainSubstring("set uninstall_command")))
+		}
+		expectNoNativeCalls()
+	})
 	It("reports already_installed and installs only missing items in ensure-installed", func() {
 		recorder.Script("rpm", []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", "testdata/git.rpm"}, sdktest.Response{Stdout: "git\n"})
 		recorder.Script("rpm", []string{"--query", "git"}, sdktest.Response{Stdout: "git-2.51.0-1.fc44.x86_64\n"})

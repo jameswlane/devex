@@ -220,13 +220,14 @@ var _ = Describe("Flatpak protocol v2", func() {
 
 	It("returns per-item installed and not_installed statuses with exit 0 for is-installed", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"list", "--app"}, sdktest.Response{Stdout: "org.example.One\n"})
+		recorder.Script("flatpak", []string{"list", "--app", "--columns=application,version"}, sdktest.Response{Stdout: "  org.example.One  \t2.1\norg.example.TwoExtra\t3.0\n"})
 
 		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq(sdk.CommandIsInstalled, "org.example.One", "org.example.Two"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveLen(2))
 		Expect(resp.Results[0].Item).To(Equal("org.example.One"))
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(resp.Results[0].Version).To(Equal("2.1"))
 		Expect(resp.Results[1].Item).To(Equal("org.example.Two"))
 		Expect(resp.Results[1].Status).To(Equal(sdk.StatusNotInstalled))
 	})

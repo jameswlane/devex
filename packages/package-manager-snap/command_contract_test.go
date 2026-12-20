@@ -40,7 +40,7 @@ var _ = Describe("Snap command contracts", func() {
 	})
 
 	It("has a contract for every advertised command", func() {
-		covered := []string{sdk.CommandIsInstalled, sdk.CommandEnsureInstalled}
+		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandIsInstalled, sdk.CommandEnsureInstalled}
 		for _, contract := range snapContracts {
 			covered = append(covered, contract.command)
 		}

@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // Policy bounds both the number of executions and the delay between them.
@@ -68,17 +70,26 @@ var managers = map[string]struct {
 	manager    Manager
 	identifier *regexp.Regexp
 }{
-	"package-manager-apt": {APT, regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?(?:=[A-Za-z0-9.+:~_-]+)?$`)},
+	"acquisition": {APT, regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?(?:=[A-Za-z0-9.+:~_-]+)?$`)},
 	// DNF specs may carry version, epoch and architecture (name-1:2.0-1.fc44.x86_64)
 	// but never globs, groups (@), paths, URLs or options.
-	"package-manager-dnf": {DNF, regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_+.:~-]*$`)},
+	"mirrors": {DNF, regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_+.:~-]*$`)},
 }
 
 // Eligible deliberately excludes arbitrary scripts, updates, removal, and other
 // managers until their native failure and idempotency contracts are verified.
 func Eligible(plugin string, req sdk.Request) (Manager, bool) {
-	entry, ok := managers[plugin]
+	name, ok := strings.CutPrefix(plugin, providers.PluginPrefix)
 	if !ok || req.Command != sdk.CommandInstall || len(req.Items) == 0 {
+		return Manager{}, false
+	}
+	policy := providers.Policy(name)
+	if !policy.Known {
+		return Manager{}, false
+	}
+	classifier := policy.Retry
+	entry, ok := managers[classifier]
+	if !ok {
 		return Manager{}, false
 	}
 	pkgCount := 0
@@ -96,7 +107,7 @@ func Eligible(plugin string, req sdk.Request) (Manager, bool) {
 		}
 		for _, pkg := range pkgs {
 			pkgCount++
-			if !entry.identifier.MatchString(pkg) || strings.HasSuffix(pkg, "-") || (entry.manager.Name == DNF.Name && strings.HasSuffix(pkg, ".rpm")) {
+			if !entry.identifier.MatchString(pkg) || strings.HasSuffix(pkg, "-") || (classifier == "mirrors" && strings.HasSuffix(pkg, ".rpm")) {
 				return Manager{}, false
 			}
 		}
@@ -104,6 +115,7 @@ func Eligible(plugin string, req sdk.Request) (Manager, bool) {
 	if pkgCount == 0 {
 		return Manager{}, false
 	}
+	entry.manager.Name = strings.ToUpper(name)
 	return entry.manager, true
 }
 

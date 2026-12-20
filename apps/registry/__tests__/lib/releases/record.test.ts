@@ -187,6 +187,7 @@ describe("recordPluginRelease", () => {
 				metadata: {
 					...payload.metadata,
 					supports: { install: true },
+					catalog: { resource: "shared", maintenance: ["upgrade"] },
 					itemFromOperand: [rule],
 				},
 			},
@@ -195,9 +196,11 @@ describe("recordPluginRelease", () => {
 		const { data } = updatePlugin.mock.calls[0][0];
 		expect(data.supports).toEqual({
 			install: true,
+			catalog: { resource: "shared", maintenance: ["upgrade"] },
 			item_from_operand: [rule],
 		});
 		expect(data).not.toHaveProperty("itemFromOperand");
+		expect(data).not.toHaveProperty("catalog");
 	});
 	it("retains an older release without changing latest or metadata", async () => {
 		upsertPlugin.mockResolvedValue({ ...plugin, latestVersion: "9.0.0" });

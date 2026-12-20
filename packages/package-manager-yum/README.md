@@ -89,3 +89,7 @@ docker run --rm -v /tmp/yum-plugin:/usr/local/bin/devex-plugin-package-manager-y
 ```
 
 The containers run as root, so no `sudo` is involved.
+
+## DevEx package queries
+
+Read-only package queries include `repository-status`.

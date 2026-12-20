@@ -100,3 +100,5 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 **[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>
+
+Inventory reads the installed version from a single-package `is-installed` result.
