@@ -143,6 +143,7 @@ func runAgentApplyInit(cmd *cobra.Command, settings config.CrossPlatformSettings
 	}
 
 	agentapply.EnsureUserBinDirsOnPath(settings.HomeDir)
+	agentapply.EnsurePNPMBinOnPath(settings.Plugins)
 	if exists {
 		// The loaded settings already merge every configuration tier, so apply
 		// them as they are instead of re-reading one file.

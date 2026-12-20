@@ -16,6 +16,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
@@ -408,6 +409,80 @@ func EnsureUserBinDirsOnPath(home string) {
 		entries = append(entries, dir)
 	}
 	_ = os.Setenv("PATH", strings.Join(entries, string(os.PathListSeparator)))
+}
+
+// PNPMPluginName is the plugin that installs packages with pnpm.
+const PNPMPluginName = "package-manager-pnpm"
+
+// EnsurePNPMBinOnPath appends pnpm's global bin directories to PATH when they
+// exist and are missing, so an agent CLI that pnpm just installed is found
+// before the shell reloads. plugins is the `plugins:` section of the loaded
+// configuration; its package-manager-pnpm global_dir wins over PNPM_HOME.
+// Like the pnpm plugin, it resolves ~ against the OS user's home directory.
+func EnsurePNPMBinOnPath(plugins map[string]map[string]any) {
+	home, _ := os.UserHomeDir()
+	pnpmHome := PNPMHomeDir(runtime.GOOS, os.Getenv, home, PNPMGlobalDirSetting(plugins))
+	if pnpmHome == "" {
+		return
+	}
+	entries := filepath.SplitList(os.Getenv("PATH"))
+	// pnpm 11 links global binaries into $PNPM_HOME/bin, pnpm 10 into $PNPM_HOME.
+	for _, dir := range []string{filepath.Join(pnpmHome, "bin"), pnpmHome} {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() || slices.Contains(entries, dir) { //nolint:gosec // only checks that a PATH candidate directory exists
+			continue
+		}
+		entries = append(entries, dir)
+	}
+	_ = os.Setenv("PATH", strings.Join(entries, string(os.PathListSeparator)))
+}
+
+// PNPMGlobalDirSetting returns the configured package-manager-pnpm global_dir,
+// or "" when it is unset or the plugin is disabled.
+func PNPMGlobalDirSetting(plugins map[string]map[string]any) string {
+	block := plugins[PNPMPluginName]
+	if pluginschema.Disabled(block) {
+		return ""
+	}
+	dir, _ := block["global_dir"].(string)
+	return strings.TrimSpace(dir)
+}
+
+// PNPMHomeDir resolves the pnpm home the package-manager-pnpm plugin uses: the
+// configured global_dir (with ~ expanded), then PNPM_HOME, then
+// XDG_DATA_HOME/pnpm, then the platform default.
+func PNPMHomeDir(goos string, getenv func(string) string, home, globalDir string) string {
+	if globalDir != "" {
+		if globalDir == "~" {
+			return home
+		}
+		if strings.HasPrefix(globalDir, "~/") || strings.HasPrefix(globalDir, `~\`) {
+			if home == "" {
+				return ""
+			}
+			return filepath.Join(home, globalDir[2:])
+		}
+		return globalDir
+	}
+	if dir := strings.TrimSpace(getenv("PNPM_HOME")); dir != "" {
+		return dir
+	}
+	if dataHome := strings.TrimSpace(getenv("XDG_DATA_HOME")); dataHome != "" {
+		return filepath.Join(dataHome, "pnpm")
+	}
+	if strings.TrimSpace(home) == "" {
+		return ""
+	}
+	switch goos {
+	case "windows":
+		if localAppData := strings.TrimSpace(getenv("LOCALAPPDATA")); localAppData != "" {
+			return filepath.Join(localAppData, "pnpm")
+		}
+		return filepath.Join(home, "AppData", "Local", "pnpm")
+	case "darwin":
+		return filepath.Join(home, "Library", "pnpm")
+	default:
+		return filepath.Join(home, ".local", "share", "pnpm")
+	}
 }
 
 // MiseDataDir resolves mise's data directory: MISE_DATA_DIR, then

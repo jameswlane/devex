@@ -363,6 +363,7 @@ func (m *SetupModel) handleAIAgentsConfiguration(ctx context.Context, pluginBoot
 	}
 	// Agents installed to user-scope directories this run are not on PATH yet.
 	agentapply.EnsureUserBinDirsOnPath(m.homeDir())
+	agentapply.EnsurePNPMBinOnPath(m.settings.Plugins)
 
 	if harnessIDs := m.succeededHarnessIDs(); len(harnessIDs) > 0 {
 		m.writeAndApplyDefaultAgentsConfig(ctx, pluginBootstrap, harnessIDs)

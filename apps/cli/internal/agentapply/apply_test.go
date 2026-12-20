@@ -58,6 +58,52 @@ var _ = Describe("agentapply helpers", func() {
 		Expect(filepath.SplitList(os.Getenv("PATH"))).To(Equal([]string{"/usr/bin", filepath.Join(miseData, "shims")}))
 	})
 
+	It("adds pnpm's global bin directory from the configured global_dir", func() {
+		home := GinkgoT().TempDir()
+		pnpmHome := filepath.Join(home, "pnpm-global")
+		pnpmBin := filepath.Join(pnpmHome, "bin")
+		Expect(os.MkdirAll(pnpmBin, 0o750)).To(Succeed())
+		envHome := filepath.Join(home, "env-pnpm")
+		Expect(os.MkdirAll(filepath.Join(envHome, "bin"), 0o750)).To(Succeed())
+		GinkgoT().Setenv("PATH", "/usr/bin")
+		GinkgoT().Setenv("HOME", home)
+		GinkgoT().Setenv("USERPROFILE", home)
+		GinkgoT().Setenv("PNPM_HOME", envHome)
+		plugins := map[string]map[string]any{agentapply.PNPMPluginName: {"global_dir": "~/pnpm-global"}}
+
+		agentapply.EnsurePNPMBinOnPath(plugins)
+		agentapply.EnsurePNPMBinOnPath(plugins)
+
+		Expect(filepath.SplitList(os.Getenv("PATH"))).To(Equal([]string{"/usr/bin", pnpmBin, pnpmHome}))
+	})
+
+	It("falls back to PNPM_HOME and skips missing directories", func() {
+		home := GinkgoT().TempDir()
+		envHome := filepath.Join(home, "env-pnpm")
+		Expect(os.MkdirAll(filepath.Join(envHome, "bin"), 0o750)).To(Succeed())
+		GinkgoT().Setenv("PATH", "/usr/bin")
+		GinkgoT().Setenv("PNPM_HOME", envHome)
+		disabled := map[string]map[string]any{agentapply.PNPMPluginName: {"enabled": false, "global_dir": filepath.Join(home, "missing")}}
+
+		agentapply.EnsurePNPMBinOnPath(disabled)
+
+		Expect(filepath.SplitList(os.Getenv("PATH"))).To(Equal([]string{"/usr/bin", filepath.Join(envHome, "bin"), envHome}))
+	})
+
+	It("resolves pnpm's home like the pnpm plugin", func() {
+		env := func(values map[string]string) func(string) string {
+			return func(key string) string { return values[key] }
+		}
+		none := env(nil)
+		Expect(agentapply.PNPMHomeDir("linux", env(map[string]string{"PNPM_HOME": "/p"}), "/home/u", "~/g")).To(Equal(filepath.Join("/home/u", "g")))
+		Expect(agentapply.PNPMHomeDir("linux", env(map[string]string{"PNPM_HOME": "/p"}), "/home/u", "")).To(Equal("/p"))
+		Expect(agentapply.PNPMHomeDir("linux", env(map[string]string{"XDG_DATA_HOME": "/xdg"}), "/home/u", "")).To(Equal(filepath.Join("/xdg", "pnpm")))
+		Expect(agentapply.PNPMHomeDir("linux", none, "/home/u", "")).To(Equal(filepath.Join("/home/u", ".local", "share", "pnpm")))
+		Expect(agentapply.PNPMHomeDir("darwin", none, "/home/u", "")).To(Equal(filepath.Join("/home/u", "Library", "pnpm")))
+		Expect(agentapply.PNPMHomeDir("windows", env(map[string]string{"LOCALAPPDATA": "/appdata"}), "/home/u", "")).To(Equal(filepath.Join("/appdata", "pnpm")))
+		Expect(agentapply.PNPMGlobalDirSetting(nil)).To(BeEmpty())
+	})
+
 	It("resolves the mise data directory per platform", func() {
 		env := func(values map[string]string) func(string) string {
 			return func(key string) string { return values[key] }
