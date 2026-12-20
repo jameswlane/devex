@@ -107,9 +107,10 @@ OpenPGP key pinning, debconf preseeding, and multi-app batching:
 Choosing a database in `devex setup` adds Docker as a prerequisite, because each
 database entry runs through the Docker provider, whose plugin manifest declares
 `requires: [docker]`. Database entries don't list Docker in `depends_on`. On
-Debian and Ubuntu, Docker Engine installs through `package-manager-apt` with
-Docker's official deb822 repository (`suites: ["{codename}"]`) and
-fingerprint-pinned signing key, joining the single `apt-get update` batch;
+Debian and Ubuntu, Docker Engine installs on the `apt` channel through
+`package-manager-apt` with Docker's official deb822 repository for each
+distribution (`suites: ["{codename}"]`) and fingerprint-pinned signing key,
+joining the single `apt-get update` batch;
 `docker-ce`'s package postinst creates the `docker` group and enables/starts
 `docker.service`, and a `scope: system` `post_install` hook adds the invoking
 non-root user to the `docker` group. On Fedora, RHEL, and Arch Linux, the Docker
