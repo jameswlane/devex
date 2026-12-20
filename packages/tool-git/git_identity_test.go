@@ -214,6 +214,17 @@ var _ = Describe("Global Git identity and settings", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(repeated.Results[0].Data).To(MatchJSON(`{"changes":[],"undo":[]}`))
 	})
+	It("treats a value from an included global file as set", func() {
+		extra := filepath.Join(filepath.Dir(global), "extra")
+		Expect(os.WriteFile(extra, []byte("[alias]\n sw = switch --detach\n[pull]\n rebase = true\n"), 0600)).To(Succeed())
+		included := "[include]\n path = extra\n"
+		write(included)
+		req := sdktest.NewRequest("setup").Settings(map[string]any{"aliases": map[string]string{"sw": "switch"}, "settings": map[string]any{"pull": map[string]any{"rebase": false}}}).Build()
+		resp, err := run(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(contents()).To(Equal(included))
+		Expect(resp.Results[0].Data).To(MatchJSON(`{"changes":[],"undo":[]}`))
+	})
 	It("plans missing settings without creating undo records on dry run", func() {
 		req := sdktest.NewRequest("setup").Settings(main.GitSettings{Aliases: map[string]string{"st": "status"}}).DryRun(true).Build()
 		resp, err := run(req)
@@ -225,7 +236,7 @@ var _ = Describe("Global Git identity and settings", func() {
 	It("reports earlier setup writes when a later setting fails", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "git")
 		for _, key := range []string{"alias.br", "pull.ff"} {
-			recorder.Script("git", []string{"config", "--global", "--get", key}, sdktest.Response{ExitCode: 1})
+			recorder.Script("git", []string{"config", "--global", "--includes", "--get", key}, sdktest.Response{ExitCode: 1})
 		}
 		recorder.Script("git", []string{"config", "--global", "pull.ff", "true"}, sdktest.Response{ExitCode: 4})
 		req := sdk.NewRequest("setup")

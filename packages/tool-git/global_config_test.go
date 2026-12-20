@@ -52,14 +52,14 @@ var _ = Describe("Global Git configuration", func() {
 			if value, ok := existing[setting.key]; ok {
 				response = sdktest.Response{Stdout: value + "\n"}
 			}
-			recorder.Script("git", []string{"config", "--global", "--get", setting.key}, response)
+			recorder.Script("git", []string{"config", "--global", "--includes", "--get", setting.key}, response)
 		}
 	}
 
 	expectedDefaultCalls := func(settings []defaultSetting, existing map[string]string) []sdktest.Call {
 		calls := identityCalls()
 		for _, setting := range settings {
-			calls = append(calls, sdktest.Call{Args: []string{"config", "--global", "--get", setting.key}})
+			calls = append(calls, sdktest.Call{Args: []string{"config", "--global", "--includes", "--get", setting.key}})
 			if _, ok := existing[setting.key]; !ok {
 				calls = append(calls, sdktest.Call{Args: []string{"config", "--global", setting.key, setting.value}})
 			}
@@ -98,7 +98,7 @@ var _ = Describe("Global Git configuration", func() {
 	It("never overwrites a setting Git cannot read as a single unset value", func() {
 		scriptSettings(recommendedSettings, nil)
 		// Several credential helpers: --get exits 2.
-		recorder.Script("git", []string{"config", "--global", "--get", "credential.helper"}, sdktest.Response{ExitCode: 2})
+		recorder.Script("git", []string{"config", "--global", "--includes", "--get", "credential.helper"}, sdktest.Response{ExitCode: 2})
 
 		req := sdktest.NewRequest("config").
 			Settings(main.GitSettings{Name: "N", Email: "E", Defaults: true}).
@@ -186,7 +186,7 @@ var _ = Describe("Global Git configuration", func() {
 			}
 			existing := map[string]string{"alias.st": "my-status"}
 			scriptSettings(settings, existing)
-			recorder.Script("git", []string{"config", "--global", "--get", "alias.sw"}, sdktest.Response{ExitCode: 1})
+			recorder.Script("git", []string{"config", "--global", "--includes", "--get", "alias.sw"}, sdktest.Response{ExitCode: 1})
 
 			req := sdktest.NewRequest("aliases").
 				Settings(main.GitSettings{Defaults: true, Aliases: map[string]string{"st": "status -sb", "sw": "switch", "lg": "log --oneline"}}).
