@@ -457,6 +457,104 @@ var _ = Describe("package-manager-npm", func() {
 		})
 	})
 
+	Describe("engines.node check", func() {
+		const spec = "@openchamber/web@latest"
+		ls := []string{"ls", "-g", "--json", "--depth=0"}
+		view := []string{"view", "-g", spec, "engines.node", "--json"}
+		install := []string{"install", "-g", "--allow-scripts=@openchamber/web", spec}
+		item := NPMItem{ItemBase: sdk.ItemBase{ID: "OpenChamber"}, Package: "@openchamber/web"}
+
+		BeforeEach(func() {
+			recorder = sdktest.NewRecorder(GinkgoT(), "npm", "node")
+		})
+		nodeIs := func(version string) {
+			recorder.Script("node", []string{"--version"}, sdktest.Response{Stdout: version + "\n"})
+		}
+
+		DescribeTable("fails before installing when the node on PATH is too old", func(command string) {
+			nodeIs("v22.11.0")
+			recorder.Script("npm", view, sdktest.Response{Stdout: `">=24.14.0"`})
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).Item(item).Build())
+			Expect(err).To(MatchError(And(
+				ContainSubstring(spec+" needs Node.js >=24.14.0"),
+				ContainSubstring("is v22.11.0"),
+				ContainSubstring("mise"),
+			)))
+			Expect(recorder.Calls("npm")).To(ContainElement(sdktest.Call{Args: view}))
+			Expect(recorder.Calls("npm")).NotTo(ContainElement(sdktest.Call{Args: install}))
+		},
+			Entry("ensure-installed", sdk.CommandEnsureInstalled),
+			Entry("install", sdk.CommandInstall),
+			Entry("upgrade", sdk.CommandUpgrade),
+		)
+
+		DescribeTable("installs when node satisfies the range or the package names none", func(node, engines string) {
+			nodeIs(node)
+			recorder.Script("npm", view, sdktest.Response{Stdout: engines})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Item(item).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("npm")).To(Equal([]sdktest.Call{
+				{Args: ls}, {Args: view}, {Args: []string{"prefix", "-g"}},
+				{Args: []string{"config", "get", "-g", "allow-scripts"}}, {Args: install},
+			}))
+		},
+			Entry("newer node", "v24.15.0", `">=24.14.0"`),
+			Entry("alternatives", "v22.12.0", `"^20.19.0 || >=22.12.0"`),
+			Entry("no engines.node", "v18.0.0", ""),
+			Entry("unreadable range", "v18.0.0", `"not a range"`),
+			Entry("several versions listed", "v18.0.0", `[">=20", ">=24.14.0"]`),
+			Entry("caret wildcard", "v22.12.0", `"^*"`),
+			Entry("x-range", "v18.0.0", `"24.x"`),
+			Entry("hyphen range", "v18.0.0", `"20 - 24"`),
+		)
+
+		It("leaves a range to npm, which picks a version whose engines match", func() {
+			nodeIs("v22.11.0")
+			for _, version := range []string{"^1", "1.02", "1.x", "1.2.xbeta", "x", "v1-lts"} {
+				req := sdktest.NewRequest(sdk.CommandInstall).Item(NPMItem{Package: "@openchamber/web", Version: version}).Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			for _, call := range recorder.Calls("npm") {
+				Expect(call.Args).NotTo(ContainElement("engines.node"))
+			}
+		})
+
+		It("leaves a prerelease node to npm", func() {
+			nodeIs("v24.0.0-rc.1")
+			recorder.Script("npm", view, sdktest.Response{Stdout: `">=24"`})
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("asks the configured registry and leaves registry errors to npm install", func() {
+			nodeIs("v22.11.0")
+			const registry = "https://registry.example.test"
+			regView := append(append([]string{}, view...), "--registry", registry)
+			recorder.Script("npm", regView, sdktest.Response{Stderr: "offline", ExitCode: 1})
+			req := sdktest.NewRequest(sdk.CommandInstall).Settings(NPMSettings{Registry: registry}).Item(item).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("npm")).To(ContainElement(sdktest.Call{Args: regView}))
+		})
+
+		It("skips the check when node prints no version it can read", func() {
+			nodeIs("garbage")
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("npm")).NotTo(ContainElement(sdktest.Call{Args: view}))
+			Expect(recorder.Calls("npm")).To(ContainElement(sdktest.Call{Args: install}))
+		})
+
+		It("skips the check without a node on PATH", func() {
+			recorder = sdktest.NewRecorder(GinkgoT(), "npm")
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("npm")).NotTo(ContainElement(sdktest.Call{Args: view}))
+		})
+	})
+
 	Describe("dry-run and describe", func() {
 		It("does not execute npm on dry-run", func() {
 			for _, command := range []string{sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUninstall, sdk.CommandUpgrade} {

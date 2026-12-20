@@ -286,6 +286,9 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 	}
 
 	if len(missingItems) > 0 {
+		if err := p.checkNodeEngines(ctx, settings, extraPaths, missingItems); err != nil {
+			return nil, err
+		}
 		if err := p.ensureWritablePrefix(ctx, settings, extraPaths); err != nil {
 			return nil, err
 		}
@@ -331,6 +334,9 @@ func (p *NPMPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	}
 	extraPaths, err := p.ensureNPMAvailable(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.checkNodeEngines(ctx, settings, extraPaths, resolved); err != nil {
 		return nil, err
 	}
 	if err := p.ensureWritablePrefix(ctx, settings, extraPaths); err != nil {
@@ -437,6 +443,9 @@ func (p *NPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		return []sdk.Result{{Item: "npm", Status: sdk.StatusUpgraded}}, nil
 	}
 
+	if err := p.checkNodeEngines(ctx, settings, extraPaths, resolved); err != nil {
+		return nil, err
+	}
 	args := buildNPMInstallArgs(settings, p.configuredAllowScripts(ctx, settings, extraPaths), resolved)
 	if err := p.runNPM(ctx, settings, extraPaths, args...); err != nil {
 		return nil, err
@@ -739,6 +748,105 @@ func (p *NPMPlugin) resolveTag(ctx context.Context, settings NPMSettings, extraP
 		return nil, commandError(fmt.Errorf("cannot resolve %s: npm view returned an invalid version, check the tag and registry", spec), stdout, nil)
 	}
 	return v, nil
+}
+
+// checkNodeEngines fails before npm installs a package whose engines.node
+// excludes the node first on PATH, which runs the package's commands. npm only
+// warns (EBADENGINE), and the package then fails when it runs (#984). Without
+// a node on PATH, or with a version or range it cannot read, it lets npm go on.
+func (p *NPMPlugin) checkNodeEngines(ctx context.Context, settings NPMSettings, extraPaths []string, items []resolvedNPMItem) error {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		return nil
+	}
+	cmd := sdk.NewCommandContext(ctx, nodePath, "--version")
+	cmd.Env = buildNPMEnv(settings, extraPaths)
+	out, err := cmd.Output()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if err != nil {
+		return nil
+	}
+	node, err := semver.NewVersion(strings.TrimSpace(string(out)))
+	if err != nil || node.Prerelease() != "" {
+		// npm compares a prerelease node by rules Masterminds does not share.
+		return nil
+	}
+	for _, item := range items {
+		if !namesOneVersion(item.version) {
+			continue
+		}
+		args := []string{"view", "-g", item.spec(), "engines.node", "--json"}
+		if reg := strings.TrimSpace(settings.Registry); reg != "" {
+			args = append(args, "--registry", reg)
+		}
+		stdout, _, err := p.runNPMOutput(ctx, settings, extraPaths, args...)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if err != nil {
+			// npm install reports registry and network errors itself.
+			continue
+		}
+		want := enginesNodeRange(stdout)
+		if !simpleEngineRange.MatchString(want) {
+			continue
+		}
+		constraint, err := semver.NewConstraint(want)
+		if err != nil {
+			continue
+		}
+		if constraint.Check(node) {
+			continue
+		}
+		return nodeEngineError(item.spec(), want, nodePath, node.Original())
+	}
+	return nil
+}
+
+func nodeEngineError(spec, want, nodePath, got string) error {
+	return fmt.Errorf(
+		"%s needs Node.js %s, but the node first on PATH (%s) is %s; put a Node.js that satisfies it first on PATH (for example activate mise, which manages the Node.js DevEx installs) or upgrade that Node.js, then retry",
+		spec, want, nodePath, got,
+	)
+}
+
+// distTag matches a plain dist-tag such as latest, next or beta: a letter
+// that cannot start an npm range (v, x, X), then letters, digits, dots, dashes.
+var distTag = regexp.MustCompile(`^[a-uwyzA-WYZ][A-Za-z0-9._-]*$`)
+
+// simpleEngineRange matches an engines.node range of plain comparators on
+// numeric versions (">=20.19.0 || >=22.12.0", "^24", "<25"), which
+// Masterminds compares as node-semver does for a release node. Wildcards,
+// hyphen ranges and loose syntax are left to the package manager.
+var simpleEngineRange = regexp.MustCompile(`^(?:>=|<=|>|<|=|\^|~)?\d+(?:\.\d+){0,2}(?:(?: +| *\|\| *)(?:>=|<=|>|<|=|\^|~)?\d+(?:\.\d+){0,2})*$`)
+
+// namesOneVersion reports whether a version names one release: none (latest),
+// an exact version or a plain dist-tag. For anything npm may read as a range,
+// the package manager picks a version whose engines match the node, so there
+// is nothing to check up front.
+func namesOneVersion(version string) bool {
+	if version == "" || distTag.MatchString(version) {
+		return true
+	}
+	_, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v"))
+	return err == nil
+}
+
+// enginesNodeRange reads `npm view <spec> engines.node --json`: a string for
+// one version, and nothing when it declares no engines.node. A list (several
+// versions) is not checked: the package manager picks among them.
+func enginesNodeRange(raw []byte) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return ""
+	}
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		return strings.TrimSpace(one)
+	}
+	return ""
 }
 
 func commandError(err error, stdout, stderr []byte) error {
