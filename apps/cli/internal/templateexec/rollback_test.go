@@ -181,8 +181,12 @@ var _ = Describe("Lifecycle compensation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal("later edit"))
 	})
+	reversibleInfo := func(catalog *sdk.CatalogPolicy) sdk.PluginInfo {
+		return sdk.PluginInfo{Name: "package-manager-other", Catalog: catalog, Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}, {Name: sdk.CommandUninstall}}}
+	}
 	DescribeTable("requires an explicit provider result before authorizing removal", func(status sdk.ResultStatus, data, kind string) {
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Reversible: true}}))
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"other": reversibleInfo(&sdk.CatalogPolicy{Reversible: true})}))
 		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
 			Expect(provider).To(Equal("other"))
 			Expect(req.Command).To(Equal(sdk.CommandIsInstalled))
@@ -198,6 +202,19 @@ var _ = Describe("Lifecycle compensation", func() {
 		Entry("query fails", sdk.StatusFailed, "", "manual"),
 		Entry("ambiguous", sdk.StatusPlanned, "", "manual"),
 	)
+
+	It("keeps manual recovery when only the registry declares the provider reversible (#1032)", func() {
+		// An installed release older than the catalog declaration cannot
+		// report residual package state, so its "not installed" is not proof.
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Reversible: true}}))
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"other": reversibleInfo(nil)}))
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+			return sdk.Response{Results: []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}}, nil
+		}))
+		comp, err := (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), templates.PlannedStep{ID: "package", Request: templates.ExecutionRequest{Plugin: "package-manager-other", Command: "install", Args: []string{"git"}}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(comp.Kind).To(Equal("manual"))
+	})
 
 	It("removes only directories created by the step and preserves later user files", func() {
 		dir := GinkgoT().TempDir()

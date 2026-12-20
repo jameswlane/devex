@@ -312,6 +312,17 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 		return manual, nil
 	}
 
+	// The registry's policy can describe a newer release than the installed
+	// executable. Only an executable that itself declares reversibility
+	// reports residual package state, so an older one gets manual recovery.
+	info, err := installers.ProviderPluginInfo(ctx, provider)
+	if ctx.Err() != nil {
+		return Compensation{}, ctx.Err()
+	}
+	if err != nil || info.Catalog == nil || !info.Catalog.Reversible || !info.HasCommand(sdk.CommandIsInstalled) || !info.HasCommand(sdk.CommandUninstall) {
+		return manual, nil
+	}
+
 	// Query exact prior state; no removal is permitted on an ambiguous query.
 	result, err := installers.QueryPackageResult(ctx, provider, sdk.CommandIsInstalled, step.Request.Args[0])
 	if ctx.Err() != nil {

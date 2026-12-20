@@ -173,6 +173,11 @@ var _ = Describe("Rollback application batches", func() {
 		})
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		viper.Set(state.DBPathConfigKey, filepath.Join(GinkgoT().TempDir(), "state.db"))
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"apt": {
+			Name:     "package-manager-apt",
+			Catalog:  &sdk.CatalogPolicy{Reversible: true},
+			Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}, {Name: sdk.CommandUninstall}},
+		}}))
 
 		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, method string, req sdk.Request) (sdk.Response, error) {
 			Expect(method).To(Equal("apt"))
