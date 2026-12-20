@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 
@@ -443,11 +444,84 @@ var _ = Describe("package-manager-npm", func() {
 			}))
 		})
 
+		It("picks the Windows npm.cmd shim over mise's extensionless file shim", func() {
+			if runtime.GOOS != "windows" {
+				Skip("Windows executable lookup")
+			}
+			dir := GinkgoT().TempDir()
+			for _, name := range []string{"npm", "npm.cmd"} {
+				Expect(os.WriteFile(filepath.Join(dir, name), []byte("@echo off\r\n"), 0o755)).To(Succeed())
+			}
+			Expect(executablePath(dir, "npm")).To(Equal(filepath.Join(dir, "npm.cmd")))
+		})
+
 		It("uses XDG_DATA_HOME, then ~/.local/share elsewhere", func() {
 			Expect(miseShimDirs("linux", env(map[string]string{"XDG_DATA_HOME": "X", "LOCALAPPDATA": "L"}), "H")).To(Equal([]string{
 				filepath.Join("X", "mise", "shims"),
 				filepath.Join("H", ".local", "share", "mise", "shims"),
 			}))
+		})
+
+		Describe("choosing between mise's npm and a system npm", func() {
+			var systemDir, shimDir string
+
+			writeNPM := func(dir, script string) {
+				Expect(os.MkdirAll(dir, 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(dir, "npm"), []byte("#!/bin/sh\n"+script+"\n"), 0o755)).To(Succeed())
+			}
+
+			BeforeEach(func() {
+				if runtime.GOOS == "windows" {
+					Skip("uses POSIX shell scripts as npm stand-ins")
+				}
+				// Run the stand-ins for real instead of through the recorder's fakes.
+				recorded := sdk.NewCommandContext
+				sdk.NewCommandContext = exec.CommandContext
+				DeferCleanup(func() { sdk.NewCommandContext = recorded })
+
+				root := GinkgoT().TempDir()
+				systemDir = filepath.Join(root, "usr", "bin")
+				shimDir = filepath.Join(root, "mise", "shims")
+				writeNPM(systemDir, "exit 0")
+				GinkgoT().Setenv("PATH", systemDir)
+				GinkgoT().Setenv("MISE_SHIMS_DIR", shimDir)
+				GinkgoT().Setenv("MISE_DATA_DIR", "")
+			})
+
+			It("uses mise's npm even when a system npm comes first on PATH", func() {
+				writeNPM(shimDir, "exit 0")
+
+				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dirs).To(HaveLen(2))
+				Expect(dirs[0]).To(Equal(shimDir))
+				Expect(exec.LookPath("npm")).To(Equal(filepath.Join(shimDir, "npm")))
+			})
+
+			It("keeps the system npm when mise's shim has no Node.js version here", func() {
+				writeNPM(shimDir, `echo "mise ERROR No version is set for shim: npm" >&2; exit 1`)
+
+				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dirs).To(BeEmpty())
+				Expect(exec.LookPath("npm")).To(Equal(filepath.Join(systemDir, "npm")))
+			})
+
+			It("stops when the context is cancelled instead of falling back to the system npm", func() {
+				writeNPM(shimDir, "exit 0")
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+
+				_, err := plugin.ensureNPMAvailable(ctx)
+				Expect(err).To(MatchError(context.Canceled))
+			})
+
+			It("keeps the system npm when mise has no npm shim", func() {
+				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dirs).To(BeEmpty())
+				Expect(exec.LookPath("npm")).To(Equal(filepath.Join(systemDir, "npm")))
+			})
 		})
 	})
 })

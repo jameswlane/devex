@@ -22,4 +22,11 @@ by the current user (for example, a distro-packaged Node.js in `/usr`), DevEx
 fails with an error directing you to set `plugins.package-manager-npm.global_dir`
 or switch to a user-level Node.js runtime such as `mise`.
 
+When mise has a Node.js runtime with `npm` (its shim in `MISE_SHIMS_DIR`, under
+`MISE_DATA_DIR`, or in mise's default data directory: `~/.local/share/mise` or
+`%LOCALAPPDATA%\mise` on Windows), the plugin runs that `npm`, even if a
+distro-packaged `npm` comes first on `PATH`. It uses the `npm` on `PATH` only
+when mise has no `npm` shim, or the shim has no Node.js version for the current
+directory.
+
 [Usage and commands](USAGE.md)
