@@ -8,6 +8,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -630,6 +631,10 @@ func Policy(name string) CatalogDeclaration {
 	return CatalogDeclaration{}
 }
 
+// ErrMissingPolicy marks a decision that needs a provider's catalog policy
+// when neither its installed plugin nor the registry declares one.
+var ErrMissingPolicy = errors.New("plugin_unavailable: missing catalog metadata")
+
 func MissingPolicyError(name string) error {
-	return fmt.Errorf("plugin_unavailable: missing catalog metadata for %q; connect to refresh the registry or run 'devex plugin update %s%s' while online", name, PluginPrefix, name)
+	return fmt.Errorf("%w for %q; connect to refresh the registry or run 'devex plugin update %s%s' while online", ErrMissingPolicy, name, PluginPrefix, name)
 }

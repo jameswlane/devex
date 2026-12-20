@@ -42,6 +42,9 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 			start++
 		}
 		if start < len(tokens)-1 && isPackageManager(tokens[start]) && tokens[start] != method && !slices.Contains(policy.Aliases, tokens[start]) {
+			if !policy.Known {
+				return request, providers.MissingPolicyError(method)
+			}
 			return request, fmt.Errorf("unexpected manager executable %q for %s", tokens[start], method)
 		}
 		// A consumed executable must introduce a recognized operation. Setup's
@@ -51,6 +54,9 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 		}
 		if start > 0 {
 			if start >= len(tokens) || !isVerb(tokens[start]) {
+				if !policy.Known {
+					return request, providers.MissingPolicyError(method)
+				}
 				return request, fmt.Errorf("manager executable requires install, remove or uninstall")
 			}
 		}
@@ -87,6 +93,11 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 		takesValue := slices.Contains(policy.Values, name)
 		ok := takesValue || slices.Contains(policy.Flags, name) || name == "-y" || name == "--yes" || (method == InstallMethodPlugin && pluginFlagPattern.MatchString(name))
 		if !ok {
+			if !policy.Known {
+				// Options are the provider's to define; without its policy
+				// they cannot be checked here, only refused.
+				return request, providers.MissingPolicyError(method)
+			}
 			return request, fmt.Errorf("unsupported %s package option %q", method, name)
 		}
 		if takesValue {
