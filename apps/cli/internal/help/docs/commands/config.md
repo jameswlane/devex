@@ -60,7 +60,6 @@ devex config validate [files...] [flags]
 
 **Options:**
 ```
-      --fix              Attempt to fix common issues automatically
       --strict           Use strict validation rules
       --schema string    Path to custom schema file
 ```

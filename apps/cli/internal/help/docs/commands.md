@@ -212,9 +212,6 @@ Validate configuration files for syntax and logic errors.
 devex config validate [files...] [flags]
 ```
 
-**Options:**
-- `--fix` - Attempt to fix common issues automatically
-
 #### `devex config backup`
 
 Manage configuration backups.
