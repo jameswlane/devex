@@ -450,6 +450,7 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 	// A tool with no pin in the item's scope is absent there and is skipped:
 	// upgrading a versioned target would install it anyway (#907).
 	upgraded := make([][]string, len(resolved))
+	var projectKeys []string
 	if slices.ContainsFunc(itemTargets, func(t []string) bool { return len(t) > 0 }) {
 		if err := m.checkAvailable(); err != nil {
 			return nil, err
@@ -470,6 +471,9 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 				}
 				if len(lookupListedEntries(pins, key)) > 0 {
 					upgraded[i] = append(upgraded[i], itemTargets[i][j])
+					if !item.global {
+						projectKeys = append(projectKeys, key)
+					}
 				}
 			}
 		}
@@ -479,8 +483,14 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		if len(targets) == 0 {
 			continue
 		}
-		// --no-global must also know about an in-project global write target.
 		env := globalScopeEnv(settings)
+		if !group.global {
+			// --no-global must also know about an in-project global write target.
+			var err error
+			if env, err = m.projectUpgradeEnv(ctx, settings, projectKeys); err != nil {
+				return nil, err
+			}
+		}
 		m.logger.Printf("Updating tools with Mise: %s\n", strings.Join(targets, ", "))
 		if err := m.runMise(ctx, settings, env, upgradeArgs(group.global, targets)...); err != nil {
 			return nil, fmt.Errorf("failed to update tools %s: %w", strings.Join(targets, ", "), err)
