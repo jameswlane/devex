@@ -265,6 +265,77 @@ func globalScopeEnv(settings MiseSettings) []string {
 	return []string{"MISE_GLOBAL_CONFIG_FILE=" + writeTarget}
 }
 
+// projectUpgradeEnv returns the environment for `mise upgrade --no-global`.
+// When mise reads write_targets.tools as project config, setting
+// MISE_GLOBAL_CONFIG_FILE to it keeps it out of the upgrade. mise has only
+// one global file setting, so the override also unmasks the user's own
+// global file if mise then reads that file as project config (#1078). In
+// that case mise keeps the user's global file, and the upgrade is refused
+// if the write target pins one of keys.
+func (m *MisePlugin) projectUpgradeEnv(ctx context.Context, settings MiseSettings, keys []string) ([]string, error) {
+	writeTarget := resolveWriteTargetTools(settings)
+	if writeTarget == "" {
+		return nil, nil
+	}
+	root := []string{"-C", outsideProjectDir()}
+	// mise resolves a relative global path from its working directory, so
+	// pin it to the project's before probing from the root.
+	var userEnv []string
+	if path := globalConfigPath(settings); path != "" {
+		if abs, err := filepath.Abs(path); err == nil {
+			userEnv = []string{"MISE_GLOBAL_CONFIG_FILE=" + abs}
+		}
+	}
+	userGlobal, err := m.configFiles(ctx, settings, userEnv, root...)
+	if err != nil {
+		return nil, err
+	}
+	loaded, err := m.configFiles(ctx, settings, userEnv)
+	if err != nil {
+		return nil, err
+	}
+	var target *miseConfigFile
+	for i, f := range loaded {
+		if samePath(f.Path, writeTarget) && !containsPath(userGlobal, f.Path) {
+			target = &loaded[i]
+			break
+		}
+	}
+	if target == nil {
+		// mise already keeps the write target out of a project upgrade.
+		return nil, nil
+	}
+	env := globalScopeEnv(settings)
+	overrideGlobal, err := m.configFiles(ctx, settings, env, root...)
+	if err != nil {
+		return nil, err
+	}
+	overrideLoaded, err := m.configFiles(ctx, settings, env)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range userGlobal {
+		if samePath(g.Path, writeTarget) || !containsPath(overrideLoaded, g.Path) || containsPath(overrideGlobal, g.Path) {
+			continue
+		}
+		pins := make(pinSources)
+		for _, key := range target.Tools {
+			pins[key] = append(pins[key], target.Path)
+		}
+		for _, key := range keys {
+			if len(lookupListedEntries(pins, key)) > 0 {
+				return nil, fmt.Errorf("project upgrade of %s would change global mise config: mise reads write_targets.tools %s as project config, and keeping it out would expose your global config %s instead: move write_targets.tools where mise doesn't read it as project config, such as ~/.config/mise/conf.d", key, target.Path, g.Path)
+			}
+		}
+		return nil, nil
+	}
+	return env, nil
+}
+
+func containsPath(files []miseConfigFile, path string) bool {
+	return slices.ContainsFunc(files, func(f miseConfigFile) bool { return samePath(f.Path, path) })
+}
+
 // upgradeArgs returns the `mise upgrade` invocation that upgrades only the
 // pins of one scope.
 func upgradeArgs(global bool, targets []string) []string {

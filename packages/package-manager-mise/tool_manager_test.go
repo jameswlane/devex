@@ -593,7 +593,7 @@ case "$*" in
   "config ls --json") echo '%s' ;;
   *ls*) if [ -n "$MISE_GLOBAL_CONFIG_FILE" ]; then echo '%s'; fi ;;
 esac
-`, logFile, configWithTools(base, "go"), configWithTools(target, "node"))
+`, logFile, configs(pin{base, []string{"go"}}, pin{target, []string{"node"}}), configWithTools(target, "node"))
 			Expect(os.WriteFile(filepath.Join(binDir, "mise"), []byte(script), 0o755)).To(Succeed())
 			GinkgoT().Setenv("PATH", binDir)
 
@@ -611,7 +611,128 @@ esac
 					"|" + strings.Join(globalPinsArgs(), " ") + "\n" +
 					"|config ls --json\n" +
 					target + "|upgrade --global node@24\n" +
+					"|" + strings.Join(globalPinsArgs(), " ") + "\n" +
+					"|config ls --json\n" +
+					target + "|" + strings.Join(globalPinsArgs(), " ") + "\n" +
+					target + "|config ls --json\n" +
 					target + "|upgrade --no-global go\n"))
+		})
+
+		Describe("with the user's MISE_GLOBAL_CONFIG_FILE in the project (#1078)", func() {
+			var (
+				home, project, userGlobal, local string
+				logFile                          string
+			)
+
+			// fakeMise installs a POSIX stand-in for mise. listings maps
+			// "<MISE_GLOBAL_CONFIG_FILE>|<args>" to the JSON that call prints.
+			fakeMise := func(listings map[string]string) {
+				binDir := GinkgoT().TempDir()
+				var arms strings.Builder
+				for key, out := range listings {
+					fmt.Fprintf(&arms, "  %q) echo '%s' ;;\n", key, out)
+				}
+				script := fmt.Sprintf("#!/bin/sh\nprintf '%%s|%%s\\n' \"${MISE_GLOBAL_CONFIG_FILE:-}\" \"$*\" >> %q\ncase \"${MISE_GLOBAL_CONFIG_FILE:-}|$*\" in\n%sesac\n", logFile, arms.String())
+				Expect(os.WriteFile(filepath.Join(binDir, "mise"), []byte(script), 0o755)).To(Succeed())
+				GinkgoT().Setenv("PATH", binDir)
+			}
+			upgrade := func(writeTarget string) (sdk.Response, error) {
+				return sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).
+					Item(localGo()).
+					Settings(main.MiseSettings{WriteTargets: &main.MiseWriteTargets{Tools: writeTarget}}).
+					Build())
+			}
+			upgradeCalls := func() []string {
+				calls, err := os.ReadFile(logFile)
+				Expect(err).NotTo(HaveOccurred())
+				var upgrades []string
+				for line := range strings.Lines(string(calls)) {
+					if strings.Contains(line, "|upgrade ") {
+						upgrades = append(upgrades, strings.TrimSpace(line))
+					}
+				}
+				return upgrades
+			}
+			rootLs := strings.Join(globalPinsArgs(), " ")
+
+			BeforeEach(func() {
+				if runtime.GOOS == "windows" {
+					Skip("uses a POSIX shell stand-in for mise")
+				}
+				home = GinkgoT().TempDir()
+				project = filepath.Join(home, "proj")
+				Expect(os.MkdirAll(project, 0o755)).To(Succeed())
+				chdir(project)
+				logFile = filepath.Join(GinkgoT().TempDir(), "calls.log")
+				userGlobal = filepath.Join(project, "mise.toml")
+				local = filepath.Join(project, "mise.local.toml")
+				GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", userGlobal)
+			})
+
+			It("keeps the user's global file masked when write_targets.tools is outside the project", func() {
+				target := filepath.Join(home, ".config", "mise", "conf.d", "devex.toml")
+				// mise reads the conf.d write target as global either way.
+				fakeMise(map[string]string{
+					userGlobal + "|" + rootLs:        configs(pin{userGlobal, []string{"go"}}, pin{path: target}),
+					userGlobal + "|config ls --json": configs(pin{userGlobal, []string{"go"}}, pin{path: target}, pin{local, []string{"go"}}),
+					target + "|" + rootLs:            configs(pin{path: target}),
+					target + "|config ls --json":     configs(pin{path: target}, pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}),
+				})
+
+				resp, err := upgrade(target)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+				Expect(upgradeCalls()).To(Equal([]string{userGlobal + "|upgrade --no-global go"}))
+			})
+
+			It("refuses when the in-project write target pins the tool too", func() {
+				target := filepath.Join(project, ".mise", "config.toml")
+				fakeMise(map[string]string{
+					userGlobal + "|" + rootLs:        configs(pin{userGlobal, []string{"go"}}),
+					userGlobal + "|config ls --json": configs(pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}, pin{target, []string{"go"}}),
+					target + "|" + rootLs:            configs(pin{target, []string{"go"}}),
+					target + "|config ls --json":     configs(pin{target, []string{"go"}}, pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}),
+				})
+
+				_, err := upgrade(target)
+				Expect(err).To(MatchError(And(ContainSubstring("would change global mise config"), ContainSubstring(userGlobal))))
+				Expect(upgradeCalls()).To(BeEmpty())
+			})
+
+			It("probes a relative MISE_GLOBAL_CONFIG_FILE from the project, not the root", func() {
+				GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", "mise.toml")
+				target := filepath.Join(project, ".mise", "config.toml")
+				projectFiles := configs(pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}, pin{target, []string{"node"}})
+				fakeMise(map[string]string{
+					// From the root, a relative path names a file mise doesn't find.
+					"mise.toml|" + rootLs:            "[]",
+					"mise.toml|config ls --json":     projectFiles,
+					userGlobal + "|" + rootLs:        configs(pin{userGlobal, []string{"go"}}),
+					userGlobal + "|config ls --json": projectFiles,
+					target + "|" + rootLs:            configs(pin{target, []string{"node"}}),
+					target + "|config ls --json":     configs(pin{target, []string{"node"}}, pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}),
+				})
+
+				resp, err := upgrade(target)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+				Expect(upgradeCalls()).To(Equal([]string{"mise.toml|upgrade --no-global go"}))
+			})
+
+			It("keeps the user's global file masked when the in-project write target doesn't pin the tool", func() {
+				target := filepath.Join(project, ".mise", "config.toml")
+				fakeMise(map[string]string{
+					userGlobal + "|" + rootLs:        configs(pin{userGlobal, []string{"go"}}),
+					userGlobal + "|config ls --json": configs(pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}, pin{target, []string{"node"}}),
+					target + "|" + rootLs:            configs(pin{target, []string{"node"}}),
+					target + "|config ls --json":     configs(pin{target, []string{"node"}}, pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}),
+				})
+
+				resp, err := upgrade(target)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+				Expect(upgradeCalls()).To(Equal([]string{userGlobal + "|upgrade --no-global go"}))
+			})
 		})
 	})
 
@@ -837,6 +958,22 @@ func configWithTools(path string, tools ...string) string {
 
 func jsonString(s string) string {
 	b, err := json.Marshal(s)
+	Expect(err).NotTo(HaveOccurred())
+	return string(b)
+}
+
+type pin struct {
+	path  string
+	tools []string
+}
+
+// configs renders a mise config ls --json listing of several files.
+func configs(files ...pin) string {
+	list := make([]map[string]any, 0, len(files))
+	for _, f := range files {
+		list = append(list, map[string]any{"path": f.path, "tools": f.tools})
+	}
+	b, err := json.Marshal(list)
 	Expect(err).NotTo(HaveOccurred())
 	return string(b)
 }
