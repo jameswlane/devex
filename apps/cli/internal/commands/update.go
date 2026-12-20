@@ -264,7 +264,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			// catalog entry changed and reinstall only then.
 			key := maintenanceGroupKey{manager: opt.Provider}
 			if opt.Scope == "user" {
-				key.scope = "--user"
+				key.scope = "--scope=user"
 			}
 			grouped[key] = append(grouped[key], app.Name)
 			structured[key] = append(structured[key], raw)
@@ -315,8 +315,6 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			args = append(args, key.scope)
 			if strings.HasPrefix(key.scope, "--scope=") {
 				scope = strings.TrimPrefix(key.scope, "--scope=")
-			} else if key.scope == "--user" {
-				scope = "user"
 			}
 		}
 		var pkgs []string
@@ -347,11 +345,7 @@ func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
 	}
 	var optMap map[string]any
 	if op.scope != "" {
-		if op.manager == "curlpipe" && op.scope == "user" {
-			optMap = map[string]any{"user": true}
-		} else {
-			optMap = map[string]any{"scope": op.scope}
-		}
+		optMap = map[string]any{"scope": op.scope}
 	}
 	if len(op.items) > 0 {
 		req.Items = append(req.Items, op.items...)

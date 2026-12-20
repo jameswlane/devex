@@ -26,7 +26,6 @@ type CurlpipeItem struct {
 	Destination     string                   `json:"destination,omitempty" devex:"description=Absolute directory a release archive is installed into"`
 	ExtractPath     string                   `json:"extract_path,omitempty" devex:"description=Directory inside a release archive that holds what is installed"`
 	Force           bool                     `json:"force,omitempty" devex:"description=Skip the trusted-domain check for install scripts"`
-	User            bool                     `json:"user,omitempty" devex:"description=Install as the invoking user without sudo"`
 }
 
 func (i CurlpipeItem) effectiveURLs() []string {
@@ -60,7 +59,6 @@ type CurlpipeSettings struct {
 	sdk.SettingsBase
 	DryRun bool `json:"dry_run,omitempty" devex:"description=Show what would run without running it"`
 	Force  bool `json:"force,omitempty" devex:"description=Skip the trusted-domain check for install scripts"`
-	User   bool `json:"user,omitempty" devex:"description=Install as the invoking user without sudo"`
 }
 
 // CurlpipePlugin implements the Curl Pipe package manager over protocol v2.
@@ -143,16 +141,21 @@ func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings Cur
 	if len(urls) > 1 {
 		return resolvedCurlpipe{}, fmt.Errorf("item %s names %d URLs; give one url per item", item.itemID(), len(urls))
 	}
+	// Only the request scope selects user scope: the CLI picks the plugin's
+	// privilege from it, so no setting or item field may lower it (#1004).
 	res := resolvedCurlpipe{
 		id:              item.itemID(),
 		url:             urls[0],
 		force:           settings.Force || item.Force,
-		userScope:       (cc != nil && cc.Options.Scope == "user") || settings.User || item.User,
+		userScope:       cc != nil && cc.Options.Scope == "user",
 		dryRun:          (cc != nil && cc.Options.DryRun) || settings.DryRun,
 		verification:    item.Verification,
 		installedBinary: item.InstalledBinary,
 		destination:     item.Destination,
 		extractPath:     item.ExtractPath,
+	}
+	if _, ok := item.Options["user"]; ok {
+		return res, fmt.Errorf("item %s sets options.user, which curlpipe does not support; set scope: user on the install option instead", res.id)
 	}
 	for key, val := range item.Options {
 		b, ok := val.(bool)
@@ -164,8 +167,6 @@ func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings Cur
 			res.dryRun = true
 		case "force":
 			res.force = true
-		case "user":
-			res.userScope = true
 		}
 	}
 	// Command-line requests (devex plugin run) carry verification as flags.

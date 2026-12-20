@@ -155,12 +155,12 @@ User-scoped installer scripts (`scope: user`) run without `sudo` so binaries ins
 
 | Agent | Linux | macOS | Windows | Updates | Uninstall removes |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | `curlpipe --user` (`https://claude.ai/install.sh`) | `brew --cask claude-code` | `winget Anthropic.ClaudeCode` | Self-updating on Linux (`devex` skips); package manager on macOS/Windows | `~/.local/bin/claude`, `~/.local/share/claude` (or package) |
-| Codex CLI | `curlpipe --user` (`https://chatgpt.com/codex/install.sh`; `mise codex@latest` alt) | `brew --cask codex` | `mise node@lts npm:@openai/codex@latest` | Self-updating on Linux (`devex` skips); `brew upgrade` on macOS | `~/.local/bin/codex` and `~/.codex/packages/standalone` (or package) |
+| Claude Code | `curlpipe` (user scope) (`https://claude.ai/install.sh`) | `brew --cask claude-code` | `winget Anthropic.ClaudeCode` | Self-updating on Linux (`devex` skips); package manager on macOS/Windows | `~/.local/bin/claude`, `~/.local/share/claude` (or package) |
+| Codex CLI | `curlpipe` (user scope) (`https://chatgpt.com/codex/install.sh`; `mise codex@latest` alt) | `brew --cask codex` | `mise node@lts npm:@openai/codex@latest` | Self-updating on Linux (`devex` skips); `brew upgrade` on macOS | `~/.local/bin/codex` and `~/.codex/packages/standalone` (or package) |
 | Gemini CLI | `mise node@24 npm:@google/gemini-cli@latest` (depends on `Node.js`) | `mise node@lts npm:@google/gemini-cli@latest` | `mise node@lts npm:@google/gemini-cli@latest` | Self-updating (`enableAutoUpdate` defaults on; `devex` skips) | `mise` tool (`npm:@google/gemini-cli`) |
-| GitHub Copilot CLI | `curlpipe --user` (`install.sh` from `github/copilot-cli`) | `brew --cask copilot-cli` | `winget GitHub.Copilot` | Self-updating (`devex` skips) | `~/.local/bin/copilot` (or package) |
-| OpenCode | `curlpipe --user` (`https://opencode.ai/install`) | `brew anomalyco/tap/opencode` | not packaged | Self-updating on Linux (`devex` skips); `brew upgrade` on macOS | `~/.opencode/bin/opencode` (or package) |
-| Kimi Code | `curlpipe --user` (`https://code.kimi.com/kimi-code/install.sh`; `mise node@lts npm:@moonshot-ai/kimi-code@latest` alt) | `curlpipe --user` (`mise` alt) | `mise node@lts npm:@moonshot-ai/kimi-code@latest` (needs Git for Windows) | `devex upgrade` reruns the install script; `mise upgrade` on npm | `~/.kimi-code/bin/kimi` and `kimi.bak` (or `mise` tool) |
+| GitHub Copilot CLI | `curlpipe` (user scope) (`install.sh` from `github/copilot-cli`) | `brew --cask copilot-cli` | `winget GitHub.Copilot` | Self-updating (`devex` skips) | `~/.local/bin/copilot` (or package) |
+| OpenCode | `curlpipe` (user scope) (`https://opencode.ai/install`) | `brew anomalyco/tap/opencode` | not packaged | Self-updating on Linux (`devex` skips); `brew upgrade` on macOS | `~/.opencode/bin/opencode` (or package) |
+| Kimi Code | `curlpipe` (user scope) (`https://code.kimi.com/kimi-code/install.sh`; `mise node@lts npm:@moonshot-ai/kimi-code@latest` alt) | `curlpipe` (user scope) (`mise` alt) | `mise node@lts npm:@moonshot-ai/kimi-code@latest` (needs Git for Windows) | `devex upgrade` reruns the install script; `mise upgrade` on npm | `~/.kimi-code/bin/kimi` and `kimi.bak` (or `mise` tool) |
 | Aider | `mise uv@latest pipx:aider-chat[python=3.12]@latest` | `mise uv@latest pipx:aider-chat[python=3.12]@latest` | `mise uv@latest pipx:aider-chat[python=3.12]@latest` | `devex upgrade` (`mise upgrade`) | `mise` tool (`pipx:aider-chat`) |
 | Goose | `mise aqua:aaif-goose/goose@1.61.1` | `brew block-goose-cli` | not packaged | `devex upgrade` (`mise upgrade`) / `brew upgrade` | `mise` tool or Homebrew formula |
 
@@ -178,7 +178,7 @@ Uninstalling an APT-backed editor removes the package, and `package-manager-apt`
 | Cursor | `apt cursor` (signed `downloads.cursor.com` repo, `amd64`/`arm64`) | Unsupported | Official signed APT repository with pinned GPG fingerprint; preseeds `cursor/add-cursor-repo=false` via `apt.debconf` | `cursor` package, `/etc/apt/sources.list.d/cursor.sources`, `/etc/apt/keyrings/cursor.gpg` (when created by DevEx) |
 | Kiro | `deb kiro` (pinned `1.4.154` `.deb`, `amd64`/`arm64`, SHA-256 verified; Ubuntu 24.04+, Debian 13+ or Linux Mint 22+) | Unsupported | No vendor apt repository; the package adds no apt source; refuses older Ubuntu and Debian releases before installing; self-updating | `kiro` package |
 | Windsurf | `apt devin-desktop` (signed `windsurf-stable.codeiumdata.com` repo, `amd64` only) | Unsupported | Renamed by the vendor to Devin Desktop; unsupported on `linux/arm64` | `devin-desktop` package, `/etc/apt/sources.list.d/windsurf.sources`, `/etc/apt/keyrings/windsurf.gpg` (when created by DevEx) |
-| Zed | `curlpipe --user` (`https://zed.dev/install.sh`) | Unsupported | Self-updating (`devex` skips); installs `~/.local/zed.app`, `~/.local/bin/zed`, and `dev.zed.Zed.desktop` | `~/.local/zed.app`, `~/.local/bin/zed`, `~/.local/share/applications/dev.zed.Zed.desktop` |
+| Zed | `curlpipe` (user scope) (`https://zed.dev/install.sh`) | Unsupported | Self-updating (`devex` skips); installs `~/.local/zed.app`, `~/.local/bin/zed`, and `dev.zed.Zed.desktop` | `~/.local/zed.app`, `~/.local/bin/zed`, `~/.local/share/applications/dev.zed.Zed.desktop` |
 
 ## AI Agent Connectors
 
@@ -203,8 +203,8 @@ Desktop GUI harnesses (`Orca`, `Superset`, `Conductor`, `cmux`) declare `desktop
 | Harness | Linux | macOS | Windows | Notes |
 | --- | --- | --- | --- | --- |
 | Orca | `deb orca-ide` (Debian/Ubuntu `amd64`/`arm64`, SHA-256 pinned) | `brew --cask stablyai/orca/orca` | `winget StablyAI.Orca` | Graphical desktop; self-updating (`devex` skips) |
-| Herdr | `curlpipe --user` (`https://herdr.dev/install.sh`) | `brew herdr` | `mise herdr@latest` | Headless-capable Rust TUI + Unix-socket daemon; script verifies release SHA-256; self-updating (`herdr update`) |
-| T3 Code | `curlpipe --user` (`https://t3.codes/install.sh`); background service via `t3 service install` | `brew --cask t3-code` | `winget T3Tools.T3Code` | Self-updating; script verifies `SHA256SUMS`; uninstall runs `t3 uninstall --yes`, which keeps `~/.t3/userdata` and `service.env` |
+| Herdr | `curlpipe` (user scope) (`https://herdr.dev/install.sh`) | `brew herdr` | `mise herdr@latest` | Headless-capable Rust TUI + Unix-socket daemon; script verifies release SHA-256; self-updating (`herdr update`) |
+| T3 Code | `curlpipe` (user scope) (`https://t3.codes/install.sh`); background service via `t3 service install` | `brew --cask t3-code` | `winget T3Tools.T3Code` | Self-updating; script verifies `SHA256SUMS`; uninstall runs `t3 uninstall --yes`, which keeps `~/.t3/userdata` and `service.env` |
 | Conductor | Unsupported on Linux (skipped cleanly) | `brew --cask conductor` | Unsupported | macOS desktop app; self-updating |
 | Claude Squad | Pinned GitHub release tarball (`amd64`/`arm64`, SHA-256 verified) + `/usr/local/bin/cs` link | `brew claude-squad` | Unsupported | Requires `tmux`, `git`, and `GitHub CLI` |
 | Superset | `deb superset` (Debian/Ubuntu `amd64` only, SHA-256 pinned) | `brew --cask paradev` | Unsupported | Rebranded to Paradev; graphical desktop; self-updating; requires `git` |

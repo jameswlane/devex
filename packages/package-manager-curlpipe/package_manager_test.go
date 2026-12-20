@@ -68,7 +68,7 @@ var _ = Describe("Curlpipe Package Manager", func() {
 			req := sdktest.NewRequest(sdk.CommandInstall).
 				Items(
 					sdk.PackagesItem{ID: "https://get.docker.com", Packages: []string{"https://get.docker.com"}},
-					sdk.PackagesItem{ID: "https://claude.ai/install.sh", Packages: []string{"https://claude.ai/install.sh"}, Options: map[string]any{"user": true}},
+					sdk.PackagesItem{ID: "https://claude.ai/install.sh", Packages: []string{"https://claude.ai/install.sh"}},
 					sdk.PackagesItem{ID: "https://tailscale.com/install.sh", Packages: []string{"https://tailscale.com/install.sh"}},
 				).
 				DryRun(true).
@@ -85,10 +85,64 @@ var _ = Describe("Curlpipe Package Manager", func() {
 			Expect(desc.Validate()).To(Succeed())
 			Expect(desc.Actions).To(HaveLen(3))
 			Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
-			Expect(desc.Actions[1].Scope).To(Equal(sdk.ScopeUser))
+			Expect(desc.Actions[1].Scope).To(Equal(sdk.ScopeSystem))
 			Expect(desc.Actions[2].Scope).To(Equal(sdk.ScopeSystem))
 			Expect(recorder.Calls("curl")).To(BeEmpty())
 			Expect(recorder.Calls("bash")).To(BeEmpty())
+		})
+
+		// The CLI picks the plugin's privilege from the request scope alone,
+		// so only that scope may run a script as the invoking user (#1004).
+		Context("when choosing user scope", func() {
+			const url = "https://claude.ai/install.sh"
+
+			describeScopes := func(req sdk.Request) []sdk.OperationScope {
+				desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				scopes := make([]sdk.OperationScope, 0, len(desc.Actions))
+				for _, action := range desc.Actions {
+					scopes = append(scopes, action.Scope)
+				}
+				return scopes
+			}
+
+			It("runs at user scope when the request scope is user", func() {
+				req := sdktest.NewRequest(sdk.CommandInstall).
+					Scope("user").
+					Item(sdk.PackagesItem{ID: url, Packages: []string{url}}).
+					Build()
+				Expect(describeScopes(req)).To(Equal([]sdk.OperationScope{sdk.ScopeUser}))
+				Expect(sdk.PluginOperationPrivilege(plugin.Info(), req)).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeUser}))
+			})
+
+			It("rejects a user item option instead of running it under sudo", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "curl", "bash")
+				req := sdktest.NewRequest(sdk.CommandInstall).
+					Item(sdk.PackagesItem{ID: url, Packages: []string{url}, Options: map[string]any{"user": true}}).
+					Build()
+				_, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+				Expect(err).To(MatchError(ContainSubstring("set scope: user on the install option")))
+				_, err = sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).To(MatchError(ContainSubstring("set scope: user on the install option")))
+				Expect(recorder.Calls("curl")).To(BeEmpty())
+				Expect(recorder.Calls("bash")).To(BeEmpty())
+			})
+
+			It("leaves user out of the settings and item schemas, so the CLI rejects it", func() {
+				doc := plugin.Schema()
+				props := doc["properties"].(map[string]any)
+				for _, section := range []string{"settings", "item"} {
+					schema := props[section].(map[string]any)
+					Expect(schema).To(HaveKeyWithValue("additionalProperties", false), section)
+					Expect(schema["properties"]).NotTo(HaveKey("user"), section)
+				}
+			})
+
+			It("does not document a user flag", func() {
+				for _, command := range plugin.Info().Commands {
+					Expect(command.Flags).NotTo(HaveKey("user"), command.Name)
+				}
+			})
 		})
 
 		It("returns per-item not_installed for is-installed with exit 0", func() {

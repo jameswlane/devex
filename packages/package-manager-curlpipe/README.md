@@ -80,12 +80,12 @@ validates the block against the schema before anything runs:
 ```yaml
 plugins:
   package-manager-curlpipe:
-    verification_policy: required
-    user: true
+    dry_run: true
 ```
 
 `scope: user` on the catalog install option runs the install as the invoking user without
-`sudo`. Other installs run as root: on Linux, `devex install` in a terminal asks for your
+`sudo`. It is the only way to choose user scope: DevEx runs the plugin with the privilege
+that scope selects, and the plugin has no `user` setting or item field. Other installs run as root: on Linux, `devex install` in a terminal asks for your
 `sudo` password once before it starts, and macOS shows its own administrator prompt.
 
 `url`, `signature_url`, and the `packages` and `id` an item without a `url` is

@@ -48,7 +48,7 @@ var _ = Describe("Unattended curlpipe execution", func() {
 		const url = "https://claude.ai/install.sh"
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Scope("user").
-			Item(sdk.PackagesItem{ID: url, Packages: []string{url}, Options: map[string]any{"user": true}}).
+			Item(sdk.PackagesItem{ID: url, Packages: []string{url}}).
 			Build()
 		_, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
