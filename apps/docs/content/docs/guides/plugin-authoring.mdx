@@ -73,10 +73,10 @@ For `batch-install`, the CLI (`installers.ProviderBatchPath`, used by `apps/cli/
 
 1. **`batch-install` + `"item"` schema + `add-repository` (`sdk.CommandAddRepository`)**: when some apps in the run must install per app, one `add-repository` call writes every app's package sources first, then one combined `install` call runs (sent `skip_update: true` when the package lists are usable) — today: `apt`.
 2. **`batch-install` + `"item"` schema**: one combined structured `install` call (`mise`, `brew`, `npm`, `pnpm`).
-3. **`batch-install` without the `"item"` schema**: one combined `install` of package names, only when the run has no scheduling barrier; only apps at the first eligible app's install scope join it, and apps at other scopes install on their own (`flatpak`).
+3. **`batch-install` without the `"item"` schema**: one combined `install` of package names, only when the run has no scheduling barrier (`flatpak`).
 4. **No `batch-install`**: every app installs on its own (`curlpipe`, `deb`, `appimage`, and all other plugins).
 
-If a provider's plugin is not installed yet, the CLI installs it first to read its `--plugin-info` manifest, so the first run batches the same way later runs do. Per-app eligibility rules (pre-install hooks, run conflicts, and unfinished in-run dependencies) still apply.
+In all three batched paths, only apps at the first eligible app's install scope join the combined `install` (which is sent that scope), and apps at other scopes install on their own. If a provider's plugin is not installed yet, the CLI installs it first to read its `--plugin-info` manifest, so the first run batches the same way later runs do. Per-app eligibility rules (pre-install hooks, run conflicts, and unfinished in-run dependencies) still apply.
 
 ### Repository manifest (`metadata.yaml`)
 
@@ -523,7 +523,7 @@ install:
       packages: [package-manager-mise, ensure-installed]
 ```
 
-Batching a structured provider (`apps/cli/internal/tui/manager_batch.go`) requires declaring `batch-install` (`sdk.CapabilityBatchInstall`) in `sdk.PluginInfo`. When batching two or more apps for such a provider, DevEx treats a qualifying bootstrap app as already satisfied **without calling `ensure-installed` first**, so the provider's batched `install` handler must ensure its own underlying tool is available before installing items. A bootstrap app only qualifies if it uses `provider: plugin` with `package-manager-<provider> ensure-installed`, meets its `system_requirements`, and declares no `depends_on` or `hooks.pre_install` (at either app or option level). Likewise, candidate apps only join the combined batch when they have no `hooks.pre_install` (app or option level), no `conflicts` with another app in the run, and no other unfinished in-run `depends_on` prerequisites; apps that do not qualify fall back to per-app scheduling.
+Batching a structured provider (`apps/cli/internal/tui/manager_batch.go`) requires declaring `batch-install` (`sdk.CapabilityBatchInstall`) in `sdk.PluginInfo`. When batching two or more apps for such a provider, DevEx treats a qualifying bootstrap app as already satisfied **without calling `ensure-installed` first**, so the provider's batched `install` handler must ensure its own underlying tool is available before installing items. A bootstrap app only qualifies if it uses `provider: plugin` with `package-manager-<provider> ensure-installed`, meets its `system_requirements`, and declares no `depends_on` or `hooks.pre_install` (at either app or option level). Likewise, candidate apps only join the combined batch when they have no `hooks.pre_install` (app or option level), no `conflicts` with another app in the run, no other unfinished in-run `depends_on` prerequisites, and the same install scope as the first eligible app; apps that do not qualify fall back to per-app scheduling.
 
 ## Testing with `sdktest`
 
