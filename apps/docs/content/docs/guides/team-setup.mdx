@@ -43,7 +43,6 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
     
     # Create directory structure
     mkdir -p configs/{shared,projects,roles}
-    mkdir -p templates
     mkdir -p scripts
     ```
   </Step>
@@ -51,62 +50,38 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
   <Step>
     ### Define Base Configuration
     
-    Create a shared base configuration that all team members will use:
+    Create a shared base configuration that all team members will use. `devex install --config` reads an `applications:` list. Each entry is either a catalog application name (see `devex list available`) or a full application definition:
     
     ```yaml
     # configs/shared/applications.yaml
     applications:
-      development:
-        - name: git
-          description: "Version control system"
-          default: true
-          
-        - name: docker
-          description: "Container platform"
-          default: true
-          
-        - name: vscode
-          description: "Team standard editor"
-          default: true
-          hooks:
-            post_install:
-              - shell: "code --install-extension ms-vscode.vscode-typescript-next"
-              - shell: "code --install-extension esbenp.prettier-vscode"
-              - shell: "code --install-extension bradlc.vscode-tailwindcss"
+      - git
+      - Docker
+      - Visual Studio Code
     ```
   </Step>
   
   <Step>
     ### Create Role-Based Configurations
     
-    Define specific tools for different team roles:
+    Define specific tools for different team roles. A definition with an `install:` list replaces the catalog entry of the same name, so you can pin a version or add a tool the catalog doesn't ship:
     
     <Tabs items={['Frontend Team', 'Backend Team', 'DevOps Team', 'QA Team']}>
       <Tab value="Frontend Team">
         ```yaml
         # configs/roles/frontend.yaml
         applications:
-          development:
-            - name: node
-              install:
-                - provider: mise
-                  mise:
-                    tools:
-                      - tool: node
-                        version: lts
-              default: true
-              
-            - name: pnpm
-              description: "Fast package manager"
-              default: true
-              
-            - name: chrome
-              description: "Primary browser for testing"
-              default: true
-              
-            - name: firefox
-              description: "Cross-browser testing"
-              default: false
+          - name: node
+            description: "Node.js LTS through mise"
+            install:
+              - provider: mise
+                mise:
+                  tools:
+                    - tool: node
+                      version: lts
+          - pnpm
+          - Google Chrome
+          - Firefox Developer Edition
         ```
       </Tab>
       
@@ -114,31 +89,17 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
         ```yaml
         # configs/roles/backend.yaml
         applications:
-          development:
-            - name: python
-              install:
-                - provider: mise
-                  mise:
-                    tools:
-                      - tool: python
-                        version: "3.11"
-              default: true
-              
-            - name: go
-              install:
-                - provider: mise
-                  mise:
-                    tools:
-                      - tool: go
-                        version: latest
-              default: true
-              
-          databases:
-            - name: postgresql
-              default: true
-              
-            - name: redis
-              default: true
+          - name: python
+            description: "Python 3.11 through mise"
+            install:
+              - provider: mise
+                mise:
+                  tools:
+                    - tool: python
+                      version: "3.11"
+          - Go
+          - PostgreSQL
+          - Redis
         ```
       </Tab>
       
@@ -146,18 +107,30 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
         ```yaml
         # configs/roles/devops.yaml
         applications:
-          development:
-            - name: kubectl
-              default: true
-              
-            - name: helm
-              default: true
-              
-            - name: terraform
-              default: true
-              
-            - name: ansible
-              default: true
+          - name: kubectl
+            description: "Kubernetes CLI"
+            install:
+              - provider: mise
+                mise:
+                  tools:
+                    - tool: kubectl
+                      version: latest
+          - name: helm
+            description: "Kubernetes package manager"
+            install:
+              - provider: mise
+                mise:
+                  tools:
+                    - tool: helm
+                      version: latest
+          - name: terraform
+            description: "Infrastructure as code"
+            install:
+              - provider: mise
+                mise:
+                  tools:
+                    - tool: terraform
+                      version: latest
         ```
       </Tab>
       
@@ -165,18 +138,9 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
         ```yaml
         # configs/roles/qa.yaml
         applications:
-          development:
-            - name: playwright
-              default: true
-              
-            - name: selenium
-              default: true
-              
-            - name: postman
-              default: true
-              
-            - name: jmeter
-              default: false
+          - Node.js
+          - Google Chrome
+          - Firefox Developer Edition
         ```
       </Tab>
     </Tabs>
@@ -188,86 +152,57 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
     Create configurations for specific projects:
     
     ```yaml
-    # configs/projects/mobile-app.yaml
+    # configs/projects/api-service.yaml
     applications:
-      development:
-        - name: react-native-cli
-          default: true
-          
-        - name: android-studio
-          default: true
-          desktop_environments: ['all']
-          
-        - name: xcode
-          default: true
-          install:
-            - provider: mas
-              platforms: [macos]
-              mas:
-                packages: ["497799835"]
+      - Go
+      - PostgreSQL
+      - Redis
+      - Docker
     ```
   </Step>
 </Steps>
+
+<Callout type="info">
+Check a file before you share it: `devex install --config <file> --dry-run` prints the plan and exits non-zero when the file is malformed or names an application DevEx can't find.
+</Callout>
 
 ## Implementation Strategies
 
 ### Option 1: Shared Configuration Repository
 
-Best for teams that want centralized control:
+Best for teams that want centralized control. Each developer clones the repository and installs the shared file plus the file for their role:
 
 ```bash
 # Team members clone the shared config
-git clone https://github.com/yourcompany/devex-config.git ~/.devex
+git clone https://github.com/yourcompany/devex-config.git ~/team-devex-config
 
-# Install DevEx with team configuration
-devex install
+# Install the shared tools, then the role's tools
+devex install --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive
+devex install --config ~/team-devex-config/configs/roles/frontend.yaml --non-interactive
 
 # Stay updated with team changes
-cd ~/.devex && git pull
+git -C ~/team-devex-config pull
+devex install --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive
 devex upgrade --non-interactive
 ```
 
-### Option 2: Configuration Templates
+### Option 2: Team Configuration Layer
 
-Best for teams that want flexibility with standards:
+Best for teams that want shared defaults with personal overrides. DevEx merges three configuration layers: built-in defaults, team configuration, and your user configuration, with user settings winning. The team layer lives in the `team` directory under your DevEx configuration directory, or in `$DEVEX_TEAM_CONFIG_DIR`, and has the same layout as a user configuration directory:
 
 ```bash
-# Create team template
-devex template create --name company-standard \
-  --from-config configs/shared/applications.yaml
+# A maintainer creates the team layer from their own configuration and pushes it to a repository
+devex config team init --from-user
 
-# Team members use template
-devex template apply company-standard
+# Team members pull the team layer from that repository
+devex config team sync https://github.com/yourcompany/devex-team-config.git
 
-# Customize per developer needs
-devex install --categories "Optional Apps"
+# Check which files each layer contributes
+devex config team status
+devex config inheritance
 ```
 
-### Option 3: Layered Configuration
-
-Best for complex organizations with multiple teams:
-
-```yaml
-# ~/.devex/config-layers.yaml
-layers:
-  - name: "company-base"
-    source: "https://github.com/company/devex-base"
-    priority: 10
-    
-  - name: "team-frontend"
-    source: "https://github.com/company/devex-frontend"
-    priority: 20
-    condition: "team == 'frontend'"
-    
-  - name: "project-mobile"
-    source: "https://github.com/company/devex-mobile"
-    priority: 30
-    condition: "project == 'mobile-app'"
-    
-  - name: "personal"
-    source: "~/.devex/personal.yaml"
-    priority: 100
-```
+The same team directory can hold an organization `policy.yaml` that allows or denies applications, install methods and sources. See [Organization Installation Policies](/docs/guides/security#organization-installation-policies).
 
 ## Onboarding Automation
 
@@ -293,8 +228,8 @@ fi
 
 # Clone team configuration
 echo "⚙️ Setting up team configuration..."
-if [ ! -d ~/.devex ]; then
-  git clone https://github.com/yourcompany/devex-config.git ~/.devex
+if [ ! -d ~/team-devex-config ]; then
+  git clone https://github.com/yourcompany/devex-config.git ~/team-devex-config
 fi
 
 # Set up user-specific configuration
@@ -309,8 +244,8 @@ devex plugin run tool-git identity set --name="$fullname" --email="$email"
 
 # Apply team configuration
 echo "🔧 Installing team tools..."
-devex install --config ~/.devex/configs/shared/applications.yaml
-devex install --config ~/.devex/configs/roles/${team}.yaml
+devex install --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive
+devex install --config ~/team-devex-config/configs/roles/${team}.yaml --non-interactive
 
 # Set up SSH key
 if [ ! -f ~/.ssh/id_ed25519 ]; then
@@ -332,7 +267,7 @@ Configure DevEx for GitHub Codespaces:
 {
   "name": "Team Development Environment",
   "image": "mcr.microsoft.com/devcontainers/universal:latest",
-  "postCreateCommand": "curl -fsSL https://get.devex.sh/install | bash && devex install --config .devcontainer/devex.yaml",
+  "postCreateCommand": "curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup && ~/.local/bin/devex install --config .devcontainer/devex.yaml --non-interactive",
   "customizations": {
     "vscode": {
       "extensions": [
@@ -347,23 +282,20 @@ Configure DevEx for GitHub Codespaces:
 ```yaml
 # .devcontainer/devex.yaml
 applications:
-  development:
-    - name: node
-      default: true
-      install:
-        - provider: mise
-          mise:
-            tools:
-              - tool: node
-                version: lts
-    - name: python
-      default: true
-      install:
-        - provider: mise
-          mise:
-            tools:
-              - tool: python
-                version: "3.11"
+  - name: node
+    install:
+      - provider: mise
+        mise:
+          tools:
+            - tool: node
+              version: lts
+  - name: python
+    install:
+      - provider: mise
+        mise:
+          tools:
+            - tool: python
+              version: "3.11"
 ```
 
 ## CI/CD Integration
@@ -388,18 +320,19 @@ jobs:
       
       - name: Install DevEx
         run: |
-          # Install DevEx with version pinning for CI reproducibility
-          curl -fsSL https://get.devex.sh/install | bash
-        
-      - name: Validate Configuration
+          # Set DEVEX_VERSION (for example "0.90.18") to pin a release; unset installs the latest.
+          set -euo pipefail
+          curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Validate team configuration files
         run: |
-          echo "$HOME/.local/share/devex/bin" >> $GITHUB_PATH
-          devex config validate configs/shared/applications.yaml
-          devex config validate configs/roles/
-          
-      - name: Test Installation (Dry Run)
-        run: |
-          devex install --config configs/shared/applications.yaml --dry-run
+          # A dry run fails on a malformed file or an unknown application
+          set -euo pipefail
+          for file in configs/shared/*.yaml configs/roles/*.yaml configs/projects/*.yaml; do
+            echo "Checking $file"
+            devex install --config "$file" --dry-run --non-interactive
+          done
 ```
 
 ### Docker Development Environment
@@ -439,70 +372,31 @@ WORKDIR /home/developer
 5. **Code Quality**: Enforce code formatting and linting
 </Callout>
 
-Example standards file:
+Write these standards into the role files: pin versions in `mise` definitions, as in [Version Conflicts](#common-team-challenges), and list the linters, scanners and test tools each role needs.
+
+### Organization Policy
+
+Enforce rules for every team member with an organization `policy.yaml`. DevEx reads `/etc/devex/policy.yaml` when it exists, and otherwise `policy.yaml` in the team configuration directory, so a synced team layer can carry it:
 
 ```yaml
-# configs/standards.yaml
-standards:
-  programming_languages:
-    node:
-      version: "18.17.0"  # LTS version
-      package_manager: "pnpm"
-      
-    python:
-      version: "3.11.5"
-      package_manager: "pip"
-      virtual_env: "venv"
-      
-  code_quality:
-    linters:
-      - eslint
-      - pylint
-      - golangci-lint
-      
-    formatters:
-      - prettier
-      - black
-      - gofmt
-      
-  security:
-    scanners:
-      - snyk
-      - bandit
-      - gosec
-      
-  testing:
-    frameworks:
-      - jest
-      - pytest
-      - go-test
+# policy.yaml in the team configuration directory
+version: "2026.12.1"
+name: yourcompany-engineering
+applications:
+  deny: ["Firefox Developer Edition"]
+install_methods:
+  deny: ["curlpipe"]
 ```
 
-### Role-Based Access Control
+```bash
+# Show the active policy and its SHA-256 digest
+devex policy show
 
-Control access to different tools based on team roles:
-
-```yaml
-# configs/access-control.yaml
-roles:
-  junior_developer:
-    allowed_categories:
-      - development
-      - editors
-    restricted_tools:
-      - kubernetes-cli
-      - terraform
-      
-  senior_developer:
-    allowed_categories: ["all"]
-    
-  devops_engineer:
-    allowed_categories: ["all"]
-    required_tools:
-      - kubectl
-      - terraform
-      - ansible
+# The JSON plan reports a policy_denied error for anything the policy blocks
+devex install --config configs/roles/frontend.yaml --dry-run --format json --non-interactive
 ```
+
+See [Organization Installation Policies](/docs/guides/security#organization-installation-policies) for every rule, including sources, privilege scope and plan approvals.
 
 ## Monitoring and Compliance
 
@@ -523,12 +417,13 @@ devex inventory --check
 Manage updates across the team:
 
 ```bash
-# Check for updates
-devex update check --all
+# Preview package metadata refreshes and upgrades for configured applications
+devex update --dry-run
+devex upgrade --dry-run
 
-# Staged rollout
-devex update apply --group beta-testers
-devex update apply --group all --after-validation
+# Apply them
+devex update --non-interactive
+devex upgrade --non-interactive
 ```
 
 ## Troubleshooting Team Issues
@@ -587,14 +482,13 @@ devex update apply --group all --after-validation
     
     **Solution**:
     ```bash
-    # Configure proxy
+    # DevEx and the package managers it runs read the standard proxy variables
     export https_proxy=http://proxy.company.com:8080
-    devex config set proxy.https "$https_proxy"
-    
-    # Use internal mirrors
-    devex config set mirrors.npm "https://npm.company.com"
-    devex config set mirrors.python "https://pypi.company.com"
+    export http_proxy=http://proxy.company.com:8080
+    devex install --config configs/shared/applications.yaml --non-interactive
     ```
+
+    Point npm, pip and other language tools at internal mirrors in their own configuration files (`.npmrc`, `pip.conf`).
   </Tab>
   
   <Tab value="Permission Problems">
@@ -602,12 +496,11 @@ devex update apply --group all --after-validation
     
     **Solution**:
     ```bash
-    # Use user-space installations
-    devex config set install.prefer_user_space true
-    
-    # Or request admin privileges
-    devex install --request-admin --reason "Team development setup"
+    # Install through a user-space channel such as mise instead of the system package manager
+    devex install Node.js --channel mise --non-interactive
     ```
+
+    Applications that only ship system packages still need `sudo`. An organization policy can cap the privilege scope with `privilege.max_scope: user`.
   </Tab>
 </Tabs>
 
@@ -624,18 +517,19 @@ Create team-specific DevEx commands:
 case "$1" in
   "sync")
     echo "🔄 Syncing with team configuration..."
-    cd ~/.devex && git pull
+    git -C ~/team-devex-config pull
+    devex install --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive
     devex upgrade --non-interactive
     ;;
   "status")
     echo "📊 Team environment status:"
-    devex status
+    devex status --all
     devex inventory --check
     ;;
   "reset")
     echo "🔄 Resetting to team defaults..."
-    devex uninstall --all --confirm
-    devex install --config ~/.devex/configs/shared/applications.yaml
+    devex uninstall --all
+    devex install --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive
     ;;
 esac
 ```
@@ -654,13 +548,6 @@ webhook_url="https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK"
 curl -X POST -H 'Content-type: application/json' \
   --data "{\"text\":\"🔧 $USER updated their development environment\"}" \
   $webhook_url
-```
-
-#### Jira Integration
-
-```bash
-# Link environment setup to Jira tickets
-devex install --ticket PROJ-123 --comment "Setting up environment for new feature"
 ```
 
 ## Best Practices for Teams
@@ -698,7 +585,7 @@ git merge add-new-tool
 
 # 4. Team updates their environments
 # Automated notification sent to team
-# Team members run: devex team sync
+# Team members run: scripts/team-commands.sh sync
 ```
 
 ## Measuring Success
