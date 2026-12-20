@@ -699,6 +699,26 @@ esac
 				Expect(upgradeCalls()).To(BeEmpty())
 			})
 
+			It("probes a relative MISE_GLOBAL_CONFIG_FILE from the project, not the root", func() {
+				GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", "mise.toml")
+				target := filepath.Join(project, ".mise", "config.toml")
+				projectFiles := configs(pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}, pin{target, []string{"node"}})
+				fakeMise(map[string]string{
+					// From the root, a relative path names a file mise doesn't find.
+					"mise.toml|" + rootLs:            "[]",
+					"mise.toml|config ls --json":     projectFiles,
+					userGlobal + "|" + rootLs:        configs(pin{userGlobal, []string{"go"}}),
+					userGlobal + "|config ls --json": projectFiles,
+					target + "|" + rootLs:            configs(pin{target, []string{"node"}}),
+					target + "|config ls --json":     configs(pin{target, []string{"node"}}, pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}),
+				})
+
+				resp, err := upgrade(target)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+				Expect(upgradeCalls()).To(Equal([]string{"mise.toml|upgrade --no-global go"}))
+			})
+
 			It("keeps the user's global file masked when the in-project write target doesn't pin the tool", func() {
 				target := filepath.Join(project, ".mise", "config.toml")
 				fakeMise(map[string]string{

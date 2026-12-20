@@ -278,11 +278,19 @@ func (m *MisePlugin) projectUpgradeEnv(ctx context.Context, settings MiseSetting
 		return nil, nil
 	}
 	root := []string{"-C", outsideProjectDir()}
-	userGlobal, err := m.configFiles(ctx, settings, nil, root...)
+	// mise resolves a relative global path from its working directory, so
+	// pin it to the project's before probing from the root.
+	var userEnv []string
+	if path := globalConfigPath(settings); path != "" {
+		if abs, err := filepath.Abs(path); err == nil {
+			userEnv = []string{"MISE_GLOBAL_CONFIG_FILE=" + abs}
+		}
+	}
+	userGlobal, err := m.configFiles(ctx, settings, userEnv, root...)
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := m.configFiles(ctx, settings, nil)
+	loaded, err := m.configFiles(ctx, settings, userEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +324,7 @@ func (m *MisePlugin) projectUpgradeEnv(ctx context.Context, settings MiseSetting
 		}
 		for _, key := range keys {
 			if len(lookupListedEntries(pins, key)) > 0 {
-				return nil, fmt.Errorf("project upgrade of %s would change global mise config: mise reads write_targets.tools %s as project config, and keeping it out would expose your global config %s instead: move one of them out of %s", key, target.Path, g.Path, projectRoot(target.Path))
+				return nil, fmt.Errorf("project upgrade of %s would change global mise config: mise reads write_targets.tools %s as project config, and keeping it out would expose your global config %s instead: move write_targets.tools where mise doesn't read it as project config, such as ~/.config/mise/conf.d", key, target.Path, g.Path)
 			}
 		}
 		return nil, nil
