@@ -1006,6 +1006,11 @@ func findMiseShimsWithNPM() []string {
 	shimsDirs := miseShimDirs(runtime.GOOS, os.Getenv, home)
 	for _, dir := range shimsDirs {
 		if hasExecutable(dir, "npm") {
+			// Keep the mise PATH already has, as the mise provider does;
+			// look in its install dirs only when PATH has none yet.
+			if _, err := exec.LookPath("mise"); err == nil {
+				return []string{dir}
+			}
 			return append([]string{dir}, miseBinDirs(runtime.GOOS, os.Getenv, home)...)
 		}
 	}

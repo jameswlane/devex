@@ -802,6 +802,21 @@ var _ = Describe("package-manager-npm", func() {
 				Expect(exec.LookPath("mise")).To(Equal(filepath.Join(miseDir, "mise")))
 			})
 
+			It("keeps the mise already on PATH ahead of an old one in ~/.local/bin", func() {
+				home := GinkgoT().TempDir()
+				GinkgoT().Setenv("HOME", home)
+				writeNPM(shimDir, "exit 0")
+				Expect(os.WriteFile(filepath.Join(systemDir, "mise"), []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
+				oldDir := filepath.Join(home, ".local", "bin")
+				Expect(os.MkdirAll(oldDir, 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(oldDir, "mise"), []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
+
+				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dirs).To(Equal([]string{shimDir}))
+				Expect(exec.LookPath("mise")).To(Equal(filepath.Join(systemDir, "mise")))
+			})
+
 			It("keeps the system npm when mise's shim has no Node.js version here", func() {
 				writeNPM(shimDir, `echo "mise ERROR No version is set for shim: npm" >&2; exit 1`)
 
