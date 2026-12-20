@@ -217,7 +217,7 @@ var _ = Describe("Global Git identity and settings", func() {
 	It("treats a value from an included global file as set", func() {
 		extra := filepath.Join(filepath.Dir(global), "extra")
 		Expect(os.WriteFile(extra, []byte("[alias]\n sw = switch --detach\n[pull]\n rebase = true\n"), 0600)).To(Succeed())
-		included := "[include]\n path = " + filepath.ToSlash(extra) + "\n"
+		included := "[include]\n path = extra\n"
 		write(included)
 		req := sdktest.NewRequest("setup").Settings(map[string]any{"aliases": map[string]string{"sw": "switch"}, "settings": map[string]any{"pull": map[string]any{"rebase": false}}}).Build()
 		resp, err := run(req)
