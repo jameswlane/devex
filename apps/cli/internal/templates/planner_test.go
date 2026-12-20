@@ -942,6 +942,65 @@ var _ = Describe("Template Runtime Planner", func() {
 		}}))
 	})
 
+	It("does not require inputs that only an omitted optional app step uses", func() {
+		spec := templates.TemplateSpec{
+			SchemaVersion: templates.TemplateSchemaVersion,
+			ID:            "optional-ref-input",
+			Name:          "Optional Ref Input",
+			Version:       "1.0.0",
+			Inputs: map[string]templates.TemplateInput{
+				"docker_label": {Type: "text", Required: true},
+			},
+			Lifecycle: map[templates.LifecycleAction][]templates.TemplateStepSpec{
+				templates.LifecycleInstall: {
+					{
+						ID:    "catalog-step",
+						Order: 5,
+						App: &templates.TemplateAppAction{
+							Ref:      "Docker",
+							Optional: true,
+							Metadata: map[string]any{"label": "{{ inputs.docker_label }}"},
+						},
+					},
+					{
+						ID:     "fallback-step",
+						Order:  10,
+						Plugin: &templates.TemplatePluginAction{Name: "package-manager-docker", Command: "ensure-installed"},
+					},
+				},
+			},
+		}
+		path := writeSpec(tempDir, spec)
+		nonInteractive := templates.PlanOptions{
+			Action:       templates.LifecycleInstall,
+			InputOptions: templates.InputResolverOptions{NonInteractive: true},
+		}
+
+		unsupported := templates.TemplatePlanner{
+			Manager: manager,
+			AppResolver: testAppResolver{apps: map[string]*types.AppConfig{
+				"Docker": {BaseConfig: types.BaseConfig{Name: "Docker", Category: "Development Tools"}},
+			}},
+		}
+		plan, err := unsupported.Plan(context.Background(), path, nonInteractive)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(plan)).To(Equal([]string{"fallback-step"}))
+		Expect(plan.Inputs).NotTo(HaveKey("docker_label"))
+
+		supported := templates.TemplatePlanner{
+			Manager: manager,
+			AppResolver: testAppResolver{apps: map[string]*types.AppConfig{
+				"Docker": {
+					BaseConfig:     types.BaseConfig{Name: "Docker", Category: "Development Tools"},
+					InstallMethod:  "apt",
+					InstallCommand: "docker.io",
+				},
+			}},
+		}
+		_, err = supported.Plan(context.Background(), path, nonInteractive)
+		Expect(err).To(MatchError(ContainSubstring("docker_label")))
+	})
+
 	It("rejects app optional without ref during validation", func() {
 		spec := templates.TemplateSpec{
 			SchemaVersion: templates.TemplateSchemaVersion,
