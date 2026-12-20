@@ -163,7 +163,7 @@ var _ = Describe("MCP executor", func() {
 		Expect(names).To(Equal([]string{"PostgreSQL", "Docker"}))
 	})
 
-	It("plans Docker last when no plugin manifest declares a provider (#865)", func() {
+	It("refuses to plan removal when no plugin manifest declares a provider", func() {
 		DeferCleanup(providers.PinForTesting())
 		track("Docker", types.InstallOption{Provider: types.InstallMethodPlugin, Config: map[string]any{
 			"packages": []string{"package-manager-docker", "ensure-installed"},
@@ -176,12 +176,8 @@ var _ = Describe("MCP executor", func() {
 
 		targets, err := executor.PlanUninstall(ctx, []string{"Docker", "PostgreSQL"}, mcpserver.UninstallOptions{})
 
-		Expect(err).NotTo(HaveOccurred())
-		names := make([]string, 0, len(targets))
-		for _, target := range targets {
-			names = append(names, target.Name)
-		}
-		Expect(names).To(Equal([]string{"PostgreSQL", "Docker"}))
+		Expect(err).To(MatchError(ContainSubstring("devex plugin update package-manager-docker")))
+		Expect(targets).To(BeEmpty())
 	})
 
 	It("keeps Docker while a tracked container with only a name row still uses it (#862)", func() {

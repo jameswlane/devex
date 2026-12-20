@@ -158,6 +158,9 @@ func (e *mcpExecutor) resolveTrackedUninstall(settings config.CrossPlatformSetti
 	if err != nil {
 		return uninstallResolution{}, err
 	}
+	if err := validateExplicitRemoval(app); err != nil {
+		return uninstallResolution{}, err
+	}
 	resolution := uninstallResolution{app: app}
 	kept := func(remove bool) string {
 		if remove {
@@ -267,7 +270,11 @@ func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.Uninsta
 	// MCP skips eager plugin bootstrap, so package-manager installers exist
 	// only after this, even when uninstall is the first mutation.
 	for _, target := range targets {
-		if providers.Policy(target.Method).ScriptDownload {
+		policy := providers.Policy(target.Method)
+		if !policy.Known {
+			return nil, providers.MissingPolicyError(target.Method)
+		}
+		if policy.ScriptDownload {
 			continue
 		}
 		provider, err := e.plugins(ctx)

@@ -63,7 +63,7 @@ Each command can declare a `Privilege` (`sdk.ScopeUser` or `sdk.ScopeSystem`) an
 
 #### Catalog policy
 
-Declare optional `catalog` fields in `metadata.yaml` and set `PluginInfo.Catalog` with `sdk.CatalogFromMetadata` on the embedded file. The registry publishes them under `supports.catalog` for offline planning and cross-platform validation. The installed declaration takes precedence as a unit.
+Declare `catalog: {}` for default behavior or specify `catalog` fields in `metadata.yaml` and set `PluginInfo.Catalog` with `sdk.CatalogFromMetadata` on the embedded file. The registry publishes them under `supports.catalog` for offline planning and cross-platform validation. The installed declaration takes precedence as a unit. If an installed plugin omits the declaration, DevEx blocks removal and warns during configuration validation. A planned update or upgrade can refresh the plugin when downloads are allowed.
 
 ```yaml
 catalog:

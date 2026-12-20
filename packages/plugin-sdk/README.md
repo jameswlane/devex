@@ -110,13 +110,14 @@ Download-verifying plugins read a catalog item's structured `verification` field
 
 ### Catalog policy
 
-Embed the plugin’s `metadata.yaml` and set `PluginInfo.Catalog` to `sdk.CatalogFromMetadata(data)`. The registry publishes the same optional block as `supports.catalog`. This lets a host plan an operation even when the provider runs on another OS.
+Embed the plugin’s `metadata.yaml` and set `PluginInfo.Catalog` to `sdk.CatalogFromMetadata(data)`. The registry publishes the same block as `supports.catalog` so hosts can plan operations across platforms. Declare `catalog: {}` for default behavior. An omitted declaration leaves policy unknown.
 
 | Field under `catalog` | Meaning |
 | --- | --- |
 | `aliases`, `verb`, `default_remote` | Additional executable spellings, a launch verb, and the remote omitted from package identifiers |
 | `flags`, `values`, `short`, `choices` | Boolean flags, value flags, short-to-long spellings and permitted values keyed by flag |
-| `selector`, `query_uninstall` | Preserve the identifying option for queries and removal, or use the uninstall identifier for a file install |
+| `selector`, `scope_option`, `target_option` | Propagate a package kind, map an option to the protocol scope, or identify a target without overriding explicit removal commands |
+| `query_uninstall` | Use the uninstall identifier for a file install |
 | `structured`, `upgrade_item` | Send a raw install item even for plain packages, or forward provider fields for upgrade |
 | `maintenance` | Safe operations. Use `update` for metadata only and `upgrade` for selected packages only |
 | `refresh_pin`, `require_url` | Upgrade from the current channel pin, or require a download URL |

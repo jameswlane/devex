@@ -64,4 +64,4 @@ catalog:
   verb: "run"
   values: ["--name", "--restart", "-p", "--port", "-e", "--env", "-v", "--volume"]
   flags: ["-d", "--detach"]
-  selector: "--name"
+  target_option: "--name"

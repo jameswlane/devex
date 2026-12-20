@@ -65,6 +65,9 @@ func (a AppConfig) IsHookDrivenCurlpipe() bool {
 
 // Validate checks the validity of the AppConfig structure.
 func (a *AppConfig) Validate() error {
+	if a.InstallMethod != "" && !providers.Policy(a.InstallMethod).Known {
+		return providers.MissingPolicyError(a.InstallMethod)
+	}
 	if len(a.Packages) > 0 || len(a.Options) > 0 {
 		if _, err := ResolvePackageInstall(a.InstallMethod, a.InstallCommand, a.Packages, a.Options); err != nil {
 			return err

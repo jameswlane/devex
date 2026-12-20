@@ -226,12 +226,11 @@ var _ = Describe("Provider requirements (#862)", func() {
 			Expect(out.String()).To(ContainSubstring("mise is still used to install Node.js"))
 		})
 
-		It("removes Docker after PostgreSQL in one run with no plugin metadata", func() {
+		It("refuses to preview removal when provider metadata is unavailable", func() {
 			DeferCleanup(providers.PinForTesting())
-			Expect(run(true, "--apps", "Docker,PostgreSQL")).To(Succeed(), out.String())
-			text := out.String()
-			Expect(text).To(ContainSubstring("Would uninstall Docker"))
-			Expect(strings.Index(text, "Would uninstall PostgreSQL")).To(BeNumerically("<", strings.Index(text, "Would uninstall Docker")), text)
+			Expect(run(true, "--apps", "Docker,PostgreSQL")).To(MatchError(ContainSubstring("plugin_unavailable")))
+			Expect(out.String()).To(ContainSubstring("Would not remove PostgreSQL"))
+			Expect(out.String()).NotTo(ContainSubstring("Would uninstall"))
 		})
 
 		It("removes Docker after PostgreSQL when both go in one command", func() {
@@ -272,14 +271,14 @@ var _ = Describe("Provider requirements (#862)", func() {
 			Expect(installer.calls).To(HaveLen(1), "only the container removal ran: %v", installer.calls)
 		})
 
-		It("keeps Docker when a selected untracked container fails to uninstall with no plugin metadata", func() {
+		It("keeps Docker and makes no removal calls without provider metadata", func() {
 			DeferCleanup(providers.PinForTesting())
 			Expect(repo.DeleteApp("PostgreSQL")).To(Succeed())
 			installer := &containerFailingInstaller{}
 			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return installer }))
 			Expect(run(false, "--apps", "Docker,PostgreSQL", "--keep-config", "--keep-data")).To(HaveOccurred())
 			Expect(out.String()).To(ContainSubstring("Docker is still used to install PostgreSQL"), out.String())
-			Expect(installer.calls).To(HaveLen(1), "only the container removal ran: %v", installer.calls)
+			Expect(installer.calls).To(BeEmpty())
 		})
 	})
 })

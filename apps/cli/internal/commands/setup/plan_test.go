@@ -178,7 +178,7 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 	})
 
 	It("uses the setup platform, list refresh and preview verb of a third-party provider", func() {
-		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Plugin: "package-manager-other", Platforms: []string{"linux"}, Roles: []string{"system-packages"}, Catalog: sdk.CatalogPolicy{SetupPlatforms: []string{"ubuntu"}, RefreshLists: true, Verb: "launch"}}))
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Plugin: "package-manager-other", Platforms: []string{"linux"}, Roles: []string{"system-packages"}, CatalogKnown: true, Catalog: sdk.CatalogPolicy{SetupPlatforms: []string{"ubuntu"}, RefreshLists: true, Verb: "launch"}}))
 		Expect(DetectRequiredPlugins(model.system.detectedPlatform)).To(ContainElement("package-manager-other"))
 		app := aptDefault("example")
 		app.Install[0].Provider = "other"

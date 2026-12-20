@@ -83,7 +83,11 @@ func Eligible(plugin string, req sdk.Request) (Manager, bool) {
 	if !ok || req.Command != sdk.CommandInstall || len(req.Items) == 0 {
 		return Manager{}, false
 	}
-	classifier := providers.Policy(name).Retry
+	policy := providers.Policy(name)
+	if !policy.Known {
+		return Manager{}, false
+	}
+	classifier := policy.Retry
 	entry, ok := managers[classifier]
 	if !ok {
 		return Manager{}, false

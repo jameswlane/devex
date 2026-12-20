@@ -13,6 +13,18 @@ import (
 )
 
 var _ = Describe("Structured package identity in status checks", func() {
+	It("omits optional diagnostics for absent plugins and plugins without query commands", func() {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"present": {}}))
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+			Fail("unexpected query")
+			return sdk.Response{}, nil
+		}))
+		for _, method := range []string{"missing", "present"} {
+			app := types.AppConfig{InstallMethod: method, Packages: []string{"tool"}}
+			Expect(status.CheckRepositoryStatus(context.Background(), &app)).To(BeEmpty())
+			Expect(status.CheckSecurityAndUpdates(context.Background(), &app)).To(BeEmpty())
+		}
+	})
 	It("queries the resolved package name instead of display name for repository and security checks", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		var calls []string

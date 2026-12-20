@@ -213,7 +213,7 @@ func (a AppConfig) PackageQueryCommand() string {
 		return a.WithKindSelector(a.InstallCommand)
 	}
 	args := append([]string{}, a.Packages...)
-	if providers.Policy(a.InstallMethod).Selector != "" {
+	if kindOption(providers.Policy(a.InstallMethod)) != "" {
 		// Keep zypper's package or pattern selection, which names what to
 		// query, and winget's scope, which checks at the scope that installed.
 		if request, err := ResolvePackageInstall(a.InstallMethod, "", a.Packages, a.Options); err == nil {
@@ -232,7 +232,7 @@ func (a AppConfig) PackageQueryCommand() string {
 // string that does not select a kind itself, so query and removal act on the
 // same kind that installation chose: Zypper's --type or winget's --scope.
 func (a AppConfig) WithKindSelector(command string) string {
-	if providers.Policy(a.InstallMethod).Selector == "" || strings.TrimSpace(command) == "" {
+	if kindOption(providers.Policy(a.InstallMethod)) == "" || strings.TrimSpace(command) == "" {
 		return command
 	}
 	tokens, err := splitPackageCommand(command)
@@ -252,17 +252,27 @@ func (a AppConfig) WithKindSelector(command string) string {
 	return command + " " + selector
 }
 
+// A query target such as a container name never overrides an explicit
+// uninstall operand. Only a kind or installation scope carries over.
+func kindOption(policy providers.CatalogDeclaration) string {
+	if policy.ScopeOption != "" {
+		return policy.ScopeOption
+	}
+	return policy.Selector
+}
+
 // kindSelector returns the last kind selection in tokens, normalized to one
 // token, or "" when there is none.
 func kindSelector(method string, tokens []string) string {
 	policy := providers.Policy(method)
+	kind := kindOption(policy)
 	selector := ""
 	for i, token := range tokens {
 		name, value, inline := strings.Cut(token, "=")
 		if long := policy.Short[name]; long != "" {
 			name = long
 		}
-		if name == "" || name != policy.Selector {
+		if name == "" || name != kind {
 			continue
 		}
 		if inline {

@@ -60,6 +60,9 @@ func removeInstalledApplication(cmd *cobra.Command, name string, settings config
 		}
 	}
 	if dryRun {
+		if err := validateExplicitRemoval(app.ToLegacyAppConfig()); err != nil {
+			return true, err
+		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Would remove application '%s'\n", app.Name)
 		return true, nil
 	}

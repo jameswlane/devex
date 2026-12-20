@@ -113,6 +113,8 @@ export const releasePayloadSchema = z.object({
 				resource: z.string().max(128).optional(),
 				script_download: z.boolean().optional(),
 				selector: z.string().max(128).optional(),
+				scope_option: z.string().max(128).optional(),
+				target_option: z.string().max(128).optional(),
 				short: z.record(z.string(), z.string()).optional(),
 				upgrade_item: z.boolean().optional(),
 				values: z.array(z.string().max(128)).max(100).optional(),

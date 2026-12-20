@@ -375,37 +375,27 @@ func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	if err != nil {
 		return nil, err
 	}
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "remove"),
-			})
-		}
-		return results, nil
-	}
-
 	for i, pkg := range packages {
 		packages[i], err = p.packageName(ctx, pkg)
 		if err != nil {
 			return nil, err
 		}
 	}
-	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packages, ", ")), 50)
-	fmt.Printf("Removing packages: %s\n", strings.Join(packages, ", "))
+	status, action := sdk.StatusPlanned, "remove"
+	if !cc.Options.DryRun {
+		cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packages, ", ")), 50)
+		fmt.Printf("Removing packages: %s\n", strings.Join(packages, ", "))
 
-	if err := p.run(ctx, sdk.CommandUninstall, append([]string{"--erase"}, packages...)...); err != nil {
-		return nil, err
+		if err := p.run(ctx, sdk.CommandUninstall, append([]string{"--erase"}, packages...)...); err != nil {
+			return nil, err
+		}
+		status, action = sdk.StatusRemoved, "removed"
 	}
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusRemoved,
-			Changes: packageChanges(item.effectivePackages(), "removed"),
-		})
+		count := len(item.effectivePackages())
+		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Changes: packageChanges(packages[:count], action)})
+		packages = packages[count:]
 	}
 	return results, nil
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -24,6 +25,17 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(os.MkdirAll(filepath.Dir(path), 0750)).To(Succeed())
 		Expect(os.WriteFile(path, []byte(content), 0600)).To(Succeed())
 	}
+	It("warns when catalog metadata cannot establish script platform and download requirements", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "curlpipe", Plugin: "package-manager-curlpipe", Platforms: []string{"linux", "windows"}}))
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "tool.yaml")
+		write(path, "name: tool\ndescription: Tool\ninstall:\n  - provider: curlpipe\n    platforms: [linux, windows]\n    scope: invalid\n    hooks:\n      post_install:\n        - shell: echo ready\n")
+		result, err := config.ValidateConfig(context.Background(), settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(ContainElement(And(HaveField("Severity", config.SeverityWarning), HaveField("Message", ContainSubstring("devex plugin update package-manager-curlpipe")))))
+		Expect(result.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring("Unsupported scope"))))
+		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Message", ContainSubstring("Packages or download URL is required"))))
+	})
 	It("reports unknown nested and top-level application fields with source locations", func() {
 		path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "docker.yaml")
 		write(path, "name: docker\ndescription: Docker\nextra_field: [git]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    typo: true\n    apt:\n      packages: [docker]\n")

@@ -43,13 +43,13 @@ func detectPackageManager(p *platform.DetectionResult) string {
 	for _, id := range append([]string{p.Distribution}, p.DistributionLike...) {
 		for _, name := range candidates {
 			provider, _ := providers.Lookup(name)
-			if provider.Catalog.Dependents && slices.Contains(provider.Distributions, id) {
+			if provider.CatalogKnown && provider.Catalog.Dependents && slices.Contains(provider.Distributions, id) {
 				return name
 			}
 		}
 	}
 	for _, name := range candidates {
-		if providers.Policy(name).Dependents {
+		if policy := providers.Policy(name); policy.Known && policy.Dependents {
 			if _, err := exec.LookPath(name); err == nil {
 				return name
 			}

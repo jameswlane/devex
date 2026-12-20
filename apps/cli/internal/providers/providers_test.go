@@ -26,6 +26,18 @@ func manifest(name, kind string, platforms []string, provides, roles, requires [
 }
 
 var _ = Describe("Providers from plugin manifests (#865)", func() {
+	It("distinguishes a legacy executable from one that explicitly declares defaults", func() {
+		meta := manifest("package-manager-other", "package-manager", []string{"linux"}, []string{"other"}, nil, nil)
+		remote := meta
+		remote.Supports.Catalog = &sdk.CatalogPolicy{ScriptDownload: true}
+		index := map[string]sdk.PluginMetadata{remote.Name: remote}
+		legacy := providers.Build(index, map[string]sdk.PluginMetadata{meta.Name: meta})["other"]
+		Expect(legacy.CatalogKnown).To(BeFalse())
+		meta.Catalog = &sdk.CatalogPolicy{}
+		current := providers.Build(index, map[string]sdk.PluginMetadata{meta.Name: meta})["other"]
+		Expect(current.CatalogKnown).To(BeTrue())
+		Expect(current.Catalog.ScriptDownload).To(BeFalse())
+	})
 	It("reads catalog policy before download and respects installed overrides", func() {
 		remote := manifest("package-manager-other", "package-manager", []string{"linux"}, []string{"other"}, nil, nil)
 		remote.Supports.Catalog = &sdk.CatalogPolicy{Maintenance: []string{"update"}}

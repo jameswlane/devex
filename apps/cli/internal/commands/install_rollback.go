@@ -47,7 +47,8 @@ func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compen
 		return fmt.Errorf("unsupported batch compensation %q", c.Kind)
 	}
 	method, ok := strings.CutPrefix(c.Request.Plugin, providers.PluginPrefix)
-	if !ok || !providers.Policy(method).Reversible {
+	policy := providers.Policy(method)
+	if !ok || !policy.Known || !policy.Reversible {
 		return fmt.Errorf("cannot reverse %s", c.Request.Plugin)
 	}
 	installer := getBatchRollbackInstaller(ctx, method)

@@ -23,7 +23,7 @@ var _ = Describe("Third-party catalog policy", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 	})
 	pin := func(policy sdk.CatalogPolicy) {
-		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Plugin: "package-manager-other", Platforms: []string{"linux"}, Roles: []string{"system-packages"}, Distributions: []string{"demo"}, Catalog: policy}))
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Plugin: "package-manager-other", Platforms: []string{"linux"}, Roles: []string{"system-packages"}, Distributions: []string{"demo"}, CatalogKnown: true, Catalog: policy}))
 	}
 	app := func(config map[string]any) types.CrossPlatformApp {
 		return types.CrossPlatformApp{Name: "example", Install: []types.InstallOption{{Provider: "other", Platforms: []string{"linux"}, Config: config}}}
@@ -73,6 +73,34 @@ var _ = Describe("Third-party catalog policy", func() {
 		pin(sdk.CatalogPolicy{Structured: true})
 		opt := app(map[string]any{"packages": []string{"tool"}}).SelectedOption()
 		Expect(opt.UsesStructuredItem(nil)).To(BeTrue())
+	})
+	It("refuses removal without a policy even when an uninstall command is present", func() {
+		DeferCleanup(providers.PinForTesting())
+		cfg := types.AppConfig{BaseConfig: types.BaseConfig{Name: "tool"}, InstallMethod: "curlpipe"}
+		Expect(validateExplicitRemoval(cfg)).To(MatchError(ContainSubstring("devex plugin update package-manager-curlpipe")))
+		cfg.UninstallCommand = "remove-tool"
+		_, err := uninstallConfiguredApplication(context.Background(), cfg, &mcpRecordingInstaller{}, nil, false)
+		Expect(err).To(MatchError(ContainSubstring("plugin_unavailable")))
+	})
+	It("reports missing metadata for hook-only definitions instead of a missing command", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "curlpipe"}))
+		cfg := types.AppConfig{BaseConfig: types.BaseConfig{Name: "tool"}, InstallMethod: "curlpipe", PostInstall: []types.InstallCommand{{Shell: "echo ready"}}}
+		Expect(cfg.Validate()).To(MatchError(ContainSubstring("missing catalog metadata")))
+	})
+	It("keeps an explicit container name separate from the query target", func() {
+		cfg := types.AppConfig{InstallMethod: "docker", InstallCommand: "docker run --name pg16 postgres", UninstallCommand: "pg-old"}
+		Expect(cfg.WithKindSelector(cfg.UninstallCommand)).To(Equal("pg-old"))
+	})
+	It("maps a custom scope and drops unrelated installation flags", func() {
+		pin(sdk.CatalogPolicy{Maintenance: []string{"upgrade"}, ScopeOption: "--level", Values: []string{"--level"}, Flags: []string{"--fast"}})
+		cfg := app(map[string]any{"packages": []string{"tool"}, "options": map[string]any{"flags": []string{"--level=machine", "--fast"}}})
+		ops, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{cfg})
+		Expect(failures).To(BeEmpty())
+		Expect(ops).To(HaveLen(1))
+		req, err := maintenanceRequest(ops[0])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Options.Scope).To(Equal("machine"))
+		Expect(ops[0].packages).To(Equal([]string{"tool"}))
 	})
 	It("requires explicit removal for script downloads", func() {
 		pin(sdk.CatalogPolicy{ScriptDownload: true})

@@ -22,7 +22,7 @@ func DetectRequiredPlugins(plat platform.DetectionResult) []string {
 	var selected providers.Provider
 	for _, name := range providers.WithRole("system-packages") {
 		p, ok := providers.Lookup(name)
-		if ok && target != "" && p.Supports(family) && slices.Contains(p.Catalog.SetupPlatforms, target) && (selected.Plugin == "" || p.Priority < selected.Priority) {
+		if ok && p.CatalogKnown && target != "" && p.Supports(family) && slices.Contains(p.Catalog.SetupPlatforms, target) && (selected.Plugin == "" || p.Priority < selected.Priority) {
 			selected = p
 		}
 	}

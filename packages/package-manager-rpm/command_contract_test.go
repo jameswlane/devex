@@ -116,6 +116,16 @@ var _ = Describe("RPM command contracts", func() {
 		expectNoNativeCalls()
 	})
 
+	It("previews the resolved name without erasing an RPM", func() {
+		args := []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", "testdata/git.rpm"}
+		recorder.Script("rpm", args, sdktest.Response{Stdout: "git"})
+		req := rpmReq(sdk.CommandUninstall, "testdata/git.rpm")
+		req.Options.DryRun = true
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Changes[0].Name).To(Equal("git"))
+		Expect(recorder.Calls("rpm")).To(Equal([]sdktest.Call{{Args: args}}))
+	})
 	It("resolves file identity without elevation before querying or erasing by name", func() {
 		recorder.Script("rpm", []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", "testdata/git.rpm"}, sdktest.Response{Stdout: "git"})
 		for _, command := range []string{sdk.CommandIsInstalled, sdk.CommandUninstall} {

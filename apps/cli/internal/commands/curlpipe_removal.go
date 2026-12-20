@@ -29,7 +29,11 @@ func setCurlpipeRemovalOSForTesting(goos string) func() {
 // with no uninstall_command: neither has a package to remove, and falling back
 // to the install command would run the installer again.
 func validateExplicitRemoval(app types.AppConfig) error {
-	if (providers.Policy(app.InstallMethod).ScriptDownload || app.InstallMethod == "script" || app.InstallMethod == types.InstallMethodPlugin) && strings.TrimSpace(app.UninstallCommand) == "" {
+	policy := providers.Policy(app.InstallMethod)
+	if !policy.Known {
+		return providers.MissingPolicyError(app.InstallMethod)
+	}
+	if (policy.ScriptDownload || app.InstallMethod == "script" || app.InstallMethod == types.InstallMethodPlugin) && strings.TrimSpace(app.UninstallCommand) == "" {
 		return &sdk.ManualRemovalRequiredError{Applications: []string{app.Name}}
 	}
 	return nil

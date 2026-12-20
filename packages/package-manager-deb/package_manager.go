@@ -578,14 +578,18 @@ func (d *DebInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		allInstalled := true
+		var data []byte
 		var version string
 		for _, pkg := range item.effectivePackages() {
-			installed, v, err := d.packageState(ctx, pkg)
+			installed, v, residual, err := d.queryPackageState(ctx, pkg)
 			if len(item.effectivePackages()) == 1 {
 				version = v
 			}
 			if err != nil {
 				return results, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
+			}
+			if residual {
+				data = []byte(`{"residual":true}`)
 			}
 			if installed {
 				d.logger.Success("Package %s is installed", pkg)
@@ -602,6 +606,7 @@ func (d *DebInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 			status = sdk.StatusNotInstalled
 		}
 		results = append(results, sdk.Result{
+			Data:   data,
 			Item:   item.itemID(),
 			Status: status, Version: version,
 		})
@@ -712,15 +717,28 @@ func (d *DebInstaller) isPackageInstalled(packageName string) (bool, error) {
 }
 
 func (d *DebInstaller) packageState(ctx context.Context, packageName string) (bool, string, error) {
+	installed, version, _, err := d.queryPackageState(ctx, packageName)
+	return installed, version, err
+}
+
+// A successful query with no installed record still describes existing dpkg
+// state. Only exit 1 establishes absence for automatic compensation.
+func (d *DebInstaller) queryPackageState(ctx context.Context, packageName string) (installed bool, version string, residual bool, err error) {
 	output, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-W", "-f=${Status}\t${Version}", packageName)
 	if err != nil {
 		if dpkgPackageAbsent(err) {
-			return false, "", nil
+			return false, "", false, nil
 		}
-		return false, "", fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
+		return false, "", false, fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
 	}
-	status, version, _ := strings.Cut(output, "\t")
-	return strings.Contains(status, "install ok installed"), strings.TrimSpace(version), nil
+	for _, line := range strings.Split(output, "\n") {
+		status, v, _ := strings.Cut(line, "\t")
+		fields := strings.Fields(status)
+		if len(fields) == 3 && fields[2] == "installed" {
+			return true, strings.TrimSpace(v), false, nil
+		}
+	}
+	return false, "", true, nil
 }
 
 func dpkgPackageAbsent(err error) bool {

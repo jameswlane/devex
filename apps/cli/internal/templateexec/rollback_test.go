@@ -181,17 +181,23 @@ var _ = Describe("Lifecycle compensation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal("later edit"))
 	})
-	DescribeTable("requires an explicit provider result before authorizing removal", func(status sdk.ResultStatus, kind string) {
-		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Catalog: sdk.CatalogPolicy{Reversible: true}}))
+	DescribeTable("requires an explicit provider result before authorizing removal", func(status sdk.ResultStatus, data, kind string) {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Reversible: true}}))
 		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
 			Expect(provider).To(Equal("other"))
 			Expect(req.Command).To(Equal(sdk.CommandIsInstalled))
-			return sdk.Response{Results: []sdk.Result{{Item: "git", Status: status}}}, nil
+			return sdk.Response{Results: []sdk.Result{{Item: "git", Status: status, Data: []byte(data)}}}, nil
 		}))
 		comp, err := (templateexec.PluginStepExecutor{}).PrepareCompensation(context.Background(), templates.PlannedStep{ID: "package", Request: templates.ExecutionRequest{Plugin: "package-manager-other", Command: "install", Args: []string{"git"}}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(comp.Kind).To(Equal(kind))
-	}, Entry("installed", sdk.StatusInstalled, "noop"), Entry("absent", sdk.StatusNotInstalled, "package-remove"), Entry("query fails", sdk.StatusFailed, "manual"), Entry("ambiguous", sdk.StatusPlanned, "manual"))
+	},
+		Entry("installed", sdk.StatusInstalled, "", "noop"),
+		Entry("absent", sdk.StatusNotInstalled, "", "package-remove"),
+		Entry("residual state", sdk.StatusNotInstalled, `{"residual":true}`, "manual"),
+		Entry("query fails", sdk.StatusFailed, "", "manual"),
+		Entry("ambiguous", sdk.StatusPlanned, "", "manual"),
+	)
 
 	It("removes only directories created by the step and preserves later user files", func() {
 		dir := GinkgoT().TempDir()
@@ -331,6 +337,7 @@ var _ = Describe("Lifecycle compensation", func() {
 	})
 
 	It("rejects packages-only catalog overrides in both planning and execution when the plugin advertises item", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "custompkg", CatalogKnown: true}))
 		recorder := &schemaAdvertisingPluginExecutor{installed: map[string]sdk.PluginMetadata{
 			"package-manager-custompkg": {PluginInfo: sdk.PluginInfo{Schemas: []string{"item"}}},
 		}}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,7 @@ func NewNixflakePlugin() *NixflakePlugin {
 	// Every operation acts on the invoking user's profile or flake and must never elevate.
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-nixflake",
 		Version:     version,
@@ -668,3 +670,6 @@ func (p *NixflakePlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext
 func main() {
 	sdk.Serve(NewNixflakePlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

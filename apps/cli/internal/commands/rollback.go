@@ -264,8 +264,12 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	if _, ok := providers.Lookup(app.InstallMethod); !ok || app.IsHookDrivenCurlpipe() {
 		return fmt.Errorf("unsupported install method: %s", app.InstallMethod)
 	}
+	if !providers.Policy(app.InstallMethod).Known {
+		return providers.MissingPolicyError(app.InstallMethod)
+	}
 	if dryRun {
-		fmt.Fprintf(out, "Would reinstall %s: %s%s install %s (privileges determined by plugin)\n", appName, providers.PluginPrefix, app.InstallMethod, strings.Join(app.Packages, " "))
+		operation := strings.Join(append([]string{providers.PluginPrefix + app.InstallMethod, "install"}, app.Packages...), " ")
+		fmt.Fprintf(out, "Would reinstall %s: %s (privileges determined by plugin)\n", appName, operation)
 		if restoreConfig {
 			fmt.Fprintf(out, "Would restore configuration from %s\n", selectedBackup.BackupPath)
 		}

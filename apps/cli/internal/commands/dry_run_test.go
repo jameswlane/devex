@@ -270,6 +270,14 @@ var _ = Describe("Mutation-free command previews", func() {
 		assertUnchanged(before)
 	})
 
+	It("prints a single space before the rollback privilege note without packages", func() {
+		backup := filepath.Join(devexpaths.ForHome(home).Backups(), "nginx_20261030_120000")
+		Expect(os.MkdirAll(backup, 0o700)).To(Succeed())
+		settings.Terminal.Utilities = append(settings.Terminal.Utilities, types.CrossPlatformApp{Name: "nginx", Install: []types.InstallOption{{Provider: "curlpipe", Config: map[string]any{"url": "https://example.org/install.sh"}}}})
+		Expect(repo.Repository.AddApp("nginx")).To(Succeed())
+		Expect(execute("rollback", "--dry-run", "--app", "nginx")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("package-manager-curlpipe install (privileges determined by plugin)"))
+	})
 	It("previews rollback before confirmation, package installation, file restoration and service restart", func() {
 		backup := filepath.Join(devexpaths.ForHome(home).Backups(), "nginx_20261030_120000")
 		Expect(os.MkdirAll(backup, 0o700)).To(Succeed())

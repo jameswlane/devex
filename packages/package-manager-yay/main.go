@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -54,6 +55,7 @@ type YayPlugin struct {
 func NewYayPlugin() *YayPlugin {
 	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-yay",
 		Version:     version,
@@ -534,3 +536,6 @@ func (p *YayPlugin) runYay(ctx context.Context, builds bool, args ...string) err
 func main() {
 	sdk.Serve(NewYayPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

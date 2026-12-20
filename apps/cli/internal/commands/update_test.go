@@ -24,15 +24,18 @@ import (
 
 type maintenanceRecorder struct {
 	unsafe     bool
+	legacy     bool
 	calls      []string
 	items      []json.RawMessage
 	fail       string
 	unattended bool
 }
 
-func (r *maintenanceRecorder) EnsurePluginWithContext(_ context.Context, name string) (sdk.PluginMetadata, error) {
+func (r *maintenanceRecorder) EnsureMaintenancePlugin(_ context.Context, name string) (sdk.PluginMetadata, error) {
 	info := sdk.PluginInfo{Name: name, APIVersion: sdk.APIVersion, Commands: []sdk.PluginCommand{{Name: "update"}, {Name: "upgrade"}}}
-	if !r.unsafe {
+	if r.unsafe {
+		info.Catalog = &sdk.CatalogPolicy{}
+	} else if !r.legacy {
 		info.Catalog = &sdk.CatalogPolicy{Maintenance: []string{"update", "upgrade"}}
 	}
 	return sdk.PluginMetadata{PluginInfo: info}, nil
@@ -70,7 +73,7 @@ type managerAdapter struct {
 	manager *sdk.ExecutableManager
 }
 
-func (a managerAdapter) EnsurePluginWithContext(ctx context.Context, name string) (sdk.PluginMetadata, error) {
+func (a managerAdapter) EnsureMaintenancePlugin(ctx context.Context, name string) (sdk.PluginMetadata, error) {
 	return a.manager.ListPluginsWithContext(ctx)[name], nil
 }
 
@@ -174,6 +177,11 @@ var _ = Describe("Package maintenance commands", func() {
 		Expect(run("upgrade", "Git", "--dry-run")).To(Succeed())
 		Expect(out.String()).To(ContainSubstring(`devex-plugin-package-manager-apt "upgrade" "git"`))
 		Expect(initialized).To(BeZero())
+		Expect(recorder.calls).To(BeEmpty())
+	})
+	It("reports how to update a maintenance plugin still missing catalog metadata", func() {
+		recorder.legacy = true
+		Expect(run("upgrade", "Git")).To(MatchError(ContainSubstring("devex plugin update package-manager-apt")))
 		Expect(recorder.calls).To(BeEmpty())
 	})
 	It("refuses an installed plugin that has the command but lacks the advertised safety guarantee", func() {

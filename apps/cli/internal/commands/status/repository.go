@@ -37,14 +37,7 @@ func packageDiagnostics(ctx context.Context, app *types.AppConfig, command strin
 	if app == nil || app.InstallMethod == "" || app.InstallMethod == "script" || app.InstallMethod == types.InstallMethodPlugin {
 		return nil
 	}
-	info, err := installers.ProviderPluginInfo(ctx, app.InstallMethod)
-	if err != nil {
-		return []string{fmt.Sprintf("%s unavailable: %v", command, err)}
-	}
-	if !info.HasCommand(command) {
-		return nil
-	}
-	messages, err := installers.PackageQuery(ctx, app.InstallMethod, command, statusPackageName(app))
+	messages, err := installers.InstalledPackageQuery(ctx, app.InstallMethod, command, statusPackageName(app))
 	if err != nil {
 		return []string{fmt.Sprintf("%s failed: %v", command, err)}
 	}

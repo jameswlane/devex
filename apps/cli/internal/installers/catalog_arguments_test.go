@@ -20,7 +20,7 @@ import (
 var _ = Describe("Catalog package arguments", func() {
 	DescribeTable("uses the same identifiers for install, remove and discovery",
 		func(method, command string, want []string) {
-			DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{Name: "cargo", Catalog: sdk.CatalogPolicy{Flags: []string{"--locked"}}}))
+			DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{Name: "cargo", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Flags: []string{"--locked"}}}))
 			DeferCleanup(SetProviderPluginInfoForTesting(testhelper.FirstPartyBatchManifests()))
 			packages, err := catalogPackageArguments(method, command)
 			Expect(err).NotTo(HaveOccurred())

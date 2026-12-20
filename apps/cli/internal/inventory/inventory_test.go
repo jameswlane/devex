@@ -325,6 +325,7 @@ var _ = Describe("Inventory", func() {
 			DeferCleanup(providers.PinForTesting(provider))
 			build(app)
 			Expect(queried).To(BeEmpty())
+			provider.CatalogKnown = true
 			provider.Catalog.Inventory = true
 			DeferCleanup(providers.PinForTesting(provider))
 			Expect(build(app).State).To(Equal("installed"))
@@ -406,7 +407,7 @@ var _ = Describe("Inventory", func() {
 var _ = Describe("NativeQuery", func() {
 	It("queries a third-party provider and distinguishes absent, installed and unknown", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
-		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Catalog: sdk.CatalogPolicy{Inventory: true}}))
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Inventory: true}}))
 		result := sdk.Result{Item: "pkg", Status: sdk.StatusInstalled, Version: "3.1"}
 		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, name string, req sdk.Request) (sdk.Response, error) {
 			Expect(name).To(Equal("other"))

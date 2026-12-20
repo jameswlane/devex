@@ -26,7 +26,7 @@ import (
 )
 
 type packageMaintenanceExecutor interface {
-	EnsurePluginWithContext(context.Context, string) (sdk.PluginMetadata, error)
+	EnsureMaintenancePlugin(context.Context, string) (sdk.PluginMetadata, error)
 	RunPluginWithIO(context.Context, string, sdk.Request, sdk.OperationIO) (sdk.Response, error)
 }
 
@@ -233,8 +233,8 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			continue
 		}
 		provider, found := providers.Lookup(opt.Provider)
-		if !found {
-			failures = append(failures, fmt.Errorf("%s: plugin_unavailable: no manifest for provider %q", app.Name, opt.Provider))
+		if !found || (!provider.CatalogKnown && len(provider.Catalog.Maintenance) == 0) {
+			failures = append(failures, fmt.Errorf("%s: %w", app.Name, providers.MissingPolicyError(opt.Provider)))
 			continue
 		}
 		policy := provider.Catalog
@@ -313,9 +313,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		scope := ""
 		if key.scope != "" {
 			args = append(args, key.scope)
-			if strings.HasPrefix(key.scope, "--scope=") {
-				scope = strings.TrimPrefix(key.scope, "--scope=")
-			}
+			_, scope, _ = strings.Cut(key.scope, "=")
 		}
 		var pkgs []string
 		seen := map[string]bool{}
@@ -342,14 +340,17 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 // confirm that the operation is safe for the requested scope.
 func checkedMaintenanceRequest(ctx context.Context, executor packageMaintenanceExecutor, op packageMaintenanceOperation) (sdk.Request, error) {
 	name := providers.PluginPrefix + op.manager
-	meta, err := executor.EnsurePluginWithContext(ctx, name)
+	meta, err := executor.EnsureMaintenancePlugin(ctx, name)
 	if err != nil {
 		return sdk.Request{}, fmt.Errorf("plugin_unavailable: %s: %w", name, err)
 	}
 	if err := sdk.CheckAPIVersion(name, meta.APIVersion); err != nil {
 		return sdk.Request{}, err
 	}
-	if meta.Name != name || !meta.HasCommand(op.command) || meta.Catalog == nil || !slices.Contains(meta.Catalog.Maintenance, op.command) {
+	if meta.Catalog == nil {
+		return sdk.Request{}, providers.MissingPolicyError(op.manager)
+	}
+	if meta.Name != name || !meta.HasCommand(op.command) || !slices.Contains(meta.Catalog.Maintenance, op.command) {
 		return sdk.Request{}, fmt.Errorf("%s does not declare safe %s", name, op.command)
 	}
 	return maintenanceRequest(op)
@@ -382,36 +383,29 @@ func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
 	return req, nil
 }
 
-// maintenancePackages resolves identifiers the way installation does, from
-// install_command or from packages and options, so an upgrade targets the
-// packages that were installed. Zypper keeps its --type selection in packages,
-// which the identifier check refuses rather than upgrading a different kind of
-// package. Winget returns its --scope separately so user-scope, machine-scope,
-// and unscoped upgrades stay grouped by scope and unattended runs keep the
-// explicit scope required by the winget plugin.
+// maintenancePackages keeps the declared scope and omits install-only
+// options. A kind selection cannot be expressed by a package name alone.
 func maintenancePackages(opt types.InstallOption) ([]string, string, error) {
 	request, err := opt.ResolvePackages()
 	if err != nil {
 		return nil, "", err
 	}
-	switch providers.Policy(opt.Provider).Selector {
-	case "":
-		return request.Packages, "", nil
-	case "--scope":
-		scope := ""
-		var extra []string
-		for _, flag := range request.Options {
-			if strings.HasPrefix(flag, "--scope=") {
-				if scope != "" && scope != flag {
-					return nil, "", fmt.Errorf("conflicting --scope values %q and %q", strings.TrimPrefix(scope, "--scope="), strings.TrimPrefix(flag, "--scope="))
-				}
-				scope = flag
-			} else {
-				extra = append(extra, flag)
-			}
+	policy := providers.Policy(opt.Provider)
+	var scope string
+	for _, flag := range request.Options {
+		key, value, _ := strings.Cut(flag, "=")
+		if key == policy.Selector {
+			// A kind-specific upgrade cannot safely fall back to a package upgrade.
+			return nil, "", fmt.Errorf("unsafe package identifier: cannot upgrade with %s", key)
 		}
-		return append(extra, request.Packages...), scope, nil
-	default:
-		return append(request.Options, request.Packages...), "", nil
+		if key != policy.ScopeOption {
+			continue
+		}
+		if scope != "" && scope != flag {
+			_, previous, _ := strings.Cut(scope, "=")
+			return nil, "", fmt.Errorf("conflicting %s values %q and %q", key, previous, value)
+		}
+		scope = flag
 	}
+	return request.Packages, scope, nil
 }

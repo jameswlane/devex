@@ -29,6 +29,8 @@ type CatalogPolicy struct {
 	RequireURL         bool                `json:"require_url,omitempty" yaml:"require_url"`
 	Resource           string              `json:"resource,omitempty" yaml:"resource"`
 	ScriptDownload     bool                `json:"script_download,omitempty" yaml:"script_download"`
+	TargetOption       string              `json:"target_option,omitempty" yaml:"target_option"`
+	ScopeOption        string              `json:"scope_option,omitempty" yaml:"scope_option"`
 	Selector           string              `json:"selector,omitempty" yaml:"selector"`
 	Short              map[string]string   `json:"short,omitempty" yaml:"short"`
 	UpgradeItem        bool                `json:"upgrade_item,omitempty" yaml:"upgrade_item"`

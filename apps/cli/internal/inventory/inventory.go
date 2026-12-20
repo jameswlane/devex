@@ -177,7 +177,10 @@ func recordedDefinition(repo Reader, name string) (types.CrossPlatformApp, bool)
 	return app, true
 }
 
-func queryable(manager string) bool { return providers.Policy(manager).Inventory }
+func queryable(manager string) bool {
+	policy := providers.Policy(manager)
+	return policy.Known && policy.Inventory
+}
 
 // inspect resolves the native package identifiers of a definition and checks
 // them. It returns an error only when the context ends; every other failure
@@ -194,8 +197,8 @@ func inspect(ctx context.Context, item *Item, opt types.InstallOption, query Que
 		item.Detail = "no package recorded"
 		return nil
 	case !queryable(item.Manager):
-		if _, ok := providers.Lookup(item.Manager); !ok && item.Manager != "script" && item.Manager != types.InstallMethodPlugin {
-			item.Detail = "plugin_unavailable: no manifest for " + item.Manager
+		if !providers.Policy(item.Manager).Known {
+			item.Detail = providers.MissingPolicyError(item.Manager).Error()
 			return nil
 		}
 		item.Detail = item.Manager + " packages are not queried"

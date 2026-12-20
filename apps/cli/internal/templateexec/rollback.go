@@ -300,7 +300,9 @@ func (e PluginStepExecutor) effectivePluginSettings(pluginName string) map[strin
 
 func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templates.PlannedStep) (Compensation, error) {
 	manual := Compensation{Kind: "manual", Manual: "Inspect changes from " + step.ID + "; package dependencies, hooks and external effects require manual recovery"}
-	if !strings.HasPrefix(step.Request.Plugin, providers.PluginPrefix) || !providers.Policy(strings.TrimPrefix(step.Request.Plugin, providers.PluginPrefix)).Reversible || step.Request.Command != "install" || len(step.Request.Args) != 1 || !reversiblePackageName.MatchString(step.Request.Args[0]) {
+	provider, ok := strings.CutPrefix(step.Request.Plugin, providers.PluginPrefix)
+	policy := providers.Policy(provider)
+	if !ok || !policy.Known || !policy.Reversible || step.Request.Command != "install" || len(step.Request.Args) != 1 || !reversiblePackageName.MatchString(step.Request.Args[0]) {
 		return manual, nil
 	}
 	if types.MapHasSources(e.effectivePluginSettings(step.Request.Plugin)) {
@@ -311,7 +313,6 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 	}
 
 	// Query exact prior state; no removal is permitted on an ambiguous query.
-	provider := strings.TrimPrefix(step.Request.Plugin, providers.PluginPrefix)
 	result, err := installers.QueryPackageResult(ctx, provider, sdk.CommandIsInstalled, step.Request.Args[0])
 	if ctx.Err() != nil {
 		return Compensation{}, ctx.Err()
@@ -322,7 +323,9 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 	if result.Status == sdk.StatusInstalled {
 		return Compensation{Kind: "noop"}, nil
 	}
-	if result.Status != sdk.StatusNotInstalled {
+	// Residual state (for example, retained configuration) belongs to
+	// the user. Do not authorize removal on an ambiguous or partial result.
+	if result.Status != sdk.StatusNotInstalled || len(result.Data) > 0 {
 		return manual, nil
 	}
 	appName := ""

@@ -133,12 +133,18 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 			v.addError(filename, fmt.Sprintf("%s.platforms[%d]", field, j), err.Error(), err)
 		}
 	}
-	policy := providers.Policy(opt.Provider)
-	if policy.ScriptDownload {
-		v.validateDownloadPlatforms(opt.Provider, opt.Platforms, field, filename)
-	}
 	if opt.Scope != "" && opt.Scope != "user" {
 		v.addError(filename, field+".scope", fmt.Sprintf("Unsupported scope %q (allowed: user)", opt.Scope), nil)
+	}
+	policy := providers.Policy(opt.Provider)
+	if !policy.Known {
+		// No verdict on provider fields or hook-only options is possible until
+		// the provider declares its safety requirements.
+		v.addWarning(filename, field+".provider", providers.MissingPolicyError(opt.Provider).Error(), nil)
+		return
+	}
+	if policy.ScriptDownload {
+		v.validateDownloadPlatforms(opt.Provider, opt.Platforms, field, filename)
 	}
 	if len(opt.Packages()) > 0 || len(opt.Flags()) > 0 {
 		if _, err := opt.ResolvePackages(); err != nil {

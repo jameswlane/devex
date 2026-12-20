@@ -271,7 +271,7 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 			Expect(toolPath()).NotTo(BeAnExistingFile())
 		})
 		It("validates a foreign download provider without running the plugin", func() {
-			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "foreign", Plugin: "package-manager-foreign", Platforms: []string{target}, Catalog: sdk.CatalogPolicy{RequireURL: true}}))
+			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "foreign", Plugin: "package-manager-foreign", Platforms: []string{target}, CatalogKnown: true, Catalog: sdk.CatalogPolicy{RequireURL: true}}))
 			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
 			err := execute("mytool", "--custom", "--"+target+"-method", "foreign", "--"+target+"-package", "mytool", "--yes")
 			Expect(err).To(MatchError(ContainSubstring("foreign download URL is required")))

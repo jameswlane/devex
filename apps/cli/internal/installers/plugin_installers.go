@@ -898,9 +898,10 @@ func (p *PluginBasedInstaller) executeQuietly(pluginName string, req sdk.Request
 // ResolvePackageInstall validates and normalizes each method's flags first.
 func packageSelectors(method string, options []string) []string {
 	var selectors []string
+	policy := providers.Policy(method)
 	for _, option := range options {
 		key, _, _ := strings.Cut(option, "=")
-		if key != "" && key == providers.Policy(method).Selector {
+		if key != "" && (key == policy.Selector || key == policy.ScopeOption || key == policy.TargetOption) {
 			selectors = append(selectors, option)
 		}
 	}
@@ -994,6 +995,9 @@ func (p *PluginBasedInstaller) InstallPackages(ctx context.Context, command stri
 }
 
 func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.Repository) error {
+	if !providers.Policy(app.InstallMethod).Known {
+		return providers.MissingPolicyError(app.InstallMethod)
+	}
 	if app.IsHookDrivenCurlpipe() {
 		log.Info("Executing hook-driven curlpipe installation", "app", app.Name)
 		return nil
@@ -1166,6 +1170,10 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 		return err
 	}
 
+	// Establish the provider's safety requirements before executing any hooks.
+	if app.InstallMethod != "" && !providers.Policy(app.InstallMethod).Known {
+		return providers.MissingPolicyError(app.InstallMethod)
+	}
 	// Resolve the same configured policy used by the interactive installer.
 	validator, err := settings.GetCommandValidator()
 	if err != nil {
@@ -1341,7 +1349,29 @@ func PackageQuery(ctx context.Context, method, command, name string) ([]string, 
 	if !info.HasCommand(command) {
 		return nil, fmt.Errorf("%s does not support %s", method, command)
 	}
-	res, err := QueryPackageResult(ctx, method, command, name)
+	return packageQueryLines(ctx, method, command, name, false)
+}
+
+// InstalledPackageQuery omits optional diagnostics for absent plugins and
+// unsupported commands. Neither discovery nor execution may download plugins.
+func InstalledPackageQuery(ctx context.Context, method, command, name string) ([]string, error) {
+	providerInfoForTesting.mu.RLock()
+	infos := providerInfoForTesting.infos
+	providerInfoForTesting.mu.RUnlock()
+	var info sdk.PluginInfo
+	if infos != nil {
+		info = infos[method]
+	} else if pluginBootstrap != nil {
+		info = pluginBootstrap.InstalledPlugins(ctx)[providers.PluginPrefix+method].PluginInfo
+	}
+	if !info.HasCommand(command) {
+		return nil, nil
+	}
+	return packageQueryLines(ctx, method, command, name, true)
+}
+
+func packageQueryLines(ctx context.Context, method, command, name string, localOnly bool) ([]string, error) {
+	res, err := queryPackageResult(ctx, method, command, name, localOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -1354,6 +1384,10 @@ func PackageQuery(ctx context.Context, method, command, name string) ([]string, 
 
 // QueryPackageResult addresses the native package, not its catalog display name.
 func QueryPackageResult(ctx context.Context, method, command, name string) (sdk.Result, error) {
+	return queryPackageResult(ctx, method, command, name, false)
+}
+
+func queryPackageResult(ctx context.Context, method, command, name string, localOnly bool) (sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return sdk.Result{}, err
 	}
@@ -1369,6 +1403,8 @@ func QueryPackageResult(ctx context.Context, method, command, name string) (sdk.
 		resp, err = providerRequestRunnerForTesting(ctx, method, req)
 	case pluginBootstrap == nil:
 		return sdk.Result{}, fmt.Errorf("plugin_unavailable: cannot query %s without plugin bootstrap", method)
+	case localOnly:
+		resp, err = pluginBootstrap.RunInstalledPlugin(ctx, providers.PluginPrefix+method, req, sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr}})
 	default:
 		resp, err = pluginBootstrap.RunPluginWithIO(ctx, providers.PluginPrefix+method, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
 	}

@@ -49,6 +49,6 @@ tags:
 catalog:
   values: ["--scope"]
   choices: {"--scope": ["user", "machine"]}
-  selector: "--scope"
+  scope_option: "--scope"
   maintenance: ["update", "upgrade"]
   setup_platforms: ["windows"]

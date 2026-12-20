@@ -525,6 +525,7 @@ func (f *FlatpakInstaller) handleIsInstalled(ctx context.Context, _ *sdk.Command
 	versions := map[string]string{}
 	for _, line := range strings.Split(output, "\n") {
 		id, version, _ := strings.Cut(line, "\t")
+		id = strings.TrimSpace(id)
 		if id != "" {
 			versions[id] = strings.TrimSpace(version)
 		}

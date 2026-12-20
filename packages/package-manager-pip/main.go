@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -17,6 +19,7 @@ type PipPlugin struct {
 func NewPipPlugin() *PipPlugin {
 
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-pip",
 		Version:     version,
@@ -132,3 +135,6 @@ func (p *PipPlugin) SetLogger(logger sdk.Logger) {
 func main() {
 	sdk.Serve(NewPipPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

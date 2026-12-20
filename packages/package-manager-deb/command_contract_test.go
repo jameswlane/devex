@@ -306,6 +306,20 @@ var _ = Describe("DEB command contracts", func() {
 			assertCalls(c, true)
 		})
 		if command == sdk.CommandIsInstalled {
+			DescribeTable("distinguishes an installed package from residual dpkg state", func(status string, installed bool) {
+				recorder.Script("dpkg-query", contracts[i].argv, sdktest.Response{Stdout: status + "\t1.2.3\n"})
+				resp, err := sdktest.RunProvider(context.Background(), plugin, reqFor(command))
+				Expect(err).NotTo(HaveOccurred())
+				result := resp.Results[0]
+				if installed {
+					Expect(result.Status).To(Equal(sdk.StatusInstalled))
+					Expect(result.Version).To(Equal("1.2.3"))
+				} else {
+					Expect(result.Status).To(Equal(sdk.StatusNotInstalled))
+					Expect(result.Version).To(BeEmpty())
+					Expect(result.Data).To(MatchJSON(`{"residual":true}`))
+				}
+			}, Entry("held", "hold ok installed", true), Entry("residual state", "deinstall ok config-files", false), Entry("partial", "install ok half-installed", false))
 			It("reports dpkg-query's not-found exit status 1 as not_installed with exit 0", func() {
 				c := contracts[i]
 				recorder.Script(c.executable, c.argv, sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching example\n"})

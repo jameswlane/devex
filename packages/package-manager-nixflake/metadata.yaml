@@ -57,3 +57,4 @@ tags:
   - declarative
 # Commands are complete but not yet verified on a real system (fake-exec tests only).
 status: experimental
+catalog: {}
