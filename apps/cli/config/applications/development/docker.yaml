@@ -59,8 +59,10 @@ install:
           key_fingerprint: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
       options:
         uninstall_command: docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-  - id: apt-debian
-    provider: apt
+  # Debian shares channel "apt" with Ubuntu: selection prefers the exact
+  # distribution, so Ubuntu and its derivatives never pick this entry, and a
+  # Docker install recorded under "apt" keeps resolving on both (#1010).
+  - provider: apt
     platforms: [debian]
     official: true
     self_updating: true
