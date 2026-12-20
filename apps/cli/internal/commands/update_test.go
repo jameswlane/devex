@@ -31,11 +31,7 @@ type maintenanceRecorder struct {
 func (r *maintenanceRecorder) RunPluginWithIO(ctx context.Context, name string, req sdk.Request, _ sdk.OperationIO) (sdk.Response, error) {
 	parts := []string{name, req.Command}
 	if req.Options.Scope != "" {
-		if name == "package-manager-curlpipe" && req.Options.Scope == "user" {
-			parts = append(parts, "--user")
-		} else {
-			parts = append(parts, "--scope="+req.Options.Scope)
-		}
+		parts = append(parts, "--scope="+req.Options.Scope)
 	}
 	r.items = append(r.items, req.Items...)
 	for _, raw := range req.Items {

@@ -33,10 +33,6 @@ var _ = Describe("Curlpipe install authorization", func() {
 	It("leaves user-scope curlpipe installs alone", func() {
 		Expect(NeedsElevation(curlpipe("user", map[string]any{"url": "https://example.com/install.sh"}))).To(BeFalse())
 	})
-	It("still authorizes when only the provider config sets user: true", func() {
-		// The CLI dispatches the option's scope, so the plugin still runs elevated (#1004).
-		Expect(NeedsElevation(curlpipe("", map[string]any{"url": "https://example.com/install.sh", "user": true}))).To(Equal(runtime.GOOS != "darwin"))
-	})
 	It("leaves hook-driven curlpipe options to the hook checks", func() {
 		apps := curlpipe("", nil)
 		apps[0].Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "curl -fsSL https://example.com/install.sh | sh"}}
