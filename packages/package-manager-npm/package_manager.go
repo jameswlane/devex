@@ -769,13 +769,12 @@ func (p *NPMPlugin) checkNodeEngines(ctx context.Context, settings NPMSettings, 
 		return nil
 	}
 	node, err := semver.NewVersion(strings.TrimSpace(string(out)))
-	if err != nil {
+	if err != nil || node.Prerelease() != "" {
+		// npm compares a prerelease node by rules Masterminds does not share.
 		return nil
 	}
 	for _, item := range items {
-		if isVersionRange(item.version) {
-			// For a range the package manager picks a version whose engines
-			// match this node, so there is nothing to check up front.
+		if !namesOneVersion(item.version) {
 			continue
 		}
 		args := []string{"view", "-g", item.spec(), "engines.node", "--json"}
@@ -798,9 +797,6 @@ func (p *NPMPlugin) checkNodeEngines(ctx context.Context, settings NPMSettings, 
 		if err != nil {
 			continue
 		}
-		// npm's own engines check includes prereleases: an rc of 24.14.0
-		// does not satisfy >=24.14.0, and a nightly of 25 satisfies >=24.
-		constraint.IncludePrerelease = true
 		if constraint.Check(node) {
 			continue
 		}
@@ -814,6 +810,21 @@ func nodeEngineError(spec, want, nodePath, got string) error {
 		"%s needs Node.js %s, but the node first on PATH (%s) is %s; put a Node.js that satisfies it first on PATH (for example activate mise, which manages the Node.js DevEx installs) or upgrade that Node.js, then retry",
 		spec, want, nodePath, got,
 	)
+}
+
+// namesOneVersion reports whether a version names one release: none (latest),
+// an exact version or a dist-tag. For anything npm may read as a range, the
+// package manager picks a version whose engines match the node, so there is
+// nothing to check up front.
+func namesOneVersion(version string) bool {
+	if version == "" {
+		return true
+	}
+	if _, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v")); err == nil {
+		return true
+	}
+	_, err := semver.NewConstraint(version)
+	return err != nil
 }
 
 // enginesNodeRange reads `npm view <spec> engines.node --json`: a string for

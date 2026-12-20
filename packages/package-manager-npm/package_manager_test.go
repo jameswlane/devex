@@ -501,7 +501,6 @@ var _ = Describe("package-manager-npm", func() {
 		},
 			Entry("newer node", "v24.15.0", `">=24.14.0"`),
 			Entry("alternatives", "v22.12.0", `"^20.19.0 || >=22.12.0"`),
-			Entry("nightly of a satisfying release", "v25.0.0-nightly20260101abc", `">=24"`),
 			Entry("no engines.node", "v18.0.0", ""),
 			Entry("unreadable range", "v18.0.0", `"not a range"`),
 			Entry("several versions listed", "v18.0.0", `[">=20", ">=24.14.0"]`),
@@ -509,19 +508,21 @@ var _ = Describe("package-manager-npm", func() {
 
 		It("leaves a range to npm, which picks a version whose engines match", func() {
 			nodeIs("v22.11.0")
-			req := sdktest.NewRequest(sdk.CommandInstall).Item(NPMItem{Package: "@openchamber/web", Version: "^1"}).Build()
-			_, err := sdktest.RunProvider(context.Background(), plugin, req)
-			Expect(err).NotTo(HaveOccurred())
+			for _, version := range []string{"^1", "1.02", "1.x"} {
+				req := sdktest.NewRequest(sdk.CommandInstall).Item(NPMItem{Package: "@openchamber/web", Version: version}).Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+			}
 			for _, call := range recorder.Calls("npm") {
 				Expect(call.Args).NotTo(ContainElement("engines.node"))
 			}
 		})
 
-		It("does not count a release candidate as its release", func() {
-			nodeIs("v24.14.0-rc.1")
-			recorder.Script("npm", view, sdktest.Response{Stdout: `">=24.14.0"`})
+		It("leaves a prerelease node to npm", func() {
+			nodeIs("v24.0.0-rc.1")
+			recorder.Script("npm", view, sdktest.Response{Stdout: `">=24"`})
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
-			Expect(err).To(MatchError(ContainSubstring("is v24.14.0-rc.1")))
+			Expect(err).NotTo(HaveOccurred())
 		})
 
 		It("asks the configured registry and leaves registry errors to npm install", func() {

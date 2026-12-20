@@ -710,25 +710,19 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 		return nil
 	}
 	node, err := semver.NewVersion(strings.TrimSpace(string(out)))
-	if err != nil {
+	if err != nil || node.Prerelease() != "" {
+		// npm compares a prerelease node by rules Masterminds does not share.
 		return nil
 	}
 	for _, item := range items {
-		if isVersionRange(item.version) {
-			// For a range the package manager picks a version whose engines
-			// match this node, so there is nothing to check up front.
+		if !namesOneVersion(item.version) {
 			continue
 		}
 		args := []string{"view", item.spec(), "engines.node", "--json"}
 		if reg := strings.TrimSpace(settings.Registry); reg != "" {
 			args = append(args, "--registry", reg)
 		}
-		// Run from the home directory: pnpm add -g ignores a project's
-		// .npmrc, and view would otherwise read its registry.
-		view := sdk.NewCommandContext(ctx, "pnpm", args...)
-		view.Env = buildPNPMEnv(settings)
-		view.Dir, _ = os.UserHomeDir()
-		stdout, err := view.Output()
+		stdout, _, err := p.runPNPMOutput(ctx, settings, args...)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -744,9 +738,6 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 		if err != nil {
 			continue
 		}
-		// npm's own engines check includes prereleases: an rc of 24.14.0
-		// does not satisfy >=24.14.0, and a nightly of 25 satisfies >=24.
-		constraint.IncludePrerelease = true
 		if constraint.Check(node) {
 			continue
 		}
@@ -756,6 +747,21 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 		)
 	}
 	return nil
+}
+
+// namesOneVersion reports whether a version names one release: none (latest),
+// an exact version or a dist-tag. For anything npm may read as a range, the
+// package manager picks a version whose engines match the node, so there is
+// nothing to check up front.
+func namesOneVersion(version string) bool {
+	if version == "" {
+		return true
+	}
+	if _, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v")); err == nil {
+		return true
+	}
+	_, err := semver.NewConstraint(version)
+	return err != nil
 }
 
 // enginesNodeRange reads `pnpm view <spec> engines.node --json`: a string for
