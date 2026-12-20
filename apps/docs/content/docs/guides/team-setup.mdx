@@ -156,7 +156,7 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
 </Steps>
 
 <Callout type="info">
-Preview a file before you share it: `devex install --config <file> --dry-run` prints the plan and exits non-zero when the `applications:` list is malformed or names an application DevEx can't find. It doesn't catch a misspelled `applications:` key: a file without that key plans the catalog defaults instead.
+Preview a file before you share it: `devex install --config <file> --dry-run` prints the plan and exits non-zero when the `applications:` list is malformed or names an application DevEx can't find. It doesn't catch a missing, misspelled or empty `applications:` key: such a file plans the catalog defaults instead.
 </Callout>
 
 ## Implementation Strategies
@@ -173,12 +173,12 @@ git clone https://github.com/yourcompany/devex-config.git ~/team-devex-config
 devex install --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive
 devex install --config ~/team-devex-config/configs/roles/frontend.yaml --non-interactive
 
-# Stay updated with team changes
-git -C ~/team-devex-config pull
-for file in ~/team-devex-config/configs/shared/applications.yaml ~/team-devex-config/configs/roles/frontend.yaml; do
-  devex install --config "$file" --non-interactive
-  devex upgrade --config "$file" --non-interactive
-done
+# Stay updated with team changes (stops at the first failure)
+git -C ~/team-devex-config pull &&
+  devex install --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive &&
+  devex upgrade --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive &&
+  devex install --config ~/team-devex-config/configs/roles/frontend.yaml --non-interactive &&
+  devex upgrade --config ~/team-devex-config/configs/roles/frontend.yaml --non-interactive
 ```
 
 ### Option 2: Team Configuration Layer
@@ -321,7 +321,8 @@ jobs:
           shopt -s nullglob
           for file in configs/shared/*.yaml configs/roles/*.yaml configs/projects/*.yaml; do
             echo "Checking $file"
-            grep -q '^applications:' "$file" || { echo "$file has no applications: list"; exit 1; }
+            # A missing or empty applications key would plan the catalog defaults (yq ships on GitHub runners)
+            yq -e '.applications | type == "!!seq"' "$file" > /dev/null || { echo "$file has no applications: list"; exit 1; }
             devex install --config "$file" --dry-run --non-interactive
           done
 ```
@@ -502,12 +503,14 @@ Create team-specific DevEx commands:
 ```bash
 #!/bin/bash
 # scripts/team-commands.sh <sync|status|reset> [role]
+set -euo pipefail
 
 case "$1" in
   "sync")
+    role="${2:?usage: team-commands.sh sync <role>}"
     echo "🔄 Syncing with team configuration..."
     git -C ~/team-devex-config pull
-    for file in ~/team-devex-config/configs/shared/applications.yaml "$HOME/team-devex-config/configs/roles/$2.yaml"; do
+    for file in ~/team-devex-config/configs/shared/applications.yaml "$HOME/team-devex-config/configs/roles/$role.yaml"; do
       devex install --config "$file" --non-interactive
       devex upgrade --config "$file" --non-interactive
     done
