@@ -207,11 +207,10 @@ devex config validate [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--strict` | `bool` | `false` | Require the `system/` directory during content validation |
-| `--fix` | `bool` | `false` | Attempt automatic fixes (currently reports that auto-fix is not implemented) |
 
 #### Examples
 
-<Tabs items={['All Files', 'Nested Files', 'Strict Mode', 'Auto-fix']}>
+<Tabs items={['All Files', 'Nested Files', 'Strict Mode']}>
   <Tab value="All Files">
     ```bash
     devex config validate
@@ -239,12 +238,6 @@ devex config validate [flags]
     ```
   </Tab>
 
-  <Tab value="Auto-fix">
-    ```bash
-    devex config validate --fix
-    # When errors are found, reports that auto-fix is not yet implemented.
-    ```
-  </Tab>
 </Tabs>
 
 ### devex config diff
@@ -734,9 +727,6 @@ devex config inheritance debug
     ```bash
     # Check syntax errors
     devex config validate --verbose
-    
-    # Auto-fix common issues
-    devex config validate --fix
     
     # Use schema validation
     devex config validate --schema

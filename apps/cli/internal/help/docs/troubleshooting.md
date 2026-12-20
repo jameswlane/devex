@@ -462,9 +462,6 @@ powershell -ExecutionPolicy Bypass -Command "command here"
 # Get detailed validation errors
 devex config validate --verbose
 
-# Auto-fix common issues
-devex config validate --fix
-
 # Reset configuration if corrupted
 devex config reset --backup
 ```
