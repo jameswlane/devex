@@ -22,7 +22,9 @@ var _ = Describe("package-manager-npm", func() {
 	)
 
 	BeforeEach(func() {
-		recorder = sdktest.NewRecorder(GinkgoT(), "npm")
+		recorder = sdktest.NewRecorder(GinkgoT(), "npm", "mise")
+		GinkgoT().Setenv("MISE_SHIMS_DIR", "")
+		GinkgoT().Setenv("MISE_DATA_DIR", "")
 		plugin = NewNPMPlugin()
 	})
 
@@ -86,6 +88,7 @@ var _ = Describe("package-manager-npm", func() {
 				{Args: []string{"config", "get", "-g", "allow-scripts"}},
 				{Args: []string{"install", "-g", "--allow-scripts=typescript", "typescript@latest"}},
 			}))
+			Expect(recorder.Calls("mise")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})
 
@@ -181,6 +184,7 @@ var _ = Describe("package-manager-npm", func() {
 		})
 
 		It("wraps EACCES errors with an actionable message without escalating", func() {
+			GinkgoT().Setenv("MISE_SHIMS_DIR", os.Getenv("PATH"))
 			recorder.Script("npm", []string{"install", "-g", "--allow-scripts=typescript", "typescript@latest"}, sdktest.Response{
 				ExitCode: 243,
 				Stderr:   "npm error code EACCES\nnpm error permission denied, mkdir '/usr/lib/node_modules/typescript'\n",
@@ -194,6 +198,7 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("global_dir"))
 			Expect(err.Error()).To(ContainSubstring("mise"))
+			Expect(recorder.Calls("mise")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})
 	})
@@ -618,6 +623,71 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(recorder.Calls("npm")).To(BeEmpty())
 		})
 	})
+
+	Describe("refreshing mise shims", func() {
+		BeforeEach(func() {
+			// Treat the recorder's isolated bin directory as mise's shims.
+			GinkgoT().Setenv("MISE_SHIMS_DIR", os.Getenv("PATH"))
+		})
+
+		DescribeTable("reshims once after a real global change", func(command string, all bool) {
+			request := sdktest.NewRequest(command)
+			if !all {
+				request.Item(NPMItem{Package: "typescript"})
+			}
+			_, err := sdktest.RunProvider(context.Background(), plugin, request.DryRun(true).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("mise")).To(BeEmpty())
+
+			req := request.DryRun(false).Build()
+			if command == sdk.CommandEnsureInstalled {
+				list := []string{"ls", "-g", "--json", "--depth=0"}
+				recorder.Script("npm", list, sdktest.Response{Stdout: `{"dependencies":{"typescript":{"version":"5.8.3"}}}`})
+				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+				Expect(recorder.Calls("mise")).To(BeEmpty())
+				recorder.Script("npm", list, sdktest.Response{Stdout: "{}"})
+			}
+
+			_, err = sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{{Args: []string{"reshim"}}}))
+		},
+			Entry("install", sdk.CommandInstall, false),
+			Entry("ensure-installed with a missing package", sdk.CommandEnsureInstalled, false),
+			Entry("uninstall", sdk.CommandUninstall, false),
+			Entry("upgrade named packages", sdk.CommandUpgrade, false),
+			Entry("upgrade all packages", sdk.CommandUpgrade, true),
+		)
+
+		DescribeTable("warns without failing the install", func(missing bool) {
+			if missing {
+				Expect(os.Remove(executablePath(os.Getenv("MISE_SHIMS_DIR"), "mise"))).To(Succeed())
+			} else {
+				recorder.Script("mise", []string{"reshim"}, sdktest.Response{ExitCode: 1})
+			}
+
+			stderr, err := os.CreateTemp(GinkgoT().TempDir(), "stderr")
+			Expect(err).NotTo(HaveOccurred())
+			original := os.Stderr
+			os.Stderr = stderr
+			defer func() { os.Stderr = original }()
+			DeferCleanup(stderr.Close)
+
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(NPMItem{Package: "typescript"}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			warning, err := os.ReadFile(stderr.Name())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(warning)).To(ContainSubstring(`run "mise reshim"`))
+		},
+			Entry("when mise is missing", true),
+			Entry("when reshim fails", false),
+		)
+	})
+
 	Describe("mise shim lookup", func() {
 		env := func(vars map[string]string) func(string) string {
 			return func(key string) string { return vars[key] }

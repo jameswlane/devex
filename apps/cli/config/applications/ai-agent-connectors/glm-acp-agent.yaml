@@ -25,10 +25,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     npm:
       package: glm-acp-agent
   - provider: pnpm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     pnpm:
       package: glm-acp-agent

@@ -1176,7 +1176,24 @@ func (p *NPMPlugin) runNPM(ctx context.Context, settings NPMSettings, extraPaths
 		}
 		return fmt.Errorf("npm %s failed: %w", args[0], err)
 	}
+	// mise's Node prefix may be off PATH. Refresh its shims only after a
+	// successful global change, leaving read-only queries in runNPMOutput alone.
+	if len(extraPaths) > 0 {
+		reshimMise(ctx, cmd.Env)
+	}
 	return nil
+}
+
+func reshimMise(ctx context.Context, env []string) {
+	mise, err := exec.LookPath("mise")
+	if err == nil {
+		cmd := sdk.NewCommandContext(ctx, mise, "reshim")
+		cmd.Env = env
+		err = cmd.Run()
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: npm succeeded but mise shims could not be refreshed (%v). Please run \"mise reshim\".\n", err)
+	}
 }
 
 func (p *NPMPlugin) runNPMOutput(ctx context.Context, settings NPMSettings, extraPaths []string, args ...string) ([]byte, []byte, error) {

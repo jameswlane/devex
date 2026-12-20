@@ -48,10 +48,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     npm:
       package: droid
   - provider: pnpm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     pnpm:
       package: droid

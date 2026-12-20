@@ -50,6 +50,9 @@ accept the flag and run every script anyway.
 
 ## Commands
 
+If the plugin warns that it could not refresh mise's shims, the npm change
+succeeded and you can run `mise reshim` manually.
+
 - `ensure-installed`: Installs missing global packages, or checks that `npm` is available when given no items.
 - `install`: Runs `npm install -g --allow-scripts=<package> <package>@<version>`.
 - `uninstall`: Runs `npm uninstall -g <package>`.

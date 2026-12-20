@@ -128,6 +128,25 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 		Expect(slices.Index(order, "Node.js")).To(BeNumerically("<", slices.Index(order, "TypeScript")))
 	})
 
+	DescribeTable("plans Windows JS installs without Linux sandbox dependencies", func(provider string) {
+		windows := platform.DetectionResult{OS: "windows", Distribution: "windows", Architecture: "amd64"}
+		DeferCleanup(types.PinCatalogOSForTesting(windows.OS))
+		DeferCleanup(types.PinCatalogPlatformForTesting(windows))
+		writeUserConfig("stack:\n  js-packages: " + provider + "\n  default: [official]\n")
+
+		chosen, _ := plan("TypeScript", "Codex CLI")
+		Expect(chosen).To(HaveKeyWithValue("TypeScript", provider))
+		Expect(chosen).To(HaveKeyWithValue("Codex CLI", provider))
+		Expect(chosen).To(HaveKeyWithValue("Node.js", "mise"))
+		Expect(chosen).NotTo(HaveKey("Bubblewrap"))
+		if provider == "pnpm" {
+			Expect(chosen).To(HaveKeyWithValue("pnpm", "curlpipe"))
+		}
+	},
+		Entry("via npm", "npm"),
+		Entry("via pnpm", "pnpm"),
+	)
+
 	It("keeps the default mise plan for TypeScript when no stack is configured", func() {
 		chosen, order := plan("TypeScript")
 		Expect(chosen).To(HaveKeyWithValue("TypeScript", "mise"))
@@ -157,6 +176,9 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 			var providers []string
 			for _, opt := range app.Install {
 				providers = append(providers, opt.Provider)
+				if opt.Provider == "npm" || opt.Provider == "pnpm" {
+					Expect(opt.AppliesToOS("windows")).To(BeTrue(), "%s via %s", app.Name, opt.Provider)
+				}
 			}
 			for _, provider := range []string{"npm", "pnpm"} {
 				if slices.Contains(missing[app.Name], provider) {

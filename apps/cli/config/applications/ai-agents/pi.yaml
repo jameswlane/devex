@@ -32,10 +32,10 @@ install:
     brew:
       packages: [pi-coding-agent]
   - provider: npm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     npm:
       package: '@earendil-works/pi-coding-agent'
   - provider: pnpm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     pnpm:
       package: '@earendil-works/pi-coding-agent'
