@@ -245,6 +245,8 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 	preinstalledSnapshot := copySet(si.batch.preinstalled)
 	si.batch.mu.Unlock()
 	batchApps, perAppApps := providerBatchEligibility(allApps, candidates, preinstalledSnapshot)
+	batchApps, otherScope := sameScopeBatch(batchApps)
+	perAppApps = append(perAppApps, otherScope...)
 
 	// When every candidate can join the combined install, that install is the
 	// run's only plugin call: the plugin writes the sources, refreshes the
@@ -314,6 +316,7 @@ func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApp
 		preinstalledSnapshot[app.Name] = true
 	}
 	batchApps, _ := providerBatchEligibility(allApps, candidates, preinstalledSnapshot)
+	batchApps, _ = sameScopeBatch(batchApps)
 	if len(batchApps) < 2 {
 		return nil
 	}
@@ -329,6 +332,20 @@ func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApp
 		return err
 	}
 	return si.installProviderBatch(ctx, allApps, batchApps, provider, false)
+}
+
+// sameScopeBatch splits apps into those whose selected option has the first
+// app's install scope and the rest. One request carries one install scope, so
+// an app at another scope installs on its own.
+func sameScopeBatch(apps []types.CrossPlatformApp) (batch, rest []types.CrossPlatformApp) {
+	for _, app := range apps {
+		if len(batch) == 0 || app.SelectedOption().Scope == batch[0].SelectedOption().Scope {
+			batch = append(batch, app)
+		} else {
+			rest = append(rest, app)
+		}
+	}
+	return batch, rest
 }
 
 // bootstrapsProvider reports whether app installs provider's own tool by
@@ -433,6 +450,7 @@ func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps,
 	if err != nil {
 		return err
 	}
+	req.Options.Scope = runnableBatch[0].SelectedOption().Scope
 	if listsUsable {
 		settingsRaw, marshalErr := marshalRequestSettings(map[string]any{"skip_update": true})
 		if marshalErr != nil {

@@ -271,6 +271,43 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(reqItemIDs(installs[0])).To(Equal([]string{"Node.js", "Go", "Python"}))
 	})
 
+	It("sends each combined install the scope its apps' options set and keeps other scopes out (#1020)", func() {
+		miseTool := func(name, scope string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{
+				Provider: "mise",
+				Scope:    scope,
+				Config:   map[string]any{"tools": []any{map[string]any{"tool": name, "version": "latest"}}},
+			}}}
+		}
+		aptApp := func(name, scope string) types.CrossPlatformApp {
+			app := providerAppWithSources(name, "apt", []string{name}, []map[string]any{{"name": name + "-src"}})
+			app.Install[0].Scope = scope
+			return app
+		}
+		apps := []types.CrossPlatformApp{
+			miseTool("node", "system"), miseTool("go", "user"), miseTool("python", "system"),
+			aptApp("eza", "system"), aptApp("jq", "user"), aptApp("gh", "system"),
+		}
+		ctx := context.Background()
+		si := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
+		defer si.cancel()
+		Expect(si.preparePackageRun(ctx, apps, apps, "")).To(Succeed())
+
+		installs := map[string]sdk.Request{}
+		for _, call := range recorded {
+			if call.req.Command == sdk.CommandInstall {
+				Expect(installs).NotTo(HaveKey(call.provider))
+				installs[call.provider] = call.req
+			}
+		}
+		Expect(reqItemIDs(installs["mise"])).To(Equal([]string{"node", "python"}))
+		Expect(installs["mise"].Options.Scope).To(Equal("system"))
+		Expect(reqItemIDs(installs["apt"])).To(Equal([]string{"eza", "gh"}))
+		Expect(installs["apt"].Options.Scope).To(Equal("system"))
+		Expect(si.batch.batchInstalled).NotTo(HaveKey("go"))
+		Expect(si.batch.batchInstalled).NotTo(HaveKey("jq"))
+	})
+
 	It("keeps mise tools per-app when policy leaves out the app that bootstraps mise", func() {
 		bootstrap := types.CrossPlatformApp{Name: "mise", Install: []types.InstallOption{{
 			Provider: "plugin",
