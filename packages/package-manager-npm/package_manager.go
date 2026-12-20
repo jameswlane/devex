@@ -973,7 +973,7 @@ func (p *NPMPlugin) configuredAllowScripts(ctx context.Context, settings NPMSett
 // runtime here; otherwise the npm on PATH is used.
 func (p *NPMPlugin) ensureNPMAvailable(ctx context.Context) ([]string, error) {
 	if dirs := findMiseShimsWithNPM(); len(dirs) > 0 {
-		if miseNPMRuns(ctx, dirs[0]) {
+		if miseNPMRuns(ctx, dirs) {
 			prependToProcessPath(dirs)
 			if _, err := exec.LookPath("npm"); err == nil {
 				return dirs, nil
@@ -1006,14 +1006,37 @@ func findMiseShimsWithNPM() []string {
 	shimsDirs := miseShimDirs(runtime.GOOS, os.Getenv, home)
 	for _, dir := range shimsDirs {
 		if hasExecutable(dir, "npm") {
-			extra := []string{dir}
-			if home != "" {
-				extra = append(extra, filepath.Join(home, ".local", "bin"))
+			// Keep the mise PATH already has, as the mise provider does;
+			// look in its install dirs only when PATH has none yet.
+			if _, err := exec.LookPath("mise"); err == nil {
+				return []string{dir}
 			}
-			return extra
+			return append([]string{dir}, miseBinDirs(runtime.GOOS, os.Getenv, home)...)
 		}
 	}
 	return nil
+}
+
+// miseBinDirs lists where an installed mise may live that PATH may not include
+// yet: mise's shims run mise itself, so it must be on their PATH. mise's
+// installers put it in ~/.local/bin; on Windows, winget links it into
+// WinGet\Links or puts its package's own bin directory on PATH for new
+// terminals only.
+func miseBinDirs(goos string, getenv func(string) string, home string) []string {
+	var dirs []string
+	if home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
+	}
+	if goos == "windows" {
+		if local := strings.TrimSpace(getenv("LOCALAPPDATA")); local != "" {
+			winget := filepath.Join(local, "Microsoft", "WinGet")
+			dirs = append(dirs, filepath.Join(winget, "Links"))
+			if pkgs, err := filepath.Glob(filepath.Join(winget, "Packages", "jdx.mise_*", "mise", "bin")); err == nil {
+				dirs = append(dirs, pkgs...)
+			}
+		}
+	}
+	return dirs
 }
 
 // miseShimDirs lists where mise keeps its shims, in mise's own order:
@@ -1043,16 +1066,21 @@ func miseShimDirs(goos string, getenv func(string) string, home string) []string
 	return dirs
 }
 
-// miseNPMRuns reports whether the npm shim in shimDir resolves to a Node.js
+// miseNPMRuns reports whether the npm shim in dirs[0] resolves to a Node.js
 // runtime here. A shim for a runtime mise has only for another directory fails
 // with "No version is set", and then the npm on PATH must be used instead.
-func miseNPMRuns(ctx context.Context, shimDir string) bool {
-	shim := executablePath(shimDir, "npm")
+// dirs holds the shims directory first, then the directories mise itself may
+// be in.
+func miseNPMRuns(ctx context.Context, dirs []string) bool {
+	if len(dirs) == 0 {
+		return false
+	}
+	shim := executablePath(dirs[0], "npm")
 	if shim == "" {
 		return false
 	}
 	cmd := sdk.NewCommandContext(ctx, shim, "--version")
-	cmd.Env = buildNPMEnv(NPMSettings{}, []string{shimDir})
+	cmd.Env = buildNPMEnv(NPMSettings{}, dirs)
 	return cmd.Run() == nil
 }
 
@@ -1176,7 +1204,24 @@ func (p *NPMPlugin) runNPM(ctx context.Context, settings NPMSettings, extraPaths
 		}
 		return fmt.Errorf("npm %s failed: %w", args[0], err)
 	}
+	// mise's Node prefix may be off PATH. Refresh its shims only after a
+	// successful global change, leaving read-only queries in runNPMOutput alone.
+	if len(extraPaths) > 0 {
+		reshimMise(ctx, cmd.Env)
+	}
 	return nil
+}
+
+func reshimMise(ctx context.Context, env []string) {
+	mise, err := exec.LookPath("mise")
+	if err == nil {
+		cmd := sdk.NewCommandContext(ctx, mise, "reshim")
+		cmd.Env = env
+		err = cmd.Run()
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: npm succeeded but mise shims could not be refreshed (%v). Please run \"mise reshim\".\n", err)
+	}
 }
 
 func (p *NPMPlugin) runNPMOutput(ctx context.Context, settings NPMSettings, extraPaths []string, args ...string) ([]byte, []byte, error) {

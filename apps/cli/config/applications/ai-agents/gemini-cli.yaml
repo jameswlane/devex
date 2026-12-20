@@ -53,10 +53,10 @@ install:
   # or pnpm global_dir and would write a second copy elsewhere, so DevEx
   # upgrades these through the package manager.
   - provider: npm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     npm:
       package: '@google/gemini-cli'
   - provider: pnpm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     pnpm:
       package: '@google/gemini-cli'

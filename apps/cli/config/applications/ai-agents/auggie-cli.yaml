@@ -28,10 +28,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     npm:
       package: '@augmentcode/auggie'
   - provider: pnpm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     pnpm:
       package: '@augmentcode/auggie'

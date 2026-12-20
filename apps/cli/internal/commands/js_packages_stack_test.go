@@ -128,6 +128,25 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 		Expect(slices.Index(order, "Node.js")).To(BeNumerically("<", slices.Index(order, "TypeScript")))
 	})
 
+	DescribeTable("plans Windows JS installs without Linux sandbox dependencies", func(provider string) {
+		windows := platform.DetectionResult{OS: "windows", Distribution: "windows", Architecture: "amd64"}
+		DeferCleanup(types.PinCatalogOSForTesting(windows.OS))
+		DeferCleanup(types.PinCatalogPlatformForTesting(windows))
+		writeUserConfig("stack:\n  js-packages: " + provider + "\n  default: [official]\n")
+
+		chosen, _ := plan("TypeScript", "Codex CLI")
+		Expect(chosen).To(HaveKeyWithValue("TypeScript", provider))
+		Expect(chosen).To(HaveKeyWithValue("Codex CLI", provider))
+		Expect(chosen).To(HaveKeyWithValue("Node.js", "mise"))
+		Expect(chosen).NotTo(HaveKey("Bubblewrap"))
+		if provider == "pnpm" {
+			Expect(chosen).To(HaveKeyWithValue("pnpm", "curlpipe"))
+		}
+	},
+		Entry("via npm", "npm"),
+		Entry("via pnpm", "pnpm"),
+	)
+
 	It("keeps the default mise plan for TypeScript when no stack is configured", func() {
 		chosen, order := plan("TypeScript")
 		Expect(chosen).To(HaveKeyWithValue("TypeScript", "mise"))
@@ -155,8 +174,24 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 			}
 			jsApps++
 			var providers []string
+			// npm and pnpm are offered on Windows only for apps DevEx already
+			// installs there another way; the rest stay Linux and macOS apps.
+			onWindows := false
+			for _, opt := range app.Install {
+				if opt.Provider != "npm" && opt.Provider != "pnpm" && opt.AppliesToOS("windows") {
+					onWindows = true
+				}
+			}
 			for _, opt := range app.Install {
 				providers = append(providers, opt.Provider)
+				if opt.Provider == "npm" || opt.Provider == "pnpm" {
+					Expect(opt.AppliesToOS("windows")).To(Equal(onWindows), "%s via %s", app.Name, opt.Provider)
+				}
+			}
+			if onWindows {
+				windowsDefault, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Distribution: "windows", Architecture: "amd64"})
+				Expect(ok).To(BeTrue(), "app %s", app.Name)
+				Expect(windowsDefault.Provider).NotTo(BeElementOf("npm", "pnpm"), "Windows default for %s should remain unchanged", app.Name)
 			}
 			for _, provider := range []string{"npm", "pnpm"} {
 				if slices.Contains(missing[app.Name], provider) {

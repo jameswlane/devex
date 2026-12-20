@@ -44,10 +44,10 @@ install:
       options:
         uninstall_command: Paseo.Paseo
   - provider: npm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     npm:
       package: '@getpaseo/cli'
   - provider: pnpm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     pnpm:
       package: '@getpaseo/cli'

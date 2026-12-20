@@ -78,7 +78,7 @@ underscores and dots before it runs mise.
 ## JavaScript packages
 
 The `package-manager-npm` and `package-manager-pnpm` plugins implement the
-`js-packages` role for global JavaScript CLIs on Linux and macOS. Select `npm` or `pnpm` under
+`js-packages` role for global JavaScript CLIs on Linux, macOS, and Windows. Select `npm` or `pnpm` under
 `stack.js-packages` in [your stack](/configuration/stack): `npm`
 requires the `Node.js` catalog entry (shipping with your chosen Node runtime)
 and `pnpm` requires the `pnpm` catalog entry (installed with pnpm's official
@@ -116,7 +116,10 @@ Node.js runtime such as `mise`.
 The npm plugin prefers the Node.js runtime mise manages: when mise's shims
 directory has an `npm` that resolves to a Node.js version, the plugin runs it
 even if a distro `npm` comes first on `PATH`, and falls back to the `npm` on
-`PATH` otherwise.
+`PATH` otherwise. After a successful global change with mise's `npm`, the plugin
+runs `mise reshim` to refresh the shims on `PATH`; if it cannot refresh shims,
+the npm change still succeeds and the plugin prints a warning asking you to run
+`mise reshim`.
 
 ## Git
 

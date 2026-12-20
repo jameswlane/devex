@@ -33,7 +33,7 @@ install:
   # npm 12 blocks install scripts it is not told to allow. The provider allows
   # mcode's own postinstall; better-sqlite3's native build is listed here (#982).
   - provider: npm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     npm:
       package: '@minimax-ai/code'
       allow_scripts: [better-sqlite3]

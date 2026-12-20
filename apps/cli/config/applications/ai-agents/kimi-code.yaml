@@ -56,10 +56,10 @@ install:
             dnf: libatomic
             zypper: libatomic1
   - provider: npm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     npm:
       package: '@moonshot-ai/kimi-code'
   - provider: pnpm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     pnpm:
       package: '@moonshot-ai/kimi-code'

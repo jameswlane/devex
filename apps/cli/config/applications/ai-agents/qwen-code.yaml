@@ -60,10 +60,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     npm:
       package: '@qwen-code/qwen-code'
   - provider: pnpm
-    platforms: [linux, macos]
+    platforms: [linux, macos, windows]
     pnpm:
       package: '@qwen-code/qwen-code'
