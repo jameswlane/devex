@@ -713,15 +713,22 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 	if err != nil {
 		return nil
 	}
-	// Check a nightly or rc Node.js as its release: a range without a
-	// prerelease would otherwise never admit it.
-	release, _ := node.SetPrerelease("")
 	for _, item := range items {
+		if isVersionRange(item.version) {
+			// For a range the package manager picks a version whose engines
+			// match this node, so there is nothing to check up front.
+			continue
+		}
 		args := []string{"view", item.spec(), "engines.node", "--json"}
 		if reg := strings.TrimSpace(settings.Registry); reg != "" {
 			args = append(args, "--registry", reg)
 		}
-		stdout, _, err := p.runPNPMOutput(ctx, settings, args...)
+		// Run from the home directory: pnpm add -g ignores a project's
+		// .npmrc, and view would otherwise read its registry.
+		view := sdk.NewCommandContext(ctx, "pnpm", args...)
+		view.Env = buildPNPMEnv(settings)
+		view.Dir, _ = os.UserHomeDir()
+		stdout, err := view.Output()
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -734,7 +741,13 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 			continue
 		}
 		constraint, err := semver.NewConstraint(want)
-		if err != nil || constraint.Check(&release) {
+		if err != nil {
+			continue
+		}
+		// npm's own engines check includes prereleases: an rc of 24.14.0
+		// does not satisfy >=24.14.0, and a nightly of 25 satisfies >=24.
+		constraint.IncludePrerelease = true
+		if constraint.Check(node) {
 			continue
 		}
 		return fmt.Errorf(
@@ -746,8 +759,8 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 }
 
 // enginesNodeRange reads `pnpm view <spec> engines.node --json`: a string for
-// one version, an array in ascending version order when a range matches
-// several (the last is installed), and nothing when there is no engines.node.
+// one version, and nothing when it declares no engines.node. A list (several
+// versions) is not checked: the package manager picks among them.
 func enginesNodeRange(raw []byte) string {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
@@ -756,12 +769,6 @@ func enginesNodeRange(raw []byte) string {
 	var one string
 	if json.Unmarshal(raw, &one) == nil {
 		return strings.TrimSpace(one)
-	}
-	var many []any
-	if json.Unmarshal(raw, &many) == nil && len(many) > 0 {
-		if last, ok := many[len(many)-1].(string); ok {
-			return strings.TrimSpace(last)
-		}
 	}
 	return ""
 }

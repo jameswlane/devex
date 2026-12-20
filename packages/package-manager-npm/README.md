@@ -29,7 +29,8 @@ distro-packaged `npm` comes first on `PATH`. It uses the `npm` on `PATH` only
 when mise has no `npm` shim, or the shim has no Node.js version for the current
 directory.
 
-Before it installs or upgrades a package, the plugin reads the package's
+Before it installs or upgrades a package at a dist-tag or exact version, the
+plugin reads the package's
 `engines.node` from the registry and compares it with the `node` first on
 `PATH`, which runs the package's commands. When that Node.js is too old, it
 stops with an error that names both versions, instead of installing a package

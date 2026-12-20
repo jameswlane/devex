@@ -460,7 +460,7 @@ var _ = Describe("package-manager-npm", func() {
 	Describe("engines.node check", func() {
 		const spec = "@openchamber/web@latest"
 		ls := []string{"ls", "-g", "--json", "--depth=0"}
-		view := []string{"view", spec, "engines.node", "--json"}
+		view := []string{"view", "-g", spec, "engines.node", "--json"}
 		install := []string{"install", "-g", "--allow-scripts=@openchamber/web", spec}
 		item := NPMItem{ItemBase: sdk.ItemBase{ID: "OpenChamber"}, Package: "@openchamber/web"}
 
@@ -504,15 +504,24 @@ var _ = Describe("package-manager-npm", func() {
 			Entry("nightly of a satisfying release", "v25.0.0-nightly20260101abc", `">=24"`),
 			Entry("no engines.node", "v18.0.0", ""),
 			Entry("unreadable range", "v18.0.0", `"not a range"`),
+			Entry("several versions listed", "v18.0.0", `[">=20", ">=24.14.0"]`),
 		)
 
-		It("checks the version a multi-version range installs: the last one", func() {
+		It("leaves a range to npm, which picks a version whose engines match", func() {
 			nodeIs("v22.11.0")
-			ranged := NPMItem{Package: "@openchamber/web", Version: "^1"}
-			rangeView := []string{"view", "@openchamber/web@^1", "engines.node", "--json"}
-			recorder.Script("npm", rangeView, sdktest.Response{Stdout: `[">=20", ">=24.14.0"]`})
-			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(ranged).Build())
-			Expect(err).To(MatchError(ContainSubstring("needs Node.js >=24.14.0")))
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(NPMItem{Package: "@openchamber/web", Version: "^1"}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			for _, call := range recorder.Calls("npm") {
+				Expect(call.Args).NotTo(ContainElement("engines.node"))
+			}
+		})
+
+		It("does not count a release candidate as its release", func() {
+			nodeIs("v24.14.0-rc.1")
+			recorder.Script("npm", view, sdktest.Response{Stdout: `">=24.14.0"`})
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
+			Expect(err).To(MatchError(ContainSubstring("is v24.14.0-rc.1")))
 		})
 
 		It("asks the configured registry and leaves registry errors to npm install", func() {

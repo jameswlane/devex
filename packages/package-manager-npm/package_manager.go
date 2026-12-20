@@ -772,11 +772,13 @@ func (p *NPMPlugin) checkNodeEngines(ctx context.Context, settings NPMSettings, 
 	if err != nil {
 		return nil
 	}
-	// Check a nightly or rc Node.js as its release: a range without a
-	// prerelease would otherwise never admit it.
-	release, _ := node.SetPrerelease("")
 	for _, item := range items {
-		args := []string{"view", item.spec(), "engines.node", "--json"}
+		if isVersionRange(item.version) {
+			// For a range the package manager picks a version whose engines
+			// match this node, so there is nothing to check up front.
+			continue
+		}
+		args := []string{"view", "-g", item.spec(), "engines.node", "--json"}
 		if reg := strings.TrimSpace(settings.Registry); reg != "" {
 			args = append(args, "--registry", reg)
 		}
@@ -793,7 +795,13 @@ func (p *NPMPlugin) checkNodeEngines(ctx context.Context, settings NPMSettings, 
 			continue
 		}
 		constraint, err := semver.NewConstraint(want)
-		if err != nil || constraint.Check(&release) {
+		if err != nil {
+			continue
+		}
+		// npm's own engines check includes prereleases: an rc of 24.14.0
+		// does not satisfy >=24.14.0, and a nightly of 25 satisfies >=24.
+		constraint.IncludePrerelease = true
+		if constraint.Check(node) {
 			continue
 		}
 		return nodeEngineError(item.spec(), want, nodePath, node.Original())
@@ -809,8 +817,8 @@ func nodeEngineError(spec, want, nodePath, got string) error {
 }
 
 // enginesNodeRange reads `npm view <spec> engines.node --json`: a string for
-// one version, an array in ascending version order for a range that matches
-// several (npm installs the last), and nothing when there is no engines.node.
+// one version, and nothing when it declares no engines.node. A list (several
+// versions) is not checked: the package manager picks among them.
 func enginesNodeRange(raw []byte) string {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
@@ -819,12 +827,6 @@ func enginesNodeRange(raw []byte) string {
 	var one string
 	if json.Unmarshal(raw, &one) == nil {
 		return strings.TrimSpace(one)
-	}
-	var many []any
-	if json.Unmarshal(raw, &many) == nil && len(many) > 0 {
-		if last, ok := many[len(many)-1].(string); ok {
-			return strings.TrimSpace(last)
-		}
 	}
 	return ""
 }
