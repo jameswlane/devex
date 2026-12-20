@@ -664,7 +664,7 @@ func (p *PNPMPlugin) checkInstalled(ctx context.Context, settings PNPMSettings, 
 		}
 		// npm ignores build metadata when comparing exact versions.
 		v, err := semver.StrictNewVersion(got)
-		if (err == nil && v.Equal(want)) || (err != nil && got == want.Original()) {
+		if err == nil && v.Equal(want) {
 			matched[i] = got
 		}
 	}
@@ -685,7 +685,7 @@ func (p *PNPMPlugin) resolveTag(ctx context.Context, settings PNPMSettings, spec
 	}
 	v, err := semver.StrictNewVersion(strings.TrimSpace(string(stdout)))
 	if err != nil {
-		return nil, commandError(fmt.Errorf("cannot resolve %s: pnpm view returned an invalid version, check the tag and registry", spec), stdout, stderr)
+		return nil, commandError(fmt.Errorf("cannot resolve %s: pnpm view returned an invalid version, check the tag and registry", spec), stdout, nil)
 	}
 	return v, nil
 }
@@ -1165,7 +1165,12 @@ func (p *PNPMPlugin) runPNPMStreaming(ctx context.Context, settings PNPMSettings
 func buildPNPMEnv(settings PNPMSettings) []string {
 	// Global commands ignore the project's packageManager pin. Keep the
 	// version probe and view on that same binary, including pnpm 11.
-	overrides := []string{"npm_config_manage_package_manager_versions=false", "pnpm_config_pm_on_fail=ignore"}
+	overrides := []string{
+		"npm_config_manage_package_manager_versions=false",
+		"pnpm_config_pm_on_fail=ignore",
+		// pnpm 9 and 10 refuse --version in a project pinned to yarn or npm.
+		"npm_config_package_manager_strict=false",
+	}
 	home := strings.TrimSpace(os.Getenv("PNPM_HOME"))
 	if dir := strings.TrimSpace(settings.GlobalDir); dir != "" {
 		home = expandHomePath(dir)

@@ -302,9 +302,11 @@ var _ = Describe("package-manager-pnpm", func() {
 	Describe("build approvals", func() {
 		It("disables project version switching across pnpm versions", func() {
 			GinkgoT().Setenv("npm_config_manage_package_manager_versions", "true")
+			GinkgoT().Setenv("npm_config_package_manager_strict", "true")
 			GinkgoT().Setenv("pnpm_config_pm_on_fail", "download")
 			env := buildPNPMEnv(PNPMSettings{})
-			Expect(env).To(ContainElements("npm_config_manage_package_manager_versions=false", "pnpm_config_pm_on_fail=ignore"))
+			Expect(env).To(ContainElements("npm_config_manage_package_manager_versions=false", "pnpm_config_pm_on_fail=ignore", "npm_config_package_manager_strict=false"))
+			Expect(env).NotTo(ContainElement("npm_config_package_manager_strict=true"))
 			Expect(env).NotTo(ContainElement("npm_config_manage_package_manager_versions=true"))
 			Expect(env).NotTo(ContainElement("pnpm_config_pm_on_fail=download"))
 		})

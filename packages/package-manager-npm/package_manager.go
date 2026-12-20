@@ -715,7 +715,7 @@ func (p *NPMPlugin) checkInstalled(ctx context.Context, settings NPMSettings, ex
 		}
 		// npm ignores build metadata when comparing exact versions.
 		v, err := semver.StrictNewVersion(got)
-		if (err == nil && v.Equal(want)) || (err != nil && got == want.Original()) {
+		if err == nil && v.Equal(want) {
 			matched[i] = got
 		}
 	}
@@ -736,7 +736,7 @@ func (p *NPMPlugin) resolveTag(ctx context.Context, settings NPMSettings, extraP
 	}
 	v, err := semver.StrictNewVersion(strings.TrimSpace(string(stdout)))
 	if err != nil {
-		return nil, commandError(fmt.Errorf("cannot resolve %s: npm view returned an invalid version, check the tag and registry", spec), stdout, stderr)
+		return nil, commandError(fmt.Errorf("cannot resolve %s: npm view returned an invalid version, check the tag and registry", spec), stdout, nil)
 	}
 	return v, nil
 }
