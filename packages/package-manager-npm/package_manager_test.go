@@ -326,7 +326,7 @@ var _ = Describe("package-manager-npm", func() {
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-			Expect(recorder.Calls("npm")).To(ContainElement(sdktest.Call{Args: []string{"install", "-g", "typescript@^5"}}))
+			Expect(recorder.Calls("npm")).To(ContainElement(sdktest.Call{Args: []string{"install", "-g", "--allow-scripts=typescript", "typescript@^5"}}))
 		})
 		It("resolves each distinct package tag once per request through the configured registry", func() {
 			installed("5.4.2")
