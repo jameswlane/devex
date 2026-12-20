@@ -156,7 +156,7 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
 </Steps>
 
 <Callout type="info">
-Preview a file before you share it: `devex install --config <file> --dry-run` prints the plan and exits non-zero when the `applications:` list is malformed or names an application DevEx can't find. It doesn't catch a missing, misspelled or empty `applications:` key: such a file plans the catalog defaults instead.
+Preview a file before you share it: `devex install --config <file> --dry-run` prints the plan and exits non-zero when the `applications:` list is malformed or names an application DevEx can't find. It doesn't catch a missing or misspelled `applications:` key, or one with no value: such a file plans the catalog defaults instead.
 </Callout>
 
 ## Implementation Strategies
@@ -321,7 +321,7 @@ jobs:
           shopt -s nullglob
           for file in configs/shared/*.yaml configs/roles/*.yaml configs/projects/*.yaml; do
             echo "Checking $file"
-            # A missing or empty applications key would plan the catalog defaults (yq ships on GitHub runners)
+            # A missing applications key, or one with no value, would plan the catalog defaults (yq ships on GitHub runners)
             yq -e 'select(document_index == 0) | .applications | type == "!!seq"' "$file" > /dev/null || { echo "$file has no applications: list"; exit 1; }
             devex install --config "$file" --dry-run --non-interactive
           done
