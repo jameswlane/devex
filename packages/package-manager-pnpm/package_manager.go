@@ -731,7 +731,7 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 			continue
 		}
 		want := enginesNodeRange(stdout)
-		if want == "" {
+		if !simpleEngineRange.MatchString(want) {
 			continue
 		}
 		constraint, err := semver.NewConstraint(want)
@@ -749,19 +749,26 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 	return nil
 }
 
+// distTag matches a plain dist-tag such as latest, next or beta: a letter
+// that cannot start an npm range (v, x, X), then letters, digits, dots, dashes.
+var distTag = regexp.MustCompile(`^[a-uwyzA-WYZ][A-Za-z0-9._-]*$`)
+
+// simpleEngineRange matches an engines.node range of plain comparators on
+// numeric versions (">=20.19.0 || >=22.12.0", "^24", "<25"), which
+// Masterminds compares as node-semver does for a release node. Wildcards,
+// hyphen ranges and loose syntax are left to the package manager.
+var simpleEngineRange = regexp.MustCompile(`^(?:>=|<=|>|<|=|\^|~)?\d+(?:\.\d+){0,2}(?:(?: +| *\|\| *)(?:>=|<=|>|<|=|\^|~)?\d+(?:\.\d+){0,2})*$`)
+
 // namesOneVersion reports whether a version names one release: none (latest),
-// an exact version or a dist-tag. For anything npm may read as a range, the
-// package manager picks a version whose engines match the node, so there is
-// nothing to check up front.
+// an exact version or a plain dist-tag. For anything npm may read as a range,
+// the package manager picks a version whose engines match the node, so there
+// is nothing to check up front.
 func namesOneVersion(version string) bool {
-	if version == "" {
+	if version == "" || distTag.MatchString(version) {
 		return true
 	}
-	if _, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v")); err == nil {
-		return true
-	}
-	_, err := semver.NewConstraint(version)
-	return err != nil
+	_, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v"))
+	return err == nil
 }
 
 // enginesNodeRange reads `pnpm view <spec> engines.node --json`: a string for

@@ -504,11 +504,14 @@ var _ = Describe("package-manager-npm", func() {
 			Entry("no engines.node", "v18.0.0", ""),
 			Entry("unreadable range", "v18.0.0", `"not a range"`),
 			Entry("several versions listed", "v18.0.0", `[">=20", ">=24.14.0"]`),
+			Entry("caret wildcard", "v22.12.0", `"^*"`),
+			Entry("x-range", "v18.0.0", `"24.x"`),
+			Entry("hyphen range", "v18.0.0", `"20 - 24"`),
 		)
 
 		It("leaves a range to npm, which picks a version whose engines match", func() {
 			nodeIs("v22.11.0")
-			for _, version := range []string{"^1", "1.02", "1.x"} {
+			for _, version := range []string{"^1", "1.02", "1.x", "1.2.xbeta", "x", "v1-lts"} {
 				req := sdktest.NewRequest(sdk.CommandInstall).Item(NPMItem{Package: "@openchamber/web", Version: version}).Build()
 				_, err := sdktest.RunProvider(context.Background(), plugin, req)
 				Expect(err).NotTo(HaveOccurred())
