@@ -65,6 +65,11 @@ Don't list `mise` in the entry's `depends_on`: `devex config validate` rejects i
 in the same command removes mise after they are removed successfully. `--force`
 removes mise anyway.
 
+`is-installed` and `ensure-installed` need mise 2026.11.10 or newer. Releases 2026.2.7
+to 2026.11.9 leave a tool out of `mise ls --all-sources` when another tool has the same
+version, so the plugin would reinstall that tool on every run. On an older mise these
+commands stop with an error that says to run `mise self-update`.
+
 ## Settings
 
 Settings go under `plugins.package-manager-mise` in `plugins.yaml`:
