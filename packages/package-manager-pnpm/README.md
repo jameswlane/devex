@@ -9,6 +9,12 @@ and standalone pnpm does not put `node` on your `PATH`. Its `--plugin-info`
 manifest also declares `batch-install` so multiple pnpm apps install in one
 call.
 
+Before it adds or upgrades a package, the plugin reads the package's
+`engines.node` with `pnpm view` and compares it with the `node` first on
+`PATH`, which runs the package's commands. When that Node.js is too old, it
+stops with an error that names both versions; pnpm itself would only warn and
+install a package that fails when it runs.
+
 ```yaml
 stack:
   js-packages: pnpm

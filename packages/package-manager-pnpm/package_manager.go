@@ -690,6 +690,82 @@ func (p *PNPMPlugin) resolveTag(ctx context.Context, settings PNPMSettings, spec
 	return v, nil
 }
 
+// checkNodeEngines fails before pnpm adds a package whose engines.node
+// excludes the node first on PATH, which runs the package's commands. pnpm
+// only warns about a dependency's engines, and the package then fails when it
+// runs (#984). Without a node on PATH, or with a version or range it cannot
+// read, it lets pnpm go on.
+func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings, items []resolvedPNPMItem) error {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		return nil
+	}
+	cmd := sdk.NewCommandContext(ctx, nodePath, "--version")
+	cmd.Env = buildPNPMEnv(settings)
+	out, err := cmd.Output()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if err != nil {
+		return nil
+	}
+	node, err := semver.NewVersion(strings.TrimSpace(string(out)))
+	if err != nil {
+		return nil
+	}
+	// Check a nightly or rc Node.js as its release: a range without a
+	// prerelease would otherwise never admit it.
+	release, _ := node.SetPrerelease("")
+	for _, item := range items {
+		args := []string{"view", item.spec(), "engines.node", "--json"}
+		if reg := strings.TrimSpace(settings.Registry); reg != "" {
+			args = append(args, "--registry", reg)
+		}
+		stdout, _, err := p.runPNPMOutput(ctx, settings, args...)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if err != nil {
+			// pnpm add reports registry and network errors itself.
+			continue
+		}
+		want := enginesNodeRange(stdout)
+		if want == "" {
+			continue
+		}
+		constraint, err := semver.NewConstraint(want)
+		if err != nil || constraint.Check(&release) {
+			continue
+		}
+		return fmt.Errorf(
+			"%s needs Node.js %s, but the node first on PATH (%s) is %s; put a Node.js that satisfies it first on PATH (for example activate mise, which manages the Node.js DevEx installs) or upgrade that Node.js, then retry",
+			item.spec(), want, nodePath, node.Original(),
+		)
+	}
+	return nil
+}
+
+// enginesNodeRange reads `pnpm view <spec> engines.node --json`: a string for
+// one version, an array in ascending version order when a range matches
+// several (the last is installed), and nothing when there is no engines.node.
+func enginesNodeRange(raw []byte) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return ""
+	}
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		return strings.TrimSpace(one)
+	}
+	var many []any
+	if json.Unmarshal(raw, &many) == nil && len(many) > 0 {
+		if last, ok := many[len(many)-1].(string); ok {
+			return strings.TrimSpace(last)
+		}
+	}
+	return ""
+}
+
 func commandError(err error, stdout, stderr []byte) error {
 	detail := strings.TrimSpace(string(stderr))
 	if detail == "" {
@@ -767,6 +843,9 @@ func (p *PNPMPlugin) detectVersion(ctx context.Context, settings PNPMSettings) (
 }
 
 func (p *PNPMPlugin) add(ctx context.Context, settings PNPMSettings, items []resolvedPNPMItem, status sdk.ResultStatus) ([]sdk.Result, error) {
+	if err := p.checkNodeEngines(ctx, settings, items); err != nil {
+		return nil, err
+	}
 	v, err := p.detectVersion(ctx, settings)
 	if err != nil {
 		return nil, err

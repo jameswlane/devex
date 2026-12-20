@@ -556,6 +556,79 @@ var _ = Describe("package-manager-pnpm", func() {
 		})
 	})
 
+	Describe("engines.node check", func() {
+		const spec = "@openchamber/web@latest"
+		view := []string{"view", spec, "engines.node", "--json"}
+		add := []string{"add", "-g", "--allow-build=@openchamber/web", spec}
+		item := PNPMItem{ItemBase: sdk.ItemBase{ID: "OpenChamber"}, Package: "@openchamber/web"}
+
+		BeforeEach(func() {
+			recorder = sdktest.NewRecorder(GinkgoT(), "pnpm", "node")
+		})
+		nodeIs := func(version string) {
+			recorder.Script("node", []string{"--version"}, sdktest.Response{Stdout: version + "\n"})
+		}
+
+		DescribeTable("fails before adding when the node on PATH is too old", func(command string) {
+			nodeIs("v22.11.0")
+			recorder.Script("pnpm", view, sdktest.Response{Stdout: `">=24.14.0"`})
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).Item(item).Build())
+			Expect(err).To(MatchError(And(
+				ContainSubstring(spec+" needs Node.js >=24.14.0"),
+				ContainSubstring("is v22.11.0"),
+				ContainSubstring("mise"),
+			)))
+			Expect(recorder.Calls("pnpm")).To(ContainElement(sdktest.Call{Args: view}))
+			Expect(recorder.Calls("pnpm")).NotTo(ContainElement(sdktest.Call{Args: add}))
+		},
+			Entry("ensure-installed", sdk.CommandEnsureInstalled),
+			Entry("install", sdk.CommandInstall),
+			Entry("upgrade", sdk.CommandUpgrade),
+		)
+
+		DescribeTable("adds when node satisfies the range or the package names none", func(node, engines string) {
+			nodeIs(node)
+			recorder.Script("pnpm", view, sdktest.Response{Stdout: engines})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: view}, {Args: []string{"--version"}}, {Args: add}}))
+		},
+			Entry("newer node", "v24.15.0", `">=24.14.0"`),
+			Entry("alternatives", "v22.12.0", `"^20.19.0 || >=22.12.0"`),
+			Entry("nightly of a satisfying release", "v25.0.0-nightly20260101abc", `">=24"`),
+			Entry("no engines.node", "v18.0.0", ""),
+			Entry("unreadable range", "v18.0.0", `"not a range"`),
+		)
+
+		It("checks the last version when pnpm lists several", func() {
+			nodeIs("v22.11.0")
+			rangeView := []string{"view", "@openchamber/web@^1", "engines.node", "--json"}
+			recorder.Script("pnpm", rangeView, sdktest.Response{Stdout: `[">=20", ">=24.14.0"]`})
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(PNPMItem{Package: "@openchamber/web", Version: "^1"}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring("needs Node.js >=24.14.0")))
+		})
+
+		It("asks the configured registry and leaves registry errors to pnpm add", func() {
+			nodeIs("v22.11.0")
+			const registry = "https://registry.example.test"
+			regView := append(append([]string{}, view...), "--registry", registry)
+			recorder.Script("pnpm", regView, sdktest.Response{Stderr: "offline", ExitCode: 1})
+			req := sdktest.NewRequest(sdk.CommandInstall).Settings(PNPMSettings{Registry: registry}).Item(item).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pnpm")).To(ContainElement(sdktest.Call{Args: regView}))
+		})
+
+		It("skips the check when node prints no version it can read", func() {
+			nodeIs("garbage")
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: []string{"--version"}}, {Args: add}}))
+		})
+	})
+
 	Describe("dry-run and describe", func() {
 		It("does not execute pnpm on dry-run", func() {
 			for _, command := range []string{sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUninstall, sdk.CommandUpgrade} {
