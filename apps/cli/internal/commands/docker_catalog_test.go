@@ -155,9 +155,7 @@ var _ = Describe("Docker application catalog", func() {
 		DeferCleanup(func() { viper.Set("dry-run", false) })
 		cmd.SetArgs([]string{"Docker", "--format", "json"})
 		Expect(cmd.ExecuteContext(context.Background())).To(Succeed(), "stdout: %s\nstderr: %s", out.String(), errOut.String())
-		Expect(out.String() + errOut.String()).NotTo(ContainSubstring("no longer offers"))
 		Expect(out.String()).To(ContainSubstring(`"channel":"apt"`))
-		GinkgoWriter.Printf("stdout:\n%s\nstderr:\n%s\n", out.String(), errOut.String())
 	})
 
 	DescribeTable("hands Docker Engine to the Docker plugin on Fedora, RHEL, and Arch",

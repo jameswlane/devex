@@ -253,6 +253,19 @@ install:
 			Entry("macos and darwin", "macos", "darwin"),
 		)
 
+		It("rejects per-distribution variants sharing an id when only one is official", func() {
+			app := types.CrossPlatformApp{
+				Name: "tool",
+				Install: []types.InstallOption{
+					{Provider: "apt", Platforms: []string{"debian"}, Official: true, Config: map[string]any{"packages": []string{"a"}}},
+					{Provider: "apt", Platforms: []string{"ubuntu"}, Config: map[string]any{"packages": []string{"b"}}},
+				},
+			}
+			err := app.Validate()
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(`duplicate install option id "apt"`))
+		})
+
 		It("allows the same channel id across disjoint OS families even with different providers", func() {
 			DeferCleanup(types.PinCatalogOSForTesting("windows"))
 			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "windows", Architecture: "amd64"}))
