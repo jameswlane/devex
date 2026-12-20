@@ -103,6 +103,20 @@ export const releasePayloadSchema = z.object({
 			)
 			.max(20)
 			.optional(),
+		/**
+		 * Executables that show the provider's tool is installed (#1034), e.g.
+		 * ["xbps-install"]. Absent means the provider's own name.
+		 */
+		detect: z
+			.array(
+				z
+					.string()
+					.max(63)
+					.regex(/^[A-Za-z0-9_.-]+$/),
+			)
+			.min(1)
+			.max(10)
+			.optional(),
 		/** Linux distros from platforms.linux.distros; absent means any distro. */
 		distributions: z.array(z.string().min(1).max(50)).max(100).optional(),
 		sdkVersion: z.string().max(50).optional(),

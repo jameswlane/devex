@@ -22,6 +22,9 @@ api_version: 2
 # Protocol v2 Manifest
 provides:
   - xbps
+# Executables that show the tool is installed; any one on PATH is enough.
+# Without detect, DevEx looks for an executable named after the provider.
+detect: [xbps-install]
 roles:
   - system-packages
 requires: []

@@ -158,6 +158,23 @@ describe("recordPluginRelease", () => {
 		});
 		expect(data).not.toHaveProperty("distributions");
 	});
+	it("stores detect executables in supports, which registry.json serves (#1034)", async () => {
+		await recordPluginRelease(
+			db,
+			{
+				...payload,
+				metadata: {
+					...payload.metadata,
+					supports: { install: true },
+					detect: ["xbps-install"],
+				},
+			},
+			"webhook",
+		);
+		const { data } = updatePlugin.mock.calls[0][0];
+		expect(data.supports).toEqual({ install: true, detect: ["xbps-install"] });
+		expect(data).not.toHaveProperty("detect");
+	});
 	it("stores item_from_operand rules in supports, which registry.json serves (#1036)", async () => {
 		const rule = {
 			match: "([a-z]+/[a-z]+)/[a-z]+",

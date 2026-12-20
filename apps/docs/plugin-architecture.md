@@ -74,7 +74,7 @@ On startup, DevEx detects:
 - Operating system (`linux`, `darwin`, `windows`)
 - Linux distribution ID and the distributions it is based on (`/etc/os-release` `ID` and `ID_LIKE`, e.g., `ubuntu`, `debian`, `fedora`, `arch`)
 - Desktop environment (`gnome`, `kde`, `xfce`, etc.)
-- Available package managers (providers from loaded manifests whose OS/distribution matches and whose binary is on `PATH`)
+- Available package managers (providers from loaded manifests whose OS/distribution matches and whose tool executable is on `PATH`)
 
 ### 2. Plugin Resolution
 
@@ -82,7 +82,7 @@ DevEx chooses which package-manager plugins to pre-download at startup from plug
 
 - Providers with the `system-packages` role (installed plugins count as known providers even when the registry index is not cached, including offline)
 - Whose manifest supports the current OS — and on Linux, matches the host's distribution ID or the distributions it is based on (from `platforms.linux.distros` in `metadata.yaml`, served by the registry as `supports.distributions`; empty matches any Linux distribution). An installed-only plugin manifest without `platforms` is treated as running on this host.
-- Whose tool binary (the provider name, e.g., `apt`, `dnf`, `brew`, `winget`) is on `PATH`
+- Whose tool is on `PATH` — any executable declared in manifest `detect` (served by the registry as `supports.detect`, e.g., `xbps-install` for `xbps`, `dpkg` for `deb`, `nix-env` or `nix` for `nixpkgs`), or the provider name (e.g., `apt`, `dnf`, `brew`, `winget`) when `detect` is omitted
 - Ordered by manifest `priority` (lower numbers first), honoring manifest `conflicts`: when two selected providers conflict (for example, `package-manager-dnf` declares `conflicts: [package-manager-yum]`), only the higher-priority one is pre-downloaded
 
 Along with those primary package-manager plugins, startup includes the detected Linux desktop environment plugin (when available) and essential tool plugins (`tool-shell`, `tool-git`). Universal managers such as `flatpak`, `snap`, and `appimage` are not pre-downloaded at startup; they are installed on first use like any other plugin.
@@ -334,7 +334,7 @@ The CLI fetches plugin metadata from `GET https://registry.devex.sh/api/v1/regis
 }
 ```
 
-`/api/v1/registry` (`data.plugins[]`), `/api/v1/registry.json` (`plugins.<name>`), and `/api/v1/plugins/<name>/versions/<version>` serve the same `api_version` (`number | null`), `provides` (`string[]`), `roles` (`string[]`), and `requires` (`string[]`) fields.
+`/api/v1/registry` (`data.plugins[]`), `/api/v1/registry.json` (`plugins.<name>`), and `/api/v1/plugins/<name>/versions/<version>` serve the same `api_version` (`number | null`), `provides` (`string[]`), `roles` (`string[]`), and `requires` (`string[]`) fields. `/api/v1/registry` and `/api/v1/registry.json` also serve the latest version's `supports` metadata (including `distributions` and, when declared, `detect` and `item_from_operand`).
 
 ### Release Process
 

@@ -105,6 +105,10 @@ function shortNameFor(name, type) {
 		: undefined;
 }
 
+// The registry contract's limits for detect (contract.ts).
+const MAX_DETECT = 10;
+const DETECT_NAME = /^[A-Za-z0-9_.-]{1,63}$/;
+
 // The registry contract's limits for item_from_operand (contract.ts).
 const MAX_OPERAND_RULES = 20;
 const MAX_OPERAND_MATCH_LENGTH = 500;
@@ -191,6 +195,16 @@ export function metadataFromYaml(plugin, doc, repo) {
 		}
 	}
 
+	// Executables that show the provider's tool is installed (#1034).
+	const detect = [
+		...new Set(strings(doc.detect).map((name) => name.trim())),
+	].filter((name) => DETECT_NAME.test(name));
+	if (detect.length > MAX_DETECT) {
+		throw new Error(
+			`${plugin}: metadata.yaml declares more than ${MAX_DETECT} detect executables`,
+		);
+	}
+
 	const metadata = {
 		description: doc.description,
 		type: doc.type,
@@ -205,6 +219,7 @@ export function metadataFromYaml(plugin, doc, repo) {
 		supports,
 		distributions: distributions.length > 0 ? distributions : undefined,
 		itemFromOperand: itemFromOperand.length > 0 ? itemFromOperand : undefined,
+		detect: detect.length > 0 ? detect : undefined,
 		sdkVersion:
 			doc.sdk_version === undefined ? undefined : String(doc.sdk_version),
 		apiVersion:

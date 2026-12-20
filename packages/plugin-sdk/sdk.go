@@ -544,6 +544,10 @@ type PluginSupport struct {
 	// running the plugin, for a provider whose plugin cannot run on this
 	// machine, such as brew when the author is on Windows.
 	ItemFromOperand []OperandRule `json:"item_from_operand,omitempty"`
+	// Detect names the executables that show the provider's tool is on this
+	// machine, such as xbps-install for xbps. Any one on PATH is enough.
+	// Empty means the provider's own name.
+	Detect []string `json:"detect,omitempty"`
 }
 
 // OperandRule is one declarative item-from-operand conversion from a plugin's

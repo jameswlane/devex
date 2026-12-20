@@ -225,6 +225,43 @@ describe("buildPayload from the GoReleaser snapshot fixture", () => {
 	});
 });
 
+describe("metadataFromYaml detect (#1034)", () => {
+	const base = {
+		name: "package-manager-xbps",
+		type: "package-manager",
+		description: "XBPS",
+		platforms: { linux: {} },
+	};
+	it("keeps valid executable names once and drops the rest", () => {
+		const metadata = metadataFromYaml(
+			"package-manager-xbps",
+			{ ...base, detect: ["xbps-install", " xbps-install ", "../sh", "", 3] },
+			"jameswlane/devex",
+		);
+		assert.deepEqual(metadata.detect, ["xbps-install"]);
+	});
+	it("omits the field when the manifest names none", () => {
+		const metadata = metadataFromYaml(
+			"package-manager-xbps",
+			base,
+			"jameswlane/devex",
+		);
+		assert.equal("detect" in metadata, false);
+	});
+	it("refuses more executables than the contract allows", () => {
+		const detect = Array.from({ length: 11 }, (_, i) => `tool${i}`);
+		assert.throws(
+			() =>
+				metadataFromYaml(
+					"package-manager-xbps",
+					{ ...base, detect },
+					"jameswlane/devex",
+				),
+			/more than 10 detect executables/,
+		);
+	});
+});
+
 describe("metadataFromYaml item_from_operand (#1036)", () => {
 	const base = {
 		name: "package-manager-brew",

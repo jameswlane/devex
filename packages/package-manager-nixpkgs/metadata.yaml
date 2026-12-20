@@ -31,6 +31,9 @@ api_version: 2
 # Protocol v2 Manifest
 provides:
   - nixpkgs
+# Executables that show the tool is installed; any one on PATH is enough.
+# Without detect, DevEx looks for an executable named after the provider.
+detect: [nix-env, nix]
 roles:
   - system-packages
 requires: []

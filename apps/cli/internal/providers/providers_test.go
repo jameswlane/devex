@@ -524,6 +524,36 @@ item_from_operand:
 	})
 })
 
+var _ = Describe("Manifest detect executables (#1034)", func() {
+	It("defaults to the provider name", func() {
+		Expect(providers.Provider{Name: "apt"}.Executables()).To(Equal([]string{"apt"}))
+		Expect(providers.Provider{Name: "xbps", Detect: []string{"xbps-install"}}.Executables()).To(Equal([]string{"xbps-install"}))
+	})
+
+	It("reads detect from metadata.yaml and from the registry's supports", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(dir, "package-manager-fakepm"), 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "package-manager-fakepm", "metadata.yaml"), []byte(`name: package-manager-fakepm
+type: package-manager
+platforms:
+  linux: {distros: []}
+provides: [fakepm]
+detect: [fakepm-install, " fakepm-install ", fakepm-query]
+`), 0o600)).To(Succeed())
+		manifests, err := providers.ReadMetadataDir(dir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(providers.Build(manifests, nil)["fakepm"].Executables()).To(Equal([]string{"fakepm-install", "fakepm-query"}))
+
+		var index sdk.RegistryResponse
+		Expect(json.Unmarshal([]byte(`{"data":{"plugins":[{"name":"package-manager-fakepm","type":"package-manager","provides":["fakepm"],"supports":{"install":true,"detect":["fakepm-install"]}}]}}`), &index)).To(Succeed())
+		registry := map[string]sdk.PluginMetadata{"package-manager-fakepm": index.Data.Plugins[0]}
+		Expect(providers.Build(registry, nil)["fakepm"].Executables()).To(Equal([]string{"fakepm-install"}))
+		// An installed plugin's --plugin-info has no detect list; the registry's stays.
+		installed := map[string]sdk.PluginMetadata{"package-manager-fakepm": manifest("package-manager-fakepm", "", nil, []string{"fakepm"}, nil, nil)}
+		Expect(providers.Build(registry, installed)["fakepm"].Executables()).To(Equal([]string{"fakepm-install"}))
+	})
+})
+
 var _ = Describe("vcs-host manifest routing", func() {
 	It("keeps tool roles separate from catalog installers, including installed manifests without a type", func() {
 		index := map[string]sdk.PluginMetadata{
