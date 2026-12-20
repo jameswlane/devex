@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -9,6 +11,7 @@ var version = "dev" // Set by goreleaser
 // NewFlatpakPlugin creates a new Flatpak plugin wired for protocol v2.
 func NewFlatpakPlugin() *FlatpakInstaller {
 	info := sdk.PluginInfo{
+		Catalog:      sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:   sdk.APIVersion,
 		Name:         "package-manager-flatpak",
 		Version:      version,
@@ -122,3 +125,6 @@ func NewFlatpakPlugin() *FlatpakInstaller {
 func main() {
 	sdk.Serve(NewFlatpakPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

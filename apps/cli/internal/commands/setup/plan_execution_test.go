@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
@@ -57,14 +57,18 @@ var _ = Describe("Confirmation execution contract", func() {
 		Expect(view).To(ContainSubstring("skipped"))
 		Expect(view).NotTo(ContainSubstring("apt: bat"))
 		Expect(view).To(ContainSubstring("apt: editor"))
-		Expect(view).To(ContainSubstring("apt-get update"))
+		Expect(view).To(ContainSubstring("Update package lists once"))
 		apps := model.buildAppList()
 		installer := tui.NewStreamingInstallerWithExecutor(nil, mocks.NewMockRepository(), context.Background(), tui.NewDefaultCommandExecutor(), model.settings)
 		Expect(installer.InstallApps(context.Background(), apps, model.settings)).To(Succeed())
 
 		// One plugin call installs the batch: no preparation call is needed
 		// when every apt app can join it.
-		Expect(calls).To(HaveLen(2))
+		// The install batch is followed by version probes for the receipts.
+		Expect(calls).To(HaveLen(3))
+		for _, probe := range (calls)[2:] {
+			Expect(probe.Command).To(Equal(sdk.CommandIsInstalled))
+		}
 		Expect(calls[0].Command).To(Equal(sdk.CommandIsInstalled))
 		Expect(calls[1].Command).To(Equal(sdk.CommandInstall))
 		Expect(calls[1].Items).To(HaveLen(1))

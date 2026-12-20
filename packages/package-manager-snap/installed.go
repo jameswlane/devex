@@ -12,7 +12,7 @@ import (
 )
 
 // listInstalledSnaps runs `snap list` without sudo and returns the set of installed snap names.
-func (p *SnapPlugin) listInstalledSnaps(ctx context.Context) (map[string]bool, error) {
+func (p *SnapPlugin) listInstalledSnaps(ctx context.Context) (map[string]string, error) {
 	native, err := exec.LookPath("snap")
 	if err != nil {
 		return nil, err
@@ -38,14 +38,14 @@ func (p *SnapPlugin) listInstalledSnaps(ctx context.Context) (map[string]bool, e
 	if err != nil {
 		return nil, err
 	}
-	installed := make(map[string]bool)
+	installed := make(map[string]string)
 	for _, line := range strings.Split(output.String(), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
 		}
 		if fields[0] != "Name" {
-			installed[fields[0]] = true
+			installed[fields[0]] = fields[1]
 		}
 	}
 	return installed, nil
@@ -69,7 +69,7 @@ func (p *SnapPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	for _, item := range resolved {
 		allInstalled := true
 		for _, pkg := range item.packages {
-			if !installed[pkg] {
+			if installed[pkg] == "" {
 				allInstalled = false
 				break
 			}
@@ -78,8 +78,12 @@ func (p *SnapPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 		if !allInstalled {
 			status = sdk.StatusNotInstalled
 		}
+		var version string
+		if len(item.packages) == 1 {
+			version = installed[item.packages[0]]
+		}
 		results = append(results, sdk.Result{
-			Item:   item.id,
+			Item: item.id, Version: version,
 			Status: status,
 		})
 	}

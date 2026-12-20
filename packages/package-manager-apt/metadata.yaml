@@ -54,3 +54,19 @@ tags:
   - ubuntu
   - linux
   - system
+# Offline catalog parsing and planning
+catalog:
+  aliases: ["apt-get"]
+  resource: "dpkg"
+  debian_packages: true
+  refresh_lists: true
+  protect: ["lib*", "*base*"]
+  probe_tracked: true
+  inventory: true
+  maintenance: ["update", "upgrade"]
+  dependents: true
+  artifact_suffix: ".deb"
+  structured: true
+  reversible: true
+  retry: "acquisition"
+  setup_platforms: ["debian", "ubuntu"]

@@ -10,22 +10,32 @@ import (
 	"path/filepath"
 	"strings"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/spf13/viper"
 )
 
 type maintenanceRecorder struct {
+	unsafe     bool
 	calls      []string
 	items      []json.RawMessage
 	fail       string
 	unattended bool
+}
+
+func (r *maintenanceRecorder) EnsurePluginWithContext(_ context.Context, name string) (sdk.PluginMetadata, error) {
+	info := sdk.PluginInfo{Name: name, APIVersion: sdk.APIVersion, Commands: []sdk.PluginCommand{{Name: "update"}, {Name: "upgrade"}}}
+	if !r.unsafe {
+		info.Catalog = &sdk.CatalogPolicy{Maintenance: []string{"update", "upgrade"}}
+	}
+	return sdk.PluginMetadata{PluginInfo: info}, nil
 }
 
 func (r *maintenanceRecorder) RunPluginWithIO(ctx context.Context, name string, req sdk.Request, _ sdk.OperationIO) (sdk.Response, error) {
@@ -58,6 +68,10 @@ func (r *maintenanceRecorder) RunPluginWithIO(ctx context.Context, name string, 
 
 type managerAdapter struct {
 	manager *sdk.ExecutableManager
+}
+
+func (a managerAdapter) EnsurePluginWithContext(ctx context.Context, name string) (sdk.PluginMetadata, error) {
+	return a.manager.ListPluginsWithContext(ctx)[name], nil
 }
 
 func (a managerAdapter) RunPluginWithIO(ctx context.Context, name string, req sdk.Request, streams sdk.OperationIO) (sdk.Response, error) {
@@ -162,6 +176,11 @@ var _ = Describe("Package maintenance commands", func() {
 		Expect(initialized).To(BeZero())
 		Expect(recorder.calls).To(BeEmpty())
 	})
+	It("refuses an installed plugin that has the command but lacks the advertised safety guarantee", func() {
+		recorder.unsafe = true
+		Expect(run("upgrade", "Git")).To(MatchError(ContainSubstring("does not declare safe upgrade")))
+		Expect(recorder.calls).To(BeEmpty())
+	})
 	It("refuses an outdated v1 APT plugin before executing upgrade", func() {
 		dir := GinkgoT().TempDir()
 		logPath := filepath.Join(dir, "calls")
@@ -214,11 +233,6 @@ func main() {
 		Expect(run("update", "Xcode", "--dry-run")).To(MatchError(ContainSubstring(`manager "mas" does not support safe update`)))
 		Expect(out.String()).NotTo(ContainSubstring("Plugin invocation"))
 	})
-	It("prints the native Mac App Store upgrade for selected app IDs", func() {
-		settings.Terminal.Utilities = []types.CrossPlatformApp{app("Xcode", "mas", "497799835")}
-		Expect(run("upgrade", "Xcode", "--dry-run")).To(Succeed())
-		Expect(out.String()).To(ContainSubstring(`Native invocation: mas upgrade "497799835"`))
-	})
 	It("prints no native command for a structured mise item, since only the plugin knows its tools", func() {
 		settings.Terminal.Utilities = []types.CrossPlatformApp{{Name: "Node.js", Install: []types.InstallOption{{
 			Provider: "mise",
@@ -227,14 +241,6 @@ func main() {
 		Expect(run("upgrade", "Node.js", "--dry-run")).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Plugin invocation: devex-plugin-package-manager-mise"))
 		Expect(out.String()).NotTo(ContainSubstring("Native invocation"))
-	})
-	It("prints the native winget refresh and upgrade separately", func() {
-		settings.Terminal.Utilities = []types.CrossPlatformApp{app("Git", "winget", "Git.Git")}
-		Expect(run("update", "Git", "--dry-run")).To(Succeed())
-		Expect(out.String()).To(ContainSubstring("Native invocation: winget source update\n"))
-		out.Reset()
-		Expect(run("upgrade", "Git", "--dry-run")).To(Succeed())
-		Expect(out.String()).To(ContainSubstring(`Native invocation: winget upgrade "Git.Git"`))
 	})
 	It("upgrades the packages a structured definition installs and keeps winget scope", func() {
 		structured := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"})

@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -174,7 +175,7 @@ func (e *mcpExecutor) resolveTrackedUninstall(settings config.CrossPlatformSetti
 		command = strings.TrimSpace(app.PackageQueryCommand())
 	}
 	target.Command = mcpserver.Sanitize(command)
-	if app.InstallMethod == "curlpipe" {
+	if providers.Policy(app.InstallMethod).ScriptDownload {
 		target.Privileges = "current user; the command itself may call sudo, which fails without a terminal"
 	} else {
 		target.UnknownEffects = true
@@ -266,7 +267,7 @@ func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.Uninsta
 	// MCP skips eager plugin bootstrap, so package-manager installers exist
 	// only after this, even when uninstall is the first mutation.
 	for _, target := range targets {
-		if target.Method == "curlpipe" {
+		if providers.Policy(target.Method).ScriptDownload {
 			continue
 		}
 		provider, err := e.plugins(ctx)

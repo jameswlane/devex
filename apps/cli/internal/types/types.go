@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
 
 // BaseConfig defines common fields shared across multiple configurations.
@@ -55,7 +56,7 @@ func (a AppConfig) DownloadURL() string {
 // hook-driven installation (pre_install/post_install hooks with no url or
 // package command).
 func (a AppConfig) IsHookDrivenCurlpipe() bool {
-	return a.InstallMethod == "curlpipe" &&
+	return providers.Policy(a.InstallMethod).ScriptDownload &&
 		a.DownloadURL() == "" &&
 		a.InstallCommand == "" &&
 		len(a.Packages) == 0 &&
@@ -78,11 +79,11 @@ func (a *AppConfig) Validate() error {
 	if a.InstallMethod == "" {
 		return fmt.Errorf("install method is required for app %s", a.Name)
 	}
-	if a.InstallMethod == "curlpipe" && a.DownloadURL() == "" && !a.IsHookDrivenCurlpipe() {
-		return fmt.Errorf("curlpipe app %s needs a url in its curlpipe section, or install hooks", a.Name)
+	if providers.Policy(a.InstallMethod).ScriptDownload && a.DownloadURL() == "" && !a.IsHookDrivenCurlpipe() {
+		return fmt.Errorf("%s app %s needs a url in its %s section, or install hooks", a.InstallMethod, a.Name, a.InstallMethod)
 	}
 	// A provider-owned item (mise tools, say) is checked by the plugin's schema.
-	if a.InstallCommand == "" && len(a.Packages) == 0 && a.InstallMethod != "curlpipe" && !HasStructuredProviderFields(a.ProviderConfig) {
+	if a.InstallCommand == "" && len(a.Packages) == 0 && !a.IsHookDrivenCurlpipe() && !HasStructuredProviderFields(a.ProviderConfig) {
 		return fmt.Errorf("install command is required for app %s", a.Name)
 	}
 	return nil
@@ -666,7 +667,7 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 
 	var installCommand string
 	var packages, options []string
-	if opt.Provider == InstallMethodPlugin || opt.Provider == "docker" || len(opt.Packages()) == 0 {
+	if opt.Provider == InstallMethodPlugin || providers.Policy(opt.Provider).Verb != "" || len(opt.Packages()) == 0 {
 		installCommand = opt.InstallCommand()
 	} else {
 		packages = opt.Packages()

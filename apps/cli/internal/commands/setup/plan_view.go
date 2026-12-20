@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -22,7 +24,7 @@ func (m *SetupModel) renderInstallPlan() string {
 
 	toInstall := 0
 	blocked := 0
-	needsAptUpdate := false
+	needsListUpdate := false
 	section := func(title string, group planGroup) {
 		items := plan
 		if group == planDefault && !m.selections.skipDefaultApps {
@@ -81,8 +83,8 @@ func (m *SetupModel) renderInstallPlan() string {
 				line += noteStyle.Render(" — already installed, will skip")
 			} else {
 				toInstall++
-				if item.app.SelectedOption().Provider == "apt" {
-					needsAptUpdate = true
+				if providers.Policy(item.app.SelectedOption().Provider).RefreshLists {
+					needsListUpdate = true
 				}
 			}
 			lines = append(lines, line)
@@ -105,8 +107,8 @@ func (m *SetupModel) renderInstallPlan() string {
 	}
 
 	b.WriteString("⚙️  Also:\n")
-	if needsAptUpdate {
-		b.WriteString("  • Update package lists (apt-get update, once)\n")
+	if needsListUpdate {
+		b.WriteString("  • Update package lists once\n")
 	}
 	fmt.Fprintf(&b, "  • Shell: %s\n", m.getSelectedShell())
 	b.WriteString(m.renderOhMyZshPreview())
@@ -165,7 +167,7 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 	pkgs := opt.Packages()
 	flags := opt.Flags()
 	switch {
-	case opt.Provider == "docker" && opt.InstallCommand() != "":
+	case providers.Policy(opt.Provider).Verb != "" && opt.InstallCommand() != "":
 		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.InstallCommand()))
 	case len(pkgs) > 0 && len(flags) > 0:
 		data, _ := json.Marshal(struct {

@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -691,19 +692,17 @@ func supportedTemplateAppPlatforms(app types.CrossPlatformApp) []string {
 	return platforms
 }
 
-// ensureMiseStepID names the step that installs mise for legacy templates.
-const ensureMiseStepID = "ensure-mise"
-
-func unusedEnsureMiseStepID(apps []types.AppConfig) string {
+func unusedEnsureStepID(apps []types.AppConfig, provider string) string {
+	base := "ensure-" + slugifyTemplateID(provider)
 	used := make(map[string]struct{}, len(apps))
 	for _, app := range apps {
 		used[slugifyTemplateID(app.Name)] = struct{}{}
 	}
-	if _, exists := used[ensureMiseStepID]; !exists {
-		return ensureMiseStepID
+	if _, exists := used[base]; !exists {
+		return base
 	}
 	for n := 2; ; n++ {
-		candidate := fmt.Sprintf("%s-%d", ensureMiseStepID, n)
+		candidate := fmt.Sprintf("%s-%d", base, n)
 		if _, exists := used[candidate]; !exists {
 			return candidate
 		}
@@ -712,7 +711,7 @@ func unusedEnsureMiseStepID(apps []types.AppConfig) string {
 
 func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 	steps := make([]TemplateStepSpec, 0, len(apps)+1)
-	var miseStepID string
+	ensured := map[string]string{}
 	for i, app := range apps {
 		appCopy := app
 		if app.InstallMethod == "" && app.InstallCommand == "" && len(app.Packages) == 0 {
@@ -723,19 +722,21 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 			continue
 		}
 		var dependsOn []string
-		if app.InstallMethod == "mise" {
-			// The mise plugin's install command needs mise on the machine, and
+		if providers.Policy(app.InstallMethod).EnsureTool {
+			toolStepID := ensured[app.InstallMethod]
+			// The provider needs its tool on the machine, and
 			// legacy templates have no way to declare a plugin step themselves.
-			if miseStepID == "" {
-				miseStepID = unusedEnsureMiseStepID(apps)
+			if toolStepID == "" {
+				toolStepID = unusedEnsureStepID(apps, app.InstallMethod)
+				ensured[app.InstallMethod] = toolStepID
 				steps = append(steps, TemplateStepSpec{
-					ID:          miseStepID,
+					ID:          toolStepID,
 					Order:       (i+1)*10 - 5,
-					Description: "Install mise, which installs the tools that follow",
-					Plugin:      &TemplatePluginAction{Name: "package-manager-mise", Command: "ensure-installed"},
+					Description: "Install " + app.InstallMethod + ", which installs the tools that follow",
+					Plugin:      &TemplatePluginAction{Name: providers.PluginPrefix + app.InstallMethod, Command: "ensure-installed"},
 				})
 			}
-			dependsOn = []string{miseStepID}
+			dependsOn = []string{toolStepID}
 		}
 		args := splitInstallCommand(app.InstallCommand)
 		if len(args) == 0 && len(app.Packages) > 0 {

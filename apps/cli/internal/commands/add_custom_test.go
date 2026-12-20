@@ -13,20 +13,19 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // None of these specs install anything: add --custom only writes configuration,
@@ -271,11 +270,11 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 			Expect(add()).To(MatchError(ContainSubstring("only the CLI writes")))
 			Expect(toolPath()).NotTo(BeAnExistingFile())
 		})
-		It("still validates a foreign appimage item without a URL", func() {
-			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "appimage", Plugin: "package-manager-appimage", Platforms: []string{target}}))
+		It("validates a foreign download provider without running the plugin", func() {
+			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "foreign", Plugin: "package-manager-foreign", Platforms: []string{target}, Catalog: sdk.CatalogPolicy{RequireURL: true}}))
 			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{}))
-			err := execute("mytool", "--custom", "--"+target+"-method", "appimage", "--"+target+"-package", "mytool", "--yes")
-			Expect(err).To(MatchError(ContainSubstring("AppImage download URL is required")))
+			err := execute("mytool", "--custom", "--"+target+"-method", "foreign", "--"+target+"-package", "mytool", "--yes")
+			Expect(err).To(MatchError(ContainSubstring("foreign download URL is required")))
 			Expect(toolPath()).NotTo(BeAnExistingFile())
 		})
 	})

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -56,6 +57,7 @@ func NewPacmanPlugin() *PacmanPlugin {
 	sysPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 	userPriv := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-pacman",
 		Version:     version,
@@ -127,11 +129,18 @@ func NewPacmanPlugin() *PacmanPlugin {
 }
 
 func (p *PacmanPlugin) initProvider(info sdk.PluginInfo) {
+	info.Commands = append(info.Commands, sdk.PluginCommand{Name: sdk.CommandAutoremove, Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Description: "Remove orphaned packages"})
 	prov := sdk.NewProvider[PacmanItem, PacmanSettings](info)
 	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
+	prov.Handle(sdk.CommandAutoremove, handleAutoremove)
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", securityUpdates)
+	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", packageInfo)
+	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getPacmanDependents)
+
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle("update", p.handleUpdate)
 	prov.Handle("search", p.handleSearch)
@@ -539,3 +548,6 @@ func (t *stderrTail) Write(data []byte) (int, error) {
 func main() {
 	sdk.Serve(NewPacmanPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

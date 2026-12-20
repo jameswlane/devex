@@ -50,3 +50,11 @@ tags:
   - appimage
   - linux
   - universal
+# Offline catalog parsing and planning
+catalog:
+  refresh_pin: true
+  require_url: true
+  flags: ["--cli", "--gui"]
+  maintenance: ["upgrade"]
+  upgrade_item: true
+  container_exclusion: "desktop application (AppImage)"

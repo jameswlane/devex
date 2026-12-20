@@ -150,67 +150,6 @@ func (s *SafeCommandExecutor) RunCommandWithArgs(ctx context.Context, name strin
 	return s.executor.RunCommand(ctx, name, args...)
 }
 
-// RunPackageCommand safely executes a package manager command
-func RunPackageCommand(ctx context.Context, packageManager string, operation string, packages []string) (string, error) {
-	// Validate all package names
-	for _, pkg := range packages {
-		if err := ValidatePackageName(pkg); err != nil {
-			return "", fmt.Errorf("invalid package name '%s': %w", pkg, err)
-		}
-	}
-
-	// Build command arguments without shell interpretation
-	var args []string
-
-	switch packageManager {
-	case "apt", "apt-get":
-		args = append(args, operation, "-y")
-		args = append(args, packages...)
-	case "dnf", "yum":
-		args = append(args, operation, "-y")
-		args = append(args, packages...)
-	case "pacman":
-		switch operation {
-		case "install":
-			args = append(args, "-S", "--noconfirm")
-		case "remove":
-			args = append(args, "-R", "--noconfirm")
-		}
-		args = append(args, packages...)
-	case "zypper":
-		args = append(args, operation, "-y")
-		args = append(args, packages...)
-	default:
-		return "", fmt.Errorf("unsupported package manager: %s", packageManager)
-	}
-
-	// Execute with sudo if needed
-	cmd := exec.CommandContext(ctx, "sudo", append([]string{packageManager}, args...)...)
-	output, err := cmd.CombinedOutput()
-	return string(output), err
-}
-
-// CheckPackageInstalled safely checks if a package is installed
-func CheckPackageInstalled(ctx context.Context, packageName string) (bool, error) {
-	// Validate package name
-	if err := ValidatePackageName(packageName); err != nil {
-		return false, fmt.Errorf("invalid package name: %w", err)
-	}
-
-	// Use dpkg-query with proper argument separation (no shell interpretation)
-	cmd := exec.CommandContext(ctx, "dpkg-query", "-W", "-f=${Status}", packageName)
-	output, err := cmd.CombinedOutput()
-
-	if err != nil {
-		// dpkg-query returns non-zero if package is not found
-		// This is expected behavior, not an error
-		return false, nil
-	}
-
-	// Check if the package is installed and configured properly
-	return strings.Contains(string(output), "install ok installed"), nil
-}
-
 // WaitForService waits for a service to become ready
 func WaitForService(ctx context.Context, serviceName string, timeout time.Duration) error {
 	// Validate service name

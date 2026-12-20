@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -9,6 +11,7 @@ var version = "dev" // Set by goreleaser
 // NewDebPlugin creates a new DEB plugin wired for protocol v2.
 func NewDebPlugin() *DebInstaller {
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-deb",
 		Version:     version,
@@ -97,3 +100,6 @@ func NewDebPlugin() *DebInstaller {
 func main() {
 	sdk.Serve(NewDebPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

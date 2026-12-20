@@ -6,15 +6,18 @@ import (
 	"os"
 	"path/filepath"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
-	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 var _ = Describe("APT and DNF retry execution boundary", func() {
 	BeforeEach(func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		viper.Set("install-retry-delay", "1ns")

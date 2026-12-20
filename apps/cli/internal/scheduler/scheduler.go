@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
 
 // Task dependencies refer to IDs in this run. Exclusive tasks form barriers.
@@ -22,14 +24,10 @@ type Task struct {
 // ManagerResource maps aliases that share a native database to the same lock.
 func ManagerResource(manager string) string {
 	manager = strings.TrimPrefix(manager, "package-manager-")
-	switch manager {
-	case "apt", "dpkg":
-		return "apt/dpkg"
-	case "dnf", "rpm", "yum":
-		return "dnf/rpm"
-	default:
-		return manager
+	if resource := providers.Policy(manager).Resource; resource != "" {
+		return resource
 	}
+	return manager
 }
 
 // Run drains running tasks on cancellation or failure. Failed dependencies are

@@ -80,6 +80,8 @@ func (f *FlatpakInstaller) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, f.handleInstall)
 	prov.Handle(sdk.CommandUninstall, f.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, f.handleIsInstalled)
+	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+
 	prov.Handle(sdk.CommandUpgrade, f.handleUpgrade)
 	prov.Handle(sdk.CommandList, f.handleList)
 	prov.Handle("update", f.handleUpdate)
@@ -514,15 +516,29 @@ func (f *FlatpakInstaller) handleIsInstalled(ctx context.Context, _ *sdk.Command
 		return nil, err
 	}
 
+	// Query IDs and versions together. Matching display text by substring
+	// can report a different application with the same ID prefix as installed.
+	output, err := scopedFlatpakOutput(ctx, true, "list", "--app", "--columns=application,version")
+	if err != nil {
+		return nil, fmt.Errorf("failed to list installed applications: %w", err)
+	}
+	versions := map[string]string{}
+	for _, line := range strings.Split(output, "\n") {
+		id, version, _ := strings.Cut(line, "\t")
+		if id != "" {
+			versions[id] = strings.TrimSpace(version)
+		}
+	}
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		allInstalled := true
-		for _, app := range item.effectivePackages() {
-			installed, err := f.isAppInstalled(ctx, app)
-			if err != nil {
-				return results, fmt.Errorf("failed to check installation status of %s: %w", app, err)
-			}
-			if installed {
+		var version string
+		packages := item.effectivePackages()
+		for _, app := range packages {
+			if v, installed := versions[app]; installed {
+				if len(packages) == 1 {
+					version = v
+				}
 				f.logger.Success("Application %s is installed", app)
 			} else {
 				f.logger.ErrorMsg("Application %s is not installed", app)
@@ -535,7 +551,7 @@ func (f *FlatpakInstaller) handleIsInstalled(ctx context.Context, _ *sdk.Command
 		}
 		results = append(results, sdk.Result{
 			Item:   item.itemID(),
-			Status: status,
+			Status: status, Version: version,
 		})
 	}
 	return results, nil

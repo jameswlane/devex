@@ -52,3 +52,8 @@ tags:
   - linux
   - universal
   - sandbox
+# Offline catalog parsing and planning
+catalog:
+  default_remote: "flathub"
+  inventory: true
+  container_exclusion: "desktop application (flatpak)"

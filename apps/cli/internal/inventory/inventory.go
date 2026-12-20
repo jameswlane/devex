@@ -11,13 +11,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // SchemaVersion identifies the export format.
@@ -175,14 +177,7 @@ func recordedDefinition(repo Reader, name string) (types.CrossPlatformApp, bool)
 	return app, true
 }
 
-// queryable lists the install methods NativeQuery can check.
-func queryable(manager string) bool {
-	switch manager {
-	case "apt", "deb", "snap", "flatpak":
-		return true
-	}
-	return false
-}
+func queryable(manager string) bool { return providers.Policy(manager).Inventory }
 
 // inspect resolves the native package identifiers of a definition and checks
 // them. It returns an error only when the context ends; every other failure
@@ -199,6 +194,10 @@ func inspect(ctx context.Context, item *Item, opt types.InstallOption, query Que
 		item.Detail = "no package recorded"
 		return nil
 	case !queryable(item.Manager):
+		if _, ok := providers.Lookup(item.Manager); !ok && item.Manager != "script" && item.Manager != types.InstallMethodPlugin {
+			item.Detail = "plugin_unavailable: no manifest for " + item.Manager
+			return nil
+		}
 		item.Detail = item.Manager + " packages are not queried"
 		return nil
 	case parseErr != nil:
@@ -209,21 +208,15 @@ func inspect(ctx context.Context, item *Item, opt types.InstallOption, query Que
 		item.Detail = "no package recorded"
 		return nil
 	}
-	if item.Manager == "apt" || item.Manager == "deb" {
+	if suffix := providers.Policy(item.Manager).ArtifactSuffix; suffix != "" {
 		for _, pkg := range item.Packages {
-			if debArtifact(pkg) {
-				item.Detail = pkg + " is a .deb file, not a dpkg package name; DevEx does not record the package name it installs, so its state cannot be verified"
+			if strings.Contains(pkg, "/") || strings.HasSuffix(strings.ToLower(pkg), suffix) {
+				item.Detail = pkg + " is a package file, not an installed package name"
 				return nil
 			}
 		}
 	}
 	return check(ctx, item, query)
-}
-
-// debArtifact reports whether a deb or apt identifier names a downloaded
-// package file rather than the package dpkg registers.
-func debArtifact(pkg string) bool {
-	return strings.Contains(pkg, "/") || strings.HasSuffix(strings.ToLower(pkg), ".deb")
 }
 
 // check queries every package; the item is installed only if all are.
@@ -330,95 +323,16 @@ func NativeQuery(ctx context.Context, manager, pkg string) (bool, string, error)
 	if pkg == "" || strings.HasPrefix(pkg, "-") {
 		return false, "", fmt.Errorf("invalid package name %q", pkg)
 	}
-	switch manager {
-	case "apt", "deb":
-		output, err := runNative(ctx, "dpkg-query", "-W", "-f=${Status}\t${Version}", "--", pkg)
-		if err != nil {
-			if notInstalled(err, "no packages found matching") {
-				return false, "", nil
-			}
-			return false, "", err
-		}
-		status, version, _ := strings.Cut(output, "\t")
-		// Status is "want error state"; only the state "installed" counts, not
-		// half-installed, config-files or not-installed.
-		words := strings.Fields(status)
-		if len(words) == 0 || words[len(words)-1] != "installed" {
-			return false, "", nil
-		}
-		return true, strings.TrimSpace(version), nil
-	case "snap":
-		output, err := runNative(ctx, "snap", "list", "--", pkg)
-		if err != nil {
-			if notInstalled(err, "no matching snaps installed") {
-				return false, "", nil
-			}
-			return false, "", err
-		}
-		lines := strings.Split(strings.TrimSpace(output), "\n")
-		if len(lines) < 2 {
-			return false, "", fmt.Errorf("snap list printed no row for %s", pkg)
-		}
-		fields := strings.Fields(lines[1])
-		if len(fields) < 2 {
-			return true, "", nil
-		}
-		return true, fields[1], nil
-	case "flatpak":
-		output, err := runNative(ctx, "flatpak", "info", "--show-version", "--", pkg)
-		if err != nil {
-			if notInstalled(err, "not installed") {
-				return false, "", nil
-			}
-			return false, "", err
-		}
-		return true, strings.TrimSpace(output), nil
+	res, err := installers.QueryPackageResult(ctx, manager, sdk.CommandIsInstalled, pkg)
+	if err != nil {
+		return false, "", err
 	}
-	return false, "", ErrUnsupported
-}
-
-// nativeError is a package manager that ran and failed.
-type nativeError struct {
-	tool   string
-	code   int
-	stderr string
-}
-
-func (e *nativeError) Error() string {
-	detail := firstLine(e.stderr)
-	if detail == "" {
-		detail = "no error output"
+	switch res.Status {
+	case sdk.StatusInstalled, sdk.StatusAlreadyInstalled:
+		return true, res.Version, nil
+	case sdk.StatusNotInstalled:
+		return false, "", nil
+	default:
+		return false, "", fmt.Errorf("unexpected %s query status %q", manager, res.Status)
 	}
-	return fmt.Sprintf("%s exited with status %d: %s", e.tool, e.code, detail)
-}
-
-// notInstalled reports whether a failed query is the manager's own answer that
-// the package is not installed.
-func notInstalled(err error, message string) bool {
-	var native *nativeError
-	return errors.As(err, &native) && native.code == 1 && strings.Contains(strings.ToLower(native.stderr), message)
-}
-
-// runNative runs a read-only query in the C locale, so its messages can be
-// recognized, and returns its standard output.
-func runNative(ctx context.Context, tool string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, tool, args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	output, err := cmd.Output()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", fmt.Errorf("%s query stopped: %w", tool, ctxErr)
-	}
-	if err == nil {
-		return string(output), nil
-	}
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", fmt.Errorf("%s is not on PATH; install it or add it to PATH so DevEx can check these packages: %w", tool, err)
-	}
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return "", &nativeError{tool: tool, code: exit.ExitCode(), stderr: stderr.String()}
-	}
-	return "", fmt.Errorf("run %s: %w", tool, err)
 }

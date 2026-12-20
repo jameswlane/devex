@@ -53,3 +53,7 @@ change that user's installation, not root's.
 ## 📄 License
 
 Licensed under the [Apache-2.0 License](../../LICENSE).
+
+## DevEx package queries
+
+Read-only package queries include `repository-status`. Inventory uses the version from a single-package `is-installed` result.

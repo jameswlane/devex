@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"sync"
@@ -25,6 +26,7 @@ type PNPMPlugin struct {
 // NewPNPMPlugin creates a new pnpm plugin wired for protocol v2.
 func NewPNPMPlugin() *PNPMPlugin {
 	info := sdk.PluginInfo{
+		Catalog:      sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:   sdk.APIVersion,
 		Name:         "package-manager-pnpm",
 		Version:      version,
@@ -106,3 +108,6 @@ func (p *PNPMPlugin) SetLogger(logger sdk.Logger) {
 func main() {
 	sdk.Serve(NewPNPMPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

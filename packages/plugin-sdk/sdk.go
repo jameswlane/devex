@@ -248,14 +248,15 @@ func (tc TimeoutConfig) GetTimeout(operationType string) time.Duration {
 
 // PluginInfo represents the standard plugin manifest advertised via --plugin-info.
 type PluginInfo struct {
-	APIVersion  int      `json:"api_version"`
-	Name        string   `json:"name"`
-	Version     string   `json:"version"`
-	Description string   `json:"description"`
-	Provides    []string `json:"provides,omitempty"`
-	Roles       []string `json:"roles,omitempty"`
-	Requires    []string `json:"requires,omitempty"`
-	Schemas     []string `json:"schemas,omitempty"`
+	Catalog     *CatalogPolicy `json:"catalog,omitempty"`
+	APIVersion  int            `json:"api_version"`
+	Name        string         `json:"name"`
+	Version     string         `json:"version"`
+	Description string         `json:"description"`
+	Provides    []string       `json:"provides,omitempty"`
+	Roles       []string       `json:"roles,omitempty"`
+	Requires    []string       `json:"requires,omitempty"`
+	Schemas     []string       `json:"schemas,omitempty"`
 	// Capabilities lists optional behaviors the plugin supports beyond the
 	// commands it handles, such as CapabilityBatchInstall. The CLI picks its
 	// batched install paths from them instead of from provider names.
@@ -539,7 +540,8 @@ func IsRoot() bool {
 
 // PluginSupport describes the registry's platform-specific constraints.
 type PluginSupport struct {
-	Distributions []string `json:"distributions,omitempty"`
+	Catalog       *CatalogPolicy `json:"catalog,omitempty"`
+	Distributions []string       `json:"distributions,omitempty"`
 	// ItemFromOperand converts a package operand into a catalog item without
 	// running the plugin, for a provider whose plugin cannot run on this
 	// machine, such as brew when the author is on Windows.

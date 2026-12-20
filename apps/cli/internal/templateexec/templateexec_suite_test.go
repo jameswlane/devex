@@ -4,10 +4,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jameswlane/devex/apps/cli/internal/security"
-	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 )
 
 func TestTemplateExec(t *testing.T) {
@@ -25,3 +26,5 @@ var _ = BeforeEach(func() {
 	security.SystemOrgPolicyPath = filepath.Join(GinkgoT().TempDir(), "system-policy.yaml")
 	DeferCleanup(func() { security.SystemOrgPolicyPath = previous })
 })
+
+var _ = BeforeSuite(func() { DeferCleanup(testhelper.PinFirstPartyProviders()) })

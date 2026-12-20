@@ -7,18 +7,21 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jameswlane/devex/apps/cli/internal/providers"
-	"github.com/jameswlane/devex/apps/cli/internal/types"
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
+
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Catalog package arguments", func() {
 	DescribeTable("uses the same identifiers for install, remove and discovery",
 		func(method, command string, want []string) {
+			DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{Name: "cargo", Catalog: sdk.CatalogPolicy{Flags: []string{"--locked"}}}))
+			DeferCleanup(SetProviderPluginInfoForTesting(testhelper.FirstPartyBatchManifests()))
 			packages, err := catalogPackageArguments(method, command)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(packages).To(Equal(want))

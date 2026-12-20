@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // CheckSecurityAndUpdates validates security settings and checks for available updates
@@ -15,7 +16,7 @@ func CheckSecurityAndUpdates(ctx context.Context, app *types.AppConfig) []string
 	var issues []string
 
 	// Check for security updates
-	if securityUpdates := checkForSecurityUpdates(ctx, app); len(securityUpdates) > 0 {
+	if securityUpdates := packageDiagnostics(ctx, app, sdk.CommandSecurityUpdates); len(securityUpdates) > 0 {
 		issues = append(issues, securityUpdates...)
 	}
 
@@ -54,70 +55,6 @@ func CheckSecurityAndUpdates(ctx context.Context, app *types.AppConfig) []string
 	case "ssh", "openssh":
 		if sshSecurity := validateSSHSecurity(ctx); len(sshSecurity) > 0 {
 			issues = append(issues, sshSecurity...)
-		}
-	}
-
-	return issues
-}
-
-// checkForSecurityUpdates checks if security updates are available for the application
-func checkForSecurityUpdates(ctx context.Context, app *types.AppConfig) []string {
-	var issues []string
-
-	switch app.InstallMethod {
-	case "apt":
-		// Check for security updates via apt
-		packageName := statusPackageName(app)
-
-		// Check apt security updates
-		cmd := exec.CommandContext(ctx, "apt", "list", "--upgradable", packageName)
-		output, err := cmd.Output()
-		if err == nil {
-			lines := strings.Split(string(output), "\n")
-			for _, line := range lines {
-				if strings.Contains(line, packageName) && strings.Contains(line, "security") {
-					issues = append(issues, fmt.Sprintf("Security update available for %s", packageName))
-					break
-				}
-			}
-		}
-
-		// Also check unattended-upgrades security updates
-		cmd = exec.CommandContext(ctx, "apt", "list", "--upgradable")
-		output, err = cmd.Output()
-		if err == nil && strings.Contains(string(output), packageName) {
-			// This is a general update check - in production you'd parse the specific update details
-			issues = append(issues, fmt.Sprintf("Updates available for %s (check if security-related)", packageName))
-		}
-
-	case "dnf":
-		// Check DNF security updates
-		packageName := statusPackageName(app)
-
-		cmd := exec.CommandContext(ctx, "dnf", "updateinfo", "list", "security", packageName)
-		output, err := cmd.Output()
-		if err == nil && strings.TrimSpace(string(output)) != "" {
-			issues = append(issues, fmt.Sprintf("Security updates available for %s", packageName))
-		}
-
-	case "pacman":
-		// Check Pacman updates (Arch doesn't separate security updates)
-		packageName := statusPackageName(app)
-
-		cmd := exec.CommandContext(ctx, "pacman", "-Qu", packageName)
-		output, err := cmd.Output()
-		if err == nil && strings.TrimSpace(string(output)) != "" {
-			issues = append(issues, fmt.Sprintf("Updates available for %s", packageName))
-		}
-
-	case "zypper":
-		// Check Zypper security patches
-		packageName := statusPackageName(app)
-
-		cmd := exec.CommandContext(ctx, "zypper", "list-patches", "--category", "security")
-		output, err := cmd.Output()
-		if err == nil && strings.Contains(string(output), packageName) {
-			issues = append(issues, fmt.Sprintf("Security patches available for %s", packageName))
 		}
 	}
 

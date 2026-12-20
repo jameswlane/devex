@@ -3,9 +3,10 @@ package types_test
 import (
 	"testing"
 
-	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 )
 
 func TestTypes(t *testing.T) {
@@ -18,3 +19,5 @@ func TestTypes(t *testing.T) {
 var _ = BeforeEach(func() {
 	testhelper.SuppressLogs()
 })
+
+var _ = BeforeSuite(func() { DeferCleanup(testhelper.PinFirstPartyProviders()) })

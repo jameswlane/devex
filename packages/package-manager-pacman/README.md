@@ -35,7 +35,7 @@ unattended confirmation does not handle every rolling-release migration.
 and lets Pacman refuse removal when other installed packages depend on them. It
 does not implicitly enable recursive removal (`-Rs`) or cascade (`-Rc`). DevEx's
 `uninstall --cascade` requires selecting dependents explicitly; `--remove-orphans`
-is a separate CLI cleanup step. The plugin adds no automatic orphan cleanup.
+requests a separate `autoremove` operation.
 
 Search joins multiple CLI words with spaces into one Pacman search regex; e.g.
 `search web server` runs `pacman -Ss 'web server'`. It does not run separate
@@ -118,3 +118,7 @@ rm -rf "$smoke_dir"
 This procedure needs network access and downloads/upgrades Arch packages. It is a
 manual smoke check, separate from the isolated recorder suite; run it before an
 Arch release. It has not been executed in environments without a Docker engine.
+
+## DevEx package queries
+
+Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. The separate `autoremove` command runs system orphan cleanup only when requested.

@@ -47,3 +47,7 @@ tags:
   - alpine
   - linux
   - system
+# Offline catalog parsing and planning
+catalog:
+  maintenance: ["update"]
+  dependents: true

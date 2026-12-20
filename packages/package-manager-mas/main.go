@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
 	"io"
 	"os"
@@ -63,6 +64,7 @@ func NewMasPlugin() *MasPlugin {
 	system := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-mas",
 		Version:     version,
@@ -475,3 +477,6 @@ func isAppID(id string) bool {
 func main() {
 	sdk.Serve(NewMasPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

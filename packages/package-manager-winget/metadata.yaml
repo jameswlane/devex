@@ -45,3 +45,10 @@ tags:
   - package-manager
   - winget
   - windows
+# Offline catalog parsing and planning
+catalog:
+  values: ["--scope"]
+  choices: {"--scope": ["user", "machine"]}
+  selector: "--scope"
+  maintenance: ["update", "upgrade"]
+  setup_platforms: ["windows"]

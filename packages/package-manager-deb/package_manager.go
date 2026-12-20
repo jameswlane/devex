@@ -578,8 +578,12 @@ func (d *DebInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		allInstalled := true
+		var version string
 		for _, pkg := range item.effectivePackages() {
-			installed, err := d.isPackageInstalled(pkg)
+			installed, v, err := d.packageState(ctx, pkg)
+			if len(item.effectivePackages()) == 1 {
+				version = v
+			}
 			if err != nil {
 				return results, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
 			}
@@ -599,7 +603,7 @@ func (d *DebInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 		}
 		results = append(results, sdk.Result{
 			Item:   item.itemID(),
-			Status: status,
+			Status: status, Version: version,
 		})
 	}
 	return results, nil
@@ -703,15 +707,20 @@ func (d *DebInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 
 // isPackageInstalled checks if a package is installed.
 func (d *DebInstaller) isPackageInstalled(packageName string) (bool, error) {
-	ctx := context.Background()
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-W", "-f=${Status}", packageName)
+	ok, _, err := d.packageState(context.Background(), packageName)
+	return ok, err
+}
+
+func (d *DebInstaller) packageState(ctx context.Context, packageName string) (bool, string, error) {
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-W", "-f=${Status}\t${Version}", packageName)
 	if err != nil {
 		if dpkgPackageAbsent(err) {
-			return false, nil
+			return false, "", nil
 		}
-		return false, fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
+		return false, "", fmt.Errorf("dpkg-query failed for %s: %w", packageName, err)
 	}
-	return strings.Contains(output, "install ok installed"), nil
+	status, version, _ := strings.Cut(output, "\t")
+	return strings.Contains(status, "install ok installed"), strings.TrimSpace(version), nil
 }
 
 func dpkgPackageAbsent(err error) bool {

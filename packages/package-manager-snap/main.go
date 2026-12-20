@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"strings"
 
@@ -70,6 +71,7 @@ func NewSnapPlugin() *SnapPlugin {
 	system := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-snap",
 		Version:     version,
@@ -157,6 +159,8 @@ func (p *SnapPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle("update", p.handleUpdate)
 	prov.Handle("search", p.handleSearch)
@@ -407,7 +411,7 @@ func (p *SnapPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 	for i, item := range resolved {
 		allPresent := true
 		for _, pkg := range item.packages {
-			if !installedMap[pkg] {
+			if installedMap[pkg] == "" {
 				allPresent = false
 				break
 			}
@@ -690,3 +694,6 @@ func (p *SnapPlugin) run(ctx context.Context, operation string, args ...string) 
 	privilege := sdk.PluginOperationPrivilege(p.Info(), sdk.Request{Command: operation})
 	return sdk.ExecOperationWithContext(ctx, *privilege, "snap", args...)
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

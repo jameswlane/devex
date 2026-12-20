@@ -95,3 +95,7 @@ golangci-lint run ./...
 ## License
 
 Licensed under the [Apache-2.0 License](../../LICENSE).
+
+## DevEx package queries
+
+Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. The separate `autoremove` command runs system orphan cleanup only when requested. Inventory uses the version from a single-package `is-installed` result.

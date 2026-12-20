@@ -4,18 +4,19 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
-	"runtime"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/spf13/viper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type failingRegistrationRepository struct{ types.Repository }
@@ -164,9 +165,6 @@ var _ = Describe("Rollback application batches", func() {
 	})
 
 	It("rolls back a succeeded structured APT install when a later app in the batch fails", func() {
-		if runtime.GOOS == "windows" {
-			Skip("uses POSIX dpkg-query stub")
-		}
 		oldPrepare, oldInstall, oldRollbackInstaller := prepareApplicationInstallers, installApplication, getBatchRollbackInstaller
 		oldPath := viper.Get(state.DBPathConfigKey)
 		DeferCleanup(func() {
@@ -176,11 +174,11 @@ var _ = Describe("Rollback application batches", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		viper.Set(state.DBPathConfigKey, filepath.Join(GinkgoT().TempDir(), "state.db"))
 
-		binDir := GinkgoT().TempDir()
-		dpkgStub := filepath.Join(binDir, "dpkg-query")
-		Expect(os.WriteFile(dpkgStub, []byte("#!/bin/sh\nexit 1\n"), 0o755)).To(Succeed()) //nolint:gosec // test executable
-		GinkgoT().Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, method string, req sdk.Request) (sdk.Response, error) {
+			Expect(method).To(Equal("apt"))
+			Expect(req.Command).To(Equal(sdk.CommandIsInstalled))
+			return sdk.Response{Results: []sdk.Result{{Item: "jq", Status: sdk.StatusNotInstalled}}}, nil
+		}))
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
 		recorder := &recordingRollbackInstaller{}
 		getBatchRollbackInstaller = func(_ context.Context, method string) types.BaseInstaller {

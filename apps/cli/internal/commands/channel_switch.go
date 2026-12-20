@@ -9,6 +9,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -92,11 +93,11 @@ func detectChannelSwitch(repo types.Repository, app types.CrossPlatformApp) (cha
 	}
 	plan.OldConfig = oldCfg
 
-	if err := validateCurlpipeRemoval(oldCfg); err != nil {
+	if err := validateExplicitRemoval(oldCfg); err != nil {
 		plan.Reason = err.Error()
 		return plan, true
 	}
-	if oldCfg.InstallMethod == "" || (oldCfg.InstallMethod != "curlpipe" && strings.TrimSpace(oldCfg.UninstallCommand) == "" && strings.TrimSpace(oldCfg.PackageQueryCommand()) == "") {
+	if oldCfg.InstallMethod == "" || (!providers.Policy(oldCfg.InstallMethod).ScriptDownload && strings.TrimSpace(oldCfg.UninstallCommand) == "" && strings.TrimSpace(oldCfg.PackageQueryCommand()) == "") {
 		plan.Reason = fmt.Sprintf("channel %q has no uninstall command configured", oldChannel)
 		return plan, true
 	}
@@ -149,7 +150,7 @@ func appConfigMatchesReceipt(cfg types.AppConfig, receipt inventory.Receipt) boo
 // switch; tests may override getUninstallInstaller to intercept package-manager calls.
 func switchUninstallOldChannel(ctx context.Context, oldCfg types.AppConfig, repo types.Repository) error {
 	var installer types.BaseInstaller
-	if oldCfg.InstallMethod != "curlpipe" {
+	if !providers.Policy(oldCfg.InstallMethod).ScriptDownload {
 		installer = getUninstallInstaller(ctx, oldCfg.InstallMethod)
 		if installer == nil {
 			return fmt.Errorf("no uninstall handler is available for install method %q", oldCfg.InstallMethod)
@@ -186,7 +187,7 @@ func prepareChannelSwitches(ctx context.Context, out io.Writer, apps []types.Cro
 			return fmt.Errorf("cannot switch %s from channel %q to %q: %s; run 'devex uninstall --app %q' first",
 				plan.App.Name, plan.OldChannel, plan.NewChannel, plan.Reason, plan.App.Name)
 		}
-		if plan.OldConfig.InstallMethod != "curlpipe" && getUninstallInstaller(ctx, plan.OldConfig.InstallMethod) == nil {
+		if !providers.Policy(plan.OldConfig.InstallMethod).ScriptDownload && getUninstallInstaller(ctx, plan.OldConfig.InstallMethod) == nil {
 			return fmt.Errorf("cannot switch %s from channel %q to %q: no uninstall support for %q; run 'devex uninstall --app %q' first",
 				plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldConfig.InstallMethod, plan.App.Name)
 		}

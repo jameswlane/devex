@@ -257,92 +257,16 @@ var _ = Describe("Plugin installation discovery", func() {
 		Entry("rpm", "rpm"),
 	)
 
-	Describe("rpm package names (#421)", func() {
-		var (
-			original func(context.Context, string) (string, error)
-			read     []string
-		)
-		BeforeEach(func() {
-			original = readRPMPackageName
-			read = nil
-			readRPMPackageName = func(_ context.Context, file string) (string, error) {
-				read = append(read, file)
-				return "tool", nil
-			}
-		})
-		AfterEach(func() { readRPMPackageName = original })
-
-		It("reports an installed package by the name inside its .rpm file", func() {
-			executor := &recordingPluginExecutor{}
-			installer := &PluginBasedInstaller{method: "rpm", pluginBootstrap: executor, ctx: context.Background()}
-
-			installed, err := installer.IsInstalled("/tmp/tool-1.0-1.x86_64.rpm")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(installed).To(BeTrue())
-			Expect(read).To(Equal([]string{"/tmp/tool-1.0-1.x86_64.rpm"}))
-			Expect(executor.name).To(Equal("package-manager-rpm"))
-			Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
-			Expect(itemIDs(executor.req)).To(Equal([]string{"tool"}))
-		})
-
-		It("reports a package the plugin found absent as not installed", func() {
-			executor := &recordingPluginExecutor{
-				resp: sdk.Response{Results: []sdk.Result{{Item: "tool", Status: sdk.StatusNotInstalled}}},
-			}
-			installer := &PluginBasedInstaller{method: "rpm", pluginBootstrap: executor, ctx: context.Background()}
-
-			installed, err := installer.IsInstalled("/tmp/tool-1.0-1.x86_64.rpm")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(installed).To(BeFalse())
-			Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
-			Expect(itemIDs(executor.req)).To(Equal([]string{"tool"}))
-		})
-
-		It("removes the package by the name inside its .rpm file", func() {
-			executor := &recordingPluginExecutor{}
-			installer := &PluginBasedInstaller{method: "rpm", pluginBootstrap: executor, ctx: context.Background()}
-
-			Expect(installer.Uninstall("/tmp/tool-1.0-1.x86_64.rpm", nil)).To(Succeed())
-			Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
-			Expect(itemIDs(executor.req)).To(Equal([]string{"tool"}))
-		})
-
-		It("passes package names through without reading a file", func() {
-			executor := &recordingPluginExecutor{}
-			installer := &PluginBasedInstaller{method: "rpm", pluginBootstrap: executor, ctx: context.Background()}
-
-			_, err := installer.IsInstalled("tool")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(read).To(BeEmpty())
-			Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
-			Expect(itemIDs(executor.req)).To(Equal([]string{"tool"}))
-		})
-
-		It("reads only a local regular file, never a URL or a FIFO-like special file", func() {
-			_, err := original(context.Background(), "https://example.com/tool.rpm")
-			Expect(err).To(MatchError(ContainSubstring("URL")))
-			dir := filepath.Join(GinkgoT().TempDir(), "not-a-file.rpm")
-			Expect(os.Mkdir(dir, 0o750)).To(Succeed())
-			_, err = original(context.Background(), dir)
-			Expect(err).To(MatchError(ContainSubstring("not a regular file")))
-		})
-
-		It("returns an error, not absence, when the .rpm file can't be read", func() {
-			readRPMPackageName = func(context.Context, string) (string, error) {
-				return "", errors.New("open failed")
-			}
-			executor := &recordingPluginExecutor{}
-			installer := &PluginBasedInstaller{method: "rpm", pluginBootstrap: executor, ctx: context.Background()}
-
-			installed, err := installer.IsInstalled("/tmp/gone.rpm")
-			Expect(installed).To(BeFalse())
-			Expect(err).To(MatchError(ContainSubstring("set uninstall_command to the package name")))
-			Expect(executor.calls).To(BeZero())
-			Expect(installer.Uninstall("/tmp/gone.rpm", nil)).To(MatchError(ContainSubstring("cannot read the RPM package name")))
-			Expect(executor.calls).To(BeZero())
-		})
+	It("leaves file identity resolution to the provider for probes and removal", func() {
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "rpm", pluginBootstrap: executor, ctx: context.Background()}
+		file := "/tmp/tool-1.0-1.x86_64.rpm"
+		_, err := installer.IsInstalled(file)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(itemIDs(executor.req)).To(Equal([]string{file}))
+		Expect(installer.Uninstall(file, nil)).To(Succeed())
+		Expect(itemIDs(executor.req)).To(Equal([]string{file}))
 	})
-
 	DescribeTable("skips the installed probe for plugins without an is-installed operation",
 		func(method string) {
 			DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{method: {}}))

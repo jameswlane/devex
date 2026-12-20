@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"strings"
 
@@ -52,6 +53,7 @@ func NewEmergePlugin() *EmergePlugin {
 	system := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-emerge",
 		Version:     version,
@@ -113,6 +115,8 @@ func (p *EmergePlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getEmergeDependents)
+
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle("update", p.handleUpdate)
 	prov.Handle("search", p.handleSearch)
@@ -470,3 +474,6 @@ func searchPhrase(items []EmergeItem, settings EmergeSettings) (string, error) {
 func main() {
 	sdk.Serve(NewEmergePlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

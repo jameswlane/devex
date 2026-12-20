@@ -74,3 +74,7 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 empty successful output means absence. `list` runs `portageq match / ''`,
 which lists all installed CPVs using Portage's bundled query tool.
 These queries use the standard system root `/`.
+
+## DevEx package queries
+
+Read-only package queries include `dependents`.

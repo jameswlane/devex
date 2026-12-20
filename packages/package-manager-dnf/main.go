@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -66,6 +67,7 @@ type DnfPlugin struct {
 // NewDnfPlugin creates a new DNF plugin wired for protocol v2.
 func NewDnfPlugin() *DnfPlugin {
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-dnf",
 		Version:     version,
@@ -121,11 +123,18 @@ func NewDnfPlugin() *DnfPlugin {
 }
 
 func (p *DnfPlugin) initProvider(info sdk.PluginInfo) {
+	info.Commands = append(info.Commands, sdk.PluginCommand{Name: sdk.CommandAutoremove, Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Description: "Remove orphaned packages"})
 	prov := sdk.NewProvider[DnfItem, DnfSettings](info)
 	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
+	prov.Handle(sdk.CommandAutoremove, handleAutoremove)
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", securityUpdates)
+	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", packageInfo)
+	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getDnfDependents)
+
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle(sdk.CommandList, p.handleList)
 	prov.Handle("update", p.handleUpdate)
@@ -619,3 +628,6 @@ func packageChanges(packages []string, action string) []sdk.Change {
 func main() {
 	sdk.Serve(NewDnfPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

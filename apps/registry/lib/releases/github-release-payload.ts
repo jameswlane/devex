@@ -327,6 +327,9 @@ export function parseMetadataYaml(
 			? { priority: parsed.priority }
 			: {}),
 		...(supports ? { supports } : {}),
+		...(isRecord(parsed.catalog) && isPlainJson(parsed.catalog)
+			? { catalog: parsed.catalog as ReleasePayload["metadata"]["catalog"] }
+			: {}),
 		...(distributions.length > 0 ? { distributions } : {}),
 		...(itemFromOperand.length > 0 ? { itemFromOperand } : {}),
 		...(detect.length > 0 ? { detect } : {}),

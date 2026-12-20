@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"strings"
 
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
-
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 // ValidationError represents a configuration validation error
@@ -133,8 +133,9 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 			v.addError(filename, fmt.Sprintf("%s.platforms[%d]", field, j), err.Error(), err)
 		}
 	}
-	if opt.Provider == "curlpipe" {
-		v.validateCurlpipePlatforms(opt.Platforms, field, filename)
+	policy := providers.Policy(opt.Provider)
+	if policy.ScriptDownload {
+		v.validateDownloadPlatforms(opt.Provider, opt.Platforms, field, filename)
 	}
 	if opt.Scope != "" && opt.Scope != "user" {
 		v.addError(filename, field+".scope", fmt.Sprintf("Unsupported scope %q (allowed: user)", opt.Scope), nil)
@@ -163,25 +164,25 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 		return
 	}
 	// A package identifies the installed binary. It cannot supply the download URL.
-	if opt.Provider == "appimage" {
+	if policy.RequireURL && !resolved.IsHookDrivenCurlpipe() {
 		if strings.TrimSpace(opt.DownloadURL()) == "" {
-			v.addError(filename, field+".appimage.url", "AppImage download URL is required", nil)
+			v.addError(filename, field+"."+opt.Provider+".url", opt.Provider+" download URL is required", nil)
 		}
 		return
 	}
 	// A section with provider-owned fields (mise tools, say) is checked by the
 	// provider plugin's item schema instead.
-	if len(opt.Packages()) == 0 && !types.HasStructuredProviderFields(opt.Config) && !resolved.IsHookDrivenCurlpipe() && (opt.Provider != "curlpipe" || opt.DownloadURL() == "") {
+	if len(opt.Packages()) == 0 && !types.HasStructuredProviderFields(opt.Config) && !resolved.IsHookDrivenCurlpipe() {
 		v.addError(filename, field+"."+opt.Provider, "Packages or download URL is required", nil)
 	}
 }
 
-// validateCurlpipePlatforms ensures every curlpipe install option targets
+// validateDownloadPlatforms ensures every script install option targets
 // either Windows or POSIX platforms explicitly, never both and never unbounded,
 // so a POSIX script is never handed to PowerShell or vice versa.
-func (v *ConfigValidator) validateCurlpipePlatforms(platforms []string, field, filename string) {
+func (v *ConfigValidator) validateDownloadPlatforms(provider string, platforms []string, field, filename string) {
 	if len(platforms) == 0 {
-		v.addError(filename, field+".platforms", "curlpipe options must declare platforms so POSIX and Windows scripts never cross interpreters", nil)
+		v.addError(filename, field+".platforms", provider+" options must declare platforms so POSIX and Windows scripts never cross interpreters", nil)
 		return
 	}
 	var hasWindows, hasPOSIX bool
@@ -197,7 +198,7 @@ func (v *ConfigValidator) validateCurlpipePlatforms(platforms []string, field, f
 		}
 	}
 	if hasWindows && hasPOSIX {
-		v.addError(filename, field+".platforms", "curlpipe options cannot mix windows with POSIX platforms; split into separate install options", nil)
+		v.addError(filename, field+".platforms", provider+" options cannot mix windows with POSIX platforms; split into separate install options", nil)
 	}
 }
 

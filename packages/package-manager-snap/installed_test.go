@@ -20,7 +20,7 @@ var _ = Describe("Installed package query contract", func() {
 		recorder.Script("snap", argv, sdktest.Response{Stdout: "Name Version Rev Tracking Publisher Notes\ngit 1 1 latest/stable test -\n"})
 		resp, err := sdktest.RunProvider(context.Background(), plugin, snapReq(sdk.CommandIsInstalled, nil, "git"))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "git", Status: sdk.StatusInstalled}}))
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "git", Version: "1", Status: sdk.StatusInstalled}}))
 		Expect(recorder.Calls("snap")).To(Equal([]sdktest.Call{{Args: argv}}))
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})

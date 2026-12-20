@@ -49,3 +49,9 @@ tags:
   - arch
   - linux
   - system
+# Offline catalog parsing and planning
+catalog:
+  protect: ["*base*"]
+  probe_tracked: true
+  dependents: true
+  setup_platforms: ["arch", "manjaro"]

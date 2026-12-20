@@ -49,3 +49,7 @@ tags:
   - gentoo
   - linux
   - source-based
+# Offline catalog parsing and planning
+catalog:
+  maintenance: ["update"]
+  dependents: true

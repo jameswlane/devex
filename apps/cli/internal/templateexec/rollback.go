@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -275,7 +275,7 @@ func (FileStepExecutor) Compensate(_ context.Context, c Compensation) error {
 	}
 }
 
-var aptPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+(:[a-z0-9]+)?$`)
+var reversiblePackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+(:[a-z0-9]+)?$`)
 
 type pluginSettingsProvider interface {
 	PluginSettings(pluginName string) map[string]any
@@ -300,7 +300,7 @@ func (e PluginStepExecutor) effectivePluginSettings(pluginName string) map[strin
 
 func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templates.PlannedStep) (Compensation, error) {
 	manual := Compensation{Kind: "manual", Manual: "Inspect changes from " + step.ID + "; package dependencies, hooks and external effects require manual recovery"}
-	if step.Request.Plugin != "package-manager-apt" || step.Request.Command != "install" || len(step.Request.Args) != 1 || !aptPackageName.MatchString(step.Request.Args[0]) {
+	if !strings.HasPrefix(step.Request.Plugin, providers.PluginPrefix) || !providers.Policy(strings.TrimPrefix(step.Request.Plugin, providers.PluginPrefix)).Reversible || step.Request.Command != "install" || len(step.Request.Args) != 1 || !reversiblePackageName.MatchString(step.Request.Args[0]) {
 		return manual, nil
 	}
 	if types.MapHasSources(e.effectivePluginSettings(step.Request.Plugin)) {
@@ -311,32 +311,32 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 	}
 
 	// Query exact prior state; no removal is permitted on an ambiguous query.
-	output, err := exec.CommandContext(ctx, "dpkg-query", "-W", "-f=${Status}", step.Request.Args[0]).CombinedOutput()
-	if err == nil && strings.TrimSpace(string(output)) == "install ok installed" {
-		return Compensation{Kind: "noop"}, nil
-	}
-	if err == nil {
-		return manual, nil
-	}
-	var exit *exec.ExitError
-	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-		return manual, nil
-	}
+	provider := strings.TrimPrefix(step.Request.Plugin, providers.PluginPrefix)
+	result, err := installers.QueryPackageResult(ctx, provider, sdk.CommandIsInstalled, step.Request.Args[0])
 	if ctx.Err() != nil {
 		return Compensation{}, ctx.Err()
+	}
+	if err != nil {
+		return manual, nil
+	}
+	if result.Status == sdk.StatusInstalled {
+		return Compensation{Kind: "noop"}, nil
+	}
+	if result.Status != sdk.StatusNotInstalled {
+		return manual, nil
 	}
 	appName := ""
 	if step.App != nil {
 		appName = step.App.Name
 	}
-	return Compensation{Kind: "apt-remove", AppName: appName, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "uninstall", Args: append([]string(nil), step.Request.Args...)}}, nil
+	return Compensation{Kind: "package-remove", AppName: appName, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "uninstall", Args: append([]string(nil), step.Request.Args...)}}, nil
 }
 
 func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) error {
 	if c.Kind == "noop" {
 		return nil
 	}
-	if c.Kind != "apt-remove" {
+	if c.Kind != "package-remove" {
 		return fmt.Errorf("unsupported plugin compensation %q", c.Kind)
 	}
 	if e.PluginExecutor == nil {

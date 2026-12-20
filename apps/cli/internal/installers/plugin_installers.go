@@ -6,11 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
-
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -24,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/system"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var pluginBootstrap *bootstrap.PluginBootstrap
@@ -153,7 +151,7 @@ func (p *PluginBasedInstaller) Install(command string, repo types.Repository) er
 	if p.method == types.InstallMethodPlugin {
 		return runPluginCommand(p.context(), p.pluginBootstrap, command)
 	}
-	if p.method != "script" && p.method != "curlpipe" {
+	if p.method != "script" && !providers.Policy(p.method).ScriptDownload {
 		return p.InstallPackages(p.context(), command, nil, nil)
 	}
 	packages, err := catalogPackageArguments(p.method, command)
@@ -300,74 +298,14 @@ func sameArguments(a, b []string) bool {
 	return slices.Equal(a, b)
 }
 
-// queryPackageNames returns the plugin arguments that name command's
-// packages, mapping .rpm files to their package names.
 func (p *PluginBasedInstaller) queryPackageNames(command string) ([]string, error) {
-	packages, err := catalogPackageArguments(p.method, command)
-	if err != nil {
-		return nil, err
-	}
-	if p.method == "rpm" {
-		return rpmPackageNames(p.context(), packages)
-	}
-	return packages, nil
-}
-
-// readRPMPackageName returns the NAME tag of a local .rpm file. --nomanifest
-// and --noglob stop rpm reading a text file as a list of other packages or
-// expanding the path, which could name a different package. It is a variable
-// so specs can stand in for rpm. Like the plugin's install, it takes only a
-// local regular file: rpm would fetch a URL, and a FIFO would block the query.
-var readRPMPackageName = func(ctx context.Context, file string) (string, error) {
-	if strings.Contains(file, "://") {
-		return "", errors.New("it is a URL, not a local file")
-	}
-	info, err := os.Stat(file)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("it is not a regular file")
-	}
-	cmd := exec.CommandContext(ctx, "rpm", "--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", file)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := cmd.Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
-			return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
-		}
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// rpmPackageNames maps .rpm file paths, which rpm install takes, to the
-// package names that rpm is-installed and remove need. Other arguments are
-// already package names.
-func rpmPackageNames(ctx context.Context, packages []string) ([]string, error) {
-	names := make([]string, 0, len(packages))
-	for _, pkg := range packages {
-		if !strings.HasSuffix(strings.ToLower(pkg), ".rpm") {
-			names = append(names, pkg)
-			continue
-		}
-		name, err := readRPMPackageName(ctx, pkg)
-		if err == nil && name == "" {
-			err = errors.New("the file has no NAME tag")
-		}
-		if err != nil {
-			return nil, fmt.Errorf("cannot read the RPM package name from %s: %w; set uninstall_command to the package name (for example, uninstall_command: mypackage); if DevEx saved the app before you did, remove it with rpm --erase and run devex uninstall --forget <app>", pkg, err)
-		}
-		names = append(names, name)
-	}
-	return names, nil
+	return catalogPackageArguments(p.method, command)
 }
 
 // resolveOperationPackages splits command into package names and options for
 // uninstall and is-installed requests.
 func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]string, []string, error) {
-	if p.method == "script" || p.method == "curlpipe" {
+	if p.method == "script" || providers.Policy(p.method).ScriptDownload {
 		pkgs, err := catalogPackageArguments(p.method, command)
 		return pkgs, nil, err
 	}
@@ -376,12 +314,7 @@ func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]strin
 		return nil, nil, err
 	}
 	packages := request.Packages
-	if p.method == "rpm" {
-		if packages, err = rpmPackageNames(p.context(), packages); err != nil {
-			return nil, nil, err
-		}
-	}
-	return packages, packageSelectors(request.Options), nil
+	return packages, packageSelectors(p.method, request.Options), nil
 }
 
 // BuildProviderItem marshals a protocol v2 request item from an application's
@@ -812,7 +745,7 @@ func RunProviderRequest(ctx context.Context, provider string, req sdk.Request) (
 //
 // A provider qualifies when its installed plugin advertises an "item" schema in
 // metadata, when providerConfig carries top-level provider-owned fields beyond
-// "packages" and "options", or for apt (which always sends structured items).
+// "packages" and "options".
 func UsesStructuredProviderItem(ctx context.Context, provider string, providerConfig map[string]any) bool {
 	return UsesStructuredProviderItemForExecutor(ctx, pluginBootstrap, provider, providerConfig)
 }
@@ -963,12 +896,11 @@ func (p *PluginBasedInstaller) executeQuietly(pluginName string, req sdk.Request
 
 // packageSelectors keeps only options that identify the installed target.
 // ResolvePackageInstall validates and normalizes each method's flags first.
-func packageSelectors(options []string) []string {
+func packageSelectors(method string, options []string) []string {
 	var selectors []string
 	for _, option := range options {
 		key, _, _ := strings.Cut(option, "=")
-		switch key {
-		case "--type", "--scope", "--name":
+		if key != "" && key == providers.Policy(method).Selector {
 			selectors = append(selectors, option)
 		}
 	}
@@ -977,7 +909,7 @@ func packageSelectors(options []string) []string {
 
 // catalogPackageArguments returns identifiers for removal and discovery.
 func catalogPackageArguments(method, command string) ([]string, error) {
-	if method == "script" || method == "curlpipe" {
+	if method == "script" || providers.Policy(method).ScriptDownload {
 		parts := strings.Fields(command)
 		packages := make([]string, 0, len(parts))
 		for _, part := range parts {
@@ -991,7 +923,7 @@ func catalogPackageArguments(method, command string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(packageSelectors(request.Options), request.Packages...), nil
+	return append(packageSelectors(method, request.Options), request.Packages...), nil
 }
 
 // runPluginCommand runs a plugin install method command, such as
@@ -1397,4 +1329,64 @@ func (p *PluginBasedInstaller) context() context.Context {
 // CatalogPackageArguments resolves native package identifiers from a catalog command.
 func CatalogPackageArguments(method, command string) ([]string, error) {
 	return catalogPackageArguments(method, command)
+}
+
+// PackageQuery runs a read-only provider query for one package and rejects
+// missing or malformed responses instead of interpreting them as no findings.
+func PackageQuery(ctx context.Context, method, command, name string) ([]string, error) {
+	info, err := ProviderPluginInfo(ctx, method)
+	if err != nil {
+		return nil, err
+	}
+	if !info.HasCommand(command) {
+		return nil, fmt.Errorf("%s does not support %s", method, command)
+	}
+	res, err := QueryPackageResult(ctx, method, command, name)
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	if res.Status != sdk.StatusPlanned || json.Unmarshal(res.Data, &lines) != nil || lines == nil {
+		return nil, fmt.Errorf("invalid %s result from %s for %s", command, method, name)
+	}
+	return lines, nil
+}
+
+// QueryPackageResult addresses the native package, not its catalog display name.
+func QueryPackageResult(ctx context.Context, method, command, name string) (sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return sdk.Result{}, err
+	}
+	req, err := buildPackageRequest(command, []string{name}, nil)
+	if err != nil {
+		return sdk.Result{}, err
+	}
+	// Standard package queries use PackagesItem even for plugins without
+	// an item schema. Only raw catalog sections need schema validation.
+	var resp sdk.Response
+	switch {
+	case providerRequestRunnerForTesting != nil:
+		resp, err = providerRequestRunnerForTesting(ctx, method, req)
+	case pluginBootstrap == nil:
+		return sdk.Result{}, fmt.Errorf("plugin_unavailable: cannot query %s without plugin bootstrap", method)
+	default:
+		resp, err = pluginBootstrap.RunPluginWithIO(ctx, providers.PluginPrefix+method, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
+	}
+	if err != nil {
+		return sdk.Result{}, err
+	}
+	if err = resp.Err(); err != nil {
+		return sdk.Result{}, err
+	}
+	res, ok := resp.ResultFor(name)
+	if !ok || len(resp.Results) != 1 {
+		return sdk.Result{}, fmt.Errorf("%s returned no unique %s result for %s", method, command, name)
+	}
+	return res, nil
+}
+
+// ReinstallPackage repeats the selected install operation without rerunning
+// application hooks or replacing the backup rollback is about to restore.
+func ReinstallPackage(ctx context.Context, app types.AppConfig, repo types.Repository) error {
+	return executeInstallCommand(ctx, app, repo)
 }

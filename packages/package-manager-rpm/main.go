@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
 	"io"
 	"os"
@@ -59,6 +60,7 @@ func NewRpmPlugin() *RpmPlugin {
 	system := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-rpm",
 		Version:     version,
@@ -385,6 +387,12 @@ func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		return results, nil
 	}
 
+	for i, pkg := range packages {
+		packages[i], err = p.packageName(ctx, pkg)
+		if err != nil {
+			return nil, err
+		}
+	}
 	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packages, ", ")), 50)
 	fmt.Printf("Removing packages: %s\n", strings.Join(packages, ", "))
 
@@ -526,3 +534,6 @@ func packageChanges(packages []string, action string) []sdk.Change {
 func main() {
 	sdk.Serve(NewRpmPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

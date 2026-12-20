@@ -7,6 +7,10 @@ import (
 	"os"
 	"path/filepath"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
+
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
@@ -16,9 +20,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"gopkg.in/yaml.v3"
 )
 
 var _ = Describe("Implicit dependency execution contract", func() {
@@ -65,7 +66,7 @@ var _ = Describe("Implicit dependency execution contract", func() {
 
 			view := model.renderInstallPlan()
 			Expect(view).To(ContainSubstring("apt: docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"))
-			Expect(view).To(ContainSubstring("Update package lists (apt-get update, once)"))
+			Expect(view).To(ContainSubstring("Update package lists once"))
 			Expect(view).To(ContainSubstring("usermod -aG docker"))
 			Expect(view).To(ContainSubstring("docker run -d --name postgres16"))
 		})

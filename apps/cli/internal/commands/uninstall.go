@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/fatih/color"
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -29,6 +28,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 func NewUninstallCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
@@ -595,7 +595,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := validateCurlpipeRemoval(app); err != nil {
+			if err := validateExplicitRemoval(app); err != nil {
 				fmt.Fprintf(out, "Would not remove %s: %v\n", app.Name, err)
 				failures = append(failures, err)
 				continue
@@ -680,12 +680,13 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 		}
 
-		if err := validateCurlpipeRemoval(app); err != nil {
+		if err := validateExplicitRemoval(app); err != nil {
 			fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
 			failures = append(failures, err)
 			continue
 		}
-		if app.InstallMethod != "curlpipe" && strings.TrimSpace(app.UninstallCommand) == "" && strings.TrimSpace(app.PackageQueryCommand()) == "" && !installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
+		scriptDownload := providers.Policy(app.InstallMethod).ScriptDownload
+		if !scriptDownload && strings.TrimSpace(app.UninstallCommand) == "" && strings.TrimSpace(app.PackageQueryCommand()) == "" && !installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
 			fmt.Printf("  %s No uninstall or install command is configured\n", red("❌"))
 			failures = append(failures, fmt.Errorf("%s: no uninstall or install command is configured", app.Name))
 			continue
@@ -698,7 +699,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if !script {
 			installer = getUninstallInstaller(ctx, app.InstallMethod)
 		}
-		if installer == nil && app.InstallMethod != "curlpipe" && !script {
+		if installer == nil && !scriptDownload && !script {
 			fmt.Printf("  %s Invalid install method: %s\n", red("❌"), app.InstallMethod)
 			failures = append(failures, fmt.Errorf("%s: invalid install method %q", app.Name, app.InstallMethod))
 			continue
@@ -710,7 +711,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		_, canRemoveItem := installer.(providerItemRemover)
 		structured := canRemoveItem && installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig)
 		var err error
-		if app.InstallMethod != "curlpipe" && !script {
+		if !scriptDownload && !script {
 			installed, err = probeUninstallTarget(&app, installer, structured, out)
 		}
 		if err != nil {
@@ -1065,64 +1066,23 @@ func runCommand(ctx context.Context, cmd string) (string, error) {
 
 // handleOrphanRemoval attempts to remove orphaned packages based on the detected package manager
 func handleOrphanRemoval(ctx context.Context) {
-	// Try different package managers to remove orphans
-
-	// Try APT (Debian/Ubuntu)
-	if _, err := exec.LookPath("apt"); err == nil {
-		fmt.Println("Removing orphaned packages with APT...")
-		if output, err := runCommand(ctx, "sudo apt autoremove -y"); err != nil {
-			log.Warn("Failed to remove orphans with APT", "error", err, "output", output)
-		} else {
-			fmt.Println("✅ Removed orphaned APT packages")
-		}
+	manager := NewDependencyManager(nil).packageManager
+	if manager == "" {
+		fmt.Println("No system provider available for orphan removal")
 		return
 	}
-
-	// Try DNF (Fedora/RHEL)
-	if _, err := exec.LookPath("dnf"); err == nil {
-		fmt.Println("Removing orphaned packages with DNF...")
-		if output, err := runCommand(ctx, "sudo dnf autoremove -y"); err != nil {
-			log.Warn("Failed to remove orphans with DNF", "error", err, "output", output)
-		} else {
-			fmt.Println("✅ Removed orphaned DNF packages")
-		}
+	info, err := installers.ProviderPluginInfo(ctx, manager)
+	if err == nil && !info.HasCommand(sdk.CommandAutoremove) {
+		err = fmt.Errorf("%s does not support autoremove", manager)
+	}
+	if err == nil {
+		_, err = installers.RunProviderRequest(ctx, manager, sdk.NewRequest(sdk.CommandAutoremove))
+	}
+	if err != nil {
+		fmt.Printf("Could not remove orphaned packages: %v\n", err)
 		return
 	}
-
-	// Try Pacman (Arch)
-	if _, err := exec.LookPath("pacman"); err == nil {
-		fmt.Println("Checking for orphaned packages with Pacman...")
-		// First get orphans
-		output, err := runCommand(ctx, "pacman -Qtdq")
-		if err != nil || strings.TrimSpace(output) == "" {
-			fmt.Println("No orphaned packages found")
-			return
-		}
-
-		// Remove orphans
-		orphans := strings.Fields(output)
-		fmt.Printf("Found %d orphaned packages, removing...\n", len(orphans))
-		cmd := fmt.Sprintf("sudo pacman -Rs --noconfirm %s", strings.Join(orphans, " "))
-		if output, err := runCommand(ctx, cmd); err != nil {
-			log.Warn("Failed to remove orphans with Pacman", "error", err, "output", output)
-		} else {
-			fmt.Println("✅ Removed orphaned Pacman packages")
-		}
-		return
-	}
-
-	// Try Zypper (openSUSE)
-	if _, err := exec.LookPath("zypper"); err == nil {
-		fmt.Println("Removing orphaned packages with Zypper...")
-		if output, err := runCommand(ctx, "sudo zypper remove --clean-deps -y"); err != nil {
-			log.Warn("Failed to remove orphans with Zypper", "error", err, "output", output)
-		} else {
-			fmt.Println("✅ Removed orphaned Zypper packages")
-		}
-		return
-	}
-
-	fmt.Println("Could not detect package manager for orphan removal")
+	fmt.Printf("Removed orphaned packages with %s\n", manager)
 }
 
 // remainingDockerEngine returns the path of a Docker CLI or daemon still on

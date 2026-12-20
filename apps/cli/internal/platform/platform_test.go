@@ -157,65 +157,6 @@ VERSION_ID="22.04"`,
 		)
 	})
 
-	Describe("GetSystemPackageManager", func() {
-		DescribeTable("system package manager scenarios",
-			func(mockOS string, osRelease string, expectedManager string) {
-				mockRuntime := MockRuntimeProvider{goos: mockOS}
-				mockFS := MockFileSystemProvider{
-					files: make(map[string][]byte),
-					stats: make(map[string]bool),
-				}
-
-				if osRelease != "" {
-					mockFS.files["/etc/os-release"] = []byte(osRelease)
-				}
-
-				detector := NewPlatformDetectorWithProviders(mockRuntime, mockFS)
-				result := detector.GetSystemPackageManager()
-
-				Expect(result).To(Equal(expectedManager))
-			},
-			Entry("Ubuntu uses apt",
-				"linux",
-				`ID=ubuntu
-VERSION_ID="22.04"`,
-				"apt",
-			),
-			Entry("Fedora uses dnf",
-				"linux",
-				`ID=fedora
-VERSION_ID="38"`,
-				"dnf",
-			),
-			Entry("Arch uses pacman",
-				"linux",
-				`ID=arch
-VERSION_ID=""`,
-				"pacman",
-			),
-			Entry("Unknown Linux",
-				"linux",
-				"",
-				"unknown",
-			),
-			Entry("macOS uses brew",
-				"darwin",
-				"",
-				"brew",
-			),
-			Entry("Windows uses winget",
-				"windows",
-				"",
-				"winget",
-			),
-			Entry("Unsupported OS",
-				"freebsd",
-				"",
-				"unknown",
-			),
-		)
-	})
-
 	Describe("detectDistribution", func() {
 		DescribeTable("distribution detection scenarios",
 			func(mockOS string, osRelease string, fileStats map[string]bool, expectedDistribution string) {

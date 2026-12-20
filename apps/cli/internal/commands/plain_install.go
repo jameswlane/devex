@@ -10,17 +10,17 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
-	"github.com/jameswlane/devex/apps/cli/internal/channels"
-	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
-
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -49,7 +49,7 @@ var nativeInstaller = installers.GetInstaller
 // Query the native manager rather than trusting a potentially stale tracking row.
 var nativeApplicationInstalled = func(ctx context.Context, app types.CrossPlatformApp) (bool, error) {
 	opt := app.SelectedOption()
-	if opt.Provider != "apt" && opt.Provider != "dnf" && opt.Provider != "pacman" && opt.Provider != "zypper" {
+	if !providers.Policy(opt.Provider).ProbeTracked {
 		return false, nil
 	}
 	installer := nativeInstaller(ctx, opt.Provider)

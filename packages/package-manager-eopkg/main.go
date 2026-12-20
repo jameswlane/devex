@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"strings"
 
@@ -52,6 +53,7 @@ func NewEopkgPlugin() *EopkgPlugin {
 	system := &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-eopkg",
 		Version:     version,
@@ -501,3 +503,6 @@ func searchPhrase(items []EopkgItem, settings EopkgSettings) (string, error) {
 func main() {
 	sdk.Serve(NewEopkgPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

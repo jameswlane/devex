@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -49,14 +50,6 @@ var desktopApps = map[string]bool{
 func HasFeature(name string) bool {
 	_, ok := features[strings.ToLower(strings.TrimSpace(name))]
 	return ok
-}
-
-// hostOnlyMethods install desktop or host-wide software.
-var hostOnlyMethods = map[string]string{
-	"flatpak":  "desktop application (flatpak)",
-	"snap":     "snap packages need snapd, which containers do not run",
-	"appimage": "desktop application (AppImage)",
-	"deb":      "downloaded .deb package; add it to the Dockerfile yourself",
 }
 
 var (
@@ -202,13 +195,12 @@ func skipReason(app types.CrossPlatformApp, linux types.InstallOption) string {
 		}
 	}
 	method := strings.ToLower(linux.Provider)
-	if reason, ok := hostOnlyMethods[method]; ok {
-		return reason
-	}
 	switch {
 	case method == "":
 		return "no Linux install definition"
-	case method != "apt":
+	case providers.Policy(method).ContainerExclusion != "":
+		return providers.Policy(method).ContainerExclusion
+	case !providers.Policy(method).DebianPackages:
 		return fmt.Sprintf("installed with %s; add it to the Dockerfile or a Feature yourself", method)
 	case linux.HasProviderSources():
 		return "needs a third-party apt repository; add the repository to the Dockerfile yourself"

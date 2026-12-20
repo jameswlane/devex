@@ -108,6 +108,28 @@ Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `
 
 Download-verifying plugins read a catalog item's structured `verification` field and apply any integrity keys in `item.Options` over it with `sdk.VerificationFromOptions`. See [DOWNLOAD_VERIFICATION.md](DOWNLOAD_VERIFICATION.md).
 
+### Catalog policy
+
+Embed the plugin’s `metadata.yaml` and set `PluginInfo.Catalog` to `sdk.CatalogFromMetadata(data)`. The registry publishes the same optional block as `supports.catalog`. This lets a host plan an operation even when the provider runs on another OS.
+
+| Field under `catalog` | Meaning |
+| --- | --- |
+| `aliases`, `verb`, `default_remote` | Additional executable spellings, a launch verb, and the remote omitted from package identifiers |
+| `flags`, `values`, `short`, `choices` | Boolean flags, value flags, short-to-long spellings and permitted values keyed by flag |
+| `selector`, `query_uninstall` | Preserve the identifying option for queries and removal, or use the uninstall identifier for a file install |
+| `structured`, `upgrade_item` | Send a raw install item even for plain packages, or forward provider fields for upgrade |
+| `maintenance` | Safe operations. Use `update` for metadata only and `upgrade` for selected packages only |
+| `refresh_pin`, `require_url` | Upgrade from the current channel pin, or require a download URL |
+| `script_download` | Require interpreter-specific platforms, allow hooks alone, and require an explicit shell uninstall command |
+| `inventory`, `artifact_suffix`, `probe_tracked` | Support per-package version queries, exclude file operands from those queries, or recheck tracked installs |
+| `resource`, `retry` | Shared database lock key and optional audited retry classifier (`acquisition` or `mirrors`) |
+| `setup_platforms`, `refresh_lists`, `ensure_tool` | Setup OS or Linux distribution IDs, package-list refresh preview and a prerequisite `ensure-installed` step for templates |
+| `dependents`, `protect` | System dependency lookup and additional protected package globs |
+| `reversible` | Allow compensation of a plain single-package install only after explicit prior absence |
+| `debian_packages`, `container_exclusion` | Packages suitable for a Debian-based devcontainer, or a reason to omit them |
+
+Use `Provider.HandlePackageQuery` for `dependents` (reverse dependencies), `package-info` (backup details), `repository-status` and `security-updates` (diagnostics). Each accepts one package ID and returns a planned result with a JSON string array in `data`. Return an error for a failed query. The separate system operation `autoremove` takes no items and must honor dry runs.
+
 ### Protocol version checks
 
 - The CLI refuses any plugin that reports a newer `api_version` than `sdk.APIVersion` (prompting the user to upgrade `devex`).

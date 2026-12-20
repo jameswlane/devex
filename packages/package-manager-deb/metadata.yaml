@@ -54,3 +54,13 @@ tags:
   - debian
   - ubuntu
   - linux
+# Offline catalog parsing and planning
+catalog:
+  aliases: ["apt", "apt-get"]
+  resource: "dpkg"
+  refresh_pin: true
+  inventory: true
+  maintenance: ["upgrade"]
+  upgrade_item: true
+  artifact_suffix: ".deb"
+  container_exclusion: "downloaded .deb package; add it to the Dockerfile yourself"

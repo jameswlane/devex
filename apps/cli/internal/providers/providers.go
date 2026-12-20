@@ -33,6 +33,7 @@ const PluginPrefix = PackageManagerType + "-"
 
 // Provider is one provider and what its plugin's manifest declares.
 type Provider struct {
+	Catalog sdk.CatalogPolicy
 	// Name is the value catalog entries use in `provider:`.
 	Name string
 	// Plugin is the plugin whose manifest provides it.
@@ -374,6 +375,10 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			if metadata.Type == "" {
 				metadata.Type = registry.Type
 			}
+			if metadata.Catalog == nil && metadata.Supports.Catalog == nil {
+				metadata.Catalog = registry.Catalog
+				metadata.Supports.Catalog = registry.Supports.Catalog
+			}
 			metadata.Platforms = orElse(metadata.Platforms, registry.Platforms)
 			metadata.Supports.Distributions = orElse(metadata.Supports.Distributions, registry.Supports.Distributions)
 			metadata.Supports.ItemFromOperand = orElse(metadata.Supports.ItemFromOperand, registry.Supports.ItemFromOperand)
@@ -408,7 +413,14 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			if !install && (!tool || out[key].Name != "") {
 				continue
 			}
+			var policy sdk.CatalogPolicy
+			if metadata.Catalog != nil {
+				policy = *metadata.Catalog
+			} else if metadata.Supports.Catalog != nil {
+				policy = *metadata.Supports.Catalog
+			}
 			out[key] = Provider{
+				Catalog:       policy,
 				Name:          key,
 				Plugin:        name,
 				InstalledOnly: installedOnly[name],
@@ -591,4 +603,14 @@ func WithRole(role string) []string {
 func Requirements(provider string) []string {
 	p, _ := find(strings.TrimSpace(provider))
 	return append([]string(nil), p.Requires...)
+}
+
+// Policy returns the optional catalog declarations of a provider. Missing
+// declarations never enable privileged or provider-specific behavior.
+func Policy(name string) sdk.CatalogPolicy {
+	if name == "" || name == "script" || name == "plugin" {
+		return sdk.CatalogPolicy{}
+	}
+	p, _ := Lookup(name)
+	return p.Catalog
 }

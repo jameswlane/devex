@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
-
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 // BackupManager handles backup and restore operations for uninstall operations
@@ -114,35 +115,8 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, app *types.AppConfig)
 
 // getPackageInfo gets package information for backup
 func (bm *BackupManager) getPackageInfo(ctx context.Context, app *types.AppConfig) (string, error) {
-	// Try different package managers to get package info
-	if _, err := exec.LookPath("dpkg"); err == nil {
-		// Debian/Ubuntu
-		cmd := exec.CommandContext(ctx, "dpkg", "-l", app.Name)
-		output, err := cmd.Output()
-		if err == nil {
-			return string(output), nil
-		}
-	}
-
-	if _, err := exec.LookPath("rpm"); err == nil {
-		// Red Hat/SUSE
-		cmd := exec.CommandContext(ctx, "rpm", "-qi", app.Name)
-		output, err := cmd.Output()
-		if err == nil {
-			return string(output), nil
-		}
-	}
-
-	if _, err := exec.LookPath("pacman"); err == nil {
-		// Arch
-		cmd := exec.CommandContext(ctx, "pacman", "-Qi", app.Name)
-		output, err := cmd.Output()
-		if err == nil {
-			return string(output), nil
-		}
-	}
-
-	return "", fmt.Errorf("could not get package info for %s", app.Name)
+	lines, err := installers.PackageQuery(ctx, app.InstallMethod, sdk.CommandPackageInfo, app.Name)
+	return strings.Join(lines, "\n"), err
 }
 
 // backupConfigFiles backs up configuration files

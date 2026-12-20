@@ -36,15 +36,15 @@ const (
 const ReportFileName = "agent-sandbox.json"
 
 const (
-	pathAppArmorRestrictUserns   = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
-	pathUnprivilegedUsernsClone  = "/proc/sys/kernel/unprivileged_userns_clone"
-	pathMaxUserNamespaces        = "/proc/sys/user/max_user_namespaces"
-	pathAppArmorDir              = "/etc/apparmor.d"
-	pathAppArmorBwrapRestrict    = "/etc/apparmor.d/bwrap-userns-restrict"
-	pathAppArmorBwrapCustom      = "/etc/apparmor.d/bwrap"
-	pathAppArmorDevexBwrap       = "/etc/apparmor.d/devex-bwrap"
-	pathAppArmorExtraBwrap       = "/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
-	pathOSRelease                = "/etc/os-release"
+	pathAppArmorRestrictUserns  = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+	pathUnprivilegedUsernsClone = "/proc/sys/kernel/unprivileged_userns_clone"
+	pathMaxUserNamespaces       = "/proc/sys/user/max_user_namespaces"
+	pathAppArmorDir             = "/etc/apparmor.d"
+	pathAppArmorBwrapRestrict   = "/etc/apparmor.d/bwrap-userns-restrict"
+	pathAppArmorBwrapCustom     = "/etc/apparmor.d/bwrap"
+	pathAppArmorDevexBwrap      = "/etc/apparmor.d/devex-bwrap"
+	pathAppArmorExtraBwrap      = "/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+
 	defaultBwrapBinaryPath       = "/usr/bin/bwrap"
 	bwrapProbeCommandDescription = "bwrap --ro-bind / / --dev /dev --unshare-all true"
 )
@@ -156,11 +156,10 @@ func Check(ctx context.Context, probe Probe) Report {
 
 	socatMissing := report.SocatPath == "" && !probe.SocatNotRequired
 	report.AppArmorBwrapProfile = findAppArmorBwrapProfile(probe, report.BwrapPath)
-	distro := detectLinuxDistro(probe)
 
 	if report.BwrapPath == "" {
 		report.Status = StatusMissing
-		report.Remediation = missingPackagesRemediation(distro, true, socatMissing)
+		report.Remediation = missingPackagesRemediation(true, socatMissing)
 		return report
 	}
 
@@ -176,7 +175,7 @@ func Check(ctx context.Context, probe Probe) Report {
 		report.BwrapWorks = true
 		if socatMissing {
 			report.Status = StatusMissing
-			report.Remediation = missingPackagesRemediation(distro, false, true)
+			report.Remediation = missingPackagesRemediation(false, true)
 			return report
 		}
 		report.Status = StatusOK
@@ -192,7 +191,7 @@ func Check(ctx context.Context, probe Probe) Report {
 		report.Status = StatusRestricted
 		report.Remediation = restrictedRemediation(probe, report.BwrapPath, report.AppArmorBwrapProfile, report.UsernsRestricted, usernsCloneDisabled, maxUsernsDisabled)
 		if socatMissing {
-			report.Remediation = append(report.Remediation, missingPackagesRemediation(distro, false, true)...)
+			report.Remediation = append(report.Remediation, missingPackagesRemediation(false, true)...)
 		}
 		return report
 	}
@@ -202,7 +201,7 @@ func Check(ctx context.Context, probe Probe) Report {
 		fmt.Sprintf("Inspect why `%s` failed (%s) and verify your kernel or container allows unprivileged user namespaces.", bwrapProbeCommandDescription, report.BwrapError),
 	}
 	if socatMissing {
-		report.Remediation = append(report.Remediation, missingPackagesRemediation(distro, false, true)...)
+		report.Remediation = append(report.Remediation, missingPackagesRemediation(false, true)...)
 	}
 	return report
 }
@@ -316,64 +315,18 @@ func stripComment(line string) string {
 	return strings.TrimSpace(line)
 }
 
-func detectLinuxDistro(probe Probe) string {
-	data, err := probe.ReadFile(pathOSRelease)
-	if err != nil {
-		return ""
-	}
-	var id, idLike string
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if val, ok := strings.CutPrefix(line, "ID="); ok {
-			id = strings.ToLower(strings.Trim(val, "\"'"))
-		} else if val, ok := strings.CutPrefix(line, "ID_LIKE="); ok {
-			idLike = strings.ToLower(strings.Trim(val, "\"'"))
-		}
-	}
-	for _, token := range append([]string{id}, strings.Fields(idLike)...) {
-		switch token {
-		case "ubuntu", "debian":
-			return "apt"
-		case "fedora", "rhel", "centos", "rocky", "almalinux":
-			return "dnf"
-		case "arch", "manjaro", "endeavouros":
-			return "pacman"
-		case "opensuse", "opensuse-tumbleweed", "opensuse-leap", "suse", "sles":
-			return "zypper"
-		}
-	}
-	return ""
-}
-
-func missingPackagesRemediation(pkgManager string, missingBwrap, missingSocat bool) []string {
-	var pkgs, devexApps []string
+func missingPackagesRemediation(missingBwrap, missingSocat bool) []string {
+	var apps []string
 	if missingBwrap {
-		pkgs = append(pkgs, "bubblewrap")
-		devexApps = append(devexApps, "Bubblewrap")
+		apps = append(apps, "Bubblewrap")
 	}
 	if missingSocat {
-		pkgs = append(pkgs, "socat")
-		devexApps = append(devexApps, "socat")
+		apps = append(apps, "socat")
 	}
-	if len(pkgs) == 0 {
+	if len(apps) == 0 {
 		return []string{}
 	}
-	joinedPkgs := strings.Join(pkgs, " ")
-	var installCmd string
-	switch pkgManager {
-	case "dnf":
-		installCmd = "sudo dnf install -y " + joinedPkgs
-	case "pacman":
-		installCmd = "sudo pacman -S --needed " + joinedPkgs
-	case "zypper":
-		installCmd = "sudo zypper install -y " + joinedPkgs
-	default:
-		installCmd = "sudo apt-get install -y " + joinedPkgs
-	}
-	return []string{
-		installCmd,
-		"devex install " + strings.Join(devexApps, " "),
-	}
+	return []string{"devex install " + strings.Join(apps, " ")}
 }
 
 func restrictedRemediation(probe Probe, bwrapPath, profile string, apparmorRestricted, usernsCloneDisabled, maxUsernsDisabled bool) []string {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -60,6 +61,7 @@ type YumPlugin struct {
 // NewYumPlugin creates a new YUM plugin wired for protocol v2.
 func NewYumPlugin() *YumPlugin {
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-yum",
 		Version:     version,
@@ -98,6 +100,8 @@ func (p *YumPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
+	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle(sdk.CommandList, p.handleList)
 	prov.Handle("update", p.handleUpdate)
@@ -551,3 +555,6 @@ func packageChanges(packages []string, action string) []sdk.Change {
 func main() {
 	sdk.Serve(NewYumPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

@@ -52,6 +52,7 @@ devex list apps
 ## 🔌 Plugin System
 
 DevEx features a comprehensive plugin architecture with 36 specialized plugins.
+Plugin manifests define package flags, safe maintenance operations, and inventory support.
 Each plugin owns its own configuration schema — see
 [Plugin Configuration](#plugin-configuration).
 

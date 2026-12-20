@@ -217,6 +217,7 @@ export function metadataFromYaml(plugin, doc, repo) {
 		platforms,
 		priority: Number.isInteger(doc.priority) ? doc.priority : undefined,
 		supports,
+		catalog: isPlainJson(doc.catalog) ? doc.catalog : undefined,
 		distributions: distributions.length > 0 ? distributions : undefined,
 		itemFromOperand: itemFromOperand.length > 0 ? itemFromOperand : undefined,
 		detect: detect.length > 0 ? detect : undefined,

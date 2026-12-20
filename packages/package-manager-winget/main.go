@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
 	"strings"
@@ -35,6 +36,7 @@ func NewWingetPlugin() *WingetPlugin {
 		"machine": {Scope: sdk.ScopeSystem},
 	}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-winget",
 		Version:     version,
@@ -436,3 +438,6 @@ func (p *WingetPlugin) run(ctx context.Context, scope sdk.OperationScope, args .
 func main() {
 	sdk.Serve(NewWingetPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

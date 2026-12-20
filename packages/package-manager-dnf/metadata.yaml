@@ -56,3 +56,11 @@ tags:
   - centos
   - linux
   - system
+# Offline catalog parsing and planning
+catalog:
+  resource: "rpm"
+  probe_tracked: true
+  maintenance: ["update", "upgrade"]
+  dependents: true
+  retry: "mirrors"
+  setup_platforms: ["fedora", "rhel"]

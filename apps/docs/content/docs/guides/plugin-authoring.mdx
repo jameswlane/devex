@@ -61,6 +61,21 @@ info := sdk.PluginInfo{
 
 Each command can declare a `Privilege` (`sdk.ScopeUser` or `sdk.ScopeSystem`) and optional `ScopePrivileges` overrides keyed by request scope (`"user"`, `"system"`, `"machine"`). Never infer privilege from the plugin name; declare it on every command.
 
+#### Catalog policy
+
+Declare optional `catalog` fields in `metadata.yaml` and set `PluginInfo.Catalog` with `sdk.CatalogFromMetadata` on the embedded file. The registry publishes them under `supports.catalog` for offline planning and cross-platform validation. The installed declaration takes precedence as a unit.
+
+```yaml
+catalog:
+  maintenance: [update, upgrade]
+  inventory: true
+  resource: shared-package-database
+```
+
+Declare `update` only for a metadata refresh and `upgrade` only for a selected-package upgrade. Dry runs show the plugin invocation. An inventory provider returns an explicit installed or absent result for each package and includes the installed version when available.
+
+The [SDK reference](https://github.com/jameswlane/devex/tree/main/packages/plugin-sdk#catalog-policy) describes the remaining fields and the optional `dependents`, `package-info`, `repository-status`, `security-updates` and `autoremove` commands.
+
 #### Capabilities (`batch-install`, `downloads-artifacts`, `requires-installed-binary`)
 
 `PluginInfo.Capabilities` (advertised only through `--plugin-info`, not in `metadata.yaml`) declares optional behaviors the CLI checks instead of inspecting provider names:

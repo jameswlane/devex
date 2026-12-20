@@ -26,6 +26,17 @@ func manifest(name, kind string, platforms []string, provides, roles, requires [
 }
 
 var _ = Describe("Providers from plugin manifests (#865)", func() {
+	It("reads catalog policy before download and respects installed overrides", func() {
+		remote := manifest("package-manager-other", "package-manager", []string{"linux"}, []string{"other"}, nil, nil)
+		remote.Supports.Catalog = &sdk.CatalogPolicy{Maintenance: []string{"update"}}
+		index := map[string]sdk.PluginMetadata{remote.Name: remote}
+		Expect(providers.Build(index, nil)["other"].Catalog.Maintenance).To(Equal([]string{"update"}))
+		local := manifest(remote.Name, "", nil, []string{"other"}, nil, nil)
+		local.Catalog = &sdk.CatalogPolicy{Structured: true}
+		policy := providers.Build(index, map[string]sdk.PluginMetadata{local.Name: local})["other"].Catalog
+		Expect(policy.Structured).To(BeTrue())
+		Expect(policy.Maintenance).To(BeEmpty())
+	})
 	It("retains registry distro constraints and priority after local discovery", func() {
 		var index sdk.RegistryResponse
 		Expect(json.Unmarshal([]byte(`{"data":{"plugins":[{"name":"package-manager-pm","platforms":["linux"],"priority":17,"supports":{"distributions":["FeDoRa"]}}]}}`), &index)).To(Succeed())

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"strings"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -18,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
@@ -98,7 +98,11 @@ var _ = Describe("Automated setup package batching", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(failures).To(BeEmpty())
 
-		Expect(calls).To(HaveLen(2))
+		// The install batch is followed by version probes for the receipts.
+		Expect(calls).To(HaveLen(5))
+		for _, probe := range (calls)[2:] {
+			Expect(probe.Command).To(Equal(sdk.CommandIsInstalled))
+		}
 		Expect(calls[0].Command).To(Equal(sdk.CommandIsInstalled))
 		Expect(calls[1].Command).To(Equal(sdk.CommandInstall))
 		Expect(itemIDs(calls[1])).To(Equal([]string{"bat", "fzf", "databases"}))

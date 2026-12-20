@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -55,6 +56,7 @@ func NewNixpkgsPlugin() *NixpkgsPlugin {
 	// Every operation acts on the invoking user's profile and must never elevate.
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	info := sdk.PluginInfo{
+		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,
 		Name:        "package-manager-nixpkgs",
 		Version:     version,
@@ -537,3 +539,6 @@ func (p *NixpkgsPlugin) run(ctx context.Context, req sdk.Request, tool string, a
 func main() {
 	sdk.Serve(NewNixpkgsPlugin())
 }
+
+//go:embed metadata.yaml
+var metadataYAML []byte

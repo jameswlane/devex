@@ -68,3 +68,5 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 **[DevEx CLI](../../apps/cli)** • **[Plugin Registry](https://registry.devex.sh)** • **[Report Issues](https://github.com/jameswlane/devex/issues)**
 
 </div>
+
+For `is-installed` and `uninstall`, the plugin reads the NAME tag of a local RPM file without elevation. Set `uninstall_command` to the package name if the file will be deleted.

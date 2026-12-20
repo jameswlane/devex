@@ -59,7 +59,7 @@ var _ = Describe("APK command contracts", func() {
 	})
 
 	It("has a handler contract for every advertised command", func() {
-		covered := []string{sdk.CommandEnsureInstalled, sdk.CommandIsInstalled}
+		covered := []string{sdk.CommandDependents, sdk.CommandEnsureInstalled, sdk.CommandIsInstalled}
 		for _, c := range contracts {
 			covered = append(covered, c.command)
 		}

@@ -127,11 +127,18 @@ func (a *APTInstaller) listsPath() string {
 }
 
 func (a *APTInstaller) initProvider(info sdk.PluginInfo) {
+	info.Commands = append(info.Commands, sdk.PluginCommand{Name: sdk.CommandAutoremove, Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Description: "Remove orphaned packages"})
 	p := sdk.NewProvider[APTItem, APTSettings](info)
 	p.Handle(sdk.CommandEnsureInstalled, a.handleEnsureInstalled)
+	p.Handle(sdk.CommandAutoremove, handleAutoremove)
 	p.Handle(sdk.CommandInstall, a.handleInstall)
 	p.Handle(sdk.CommandUninstall, a.handleUninstall)
 	p.Handle(sdk.CommandIsInstalled, a.handleIsInstalled)
+	p.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+	p.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", securityUpdates)
+	p.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", packageInfo)
+	p.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getAptDependents)
+
 	p.Handle(sdk.CommandUpgrade, a.handleUpgrade)
 	p.Handle(sdk.CommandList, a.handleList)
 	p.Handle("update", a.handleUpdate)
