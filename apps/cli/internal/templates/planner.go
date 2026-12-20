@@ -285,10 +285,12 @@ func requiredInputsUnusedBy(spec TemplateSpec, steps []TemplateStepSpec) map[str
 }
 
 // requiredInputsOnlyUsedBySkippedSteps returns the required inputs that only
-// install steps whose condition is false reference, such as a MySQL password
-// when MySQL isn't selected. Conditions are evaluated with the inputs that
-// resolve without prompting; a step whose condition reads a required input
-// that isn't known yet counts as running, so its inputs stay required.
+// install steps the plan leaves out reference: steps whose condition is false,
+// such as a MySQL password when MySQL isn't selected, and optional app steps
+// whose catalog app has no install option for the host. Conditions are
+// evaluated with the inputs that resolve without prompting; a step whose
+// condition reads a required input that isn't known yet counts as running, so
+// its inputs stay required.
 func (p *TemplatePlanner) requiredInputsOnlyUsedBySkippedSteps(ctx context.Context, spec TemplateSpec, steps []TemplateStepSpec, inputOptions InputResolverOptions, resources map[string]ResourceDeclaration) map[string]bool {
 	required := map[string]bool{}
 	for key, input := range spec.Inputs {
@@ -318,7 +320,7 @@ func (p *TemplatePlanner) requiredInputsOnlyUsedBySkippedSteps(ctx context.Conte
 
 	var running, skipped []TemplateStepSpec
 	for _, step := range steps {
-		if stepSkipped(step, required, inputs, evalCtx) {
+		if p.optionalAppOmitted(step) || stepSkipped(step, required, inputs, evalCtx) {
 			skipped = append(skipped, step)
 		} else {
 			running = append(running, step)
@@ -339,6 +341,16 @@ func (p *TemplatePlanner) requiredInputsOnlyUsedBySkippedSteps(ctx context.Conte
 		}
 	}
 	return notRequired
+}
+
+// optionalAppOmitted reports whether planAppStep leaves step out of the plan
+// because it is an optional app ref with no install option for the host.
+func (p *TemplatePlanner) optionalAppOmitted(step TemplateStepSpec) bool {
+	if step.App == nil || !step.App.Optional || step.App.Ref == "" || p.AppResolver == nil {
+		return false
+	}
+	resolved, err := p.AppResolver.ResolveTemplateApp(step.App.Ref)
+	return err == nil && resolved != nil && strings.TrimSpace(resolved.InstallMethod) == ""
 }
 
 func stepSkipped(step TemplateStepSpec, required map[string]bool, inputs map[string]any, evalCtx EvaluationContext) bool {

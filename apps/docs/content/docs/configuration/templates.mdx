@@ -132,7 +132,7 @@ Input precedence, from lowest to highest:
 
 Interactive prompts are used only when a required input is still missing and `--non-interactive` is not set. With `--non-interactive`, missing required inputs fail immediately.
 
-Required inputs are enforced for `install`. For `maintain`, `status` and `remove`, an input is enforced only when that action's own steps reference it (`{{ inputs.key }}` or `inputs.key` in a condition). Those actions normally work from recorded resources, so they need no answers.
+Required inputs are enforced for `install`, except an input that only steps left out of the plan reference: steps whose `if:` is false, and `optional: true` app steps whose catalog app has no install option for the host. DevEx neither prompts for that input nor fails without it. For `maintain`, `status` and `remove`, an input is enforced only when that action's own steps reference it (`{{ inputs.key }}` or `inputs.key` in a condition). Those actions normally work from recorded resources, so they need no answers.
 
 ```yaml
 # prod.answers.yaml
