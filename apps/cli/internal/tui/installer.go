@@ -1079,12 +1079,18 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	}
 }
 
-// unsupportedInstallMethod rejects a method no plugin manifest provides
+// unsupportedInstallMethod rejects a method no plugin manifest provides,
+// or one whose catalog policy is unknown,
 // (scoop, chocolatey), so its package name is never run as a shell command;
 // the plain install path rejects it the same way.
 func unsupportedInstallMethod(method string) error {
 	if config.ClassifyInstallMethod(method) == config.MethodUnknown {
 		return providers.Unknown(method)
+	}
+	// Hooks, dependencies and the install command all read the provider's
+	// catalog policy, so an unknown one is refused before any of them run.
+	if !providers.Policy(method).Known {
+		return providers.MissingPolicyError(method)
 	}
 	return nil
 }
