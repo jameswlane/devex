@@ -27,10 +27,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: [linux, macos]
     npm:
       package: '@minimax-ai/code-acp'
   - provider: pnpm
-    platforms: [linux, macos, windows]
+    platforms: [linux, macos]
     pnpm:
       package: '@minimax-ai/code-acp'

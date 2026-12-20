@@ -174,11 +174,24 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 			}
 			jsApps++
 			var providers []string
+			// npm and pnpm are offered on Windows only for apps DevEx already
+			// installs there another way; the rest stay Linux and macOS apps.
+			onWindows := false
+			for _, opt := range app.Install {
+				if opt.Provider != "npm" && opt.Provider != "pnpm" && opt.AppliesToOS("windows") {
+					onWindows = true
+				}
+			}
 			for _, opt := range app.Install {
 				providers = append(providers, opt.Provider)
 				if opt.Provider == "npm" || opt.Provider == "pnpm" {
-					Expect(opt.AppliesToOS("windows")).To(BeTrue(), "%s via %s", app.Name, opt.Provider)
+					Expect(opt.AppliesToOS("windows")).To(Equal(onWindows), "%s via %s", app.Name, opt.Provider)
 				}
+			}
+			if onWindows {
+				windowsDefault, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Distribution: "windows", Architecture: "amd64"})
+				Expect(ok).To(BeTrue(), "app %s", app.Name)
+				Expect(windowsDefault.Provider).NotTo(BeElementOf("npm", "pnpm"), "Windows default for %s should remain unchanged", app.Name)
 			}
 			for _, provider := range []string{"npm", "pnpm"} {
 				if slices.Contains(missing[app.Name], provider) {

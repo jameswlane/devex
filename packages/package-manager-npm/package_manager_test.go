@@ -704,6 +704,20 @@ var _ = Describe("package-manager-npm", func() {
 			}))
 		})
 
+		It("looks for mise in ~/.local/bin, then winget's Links and package dirs on Windows", func() {
+			local := GinkgoT().TempDir()
+			pkgBin := filepath.Join(local, "Microsoft", "WinGet", "Packages", "jdx.mise_Microsoft.Winget.Source_8wekyb3d8bbwe", "mise", "bin")
+			Expect(os.MkdirAll(pkgBin, 0o755)).To(Succeed())
+			Expect(miseBinDirs("windows", env(map[string]string{"LOCALAPPDATA": local}), "H")).To(Equal([]string{
+				filepath.Join("H", ".local", "bin"),
+				filepath.Join(local, "Microsoft", "WinGet", "Links"),
+				pkgBin,
+			}))
+			Expect(miseBinDirs("linux", env(map[string]string{"LOCALAPPDATA": local}), "H")).To(Equal([]string{
+				filepath.Join("H", ".local", "bin"),
+			}))
+		})
+
 		It("checks MISE_SHIMS_DIR before the data dirs", func() {
 			Expect(miseShimDirs("linux", env(map[string]string{"MISE_SHIMS_DIR": "S", "MISE_DATA_DIR": "D"}), "H")).To(Equal([]string{
 				"S",
@@ -770,6 +784,22 @@ var _ = Describe("package-manager-npm", func() {
 				Expect(dirs).To(HaveLen(2))
 				Expect(dirs[0]).To(Equal(shimDir))
 				Expect(exec.LookPath("npm")).To(Equal(filepath.Join(shimDir, "npm")))
+			})
+
+			It("finds mise in ~/.local/bin when PATH does not have it yet, as right after mise's installer ran", func() {
+				home := GinkgoT().TempDir()
+				GinkgoT().Setenv("HOME", home)
+				// mise's shims run mise itself, so the probe fails unless mise is on its PATH.
+				writeNPM(shimDir, "command -v mise >/dev/null || exit 1")
+				miseDir := filepath.Join(home, ".local", "bin")
+				Expect(os.MkdirAll(miseDir, 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(miseDir, "mise"), []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
+
+				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dirs).To(Equal([]string{shimDir, miseDir}))
+				Expect(exec.LookPath("npm")).To(Equal(filepath.Join(shimDir, "npm")))
+				Expect(exec.LookPath("mise")).To(Equal(filepath.Join(miseDir, "mise")))
 			})
 
 			It("keeps the system npm when mise's shim has no Node.js version here", func() {
