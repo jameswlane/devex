@@ -26,6 +26,9 @@ api_version: 2
 # Protocol v2 Manifest
 provides:
   - deb
+# Executables that show the tool is installed; any one on PATH is enough.
+# Without detect, DevEx looks for an executable named after the provider.
+detect: [dpkg]
 roles:
   - system-packages
 requires: []

@@ -309,12 +309,14 @@ func isValidProcessName(name string) bool {
 	return matched && len(name) > 0 && len(name) < 64
 }
 
-// detectPackageManagers detects available package managers on the system
+// detectPackageManagers records the providers this platform supports whose
+// tool is on PATH. A manifest's detect list names the tool's executables
+// (xbps-install for xbps); without one, the provider's name is the executable.
 func (d *Detector) detectPackageManagers(platform *Platform) {
 	platform.PackageManagers = nil
 	for _, name := range providers.Names() {
 		provider, ok := providers.Lookup(name)
-		if ok && platform.supportsProvider(provider) && d.commandExists(name) {
+		if ok && platform.supportsProvider(provider) && slices.ContainsFunc(provider.Executables(), d.commandExists) {
 			platform.PackageManagers = append(platform.PackageManagers, name)
 		}
 	}

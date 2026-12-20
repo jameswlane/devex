@@ -138,6 +138,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// The release contract's limits for detect (contract.ts).
+const MAX_DETECT = 10;
+const DETECT_NAME = /^[A-Za-z0-9_.-]{1,63}$/;
+
 // The release contract's limits for item_from_operand (contract.ts).
 const MAX_OPERAND_RULES = 20;
 const MAX_OPERAND_MATCH_LENGTH = 500;
@@ -288,6 +292,15 @@ export function parseMetadataYaml(
 			);
 		}
 	}
+	// Executables that show the provider's tool is installed (#1034).
+	const detect = [
+		...new Set(stringList(parsed.detect).map((name) => name.trim())),
+	].filter((name) => DETECT_NAME.test(name));
+	if (detect.length > MAX_DETECT) {
+		throw new Error(
+			`${pluginInfo.fullName}: metadata.yaml declares more than ${MAX_DETECT} detect executables`,
+		);
+	}
 	const sdkVersion =
 		parsed.sdk_version === undefined ? undefined : String(parsed.sdk_version);
 	const apiVersion =
@@ -316,6 +329,7 @@ export function parseMetadataYaml(
 		...(supports ? { supports } : {}),
 		...(distributions.length > 0 ? { distributions } : {}),
 		...(itemFromOperand.length > 0 ? { itemFromOperand } : {}),
+		...(detect.length > 0 ? { detect } : {}),
 		...(sdkVersion !== undefined ? { sdkVersion } : {}),
 		...(apiVersion !== undefined ? { apiVersion } : {}),
 		provides: stringList(parsed.provides),

@@ -193,6 +193,27 @@ conflicts:
 			expect(meta.conflicts).toEqual(["package-manager-dnf"]);
 		});
 
+		it("keeps valid detect executables like the webhook sender (#1034)", () => {
+			const meta = parseMetadataYaml(
+				`
+name: package-manager-apt
+type: package-manager
+description: APT support
+platforms:
+  linux: {}
+detect: [xbps-install, " xbps-install ", "../bin/sh", "", 3, xbps-query]
+`,
+				pluginInfo,
+			);
+			expect(meta.detect).toEqual(["xbps-install", "xbps-query"]);
+			expect(
+				parseMetadataYaml(
+					"name: package-manager-apt\ntype: package-manager\ndescription: x\nplatforms: {linux: {}}\n",
+					pluginInfo,
+				),
+			).not.toHaveProperty("detect");
+		});
+
 		it("keeps well-formed item_from_operand rules like the webhook sender (#1036)", () => {
 			const meta = parseMetadataYaml(
 				`

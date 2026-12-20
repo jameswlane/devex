@@ -184,6 +184,39 @@ var _ = Describe("Platform Detector", func() {
 			Expect(host.PackageManagers).To(Equal([]string{"alpha", "zeta"}))
 			Expect(host.GetRequiredPlugins()[:2]).To(Equal([]string{"package-manager-alpha", "package-manager-zeta"}))
 		})
+
+		It("detects a provider by the executables its manifest names (#1034)", func() {
+			if runtime.GOOS != "linux" {
+				Skip("Linux fixture")
+			}
+			dir := GinkgoT().TempDir()
+			GinkgoT().Setenv("PATH", dir)
+			pm := func(name string, detect ...string) providers.Provider {
+				return providers.Provider{Name: name, Plugin: "package-manager-" + name, Platforms: []string{"linux"}, Roles: []string{"system-packages"}, Detect: detect}
+			}
+			// voidpm matches its first executable, nixish its second; renamed
+			// has its own name on PATH but not the executable it names.
+			DeferCleanup(providers.PinForTesting(pm("voidpm", "voidpm-install", "voidpm-query"), pm("nixish", "nix-env", "nix"), pm("renamed", "renamed-cli")))
+			for _, name := range []string{"voidpm-install", "nix", "renamed"} {
+				Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o700)).To(Succeed())
+			}
+			host, err := detector.DetectPlatform()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(host.PackageManagers).To(Equal([]string{"nixish", "voidpm"}))
+		})
+
+		It("has first-party manifests name the tools of providers whose binary is not their name", func() {
+			first, err := testhelper.FirstPartyProviders()
+			Expect(err).NotTo(HaveOccurred())
+			executables := map[string][]string{}
+			for _, p := range first {
+				executables[p.Name] = p.Executables()
+			}
+			Expect(executables).To(HaveKeyWithValue("xbps", []string{"xbps-install"}))
+			Expect(executables).To(HaveKeyWithValue("deb", []string{"dpkg"}))
+			Expect(executables).To(HaveKeyWithValue("nixpkgs", []string{"nix-env", "nix"}))
+			Expect(executables).To(HaveKeyWithValue("apt", []string{"apt"}))
+		})
 	})
 })
 

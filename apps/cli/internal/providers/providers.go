@@ -54,6 +54,19 @@ type Provider struct {
 	// OperandRules convert a package operand into a catalog item without
 	// running the plugin (#1036).
 	OperandRules []sdk.OperandRule
+	// Detect names the executables that show the provider's tool is
+	// installed (#1034). Empty means Name: see Executables.
+	Detect []string
+}
+
+// Executables returns the executables that show the provider's tool is
+// installed: any one on PATH is enough. Without a detect list in the
+// manifest, the provider's name is the executable.
+func (p Provider) Executables() []string {
+	if len(p.Detect) > 0 {
+		return p.Detect
+	}
+	return []string{p.Name}
 }
 
 // Supports reports whether the provider supports an OS family.
@@ -364,6 +377,7 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			metadata.Platforms = orElse(metadata.Platforms, registry.Platforms)
 			metadata.Supports.Distributions = orElse(metadata.Supports.Distributions, registry.Supports.Distributions)
 			metadata.Supports.ItemFromOperand = orElse(metadata.Supports.ItemFromOperand, registry.Supports.ItemFromOperand)
+			metadata.Supports.Detect = orElse(metadata.Supports.Detect, registry.Supports.Detect)
 			if metadata.Priority == 0 {
 				metadata.Priority = registry.Priority
 			}
@@ -405,6 +419,7 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 				Roles:         clean(metadata.Roles),
 				Requires:      clean(metadata.Requires),
 				OperandRules:  metadata.Supports.ItemFromOperand,
+				Detect:        clean(metadata.Supports.Detect),
 			}
 		}
 	}
