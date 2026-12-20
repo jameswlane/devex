@@ -320,7 +320,7 @@ func (p *TemplatePlanner) requiredInputsOnlyUsedBySkippedSteps(ctx context.Conte
 
 	var running, skipped []TemplateStepSpec
 	for _, step := range steps {
-		if p.optionalAppOmitted(step) || stepSkipped(step, required, inputs, evalCtx) {
+		if stepSkipped(step, required, inputs, evalCtx) || p.optionalAppOmitted(step) {
 			skipped = append(skipped, step)
 		} else {
 			running = append(running, step)
@@ -346,7 +346,7 @@ func (p *TemplatePlanner) requiredInputsOnlyUsedBySkippedSteps(ctx context.Conte
 // optionalAppOmitted reports whether planAppStep leaves step out of the plan
 // because it is an optional app ref with no install option for the host.
 func (p *TemplatePlanner) optionalAppOmitted(step TemplateStepSpec) bool {
-	if step.App == nil || !step.App.Optional || step.App.Ref == "" || p.AppResolver == nil {
+	if step.App == nil || !step.App.Optional || p.AppResolver == nil {
 		return false
 	}
 	resolved, err := p.AppResolver.ResolveTemplateApp(step.App.Ref)
