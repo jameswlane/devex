@@ -99,6 +99,9 @@ type DetectionResult struct {
 	Distribution     string
 	Version          string
 	Architecture     string
+	// Libc is the Linux C library: "glibc", "musl", or "" when unknown or
+	// not Linux.
+	Libc string
 }
 
 // PlatformDetector handles platform detection with configurable dependencies
@@ -138,6 +141,36 @@ func (pd *PlatformDetector) Detect() DetectionResult {
 		DistributionLike: pd.detectDistributionLike(),
 		Version:          pd.detectVersion(),
 		Architecture:     pd.runtime.GOARCH(),
+		Libc:             pd.detectLibc(),
+	}
+}
+
+// Linux C library names reported by DetectionResult.Libc.
+const (
+	LibcGlibc = "glibc"
+	LibcMusl  = "musl"
+)
+
+// detectLibc reports the Linux C library from /usr/bin/ldd, as the
+// detect-libc npm package does: musl's ldd runs the musl loader and glibc's
+// names the GNU C Library. A glibc host with Debian's musl package keeps
+// glibc's ldd.
+func (pd *PlatformDetector) detectLibc() string {
+	if pd.runtime.GOOS() != "linux" {
+		return ""
+	}
+	data, err := pd.fs.ReadFile("/usr/bin/ldd")
+	if err != nil {
+		return ""
+	}
+	content := string(data)
+	switch {
+	case strings.Contains(content, "musl"):
+		return LibcMusl
+	case strings.Contains(content, "GNU C Library"), strings.Contains(content, "glibc"):
+		return LibcGlibc
+	default:
+		return ""
 	}
 }
 

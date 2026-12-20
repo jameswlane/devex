@@ -26,13 +26,16 @@ install:
       installed_binary: amp
       options:
         uninstall_command: rm -f "$HOME/.local/bin/amp" "$HOME/.amp/bin/amp"
-  # Official npm channel documented on ampcode.com (`npm install -g @ampcode/cli`).
-  # Node 24, not node@lts: mise's lts is Node 26, whose Linux binaries need
-  # libatomic.so.1, which fresh Debian/Ubuntu images lack (#703).
   # Official npm channel documented on ampcode.com (`npm install -g @ampcode/cli`);
   # mise installs it without a global npm prefix (DevEx has no PowerShell irm|iex plugin).
+  # Node 24, not node@lts: mise's lts is Node 26, whose Linux binaries need
+  # libatomic.so.1, which fresh Debian/Ubuntu images lack (#703).
+  # @ampcode/cli's postinstall ships native binaries only for darwin-arm64,
+  # darwin-x64, linux-arm64, linux-x64 (glibc) and win32-x64. Elsewhere it logs
+  # an error, exits 0 and leaves an `amp` stub that fails, so the npm-based
+  # options are limited to those targets (#983).
   - provider: mise
-    platforms: [linux, macos, windows]
+    platforms: ['linux/amd64:glibc', 'linux/arm64:glibc', macos, windows/amd64]
     official: true
     mise:
       tools:
@@ -43,10 +46,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: ['linux/amd64:glibc', 'linux/arm64:glibc', macos, windows/amd64]
     npm:
       package: '@ampcode/cli'
   - provider: pnpm
-    platforms: [linux, macos, windows]
+    platforms: ['linux/amd64:glibc', 'linux/arm64:glibc', macos, windows/amd64]
     pnpm:
       package: '@ampcode/cli'

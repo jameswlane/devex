@@ -287,3 +287,21 @@ var _ = Describe("Distribution ancestry", func() {
 		Entry("unknown ancestry", "ID=linuxmint", []string(nil)),
 	)
 })
+
+var _ = Describe("Libc detection", func() {
+	DescribeTable("reads /usr/bin/ldd on Linux",
+		func(goos string, ldd string, expected string) {
+			mockFS := MockFileSystemProvider{files: map[string][]byte{}, stats: map[string]bool{}}
+			if ldd != "" {
+				mockFS.files["/usr/bin/ldd"] = []byte(ldd)
+			}
+			detector := NewPlatformDetectorWithProviders(MockRuntimeProvider{goos: goos, goarch: "amd64"}, mockFS)
+			Expect(detector.Detect().Libc).To(Equal(expected))
+		},
+		Entry("Alpine musl ldd", "linux", "#!/bin/sh\nexec /lib/ld-musl-x86_64.so.1 --list \"$@\"\n", LibcMusl),
+		Entry("glibc ldd", "linux", "#! /bin/bash\n# Copyright (C) 1996-2024 Free Software Foundation, Inc.\n# This file is part of the GNU C Library.\n", LibcGlibc),
+		Entry("no ldd", "linux", "", ""),
+		Entry("unrecognized ldd", "linux", "#!/bin/sh\necho hi\n", ""),
+		Entry("macOS ignores ldd", "darwin", "GNU C Library", ""),
+	)
+})
