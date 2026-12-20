@@ -71,14 +71,7 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
         ```yaml
         # configs/roles/frontend.yaml
         applications:
-          - name: node
-            description: "Node.js LTS through mise"
-            install:
-              - provider: mise
-                mise:
-                  tools:
-                    - tool: node
-                      version: lts
+          - Node.js
           - pnpm
           - Google Chrome
           - Firefox Developer Edition
@@ -163,7 +156,7 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
 </Steps>
 
 <Callout type="info">
-Check a file before you share it: `devex install --config <file> --dry-run` prints the plan and exits non-zero when the file is malformed or names an application DevEx can't find.
+Preview a file before you share it: `devex install --config <file> --dry-run` prints the plan and exits non-zero when the `applications:` list is malformed or names an application DevEx can't find. It doesn't catch a misspelled `applications:` key: a file without that key plans the catalog defaults instead.
 </Callout>
 
 ## Implementation Strategies
@@ -182,8 +175,10 @@ devex install --config ~/team-devex-config/configs/roles/frontend.yaml --non-int
 
 # Stay updated with team changes
 git -C ~/team-devex-config pull
-devex install --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive
-devex upgrade --non-interactive
+for file in ~/team-devex-config/configs/shared/applications.yaml ~/team-devex-config/configs/roles/frontend.yaml; do
+  devex install --config "$file" --non-interactive
+  devex upgrade --config "$file" --non-interactive
+done
 ```
 
 ### Option 2: Team Configuration Layer
@@ -282,13 +277,7 @@ Configure DevEx for GitHub Codespaces:
 ```yaml
 # .devcontainer/devex.yaml
 applications:
-  - name: node
-    install:
-      - provider: mise
-        mise:
-          tools:
-            - tool: node
-              version: lts
+  - Node.js
   - name: python
     install:
       - provider: mise
@@ -327,10 +316,12 @@ jobs:
 
       - name: Validate team configuration files
         run: |
-          # A dry run fails on a malformed file or an unknown application
+          # A dry run fails on a malformed applications list or an unknown application
           set -euo pipefail
+          shopt -s nullglob
           for file in configs/shared/*.yaml configs/roles/*.yaml configs/projects/*.yaml; do
             echo "Checking $file"
+            grep -q '^applications:' "$file" || { echo "$file has no applications: list"; exit 1; }
             devex install --config "$file" --dry-run --non-interactive
           done
 ```
@@ -438,14 +429,13 @@ devex upgrade --non-interactive
     ```yaml
     # Pin versions in team configuration
     applications:
-      development:
-        - name: node
-          install:
-            - provider: mise
-              mise:
-                tools:
-                  - tool: node
-                    version: "18.17.0"  # Specific version
+      - name: Node.js
+        install:
+          - provider: mise
+            mise:
+              tools:
+                - tool: node
+                  version: "18.17.0"  # Specific version
     ```
     ```bash
     # Verify installed versions and detect drift
@@ -459,21 +449,20 @@ devex upgrade --non-interactive
     **Solution**:
     ```yaml
     applications:
-      development:
-        - name: universal-tool
-          install:
-            - provider: apt
-              platforms: [debian, ubuntu]
-              apt:
-                packages: [tool-name]
-            - provider: brew
-              platforms: [macos]
-              brew:
-                packages: [tool-name]
-            - provider: winget
-              platforms: [windows]
-              winget:
-                packages: [Publisher.ToolName]
+      - name: universal-tool
+        install:
+          - provider: apt
+            platforms: [debian, ubuntu]
+            apt:
+              packages: [tool-name]
+          - provider: brew
+            platforms: [macos]
+            brew:
+              packages: [tool-name]
+          - provider: winget
+            platforms: [windows]
+            winget:
+              packages: [Publisher.ToolName]
     ```
   </Tab>
   
@@ -511,15 +500,17 @@ devex upgrade --non-interactive
 Create team-specific DevEx commands:
 
 ```bash
-# scripts/team-commands.sh
 #!/bin/bash
+# scripts/team-commands.sh <sync|status|reset> [role]
 
 case "$1" in
   "sync")
     echo "🔄 Syncing with team configuration..."
     git -C ~/team-devex-config pull
-    devex install --config ~/team-devex-config/configs/shared/applications.yaml --non-interactive
-    devex upgrade --non-interactive
+    for file in ~/team-devex-config/configs/shared/applications.yaml "$HOME/team-devex-config/configs/roles/$2.yaml"; do
+      devex install --config "$file" --non-interactive
+      devex upgrade --config "$file" --non-interactive
+    done
     ;;
   "status")
     echo "📊 Team environment status:"
@@ -585,7 +576,7 @@ git merge add-new-tool
 
 # 4. Team updates their environments
 # Automated notification sent to team
-# Team members run: scripts/team-commands.sh sync
+# Team members run: scripts/team-commands.sh sync <role>
 ```
 
 ## Measuring Success
