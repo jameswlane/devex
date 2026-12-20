@@ -50,7 +50,7 @@ Roles are plain strings: custom or third-party provider plugins can declare addi
 
 ### JavaScript packages (`js-packages`)
 
-On Linux and macOS, set `stack.js-packages` to `npm` or `pnpm` to install global JavaScript CLIs through `package-manager-npm` or `package-manager-pnpm`. The catalog does not offer these options on Windows yet ([#985](https://github.com/jameswlane/devex/issues/985)), so apps on Windows fall back to `stack.default`. Choosing `npm` automatically requires the `Node.js` catalog entry (installed through your `runtimes` provider); choosing `pnpm` automatically requires `pnpm` and `Node.js`. Configure custom registries or global directories under [plugin settings](/configuration/plugins#javascript-packages).
+Set `stack.js-packages` to `npm` or `pnpm` to install global JavaScript CLIs through `package-manager-npm` or `package-manager-pnpm` on Linux, macOS, and Windows. Choosing `npm` automatically requires the `Node.js` catalog entry (installed through your `runtimes` provider); choosing `pnpm` automatically requires `pnpm` and `Node.js`. Configure custom registries or global directories under [plugin settings](/configuration/plugins#javascript-packages).
 
 ### Git hosts (`vcs-host`)
 

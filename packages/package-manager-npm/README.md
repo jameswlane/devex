@@ -28,7 +28,9 @@ When mise has a Node.js runtime with `npm` (its shim in `MISE_SHIMS_DIR`, under
 distro-packaged `npm` comes first on `PATH`. It uses the `npm` on `PATH` only
 when mise has no `npm` shim, or the shim has no Node.js version for the current
 directory. After a successful global change with mise's `npm`, the plugin runs
-`mise reshim` to refresh the commands available on `PATH`.
+`mise reshim` to refresh the commands available on `PATH`; if it cannot refresh
+shims, the npm change still succeeds and the plugin prints a warning asking you
+to run `mise reshim`.
 
 Before it installs or upgrades a package at a dist-tag or exact version, the
 plugin reads the package's

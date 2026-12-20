@@ -25,12 +25,15 @@ devex plugin schema package-manager-brew
 
 ## JavaScript package manager plugins
 
-On Linux and macOS, set `stack.js-packages` to `npm` or `pnpm` to install
-global JavaScript CLIs with `package-manager-npm` or `package-manager-pnpm`. Inspect their item and
-settings schemas with `devex plugin schema package-manager-npm` or
+Set `stack.js-packages` to `npm` or `pnpm` to install global JavaScript CLIs
+with `package-manager-npm` or `package-manager-pnpm` on Linux, macOS, and
+Windows. Inspect their item and settings schemas with
+`devex plugin schema package-manager-npm` or
 `devex plugin schema package-manager-pnpm`. Both provide `ensure-installed`,
 `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, and
-`schema`.
+`schema`. After a successful global change with mise's `npm`,
+`package-manager-npm` runs `mise reshim` to refresh shims on `PATH` (and prints
+a warning asking you to run `mise reshim` if it cannot).
 
 ## Git configuration plugin
 

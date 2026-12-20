@@ -167,6 +167,21 @@ option must declare explicit `platforms` that separate `windows` from POSIX
 platforms, so POSIX scripts never reach PowerShell and PowerShell scripts never
 reach `bash`.
 
+## Global JavaScript packages (`npm` and `pnpm`)
+
+Set `stack.js-packages` to `npm` or `pnpm` in [your stack](/configuration/stack)
+to install global JavaScript CLIs through `package-manager-npm` or
+`package-manager-pnpm` on Windows. Choosing `npm` requires `Node.js` (installed
+through your `runtimes` provider); choosing `pnpm` requires `pnpm` (installed
+through its official PowerShell installer, `https://get.pnpm.io/install.ps1`)
+and `Node.js`.
+
+When `package-manager-npm` runs mise's `npm`, it calls `mise reshim` after
+successful global changes so newly installed commands are exposed as shims on
+`PATH` (and stale shims are removed on uninstall). If it cannot refresh shims,
+the npm change still succeeds and the plugin prints a warning asking you to run
+`mise reshim`. See [JavaScript package plugin settings](/configuration/plugins#javascript-packages).
+
 ## Shipped Windows catalog apps
 
 Common workstation apps with native Windows options:
