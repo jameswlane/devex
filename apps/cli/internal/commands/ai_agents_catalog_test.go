@@ -144,14 +144,10 @@ var _ = Describe("AI Coding Agents catalog", func() {
 
 	It("offers Amp's npm-based options only where @ampcode/cli ships a native binary (#983)", func() {
 		var npmBased []types.InstallOption
-		var mise types.InstallOption
 		for _, opt := range agents["Amp"].Install {
 			switch opt.Provider {
 			case "mise", "npm", "pnpm":
 				npmBased = append(npmBased, opt)
-				if opt.Provider == "mise" {
-					mise = opt
-				}
 			}
 		}
 		Expect(npmBased).To(HaveLen(3))
@@ -170,9 +166,9 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			Expect(opt.MatchesHost("darwin", platform.DetectionResult{OS: "darwin", Architecture: "amd64"})).To(BeTrue(), provider)
 			Expect(opt.MatchesHost("linux", alpine("amd64"))).To(BeFalse(), provider)
 			Expect(opt.MatchesHost("linux", alpine("arm64"))).To(BeFalse(), provider)
+			Expect(opt.MatchesHost("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})).To(BeTrue(), provider)
 			Expect(opt.MatchesHost("windows", platform.DetectionResult{OS: "windows", Architecture: "arm64"})).To(BeFalse(), provider)
 		}
-		Expect(mise.MatchesHost("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})).To(BeTrue())
 
 		_, ok := agents["Amp"].SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "arm64"})
 		Expect(ok).To(BeFalse())
