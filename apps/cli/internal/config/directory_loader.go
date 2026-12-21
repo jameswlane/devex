@@ -201,7 +201,6 @@ func loadTierPluginsConfig(configDir string) (map[string]any, error) {
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			return nil, fmt.Errorf("decode configuration %s: %w", path, err)
 		}
-		stringifyMappingKeys(&doc)
 		// Decoding the root as a map lets yaml.v3 apply merge-key precedence.
 		var root map[string]yaml.Node
 		if err := doc.Decode(&root); err != nil {
@@ -219,6 +218,9 @@ func loadTierPluginsConfig(configDir string) (map[string]any, error) {
 		if sectionNode == nil {
 			continue
 		}
+		// sectionNode shares its children with doc. Walking all of doc also covers
+		// anchors defined outside the section.
+		stringifyMappingKeys(&doc)
 		var section map[string]any
 		if err := sectionNode.Decode(&section); err != nil {
 			return nil, fmt.Errorf("decode plugins (%s): %w", path, err)
