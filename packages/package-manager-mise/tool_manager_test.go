@@ -102,6 +102,23 @@ var _ = Describe("Tool Manager", func() {
 				sdktest.Call{Args: []string{"unuse", "--yes", "--path", target, "node"}},
 			))
 		})
+
+		It("finds a project pin in .config/mise/mise.toml (#1088)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			project := inProject(recorder)
+			config := filepath.Join(project, ".config", "mise", "mise.toml")
+			recorder.Script("mise", projectLookupCalls()[1].Args, sdktest.Response{
+				Stdout: configWithTools(config, "go"),
+			})
+			recorder.Script("mise", installedArgs(), sdktest.Response{
+				Stdout: fmt.Sprintf(`{"go":[{"version":"1.26.2","installed":true,"sources":[{"path":%s,"requested_version":"latest"}]}]}`,
+					jsonString(config)),
+			})
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled, localGo()))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Go", Status: sdk.StatusInstalled}}))
+		})
 	})
 
 	Describe("scope isolation (#1028 round 2)", func() {
@@ -1054,6 +1071,13 @@ var _ = DescribeTable("project root of a project config file (#907)",
 	Entry(".mise/config.toml", ".mise/config.toml"),
 	Entry(".config/mise.toml", ".config/mise.toml"),
 	Entry(".config/mise/config.toml", ".config/mise/config.toml"),
+	Entry(".config/mise/mise.toml", ".config/mise/mise.toml"),
+	Entry(".config/mise/mise.local.toml", ".config/mise/mise.local.toml"),
 	Entry(".config/mise/conf.d/tools.toml", ".config/mise/conf.d/tools.toml"),
 	Entry("mise/conf.d/git/mise.toml", "mise/conf.d/git/mise.toml"),
 )
+
+var _ = It("keeps a project directory named mise as its own root (#1088)", func() {
+	project := filepath.Join(string(filepath.Separator), "work", "mise")
+	Expect(main.ProjectRoot(filepath.Join(project, "mise.toml"))).To(Equal(project))
+})

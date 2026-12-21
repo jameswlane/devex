@@ -168,11 +168,13 @@ func (p projectScope) writePath() (string, error) {
 
 // projectRoot maps a project config file to its project directory:
 // proj/mise.toml, proj/.mise/config.toml, proj/.config/mise.toml,
-// proj/.config/mise/conf.d/x.toml and proj/mise/conf.d/git/mise.toml all map
-// to proj.
+// proj/.config/mise/mise.toml, proj/.config/mise/conf.d/x.toml and
+// proj/mise/conf.d/git/mise.toml all map to proj.
 func projectRoot(path string) string {
 	dir := filepath.Dir(path)
-	nested := strings.HasPrefix(filepath.Base(path), "config.")
+	name := filepath.Base(path)
+	nested := strings.HasPrefix(name, "config.") ||
+		(strings.HasPrefix(name, "mise.") && filepath.Base(dir) == "mise" && filepath.Base(filepath.Dir(dir)) == ".config")
 	// A folder fragment: proj/mise/conf.d/<name>/mise.toml.
 	if filepath.Base(filepath.Dir(dir)) == "conf.d" {
 		dir = filepath.Dir(dir)
