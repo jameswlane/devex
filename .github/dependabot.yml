@@ -16,6 +16,11 @@ updates:
     schedule:
       interval: "weekly"
     groups:
+      # fumadocs-ui needs the exact same fumadocs-core version, so majors must
+      # land together. The first matching group wins: keep this one on top.
+      fumadocs:
+        patterns:
+          - "fumadocs-*"
       npm-dependencies:
         update-types:
           - "minor"
