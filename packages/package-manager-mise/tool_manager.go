@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -657,7 +659,7 @@ func (m *MisePlugin) installedTools(ctx context.Context, settings MiseSettings, 
 		}
 		// clap may color the flag name, so match the parts separately.
 		if strings.Contains(message, "unexpected argument") && strings.Contains(message, "--all-sources") {
-			return nil, fmt.Errorf("installed checks require mise 2026.2.6 or newer for --all-sources: upgrade mise with 'mise self-update' or your package manager: %w", err)
+			return nil, fmt.Errorf("installed checks require mise 2026.11.10 or newer for --all-sources: upgrade mise with 'mise self-update' or your package manager: %w", err)
 		}
 		return nil, fmt.Errorf("failed to list mise tools: %w", err)
 	}
@@ -670,12 +672,61 @@ func (m *MisePlugin) installedTools(ctx context.Context, settings MiseSettings, 
 	return listed, nil
 }
 
+// minAllSourcesMise is the first mise release whose ls --all-sources keeps
+// every tool when two tools share a version string (jdx/mise#15833).
+// 2026.2.7 through 2026.11.9 drop such rows, so the plugin would report an
+// installed tool as missing and reinstall it on every run (#1077).
+var minAllSourcesMise = [3]int{2026, 11, 10}
+
+var miseVersionPattern = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
+
+// parseMiseVersion reads the calendar version at the start of mise --version
+// output, such as "2026.12.3 linux-x64 (2026-12-04)".
+func parseMiseVersion(output string) ([3]int, bool) {
+	match := miseVersionPattern.FindStringSubmatch(strings.TrimSpace(output))
+	if match == nil {
+		return [3]int{}, false
+	}
+	var version [3]int
+	for i := range version {
+		n, err := strconv.Atoi(match[i+1])
+		if err != nil {
+			return [3]int{}, false
+		}
+		version[i] = n
+	}
+	return version, true
+}
+
+// checkAllSourcesMise refuses installed checks on a mise whose
+// ls --all-sources drops rows. A version it cannot read is let through, and
+// the ls call then reports any real failure.
+func (m *MisePlugin) checkAllSourcesMise(ctx context.Context, settings MiseSettings) error {
+	output, err := m.runMiseOutput(ctx, settings, nil, "--version")
+	if err != nil {
+		return nil
+	}
+	version, ok := parseMiseVersion(output)
+	if !ok || slices.Compare(version[:], minAllSourcesMise[:]) >= 0 {
+		return nil
+	}
+	return fmt.Errorf("installed checks require mise %d.%d.%d or newer, found %d.%d.%d: upgrade mise with 'mise self-update' or your package manager",
+		minAllSourcesMise[0], minAllSourcesMise[1], minAllSourcesMise[2], version[0], version[1], version[2])
+}
+
 func (m *MisePlugin) installedLookup(ctx context.Context, settings MiseSettings) func(bool, []MiseToolSpec) (bool, error) {
 	pinsIn := m.pinsLookup(ctx, settings)
 	cache := make(map[bool]map[string][]miseListEntry)
+	versionChecked := false
 	return func(global bool, specs []MiseToolSpec) (bool, error) {
 		listed, ok := cache[global]
 		if !ok {
+			if !versionChecked {
+				if err := m.checkAllSourcesMise(ctx, settings); err != nil {
+					return false, err
+				}
+				versionChecked = true
+			}
 			var err error
 			listed, err = m.installedTools(ctx, settings, global)
 			if err != nil {

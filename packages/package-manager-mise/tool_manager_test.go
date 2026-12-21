@@ -117,7 +117,7 @@ var _ = Describe("Tool Manager", func() {
 			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandEnsureInstalled, node))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
-			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{{Args: globalInstalledArgs()}, {Args: globalPinsArgs()}}))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{{Args: []string{"--version"}}, {Args: globalInstalledArgs()}, {Args: globalPinsArgs()}}))
 		})
 
 		DescribeTable("chooses a writable project base beside a global override",
@@ -182,11 +182,56 @@ var _ = Describe("Tool Manager", func() {
 
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).
 				Item(localGo()).Settings(settings).Build())
-			Expect(err).To(MatchError(And(ContainSubstring("2026.2.6"), ContainSubstring("mise self-update"))))
+			Expect(err).To(MatchError(And(ContainSubstring("2026.11.10"), ContainSubstring("mise self-update"))))
 		},
 			Entry("default environment", main.MiseSettings{}, "error: unexpected argument '--all-sources' found"),
 			Entry("custom environment", main.MiseSettings{Settings: map[string]any{"jobs": 2}}, "error: unexpected argument '--all-sources' found"),
 			Entry("colored error", main.MiseSettings{}, "error: unexpected argument '\x1b[33m--all-sources\x1b[0m' found"),
+		)
+	})
+
+	Describe("mise whose ls --all-sources drops tools that share a version (#1077)", func() {
+		// Two tools pinned at the same version, both listed.
+		sharedVersionPins := func(recorder *sdktest.Recorder) {
+			recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools("config.toml", "npm:a", "npm:b")})
+			recorder.Script("mise", globalInstalledArgs(), sdktest.Response{
+				Stdout: `{"npm:a":[{"version":"1.0.0","installed":true,"sources":[{"path":"config.toml","requested_version":"1.0.0"}]}],` +
+					`"npm:b":[{"version":"1.0.0","installed":true,"sources":[{"path":"config.toml","requested_version":"1.0.0"}]}]}`,
+			})
+		}
+		items := []main.MiseItem{
+			{ID: "A", Tools: []main.MiseToolSpec{{Backend: "npm", Tool: "a", Version: "1.0.0"}}},
+			{ID: "B", Tools: []main.MiseToolSpec{{Backend: "npm", Tool: "b", Version: "1.0.0"}}},
+		}
+
+		DescribeTable("refuses installed checks with an upgrade hint", func(command string, version string) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			recorder.Script("mise", []string{"--version"}, sdktest.Response{Stdout: version})
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(command, items...))
+			Expect(err).To(MatchError(And(ContainSubstring("2026.11.10"), ContainSubstring("mise self-update"))))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{{Args: []string{"--version"}}}))
+		},
+			Entry("is-installed on the last buggy release", sdk.CommandIsInstalled, "2026.11.9 linux-x64 (2026-11-16)\n"),
+			Entry("ensure-installed on the first buggy release", sdk.CommandEnsureInstalled, "2026.2.7 macos-arm64 (2026-02-20)\n"),
+		)
+
+		DescribeTable("reports both tools on a fixed or unreadable version", func(version string) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			sharedVersionPins(recorder)
+			recorder.Script("mise", []string{"--version"}, sdktest.Response{Stdout: version})
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled, items...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "A", Status: sdk.StatusInstalled},
+				{Item: "B", Status: sdk.StatusInstalled},
+			}))
+			Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{Args: []string{"--version"}}))
+		},
+			Entry("first fixed release", "2026.11.10 linux-x64 (2026-11-18)\n"),
+			Entry("newer release", "2026.12.3 linux-x64 (2026-12-04)\n"),
+			Entry("unreadable output", "mise dev build\n"),
 		)
 	})
 
@@ -829,6 +874,7 @@ esac
 				{Item: "Gemini CLI", Status: sdk.StatusInstalled},
 			}))
 			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"--version"}},
 				{Args: globalInstalledArgs()},
 				{Args: globalPinsArgs()},
 			}))
@@ -874,7 +920,7 @@ esac
 				{Item: "Project node", Status: sdk.StatusInstalled},
 			}))
 			Expect(recorder.Calls("mise")).To(Equal(append([]sdktest.Call{
-				{Args: globalInstalledArgs()}, {Args: globalPinsArgs()}, {Args: installedArgs()},
+				{Args: []string{"--version"}}, {Args: globalInstalledArgs()}, {Args: globalPinsArgs()}, {Args: installedArgs()},
 			}, projectLookupCalls()...)))
 		})
 
