@@ -201,9 +201,10 @@ func loadTierPluginsConfig(configDir string) (map[string]any, error) {
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			return nil, fmt.Errorf("decode configuration %s: %w", path, err)
 		}
+		stringifyMappingKeys(&doc)
 		// Decoding the root as a map lets yaml.v3 apply merge-key precedence.
 		var root map[string]yaml.Node
-		if err := yaml.Unmarshal(data, &root); err != nil {
+		if err := doc.Decode(&root); err != nil {
 			continue
 		}
 		// Sorted keys put `plugins` after other spellings such as `Plugins`,
@@ -224,7 +225,7 @@ func loadTierPluginsConfig(configDir string) (map[string]any, error) {
 		}
 		named := make(map[string]any, len(section))
 		for name, block := range section {
-			if block = pruneEmpty(stringKeys(block)); block != nil {
+			if block = pruneEmpty(block); block != nil {
 				named[strings.ToLower(name)] = block
 			}
 		}
@@ -234,30 +235,30 @@ func loadTierPluginsConfig(configDir string) (map[string]any, error) {
 	return plugins, nil
 }
 
-// stringKeys turns every non-string mapping key, at any depth, into a string,
-// as Viper did, so a plugin block still encodes as JSON.
-func stringKeys(value any) any {
-	switch typed := value.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(typed))
-		for key, item := range typed {
-			out[key] = stringKeys(item)
+// stringifyMappingKeys marks every non-string scalar mapping key in node as
+// !!str so yaml.v3 decodes mappings as map[string]any (JSON-encodable) without
+// resolving keys and losing their source spelling.
+func stringifyMappingKeys(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i]
+			if key.Kind == yaml.AliasNode {
+				key = key.Alias
+			}
+			if key != nil && key.Kind == yaml.ScalarNode {
+				if tag := key.ShortTag(); tag != "!!str" && tag != "!!merge" {
+					copied := *key
+					copied.Tag = "!!str"
+					node.Content[i] = &copied
+				}
+			}
 		}
-		return out
-	case map[any]any:
-		out := make(map[string]any, len(typed))
-		for key, item := range typed {
-			out[fmt.Sprint(key)] = stringKeys(item)
-		}
-		return out
-	case []any:
-		out := make([]any, len(typed))
-		for i, item := range typed {
-			out[i] = stringKeys(item)
-		}
-		return out
-	default:
-		return value
+	}
+	for _, child := range node.Content {
+		stringifyMappingKeys(child)
 	}
 }
 

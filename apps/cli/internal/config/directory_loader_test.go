@@ -367,6 +367,36 @@ plugins:
 		}))
 	})
 
+	It("keeps unquoted non-string keys as written", func() {
+		homeDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
+		GinkgoT().Setenv("DEVEX_ENV", "test")
+		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+base: &base
+  0x20: from-base
+plugins:
+  package-manager-mise:
+    settings:
+      <<: *base
+      1000000.5: a
+      0x10: hex
+      2024-01-01: date
+      &k 1: *k
+`)
+
+		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{
+			"settings": map[string]any{
+				"0x20":       "from-base",
+				"1000000.5":  "a",
+				"0x10":       "hex",
+				"2024-01-01": "date",
+				"1":          1,
+			},
+		}))
+	})
+
 	It("lets a blank value or an empty mapping in a higher tier keep the lower tier's setting", func() {
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
