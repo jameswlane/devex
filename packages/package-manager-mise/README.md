@@ -70,6 +70,12 @@ to 2026.11.9 leave a tool out of `mise ls --all-sources` when another tool has t
 version, so the plugin would reinstall that tool on every run. On an older mise these
 commands stop with an error that says to run `mise self-update`.
 
+These checks hide the config files of unrelated projects from mise with
+`MISE_IGNORED_CONFIG_PATHS`, so those projects normally don't slow the check down or
+change its result. The check reads them all if mise can't list the files it
+has seen, if mise fails with them hidden, or if a `miserc` file sets
+`ignored_config_paths`, because the variable would replace that list.
+
 ## Settings
 
 Settings go under `plugins.package-manager-mise` in `plugins.yaml`:

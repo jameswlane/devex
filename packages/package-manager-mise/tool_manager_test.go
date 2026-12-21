@@ -25,6 +25,7 @@ var _ = Describe("Tool Manager", func() {
 		plugin.InitLogger(sdk.NewDefaultLogger(false))
 		GinkgoT().Setenv("MISE_LOCAL", "0")
 		GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", "")
+		GinkgoT().Setenv("MISE_IGNORED_CONFIG_PATHS", "")
 	})
 
 	Describe("per-file pins (#1028)", func() {
@@ -134,7 +135,12 @@ var _ = Describe("Tool Manager", func() {
 			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandEnsureInstalled, node))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
-			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{{Args: []string{"--version"}}, {Args: globalInstalledArgs()}, {Args: globalPinsArgs()}}))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"--version"}},
+				{Args: globalPinsArgs()},
+				{Args: trackedConfigsArgs()},
+				{Args: globalInstalledArgs()},
+			}))
 		})
 
 		DescribeTable("chooses a writable project base beside a global override",
@@ -892,8 +898,9 @@ esac
 			}))
 			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
 				{Args: []string{"--version"}},
-				{Args: globalInstalledArgs()},
 				{Args: globalPinsArgs()},
+				{Args: trackedConfigsArgs()},
+				{Args: globalInstalledArgs()},
 			}))
 		})
 
@@ -936,9 +943,15 @@ esac
 				{Item: "Project go", Status: sdk.StatusNotInstalled},
 				{Item: "Project node", Status: sdk.StatusInstalled},
 			}))
-			Expect(recorder.Calls("mise")).To(Equal(append([]sdktest.Call{
-				{Args: []string{"--version"}}, {Args: globalInstalledArgs()}, {Args: globalPinsArgs()}, {Args: installedArgs()},
-			}, projectLookupCalls()...)))
+			Expect(recorder.Calls("mise")).To(Equal(append(
+				append([]sdktest.Call{
+					{Args: []string{"--version"}},
+					{Args: globalPinsArgs()},
+					{Args: trackedConfigsArgs()},
+					{Args: globalInstalledArgs()},
+				}, projectLookupCalls()...),
+				sdktest.Call{Args: installedArgs()},
+			)))
 		})
 
 		It("reports not_installed without error when mise is absent", func() {
@@ -953,6 +966,262 @@ esac
 			Expect(resp.Results).To(Equal([]sdk.Result{
 				{Item: "Node.js", Status: sdk.StatusNotInstalled},
 			}))
+		})
+
+		Describe("hides unrelated tracked configs (#1079)", func() {
+			var (
+				logFile  string
+				nodeItem main.MiseItem
+			)
+
+			// installFakeMise writes a POSIX stand-in for mise that logs
+			// "<MISE_IGNORED_CONFIG_PATHS or <unset>>|<args>" for each call.
+			installFakeMise := func(body string) {
+				binDir := GinkgoT().TempDir()
+				script := fmt.Sprintf("#!/bin/sh\nprintf '%%s|%%s\\n' \"${MISE_IGNORED_CONFIG_PATHS-<unset>}\" \"$*\" >> %q\n%s\n", logFile, body)
+				Expect(os.WriteFile(filepath.Join(binDir, "mise"), []byte(script), 0o755)).To(Succeed())
+				GinkgoT().Setenv("PATH", binDir)
+			}
+
+			lsIgnoredValues := func(lsArgs string) []string {
+				data, err := os.ReadFile(logFile)
+				Expect(err).NotTo(HaveOccurred())
+				var vals []string
+				for line := range strings.Lines(string(data)) {
+					envVal, args, ok := strings.Cut(strings.TrimRight(line, "\r\n"), "|")
+					if ok && args == lsArgs {
+						vals = append(vals, envVal)
+					}
+				}
+				return vals
+			}
+
+			BeforeEach(func() {
+				if runtime.GOOS == "windows" {
+					Skip("uses a POSIX shell stand-in for mise")
+				}
+				// Ensure MISE_IGNORED_CONFIG_PATHS is genuinely unset (not empty) so
+				// we can distinguish unset from an empty override.
+				Expect(os.Unsetenv("MISE_IGNORED_CONFIG_PATHS")).To(Succeed())
+				logFile = filepath.Join(GinkgoT().TempDir(), "calls.log")
+				nodeItem = main.MiseItem{ID: "Node", Tools: []main.MiseToolSpec{{Tool: "node", Version: "22"}}}
+			})
+
+			It("ignores an unrelated tracked file on a global check while keeping loaded and symlinked files", func() {
+				dir := GinkgoT().TempDir()
+				realGlobal := filepath.Join(dir, "dotfiles", "config.toml")
+				Expect(os.MkdirAll(filepath.Dir(realGlobal), 0o755)).To(Succeed())
+				Expect(os.WriteFile(realGlobal, []byte(""), 0o644)).To(Succeed())
+				linkGlobal := filepath.Join(dir, "home", ".config", "mise", "config.toml")
+				Expect(os.MkdirAll(filepath.Dir(linkGlobal), 0o755)).To(Succeed())
+				Expect(os.Symlink(realGlobal, linkGlobal)).To(Succeed())
+				unrelated := filepath.Join(dir, "other", "mise.toml")
+
+				globalLs := strings.Join(globalInstalledArgs(), " ")
+				installFakeMise(fmt.Sprintf(`case "$*" in
+  "--version") echo "2026.12.3 linux-x64 (2026-12-04)" ;;
+  %q) echo '%s' ;;
+  %q) printf '%%s\n%%s\n' %q %q ;;
+  %q) echo '{"node":[{"version":"22.12.0","installed":true,"sources":[{"path":%s,"requested_version":"22"}]}]}' ;;
+esac`,
+					strings.Join(globalPinsArgs(), " "), configWithTools(linkGlobal, "node"),
+					strings.Join(trackedConfigsArgs(), " "), realGlobal, unrelated,
+					globalLs, jsonString(linkGlobal)))
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled, nodeItem))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Node", Status: sdk.StatusInstalled}}))
+				Expect(lsIgnoredValues(globalLs)).To(Equal([]string{unrelated}))
+			})
+
+			It("keeps parent and global files on a project check while ignoring unrelated tracked files", func() {
+				home := GinkgoT().TempDir()
+				globalFile := filepath.Join(home, ".config", "mise", "config.toml")
+				parentDir := filepath.Join(home, "workspace")
+				parentFile := filepath.Join(parentDir, "mise.toml")
+				projectDir := filepath.Join(parentDir, "proj")
+				projectFile := filepath.Join(projectDir, "mise.toml")
+				unrelated := filepath.Join(home, "other", "mise.toml")
+				Expect(os.MkdirAll(projectDir, 0o755)).To(Succeed())
+				chdir(projectDir)
+
+				projectLs := strings.Join(installedArgs(), " ")
+				installFakeMise(fmt.Sprintf(`case "$*" in
+  "--version") echo "2026.12.3 linux-x64 (2026-12-04)" ;;
+  %q) echo '%s' ;;
+  "config ls --json") echo '%s' ;;
+  %q) printf '%%s\n%%s\n%%s\n%%s\n' %q %q %q %q ;;
+  %q) echo '{"go":[{"version":"1.26.2","installed":true,"sources":[{"path":%s,"requested_version":"latest"}]}]}' ;;
+esac`,
+					strings.Join(globalPinsArgs(), " "), configList(globalFile),
+					configs(pin{projectFile, []string{"go"}}, pin{parentFile, nil}, pin{globalFile, nil}),
+					strings.Join(trackedConfigsArgs(), " "), globalFile, parentFile, projectFile, unrelated,
+					projectLs, jsonString(projectFile)))
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled, localGo()))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Go", Status: sdk.StatusInstalled}}))
+				Expect(lsIgnoredValues(projectLs)).To(Equal([]string{unrelated}))
+			})
+
+			It("keeps an existing MISE_IGNORED_CONFIG_PATHS from the environment without rewriting it", func() {
+				dir := GinkgoT().TempDir()
+				globalFile := filepath.Join(dir, "config.toml")
+				unrelated := filepath.Join(dir, "other", "mise.toml")
+				GinkgoT().Setenv("MISE_IGNORED_CONFIG_PATHS", "/user/[glob]/*")
+
+				globalLs := strings.Join(globalInstalledArgs(), " ")
+				installFakeMise(fmt.Sprintf(`case "$*" in
+  "--version") echo "2026.12.3 linux-x64 (2026-12-04)" ;;
+  %q) echo '%s' ;;
+  %q) printf '%%s\n%%s\n' %q %q ;;
+  %q) echo '{"node":[{"version":"22.12.0","installed":true,"sources":[{"path":%s,"requested_version":"22"}]}]}' ;;
+esac`,
+					strings.Join(globalPinsArgs(), " "), configWithTools(globalFile, "node"),
+					strings.Join(trackedConfigsArgs(), " "), globalFile, unrelated,
+					globalLs, jsonString(globalFile)))
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled, nodeItem))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Node", Status: sdk.StatusInstalled}}))
+				Expect(lsIgnoredValues(globalLs)).To(Equal([]string{"/user/[glob]/*" + string(os.PathListSeparator) + unrelated}))
+			})
+
+			It("keeps an existing ignored_config_paths from settings over the process environment", func() {
+				dir := GinkgoT().TempDir()
+				globalFile := filepath.Join(dir, "config.toml")
+				unrelated := filepath.Join(dir, "other", "mise.toml")
+				GinkgoT().Setenv("MISE_IGNORED_CONFIG_PATHS", "/from/env")
+
+				globalLs := strings.Join(globalInstalledArgs(), " ")
+				installFakeMise(fmt.Sprintf(`case "$*" in
+  "--version") echo "2026.12.3 linux-x64 (2026-12-04)" ;;
+  %q) echo '%s' ;;
+  %q) printf '%%s\n%%s\n' %q %q ;;
+  %q) echo '{"node":[{"version":"22.12.0","installed":true,"sources":[{"path":%s,"requested_version":"22"}]}]}' ;;
+esac`,
+					strings.Join(globalPinsArgs(), " "), configWithTools(globalFile, "node"),
+					strings.Join(trackedConfigsArgs(), " "), globalFile, unrelated,
+					globalLs, jsonString(globalFile)))
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(nodeItem).
+					Settings(main.MiseSettings{Settings: map[string]any{"ignored_config_paths": "/from/[settings]/*"}}).
+					Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Node", Status: sdk.StatusInstalled}}))
+				Expect(lsIgnoredValues(globalLs)).To(Equal([]string{"/from/[settings]/*" + string(os.PathListSeparator) + unrelated}))
+			})
+
+			It("escapes glob metacharacters in unrelated paths and skips paths with the list separator", func() {
+				dir := GinkgoT().TempDir()
+				globalFile := filepath.Join(dir, "config.toml")
+				globPath := filepath.Join(dir, "app", "[slug]", "{a,b}", "v*", "x?y", "mise.toml")
+				escapedPath := filepath.Join(dir, "app", "[[]slug[]]", "[{]a,b[}]", "v[*]", "x[?]y", "mise.toml")
+				sepPath := filepath.Join(dir, "a"+string(os.PathListSeparator)+"b", "mise.toml")
+
+				globalLs := strings.Join(globalInstalledArgs(), " ")
+				installFakeMise(fmt.Sprintf(`case "$*" in
+  "--version") echo "2026.12.3 linux-x64 (2026-12-04)" ;;
+  %q) echo '%s' ;;
+  %q) printf '%%s\n%%s\n%%s\n' %q %q %q ;;
+  %q) echo '{"node":[{"version":"22.12.0","installed":true,"sources":[{"path":%s,"requested_version":"22"}]}]}' ;;
+esac`,
+					strings.Join(globalPinsArgs(), " "), configWithTools(globalFile, "node"),
+					strings.Join(trackedConfigsArgs(), " "), globalFile, globPath, sepPath,
+					globalLs, jsonString(globalFile)))
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled, nodeItem))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Node", Status: sdk.StatusInstalled}}))
+				Expect(lsIgnoredValues(globalLs)).To(Equal([]string{escapedPath}))
+			})
+
+			DescribeTable("keeps a miserc ignore list by not narrowing", func(rel, configDirSetting string) {
+				home := GinkgoT().TempDir()
+				project := filepath.Join(home, "ws", "app")
+				Expect(os.MkdirAll(project, 0o755)).To(Succeed())
+				chdir(project)
+				GinkgoT().Setenv("MISE_CONFIG_DIR", filepath.Join(home, "mise-config"))
+				miserc := filepath.Join(home, filepath.FromSlash(rel))
+				Expect(os.MkdirAll(filepath.Dir(miserc), 0o755)).To(Succeed())
+				Expect(os.WriteFile(miserc, []byte("ignored_config_paths = [\"../legacy\"]\n"), 0o600)).To(Succeed())
+				globalFile := filepath.Join(home, "config.toml")
+
+				globalLs := strings.Join(globalInstalledArgs(), " ")
+				installFakeMise(fmt.Sprintf(`case "$*" in
+  %q) echo '%s' ;;
+  %q) echo %q ;;
+  %q) echo '{"node":[{"version":"22.12.0","installed":true,"sources":[{"path":%s,"requested_version":"22"}]}]}' ;;
+esac`,
+					strings.Join(globalPinsArgs(), " "), configWithTools(globalFile, "node"),
+					strings.Join(trackedConfigsArgs(), " "), filepath.Join(home, "other", "mise.toml"),
+					globalLs, jsonString(globalFile)))
+
+				settings := main.MiseSettings{}
+				if configDirSetting != "" {
+					settings.Settings = map[string]any{"config_dir": filepath.Join(home, configDirSetting)}
+				}
+				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(nodeItem).Settings(settings).Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Node", Status: sdk.StatusInstalled}}))
+				Expect(lsIgnoredValues(globalLs)).To(Equal([]string{"<unset>"}))
+			},
+				Entry("in the project", "ws/app/.miserc.toml", ""),
+				Entry("in a parent directory", "ws/.config/miserc.toml", ""),
+				Entry("in mise's config directory", "mise-config/miserc.toml", ""),
+				Entry("in a config directory from plugin settings", "set-config/miserc.toml", "set-config"),
+			)
+
+			It("retries without narrowing when the narrowed ls call fails", func() {
+				dir := GinkgoT().TempDir()
+				globalFile := filepath.Join(dir, "config.toml")
+				unrelated := filepath.Join(dir, "other", "mise.toml")
+
+				globalLs := strings.Join(globalInstalledArgs(), " ")
+				installFakeMise(fmt.Sprintf(`case "$*" in
+  "--version") echo "2026.12.3 linux-x64 (2026-12-04)" ;;
+  %q) echo '%s' ;;
+  %q) printf '%%s\n%%s\n' %q %q ;;
+  %q)
+    if [ -n "${MISE_IGNORED_CONFIG_PATHS:-}" ]; then
+      echo "narrowed failed" >&2
+      exit 1
+    fi
+    echo '{"node":[{"version":"22.12.0","installed":true,"sources":[{"path":%s,"requested_version":"22"}]}]}'
+    ;;
+esac`,
+					strings.Join(globalPinsArgs(), " "), configWithTools(globalFile, "node"),
+					strings.Join(trackedConfigsArgs(), " "), globalFile, unrelated,
+					globalLs, jsonString(globalFile)))
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled, nodeItem))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Node", Status: sdk.StatusInstalled}}))
+				Expect(lsIgnoredValues(globalLs)).To(Equal([]string{unrelated, "<unset>"}))
+			})
+
+			It("leaves the ls call un-narrowed when listing tracked configs fails", func() {
+				dir := GinkgoT().TempDir()
+				globalFile := filepath.Join(dir, "config.toml")
+
+				globalLs := strings.Join(globalInstalledArgs(), " ")
+				installFakeMise(fmt.Sprintf(`case "$*" in
+  "--version") echo "2026.12.3 linux-x64 (2026-12-04)" ;;
+  %q) echo '%s' ;;
+  %q) echo "tracked failed" >&2; exit 1 ;;
+  %q) echo '{"node":[{"version":"22.12.0","installed":true,"sources":[{"path":%s,"requested_version":"22"}]}]}' ;;
+esac`,
+					strings.Join(globalPinsArgs(), " "), configWithTools(globalFile, "node"),
+					strings.Join(trackedConfigsArgs(), " "),
+					globalLs, jsonString(globalFile)))
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandIsInstalled, nodeItem))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Node", Status: sdk.StatusInstalled}}))
+				Expect(lsIgnoredValues(globalLs)).To(Equal([]string{"<unset>"}))
+			})
 		})
 	})
 
@@ -981,6 +1250,10 @@ func localGo() main.MiseItem {
 
 func globalPinsArgs() []string {
 	return []string{"-C", main.OutsideProjectDir(), "config", "ls", "--json"}
+}
+
+func trackedConfigsArgs() []string {
+	return []string{"-C", main.OutsideProjectDir(), "config", "ls", "--tracked-configs"}
 }
 
 func projectLookupCalls() []sdktest.Call {

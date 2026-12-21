@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -337,7 +339,7 @@ func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 	// global pin and prune the tool (#907).
 	removedLocal := make(map[string]bool)
 	if len(localKeys) > 0 {
-		listed, err := m.pinsInScope(ctx, settings, false)
+		listed, _, err := m.pinsInScope(ctx, settings, false)
 		if err != nil {
 			return nil, err
 		}
@@ -384,7 +386,7 @@ func (m *MisePlugin) unuseWithArgs(ctx context.Context, settings MiseSettings, b
 // groupGlobalRemovalPaths removes each global pin from its own file (#616).
 // Use --global for tools with no known source, never an unscoped unuse.
 func (m *MisePlugin) groupGlobalRemovalPaths(ctx context.Context, settings MiseSettings, keys []string) []sourceGroup {
-	listed, err := m.pinsInScope(ctx, settings, true)
+	listed, _, err := m.pinsInScope(ctx, settings, true)
 	if err != nil {
 		return []sourceGroup{{keys: keys}}
 	}
@@ -462,7 +464,7 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 			if len(item.primary) == 0 {
 				continue
 			}
-			pins, err := pinsIn(item.global)
+			pins, _, err := pinsIn(item.global)
 			if err != nil {
 				return nil, err
 			}
@@ -638,18 +640,143 @@ func (m *MisePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	return results, nil
 }
 
+// mise treats an ignored-config entry containing * ? [ { as a glob, so a path
+// such as app/[slug]/mise.toml would not match itself. A one-character class
+// matches exactly that character, also on Windows, where \ is a separator.
+var miseGlobReplacer = strings.NewReplacer(
+	"*", "[*]",
+	"?", "[?]",
+	"[", "[[]",
+	"]", "[]]",
+	"{", "[{]",
+	"}", "[}]",
+)
+
+// trackedConfigs lists config files mise has tracked across projects.
+// It returns nil, so the caller's listing isn't narrowed, on error and when
+// narrowing would replace an ignore list from a miserc file.
+func (m *MisePlugin) trackedConfigs(ctx context.Context, settings MiseSettings) []string {
+	if miseEnvValue(settings, "MISE_IGNORED_CONFIG_PATHS") == "" && misercIgnoresConfigs(settings) {
+		return nil
+	}
+	out, err := m.runMiseOutput(ctx, settings, nil, "-C", outsideProjectDir(), "config", "ls", "--tracked-configs")
+	if err != nil {
+		return nil
+	}
+	var paths []string
+	for line := range strings.Lines(out) {
+		p := strings.TrimRight(line, "\r\n")
+		if strings.TrimSpace(p) != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// misercIgnoresConfigs reports whether a miserc file mentions
+// ignored_config_paths. mise doesn't print that list, and setting the
+// environment variable would replace it and load the files it hides. mise
+// looks for miserc files from the real working directory, even with -C.
+func misercIgnoresConfigs(settings MiseSettings) bool {
+	var files []string
+	addDir := func(dir string, names ...string) {
+		for _, name := range names {
+			files = append(files, filepath.Join(dir, name))
+		}
+	}
+	configDir := cmp.Or(miseEnvValue(settings, "MISE_CONFIG_DIR"),
+		filepath.Join(cmp.Or(os.Getenv("XDG_CONFIG_HOME"), expandHomePath("~/.config")), "mise"))
+	systemDir := cmp.Or(miseEnvValue(settings, "MISE_SYSTEM_CONFIG_DIR"), miseEnvValue(settings, "MISE_SYSTEM_DIR"), "/etc/mise")
+	for _, dir := range []string{configDir, systemDir} {
+		addDir(expandHomePath(dir), "miserc.toml", "miserc.local.toml")
+	}
+	if dir, err := os.Getwd(); err == nil {
+		for {
+			addDir(dir, ".miserc.toml", ".miserc.local.toml", filepath.Join(".config", "miserc.toml"))
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	return slices.ContainsFunc(files, func(path string) bool {
+		content, err := os.ReadFile(path)
+		return err == nil && bytes.Contains(content, []byte("ignored_config_paths"))
+	})
+}
+
+// miseEnvValue returns the value of key that mise runs with: plugin settings
+// win over the process environment.
+func miseEnvValue(settings MiseSettings, key string) string {
+	value := os.Getenv(key)
+	if env, err := miseEnv(settings); err == nil {
+		for _, entry := range env {
+			if v, ok := strings.CutPrefix(entry, key+"="); ok {
+				value = v
+			}
+		}
+	}
+	return value
+}
+
+// ignoredConfigPathsEnv builds MISE_IGNORED_CONFIG_PATHS hiding tracked config
+// files outside the item's scope while keeping any user-configured entries.
+func ignoredConfigPathsEnv(settings MiseSettings, loaded, tracked []string) (string, bool) {
+	var unrelated []string
+	seen := make(map[string]bool)
+	for _, p := range tracked {
+		// Neither a list separator nor, in a Unix glob, a backslash can be
+		// written literally.
+		if strings.ContainsRune(p, os.PathListSeparator) || (os.PathSeparator != '\\' && strings.Contains(p, `\`)) {
+			continue
+		}
+		if slices.ContainsFunc(loaded, func(l string) bool { return samePath(l, p) }) {
+			continue
+		}
+		escaped := miseGlobReplacer.Replace(p)
+		if seen[escaped] {
+			continue
+		}
+		seen[escaped] = true
+		unrelated = append(unrelated, escaped)
+	}
+	if len(unrelated) == 0 {
+		return "", false
+	}
+	var parts []string
+	if existing := miseEnvValue(settings, "MISE_IGNORED_CONFIG_PATHS"); existing != "" {
+		parts = append(parts, existing)
+	}
+	parts = append(parts, unrelated...)
+	return "MISE_IGNORED_CONFIG_PATHS=" + strings.Join(parts, string(os.PathListSeparator)), true
+}
+
 // --all-sources associates each installed version with every config that
-// requests it, including shadowed pins. It also lists unrelated tracked files,
-// so specIsInstalled must match the source path against the item's scope.
-func (m *MisePlugin) installedTools(ctx context.Context, settings MiseSettings, global bool) (map[string][]miseListEntry, error) {
+// requests it, including shadowed pins. Unrelated tracked configs are hidden
+// with MISE_IGNORED_CONFIG_PATHS so they cannot slow down or break resolution
+// for the item's scope; specIsInstalled still checks the source path against
+// the scope in case narrowing is skipped or retried without it (#1079).
+func (m *MisePlugin) installedTools(ctx context.Context, settings MiseSettings, global bool, loaded, tracked []string) (map[string][]miseListEntry, error) {
 	args := []string{"ls", "--installed", "--all-sources", "--json"}
-	var env []string
+	var baseEnv []string
 	if global {
 		// A global check must work even in an untrusted or invalid project.
 		args = append([]string{"-C", outsideProjectDir()}, args...)
-		env = globalScopeEnv(settings)
+		baseEnv = globalScopeEnv(settings)
+	}
+	env := baseEnv
+	narrowed := false
+	if ignored, ok := ignoredConfigPathsEnv(settings, loaded, tracked); ok {
+		env = append(slices.Clone(baseEnv), ignored)
+		narrowed = true
 	}
 	output, err := m.runMiseOutput(ctx, settings, env, args...)
+	if err != nil && narrowed && ctx.Err() == nil {
+		// Retry without our added ignore paths: covers an environment too
+		// large to exec.
+		output, err = m.runMiseOutput(ctx, settings, baseEnv, args...)
+	}
 	if err != nil {
 		// The SDK's cmd.Output keeps stderr on ExitError. With custom
 		// environment settings runMiseOutput includes it in the message.
@@ -718,25 +845,32 @@ func (m *MisePlugin) installedLookup(ctx context.Context, settings MiseSettings)
 	pinsIn := m.pinsLookup(ctx, settings)
 	cache := make(map[bool]map[string][]miseListEntry)
 	versionChecked := false
+	var (
+		tracked       []string
+		trackedLoaded bool
+	)
 	return func(global bool, specs []MiseToolSpec) (bool, error) {
+		if !versionChecked {
+			if err := m.checkAllSourcesMise(ctx, settings); err != nil {
+				return false, err
+			}
+			versionChecked = true
+		}
+		pins, loaded, err := pinsIn(global)
+		if err != nil {
+			return false, err
+		}
 		listed, ok := cache[global]
 		if !ok {
-			if !versionChecked {
-				if err := m.checkAllSourcesMise(ctx, settings); err != nil {
-					return false, err
-				}
-				versionChecked = true
+			if !trackedLoaded {
+				tracked = m.trackedConfigs(ctx, settings)
+				trackedLoaded = true
 			}
-			var err error
-			listed, err = m.installedTools(ctx, settings, global)
+			listed, err = m.installedTools(ctx, settings, global, loaded, tracked)
 			if err != nil {
 				return false, err
 			}
 			cache[global] = listed
-		}
-		pins, err := pinsIn(global)
-		if err != nil {
-			return false, err
 		}
 		for _, spec := range specs {
 			if !specIsInstalled(listed, pins, spec) {
