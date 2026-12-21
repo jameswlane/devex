@@ -8,8 +8,7 @@ import {
 } from "./contract";
 
 export type SignatureVerification =
-	| { ok: true }
-	| { ok: false; status: number; code: string; message: string };
+	{ ok: true } | { ok: false; status: number; code: string; message: string };
 
 /** Verify exact request text; now is Unix time in seconds. */
 export function verifyReleaseSignature(

@@ -22,8 +22,7 @@ export const ADMIN_API_KEY_ENV = "REGISTRY_ADMIN_API_KEY";
 export const REVALIDATE_API_KEY_ENV = "REVALIDATE_API_KEY";
 
 export type ApiKeyEnvVar =
-	| typeof ADMIN_API_KEY_ENV
-	| typeof REVALIDATE_API_KEY_ENV;
+	typeof ADMIN_API_KEY_ENV | typeof REVALIDATE_API_KEY_ENV;
 
 export interface AuditOptions {
 	action: string;
