@@ -191,7 +191,7 @@ var _ = Describe("Tool Manager", func() {
 	})
 
 	Describe("mise whose ls --all-sources drops tools that share a version (#1077)", func() {
-		// Two tools pinned at the same version; a buggy mise lists only one.
+		// Two tools pinned at the same version, both listed.
 		sharedVersionPins := func(recorder *sdktest.Recorder) {
 			recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools("config.toml", "npm:a", "npm:b")})
 			recorder.Script("mise", globalInstalledArgs(), sdktest.Response{
@@ -206,13 +206,11 @@ var _ = Describe("Tool Manager", func() {
 
 		DescribeTable("refuses installed checks with an upgrade hint", func(command string, version string) {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			sharedVersionPins(recorder)
 			recorder.Script("mise", []string{"--version"}, sdktest.Response{Stdout: version})
 
 			_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(command, items...))
 			Expect(err).To(MatchError(And(ContainSubstring("2026.11.10"), ContainSubstring("mise self-update"))))
-			Expect(recorder.Calls("mise")).NotTo(ContainElement(HaveField("Args", ContainElement("--all-sources"))))
-			Expect(recorder.Calls("mise")).NotTo(ContainElement(HaveField("Args", ContainElement("install"))))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{{Args: []string{"--version"}}}))
 		},
 			Entry("is-installed on the last buggy release", sdk.CommandIsInstalled, "2026.11.9 linux-x64 (2026-11-16)\n"),
 			Entry("ensure-installed on the first buggy release", sdk.CommandEnsureInstalled, "2026.2.7 macos-arm64 (2026-02-20)\n"),

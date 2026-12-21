@@ -710,7 +710,7 @@ func (m *MisePlugin) checkAllSourcesMise(ctx context.Context, settings MiseSetti
 	if !ok || slices.Compare(version[:], minAllSourcesMise[:]) >= 0 {
 		return nil
 	}
-	return fmt.Errorf("installed checks require mise %d.%d.%d or newer, found %d.%d.%d, whose 'mise ls --all-sources' drops tools that share a version: upgrade mise with 'mise self-update' or your package manager",
+	return fmt.Errorf("installed checks require mise %d.%d.%d or newer, found %d.%d.%d: upgrade mise with 'mise self-update' or your package manager",
 		minAllSourcesMise[0], minAllSourcesMise[1], minAllSourcesMise[2], version[0], version[1], version[2])
 }
 
