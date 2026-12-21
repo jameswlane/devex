@@ -16,7 +16,7 @@
 	"dependencies": {
 		"@vercel/analytics": "^2.0.1",
 		"@vercel/speed-insights": "^2.1.1",
-		"fumadocs-core": "16.20.2",
+		"fumadocs-core": "17.0.1",
 		"fumadocs-mdx": "16.1.4",
 		"fumadocs-ui": "17.0.1",
 		"next": "16.5.3",
