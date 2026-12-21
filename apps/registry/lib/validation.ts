@@ -4,8 +4,7 @@ const VALID_PLATFORMS = ["linux", "macos", "windows"] as const;
 type ParamIssue = { path: string[]; code: string; message: string };
 
 export type IntegerParamResult =
-	| { success: true; value: number }
-	| { success: false; issue: ParamIssue };
+	{ success: true; value: number } | { success: false; issue: ParamIssue };
 
 /**
  * Strictly parse an integer query parameter. A missing or empty value
