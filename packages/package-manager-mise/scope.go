@@ -55,6 +55,7 @@ type projectScope struct {
 	dir    string
 	files  []miseConfigFile
 	global []miseConfigFile
+	loaded []miseConfigFile
 }
 
 func (p projectScope) isGlobal(path string) bool {
@@ -106,7 +107,7 @@ func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) 
 		return projectScope{}, err
 	}
 	home, _ := os.UserHomeDir()
-	project := projectScope{global: global}
+	project := projectScope{global: global, loaded: loaded}
 	for _, f := range loaded {
 		if len(f.Tools) == 0 && !isMiseConfig(f.Path) {
 			continue
@@ -351,20 +352,40 @@ func upgradeArgs(global bool, targets []string) []string {
 // pinSources maps a tool key to every config file that pins it.
 type pinSources map[string][]string
 
-func (m *MisePlugin) pinsInScope(ctx context.Context, settings MiseSettings, global bool) (pinSources, error) {
+type scopePins struct {
+	pins   pinSources
+	loaded []string
+}
+
+func configFilePaths(files []miseConfigFile) []string {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		if f.Path != "" {
+			paths = append(paths, f.Path)
+		}
+	}
+	return paths
+}
+
+func (m *MisePlugin) pinsInScope(ctx context.Context, settings MiseSettings, global bool) (pinSources, []string, error) {
 	var files []miseConfigFile
+	var loaded []string
 	if global {
 		var err error
 		files, err = m.configFiles(ctx, settings, globalScopeEnv(settings), "-C", outsideProjectDir())
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		loaded = configFilePaths(files)
 	} else {
 		project, err := m.nearestProject(ctx, settings)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		files = project.files
+		// Keep every loaded config (including parent and global files) visible
+		// so mise still reads their settings such as trusted_config_paths.
+		loaded = append(configFilePaths(project.loaded), configFilePaths(project.global)...)
 	}
 	pins := make(pinSources)
 	target := resolveWriteTargetTools(settings)
@@ -376,22 +397,22 @@ func (m *MisePlugin) pinsInScope(ctx context.Context, settings MiseSettings, glo
 			pins[key] = append(pins[key], f.Path)
 		}
 	}
-	return pins, nil
+	return pins, loaded, nil
 }
 
 // pinsLookup returns pinsInScope with one listing per scope.
-func (m *MisePlugin) pinsLookup(ctx context.Context, settings MiseSettings) func(global bool) (pinSources, error) {
-	cache := make(map[bool]pinSources)
-	return func(global bool) (pinSources, error) {
-		if pins, ok := cache[global]; ok {
-			return pins, nil
+func (m *MisePlugin) pinsLookup(ctx context.Context, settings MiseSettings) func(global bool) (pinSources, []string, error) {
+	cache := make(map[bool]scopePins)
+	return func(global bool) (pinSources, []string, error) {
+		if cached, ok := cache[global]; ok {
+			return cached.pins, cached.loaded, nil
 		}
-		pins, err := m.pinsInScope(ctx, settings, global)
+		pins, loaded, err := m.pinsInScope(ctx, settings, global)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		cache[global] = pins
-		return pins, nil
+		cache[global] = scopePins{pins: pins, loaded: loaded}
+		return pins, loaded, nil
 	}
 }
 
