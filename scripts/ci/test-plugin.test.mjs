@@ -103,6 +103,40 @@ describe("test-plugin.sh", () => {
 		assert.ok(result.calls.includes("go test -v ./..."));
 	});
 
+	it("retries a module download that fails once", () => {
+		fake("sleep");
+		// Fail only the first go call, as a dropped proxy connection does.
+		write(
+			"bin/go",
+			`#!/bin/sh
+printf '%s\\n' "go $*" >> "$FAKE_LOG"
+[ "$(wc -l < "$FAKE_LOG")" -gt 1 ]
+`,
+			0o755,
+		);
+		const result = run("no-tests");
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		assert.deepEqual(result.calls.slice(0, 4), [
+			"go mod tidy",
+			"sleep 5",
+			"go mod tidy",
+			"go mod download",
+		]);
+	});
+
+	it("stops after three failed module downloads", () => {
+		fake("sleep");
+		const result = run("no-tests", { FAKE_GO_mod_EXIT: "1" });
+		assert.equal(result.status, 1);
+		assert.deepEqual(result.calls, [
+			"go mod tidy",
+			"sleep 5",
+			"go mod tidy",
+			"sleep 10",
+			"go mod tidy",
+		]);
+	});
+
 	it("fails with an actionable annotation when tests fail", () => {
 		const result = run("nested-only", { FAKE_GO_test_EXIT: "1" });
 		assert.equal(result.status, 1);
