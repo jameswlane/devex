@@ -21,10 +21,23 @@ fail() {
   exit 1
 }
 
+# Module downloads can fail on a dropped proxy connection, so try three times.
+retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    "$@" && return 0
+    if [ "$attempt" -lt 3 ]; then
+      echo "'$*' failed (attempt $attempt of 3); retrying in $((attempt * 5))s"
+      sleep "$((attempt * 5))"
+    fi
+  done
+  return 1
+}
+
 echo "::group::Updating dependencies for $plugin"
 if [ -f go.mod ]; then
-  go mod tidy
-  go mod download
+  retry go mod tidy
+  retry go mod download
 fi
 echo "::endgroup::"
 
