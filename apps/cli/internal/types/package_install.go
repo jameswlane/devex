@@ -241,9 +241,13 @@ func quotePackageArg(arg string) string {
 	return "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'"
 }
 
-// WithKindSelector appends the app's typed kind selection to a legacy command
+// WithKindSelector carries the app's typed kind selection into a legacy command
 // string that does not select a kind itself, so query and removal act on the
 // same kind that installation chose: Zypper's --type or winget's --scope.
+// For a single bare identifier, it emits an explicit manager command with the
+// selectors before the package so appending a second token cannot make
+// ResolvePackageInstall misread a package named after the manager, an alias,
+// sudo, or an operation verb.
 func (a AppConfig) WithKindSelector(command string) string {
 	policy := providers.Policy(a.InstallMethod)
 	if len(kindOptions(policy)) == 0 || strings.TrimSpace(command) == "" {
@@ -258,6 +262,7 @@ func (a AppConfig) WithKindSelector(command string) string {
 		// A selector written only in install_command still applies to removal.
 		installTokens, _ = splitPackageCommand(a.InstallCommand)
 	}
+	var carried []string
 	for _, kind := range kindOptions(policy) {
 		if kindSelector(policy, kind, tokens) != "" {
 			continue
@@ -267,10 +272,16 @@ func (a AppConfig) WithKindSelector(command string) string {
 			selector = kindSelector(policy, kind, installTokens)
 		}
 		if selector != "" {
-			command += " " + quotePackageArg(selector)
+			carried = append(carried, quotePackageArg(selector))
 		}
 	}
-	return command
+	if len(carried) == 0 {
+		return command
+	}
+	if len(tokens) == 1 && !strings.HasPrefix(tokens[0], "-") {
+		return a.InstallMethod + " remove " + strings.Join(carried, " ") + " " + strings.TrimSpace(command)
+	}
+	return command + " " + strings.Join(carried, " ")
 }
 
 // A query target such as a container name never overrides an explicit
