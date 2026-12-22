@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -124,7 +125,11 @@ var _ = Describe("Third-party catalog policy", func() {
 		dir := GinkgoT().TempDir()
 		GinkgoT().Setenv("PATH", dir)
 		Expect(detectPackageManager(&platform.DetectionResult{OS: "linux", Distribution: "elsewhere"})).To(BeEmpty())
-		Expect(os.WriteFile(filepath.Join(dir, "other-install"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		executable := "other-install"
+		if runtime.GOOS == "windows" {
+			executable += ".exe"
+		}
+		Expect(os.WriteFile(filepath.Join(dir, executable), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
 		Expect(detectPackageManager(&platform.DetectionResult{OS: "linux", Distribution: "elsewhere"})).To(Equal("other"))
 	})
 	It("carries both a declared kind selector and a scope option", func() {
