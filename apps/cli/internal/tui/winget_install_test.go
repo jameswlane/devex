@@ -88,6 +88,19 @@ var _ = Describe("Interactive winget install", func() {
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 
+	DescribeTable("sends the package to the method's plugin instead of running its name as a command (#817)",
+		func(method, pkg string) {
+			Expect(install(types.InstallOption{Provider: method, Config: map[string]any{"packages": []string{pkg}}})).To(Succeed())
+			Expect(requests).To(Equal([]request{{method: method, packages: []string{pkg}, deadline: true}}))
+			Expect(executor.GetCommands()).To(BeEmpty())
+		},
+		Entry("nixpkgs", "nixpkgs", "ripgrep"),
+		Entry("nixflake", "nixflake", "github:ghostty-org/ghostty"),
+		Entry("pip", "pip", "tldr"),
+		Entry("rpm", "rpm", "/tmp/tool.rpm"),
+		Entry("mas", "mas", "497799835"),
+	)
+
 	It("keeps a newly declared provider's install scope (#865)", func() {
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux"}, CatalogKnown: true}))
 		var scope string
