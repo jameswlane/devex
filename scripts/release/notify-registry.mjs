@@ -112,6 +112,7 @@ const DETECT_NAME = /^[A-Za-z0-9_.-]{1,63}$/;
 // The registry contract's limits for item_from_operand (contract.ts).
 const MAX_OPERAND_RULES = 20;
 const MAX_OPERAND_MATCH_LENGTH = 500;
+const MAX_OPERAND_REJECT_LENGTH = 500;
 
 // Plain JSON only: YAML tags such as !!timestamp parse to other types.
 function isPlainJson(value, path = new Set()) {
@@ -173,13 +174,20 @@ export function metadataFromYaml(plugin, doc, repo) {
 						!Array.isArray(rule) &&
 						typeof rule.match === "string" &&
 						rule.match !== "" &&
-						rule.item &&
-						typeof rule.item === "object" &&
-						!Array.isArray(rule.item) &&
-						isPlainJson(rule.item),
+						// Exactly one of item (convert) or reject (refuse, #1092).
+						((rule.reject === undefined &&
+							rule.item &&
+							typeof rule.item === "object" &&
+							!Array.isArray(rule.item) &&
+							isPlainJson(rule.item)) ||
+							(rule.item === undefined &&
+								typeof rule.reject === "string" &&
+								rule.reject !== "")),
 				)
 				// Keep only the fields the contract defines.
-				.map(({ match, item }) => ({ match, item }))
+				.map(({ match, item, reject }) =>
+					reject === undefined ? { match, item } : { match, reject },
+				)
 		: [];
 	// Fail the release rather than silently drop a rule an author relies on.
 	if (itemFromOperand.length > MAX_OPERAND_RULES) {
@@ -191,6 +199,14 @@ export function metadataFromYaml(plugin, doc, repo) {
 		if (rule.match.length > MAX_OPERAND_MATCH_LENGTH) {
 			throw new Error(
 				`${plugin}: item_from_operand match is longer than ${MAX_OPERAND_MATCH_LENGTH} characters`,
+			);
+		}
+		if (
+			rule.reject !== undefined &&
+			rule.reject.length > MAX_OPERAND_REJECT_LENGTH
+		) {
+			throw new Error(
+				`${plugin}: item_from_operand reject is longer than ${MAX_OPERAND_REJECT_LENGTH} characters`,
 			);
 		}
 	}

@@ -318,6 +318,38 @@ describe("metadataFromYaml item_from_operand (#1036)", () => {
 		);
 		assert.deepEqual(metadata.itemFromOperand, [rule]);
 	});
+	it("passes reject rules through and drops rules with both or neither (#1092)", () => {
+		const reject = {
+			match: "(?P<tap>[a-z]+/homebrew-[a-z]+)/[a-z]+",
+			reject: 'invalid tap "${tap}"',
+		};
+		const metadata = metadataFromYaml(
+			"package-manager-brew",
+			{
+				...base,
+				item_from_operand: [
+					{ ...reject, extra: "dropped" },
+					{ match: "both", reject: "no", item: { packages: ["$0"] } },
+					{ match: "empty", reject: "" },
+					{ match: "number", reject: 1 },
+				],
+			},
+			"jameswlane/devex",
+		);
+		assert.deepEqual(metadata.itemFromOperand, [reject]);
+		assert.throws(
+			() =>
+				metadataFromYaml(
+					"package-manager-brew",
+					{
+						...base,
+						item_from_operand: [{ match: "x", reject: "x".repeat(501) }],
+					},
+					"jameswlane/devex",
+				),
+			/reject is longer than 500/,
+		);
+	});
 	it("drops cyclic items and keeps shared aliases", () => {
 		const loop = {};
 		loop.self = loop;

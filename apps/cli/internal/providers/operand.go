@@ -14,10 +14,15 @@ const maxOperandItemBytes = 4096
 
 var errOperandItemTooLarge = fmt.Errorf("expanded item exceeds %d bytes", maxOperandItemBytes)
 
+// ErrOperandRejected wraps the message of a rule that refuses its operand.
+var ErrOperandRejected = errors.New("operand rejected")
+
 // ItemFromOperand builds a catalog item from the provider's declarative
 // operand rules (#1036), for a provider whose plugin cannot run on this
 // machine. The first rule whose pattern matches the whole operand wins; ok is
-// false when no rule matches, and the caller keeps its plain item.
+// false when no rule matches, and the caller keeps its plain item. A matching
+// rule with reject refuses the operand: the error wraps ErrOperandRejected
+// and carries the expanded message.
 //
 // In item strings, $n or ${n} is capture group n ($0 the whole operand),
 // $name or ${name} a named group and $$ a literal $. Names are ASCII
@@ -43,15 +48,25 @@ func (p Provider) ItemFromOperand(operand string) (item map[string]any, ok bool,
 				match[i] = operand[indices[2*i]:indices[2*i+1]]
 			}
 		}
+		if rule.Reject != "" && len(rule.Item) > 0 {
+			return nil, false, fmt.Errorf("%s item_from_operand: rule %q sets both item and reject", p.Name, rule.Match)
+		}
+		expander := operandExpander{pattern: pattern, groups: match, indices: indices, budget: maxOperandItemBytes}
+		if rule.Reject != "" {
+			message, err := expander.expandString(rule.Reject)
+			if err != nil {
+				return nil, false, fmt.Errorf("%s item_from_operand: rule %q: %w", p.Name, rule.Match, err)
+			}
+			return nil, false, fmt.Errorf("%s: %w: %s", p.Name, ErrOperandRejected, message)
+		}
 		if len(rule.Item) == 0 {
-			return nil, false, fmt.Errorf("%s item_from_operand: rule %q has no item", p.Name, rule.Match)
+			return nil, false, fmt.Errorf("%s item_from_operand: rule %q has no item or reject", p.Name, rule.Match)
 		}
 		// options holds CLI-owned uninstall commands and cleanup paths,
 		// which a package operand must never set.
 		if _, ok := rule.Item["options"]; ok {
 			return nil, false, fmt.Errorf("%s item_from_operand: rule %q sets options, which only the CLI writes", p.Name, rule.Match)
 		}
-		expander := operandExpander{pattern: pattern, groups: match, indices: indices, budget: maxOperandItemBytes}
 		expanded, err := expander.expand(rule.Item)
 		if err != nil {
 			return nil, false, fmt.Errorf("%s item_from_operand: rule %q: %w", p.Name, rule.Match, err)

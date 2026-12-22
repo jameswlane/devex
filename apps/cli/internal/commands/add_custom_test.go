@@ -261,6 +261,16 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 				}
 				Expect(apps[0].Install[0].Config).To(Equal(want))
 			}
+			// Taps the brew plugin refuses are refused here too, not saved (#1092).
+			Expect(os.Remove(toolPath())).To(Succeed())
+			for operand, message := range map[string]string{
+				"acme/homebrew-tap/mytool": `omit the homebrew- prefix (use "acme/tap")`,
+				"acme/t..x/mytool":         `invalid Homebrew tap name "acme/t..x": must be in user/repo form`,
+			} {
+				err := execute("mytool", "--custom", "--force", "--"+target+"-method", "foreign", "--"+target+"-package", operand, "--yes")
+				Expect(err).To(MatchError(ContainSubstring(message)), operand)
+				Expect(toolPath()).NotTo(BeAnExistingFile(), operand)
+			}
 		})
 		It("refuses a manifest rule that would set CLI-owned options (#1036)", func() {
 			DeferCleanup(providers.PinForTesting(providers.Provider{Name: "foreign", Plugin: "package-manager-foreign", Platforms: []string{target}, OperandRules: []sdk.OperandRule{

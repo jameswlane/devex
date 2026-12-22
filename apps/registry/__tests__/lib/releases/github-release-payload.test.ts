@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { releasePayloadSchema } from "../../../lib/releases/contract";
 import {
 	buildReleasePayload,
 	extractBinariesFromReleaseAssets,
@@ -271,6 +272,65 @@ item_from_operand:
 				},
 				{ match: "shared", item: { a: { k: "v" }, b: { k: "v" } } },
 			]);
+		});
+
+		it("keeps reject rules and drops rules with both or neither of item and reject (#1092)", () => {
+			const meta = parseMetadataYaml(
+				`
+name: package-manager-apt
+type: package-manager
+description: Homebrew
+platforms:
+  darwin: {}
+item_from_operand:
+  - match: '(?P<tap>[a-z]+/homebrew-[a-z]+)/[a-z]+'
+    reject: 'invalid tap "\${tap}"'
+    extra: dropped
+  - match: both
+    reject: no
+    item: {packages: ["$0"]}
+  - match: empty
+    reject: ""
+  - match: number
+    reject: 1
+`,
+				pluginInfo,
+			);
+			expect(meta.itemFromOperand).toEqual([
+				{
+					match: "(?P<tap>[a-z]+/homebrew-[a-z]+)/[a-z]+",
+					reject: 'invalid tap "${tap}"',
+				},
+			]);
+			expect(releasePayloadSchema.shape.metadata.safeParse(meta).success).toBe(
+				true,
+			);
+			for (const rule of [
+				{ match: "x", reject: "no", item: { packages: ["$0"] } },
+				{ match: "x", reject: "x".repeat(501) },
+				{ match: "x" },
+			]) {
+				expect(
+					releasePayloadSchema.shape.metadata.safeParse({
+						...meta,
+						itemFromOperand: [rule],
+					}).success,
+				).toBe(false);
+			}
+			expect(() =>
+				parseMetadataYaml(
+					`name: package-manager-apt
+type: package-manager
+description: Homebrew
+platforms:
+  darwin: {}
+item_from_operand:
+  - match: x
+    reject: ${"x".repeat(501)}
+`,
+					pluginInfo,
+				),
+			).toThrow("reject is longer than 500 characters");
 		});
 
 		it("refuses item_from_operand beyond the contract's limits and keeps only its fields", () => {

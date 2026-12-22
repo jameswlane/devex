@@ -554,11 +554,16 @@ type PluginSupport struct {
 
 // OperandRule is one declarative item-from-operand conversion from a plugin's
 // metadata.yaml. When Match, an RE2 pattern, matches the whole operand, Item
-// is the catalog item. In each string of Item, $0 is the operand, $1 or ${1}
-// a group, $name or ${name} a named group and $$ a literal $.
+// is the catalog item, or, when Reject is set instead, the operand is refused
+// with Reject as the error message. RE2 has no lookahead, so a reject rule
+// placed before a converting rule is how a manifest refuses operands the
+// plugin would refuse. In each string of Item and in Reject, $0 is the
+// operand, $1 or ${1} a group, $name or ${name} a named group and $$ a
+// literal $.
 type OperandRule struct {
-	Match string         `json:"match" yaml:"match"`
-	Item  map[string]any `json:"item" yaml:"item"`
+	Match  string         `json:"match" yaml:"match"`
+	Item   map[string]any `json:"item,omitempty" yaml:"item,omitempty"`
+	Reject string         `json:"reject,omitempty" yaml:"reject,omitempty"`
 }
 
 // PluginMetadata represents plugin metadata with path and platform information
