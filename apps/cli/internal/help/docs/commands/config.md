@@ -52,7 +52,7 @@ devex config list --summary
 
 ### `devex config validate`
 
-Validate every configuration file in the config directory for syntax and logic errors. It takes no file arguments.
+Validate the canonical DevEx configuration files for syntax and logic errors. It takes no file arguments.
 
 ```bash
 devex config validate [flags]
