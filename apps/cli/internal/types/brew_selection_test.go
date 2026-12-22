@@ -35,14 +35,31 @@ var _ = Describe("Package kind selection", func() {
 		Entry("brew leaves command unchanged", types.AppConfig{InstallMethod: "brew", Options: []string{"--cask"}}, "ghostty", "ghostty"),
 		Entry("other installer", types.AppConfig{InstallMethod: "snap", Options: []string{"--cask"}}, "nvim", "nvim"),
 		Entry("empty command", types.AppConfig{InstallMethod: "zypper", Options: []string{"--type=pattern"}}, "", ""),
-		Entry("zypper uninstall_command with a pattern option", types.AppConfig{InstallMethod: "zypper", Packages: []string{"apparmor"}, Options: []string{"--type=pattern"}}, "apparmor", "apparmor '--type=pattern'"),
+		Entry("zypper uninstall_command with a pattern option", types.AppConfig{InstallMethod: "zypper", Packages: []string{"apparmor"}, Options: []string{"--type=pattern"}}, "apparmor", "zypper remove '--type=pattern' apparmor"),
 		Entry("zypper short pattern option", types.AppConfig{InstallMethod: "zypper", Options: []string{"-t", "pattern"}}, "zypper remove apparmor", "zypper remove apparmor '--type=pattern'"),
-		Entry("zypper pattern only in install_command", types.AppConfig{InstallMethod: "zypper", InstallCommand: "-t pattern apparmor"}, "apparmor", "apparmor '--type=pattern'"),
+		Entry("zypper pattern only in install_command", types.AppConfig{InstallMethod: "zypper", InstallCommand: "-t pattern apparmor"}, "apparmor", "zypper remove '--type=pattern' apparmor"),
 		Entry("zypper command already selects", types.AppConfig{InstallMethod: "zypper", Options: []string{"--type=pattern"}}, "-t package apparmor", "-t package apparmor"),
-		Entry("winget scope option", types.AppConfig{InstallMethod: "winget", Packages: []string{"Docker.DockerDesktop"}, Options: []string{"--scope=machine"}}, "Docker.DockerDesktop", "Docker.DockerDesktop '--scope=machine'"),
-		Entry("winget scope only in install_command", types.AppConfig{InstallMethod: "winget", InstallCommand: "Docker.DockerDesktop --scope machine"}, "Docker.DockerDesktop", "Docker.DockerDesktop '--scope=machine'"),
+		Entry("winget scope option", types.AppConfig{InstallMethod: "winget", Packages: []string{"Docker.DockerDesktop"}, Options: []string{"--scope=machine"}}, "Docker.DockerDesktop", "winget remove '--scope=machine' Docker.DockerDesktop"),
+		Entry("winget scope only in install_command", types.AppConfig{InstallMethod: "winget", InstallCommand: "Docker.DockerDesktop --scope machine"}, "Docker.DockerDesktop", "winget remove '--scope=machine' Docker.DockerDesktop"),
 		Entry("winget command already scoped", types.AppConfig{InstallMethod: "winget", Options: []string{"--scope=machine"}}, "--scope=user Git.Git", "--scope=user Git.Git"),
 		Entry("unscoped winget", types.AppConfig{InstallMethod: "winget", InstallCommand: "Git.Git"}, "Git.Git", "Git.Git"),
+	)
+
+	DescribeTable("preserves bare package names that match manager tokens or verbs",
+		func(method, option, command string) {
+			app := types.AppConfig{InstallMethod: method, Options: []string{option}}
+			resolved, err := types.ResolvePackageInstall(method, app.WithKindSelector(command), nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolved).To(Equal(types.PackageInstallRequest{
+				Packages: []string{command},
+				Options:  []string{option},
+			}))
+		},
+		Entry("zypper manager name", "zypper", "--type=package", "zypper"),
+		Entry("zypper remove verb", "zypper", "--type=package", "remove"),
+		Entry("zypper install verb", "zypper", "--type=package", "install"),
+		Entry("zypper sudo prefix", "zypper", "--type=package", "sudo"),
+		Entry("winget manager name", "winget", "--scope=machine", "winget"),
 	)
 
 	It("checks a structured winget package at the scope that installed it", func() {
@@ -57,7 +74,7 @@ var _ = Describe("Package kind selection", func() {
 
 	It("selects the zypper pattern for installed queries of legacy commands", func() {
 		app := types.AppConfig{InstallMethod: "zypper", InstallCommand: "devel_basis", Options: []string{"--type=pattern"}}
-		Expect(app.PackageQueryCommand()).To(Equal("devel_basis '--type=pattern'"))
+		Expect(app.PackageQueryCommand()).To(Equal("zypper remove '--type=pattern' devel_basis"))
 		request, err := types.ResolvePackageInstall("zypper", app.PackageQueryCommand(), nil, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(request.Options).To(Equal([]string{"--type=pattern"}))
