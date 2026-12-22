@@ -25,18 +25,22 @@ describe("PluginCard capabilities", () => {
 		const { container } = render(
 			<PluginCard
 				plugin={plugin({
+					distributions: ["debian", "ubuntu"],
 					install: true,
+					item_from_operand: { pattern: "x" },
 					remove: true,
+					detect: ["apt-get"],
 					update: false,
 					search: true,
-					distributions: ["debian", "ubuntu"],
-					item_from_operand: { pattern: "x" },
-					detect: ["apt-get"],
 				})}
 			/>,
 		);
 		const text = container.textContent ?? "";
 		expect(text).toContain("Capabilities:");
+		expect(text).toContain("install: true");
+		expect(text).toContain("remove: true");
+		expect(text).toContain("update: false");
+		expect(text).not.toContain("search: true");
 		expect(text).toContain("+1 more");
 		expect(text).not.toContain("distributions");
 		expect(text).not.toContain("item_from_operand");
