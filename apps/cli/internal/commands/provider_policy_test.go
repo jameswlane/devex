@@ -2,6 +2,8 @@ package commands
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -116,6 +118,21 @@ var _ = Describe("Third-party catalog policy", func() {
 		manager := DependencyManager{packageManager: name}
 		Expect(manager.IsSystemPackage("reserved-tool")).To(BeTrue())
 		Expect(manager.IsSystemPackage("ordinary-tool")).To(BeFalse())
+	})
+	It("finds a dependents provider off its distro by its declared detect executable", func() {
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Plugin: "package-manager-other", Platforms: []string{"linux"}, Roles: []string{"system-packages"}, Distributions: []string{"demo"}, Detect: []string{"other-install"}, CatalogKnown: true, Catalog: sdk.CatalogPolicy{Dependents: true}}))
+		dir := GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", dir)
+		Expect(detectPackageManager(&platform.DetectionResult{OS: "linux", Distribution: "elsewhere"})).To(BeEmpty())
+		Expect(os.WriteFile(filepath.Join(dir, "other-install"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		Expect(detectPackageManager(&platform.DetectionResult{OS: "linux", Distribution: "elsewhere"})).To(Equal("other"))
+	})
+	It("carries both a declared kind selector and a scope option", func() {
+		pin(sdk.CatalogPolicy{Values: []string{"--kind", "--level"}, Selector: "--kind", ScopeOption: "--level"})
+		cfg := types.AppConfig{InstallMethod: "other", Packages: []string{"tool"}, Options: []string{"--kind=group", "--level=machine"}}
+		Expect(cfg.PackageQueryCommand()).To(Equal("other install '--level=machine' '--kind=group' 'tool'"))
+		Expect(cfg.WithKindSelector("other remove tool")).To(Equal("other remove tool --level=machine --kind=group"))
+		Expect(cfg.WithKindSelector("other remove --kind package tool")).To(Equal("other remove --kind package tool --level=machine"))
 	})
 	It("shares a database lock and restricts retries to eligible operations", func() {
 		pin(sdk.CatalogPolicy{Resource: "shared-db", Retry: "acquisition"})

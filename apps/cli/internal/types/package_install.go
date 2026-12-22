@@ -224,13 +224,11 @@ func (a AppConfig) PackageQueryCommand() string {
 		return a.WithKindSelector(a.InstallCommand)
 	}
 	args := append([]string{}, a.Packages...)
-	if kindOption(providers.Policy(a.InstallMethod)) != "" {
+	if len(kindOptions(providers.Policy(a.InstallMethod))) > 0 {
 		// Keep zypper's package or pattern selection, which names what to
 		// query, and winget's scope, which checks at the scope that installed.
 		if request, err := ResolvePackageInstall(a.InstallMethod, "", a.Packages, a.Options); err == nil {
-			if selector := kindSelector(a.InstallMethod, request.Options); selector != "" {
-				args = append([]string{selector}, args...)
-			}
+			args = append(kindSelectors(a.InstallMethod, request.Options), args...)
 		}
 	}
 	for i, arg := range args {
@@ -243,40 +241,64 @@ func (a AppConfig) PackageQueryCommand() string {
 // string that does not select a kind itself, so query and removal act on the
 // same kind that installation chose: Zypper's --type or winget's --scope.
 func (a AppConfig) WithKindSelector(command string) string {
-	if kindOption(providers.Policy(a.InstallMethod)) == "" || strings.TrimSpace(command) == "" {
+	policy := providers.Policy(a.InstallMethod)
+	if len(kindOptions(policy)) == 0 || strings.TrimSpace(command) == "" {
 		return command
 	}
 	tokens, err := splitPackageCommand(command)
-	if err != nil || kindSelector(a.InstallMethod, tokens) != "" {
+	if err != nil {
 		return command
 	}
-	selector := kindSelector(a.InstallMethod, a.Options)
-	if selector == "" && command != a.InstallCommand {
+	var installTokens []string
+	if command != a.InstallCommand {
 		// A selector written only in install_command still applies to removal.
-		if installTokens, err := splitPackageCommand(a.InstallCommand); err == nil {
-			selector = kindSelector(a.InstallMethod, installTokens)
+		installTokens, _ = splitPackageCommand(a.InstallCommand)
+	}
+	for _, kind := range kindOptions(policy) {
+		if kindSelector(policy, kind, tokens) != "" {
+			continue
+		}
+		selector := kindSelector(policy, kind, a.Options)
+		if selector == "" {
+			selector = kindSelector(policy, kind, installTokens)
+		}
+		if selector != "" {
+			command += " " + selector
 		}
 	}
-	if selector == "" {
-		return command
-	}
-	return command + " " + selector
+	return command
 }
 
 // A query target such as a container name never overrides an explicit
-// uninstall operand. Only a kind or installation scope carries over.
-func kindOption(policy providers.CatalogDeclaration) string {
+// uninstall operand. Only a kind or installation scope carries over: a
+// provider may declare both, and each carries over on its own.
+func kindOptions(policy providers.CatalogDeclaration) []string {
+	var kinds []string
 	if policy.ScopeOption != "" {
-		return policy.ScopeOption
+		kinds = append(kinds, policy.ScopeOption)
 	}
-	return policy.Selector
+	if policy.Selector != "" && policy.Selector != policy.ScopeOption {
+		kinds = append(kinds, policy.Selector)
+	}
+	return kinds
 }
 
-// kindSelector returns the last kind selection in tokens, normalized to one
-// token, or "" when there is none.
-func kindSelector(method string, tokens []string) string {
+// kindSelectors returns the last selection of each kind option in tokens,
+// normalized to one token each.
+func kindSelectors(method string, tokens []string) []string {
 	policy := providers.Policy(method)
-	kind := kindOption(policy)
+	var selectors []string
+	for _, kind := range kindOptions(policy) {
+		if selector := kindSelector(policy, kind, tokens); selector != "" {
+			selectors = append(selectors, selector)
+		}
+	}
+	return selectors
+}
+
+// kindSelector returns the last selection of one kind option in tokens,
+// normalized to one token, or "" when there is none.
+func kindSelector(policy providers.CatalogDeclaration, kind string, tokens []string) string {
 	selector := ""
 	for i, token := range tokens {
 		name, value, inline := strings.Cut(token, "=")

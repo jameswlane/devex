@@ -49,8 +49,15 @@ func detectPackageManager(p *platform.DetectionResult) string {
 		}
 	}
 	for _, name := range candidates {
-		if policy := providers.Policy(name); policy.Known && policy.Dependents {
-			if _, err := exec.LookPath(name); err == nil {
+		policy := providers.Policy(name)
+		if !policy.Known || !policy.Dependents {
+			continue
+		}
+		// The provider's detect executables, not its name: xbps is
+		// xbps-install, nixpkgs is nix-env.
+		provider, _ := providers.Lookup(name)
+		for _, executable := range provider.Executables() {
+			if _, err := exec.LookPath(executable); err == nil {
 				return name
 			}
 		}
