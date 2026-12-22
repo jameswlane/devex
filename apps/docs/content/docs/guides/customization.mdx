@@ -696,17 +696,14 @@ tail -f ~/.devex/logs/debug.log
 Validate complex configurations:
 
 ```bash
-# Validate all configurations
-devex config validate --recursive ~/.devex/
+# Validate all configurations, including dependency cycles
+devex config validate
 
-# Check for circular dependencies
-devex config check-dependencies
+# Stricter checks
+devex config validate --strict
 
-# Lint configuration files
-devex config lint --fix
-
-# Test configuration without applying
-devex config test --dry-run
+# Preview an install without applying it
+devex install --dry-run
 ```
 
 <Callout type="tip">

@@ -3,6 +3,7 @@ package commands_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -181,6 +182,17 @@ configure_ssh: false`,
 
 				err := cmd.Execute()
 				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("rejects file arguments instead of ignoring them", func() {
+				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd.SetOut(io.Discard)
+				cmd.SetErr(io.Discard)
+				cmd.SetArgs([]string{"validate", filepath.Join(configDir, "applications.yaml")})
+
+				err := cmd.Execute()
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("unknown command"))
 			})
 		})
 

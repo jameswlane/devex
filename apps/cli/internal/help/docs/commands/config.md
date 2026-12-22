@@ -52,25 +52,22 @@ devex config list --summary
 
 ### `devex config validate`
 
-Validate configuration files for syntax and logic errors.
+Validate the canonical DevEx configuration files for syntax and logic errors. It takes no file arguments.
 
 ```bash
-devex config validate [files...] [flags]
+devex config validate [flags]
 ```
 
 **Options:**
 ```
       --strict           Use strict validation rules
-      --schema string    Path to custom schema file
+  -f, --format string    Output format (table, json)
 ```
 
 **Examples:**
 ```bash
 # Validate all configuration files
 devex config validate
-
-# Validate specific file
-devex config validate ~/.devex/applications.yaml
 
 # Strict validation with all rules
 devex config validate --strict

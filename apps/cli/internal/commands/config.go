@@ -233,6 +233,9 @@ Examples:
   
   # Strict validation with detailed checks
   devex config validate --strict`,
+		// validate checks the whole config directory; reject file arguments
+		// instead of silently ignoring them.
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if format != "table" && format != "json" {
 				return fmt.Errorf("unsupported output format %q: use table or json", format)

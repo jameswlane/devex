@@ -206,10 +206,10 @@ devex config list [flags]
 
 #### `devex config validate`
 
-Validate configuration files for syntax and logic errors.
+Validate the canonical DevEx configuration files for syntax and logic errors. It takes no file arguments.
 
 ```bash
-devex config validate [files...] [flags]
+devex config validate [flags]
 ```
 
 #### `devex config backup`
