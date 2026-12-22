@@ -197,6 +197,30 @@ func splitPackageCommand(command string) ([]string, error) {
 	return tokens, nil
 }
 
+// ScriptDownloadPackages extracts package identifiers from a script-download
+// command, dropping flags and any leading sudo, provider name and verb. A
+// provider name without a verb after it is a package.
+func ScriptDownloadPackages(method, command string) []string {
+	tokens, err := splitPackageCommand(command)
+	if err != nil {
+		tokens = strings.Fields(command)
+	}
+	tokens = slices.DeleteFunc(tokens, func(token string) bool { return strings.HasPrefix(token, "-") })
+	isVerb := func(token string) bool {
+		return token == "install" || token == "remove" || token == "uninstall"
+	}
+	if len(tokens) > 1 && tokens[0] == "sudo" {
+		tokens = tokens[1:]
+	}
+	if len(tokens) > 1 && (tokens[0] == method || slices.Contains(providers.Policy(method).Aliases, tokens[0])) && isVerb(tokens[1]) {
+		tokens = tokens[1:]
+	}
+	if len(tokens) > 1 && isVerb(tokens[0]) {
+		tokens = tokens[1:]
+	}
+	return tokens
+}
+
 func isPackageManager(name string) bool {
 	if name == "sudo" {
 		return true
