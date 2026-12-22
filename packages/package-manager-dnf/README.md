@@ -139,4 +139,4 @@ Fedora container end-to-end install/remove coverage is deferred to #121.
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. The separate `autoremove` command runs system orphan cleanup only when requested.
+Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. `repository-status` and `security-updates` run DNF with `--cacheonly`, so `devex status` reads the system metadata cache and never downloads repository metadata. `devex update` (or `sudo dnf makecache`) refreshes what they read. The separate `autoremove` command runs system orphan cleanup only when requested.

@@ -11,7 +11,9 @@ import (
 func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
 	var issues []string
 
-	cmd := sdk.NewCommandContext(ctx, "dnf", "info", packageName)
+	// --cacheonly reads the system metadata cache. A non-root status check
+	// would otherwise download full repository metadata into its own cache.
+	cmd := sdk.NewCommandContext(ctx, "dnf", "--cacheonly", "info", packageName)
 	output, err := cmd.Output()
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check %s repository status for %s", "DNF", packageName))
@@ -39,7 +41,7 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {
 	var issues []string
 
-	cmd := sdk.NewCommandContext(ctx, "dnf", "updateinfo", "list", "security", packageName)
+	cmd := sdk.NewCommandContext(ctx, "dnf", "--cacheonly", "updateinfo", "list", "security", packageName)
 	output, err := cmd.Output()
 	if err == nil && strings.TrimSpace(string(output)) != "" {
 		issues = append(issues, fmt.Sprintf("Security updates available for %s", packageName))

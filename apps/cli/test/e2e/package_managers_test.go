@@ -109,11 +109,15 @@ var _ = Describe("Package manager install lifecycle", func() {
 				var apps []struct {
 					Name      string
 					Installed bool
+					Issues    []string
 				}
 				Expect(json.Unmarshal([]byte(output[location[0]:]), &apps)).To(Succeed())
 				Expect(apps).To(HaveLen(1))
 				Expect(apps[0].Name).To(Equal(entry.pkg))
 				Expect(apps[0].Installed).To(BeTrue(), "status must verify native installation")
+				// Status runs as the unprivileged user, so its repository query
+				// must read the metadata the install left rather than fail.
+				Expect(apps[0].Issues).NotTo(ContainElement(ContainSubstring("Failed to check")), "status must query the package's repository")
 				entry.verifyInstalled(home)
 			})
 
