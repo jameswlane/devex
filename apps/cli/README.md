@@ -362,11 +362,11 @@ CI=true devex upgrade git
 ```
 
 `--dry-run` prints the planned plugin command, operands, and corresponding
-native commands without initializing, downloading, or executing plugins;
-execution sends a protocol v2 request. Both commands, dry runs included,
-first check `plugins.yaml` and each catalog provider section against the
-installed plugins' schemas, as `devex install` does, and stop on an unknown
-or invalid key. APT upgrades include a metadata
+native commands without downloading plugins or running the maintenance
+operation; execution sends a protocol v2 request. Both commands, dry runs
+included, first check `plugins.yaml` and each catalog provider section against
+the installed plugins' schemas, as `devex install` does, and stop on an unknown
+or invalid key. Reading a schema can query an installed plugin. APT upgrades include a metadata
 refresh, then `apt-get install --only-upgrade -y` for the selected packages.
 Native argv excludes the platform-dependent elevation wrapper. System managers
 request elevation through the SDK; Nix runs as the user. Unattended execution

@@ -89,7 +89,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 	}
 	cmd.Flags().Bool("non-interactive", false, "Run without interactive prompts")
 	cmd.Flags().StringSlice("categories", nil, "Select applications by category")
-	cmd.Flags().Bool("dry-run", false, "Show exact plugin arguments without initializing or executing plugins")
+	cmd.Flags().Bool("dry-run", false, "Show exact plugin arguments without running the maintenance operation")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		// Bind the executing command, avoiding sibling flags sharing a Viper key.
 		if err := viper.BindPFlags(cmd.Flags()); err != nil {
