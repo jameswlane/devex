@@ -83,7 +83,7 @@ async function handleGetPlugins(request: Request) {
 				...plugin,
 				downloadCount: plugin.downloadCount || 0,
 				lastDownload: plugin.lastDownload,
-				supports: plugin.supports as Record<string, boolean>,
+				supports: plugin.supports as Record<string, unknown>,
 			})),
 		);
 		const transformTime = performance.now() - transformStart;
