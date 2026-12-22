@@ -265,6 +265,8 @@ For hosts where the plugin cannot run (a target-only provider, such as `brew` wh
 
 ```yaml
 item_from_operand:
+  - match: '(?P<tap>(?P<user>[^/]*)/(?i:homebrew-)(?P<rest>[^/]*))/[^/]*'
+    reject: 'invalid Homebrew tap name "${tap}": omit the homebrew- prefix (use "${user}/${rest}")'
   - match: '([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*)/[A-Za-z0-9][A-Za-z0-9+_.@-]*'
     item:
       packages: ["$0"]
@@ -272,7 +274,7 @@ item_from_operand:
         name: "$1"
 ```
 
-`match` is an RE2 pattern that must match the entire operand, and `item` is the catalog item template where every string is expanded: `$0` is the whole operand, `$1` or `${1}` a capture group, `$name` or `${name}` a named group, and `$$` a literal `$`. A reference to a group the pattern lacks is an error, a rule may not set `options` (only the CLI writes it), and the expanded strings may total at most 4096 bytes. A manifest may declare at most 20 rules, each `match` at most 500 characters; a release whose manifest exceeds either limit fails instead of dropping rules. The first matching rule wins; if no rule matches (or none are declared), DevEx keeps the plain `packages: [<operand>]` item, so your item schema should still accept a bare `packages` list. Releases carry these rules to the registry, which serves them in `registry.json` under the plugin's `supports.item_from_operand`. The CLI uses them only when the provider's plugin cannot run on the current host — when the plugin runs locally, its `item-from-operand` command still performs the conversion, so keep the manifest rules and `HandleItemFromOperand` in step.
+`match` is an RE2 pattern that must match the entire operand, and each rule sets exactly one of `item` (the catalog item template) or `reject` (an error message that refuses the operand so `devex add --custom` fails without writing anything). Because RE2 has no lookahead, place `reject` rules before converting rules to refuse operands the plugin itself would refuse. Every string in `item` and in `reject` expands group references: `$0` is the whole operand, `$1` or `${1}` a capture group, `$name` or `${name}` a named group, and `$$` a literal `$`. A reference to a group the pattern lacks is an error, a rule may not set both or neither of `item` and `reject` nor set `options` (only the CLI writes it), and the expanded strings may total at most 4096 bytes. A manifest may declare at most 20 rules, with each `match` and each `reject` at most 500 characters; a release whose manifest exceeds these limits fails instead of dropping rules. The first matching rule wins; if no rule matches (or none are declared), DevEx keeps the plain `packages: [<operand>]` item, so your item schema should still accept a bare `packages` list. Releases carry these rules to the registry, which serves them in `registry.json` under the plugin's `supports.item_from_operand`. The CLI uses them only when the provider's plugin cannot run on the current host — when the plugin runs locally, its `item-from-operand` command still performs the conversion, so keep the manifest rules and `HandleItemFromOperand` in step.
 
 ## Implementing `sdk.Provider` and `sdk.PackagesItem`
 
