@@ -9,8 +9,30 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
+
+// forgettingRepository tracks an app for its first forgetAfter lookups, then
+// forgets it, as if it were uninstalled while a plan resolves. With
+// forgetAfter 0 it only counts the lookups.
+type forgettingRepository struct {
+	*mocks.MockRepository
+	forget      string
+	forgetAfter int
+	lookups     int
+}
+
+func (r *forgettingRepository) GetApp(name string) (*types.AppConfig, error) {
+	app, err := r.MockRepository.GetApp(name)
+	if name == r.forget {
+		r.lookups++
+		if err == nil && r.lookups == r.forgetAfter {
+			Expect(r.DeleteApp(name)).To(Succeed())
+		}
+	}
+	return app, err
+}
 
 var _ = Describe("Plan digests", func() {
 	multiOS := func(name string, deps ...string) types.CrossPlatformApp {
@@ -97,6 +119,24 @@ var _ = Describe("Plan digests", func() {
 		// Missing catalog dependencies are roots too, installed first (#721).
 		Expect(snapshot.Roots).To(Equal(base()))
 		Expect(snapshot.Settings.GetAllApps()).To(ContainElement(base()[0]))
+	})
+
+	It("plans and executes one selection when host state changes while resolving", func() {
+		// A dependency tracked for the first selection and gone for a second
+		// must not leave the digested plan and the executed roots apart (#811).
+		settings := config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir(), ApplicationOverrides: base()}
+		counter := &forgettingRepository{MockRepository: mocks.NewMockRepository(), forget: "base"}
+		Expect(counter.AddApp("base")).To(Succeed())
+		_, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{Names: []string{"app"}, Repo: counter})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(counter.lookups).To(BeNumerically(">", 0))
+		// base is forgotten once one whole selection has looked it up.
+		repo := &forgettingRepository{MockRepository: mocks.NewMockRepository(), forget: "base", forgetAfter: counter.lookups}
+		Expect(repo.AddApp("base")).To(Succeed())
+		snapshot, err := agentapi.ResolveExecution(context.Background(), settings, agentapi.PlanRequest{Names: []string{"app"}, Repo: repo}, agentapi.ExecutionPolicy{InstallConcurrency: 1}, agentapi.ExecutionTrust{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snapshot.Plan.DependencyOrder).To(Equal([]string{"lib", "app"}))
+		Expect(snapshot.RootNames()).To(Equal(snapshot.Plan.DependencyOrder))
 	})
 
 	It("changes when a dependency's own definition changes", func() {

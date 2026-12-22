@@ -78,14 +78,18 @@ func (e ExecutionSnapshot) RootNames() []string {
 // to them changes the digest. Settings.ResolvedSecurity is set so execution
 // uses the resolved security policy instead of loading it again.
 func ResolveExecution(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest, policy ExecutionPolicy, trust ExecutionTrust) (ExecutionSnapshot, error) {
-	plan, err := PlanInstall(ctx, s, r)
+	// One selection feeds both the plan and the roots: selecting twice could
+	// see different host state and digest a plan other than the one executed
+	// (#811).
+	selection, err := SelectApplicationsWithWarnings(ctx, s, r)
+	if err != nil {
+		return ExecutionSnapshot{Plan: Plan{Apps: []PlannedApp{}, DependencyOrder: []string{}, Warnings: []string{}}}, APIError(err)
+	}
+	plan, err := planSelection(ctx, selection)
 	if err != nil {
 		return ExecutionSnapshot{Plan: plan}, err
 	}
-	roots, merged, err := SelectApplications(ctx, s, r)
-	if err != nil {
-		return ExecutionSnapshot{Plan: plan}, APIError(err)
-	}
+	roots, merged := selection.Apps, selection.Settings
 	clonedRoots := make([]types.CrossPlatformApp, len(roots))
 	for i, app := range roots {
 		clonedRoots[i] = app.Clone()

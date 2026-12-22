@@ -371,17 +371,24 @@ func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.C
 // PlanInstall has no installer, executor, filesystem writer, or network dependency.
 // Plugin and script effects are deliberately unknown until plugins support describe.
 func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest) (Plan, error) {
-	result := Plan{Apps: []PlannedApp{}, DependencyOrder: []string{}, Warnings: []string{}}
 	selection, err := SelectApplicationsWithWarnings(ctx, s, r)
 	if err != nil {
-		return result, APIError(err)
+		return Plan{Apps: []PlannedApp{}, DependencyOrder: []string{}, Warnings: []string{}}, APIError(err)
 	}
+	return planSelection(ctx, selection)
+}
+
+// planSelection plans an existing selection. Selection reads host state
+// (binaries on PATH, tracked apps, the graphical session), so a caller that
+// also executes the selection plans it here instead of selecting again (#811).
+func planSelection(ctx context.Context, selection SelectionResult) (Plan, error) {
+	result := Plan{Apps: []PlannedApp{}, DependencyOrder: []string{}, Warnings: []string{}}
 	apps := selection.Apps
-	s = selection.Settings
+	s := selection.Settings
 	if len(selection.Warnings) > 0 {
 		result.Warnings = append(result.Warnings, selection.Warnings...)
 	}
-	if err = config.RequireValidConfig(ctx, s); err != nil {
+	if err := config.RequireValidConfig(ctx, s); err != nil {
 		return result, APIError(err)
 	}
 	orgPolicy, err := security.LoadOrgPolicy(s.HomeDir)
