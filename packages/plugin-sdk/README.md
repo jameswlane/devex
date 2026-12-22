@@ -117,7 +117,7 @@ Embed the plugin’s `metadata.yaml` and set `PluginInfo.Catalog` to `sdk.Catalo
 | `aliases`, `verb`, `default_remote` | Additional executable spellings, a launch verb, and the remote omitted from package identifiers |
 | `flags`, `values`, `short`, `choices` | Boolean flags, value flags, short-to-long spellings and permitted values keyed by flag |
 | `selector`, `scope_option`, `target_option` | Propagate a package kind, map an option to the protocol scope, or identify a target without overriding explicit removal commands |
-| `query_uninstall` | Use the uninstall identifier for a file install |
+| `query_uninstall` | Use the uninstall identifier for a file install, carrying over any declared `selector` or `scope_option` |
 | `structured`, `upgrade_item` | Send a raw install item even for plain packages, or forward provider fields for upgrade |
 | `maintenance` | Safe operations. Use `update` for metadata only and `upgrade` for selected packages only |
 | `refresh_pin`, `require_url` | Upgrade from the current channel pin, or require a download URL |

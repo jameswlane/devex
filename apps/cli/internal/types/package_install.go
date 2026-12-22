@@ -218,7 +218,7 @@ func (a AppConfig) PackageQueryCommand() string {
 	if providers.Policy(a.InstallMethod).QueryUninstall && strings.TrimSpace(a.UninstallCommand) != "" {
 		// rpm installs a file but queries a package name; uninstall_command
 		// names the package even after the installed file is gone.
-		return a.UninstallCommand
+		return a.WithKindSelector(a.UninstallCommand)
 	}
 	if len(a.Packages) == 0 {
 		return a.WithKindSelector(a.InstallCommand)
@@ -232,9 +232,13 @@ func (a AppConfig) PackageQueryCommand() string {
 		}
 	}
 	for i, arg := range args {
-		args[i] = "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'"
+		args[i] = quotePackageArg(arg)
 	}
 	return a.InstallMethod + " install " + strings.Join(args, " ")
+}
+
+func quotePackageArg(arg string) string {
+	return "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'"
 }
 
 // WithKindSelector appends the app's typed kind selection to a legacy command
@@ -263,7 +267,7 @@ func (a AppConfig) WithKindSelector(command string) string {
 			selector = kindSelector(policy, kind, installTokens)
 		}
 		if selector != "" {
-			command += " " + selector
+			command += " " + quotePackageArg(selector)
 		}
 	}
 	return command

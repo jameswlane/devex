@@ -136,8 +136,48 @@ var _ = Describe("Third-party catalog policy", func() {
 		pin(sdk.CatalogPolicy{Values: []string{"--kind", "--level"}, Selector: "--kind", ScopeOption: "--level"})
 		cfg := types.AppConfig{InstallMethod: "other", Packages: []string{"tool"}, Options: []string{"--kind=group", "--level=machine"}}
 		Expect(cfg.PackageQueryCommand()).To(Equal("other install '--level=machine' '--kind=group' 'tool'"))
-		Expect(cfg.WithKindSelector("other remove tool")).To(Equal("other remove tool --level=machine --kind=group"))
-		Expect(cfg.WithKindSelector("other remove --kind package tool")).To(Equal("other remove --kind package tool --level=machine"))
+		Expect(cfg.WithKindSelector("other remove tool")).To(Equal("other remove tool '--level=machine' '--kind=group'"))
+		Expect(cfg.WithKindSelector("other remove --kind package tool")).To(Equal("other remove --kind package tool '--level=machine'"))
+	})
+	It("quotes carried selectors with spaces or single quotes so they round-trip", func() {
+		pin(sdk.CatalogPolicy{Values: []string{"--kind"}, Selector: "--kind"})
+
+		withSpace := types.AppConfig{InstallMethod: "other", Options: []string{"--kind=app group"}}
+		req, err := types.ResolvePackageInstall("other", withSpace.WithKindSelector("other remove tool"), nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Packages).To(Equal([]string{"tool"}))
+		Expect(req.Options).To(Equal([]string{"--kind=app group"}))
+
+		withQuote := types.AppConfig{InstallMethod: "other", Options: []string{"--kind=app's group"}}
+		req, err = types.ResolvePackageInstall("other", withQuote.WithKindSelector("other remove tool"), nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Packages).To(Equal([]string{"tool"}))
+		Expect(req.Options).To(Equal([]string{"--kind=app's group"}))
+	})
+	It("carries selector and scope options onto query_uninstall commands without duplicating existing ones", func() {
+		pin(sdk.CatalogPolicy{QueryUninstall: true, Values: []string{"--kind", "--level"}, Selector: "--kind", ScopeOption: "--level"})
+
+		cfg := types.AppConfig{
+			InstallMethod:    "other",
+			InstallCommand:   "pkg.file",
+			UninstallCommand: "tool",
+			Options:          []string{"--kind=group", "--level=machine"},
+		}
+		req, err := types.ResolvePackageInstall("other", cfg.PackageQueryCommand(), nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Packages).To(Equal([]string{"tool"}))
+		Expect(req.Options).To(Equal([]string{"--level=machine", "--kind=group"}))
+
+		explicit := types.AppConfig{
+			InstallMethod:    "other",
+			InstallCommand:   "pkg.file",
+			UninstallCommand: "--kind=package tool",
+			Options:          []string{"--kind=group", "--level=machine"},
+		}
+		req, err = types.ResolvePackageInstall("other", explicit.PackageQueryCommand(), nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Packages).To(Equal([]string{"tool"}))
+		Expect(req.Options).To(Equal([]string{"--kind=package", "--level=machine"}))
 	})
 	It("shares a database lock and restricts retries to eligible operations", func() {
 		pin(sdk.CatalogPolicy{Resource: "shared-db", Retry: "acquisition"})
