@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -67,6 +68,36 @@ func (r *maintenanceRecorder) RunPluginWithIO(ctx context.Context, name string, 
 		return sdk.Response{}, errors.New("manager failed")
 	}
 	return sdk.Response{}, nil
+}
+
+// bogusKeyChecker stands in for plugin schemas: it rejects a "bogus" key in
+// plugins.yaml settings or in a catalog provider section, as a plugin whose
+// schema sets additionalProperties: false would.
+type bogusKeyChecker struct {
+	asked int
+}
+
+func (c *bogusKeyChecker) CheckSettings(_ context.Context, file string, blocks map[string]map[string]any) []pluginschema.Finding {
+	c.asked++
+	var findings []pluginschema.Finding
+	for plugin, block := range blocks {
+		if _, ok := block["bogus"]; ok {
+			findings = append(findings, pluginschema.Finding{Plugin: plugin, File: file, Field: "plugins." + plugin + "/bogus", Message: `unknown field "bogus"`})
+		}
+	}
+	return findings
+}
+
+func (c *bogusKeyChecker) CheckPluginCommand(context.Context, string, string, string, string) []pluginschema.Finding {
+	return nil
+}
+
+func (c *bogusKeyChecker) CheckProviderSection(_ context.Context, file, app, field, provider string, section map[string]any) []pluginschema.Finding {
+	c.asked++
+	if _, ok := section["bogus"]; !ok {
+		return nil
+	}
+	return []pluginschema.Finding{{Plugin: "package-manager-" + provider, File: file, App: app, Field: field + "/bogus", Message: `unknown field "bogus"`}}
 }
 
 type managerAdapter struct {
@@ -315,6 +346,39 @@ func main() {
 		Expect(initialized).To(BeZero())
 		Expect(run("update", "Git", "--categories", "Tools")).NotTo(Succeed())
 		Expect(initialized).To(BeZero())
+	})
+	Describe("plugin-owned configuration", func() {
+		var checker *bogusKeyChecker
+		BeforeEach(func() {
+			checker = &bogusKeyChecker{}
+			old := maintenancePluginSchemas
+			DeferCleanup(func() { maintenancePluginSchemas = old })
+			maintenancePluginSchemas = func(string, pluginBootstrapProvider) config.PluginSchemaChecker { return checker }
+		})
+		It("refuses an unknown plugins.yaml key before planning, like install", func() {
+			settings.Plugins = map[string]map[string]any{"package-manager-apt": {"bogus": true}}
+			for _, action := range []string{"update", "upgrade"} {
+				err := run(action, "Git")
+				Expect(err).To(MatchError(ContainSubstring(`plugins.package-manager-apt/bogus: unknown field "bogus"`)))
+				Expect(run(action, "Git", "--dry-run")).To(MatchError(ContainSubstring("plugin configuration is invalid")))
+			}
+			Expect(initialized).To(BeZero())
+			Expect(recorder.calls).To(BeEmpty())
+			Expect(out.String()).NotTo(ContainSubstring("Plugin invocation"))
+		})
+		It("refuses an unknown key in a catalog provider section", func() {
+			bad := app("Git", "apt", "git")
+			bad.Install[0].Config["bogus"] = true
+			settings.Terminal.Utilities[0] = bad
+			Expect(run("upgrade", "Curl")).To(MatchError(ContainSubstring(`Git install[0].apt/bogus: unknown field "bogus"`)))
+			Expect(initialized).To(BeZero())
+		})
+		It("runs when the plugins accept the configuration", func() {
+			settings.Plugins = map[string]map[string]any{"package-manager-apt": {}}
+			Expect(run("upgrade", "Git")).To(Succeed())
+			Expect(checker.asked).NotTo(BeZero())
+			Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade git"}))
+		})
 	})
 	It("stops on canceled contexts before any plugin execution", func() {
 		cmd := newPackageMaintenanceCmd("upgrade", settings, nil)

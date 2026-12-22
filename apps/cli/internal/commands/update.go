@@ -51,6 +51,10 @@ func NewUpgradeCmd(settings config.CrossPlatformSettings) *cobra.Command {
 	return newPackageMaintenanceCmdWithRepo("upgrade", nil, settings, nil)
 }
 
+// maintenancePluginSchemas builds the checker update and upgrade validate
+// plugin-owned configuration with; specs replace it with a stub.
+var maintenancePluginSchemas = pluginSchemaChecker
+
 var maintenanceExecutor = func(ctx context.Context, provider pluginBootstrapProvider) (packageMaintenanceExecutor, error) {
 	if provider != nil {
 		if pb := provider(); pb != nil {
@@ -85,10 +89,17 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 	}
 	cmd.Flags().Bool("non-interactive", false, "Run without interactive prompts")
 	cmd.Flags().StringSlice("categories", nil, "Select applications by category")
-	cmd.Flags().Bool("dry-run", false, "Show exact plugin arguments without initializing or executing plugins")
+	cmd.Flags().Bool("dry-run", false, "Show exact plugin arguments without running the maintenance operation")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		// Bind the executing command, avoiding sibling flags sharing a Viper key.
 		if err := viper.BindPFlags(cmd.Flags()); err != nil {
+			return err
+		}
+		// Plugin settings and catalog provider sections reach the plugins
+		// below, so they pass the same schema gate as install before
+		// anything is planned, dry runs included.
+		settings.PluginSchemas = maintenancePluginSchemas(settings.HomeDir, provider)
+		if err := config.RequirePluginConfig(cmd.Context(), settings.PluginSchemas, settings); err != nil {
 			return err
 		}
 		// Select first, then resolve each app once: an installed app follows

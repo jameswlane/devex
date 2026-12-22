@@ -200,8 +200,9 @@ same version, reads the schema again.
 
 ## Validation
 
-`devex config validate` and `devex install --dry-run` check every section a
-plugin owns before anything is planned. A failure names the file, the
+`devex config validate`, `devex install`, `devex update` and `devex upgrade`
+check every section a plugin owns before anything is planned, dry runs
+included. A failure names the file, the
 application when the section came from a catalog entry, and a JSON pointer to
 the field:
 
@@ -211,8 +212,8 @@ Error: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-docker/
 
 An invalid section is an error and stops the command. A block you wrote under
 `plugins:` whose plugin is not installed, or that an `--offline` run cannot ask,
-is reported as a warning that says it was not checked. Such a block is never
-silently dropped:
+cannot be checked. It does not stop any of these commands, and only
+`devex config validate` reports it, as a warning that says it was not checked:
 
 ```
 Warning: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-zypper: not checked: plugin package-manager-zypper is not installed
