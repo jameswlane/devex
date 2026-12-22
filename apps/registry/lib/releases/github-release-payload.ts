@@ -263,6 +263,23 @@ export function parseMetadataYaml(
 			),
 		),
 	];
+	// A malformed reject rule fails the release: dropping it would let a later
+	// converting rule accept the operand it refuses (#1092).
+	if (Array.isArray(parsed.item_from_operand)) {
+		parsed.item_from_operand.forEach((rule: unknown, i: number) => {
+			if (
+				isRecord(rule) &&
+				rule.reject !== undefined &&
+				(rule.item !== undefined ||
+					typeof rule.reject !== "string" ||
+					rule.reject === "")
+			) {
+				throw new Error(
+					`${pluginInfo.fullName}: item_from_operand rule ${i} needs a non-empty reject message and no item`,
+				);
+			}
+		});
+	}
 	const itemFromOperand = Array.isArray(parsed.item_from_operand)
 		? parsed.item_from_operand
 				.filter(

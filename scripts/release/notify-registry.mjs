@@ -165,6 +165,24 @@ export function metadataFromYaml(plugin, doc, repo) {
 	];
 
 	// Declarative item-from-operand rules, for where the plugin cannot run (#1036).
+	// A malformed reject rule fails the release: dropping it would let a later
+	// converting rule accept the operand it refuses (#1092).
+	if (Array.isArray(doc.item_from_operand)) {
+		doc.item_from_operand.forEach((rule, i) => {
+			if (
+				rule &&
+				typeof rule === "object" &&
+				rule.reject !== undefined &&
+				(rule.item !== undefined ||
+					typeof rule.reject !== "string" ||
+					rule.reject === "")
+			) {
+				throw new Error(
+					`${plugin}: item_from_operand rule ${i} needs a non-empty reject message and no item`,
+				);
+			}
+		});
+	}
 	const itemFromOperand = Array.isArray(doc.item_from_operand)
 		? doc.item_from_operand
 				.filter(

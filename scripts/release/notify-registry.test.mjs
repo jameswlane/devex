@@ -318,35 +318,32 @@ describe("metadataFromYaml item_from_operand (#1036)", () => {
 		);
 		assert.deepEqual(metadata.itemFromOperand, [rule]);
 	});
-	it("passes reject rules through and drops rules with both or neither (#1092)", () => {
+	it("passes reject rules through and refuses malformed ones (#1092)", () => {
 		const reject = {
 			match: "(?P<tap>[a-z]+/homebrew-[a-z]+)/[a-z]+",
 			reject: 'invalid tap "${tap}"',
 		};
-		const metadata = metadataFromYaml(
-			"package-manager-brew",
-			{
-				...base,
-				item_from_operand: [
-					{ ...reject, extra: "dropped" },
-					{ match: "both", reject: "no", item: { packages: ["$0"] } },
-					{ match: "empty", reject: "" },
-					{ match: "number", reject: 1 },
-				],
-			},
-			"jameswlane/devex",
-		);
-		assert.deepEqual(metadata.itemFromOperand, [reject]);
+		const build = (rules) =>
+			metadataFromYaml(
+				"package-manager-brew",
+				{ ...base, item_from_operand: rules },
+				"jameswlane/devex",
+			);
+		assert.deepEqual(build([{ ...reject, extra: "dropped" }]).itemFromOperand, [
+			reject,
+		]);
+		for (const bad of [
+			{ match: "both", reject: "no", item: { packages: ["$0"] } },
+			{ match: "empty", reject: "" },
+			{ match: "number", reject: 1 },
+		]) {
+			assert.throws(
+				() => build([reject, bad]),
+				/rule 1 needs a non-empty reject message and no item/,
+			);
+		}
 		assert.throws(
-			() =>
-				metadataFromYaml(
-					"package-manager-brew",
-					{
-						...base,
-						item_from_operand: [{ match: "x", reject: "x".repeat(501) }],
-					},
-					"jameswlane/devex",
-				),
+			() => build([{ match: "x", reject: "x".repeat(501) }]),
 			/reject is longer than 500/,
 		);
 	});

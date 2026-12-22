@@ -274,7 +274,7 @@ item_from_operand:
 			]);
 		});
 
-		it("keeps reject rules and drops rules with both or neither of item and reject (#1092)", () => {
+		it("keeps reject rules and refuses malformed ones (#1092)", () => {
 			const meta = parseMetadataYaml(
 				`
 name: package-manager-apt
@@ -286,13 +286,6 @@ item_from_operand:
   - match: '(?P<tap>[a-z]+/homebrew-[a-z]+)/[a-z]+'
     reject: 'invalid tap "\${tap}"'
     extra: dropped
-  - match: both
-    reject: no
-    item: {packages: ["$0"]}
-  - match: empty
-    reject: ""
-  - match: number
-    reject: 1
 `,
 				pluginInfo,
 			);
@@ -331,6 +324,26 @@ item_from_operand:
 					pluginInfo,
 				),
 			).toThrow("reject is longer than 500 characters");
+			for (const bad of [
+				`reject: "no"\n    item: {packages: ["$0"]}`,
+				`reject: ""`,
+				`reject: 1`,
+			]) {
+				expect(() =>
+					parseMetadataYaml(
+						`name: package-manager-apt
+type: package-manager
+description: APT support
+platforms:
+  darwin: {}
+item_from_operand:
+  - match: x
+    ${bad}
+`,
+						pluginInfo,
+					),
+				).toThrow("rule 0 needs a non-empty reject message and no item");
+			}
 		});
 
 		it("refuses item_from_operand beyond the contract's limits and keeps only its fields", () => {
