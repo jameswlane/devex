@@ -145,6 +145,7 @@ const DETECT_NAME = /^[A-Za-z0-9_.-]{1,63}$/;
 // The release contract's limits for item_from_operand (contract.ts).
 const MAX_OPERAND_RULES = 20;
 const MAX_OPERAND_MATCH_LENGTH = 500;
+const MAX_OPERAND_REJECT_LENGTH = 500;
 
 /** Plain JSON only: YAML tags such as !!timestamp parse to other types. */
 function isPlainJson(value: unknown, path: Set<unknown> = new Set()): boolean {
@@ -262,6 +263,23 @@ export function parseMetadataYaml(
 			),
 		),
 	];
+	// A malformed reject rule fails the release: dropping it would let a later
+	// converting rule accept the operand it refuses (#1092).
+	if (Array.isArray(parsed.item_from_operand)) {
+		parsed.item_from_operand.forEach((rule: unknown, i: number) => {
+			if (
+				isRecord(rule) &&
+				rule.reject !== undefined &&
+				(rule.item !== undefined ||
+					typeof rule.reject !== "string" ||
+					rule.reject === "")
+			) {
+				throw new Error(
+					`${pluginInfo.fullName}: item_from_operand rule ${i} needs a non-empty reject message and no item`,
+				);
+			}
+		});
+	}
 	const itemFromOperand = Array.isArray(parsed.item_from_operand)
 		? parsed.item_from_operand
 				.filter(
@@ -273,11 +291,20 @@ export function parseMetadataYaml(
 						isRecord(rule) &&
 						typeof rule.match === "string" &&
 						rule.match !== "" &&
-						isRecord(rule.item) &&
-						isPlainJson(rule.item),
+						// Exactly one of item (convert) or reject (refuse, #1092).
+						((rule.reject === undefined &&
+							isRecord(rule.item) &&
+							isPlainJson(rule.item)) ||
+							(rule.item === undefined &&
+								typeof rule.reject === "string" &&
+								rule.reject !== "")),
 				)
 				// Keep only the fields the contract defines.
-				.map(({ match, item }) => ({ match, item }))
+				.map((rule) =>
+					"reject" in rule
+						? { match: rule.match, reject: rule.reject }
+						: { match: rule.match, item: rule.item },
+				)
 		: [];
 	// Fail the release rather than silently drop a rule an author relies on.
 	if (itemFromOperand.length > MAX_OPERAND_RULES) {
@@ -289,6 +316,14 @@ export function parseMetadataYaml(
 		if (rule.match.length > MAX_OPERAND_MATCH_LENGTH) {
 			throw new Error(
 				`${pluginInfo.fullName}: item_from_operand match is longer than ${MAX_OPERAND_MATCH_LENGTH} characters`,
+			);
+		}
+		if (
+			"reject" in rule &&
+			(rule.reject?.length ?? 0) > MAX_OPERAND_REJECT_LENGTH
+		) {
+			throw new Error(
+				`${pluginInfo.fullName}: item_from_operand reject is longer than ${MAX_OPERAND_REJECT_LENGTH} characters`,
 			);
 		}
 	}

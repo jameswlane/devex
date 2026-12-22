@@ -125,15 +125,21 @@ export const releasePayloadSchema = z.object({
 		/**
 		 * Declarative item-from-operand rules (#1036): when `match` (RE2)
 		 * matches a whole package operand, `item` is the catalog item, with
-		 * $n group references expanded. The CLI uses them where the plugin
-		 * cannot run.
+		 * $n group references expanded, or `reject` refuses the operand with
+		 * that message (#1092). The CLI uses them where the plugin cannot run.
 		 */
 		itemFromOperand: z
 			.array(
-				z.object({
-					match: z.string().min(1).max(500),
-					item: z.record(z.string(), z.json()),
-				}),
+				z.union([
+					z.strictObject({
+						match: z.string().min(1).max(500),
+						item: z.record(z.string(), z.json()),
+					}),
+					z.strictObject({
+						match: z.string().min(1).max(500),
+						reject: z.string().min(1).max(500),
+					}),
+				]),
 			)
 			.max(20)
 			.optional(),

@@ -512,6 +512,32 @@ var _ = Describe("Declarative item-from-operand (#1036)", func() {
 		Expect(item).To(Equal(map[string]any{"packages": []any{"bar"}}))
 	})
 
+	It("refuses an operand a reject rule matches before a later rule converts it (#1092)", func() {
+		provider := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{
+			{Match: `(?P<tap>[a-z]+/homebrew-(?P<rest>[a-z]+))/[a-z]+`, Reject: `bad tap "${tap}" (use ${rest}, $$1)`},
+			tapRule,
+		}}
+		_, ok, err := provider.ItemFromOperand("acme/homebrew-tap/mytool")
+		Expect(ok).To(BeFalse())
+		Expect(err).To(MatchError(providers.ErrOperandRejected))
+		Expect(err).To(MatchError(`fakepm: operand rejected: bad tap "acme/homebrew-tap" (use tap, $1)`))
+
+		item, ok, err := provider.ItemFromOperand("acme/tap/mytool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(item).To(HaveKeyWithValue("tap", map[string]any{"name": "acme/tap"}))
+
+		for _, rule := range []sdk.OperandRule{
+			{Match: `[a-z/]+`, Reject: "no", Item: map[string]any{"packages": []any{"$0"}}},
+			{Match: `[a-z/]+`, Reject: "bad $2"},
+			{Match: `[a-z/]+`},
+		} {
+			_, _, err := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{rule}}.ItemFromOperand("acme/tool")
+			Expect(err).To(HaveOccurred(), "%+v", rule)
+			Expect(err).NotTo(MatchError(providers.ErrOperandRejected), "%+v", rule)
+		}
+	})
+
 	It("reports an invalid pattern", func() {
 		provider := providers.Provider{Name: "fakepm", OperandRules: []sdk.OperandRule{{Match: "(", Item: map[string]any{"packages": []any{"$0"}}}}}
 		_, _, err := provider.ItemFromOperand("mytool")
