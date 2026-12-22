@@ -212,8 +212,8 @@ Error: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-docker/
 
 An invalid section is an error and stops the command. A block you wrote under
 `plugins:` whose plugin is not installed, or that an `--offline` run cannot ask,
-is reported as a warning that says it was not checked. Such a block is never
-silently dropped:
+cannot be checked. It does not stop any of these commands, and only
+`devex config validate` reports it, as a warning that says it was not checked:
 
 ```
 Warning: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-zypper: not checked: plugin package-manager-zypper is not installed
