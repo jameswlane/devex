@@ -35,6 +35,12 @@ export function PluginCard({ plugin }: PluginCardProps) {
 		return colors[index];
 	};
 
+	// supports also holds list data (distributions, item_from_operand, detect);
+	// only boolean entries are capabilities.
+	const capabilities = Object.entries(plugin.supports).filter(
+		(entry): entry is [string, boolean] => typeof entry[1] === "boolean",
+	);
+
 	return (
 		<div className="bg-white rounded-lg shadow-md p-6 hover:shadow-lg transition-shadow">
 			{/* Header */}
@@ -112,23 +118,21 @@ export function PluginCard({ plugin }: PluginCardProps) {
 			)}
 
 			{/* Capabilities */}
-			{Object.keys(plugin.supports).length > 0 && (
+			{capabilities.length > 0 && (
 				<div className="mb-4">
 					<div className="text-xs text-gray-500 mb-1">Capabilities:</div>
 					<div className="flex flex-wrap gap-1">
-						{Object.entries(plugin.supports)
-							.slice(0, 3)
-							.map(([key, value]) => (
-								<span
-									key={key}
-									className="bg-blue-50 text-blue-700 text-xs px-2 py-1 rounded"
-								>
-									{key}: {String(value)}
-								</span>
-							))}
-						{Object.keys(plugin.supports).length > 3 && (
+						{capabilities.slice(0, 3).map(([key, value]) => (
+							<span
+								key={key}
+								className="bg-blue-50 text-blue-700 text-xs px-2 py-1 rounded"
+							>
+								{key}: {String(value)}
+							</span>
+						))}
+						{capabilities.length > 3 && (
 							<span className="text-xs text-gray-500">
-								+{Object.keys(plugin.supports).length - 3} more
+								+{capabilities.length - 3} more
 							</span>
 						)}
 					</div>
