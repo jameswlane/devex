@@ -33,6 +33,8 @@ to resolve against the configured registry.
 
 Starting with pnpm 10.4.0, the plugin passes `--allow-build` for requested
 packages unless your pnpm configuration explicitly denies them, in which case
-it keeps the denial and warns that their build scripts did not run.
+it keeps the denial and warns that their build scripts did not run. It reads
+`allowBuilds`, `ignoredBuiltDependencies`, and pnpm 12 `permissions`,
+including denials for exact versions such as `esbuild@0.25.0`.
 
 [Usage and commands](USAGE.md)
