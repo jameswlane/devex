@@ -53,6 +53,13 @@ item_from_operand:
       packages: ["$0"]
       tap:
         name: "$1"
+  # Valid package characters but no rule above converted it: the tap's user or
+  # repo segment holds a character only package names allow, such as @ or +.
+  - match: '(?P<tap>[A-Za-z0-9][A-Za-z0-9+_.@-]*/[A-Za-z0-9][A-Za-z0-9+_.@-]*)/[A-Za-z0-9][A-Za-z0-9+_.@-]*'
+    reject: 'invalid Homebrew tap name "${tap}": must be in user/repo form'
+  # Any other operand with a slash is not a Homebrew package name.
+  - match: '.*/.*'
+    reject: 'invalid Homebrew package name "$0"'
 # Dependencies & Conflicts
 dependencies: []
 conflicts: []

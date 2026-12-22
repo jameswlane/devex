@@ -14,7 +14,7 @@ import (
 
 // The brew manifest's item_from_operand rules stand in for the plugin's
 // item-from-operand command where brew cannot run (#1036), so they must
-// convert and refuse the same tap-qualified operands it does (#1092).
+// convert and refuse the same tap-qualified operands it does (#1092, #1142).
 var _ = Describe("Brew manifest item_from_operand rules", func() {
 	var (
 		plugin v2ProcessExecutor
@@ -65,6 +65,11 @@ var _ = Describe("Brew manifest item_from_operand rules", func() {
 			"ac..me/tap/mytool":           `invalid Homebrew tap name "ac..me/tap": must be in user/repo form`,
 			"acme/homebrew-t..x/mytool":   `invalid Homebrew tap name "acme/homebrew-t..x": must be in user/repo form`,
 			"a../homebrew-tap/mytool@1.2": `invalid Homebrew tap name "a../homebrew-tap": must be in user/repo form`,
+			"user/re@po/pkg":              `invalid Homebrew tap name "user/re@po": must be in user/repo form`,
+			"a+b/repo/name":               `invalid Homebrew tap name "a+b/repo": must be in user/repo form`,
+			"acme/tap/-bad":               `invalid Homebrew package name "acme/tap/-bad"`,
+			"acme/tap":                    `invalid Homebrew package name "acme/tap"`,
+			"acme/tap/tool/extra":         `invalid Homebrew package name "acme/tap/tool/extra"`,
 		} {
 			_, err := convert(operand)
 			Expect(err).To(MatchError(ContainSubstring(message)), operand)
