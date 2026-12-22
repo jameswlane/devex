@@ -43,8 +43,8 @@ var _ = Describe("Provider package queries", func() {
 		Expect(result.Status).To(Equal(sdk.StatusPlanned))
 		Expect(string(result.Data)).To(ContainSubstring(expected))
 	},
-		Entry("dnf info git", sdk.CommandRepositoryStatus, "dnf", []string{"info", "git"}, "From repo : epel", "EPEL"),
-		Entry("dnf updateinfo list security git", sdk.CommandSecurityUpdates, "dnf", []string{"updateinfo", "list", "security", "git"}, "git security", "Security updates available"),
+		Entry("dnf --cacheonly info git", sdk.CommandRepositoryStatus, "dnf", []string{"--cacheonly", "info", "git"}, "From repo : epel", "EPEL"),
+		Entry("dnf --cacheonly updateinfo list security git", sdk.CommandSecurityUpdates, "dnf", []string{"--cacheonly", "updateinfo", "list", "security", "git"}, "git security", "Security updates available"),
 		Entry("rpm -qi git", sdk.CommandPackageInfo, "rpm", []string{"-qi", "git"}, "git 2.45", "git 2.45"),
 	)
 	It("keeps orphan cleanup explicit and elevated", func() {

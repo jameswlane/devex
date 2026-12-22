@@ -4,10 +4,12 @@
 FROM opensuse/tumbleweed:latest
 
 # Track current distro packages; jq must stay absent until the lifecycle test.
+# Only downloaded packages are cleaned: the repository metadata stays, so the
+# lifecycle specs do not fetch it again under their command timeouts.
 # hadolint ignore=DL3037
 RUN zypper --non-interactive refresh \
     && zypper --non-interactive install --no-recommends ca-certificates curl git gzip procps sudo tar unzip xz shadow \
-    && zypper clean --all \
+    && zypper clean \
     && ! rpm -q jq
 
 # The home is created by hand rather than with -m so /etc/skel is not copied.
