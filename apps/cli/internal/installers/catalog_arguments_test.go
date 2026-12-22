@@ -111,6 +111,64 @@ var _ = Describe("Catalog package arguments", func() {
 		Entry("reserved names within a package list", "apt", "git apt install remove sudo", []string{"git", "apt", "install", "remove", "sudo"}),
 	)
 
+	DescribeTable("extracts identifiers for script-download providers",
+		func(method, command string, want []string) {
+			DeferCleanup(testhelper.PinFirstPartyProviders())
+			packages, err := catalogPackageArguments(method, command)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(packages).To(Equal(want))
+		},
+		Entry("quoted single package", "curlpipe", "curlpipe install 'tool'", []string{"tool"}),
+		Entry("quoted kind selector", "curlpipe", "tool '--kind=group'", []string{"tool"}),
+		Entry("two quoted packages", "curlpipe", "curlpipe install 'tool-a' 'tool-b'", []string{"tool-a", "tool-b"}),
+		Entry("sudo removal command", "curlpipe", "sudo curlpipe remove tool", []string{"tool"}),
+		Entry("package named after provider", "curlpipe", "curlpipe install 'curlpipe'", []string{"curlpipe"}),
+		Entry("lone provider name", "curlpipe", "curlpipe", []string{"curlpipe"}),
+		Entry("package named after provider with a carried selector", "curlpipe", "curlpipe '--kind=group'", []string{"curlpipe"}),
+		Entry("bare list starting with the provider name", "curlpipe", "curlpipe other", []string{"curlpipe", "other"}),
+		Entry("unquoted URL with ampersand", "curlpipe", "https://example.com/install.sh?a=1&b=2", []string{"https://example.com/install.sh?a=1&b=2"}),
+	)
+
+	It("queries script-download providers with unquoted package identifiers", func() {
+		const method = "customscript"
+		DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{
+			Name:         method,
+			CatalogKnown: true,
+			Catalog: sdk.CatalogPolicy{
+				ScriptDownload: true,
+				Selector:       "--kind",
+				Values:         []string{"--kind"},
+			},
+		}))
+		DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{
+			method: {
+				Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}},
+			},
+		}))
+
+		expectedReq, err := buildPackageRequest(sdk.CommandIsInstalled, []string{"tool"}, nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, app := range []types.AppConfig{
+			{
+				InstallMethod: method,
+				Packages:      []string{"tool"},
+			},
+			{
+				InstallMethod:  method,
+				InstallCommand: "tool",
+				Options:        []string{"--kind=group"},
+			},
+		} {
+			executor := &recordingPluginExecutor{}
+			installer := &PluginBasedInstaller{method: method, pluginBootstrap: executor, ctx: context.Background()}
+			installed, err := installer.IsInstalled(app.PackageQueryCommand())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(installed).To(BeTrue())
+			Expect(executor.req).To(Equal(expectedReq))
+		}
+	})
+
 	DescribeTable("rejects shell programs for package managers before executing a plugin",
 		func(command string) {
 			executor := &recordingPluginExecutor{}

@@ -911,14 +911,7 @@ func packageSelectors(method string, options []string) []string {
 // catalogPackageArguments returns identifiers for removal and discovery.
 func catalogPackageArguments(method, command string) ([]string, error) {
 	if method == "script" || providers.Policy(method).ScriptDownload {
-		parts := strings.Fields(command)
-		packages := make([]string, 0, len(parts))
-		for _, part := range parts {
-			if !strings.HasPrefix(part, "-") && part != "sudo" && part != "install" && part != "remove" {
-				packages = append(packages, part)
-			}
-		}
-		return packages, nil
+		return types.ScriptDownloadPackages(method, command), nil
 	}
 	request, err := types.ResolvePackageInstall(method, command, nil, nil)
 	if err != nil {
