@@ -871,9 +871,9 @@ func (p *PNPMPlugin) add(ctx context.Context, settings PNPMSettings, items []res
 		return nil, err
 	}
 	allow := v == nil || !v.LessThan(firstAllowBuildVersion)
-	denied := map[string]bool{}
+	denied, withheld := map[string]bool{}, map[string]bool{}
 	if allow && v != nil {
-		if err := p.readDeniedBuilds(ctx, settings, denied); err != nil {
+		if err := p.checkBuildPolicy(ctx, settings, v, items, denied, withheld); err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
@@ -883,7 +883,7 @@ func (p *PNPMPlugin) add(ctx context.Context, settings PNPMSettings, items []res
 	args := buildPNPMArgs("add", settings, true)
 	if allow {
 		for _, item := range items {
-			if !denied[item.pkg] {
+			if !denied[item.pkg] && !withheld[item.pkg] {
 				args = append(args, "--allow-build="+item.pkg)
 			}
 		}
@@ -921,8 +921,14 @@ func (p *PNPMPlugin) add(ctx context.Context, settings PNPMSettings, items []res
 			Status:  status,
 			Changes: []sdk.Change{{Kind: "package", Action: string(status), Name: item.spec()}},
 		}
-		if denied[item.pkg] {
-			warning := fmt.Sprintf("%s: build scripts (postinstall) did not run because your pnpm configuration denies them", item.pkg)
+		warning := ""
+		switch {
+		case denied[item.pkg]:
+			warning = fmt.Sprintf("%s: build scripts (postinstall) did not run because your pnpm configuration denies them", item.pkg)
+		case withheld[item.pkg]:
+			warning = fmt.Sprintf("%s: DevEx did not approve build scripts (postinstall) because your pnpm configuration denies some versions and %s may resolve to one; set an exact version, or approve with pnpm approve-builds -g", item.pkg, item.spec())
+		}
+		if warning != "" {
 			p.logger.Warning("%s", warning)
 			result.Data, _ = json.Marshal(map[string][]string{"warnings": {warning}})
 		}
@@ -948,10 +954,43 @@ func deniedNames(output string) []string {
 	return strings.Split(strings.TrimSpace(line), ", ")
 }
 
+// checkBuildPolicy marks the items whose build the user's pnpm configuration
+// denies, so add never approves them with --allow-build (#980, #1098). It
+// withholds approval when a tag or range may resolve to a denied version:
+// pnpm resolves those with settings such as minimumReleaseAge. pnpm still
+// skips a denied version's build, but an approval by name would stay recorded
+// for every other version.
+func (p *PNPMPlugin) checkBuildPolicy(ctx context.Context, settings PNPMSettings, v *semver.Version, items []resolvedPNPMItem, denied, withheld map[string]bool) error {
+	policy := buildDenials{names: denied, versions: map[string][]*semver.Version{}}
+	if err := p.readDeniedBuilds(ctx, settings, policy); err != nil {
+		return err
+	}
+	// pnpm 12.22 and later keep global build decisions in config.yaml.
+	if v.Major() >= 12 {
+		if err := p.readGlobalPackagesConfig(ctx, settings, policy); err != nil {
+			return err
+		}
+	}
+	for _, item := range items {
+		versions := policy.versions[item.pkg]
+		if denied[item.pkg] || len(versions) == 0 {
+			continue
+		}
+		got, err := semver.StrictNewVersion(strings.TrimPrefix(item.version, "v"))
+		switch {
+		case err != nil:
+			withheld[item.pkg] = true
+		case slices.ContainsFunc(versions, got.Equal):
+			denied[item.pkg] = true
+		}
+	}
+	return nil
+}
+
 // Global add can silently override workspace denials, even on releases that
 // reject conflicts with package.json. Ask pnpm for the global project path
 // so this also honors a global-dir configured outside DevEx.
-func (p *PNPMPlugin) readDeniedBuilds(ctx context.Context, settings PNPMSettings, denied map[string]bool) error {
+func (p *PNPMPlugin) readDeniedBuilds(ctx context.Context, settings PNPMSettings, denied buildDenials) error {
 	args := []string{"root", "-g"}
 	if dir := strings.TrimSpace(settings.GlobalDir); dir != "" {
 		args = append(args, "--config.global-dir="+expandHomePath(dir))
@@ -999,20 +1038,103 @@ func (p *PNPMPlugin) readDeniedBuilds(ctx context.Context, settings PNPMSettings
 	return nil
 }
 
+// readGlobalPackagesConfig reads globalPackagesConfig from the global
+// config.yaml, where pnpm approve-builds -g saves its decisions. Its errors
+// leave out pnpm's output, which can quote other settings such as _auth.
+func (p *PNPMPlugin) readGlobalPackagesConfig(ctx context.Context, settings PNPMSettings, denied buildDenials) error {
+	stdout, _, err := p.runPNPMOutput(ctx, settings, "config", "get", "--global", "globalPackagesConfig", "--json")
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("pnpm config get --global globalPackagesConfig failed (%w): run it to see the problem", err)
+	}
+	raw := bytes.TrimSpace(stdout)
+	if len(raw) == 0 || string(raw) == "undefined" {
+		return nil
+	}
+	var policy *buildPolicy
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		return errors.New("pnpm config get --global globalPackagesConfig returned invalid JSON: run it to see the problem")
+	}
+	if policy != nil {
+		policy.collectDenied(denied)
+	}
+	return nil
+}
+
+// buildDenials holds the packages whose builds are denied for every version
+// (names) and those denied only for some exact versions.
+type buildDenials struct {
+	names    map[string]bool
+	versions map[string][]*semver.Version
+}
+
 type buildPolicy struct {
 	Ignored     []string       `json:"ignoredBuiltDependencies" yaml:"ignoredBuiltDependencies"`
 	AllowBuilds map[string]any `json:"allowBuilds" yaml:"allowBuilds"`
+	Permissions map[string]any `json:"permissions" yaml:"permissions"`
 }
 
-func (policy buildPolicy) collectDenied(denied map[string]bool) {
-	for _, name := range policy.Ignored {
-		denied[name] = true
+func (policy buildPolicy) collectDenied(denied buildDenials) {
+	for _, selector := range policy.Ignored {
+		denied.add(selector)
 	}
-	for name, allowed := range policy.AllowBuilds {
+	for selector, allowed := range policy.AllowBuilds {
 		if allowed == false {
-			denied[name] = true
+			denied.add(selector)
 		}
 	}
+	for selector, entry := range permissionRules(policy.Permissions) {
+		if rule, ok := entry.(map[string]any); ok && rule["build"] == false {
+			denied.add(selector)
+		}
+	}
+}
+
+// permissionRules accepts both forms of the pnpm 12 permissions setting: a map
+// of selectors, or its grouped form with the selectors under rules.
+func permissionRules(permissions map[string]any) map[string]any {
+	rules, ok := permissions["rules"].(map[string]any)
+	if !ok {
+		return permissions
+	}
+	if _, isEntry := rules["build"].(bool); isEntry {
+		return permissions
+	}
+	for key := range permissions {
+		if key != "rules" && key != "unused" {
+			return permissions
+		}
+	}
+	return rules
+}
+
+// add records a selector: a bare name, or name@version with exact versions
+// joined by ||, as pnpm accepts. Other forms, such as dependency paths, name
+// no release that DevEx installs by name.
+func (denied buildDenials) add(selector string) {
+	at := strings.Index(selector, "@")
+	if strings.HasPrefix(selector, "@") {
+		at = strings.Index(selector[1:], "@")
+		if at >= 0 {
+			at++
+		}
+	}
+	if at < 0 {
+		denied.names[selector] = true
+		return
+	}
+	name := selector[:at]
+	var versions []*semver.Version
+	for raw := range strings.SplitSeq(selector[at+1:], "||") {
+		v, err := semver.StrictNewVersion(strings.TrimPrefix(strings.TrimSpace(raw), "v"))
+		if err != nil {
+			return
+		}
+		versions = append(versions, v)
+	}
+	denied.versions[name] = append(denied.versions[name], versions...)
 }
 
 func buildPNPMArgs(subcommand string, settings PNPMSettings, includeRegistry bool, extra ...string) []string {

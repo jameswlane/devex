@@ -46,7 +46,21 @@ default.
 When pnpm reports version 10.4.0 or later, the plugin reads the global
 project's `pnpm-workspace.yaml` (and the `pnpm` field of `package.json` in
 pnpm 10's layout) and omits `--allow-build` for packages listed in
-`ignoredBuiltDependencies` or set to `false` in `allowBuilds`. If pnpm still
+`ignoredBuiltDependencies`, set to `false` in `allowBuilds`, or given
+`build: false` in pnpm 12's `permissions` (either as a map of packages or
+under `permissions.rules`). On pnpm 12 it also reads these settings from
+`globalPackagesConfig` in the global `config.yaml`, where
+`pnpm approve-builds -g` saves them.
+
+A denial can name exact versions, such as `esbuild@0.25.0` or
+`esbuild@0.25.0 || 0.25.1`. When the requested version is exact, the plugin
+compares it with them. For a dist-tag such as `latest` or a range, it omits
+`--allow-build`, because pnpm may pick a denied version (with
+`minimumReleaseAge`, for example, not the newest one), and warns that it did
+not approve the build. Without this, pnpm 12 would skip the denied version's
+build but save the approval for every other version.
+
+If pnpm still
 rejects an approval conflict, the plugin retries once without `--allow-build`
 for the reported packages. Any denied package installed or upgraded this way
 gets a warning on stderr and in `data.warnings`.

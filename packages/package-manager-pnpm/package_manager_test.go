@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/Masterminds/semver/v3"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -328,7 +329,7 @@ var _ = Describe("package-manager-pnpm", func() {
 		It("preserves cancellation during root discovery", func() {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			Expect(plugin.readDeniedBuilds(ctx, PNPMSettings{}, map[string]bool{})).To(Equal(context.Canceled))
+			Expect(plugin.readDeniedBuilds(ctx, PNPMSettings{}, buildDenials{names: map[string]bool{}, versions: map[string][]*semver.Version{}})).To(Equal(context.Canceled))
 		})
 		It("reprobes after cancellation during version detection", func() {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -415,6 +416,58 @@ var _ = Describe("package-manager-pnpm", func() {
 			Entry("allows string policy values alongside an explicit denial", "12.30.1", "", "pnpm-workspace.yaml", "allowBuilds: {esbuild: false, other: warn, pending: set this to true or false}"),
 			Entry("only boolean false denies a build", "11.29.1", "", "pnpm-workspace.yaml", "allowBuilds: {esbuild: false, other: 'false'}"),
 			Entry("11 uses allowBuilds", "11.29.1", "", "pnpm-workspace.yaml", "allowBuilds:\n  esbuild: false\n  other: true\n"))
+
+		// #1098: pnpm 11 and 12 accept versioned selectors, and pnpm 12 reads
+		// permissions and keeps global decisions in config.yaml.
+		DescribeTable("omits an approval denied by a versioned selector or permission", func(version string, item PNPMItem, workspace, globalConfig string, warning string) {
+			dir := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(dir, "pnpm-workspace.yaml"), []byte(workspace), 0o600)).To(Succeed())
+			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: version})
+			recorder.Script("pnpm", []string{"root", "-g"}, sdktest.Response{Stdout: dir + "\n"})
+			recorder.Script("pnpm", []string{"config", "get", "--global", "globalPackagesConfig", "--json"}, sdktest.Response{Stdout: globalConfig})
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(item).Item(PNPMItem{Package: "other"}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			pnpmItem := PNPMItem{Package: item.Package, Version: item.Version}
+			resolved, err := pnpmItem.resolve()
+			Expect(err).NotTo(HaveOccurred())
+			add := []string{"add", "-g", "--allow-build=esbuild", "--allow-build=other", resolved.spec(), "other@latest"}
+			if warning != "" {
+				add = []string{"add", "-g", "--allow-build=other", resolved.spec(), "other@latest"}
+				Expect(string(resp.Results[0].Data)).To(ContainSubstring(warning))
+			} else {
+				Expect(resp.Results[0].Data).To(BeEmpty())
+			}
+			Expect(recorder.Calls("pnpm")).To(ContainElement(sdktest.Call{Args: add}))
+			Expect(resp.Results[1].Data).To(BeEmpty())
+		},
+			Entry("11 exact version matches", "11.29.1", PNPMItem{Package: "esbuild", Version: "0.25.0"}, "allowBuilds: {esbuild@0.25.0: false}", "", "denies"),
+			Entry("11 other version keeps the approval", "11.29.1", PNPMItem{Package: "esbuild", Version: "0.24.0"}, "allowBuilds: {esbuild@0.25.0: false}", "", ""),
+			Entry("version union", "11.29.1", PNPMItem{Package: "esbuild", Version: "v0.25.1"}, "allowBuilds: {'esbuild@0.25.0 || 0.25.1': false}", "", "denies"),
+			Entry("latest may resolve to a denied version", "12.30.1", PNPMItem{Package: "esbuild"}, "allowBuilds: {esbuild@0.25.0: false}", "", "approve-builds"),
+			Entry("a range may resolve to a denied version", "11.29.1", PNPMItem{Package: "esbuild", Version: "^x"}, "allowBuilds: {esbuild@0.25.0: false}", "", "approve-builds"),
+			Entry("scoped selector", "11.29.1", PNPMItem{Package: "@scope/esbuild", Version: "1.0.0"}, "allowBuilds: {'@scope/esbuild@1.0.0': false}", "", "denies"),
+			Entry("12 permissions map", "12.30.1", PNPMItem{Package: "esbuild"}, "permissions: {esbuild: {build: false}}", "", "denies"),
+			Entry("12 grouped permissions rules", "12.30.1", PNPMItem{Package: "esbuild"}, "permissions:\n  unused: ignore\n  rules:\n    esbuild:\n      build: false\n", "", "denies"),
+			Entry("a package named rules", "12.30.1", PNPMItem{Package: "esbuild"}, "permissions: {rules: {build: false}, esbuild: {build: false}}", "", "denies"),
+			Entry("granted permission", "12.30.1", PNPMItem{Package: "esbuild"}, "permissions: {esbuild: {build: true, skills: [guide]}}", "", ""),
+			Entry("12 globalPackagesConfig permissions", "12.30.1", PNPMItem{Package: "esbuild", Version: "0.25.0"}, "", `{"permissions":{"esbuild":{"build":true},"esbuild@0.25.0":{"build":false}}}`, "denies"),
+			Entry("12 globalPackagesConfig rules", "12.30.1", PNPMItem{Package: "esbuild"}, "", `{"permissions":{"rules":{"esbuild":{"build":false}}}}`, "denies"),
+			Entry("12 globalPackagesConfig allowBuilds", "12.30.1", PNPMItem{Package: "esbuild"}, "", `{"allowBuilds":{"esbuild":false}}`, "denies"),
+			Entry("12 without globalPackagesConfig", "12.30.1", PNPMItem{Package: "esbuild"}, "", "null\n", ""),
+			Entry("11 has no globalPackagesConfig", "11.29.1", PNPMItem{Package: "esbuild"}, "", `{"allowBuilds":{"esbuild":false}}`, ""))
+
+		DescribeTable("stops before add if the global config cannot be read", func(config sdktest.Response, detail string) {
+			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: "12.30.1"})
+			recorder.Script("pnpm", []string{"root", "-g"}, sdktest.Response{Stdout: GinkgoT().TempDir()})
+			recorder.Script("pnpm", []string{"config", "get", "--global", "globalPackagesConfig", "--json"}, config)
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(PNPMItem{Package: "esbuild"}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(And(ContainSubstring("build policy"), ContainSubstring(detail), Not(ContainSubstring("c2VjcmV0")))))
+			Expect(recorder.Calls("pnpm")).To(HaveLen(3))
+		},
+			Entry("config get fails", sdktest.Response{ExitCode: 1, Stderr: "bad permissions near _auth: c2VjcmV0"}, "exit status 1"),
+			Entry("config get prints invalid JSON", sdktest.Response{Stdout: `{"_auth":"c2VjcmV0"`}, "invalid JSON"))
 
 		It("stops before add if the build policy is unreadable", func() {
 			dir := GinkgoT().TempDir()
