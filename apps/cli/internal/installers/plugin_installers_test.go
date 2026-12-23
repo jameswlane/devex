@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -711,5 +714,151 @@ var _ = Describe("Installer support", func() {
 		Expect(IsInstallerSupported(context.Background(), "sample")).To(BeTrue())
 		Expect(IsInstallerSupported(context.Background(), "apt")).To(BeFalse())
 	})
+})
 
+type structuredRecordingExecutor struct {
+	recordingPluginExecutor
+	plugins map[string]sdk.PluginMetadata
+}
+
+func (s *structuredRecordingExecutor) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
+	return s.plugins
+}
+
+type testPrivilegeAdapterFunc func(context.Context, sdk.ExecutionPlan, sdk.OperationIO) error
+
+func (f testPrivilegeAdapterFunc) Run(ctx context.Context, plan sdk.ExecutionPlan, io sdk.OperationIO) error {
+	return f(ctx, plan, io)
+}
+
+var _ = Describe("List refresh settings on the plain InstallApp path (#841)", func() {
+	var (
+		executor *structuredRecordingExecutor
+		homeDir  string
+		hookRuns int
+	)
+
+	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+			Architecture:     "amd64",
+		}))
+		DeferCleanup(providers.PinForTesting(
+			providers.Provider{
+				Name:         "apt",
+				Plugin:       "package-manager-apt",
+				Platforms:    []string{providers.Linux},
+				CatalogKnown: true,
+				Catalog:      sdk.CatalogPolicy{Structured: true, RefreshLists: true},
+			},
+			providers.Provider{
+				Name:         "brew",
+				Plugin:       "package-manager-brew",
+				Platforms:    []string{providers.Linux, providers.MacOS},
+				CatalogKnown: true,
+				Catalog:      sdk.CatalogPolicy{Structured: true, RefreshLists: false},
+			},
+		))
+
+		homeDir = GinkgoT().TempDir()
+		hookRuns = 0
+		origResolver, origAdapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
+		DeferCleanup(func() {
+			sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = origResolver, origAdapter
+		})
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			return sdk.PrivilegeResolver{
+				CurrentUser: func() (*user.User, error) {
+					return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: homeDir}, nil
+				},
+				LookupUser: func(string) (*user.User, error) {
+					return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: homeDir}, nil
+				},
+				Getenv: func(string) string { return "" },
+			}
+		}
+		sdk.DefaultPrivilegeAdapter = testPrivilegeAdapterFunc(func(_ context.Context, _ sdk.ExecutionPlan, _ sdk.OperationIO) error {
+			hookRuns++
+			return nil
+		})
+
+		executor = &structuredRecordingExecutor{
+			plugins: map[string]sdk.PluginMetadata{
+				"package-manager-apt":  {PluginInfo: sdk.PluginInfo{Name: "package-manager-apt", APIVersion: sdk.APIVersion, Schemas: []string{"item"}}},
+				"package-manager-brew": {PluginInfo: sdk.PluginInfo{Name: "package-manager-brew", APIVersion: sdk.APIVersion, Schemas: []string{"item"}}},
+			},
+		}
+		origFactory := installerForMethod
+		installerForMethod = func(ctx context.Context, method string) types.BaseInstaller {
+			return &PluginBasedInstaller{method: method, ctx: ctx, pluginBootstrap: executor}
+		}
+		DeferCleanup(func() { installerForMethod = origFactory })
+	})
+
+	It("sends update: true and skip_update: false for a hooked apt app under WithProviderListsRefreshed", func() {
+		app := types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "vendor-app"},
+			InstallMethod:  "apt",
+			ProviderConfig: map[string]any{"packages": []string{"vendor-pkg"}},
+			PreInstall:     []types.InstallCommand{{Scope: "user", Shell: "add-vendor-repo"}},
+		}
+		ctx := WithProviderListsRefreshed(context.Background(), "apt")
+		Expect(InstallApp(ctx, app, config.CrossPlatformSettings{HomeDir: homeDir}, nil)).To(Succeed())
+
+		Expect(hookRuns).To(Equal(1))
+		Expect(executor.calls).To(Equal(1))
+		Expect(executor.name).To(Equal("package-manager-apt"))
+		var got map[string]any
+		Expect(json.Unmarshal(executor.req.Settings, &got)).To(Succeed())
+		Expect(got).To(Equal(map[string]any{"update": true, "skip_update": false}))
+	})
+
+	It("does not force a refresh when a rollback reinstalls a hooked apt app without its hooks", func() {
+		app := types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "vendor-app"},
+			InstallMethod:  "apt",
+			ProviderConfig: map[string]any{"packages": []string{"vendor-pkg"}},
+			PreInstall:     []types.InstallCommand{{Scope: "user", Shell: "add-vendor-repo"}},
+		}
+		Expect(ReinstallPackage(context.Background(), app, nil)).To(Succeed())
+
+		Expect(hookRuns).To(Equal(0))
+		Expect(executor.calls).To(Equal(1))
+		Expect(executor.req.Settings).To(BeEmpty())
+	})
+
+	It("still sends skip_update: true for an apt app without pre_install hooks", func() {
+		app := types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "plain-app"},
+			InstallMethod:  "apt",
+			ProviderConfig: map[string]any{"packages": []string{"jq"}},
+		}
+		ctx := WithProviderListsRefreshed(context.Background(), "apt")
+		Expect(InstallApp(ctx, app, config.CrossPlatformSettings{HomeDir: homeDir}, nil)).To(Succeed())
+
+		Expect(hookRuns).To(Equal(0))
+		Expect(executor.calls).To(Equal(1))
+		var got map[string]any
+		Expect(json.Unmarshal(executor.req.Settings, &got)).To(Succeed())
+		Expect(got).To(Equal(map[string]any{"skip_update": true}))
+	})
+
+	It("does not send update for a hooked app whose provider does not refresh package lists", func() {
+		app := types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "brew-app"},
+			InstallMethod:  "brew",
+			ProviderConfig: map[string]any{"packages": []string{"jq"}},
+			PreInstall:     []types.InstallCommand{{Scope: "user", Shell: "prepare-brew"}},
+		}
+		Expect(InstallApp(context.Background(), app, config.CrossPlatformSettings{HomeDir: homeDir}, nil)).To(Succeed())
+
+		Expect(hookRuns).To(Equal(1))
+		Expect(executor.calls).To(Equal(1))
+		Expect(executor.name).To(Equal("package-manager-brew"))
+		Expect(executor.req.Settings).To(BeEmpty())
+	})
 })

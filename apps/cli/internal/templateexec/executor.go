@@ -1,6 +1,7 @@
 package templateexec
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 
@@ -466,6 +468,16 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 			return nil, err
 		}
 	}
+	if step.App != nil && step.Request.Command == sdk.CommandInstall {
+		provider := strings.TrimPrefix(step.Request.Plugin, providers.PluginPrefix)
+		if extra := installers.ListRefreshSettings(provider, len(step.App.PreInstall) > 0, false); len(extra) > 0 {
+			merged, mergeErr := mergeRequestSettings(req.Settings, extra)
+			if mergeErr != nil {
+				return nil, mergeErr
+			}
+			req.Settings = merged
+		}
+	}
 	if structured {
 		raw, buildErr := installers.BuildProviderItem(step.App.Name, step.App.ProviderConfig)
 		if buildErr != nil {
@@ -514,6 +526,17 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		"command": step.Request.Command,
 		"args":    append([]string(nil), step.Request.Args...),
 	}, nil
+}
+
+func mergeRequestSettings(existing json.RawMessage, extra map[string]any) (json.RawMessage, error) {
+	merged := make(map[string]any, len(extra))
+	if trimmed := bytes.TrimSpace(existing); len(trimmed) > 0 && string(trimmed) != "null" {
+		if err := json.Unmarshal(trimmed, &merged); err != nil {
+			return nil, err
+		}
+	}
+	maps.Copy(merged, extra)
+	return sdk.MarshalSettings(merged)
 }
 
 func executeAppHooks(ctx context.Context, hooks []types.InstallCommand) error {

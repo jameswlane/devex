@@ -18,7 +18,6 @@ hooks:
         chmod a+r /etc/apt/keyrings/packages.mozilla.org.asc
         printf 'deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main\n' \
           > /etc/apt/sources.list.d/mozilla.list
-        apt-get update
 verify:
   binary: firefox-devedition
 install:

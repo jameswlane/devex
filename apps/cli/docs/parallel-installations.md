@@ -39,10 +39,16 @@ usable lists (`refreshed` or `fresh`), both the combined package install (for
 eligible apps with no pre-install hooks, no conflicts with apps in the run, and
 every in-run dependency already installed; an app whose prerequisite is still
 to install waits for it on the scheduler path) and
-every subsequent per-app APT install send `skip_update: true`; config files,
+subsequent per-app APT installs without `pre_install` hooks send
+`skip_update: true`. An app with `pre_install` hooks instead sends
+`update: true` and `skip_update: false` after its hooks and before its install,
+even if the run already refreshed the lists or they are younger than
+`lists_max_age`, because a hook may add a repository; hooks do not need to run
+`apt-get update` themselves. Config files,
 themes and post-install hooks still run in each app's own lifecycle afterward.
-If the preparation call fails without results, DevEx sends no `skip_update` and
-each APT app installs on its own using the plugin's normal refresh rule.
+If the preparation call fails without results, DevEx sends no
+`skip_update: true` and each APT app installs on its own. Apps without
+`pre_install` hooks then use the plugin's normal refresh rule.
 Mise and Flatpak batching remain disabled when any app in the run has hooks,
 dependencies, conflicts, config files, or themes.
 

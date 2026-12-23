@@ -23,15 +23,21 @@ pins, runs `apt-get update` at most once according to the freshness rule,
 verifies package indexes for DevEx-configured sources, and reports explicit list
 state (`refreshed`, `fresh`, or `failed`). After a successful preparation, both
 the combined install of eligible APT apps (no pre-install hooks, no conflicts
-with apps in the run, and every in-run dependency already installed) and every per-app APT install send `skip_update: true`
+with apps in the run, and every in-run dependency already installed) and per-app
+APT installs without `pre_install` hooks send `skip_update: true`
 (the plugin still ignores `skip_update`, including a configured one, if an
-`install` or `add-repository` call itself writes a source/key/pin file). If preparation fails without results, DevEx omits
-`skip_update` and each app installs individually. Config files, themes, and
+`install` or `add-repository` call itself writes a source/key/pin file). An app
+with `pre_install` hooks gets its own `apt-get update` (`update: true`,
+`skip_update: false`) after its hooks and before its install, even if the run
+already refreshed the lists or they are younger than `lists_max_age`, because a
+hook may add a repository; hooks do not need to run `apt-get update` themselves.
+If preparation fails without results, DevEx sends no
+`skip_update: true` and each app installs individually. Config files, themes, and
 post-install hooks do not block APT batching; they run in each app's own
 lifecycle after the batch. Mise and Flatpak batching keep the run-wide barrier
 check for dependencies, pre-install hooks, conflicts, config files, and themes.
-APT list refresh is attempted at most once in a run, even when
-`lists_max_age: "0"` or `update: true` is configured. Populated lists less than
+Without `pre_install` hooks, APT list refresh is attempted at most once in a
+run, even when `lists_max_age: "0"` or `update: true` is configured. Populated lists less than
 15 minutes old are reused unless sources were written or changed. Override the
 age under `plugins.package-manager-apt` in
 `~/.config/devex/config/plugins.yaml` using `lists_max_age: 30m` (`0` always

@@ -86,7 +86,7 @@ The [SDK reference](https://github.com/jameswlane/devex/tree/main/packages/plugi
 
 For `batch-install`, the CLI (`installers.ProviderBatchPath`, used by `apps/cli/internal/tui/manager_batch.go`) chooses how to batch a provider's apps from what its plugin declares rather than from provider names:
 
-1. **`batch-install` + `"item"` schema + `add-repository` (`sdk.CommandAddRepository`)**: when some apps in the run must install per app, one `add-repository` call writes every app's package sources first, then one combined `install` call runs (sent `skip_update: true` when the package lists are usable) — today: `apt`.
+1. **`batch-install` + `"item"` schema + `add-repository` (`sdk.CommandAddRepository`)**: when some apps in the run must install per app, one `add-repository` call writes every app's package sources first, then one combined `install` call runs (sent `skip_update: true` when the package lists are usable); per-app installs without `pre_install` hooks also send `skip_update: true`, while apps with `pre_install` hooks on a provider declaring `refresh_lists` send `update: true, skip_update: false` after their hooks run — today: `apt`.
 2. **`batch-install` + `"item"` schema**: one combined structured `install` call (`mise`, `brew`, `npm`, `pnpm`).
 3. **`batch-install` without the `"item"` schema**: one combined `install` of package names, only when the run has no scheduling barrier (`flatpak`).
 4. **No `batch-install`**: every app installs on its own (`curlpipe`, `deb`, `appimage`, and all other plugins).
@@ -238,7 +238,7 @@ The SDK defines ten standard command constants (`sdk.Command*`):
 | `sdk.CommandList` | `list` | List installed items. |
 | `sdk.CommandDescribe` | `describe` | Preview what `target_command` would change without mutating state. Handled automatically when `HandleDescribe` is registered. |
 | `sdk.CommandSchema` | `schema` | Emit the provider's JSON Schema document. Handled automatically by `sdk.Provider`. |
-| `sdk.CommandAddRepository` | `add-repository` | Write package sources (repositories and signing keys) for every request item before an install. Combined with `batch-install` and the `"item"` schema, lets the CLI prepare sources in one call and pass `skip_update: true` to `install`. |
+| `sdk.CommandAddRepository` | `add-repository` | Write package sources (repositories and signing keys) for every request item before an install. Combined with `batch-install` and the `"item"` schema, lets the CLI prepare sources in one call and pass `skip_update: true` to `install` (except apps with `pre_install` hooks on `refresh_lists` providers, which receive `update: true, skip_update: false`). |
 | `sdk.CommandItemFromOperand` | `item-from-operand` | Convert a single CLI package operand (from `devex add --custom`) into the provider-owned fields of a catalog item, returned in a `planned` result's `Data`. Register with `Provider.HandleItemFromOperand`. |
 
 Plugins may also declare domain-specific commands (for example `update` for refreshing package indexes, or `search`).

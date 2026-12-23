@@ -795,8 +795,8 @@ func (p *PluginBasedInstaller) InstallItem(ctx context.Context, appName string, 
 	req := sdk.NewRequest(sdk.CommandInstall)
 	req.Items = []json.RawMessage{raw}
 	req.Options.Scope = itemScope(ctx)
-	if ProviderListsRefreshed(ctx, p.method) {
-		settingsRaw, marshalErr := sdk.MarshalSettings(map[string]any{"skip_update": true})
+	if settings := ListRefreshSettings(p.method, hasPreInstallHooks(ctx), ProviderListsRefreshed(ctx, p.method)); len(settings) > 0 {
+		settingsRaw, marshalErr := sdk.MarshalSettings(settings)
 		if marshalErr != nil {
 			return marshalErr
 		}
@@ -987,6 +987,8 @@ func (p *PluginBasedInstaller) InstallPackages(ctx context.Context, command stri
 	return err
 }
 
+var installerForMethod = GetInstaller
+
 func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.Repository) error {
 	if !providers.Policy(app.InstallMethod).Known {
 		return providers.MissingPolicyError(app.InstallMethod)
@@ -995,7 +997,7 @@ func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.
 		log.Info("Executing hook-driven curlpipe installation", "app", app.Name)
 		return nil
 	}
-	installer := GetInstaller(ctx, app.InstallMethod)
+	installer := installerForMethod(ctx, app.InstallMethod)
 	if installer == nil {
 		pluginName := "package-manager-" + app.InstallMethod
 		if pluginBootstrap != nil {
@@ -1032,6 +1034,37 @@ func WithItemScope(ctx context.Context, scope string) context.Context {
 func itemScope(ctx context.Context) string {
 	scope, _ := ctx.Value(itemScopeKey{}).(string)
 	return scope
+}
+
+type preInstallHooksKey struct{}
+
+// withPreInstallHooks marks ctx after an app's pre_install hooks ran, so its
+// install refreshes the package lists.
+func withPreInstallHooks(ctx context.Context) context.Context {
+	return context.WithValue(ctx, preInstallHooksKey{}, true)
+}
+
+func hasPreInstallHooks(ctx context.Context) bool {
+	present, _ := ctx.Value(preInstallHooksKey{}).(bool)
+	return present
+}
+
+// ListRefreshSettings returns the per-request list-refresh settings for an
+// install of provider. When pre_install hooks ran before the install and the
+// provider keeps package lists, it forces a refresh and clears any configured
+// skip_update because a hook may have added a repository. Otherwise, when lists
+// were refreshed up front, it skips a repeat refresh.
+func ListRefreshSettings(provider string, preInstallHooks, listsRefreshed bool) map[string]any {
+	if preInstallHooks && providers.Policy(provider).RefreshLists {
+		return map[string]any{
+			"update":      true,
+			"skip_update": false,
+		}
+	}
+	if listsRefreshed {
+		return map[string]any{"skip_update": true}
+	}
+	return nil
 }
 
 // ItemScopeForTesting returns the scope WithItemScope put in ctx.
@@ -1177,6 +1210,9 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 	// Execute pre-install commands
 	if err := state.AuditStep(ctx, "pre-install", len(app.PreInstall) > 0, func() error { return runInstallCommands(ctx, app.PreInstall, policy) }); err != nil {
 		return fmt.Errorf("failed to execute pre-install commands: %w", err)
+	}
+	if len(app.PreInstall) > 0 {
+		ctx = withPreInstallHooks(ctx)
 	}
 
 	// Execute the actual install command

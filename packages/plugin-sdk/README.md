@@ -93,7 +93,7 @@ Standard protocol v2 commands (`sdk.Command*`):
 - `list` (`sdk.CommandList`)
 - `describe` (`sdk.CommandDescribe`)
 - `schema` (`sdk.CommandSchema`)
-- `add-repository` (`sdk.CommandAddRepository`): writes package sources (repositories and signing keys) for every request item before an install. Combined with `sdk.CapabilityBatchInstall` and the `"item"` schema, this lets the CLI prepare every app's sources in one call and send `skip_update: true` to `install`.
+- `add-repository` (`sdk.CommandAddRepository`): writes package sources (repositories and signing keys) for every request item before an install. Combined with `sdk.CapabilityBatchInstall` and the `"item"` schema, this lets the CLI prepare every app's sources in one call and send `skip_update: true` to `install` (except apps with `pre_install` hooks on `refresh_lists` providers, which receive `update: true, skip_update: false`).
 - `item-from-operand` (`sdk.CommandItemFromOperand`): converts a single CLI operand (from `devex add --custom`) into the provider-owned fields of a catalog item, returned in a `planned` result's `Data`. Register with `Provider.HandleItemFromOperand(func(string) (any, error))`, which returns the `*sdk.Provider` for chaining and rejects a `nil` converter. Declare the command without a `Privilege` (like `describe` and `schema`), since it is a pure conversion and a privilege scope would make elevated Windows shells refuse it. For hosts where the plugin cannot run, `metadata.yaml` can also declare declarative `item_from_operand` rules (`sdk.OperandRule`: an RE2 `match` for the whole operand paired with either an `item` template or a `reject` error message—placed before converting rules to refuse invalid operands—both expanding `$0`, `$1`/`${1}`, `$name`/`${name}`, and `$$`, served by the registry under `supports.item_from_operand`); keep them in step with `HandleItemFromOperand`.
 
 Plugins may also declare extra commands in `PluginInfo.Commands` (for example, `package-manager-docker` adds `pull`, `restart`, `remove-engine`, `compose`, and others; package managers with a separate index refresh step add `update`). Callers can check whether a plugin advertises a command with `PluginInfo.HasCommand(name)`.
@@ -124,7 +124,7 @@ Embed the plugin’s `metadata.yaml` and set `PluginInfo.Catalog` to `sdk.Catalo
 | `script_download` | Require interpreter-specific platforms, allow hooks alone, and require an explicit shell uninstall command |
 | `inventory`, `artifact_suffix`, `probe_tracked` | Support per-package version queries, exclude file operands from those queries, or recheck tracked installs |
 | `resource`, `retry` | Shared database lock key and optional audited retry classifier (`acquisition` or `mirrors`) |
-| `setup_platforms`, `refresh_lists`, `ensure_tool` | Setup OS or Linux distribution IDs, package-list refresh preview and a prerequisite `ensure-installed` step for templates |
+| `setup_platforms`, `refresh_lists`, `ensure_tool` | Setup OS or Linux distribution IDs, package-list refresh preview and post-`pre_install` refresh (a provider declaring `refresh_lists` must accept the boolean settings `update` and `skip_update` in its `install` command), and a prerequisite `ensure-installed` step for templates |
 | `dependents`, `protect` | System dependency lookup and additional protected package globs |
 | `reversible` | Allow compensation of a plain single-package install only after explicit prior absence |
 | `debian_packages`, `container_exclusion` | Packages suitable for a Debian-based devcontainer, or a reason to omit them |

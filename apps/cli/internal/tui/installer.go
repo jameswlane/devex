@@ -1025,8 +1025,8 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 				return err
 			}
 			req.Options.Scope = opt.Scope
-			if si.batch.has(si.batch.refreshedProviders, opt.Provider) {
-				settingsRaw, marshalErr := marshalRequestSettings(map[string]any{"skip_update": true})
+			if settings := installers.ListRefreshSettings(opt.Provider, len(opt.Hooks.PreInstall) > 0, si.batch.has(si.batch.refreshedProviders, opt.Provider)); len(settings) > 0 {
+				settingsRaw, marshalErr := marshalRequestSettings(settings)
 				if marshalErr != nil {
 					return marshalErr
 				}

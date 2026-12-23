@@ -74,13 +74,18 @@ OpenPGP key pinning, debconf preseeding, and multi-app batching:
   distribution instead; a missing index also forces the refresh), and reports explicit list state
   (`refreshed`/`fresh`/`failed`). After successful preparation, both the
   combined install of eligible surviving APT apps (no pre-install hooks, no
-  conflicts, and every in-run dependency already installed) and every per-app APT install
-  send `skip_update: true`. As a safety guard, the plugin ignores `skip_update`,
+  conflicts, and every in-run dependency already installed) and per-app APT
+  installs without `pre_install` hooks send `skip_update: true`. An app with
+  `pre_install` hooks gets its own `apt-get update` (`update: true`,
+  `skip_update: false`) after its hooks and before its install, even if the run
+  already refreshed the lists or they are younger than `lists_max_age`, because
+  a hook may add a repository; hooks do not need to run `apt-get update`
+  themselves. As a safety guard, the plugin ignores `skip_update`,
   including a configured one, if an `install` or `add-repository` call itself
   writes or updates a source, keyring, or pin file, or a DevEx source has no
   package index yet.
-  If preparation fails without results, DevEx omits `skip_update` and each app
-  installs individually.
+  If preparation fails without results, DevEx sends no `skip_update: true` and
+  each app installs individually.
 - **Plugin schema check:** Before dispatching a structured provider request,
   the CLI validates both the effective merged plugin settings
   (`plugins.<name>` plus request settings) against the installed plugin's

@@ -382,6 +382,8 @@ Hooks default to `scope: user`, using the original invoking account (including w
 
 Use the declarative `shell_init` and `path` actions for shell startup configuration. Their behavior is unchanged; they do not evaluate shell text during installation.
 
+For APT applications (and any provider declaring `refresh_lists`), an app with `pre_install` hooks gets its own `apt-get update` after its hooks and before its install, even if the run already refreshed the package lists or they are younger than `lists_max_age`, because a hook may add a repository. `pre_install` hooks do not need to run `apt-get update` themselves.
+
 ## Overrides
 
 A higher-priority application with the same case-insensitive `name` replaces the whole lower-priority definition, including its `install` list. Include every install option you want the override to support. Changing the filename or category does not create a separate application with that name.
