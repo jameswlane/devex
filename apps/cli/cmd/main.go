@@ -145,12 +145,11 @@ func main() {
 	}
 	defer func() { _ = db.Close() }()
 
-	// init --force replaces the shipped files itself once its checks pass, so
-	// it only previews the refresh: a refused run must not change the tree.
+	// init --force replaces the shipped files itself once its checks pass, and
+	// config show reports on the files on disk, so neither gets a refresh.
 	overwriting := resolveStartupRoute(os.Args[1:]).initOverwrite()
-	// config show reports on the files on disk, so it gets no in-memory refresh.
-	if !resolveStartupRoute(os.Args[1:]).is("config", "show") {
-		refreshShippedConfig(homeDir, dryRun || overwriting)
+	if !overwriting && !resolveStartupRoute(os.Args[1:]).is("config", "show") {
+		refreshShippedConfig(homeDir, dryRun)
 	}
 
 	// Undo and plain status use installed plugins only: validating the catalog
