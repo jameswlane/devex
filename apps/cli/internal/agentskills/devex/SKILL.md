@@ -52,13 +52,34 @@ devex paths
 
 Two different things are involved:
 
-- **Application definitions** are YAML entries (name, category, per-platform
-  `install_method` and `install_command`, optional `config_files`, hooks and
-  `shell_init`/`path` actions). They describe *what* to install.
+- **Application definitions** are YAML files (`applications/<category>/<app>.yaml`,
+  or inline entries under `applications:` in a `--config` file) with `name`,
+  `description`, `category`, optional `role`, `depends_on`, `verify`,
+  `config_files`, and `hooks` (`pre_install`/`post_install` with `shell`,
+  `shell_init`, or `path` actions), plus an ordered `install` list. Each
+  `install` entry declares `provider`, optional `platforms`, and a section named
+  after that provider. They describe *what* to install.
 - **Plugins** are separate executables (`package-manager-apt`,
   `package-manager-dnf`, `tool-git`, `desktop-gnome`, …) that do the work on
   this platform. DevEx downloads the ones the platform needs from its registry,
   checksum-verified.
+
+A complete application definition:
+
+```yaml
+name: jq
+description: Command-line JSON processor
+category: Utilities
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [jq]
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [jq]
+```
 
 Inspect plugins with:
 

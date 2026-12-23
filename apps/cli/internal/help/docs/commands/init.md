@@ -144,37 +144,48 @@ The init command creates these files in `~/.devex/`:
 
 ## Configuration Structure
 
-### applications.yaml
-Defines applications to install organized by category:
+### Application Definitions (`applications/<category>/<app>.yaml`)
+Each file defines one application with an ordered `install` list. A file whose `name` matches a catalog app replaces that app's whole definition, so include every install option you still need.
+
 ```yaml
-categories:
-  development:
-    - name: code
-      description: Visual Studio Code
-      installer: snap
-    - name: docker
-      description: Container platform
-      installer: apt
-  
-  system:
-    - name: git
-      description: Version control
-      installer: apt
+# applications/utilities/ripgrep.yaml
+name: ripgrep
+description: Recursively search directories for a regex pattern
+category: Utilities
+role: system-packages
+default: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [ripgrep]
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [ripgrep]
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [BurntSushi.ripgrep.MSVC]
 ```
 
-### environment.yaml
-Defines programming languages and tools:
+### Programming Languages (`environments/programming-languages/<name>.yaml`)
+Each file defines one language in the same format:
 ```yaml
-languages:
-  node:
-    version: "18"
-    installer: mise
-  python:
-    version: "3.11"
-    installer: mise
-    packages:
-      - pip
-      - virtualenv
+# environments/programming-languages/node.js.yaml
+name: Node.js
+description: Node.js runtime
+category: Programming Languages
+role: runtimes
+install:
+  - provider: mise
+    mise:
+      tools:
+        - tool: node
+          version: "22"
 ```
 
 ### system.yaml

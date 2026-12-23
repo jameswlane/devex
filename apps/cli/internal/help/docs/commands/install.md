@@ -215,50 +215,76 @@ devex install --all --installer brew
 
 ## Configuration Examples
 
-### applications.yaml Structure
+### Application Definitions (`applications/<category>/<app>.yaml`)
+
+Store one application per YAML file with an ordered `install` list. Each install option names a `provider`, optional `platforms`, and a section named after that provider. A file whose `name` matches a catalog app replaces that app's whole definition, so include every install option you still need.
+
 ```yaml
-categories:
-  development:
-    - name: code
-      description: Visual Studio Code
-      installers:
-        linux: snap
-        macos: brew
-        windows: winget
-    
-    - name: docker
-      description: Container platform
-      installers:
-        linux: apt
-        macos: brew
-        windows: winget
-      post_install:
-        - systemctl enable docker
-        - usermod -aG docker $USER
-  
-  languages:
-    - name: python
-      version: "3.11"
-      installer: mise
-      packages:
-        - pip
-        - virtualenv
-        - black
+# applications/utilities/ripgrep.yaml
+name: ripgrep
+description: Recursively search directories for a regex pattern
+category: Utilities
+role: system-packages
+default: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [ripgrep]
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [ripgrep]
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [BurntSushi.ripgrep.MSVC]
+```
+
+For tools managed the same way on every platform, omit `platforms`:
+
+```yaml
+# environments/programming-languages/python.yaml
+name: Python
+description: Python programming language
+category: Programming Languages
+role: runtimes
+default: false
+install:
+  - provider: mise
+    mise:
+      tools:
+        - tool: python
+          version: "3.11"
 ```
 
 ### Per-Platform Configuration
+
+Use `platforms` on each `install` entry to match an OS (`linux`, `macos`, `windows`) or Linux distribution (`debian`, `ubuntu`, `fedora`, `arch`, `opensuse`):
+
 ```yaml
-applications:
-  git:
-    linux:
-      installer: apt
-      package: git
-    macos:
-      installer: brew
-      package: git
-    windows:
-      installer: winget
-      package: Git.Git
+# applications/development/git.yaml
+name: git
+description: A distributed version control system
+category: Dependency
+role: system-packages
+default: true
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [git]
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [git]
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [Git.Git]
 ```
 
 ## Error Handling
@@ -391,11 +417,13 @@ non-interactive: true
 applications:
   - ripgrep
   - name: jq
+    description: Command-line JSON processor
     category: Utilities
-    linux:
-      install_method: apt
-      install_command: jq
-      uninstall_command: jq
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt:
+          packages: [jq]
 ```
 
 Explicit app arguments select from known apps and inline definitions; categories
