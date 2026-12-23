@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/fs"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -40,14 +42,14 @@ func (FileApplicationLoader) LoadApplications(configDirs []string) ([]types.Cros
 }
 
 func readConfigYAML(path string) ([]byte, error) {
-	info, err := os.Stat(path)
+	info, err := configoverlay.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("inspect %s: %w", path, err)
 	}
 	if info.Size() > maxFileSize {
 		return nil, fmt.Errorf("configuration file %s exceeds maximum size (%d bytes)", path, maxFileSize)
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // paths come from configuration tiers
+	data, err := configoverlay.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -123,9 +125,16 @@ func loadEnvironmentAppDirectory(dir string) ([]types.CrossPlatformApp, error) {
 }
 
 func configFilesIfPresent(dir string, maxDepth int) ([]string, error) {
+	added := overlayConfigFiles(dir, maxDepth)
 	info, err := os.Stat(dir)
 	if os.IsNotExist(err) {
-		return nil, nil
+		if len(added) == 0 {
+			return nil, nil
+		}
+		if !isValidConfigPath(dir) {
+			return nil, fmt.Errorf("list config directory %s: invalid directory path: %s", dir, dir)
+		}
+		return added, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("access config directory %s: %w", dir, err)
@@ -137,14 +146,58 @@ func configFilesIfPresent(dir string, maxDepth int) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list config directory %s: %w", dir, err)
 	}
+	files = append(files, added...)
+	slices.Sort(files)
 	return files, nil
+}
+
+// overlayConfigFiles lists the new shipped files a preview has staged below
+// dir, with the depth and name rules getDirectoryFilesRecursive applies.
+func overlayConfigFiles(dir string, maxDepth int) []string {
+	if maxDepth < 0 {
+		return nil
+	}
+	candidates := configoverlay.Added(dir)
+	if len(candidates) == 0 {
+		return nil
+	}
+	filtered := make([]string, 0, len(candidates))
+	for _, rel := range candidates {
+		if strings.Count(rel, "/") > maxDepth {
+			continue
+		}
+		filename := path.Base(rel)
+		if !isYamlFile(filename) {
+			continue
+		}
+		if !isValidFilename(filename) {
+			log.Warn("Skipping file with invalid name", "file", filename)
+			continue
+		}
+		filtered = append(filtered, rel)
+	}
+	slices.Sort(filtered)
+	return filtered
+}
+
+// configFileExists reports whether filePath is on disk or is a new shipped file
+// a preview has staged in memory.
+func configFileExists(filePath string) (bool, error) {
+	exists, err := fs.Exists(filePath)
+	if err != nil || exists {
+		return exists, err
+	}
+	if _, statErr := configoverlay.Stat(filePath); statErr == nil {
+		return true, nil
+	}
+	return false, nil
 }
 
 func loadLegacyConfigDirectory(configDir string) (*viper.Viper, error) {
 	v := viper.New()
 	for _, filename := range CrossPlatformFiles {
 		path := filepath.Join(configDir, filename)
-		exists, err := fs.Exists(path)
+		exists, err := configFileExists(path)
 		if err != nil {
 			return nil, fmt.Errorf("check configuration %s: %w", path, err)
 		}
@@ -186,7 +239,7 @@ func loadTierPluginsConfig(configDir string) (map[string]any, error) {
 	var plugins map[string]any
 	for _, filename := range CrossPlatformFiles {
 		path := filepath.Join(configDir, filename)
-		exists, err := fs.Exists(path)
+		exists, err := configFileExists(path)
 		if err != nil {
 			return nil, fmt.Errorf("check configuration %s: %w", path, err)
 		}
@@ -353,7 +406,7 @@ func loadLegacyInitApplications(configDirs []string) ([]types.CrossPlatformApp, 
 	var apps []types.CrossPlatformApp
 	for _, configDir := range configDirs {
 		path := filepath.Join(configDir, "applications.yaml")
-		exists, err := fs.Exists(path)
+		exists, err := configFileExists(path)
 		if err != nil {
 			return nil, fmt.Errorf("check application config %s: %w", path, err)
 		}
@@ -618,7 +671,7 @@ func loadTierAgentsConfig(configDir string) (AgentsConfig, bool, error) {
 	)
 	for _, filename := range CrossPlatformFiles {
 		path := filepath.Join(configDir, filename)
-		exists, err := fs.Exists(path)
+		exists, err := configFileExists(path)
 		if err != nil {
 			return AgentsConfig{}, false, fmt.Errorf("check configuration %s: %w", path, err)
 		}
@@ -638,7 +691,7 @@ func loadTierAgentsConfig(configDir string) (AgentsConfig, bool, error) {
 }
 
 func loadAgentsConfigFile(path string) (AgentsConfig, bool, error) {
-	info, err := os.Stat(path)
+	info, err := configoverlay.Stat(path)
 	if os.IsNotExist(err) {
 		return AgentsConfig{}, false, nil
 	}
@@ -651,7 +704,7 @@ func loadAgentsConfigFile(path string) (AgentsConfig, bool, error) {
 	if info.Size() > maxFileSize {
 		return AgentsConfig{}, false, fmt.Errorf("agents config %s exceeds maximum size (%d bytes)", path, maxFileSize)
 	}
-	data, err := os.ReadFile(path)
+	data, err := configoverlay.ReadFile(path)
 	if err != nil {
 		return AgentsConfig{}, false, fmt.Errorf("read agents config %s: %w", path, err)
 	}
@@ -764,7 +817,7 @@ func loadTierConsolidatedApps(configDir string, target *CrossPlatformSettings) (
 	var present consolidatedAppPresence
 	for _, filename := range CrossPlatformFiles {
 		path := filepath.Join(configDir, filename)
-		exists, err := fs.Exists(path)
+		exists, err := configFileExists(path)
 		if err != nil {
 			return consolidatedAppPresence{}, fmt.Errorf("check configuration %s: %w", path, err)
 		}
@@ -868,14 +921,14 @@ func loadTierConsolidatedApps(configDir string, target *CrossPlatformSettings) (
 }
 
 func loadGitConfig(path string) ([]types.GitConfig, error) {
-	info, err := os.Stat(path)
+	info, err := configoverlay.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("inspect Git config %s: %w", path, err)
 	}
 	if info.Size() > maxFileSize {
 		return nil, fmt.Errorf("git config %s exceeds maximum size (%d bytes)", path, maxFileSize)
 	}
-	data, err := os.ReadFile(path)
+	data, err := configoverlay.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read Git config %s: %w", path, err)
 	}

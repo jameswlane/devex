@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -131,7 +132,7 @@ func applicationConfigFiles(dir, name string) ([]string, error) {
 
 // fileDefinesApplication reports whether a configuration file defines name.
 func fileDefinesApplication(path, name string) (bool, error) {
-	data, err := os.ReadFile(path)
+	data, err := configoverlay.ReadFile(path)
 	if err != nil {
 		return false, err
 	}

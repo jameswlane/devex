@@ -3,10 +3,10 @@ package config
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"gopkg.in/yaml.v3"
@@ -73,7 +73,7 @@ func pluginSettingsFile(dirs []string) string {
 			continue
 		}
 		candidate := filepath.Join(dir, "plugins.yaml")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		if info, err := configoverlay.Stat(candidate); err == nil && !info.IsDir() {
 			file = candidate
 		}
 	}
@@ -131,7 +131,7 @@ func applicationSourceFiles(dirs []string) map[string]string {
 			}
 			for _, name := range files {
 				path := filepath.Join(root, name)
-				data, err := os.ReadFile(path) //nolint:gosec // paths come from the configuration tiers
+				data, err := configoverlay.ReadFile(path)
 				if err != nil {
 					continue
 				}
@@ -155,7 +155,7 @@ func applicationSourceFiles(dirs []string) map[string]string {
 // under `applications` or under category keys, so every sequence entry with a
 // name counts, as the schema validator reads them.
 func legacyApplicationNames(path string) map[string]bool {
-	data, err := os.ReadFile(path) //nolint:gosec // paths come from the configuration tiers
+	data, err := configoverlay.ReadFile(path)
 	if err != nil {
 		return nil
 	}

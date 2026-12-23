@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -100,7 +101,7 @@ func checkPlanCollisions(settings config.CrossPlatformSettings, configured, plan
 		if err != nil {
 			return err
 		}
-		if _, err := os.Stat(path); err == nil {
+		if _, err := configoverlay.Stat(path); err == nil {
 			if replacing[strings.ToLower(app.Name)] {
 				if owned, ownedErr := fileDefinesApplication(path, app.Name); ownedErr == nil && owned {
 					continue

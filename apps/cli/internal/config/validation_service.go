@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 
@@ -166,7 +167,7 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 	agentsFile := ""
 	for _, dir := range dirs {
 		candidate := filepath.Join(dir, "agents.yaml")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		if info, err := configoverlay.Stat(candidate); err == nil && !info.IsDir() {
 			agentsFile = candidate
 		}
 	}

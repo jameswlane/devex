@@ -23,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
@@ -144,7 +145,10 @@ func main() {
 	}
 	defer func() { _ = db.Close() }()
 
-	refreshShippedConfig(homeDir, dryRun)
+	// config show reports on the files on disk, so it gets no in-memory refresh.
+	if !resolveStartupRoute(os.Args[1:]).is("config", "show") {
+		refreshShippedConfig(homeDir, dryRun)
+	}
 
 	// Undo and plain status use installed plugins only: validating the catalog
 	// reads provider metadata from the cache, never the registry, and does not
@@ -221,12 +225,20 @@ func exitCode(err error) int {
 }
 
 // refreshShippedConfig replaces unmodified copies of older shipped catalog
-// files after an upgrade. Previews and read commands never change files.
+// files after an upgrade. Previews and read commands stage the same refresh in
+// memory without writing to disk so they load what a write-capable run will use.
 func refreshShippedConfig(homeDir string, dryRun bool) {
+	configDir := (&config.CrossPlatformSettings{HomeDir: homeDir}).GetConfigDir()
 	if dryRun {
+		readDir := devexpaths.ForHome(homeDir).ReadPath(configDir)
+		if updated, err := config.PreviewShippedConfig(readDir); err != nil {
+			log.Warn("Failed to preview shipped configuration refresh", "dir", readDir, "error", err)
+		} else if len(updated) > 0 {
+			log.Debug("Previewing refreshed shipped configuration files in memory", "dir", readDir, "count", len(updated))
+		}
 		return
 	}
-	configDir := (&config.CrossPlatformSettings{HomeDir: homeDir}).GetConfigDir()
+	configoverlay.Set(nil)
 	if updated, err := config.RefreshShippedConfig(configDir); err != nil {
 		log.Warn("Failed to refresh shipped configuration", "dir", configDir, "error", err)
 	} else if len(updated) > 0 {
