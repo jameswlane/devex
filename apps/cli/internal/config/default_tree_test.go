@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -436,6 +438,70 @@ var _ = Describe("Shipped default configuration tree and manifest", func() {
 
 			Expect(previewUpdated).To(Equal(realUpdated))
 			Expect(previewSettings.GetAllApps()).To(Equal(realSettings.GetAllApps()))
+		})
+	})
+
+	Describe("LoadSettingsForOverwrite", func() {
+		snapshotTree := func(root string) map[string][]byte {
+			snap := map[string][]byte{}
+			err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if entry.IsDir() {
+					return nil
+				}
+				rel, err := filepath.Rel(root, path)
+				if err != nil {
+					return err
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				snap[filepath.ToSlash(rel)] = data
+				return nil
+			})
+			Expect(err).NotTo(HaveOccurred())
+			return snap
+		}
+
+		It("succeeds with a malformed shipped file and leaves the real tree byte-identical", func() {
+			Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+			malformed := []byte(":\n\tbroken: [\n")
+			Expect(os.WriteFile(targetPath, malformed, 0600)).To(Succeed())
+
+			before := snapshotTree(configDir)
+
+			loaded, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
+
+			Expect(snapshotTree(configDir)).To(Equal(before))
+		})
+
+		It("fails for a malformed non-shipped file and reports the real path, not the temp path", func() {
+			Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+			Expect(os.WriteFile(targetPath, []byte(":\n\tbroken-shipped: [\n"), 0600)).To(Succeed())
+
+			customPath := filepath.Join(configDir, "applications", "development", "my-tool.yaml")
+			Expect(os.WriteFile(customPath, []byte(":\n\tbroken-custom: [\n"), 0600)).To(Succeed())
+
+			before := snapshotTree(configDir)
+
+			_, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(customPath))
+			Expect(err.Error()).NotTo(ContainSubstring("devex-overwrite-stage-"))
+			Expect(snapshotTree(configDir)).To(Equal(before))
+		})
+
+		It("preserves context cancellation for errors.Is", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			_, err := config.LoadSettingsForOverwrite(ctx, homeDir)
+			Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 		})
 	})
 })

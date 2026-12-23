@@ -512,7 +512,7 @@ func importInitConfiguration(file string, settings config.CrossPlatformSettings,
 	if err := yaml.Unmarshal(data, &imported); err != nil {
 		return fmt.Errorf("invalid configuration file: %w", err)
 	}
-	if err := validateImportCandidate(context.Background(), settings, map[string]interface{}{"configurations": map[string]interface{}{"default": imported}}); err != nil {
+	if err := validateImportCandidate(context.Background(), settings, map[string]interface{}{"configurations": map[string]interface{}{"default": imported}}, force); err != nil {
 		return fmt.Errorf("import validation failed: %w", err)
 	}
 	writeDefaults := config.WriteDefaultConfig
@@ -704,7 +704,7 @@ func importDesktop(content interface{}, configDir string) error {
 }
 
 func saveInitConfig(config InitConfig, settings config.CrossPlatformSettings, force bool) error {
-	if err := validateBeforeMutation(context.Background(), settings); err != nil {
+	if err := validateBeforeInit(context.Background(), settings, force); err != nil {
 		return err
 	}
 	configDir := settings.GetConfigDir()

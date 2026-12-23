@@ -182,7 +182,7 @@ func planConfigurationImport(ctx context.Context, settings config.CrossPlatformS
 		final[tier] = result
 	}
 	candidate := map[string]interface{}{"configurations": final}
-	if err := validateImportCandidate(ctx, settings, candidate); err != nil {
+	if err := validateImportCandidate(ctx, settings, candidate, false); err != nil {
 		return nil, fmt.Errorf("import validation failed: %w", err)
 	}
 	return p, nil
