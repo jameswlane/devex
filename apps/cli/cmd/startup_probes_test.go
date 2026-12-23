@@ -82,3 +82,20 @@ var _ = Describe("Presentation route detection", func() {
 		Expect(presentationCommand([]string{"--config", "settings.yaml", "help", "install"})).To(BeTrue())
 	})
 })
+
+var _ = Describe("Init overwrite route detection", func() {
+	DescribeTable("identifies init commands that overwrite shipped configuration",
+		func(args []string, expected bool) {
+			Expect(resolveStartupRoute(args).initOverwrite()).To(Equal(expected))
+		},
+		Entry("init --force", []string{"init", "--force"}, true),
+		Entry("init -f", []string{"init", "-f"}, true),
+		Entry("init --force with profile and non-interactive", []string{"init", "--force", "--profile", "backend", "--non-interactive"}, true),
+		Entry("init --force --import", []string{"init", "--force", "--import", "team.yaml"}, true),
+		Entry("init --force=false", []string{"init", "--force=false"}, false),
+		Entry("init without force", []string{"init"}, false),
+		Entry("init --validate --force", []string{"init", "--validate", "--force"}, false),
+		Entry("init --export --force", []string{"init", "--export", "--force"}, false),
+		Entry("non-init command with --force", []string{"install", "--force"}, false),
+	)
+})

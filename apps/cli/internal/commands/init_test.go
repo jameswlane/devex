@@ -72,6 +72,87 @@ var _ = Describe("Init command configuration layout", func() {
 		Expect(after).To(Equal(shipped))
 	})
 
+	It("replaces a malformed shipped catalog file when --force is set", func() {
+		const relPath = "applications/development/build-essential.yaml"
+		shipped, err := shipconfig.Files.ReadFile(relPath)
+		Expect(err).NotTo(HaveOccurred())
+
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		initCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		initCmd.SetArgs([]string{"--profile", "backend", "--interactive=false"})
+		Expect(initCmd.Execute()).To(Succeed())
+
+		target := filepath.Join(settings.GetConfigDir(), filepath.FromSlash(relPath))
+		Expect(os.WriteFile(target, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+
+		forceCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		forceCmd.SetArgs([]string{"--force", "--profile", "backend", "--interactive=false"})
+		Expect(forceCmd.Execute()).To(Succeed())
+
+		after, err := os.ReadFile(target)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after).To(Equal(shipped))
+	})
+
+	It("fails and leaves the tree untouched when a non-shipped file is also malformed", func() {
+		const shippedRelPath = "applications/development/build-essential.yaml"
+		const customRelPath = "applications/development/my-tool.yaml"
+		malformedShipped := []byte(":\n\tbroken-shipped: [\n")
+		malformedCustom := []byte(":\n\tbroken-custom: [\n")
+
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		initCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		initCmd.SetArgs([]string{"--profile", "backend", "--interactive=false"})
+		Expect(initCmd.Execute()).To(Succeed())
+
+		shippedTarget := filepath.Join(settings.GetConfigDir(), filepath.FromSlash(shippedRelPath))
+		customTarget := filepath.Join(settings.GetConfigDir(), filepath.FromSlash(customRelPath))
+		Expect(os.WriteFile(shippedTarget, malformedShipped, 0600)).To(Succeed())
+		Expect(os.WriteFile(customTarget, malformedCustom, 0600)).To(Succeed())
+
+		forceCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		forceCmd.SetArgs([]string{"--force", "--profile", "backend", "--interactive=false"})
+		forceCmd.SilenceUsage = true
+		forceCmd.SilenceErrors = true
+		err := forceCmd.Execute()
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(customTarget))
+
+		afterShipped, readErr := os.ReadFile(shippedTarget)
+		Expect(readErr).NotTo(HaveOccurred())
+		Expect(afterShipped).To(Equal(malformedShipped))
+	})
+
+	It("repairs a malformed shipped file when running --force --import", func() {
+		const relPath = "applications/development/build-essential.yaml"
+		shipped, err := shipconfig.Files.ReadFile(relPath)
+		Expect(err).NotTo(HaveOccurred())
+
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		initCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		initCmd.SetArgs([]string{"--profile", "backend", "--interactive=false"})
+		Expect(initCmd.Execute()).To(Succeed())
+
+		target := filepath.Join(settings.GetConfigDir(), filepath.FromSlash(relPath))
+		Expect(os.WriteFile(target, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+
+		importPath := filepath.Join(homeDir, "import-force.yaml")
+		content := `system:
+  git:
+    - aliases:
+        st: status
+`
+		Expect(os.WriteFile(importPath, []byte(content), 0600)).To(Succeed())
+
+		forceImportCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		forceImportCmd.SetArgs([]string{"--force", "--import", importPath})
+		Expect(forceImportCmd.Execute()).To(Succeed())
+
+		after, err := os.ReadFile(target)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after).To(Equal(shipped))
+	})
+
 	It("imports applications into the canonical tree", func() {
 		settings := config.CrossPlatformSettings{HomeDir: homeDir}
 		importPath := filepath.Join(homeDir, "import.yaml")

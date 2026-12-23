@@ -160,6 +160,9 @@ func main() {
 
 	// Load cross-platform configuration
 	crossPlatformSettings, err := config.LoadCrossPlatformSettingsContext(ctx, homeDir)
+	if err != nil && resolveStartupRoute(os.Args[1:]).initOverwrite() {
+		crossPlatformSettings, err = config.LoadSettingsForOverwrite(ctx, homeDir)
+	}
 	if err != nil {
 		handleError("loading cross-platform configuration", err)
 	}
@@ -594,6 +597,12 @@ func (r startupRoute) agentLogin() bool {
 // configurationValidation identifies "devex config validate".
 func (r startupRoute) configurationValidation() bool {
 	return r.is("config", "validate")
+}
+
+// initOverwrite identifies "devex init --force" (or -f) when it will rewrite
+// shipped configuration rather than validate or export the existing tree.
+func (r startupRoute) initOverwrite() bool {
+	return r.is("init") && r.flagTrue("force") && !r.flagTrue("validate") && !r.flagTrue("export")
 }
 
 // readOnlyMCPServe identifies "devex mcp serve" without --allow-mutations,

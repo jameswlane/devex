@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
@@ -335,4 +337,112 @@ func writeShippedManifest(configDir string, manifest shippedManifest) error {
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+func isShippedConfigFile(relative string) bool {
+	info, err := fs.Stat(shipconfig.Files, filepath.ToSlash(relative))
+	return err == nil && !info.IsDir()
+}
+
+// StageConfigTier copies the files listed by ConfigurationFiles(src) into dst.
+// A missing src directory is treated as empty. When overwriteShipped is true,
+// files present in the embedded shipped configuration tree are skipped without
+// reading them from src and WriteDefaultConfig populates dst so it matches what
+// OverwriteDefaultConfig would leave in src.
+func StageConfigTier(ctx context.Context, src, dst string, overwriteShipped bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	files, err := ConfigurationFiles(src)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, relative := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(relative)
+		if overwriteShipped && isShippedConfigFile(relSlash) {
+			continue
+		}
+		relNative := filepath.FromSlash(relSlash)
+		content, err := os.ReadFile(filepath.Join(src, relNative)) // #nosec G304 -- relative paths are enumerated by ConfigurationFiles from fixed configuration roots
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, relNative)
+		if err := os.MkdirAll(filepath.Dir(target), 0750); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, content, 0600); err != nil { // #nosec G703 -- relative paths are enumerated by ConfigurationFiles from fixed configuration roots
+			return err
+		}
+	}
+	if overwriteShipped {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := WriteDefaultConfig(dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LoadSettingsForOverwrite loads effective configuration as it would look after
+// OverwriteDefaultConfig replaces shipped files in the default tier. The real
+// configuration tree is never modified.
+func LoadSettingsForOverwrite(ctx context.Context, homeDir string) (CrossPlatformSettings, error) {
+	if err := ctx.Err(); err != nil {
+		return CrossPlatformSettings{}, err
+	}
+	dirs := EffectiveConfigDirs(CrossPlatformSettings{HomeDir: homeDir})
+	defaultDir := dirs[0]
+
+	stage, err := os.MkdirTemp("", "devex-overwrite-stage-*")
+	if err != nil {
+		return CrossPlatformSettings{}, err
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+
+	if err := StageConfigTier(ctx, defaultDir, stage, true); err != nil {
+		return CrossPlatformSettings{}, rewriteStageError(err, stage, defaultDir)
+	}
+
+	stagedDirs := append([]string(nil), dirs...)
+	stagedDirs[0] = stage
+	if len(stagedDirs) > 1 {
+		if rel, relErr := filepath.Rel(defaultDir, stagedDirs[1]); relErr == nil &&
+			rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			stagedDirs[1] = filepath.Join(stage, rel)
+		}
+	}
+
+	settings, err := LoadConfigDirs(ctx, homeDir, stagedDirs, FileApplicationLoader{})
+	if err != nil {
+		return CrossPlatformSettings{}, rewriteStageError(err, stage, defaultDir)
+	}
+	return settings, nil
+}
+
+type rewrittenPathError struct {
+	msg string
+	err error
+}
+
+func (e *rewrittenPathError) Error() string { return e.msg }
+func (e *rewrittenPathError) Unwrap() error { return e.err }
+
+func rewriteStageError(err error, stage, defaultDir string) error {
+	if err == nil {
+		return nil
+	}
+	msg := strings.ReplaceAll(err.Error(), stage, defaultDir)
+	if slashStage := filepath.ToSlash(stage); slashStage != stage {
+		msg = strings.ReplaceAll(msg, slashStage, filepath.ToSlash(defaultDir))
+	}
+	if msg == err.Error() {
+		return err
+	}
+	return &rewrittenPathError{msg: msg, err: err}
 }

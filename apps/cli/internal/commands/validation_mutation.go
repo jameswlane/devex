@@ -13,9 +13,20 @@ func validateBeforeMutation(ctx context.Context, settings config.CrossPlatformSe
 	return config.RequireValidConfig(ctx, settings)
 }
 
+// validateBeforeInit is validateBeforeMutation for init. With force, a broken
+// tree passes when replacing its shipped files repairs it.
+func validateBeforeInit(ctx context.Context, settings config.CrossPlatformSettings, force bool) error {
+	err := validateBeforeMutation(ctx, settings)
+	if err == nil || !force {
+		return err
+	}
+	_, err = config.LoadSettingsForOverwrite(ctx, settings.HomeDir)
+	return err
+}
+
 // validateImportCandidate prepares an isolated precedence stream; no destination
 // directory, backup, undo log or version is written until this check succeeds.
-func validateImportCandidate(ctx context.Context, settings config.CrossPlatformSettings, data map[string]interface{}) error {
+func validateImportCandidate(ctx context.Context, settings config.CrossPlatformSettings, data map[string]interface{}, overwriteShipped bool) error {
 	if err := validateImportData(data); err != nil {
 		return err
 	}
@@ -35,22 +46,8 @@ func validateImportCandidate(ctx context.Context, settings config.CrossPlatformS
 			return err
 		}
 		dst := filepath.Join(root, names[i])
-		files, err := config.ConfigurationFiles(src)
-		if err != nil && !os.IsNotExist(err) {
+		if err := config.StageConfigTier(ctx, src, dst, overwriteShipped && i == 0); err != nil {
 			return err
-		}
-		for _, relative := range files {
-			content, err := os.ReadFile(filepath.Join(src, relative))
-			if err != nil {
-				return err
-			}
-			target := filepath.Join(dst, relative)
-			if err := os.MkdirAll(filepath.Dir(target), 0750); err != nil {
-				return err
-			}
-			if err := os.WriteFile(target, content, 0600); err != nil { // #nosec G703 -- relative paths are enumerated by ConfigurationFiles from fixed configuration roots
-				return err
-			}
 		}
 		if value, ok := configurations[names[i]]; ok {
 			entries, ok := value.(map[string]interface{})
