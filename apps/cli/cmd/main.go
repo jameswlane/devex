@@ -145,9 +145,12 @@ func main() {
 	}
 	defer func() { _ = db.Close() }()
 
+	// init --force replaces the shipped files itself once its checks pass, so
+	// it only previews the refresh: a refused run must not change the tree.
+	overwriting := resolveStartupRoute(os.Args[1:]).initOverwrite()
 	// config show reports on the files on disk, so it gets no in-memory refresh.
 	if !resolveStartupRoute(os.Args[1:]).is("config", "show") {
-		refreshShippedConfig(homeDir, dryRun)
+		refreshShippedConfig(homeDir, dryRun || overwriting)
 	}
 
 	// Undo and plain status use installed plugins only: validating the catalog
@@ -160,7 +163,7 @@ func main() {
 
 	// Load cross-platform configuration
 	crossPlatformSettings, err := config.LoadCrossPlatformSettingsContext(ctx, homeDir)
-	if err != nil && resolveStartupRoute(os.Args[1:]).initOverwrite() {
+	if err != nil && overwriting {
 		crossPlatformSettings, err = config.LoadSettingsForOverwrite(ctx, homeDir)
 	}
 	if err != nil {

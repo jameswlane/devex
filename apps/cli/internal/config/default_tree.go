@@ -346,9 +346,8 @@ func isShippedConfigFile(relative string) bool {
 
 // StageConfigTier copies the files listed by ConfigurationFiles(src) into dst.
 // A missing src directory is treated as empty. When overwriteShipped is true,
-// files present in the embedded shipped configuration tree are skipped without
-// reading them from src and WriteDefaultConfig populates dst so it matches what
-// OverwriteDefaultConfig would leave in src.
+// files present in the embedded shipped configuration tree are not read from src;
+// dst gets the embedded versions, as OverwriteDefaultConfig would leave src.
 func StageConfigTier(ctx context.Context, src, dst string, overwriteShipped bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -382,7 +381,7 @@ func StageConfigTier(ctx context.Context, src, dst string, overwriteShipped bool
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := WriteDefaultConfig(dst); err != nil {
+		if err := OverwriteDefaultConfig(dst); err != nil {
 			return err
 		}
 	}

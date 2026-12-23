@@ -2,6 +2,8 @@ package main_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +17,7 @@ import (
 )
 
 var _ = Describe("Init --force startup recovery", func() {
-	It("repairs a malformed shipped file when running init --force --profile backend --non-interactive", func(ctx SpecContext) {
+	It("changes nothing while a file it keeps is malformed, then repairs the malformed shipped file", func(ctx SpecContext) {
 		boundedCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 
@@ -47,9 +49,32 @@ var _ = Describe("Init --force startup recovery", func() {
 			"DEVEX_SKIP_PLUGIN_DOWNLOAD=true",
 		)
 
-		cmd := exec.CommandContext(boundedCtx, binary, "init", "--force", "--profile", "backend", "--non-interactive")
-		cmd.Env = runEnv
-		output, err = cmd.CombinedOutput()
+		// An unedited copy of an older shipped file, which startup refreshes
+		// for other commands.
+		const staleRelPath = "applications/development/git.yaml"
+		stale := []byte("name: git\ndescription: older shipped copy\n")
+		sum := sha256.Sum256(stale)
+		staleTarget := filepath.Join(configTree, filepath.FromSlash(staleRelPath))
+		manifest := filepath.Join(configTree, config.ShippedManifestFile)
+		Expect(os.WriteFile(staleTarget, stale, 0600)).To(Succeed())
+		Expect(os.WriteFile(manifest, []byte(`{"files":{"`+staleRelPath+`":"`+hex.EncodeToString(sum[:])+`"}}`), 0600)).To(Succeed())
+		custom := filepath.Join(configTree, "applications", "development", "my-tool.yaml")
+		Expect(os.WriteFile(custom, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+
+		runInit := func() ([]byte, error) {
+			cmd := exec.CommandContext(boundedCtx, binary, "init", "--force", "--profile", "backend", "--non-interactive")
+			cmd.Env = runEnv
+			return cmd.CombinedOutput()
+		}
+
+		before := startupSnapshot(configTree)
+		output, err = runInit()
+		Expect(err).To(HaveOccurred())
+		Expect(string(output)).To(ContainSubstring("my-tool.yaml"))
+		Expect(startupSnapshot(configTree)).To(Equal(before))
+
+		Expect(os.Remove(custom)).To(Succeed())
+		output, err = runInit()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 
 		after, err := os.ReadFile(target)
