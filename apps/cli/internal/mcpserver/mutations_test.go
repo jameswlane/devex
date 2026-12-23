@@ -249,6 +249,32 @@ var _ = Describe("MCP mutating tools", func() {
 		Expect(out.Result).To(Equal("completed"))
 	})
 
+	It("confirms an unchanged category plan whose catalog order is not alphabetical (#661)", func() {
+		app := func(name, pkg string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{
+				Name: name, Description: name, Category: "Testing",
+				Install: []types.InstallOption{{
+					Provider: "apt", Official: true, Platforms: []string{"linux"},
+					Config: map[string]any{"packages": []string{pkg}},
+				}},
+			}
+		}
+		settings := config.CrossPlatformSettings{
+			HomeDir:              GinkgoT().TempDir(),
+			ApplicationOverrides: []types.CrossPlatformApp{app("Zeta", "zeta"), app("Alpha", "alpha")},
+		}
+		executor.settings, options.Settings = settings, settings
+
+		session := connect()
+		var plan mcpserver.PreparedPlan
+		decode(call(session, "prepare_install", map[string]any{"categories": []string{"Testing"}}), &plan)
+
+		var out mcpserver.ExecuteOutput
+		decode(call(session, "install_apps", map[string]any{"plan_id": plan.PlanID, "digest": plan.Digest}), &out)
+		Expect(out.Result).To(Equal("completed"))
+		Expect(executor.installed).To(Equal([][]string{{"Zeta", "Alpha"}}))
+	})
+
 	It("rejects a plan whose application definitions changed", func() {
 		session := connect()
 		plan := prepare(session, "git")
