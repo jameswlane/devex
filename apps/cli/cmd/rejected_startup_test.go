@@ -1,0 +1,97 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("Rejected command classification", func() {
+	DescribeTable("identifies command lines Cobra will reject",
+		func(args []string, want bool) {
+			Expect(rejectedCommand(args)).To(Equal(want))
+		},
+		Entry("unknown root flag", []string{"--bogus"}, true),
+		Entry("unknown command", []string{"foo"}, true),
+		Entry("unknown command with unknown flag", []string{"foo", "--bogus"}, true),
+		Entry("unknown subcommand flag", []string{"install", "--bogus"}, true),
+		Entry("missing flag value", []string{"--log-level"}, true),
+		Entry("unexpected positional arg on paths", []string{"paths", "extra"}, true),
+		Entry("unknown flag on plugin run", []string{"plugin", "run", "--bogus", "x", "y"}, true),
+		Entry("missing args on plugin run", []string{"plugin", "run"}, true),
+		Entry("no args", nil, false),
+		Entry("valid install", []string{"install", "git"}, false),
+		Entry("help before unknown command", []string{"--help", "notacommand"}, false),
+		Entry("version before unknown command", []string{"--version", "notacommand"}, false),
+		Entry("help subcommand", []string{"help", "install"}, false),
+		Entry("completion bash", []string{"completion", "bash"}, false),
+		Entry("dynamic completion", []string{"__complete", "install", ""}, false),
+		Entry("valid plugin run", []string{"plugin", "run", "tool-git", "status"}, false),
+		Entry("valid plugin run with plugin flag", []string{"plugin", "run", "tool-git", "status", "--plugin-flag"}, false),
+		Entry("plugin run help", []string{"plugin", "run", "--help"}, false),
+		Entry("install with explicit help=false", []string{"install", "git", "--help=false"}, false),
+	)
+})
+
+var _ = Describe("Rejected command startup", func() {
+	It("reports Cobra errors without creating any files under HOME", func() {
+		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
+		build := exec.CommandContext(GinkgoT().Context(), "go", "build", "-o", binary, ".")
+		output, err := build.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), "%s", output)
+
+		cases := []struct {
+			args    []string
+			wantErr string
+		}{
+			{args: []string{"--bogus"}, wantErr: "unknown flag: --bogus"},
+			{args: []string{"foo"}, wantErr: `unknown command "foo"`},
+			{args: []string{"foo", "--bogus"}, wantErr: "unknown flag: --bogus"},
+			{args: []string{"install", "--bogus"}, wantErr: "unknown flag: --bogus"},
+			{args: []string{"--log-level"}, wantErr: "flag needs an argument"},
+			{args: []string{"paths", "extra"}, wantErr: `unknown command "extra" for "devex paths"`},
+			{args: []string{"plugin", "run", "--bogus", "x", "y"}, wantErr: "unknown flag: --bogus"},
+			{args: []string{"plugin", "run"}, wantErr: "requires at least 2 arg(s)"},
+		}
+
+		for _, tc := range cases {
+			home := GinkgoT().TempDir()
+			cmd := exec.CommandContext(GinkgoT().Context(), binary, tc.args...)
+			cmd.Env = isolatedHomeEnv(home)
+			out, runErr := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			Expect(errors.As(runErr, &exitErr)).To(BeTrue(), "args=%v output=%s", tc.args, out)
+			Expect(exitErr.ExitCode()).To(Equal(1), "args=%v output=%s", tc.args, out)
+			Expect(string(out)).To(ContainSubstring(tc.wantErr), "args=%v", tc.args)
+			entries, readErr := os.ReadDir(home)
+			Expect(readErr).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty(), "args=%v created files in %s", tc.args, home)
+		}
+	})
+})
+
+func isolatedHomeEnv(home string) []string {
+	env := make([]string, 0, len(os.Environ())+5)
+	for _, entry := range os.Environ() {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		upper := strings.ToUpper(key)
+		if upper == "HOME" || upper == "USERPROFILE" || upper == "APPDATA" || upper == "LOCALAPPDATA" ||
+			upper == "DEVEX_DRY_RUN" || upper == "DEVEX_CONFIG" ||
+			strings.HasPrefix(upper, "XDG_") ||
+			(strings.HasPrefix(upper, "DEVEX_") && strings.HasSuffix(upper, "_DIR")) {
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env, testhelper.ProfileEnv(home)...)
+	env = append(env, "CI=true")
+	return env
+}

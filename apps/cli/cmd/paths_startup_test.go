@@ -21,8 +21,6 @@ var _ = Describe("Startup migration preview policy", func() {
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "")
 		Expect(explicit([]string{"paths", "--dry-run"})).To(BeTrue())
 		Expect(explicit([]string{"--", "--dry-run"})).To(BeFalse())
-		// A typo'd flag still leaves an explicit --dry-run in force.
-		Expect(explicit([]string{"install", "--dry-run", "--bogus"})).To(BeTrue())
 	})
 })
 
@@ -41,8 +39,9 @@ var _ = Describe("Startup routes with an unknown flag", func() {
 		Entry("agent skills list", agentSkillsCommand, []string{"agent", "skills", "list", "--bogus"}),
 	)
 
-	It("does not act on flags parsed before the unknown one", func() {
+	It("does not act on flags parsed from a rejected line", func() {
 		Expect(agentInitRequestsMCP([]string{"agent", "init", "--mcp", "--bogus"})).To(BeFalse())
+		Expect(agentInitRequestsMCP([]string{"agent", "init", "--mcp", "extra"})).To(BeFalse())
 		Expect(presentationCommand([]string{"install", "--help", "--bogus"})).To(BeFalse())
 	})
 })
