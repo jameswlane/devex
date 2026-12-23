@@ -36,7 +36,13 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 		keyA, keyB = testGPGKey("vendorA"), testGPGKey("vendorB")
 		server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/key-a.asc", "/pks/lookup":
+			case "/key-a.asc":
+				_, _ = w.Write(armoredKeyring(keyA))
+			case "/pks/lookup":
+				if r.URL.RawQuery != "op=get&search=0x6ADA59DE" {
+					http.NotFound(w, r)
+					return
+				}
 				_, _ = w.Write(armoredKeyring(keyA))
 			case "/key-b.asc":
 				_, _ = w.Write(armoredKeyring(keyB))

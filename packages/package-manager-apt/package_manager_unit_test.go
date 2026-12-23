@@ -251,6 +251,10 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 					{Name: "ok", URI: "https://example.com/repo", Suites: []string{"stable"}, Components: []string{"main;evil"}, KeyURL: "https://example.com/key.gpg", KeyFingerprint: sampleFingerprint},
 					{Name: "ok", URI: "https://example.com/repo", Suites: []string{"stable"}, KeyURL: "http://example.com/key.gpg", KeyFingerprint: sampleFingerprint},
 					{Name: "ok", URI: "https://example.com/repo", Suites: []string{"stable"}, KeyURL: "https://example.com/key.gpg", KeyFingerprint: "short"},
+					{Name: "evil'name", URI: "https://example.com/repo", Suites: []string{"stable"}, Components: []string{"main"}, KeyURL: "https://example.com/key.gpg", KeyFingerprint: sampleFingerprint},
+					{Name: "ok", URI: "https://example.com/repo'evil", Suites: []string{"stable"}, Components: []string{"main"}, KeyURL: "https://example.com/key.gpg", KeyFingerprint: sampleFingerprint},
+					{Name: "ok", URI: "https://example.com/repo", Suites: []string{"stable'evil"}, Components: []string{"main"}, KeyURL: "https://example.com/key.gpg", KeyFingerprint: sampleFingerprint},
+					{Name: "ok", URI: "https://example.com/repo", Suites: []string{"stable"}, Components: []string{"main'evil"}, KeyURL: "https://example.com/key.gpg", KeyFingerprint: sampleFingerprint},
 				}
 				for _, src := range badSources {
 					Expect(plugin.ValidateAPTSource(src)).To(HaveOccurred(), "invalid source should fail: %+v", src)
