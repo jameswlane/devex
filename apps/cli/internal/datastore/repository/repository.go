@@ -1,9 +1,6 @@
 package repository
 
 import (
-	"database/sql"
-	"fmt"
-
 	"github.com/jameswlane/devex/apps/cli/internal/errors"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -97,8 +94,8 @@ func (r *repository) ListApps() ([]types.AppConfig, error) {
 func (r *repository) Get(key string) (string, error) {
 	log.Info("Retrieving system configuration", "key", key)
 	value, err := r.systemRepo.Get(key)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("key '%s' not found", key)
+	if errors.Is(err, errors.ErrKeyNotFound) {
+		return "", err
 	}
 	if err != nil {
 		log.Error("Failed to retrieve system configuration", err, "key", key)

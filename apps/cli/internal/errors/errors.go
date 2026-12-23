@@ -47,4 +47,5 @@ var (
 	// Database Errors
 	ErrDatabaseConnection = New("database connection failed")
 	ErrQueryExecution     = New("query execution failed")
+	ErrKeyNotFound        = New("key not found")
 )
