@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,11 +68,24 @@ var _ = Describe("Init --force startup recovery", func() {
 			return cmd.CombinedOutput()
 		}
 
-		before := startupSnapshot(configTree)
+		// Contents only: Windows updates directory timestamps lazily.
+		contents := func() map[string]string {
+			files := map[string]string{}
+			Expect(filepath.WalkDir(configTree, func(path string, entry fs.DirEntry, err error) error {
+				if err != nil || entry.IsDir() {
+					return err
+				}
+				data, err := os.ReadFile(path)
+				files[path] = string(data)
+				return err
+			})).To(Succeed())
+			return files
+		}
+		before := contents()
 		output, err = runInit()
 		Expect(err).To(HaveOccurred())
 		Expect(string(output)).To(ContainSubstring("my-tool.yaml"))
-		Expect(startupSnapshot(configTree)).To(Equal(before))
+		Expect(contents()).To(Equal(before))
 
 		Expect(os.Remove(custom)).To(Succeed())
 		output, err = runInit()
