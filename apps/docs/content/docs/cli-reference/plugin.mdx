@@ -79,7 +79,7 @@ for plugin authors.
 
 ## Install and run
 
-`install <name>` downloads the current registry release for your operating system and architecture. Downloads require SHA-256 verification and valid executable metadata before replacing an existing plugin.
+`install <name>` downloads the current registry release for your operating system and architecture. Downloads require SHA-256 verification and valid executable metadata before replacing an existing plugin. `devex --dry-run plugin install <name>` shows the version, checksum and path without downloading.
 
 `run <name> <command> [args...]` requires an installed plugin speaking protocol v2 and a command advertised by its metadata (or the standard `describe` and `schema` commands). If the installed plugin uses an older protocol version, DevEx updates it from the registry when online; a plugin requiring a newer protocol version is refused until DevEx itself is upgraded. Place DevEx flags before `plugin run`, for example:
 
@@ -115,7 +115,7 @@ Select one or more installed names, or use `--all` to update every installed plu
 
 ## Remove
 
-`remove <name>` deletes the executable and its hidden `.devex-plugin-<name>.install.json` install record. Output names the commands that stop working. Package-manager plugins and `system-setup` are treated as critical because installation and setup workflows may depend on them. Their removal requires `--force`:
+`remove <name>` deletes the executable and its hidden `.devex-plugin-<name>.install.json` install record. `devex --dry-run plugin remove <name>` lists the files it would delete, and the install record only if it exists. Output names the commands that stop working. Package-manager plugins and `system-setup` are treated as critical because installation and setup workflows may depend on them. Their removal requires `--force`:
 
 ```bash
 devex plugin remove package-manager-apt --force

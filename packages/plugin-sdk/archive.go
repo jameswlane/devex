@@ -39,8 +39,8 @@ var (
 // ErrPluginNotInArchive is returned when an archive does not contain the expected plugin executable
 var ErrPluginNotInArchive = errors.New("plugin executable not found in archive")
 
-// pluginExecutableName returns the executable file name for a plugin on the given OS
-func pluginExecutableName(pluginName, goos string) string {
+// PluginExecutableName returns the executable file name for a plugin on the given OS.
+func PluginExecutableName(pluginName, goos string) string {
 	name := "devex-plugin-" + pluginName
 	if goos == "windows" {
 		name += ".exe"
@@ -116,7 +116,7 @@ func extractPluginExecutableTo(payload *os.File, out io.Writer, pluginName, goos
 	if _, err := payload.Seek(0, io.SeekStart); err != nil {
 		return format, err
 	}
-	want := pluginExecutableName(pluginName, goos)
+	want := PluginExecutableName(pluginName, goos)
 	switch format {
 	case PayloadFormatTarGz:
 		err = extractFromTarGz(payload, out, want)
