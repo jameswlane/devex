@@ -122,7 +122,6 @@ install:
       pre_install:
         - shell: sudo apt-get install software-properties-common
         - shell: sudo add-apt-repository ppa:neovim-ppa/stable
-        - shell: sudo apt-get update
     apt:
       packages: [neovim]
       options:

@@ -29,7 +29,6 @@ install:
             chmod a+r /etc/apt/keyrings/google-chrome.gpg
             printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main\n' \
               > /etc/apt/sources.list.d/google-chrome.list
-            apt-get update
     apt:
       packages: [google-chrome-stable]
       options:
