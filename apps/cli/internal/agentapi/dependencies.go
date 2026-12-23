@@ -16,16 +16,18 @@ import (
 // expandDependencies adds the catalog applications that the selected apps
 // declare in dependencies (transitively) and that are missing on this host,
 // each before the first app that needs it. Dependencies that name no catalog
-// app, are unsupported on this platform, are already present (tracked by
+// app, are unsupported on this platform, or are already present (tracked by
 // DevEx or with their command on PATH) are left out, so their hooks never run
-// again.
+// again. On headless Linux hosts, missing dependencies that require a
+// graphical desktop are skipped with a warning before channel resolution or
+// transitive expansion.
 // Selected apps keep their chosen channel and order, except that a selected
 // app another selected app depends on, or lists as a sandbox prerequisite,
 // moves before it, so paths that run the list in order (rollback batches)
 // install those first.
-func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prefs channels.Preferences, repo types.Repository) ([]types.CrossPlatformApp, error) {
+func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prefs channels.Preferences, repo types.Repository) ([]types.CrossPlatformApp, []string, error) {
 	if len(apps) == 0 {
-		return apps, nil
+		return apps, nil, nil
 	}
 	all := settings.GetAllApps()
 	catalog := make(map[string]types.CrossPlatformApp, len(all))
@@ -40,8 +42,10 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			selected[key] = app
 		}
 	}
+	headless := headlessLinux()
 	var (
 		expanded []types.CrossPlatformApp
+		warnings []string
 		failures []error
 	)
 	emitted := map[string]bool{}
@@ -74,6 +78,10 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			if dependencyPresent(repo, dependency, name) {
 				continue
 			}
+			if headless && dependency.RequiresGraphicalDesktop() {
+				warnings = append(warnings, HeadlessSkipMessage(dependency.Name))
+				continue
+			}
 			resolved, _, err := channels.ResolveForInstall(dependency, prefs, channels.InstalledChannelForApp(repo, dependency))
 			if err != nil {
 				failures = append(failures, fmt.Errorf("dependency %s of %s: %w", dependency.Name, app.Name, err))
@@ -97,9 +105,9 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 		visit(app)
 	}
 	if len(failures) > 0 {
-		return nil, errors.Join(failures...)
+		return nil, nil, errors.Join(failures...)
 	}
-	return expanded, nil
+	return expanded, warnings, nil
 }
 
 // dependencyPresent reports whether a dependency is already on this host:

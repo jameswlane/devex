@@ -183,6 +183,65 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		Expect(result.Warnings).To(Equal([]string{agentapi.HeadlessSkipMessage("GUI Helper")}))
 	})
 
+	It("does not add the dependencies or sandbox prerequisites of a graphical dependency skipped on a headless host (#713)", func() {
+		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))
+		gui := apt("GUI Helper", "gui-helper", "Runtime")
+		gui.DesktopEnvironments = []string{"graphical"}
+		gui.Install[0].SandboxPrerequisites = []string{"Box"}
+		agent := apt("Terminal Agent", "terminal-agent", "GUI Helper")
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Runtime", "runtime"), apt("Box", "box"), gui, agent)
+
+		result, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Terminal Agent"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(result.Apps)).To(Equal([]string{"Terminal Agent"}))
+		Expect(result.Warnings).To(Equal([]string{agentapi.HeadlessSkipMessage("GUI Helper")}))
+
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Terminal Agent"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"Terminal Agent"}))
+		Expect(plan.Warnings).To(ContainElement(agentapi.HeadlessSkipMessage("GUI Helper")))
+	})
+
+	It("still installs a dependency shared by a skipped graphical dependency and the terminal app (#713)", func() {
+		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))
+		gui := apt("GUI Helper", "gui-helper", "Shared")
+		gui.DesktopEnvironments = []string{"graphical"}
+		agent := apt("Terminal Agent", "terminal-agent", "GUI Helper", "Shared")
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Shared", "shared"), gui, agent)
+
+		result, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Terminal Agent"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(result.Apps)).To(Equal([]string{"Shared", "Terminal Agent"}))
+		Expect(result.Warnings).To(Equal([]string{agentapi.HeadlessSkipMessage("GUI Helper")}))
+	})
+
+	It("does not fail selection when a skipped graphical dependency has an unresolvable channel preference (#713)", func() {
+		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))
+		viper.Set("channels", map[string]string{"GUI Helper": "flatpak"})
+		gui := apt("GUI Helper", "gui-helper")
+		gui.DesktopEnvironments = []string{"graphical"}
+		agent := apt("Terminal Agent", "terminal-agent", "GUI Helper")
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, gui, agent)
+
+		result, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Terminal Agent"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(result.Apps)).To(Equal([]string{"Terminal Agent"}))
+		Expect(result.Warnings).To(Equal([]string{agentapi.HeadlessSkipMessage("GUI Helper")}))
+	})
+
+	It("plans a graphical dependency and its dependency when a graphical desktop is present (#713)", func() {
+		DeferCleanup(platform.SetGraphicalDesktopForTesting(true))
+		gui := apt("GUI Helper", "gui-helper", "Runtime")
+		gui.DesktopEnvironments = []string{"graphical"}
+		agent := apt("Terminal Agent", "terminal-agent", "GUI Helper")
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Runtime", "runtime"), gui, agent)
+
+		result, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Terminal Agent"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(result.Apps)).To(Equal([]string{"Runtime", "GUI Helper", "Terminal Agent"}))
+		Expect(result.Warnings).To(BeEmpty())
+	})
+
 	It("does not take the runtime of a multi-tool mise command for the app itself", func() {
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
 			types.CrossPlatformApp{Name: "Wrapped Agent", Category: "AI Coding Agents", Install: []types.InstallOption{{

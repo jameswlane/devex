@@ -169,6 +169,8 @@ var _ = Describe("Sandbox prerequisite selection expansion", func() {
 
 	It("skips a graphical sandbox prerequisite on a headless host with a skip message", func() {
 		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))
+		// Skipped before its channel resolves, so a bad preference can't fail the install.
+		viper.Set("channels", map[string]string{"GUI Helper": "flatpak"})
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
 			types.CrossPlatformApp{
 				Name: "GUI Helper", Category: "Dependency", DesktopEnvironments: []string{"graphical"},

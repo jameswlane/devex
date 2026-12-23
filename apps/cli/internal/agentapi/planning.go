@@ -134,8 +134,12 @@ func HeadlessSkipMessage(appName string) string {
 	return fmt.Sprintf("Skipped %s: needs a graphical desktop, and none was found (no DISPLAY/WAYLAND_DISPLAY session and no installed X11/Wayland sessions)", appName)
 }
 
+func headlessLinux() bool {
+	return types.CatalogOS() == "linux" && platform.IsHeadless()
+}
+
 func filterHeadlessApplications(apps []types.CrossPlatformApp) ([]types.CrossPlatformApp, []string) {
-	if types.CatalogOS() != "linux" || !platform.IsHeadless() {
+	if !headlessLinux() {
 		return apps, nil
 	}
 	filtered := make([]types.CrossPlatformApp, 0, len(apps))
@@ -160,35 +164,38 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 		return SelectionResult{Settings: s}, err
 	}
 	filtered, headlessWarnings := filterHeadlessApplications(apps)
-	// A graphical sandbox prerequisite is skipped on headless hosts too.
 	// Dependencies expand first, so an agent installed as a dependency also
-	// gets its sandbox prerequisites.
+	// gets its sandbox prerequisites. Both expansions skip graphical apps on
+	// headless Linux hosts before resolving or visiting them.
 	prereqPrefs := planChannelPreferences(r).WithoutExplicitChannel()
-	withDependencies, err := expandDependencies(filtered, s, prereqPrefs, r.Repo)
-	if err != nil {
-		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
-	}
-	// Prerequisites go first; order everything after its dependencies and
-	// sandbox prerequisites again, adding what the added apps need, until
-	// nothing new is added. Each round only grows the list, so it ends.
-	expanded := withDependencies
 	var prereqWarnings []string
-	for {
-		withPrerequisites, err := expandSandboxPrerequisites(expanded, s, prereqPrefs, r.Repo)
-		if err != nil {
-			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
-		}
-		withPrerequisites, skipped := filterHeadlessApplications(withPrerequisites)
-		ordered, err := expandDependencies(withPrerequisites, s, prereqPrefs, r.Repo)
-		if err != nil {
-			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
-		}
-		ordered, skippedDeps := filterHeadlessApplications(ordered)
-		for _, warning := range append(skipped, skippedDeps...) {
+	appendPrereqWarnings := func(warnings []string) {
+		for _, warning := range warnings {
 			if !slices.Contains(prereqWarnings, warning) {
 				prereqWarnings = append(prereqWarnings, warning)
 			}
 		}
+	}
+	withDependencies, depWarnings, err := expandDependencies(filtered, s, prereqPrefs, r.Repo)
+	if err != nil {
+		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
+	}
+	appendPrereqWarnings(depWarnings)
+	// Prerequisites go first; order everything after its dependencies and
+	// sandbox prerequisites again, adding what the added apps need, until
+	// nothing new is added. Each round only grows the list, so it ends.
+	expanded := withDependencies
+	for {
+		withPrerequisites, skipped, err := expandSandboxPrerequisites(expanded, s, prereqPrefs, r.Repo)
+		if err != nil {
+			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
+		}
+		appendPrereqWarnings(skipped)
+		ordered, skippedDeps, err := expandDependencies(withPrerequisites, s, prereqPrefs, r.Repo)
+		if err != nil {
+			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
+		}
+		appendPrereqWarnings(skippedDeps)
 		grew := len(ordered) > len(expanded)
 		expanded = ordered
 		if !grew {
@@ -305,12 +312,14 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 // expandSandboxPrerequisites puts the current-platform sandbox_prerequisites
 // of the selected apps first, in declaration order and deduplicated, followed by
 // the remaining apps in their selected order. Prerequisites are filtered to
-// catalog applications supported on this platform. The order depends only on
-// the set of selected apps' declarations, so resolving the expanded names again
-// (as MCP confirmation does) yields the same roots in the same order.
-func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prereqPrefs channels.Preferences, repo types.Repository) ([]types.CrossPlatformApp, error) {
+// catalog applications supported on this platform; on headless Linux hosts,
+// unrequested prerequisites that require a graphical desktop are skipped with
+// a warning before channel resolution. The order depends only on the set of
+// selected apps' declarations, so resolving the expanded names again (as MCP
+// confirmation does) yields the same roots in the same order.
+func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prereqPrefs channels.Preferences, repo types.Repository) ([]types.CrossPlatformApp, []string, error) {
 	if len(apps) == 0 {
-		return apps, nil
+		return apps, nil, nil
 	}
 	catalog := make(map[string]types.CrossPlatformApp)
 	for _, app := range settings.GetAllApps() {
@@ -321,8 +330,12 @@ func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.C
 	for _, app := range apps {
 		selected[normalizeInstallLookup(app.Name)] = app
 	}
-	var prerequisites []types.CrossPlatformApp
-	var failures []error
+	headless := headlessLinux()
+	var (
+		prerequisites []types.CrossPlatformApp
+		warnings      []string
+		failures      []error
+	)
 	isPrerequisite := map[string]bool{}
 	for _, app := range apps {
 		appKey := normalizeInstallLookup(app.Name)
@@ -338,6 +351,10 @@ func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.C
 			if chosen, requested := selected[key]; requested {
 				prerequisite = chosen
 			} else {
+				if headless && prerequisite.RequiresGraphicalDesktop() {
+					warnings = append(warnings, HeadlessSkipMessage(prerequisite.Name))
+					continue
+				}
 				resolved, _, err := channels.ResolveForInstall(prerequisite, prereqPrefs, channels.InstalledChannelForApp(repo, prerequisite))
 				if err != nil {
 					failures = append(failures, fmt.Errorf("sandbox prerequisite of %s: %w", app.Name, err))
@@ -350,10 +367,10 @@ func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.C
 		}
 	}
 	if len(failures) > 0 {
-		return nil, errors.Join(failures...)
+		return nil, nil, errors.Join(failures...)
 	}
 	if len(prerequisites) == 0 {
-		return apps, nil
+		return apps, warnings, nil
 	}
 	expanded := append([]types.CrossPlatformApp(nil), prerequisites...)
 	emitted := map[string]bool{}
@@ -365,7 +382,7 @@ func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.C
 		emitted[key] = true
 		expanded = append(expanded, app)
 	}
-	return expanded, nil
+	return expanded, warnings, nil
 }
 
 // PlanInstall has no installer, executor, filesystem writer, or network dependency.
