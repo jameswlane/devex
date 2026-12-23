@@ -1,6 +1,8 @@
 package security
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 
@@ -8,6 +10,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 )
 
@@ -608,6 +611,36 @@ var _ = Describe("SecurityConfig", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(config.Level).To(Equal(SecurityLevelPermissive))
 			Expect(config.WarnOnOverrides).To(BeFalse())
+		})
+
+		It("should load refreshed security.yaml from the in-memory overlay when the disk copy is stale", func() {
+			DeferCleanup(func() {
+				configoverlay.Set(nil)
+			})
+
+			systemConfigDir := devexpaths.ForHome(tempDir).Defaults()
+			Expect(os.MkdirAll(systemConfigDir, 0750)).To(Succeed())
+
+			stalePath := filepath.Join(systemConfigDir, "security.yaml")
+			staleBytes := []byte("level: 2\nwarn_on_overrides: false\n")
+			Expect(os.WriteFile(stalePath, staleBytes, 0600)).To(Succeed())
+
+			refreshedBytes := []byte("level: 0\nwarn_on_overrides: true\n")
+			sum := sha256.Sum256(staleBytes)
+			configoverlay.Set(map[string]configoverlay.File{
+				stalePath: {
+					Content:      refreshedBytes,
+					ReplacesHash: hex.EncodeToString(sum[:]),
+				},
+			})
+
+			loaded, err := LoadSecurityConfigFromDefaults(tempDir)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(loaded.Level).To(Equal(SecurityLevelStrict))
+			Expect(loaded.WarnOnOverrides).To(BeTrue())
+
+			// Disk file remains untouched.
+			Expect(os.ReadFile(stalePath)).To(Equal(staleBytes))
 		})
 	})
 })

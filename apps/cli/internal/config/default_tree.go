@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 )
 
 // ShippedManifestFile records SHA-256 digests of unmodified shipped files
@@ -35,34 +36,113 @@ func OverwriteDefaultConfig(configDir string) error {
 	return writeDefaultConfig(configDir, true)
 }
 
+type shippedChange struct {
+	relPath      string
+	content      []byte
+	info         fs.FileInfo
+	shippedHash  string
+	replacesHash string // "" means new file absent on disk
+}
+
 // RefreshShippedConfig updates existing, unmodified shipped files in configDir
 // whose tracked digest differs from the currently embedded content, and writes
 // shipped files that are new since the manifest was recorded. Deleted tracked
 // files and user-edited files are never touched.
 func RefreshShippedConfig(configDir string) ([]string, error) {
+	changes, manifest, planErr := planShippedRefresh(configDir)
+	if len(changes) == 0 {
+		return nil, planErr
+	}
+
+	var (
+		updated  []string
+		writeErr error
+	)
+	for _, change := range changes {
+		target := filepath.Join(configDir, filepath.FromSlash(change.relPath))
+		if change.replacesHash == "" {
+			if err := os.MkdirAll(filepath.Dir(target), 0750); err != nil {
+				writeErr = fmt.Errorf("create config directory %s: %w", filepath.Dir(target), err)
+				break
+			}
+		}
+		if err := os.WriteFile(target, change.content, 0600); err != nil {
+			writeErr = fmt.Errorf("write config file %s: %w", target, err)
+			break
+		}
+		manifest.Files[change.relPath] = change.shippedHash
+		updated = append(updated, change.relPath)
+	}
+
+	if len(updated) > 0 {
+		if manifestErr := writeShippedManifest(configDir, manifest); manifestErr != nil {
+			if writeErr != nil {
+				return updated, writeErr
+			}
+			if planErr != nil {
+				return updated, planErr
+			}
+			return updated, manifestErr
+		}
+	}
+	if writeErr != nil {
+		return updated, writeErr
+	}
+	if planErr != nil {
+		return updated, planErr
+	}
+	return updated, nil
+}
+
+// PreviewShippedConfig plans the same shipped configuration refresh as
+// RefreshShippedConfig and stages it in the in-memory overlay without writing
+// any files to disk.
+func PreviewShippedConfig(configDir string) ([]string, error) {
+	changes, _, planErr := planShippedRefresh(configDir)
+	if len(changes) == 0 {
+		configoverlay.Set(nil)
+		return nil, planErr
+	}
+
+	overlay := make(map[string]configoverlay.File, len(changes))
+	updated := make([]string, 0, len(changes))
+	for _, change := range changes {
+		target := filepath.Join(configDir, filepath.FromSlash(change.relPath))
+		overlay[target] = configoverlay.File{
+			Content:      change.content,
+			Info:         change.info,
+			ReplacesHash: change.replacesHash,
+		}
+		updated = append(updated, change.relPath)
+	}
+	configoverlay.Set(overlay)
+	return updated, planErr
+}
+
+func planShippedRefresh(configDir string) ([]shippedChange, shippedManifest, error) {
 	if configDir == "" {
-		return nil, nil
+		return nil, shippedManifest{}, nil
 	}
 	info, err := os.Stat(configDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, shippedManifest{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("inspect config directory %s: %w", configDir, err)
+		return nil, shippedManifest{}, fmt.Errorf("inspect config directory %s: %w", configDir, err)
 	}
 	if !info.IsDir() {
-		return nil, nil
+		return nil, shippedManifest{}, nil
 	}
 
 	manifest, exists, err := readShippedManifest(configDir)
 	if err != nil {
-		return nil, err
+		return nil, shippedManifest{}, err
 	}
 	if !exists {
-		return nil, nil
+		return nil, shippedManifest{}, nil
 	}
 
-	var updated []string
+	var changes []shippedChange
 	walkErr := fs.WalkDir(shipconfig.Files, ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return fmt.Errorf("walk embedded config %s: %w", path, walkErr)
@@ -76,6 +156,10 @@ func RefreshShippedConfig(configDir string) ([]string, error) {
 		if err != nil {
 			return fmt.Errorf("read embedded config %s: %w", path, err)
 		}
+		fileInfo, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("inspect embedded config %s: %w", path, err)
+		}
 		shippedHash := sha256Hex(shipped)
 		target := filepath.Join(configDir, filepath.FromSlash(path))
 		if !tracked {
@@ -85,14 +169,12 @@ func RefreshShippedConfig(configDir string) ([]string, error) {
 			if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
 				return nil
 			}
-			if err := os.MkdirAll(filepath.Dir(target), 0750); err != nil {
-				return fmt.Errorf("create config directory %s: %w", filepath.Dir(target), err)
-			}
-			if err := os.WriteFile(target, shipped, 0600); err != nil {
-				return fmt.Errorf("write config file %s: %w", target, err)
-			}
-			manifest.Files[path] = shippedHash
-			updated = append(updated, path)
+			changes = append(changes, shippedChange{
+				relPath:     path,
+				content:     shipped,
+				info:        fileInfo,
+				shippedHash: shippedHash,
+			})
 			return nil
 		}
 		if recordedHash == "" {
@@ -114,26 +196,17 @@ func RefreshShippedConfig(configDir string) ([]string, error) {
 			return nil
 		}
 
-		if err := os.WriteFile(target, shipped, 0600); err != nil {
-			return fmt.Errorf("write config file %s: %w", target, err)
-		}
-		manifest.Files[path] = shippedHash
-		updated = append(updated, path)
+		changes = append(changes, shippedChange{
+			relPath:      path,
+			content:      shipped,
+			info:         fileInfo,
+			shippedHash:  shippedHash,
+			replacesHash: recordedHash,
+		})
 		return nil
 	})
 
-	if len(updated) > 0 {
-		if manifestErr := writeShippedManifest(configDir, manifest); manifestErr != nil {
-			if walkErr != nil {
-				return updated, walkErr
-			}
-			return updated, manifestErr
-		}
-	}
-	if walkErr != nil {
-		return updated, walkErr
-	}
-	return updated, nil
+	return changes, manifest, walkErr
 }
 
 func writeDefaultConfig(configDir string, force bool) error {

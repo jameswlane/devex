@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"gopkg.in/yaml.v3"
 )
@@ -52,7 +53,7 @@ var removedAppTopKeys = map[string]bool{
 func (v *ConfigValidator) validateEffectiveDirectory(dir string, sources map[string]string) error {
 	for _, name := range CrossPlatformFiles {
 		path := filepath.Join(dir, name)
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if _, err := configoverlay.Stat(path); os.IsNotExist(err) {
 			continue
 		}
 		schema := reflect.TypeOf(CrossPlatformSettings{})
@@ -123,7 +124,7 @@ func (v *ConfigValidator) validateEffectiveDirectory(dir string, sources map[str
 // validateSchema checks YAML keys against the actual decoded type rather than
 // maintaining a second hand-written list of allowed fields.
 func (v *ConfigValidator) validateSchema(path string, schema reflect.Type) *yaml.Node {
-	info, err := os.Stat(path)
+	info, err := configoverlay.Stat(path)
 	if err != nil {
 		v.addError(path, "", "Cannot inspect configuration", err)
 		return nil
@@ -132,7 +133,7 @@ func (v *ConfigValidator) validateSchema(path string, schema reflect.Type) *yaml
 		v.addError(path, "", "Configuration exceeds maximum size", nil)
 		return nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := configoverlay.ReadFile(path)
 	if err != nil {
 		v.addError(path, "", "Cannot read configuration", err)
 		return nil

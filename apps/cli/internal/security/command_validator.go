@@ -11,6 +11,8 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 )
 
 // SecurityLevel defines how strict command validation should be
@@ -465,7 +467,7 @@ func (cv *CommandValidator) GetSecurityLevel() SecurityLevel {
 
 // LoadSecurityConfig loads security configuration from YAML file
 func LoadSecurityConfig(configPath string) (*SecurityConfig, error) {
-	data, err := os.ReadFile(configPath)
+	data, err := configoverlay.ReadFile(configPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			// Return default config if file doesn't exist
@@ -500,15 +502,16 @@ func LoadSecurityConfig(configPath string) (*SecurityConfig, error) {
 
 // LoadSecurityConfigFromDefaults loads security config from standard locations
 func LoadSecurityConfigFromDefaults(homeDir string) (*SecurityConfig, error) {
+	paths := devexpaths.ForHome(homeDir)
 	// Try user override first
-	userConfigPath := devexpaths.ForHome(homeDir).ReadPath(filepath.Join(devexpaths.ForHome(homeDir).Config, "security.yaml"))
-	if _, err := os.Stat(userConfigPath); err == nil {
+	userConfigPath := paths.ReadPath(filepath.Join(paths.Config, "security.yaml"))
+	if _, err := configoverlay.Stat(userConfigPath); err == nil {
 		return LoadSecurityConfig(userConfigPath)
 	}
 
 	// Try system default
-	systemConfigPath := filepath.Join(devexpaths.ForHome(homeDir).Defaults(), "security.yaml")
-	if _, err := os.Stat(systemConfigPath); err == nil {
+	systemConfigPath := filepath.Join(paths.ReadPath(paths.Defaults()), "security.yaml")
+	if _, err := configoverlay.Stat(systemConfigPath); err == nil {
 		return LoadSecurityConfig(systemConfigPath)
 	}
 

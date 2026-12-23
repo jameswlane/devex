@@ -12,7 +12,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
+
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 )
 
 // Inputs are the confirmed local files of an install.
@@ -52,11 +53,11 @@ func Digest(data []byte) string {
 
 // Fingerprint returns the fingerprint of the regular file at path, or Missing.
 func Fingerprint(path string) string {
-	info, err := os.Stat(path)
+	info, err := configoverlay.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return Missing
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- fingerprinting a configured source path, read-only
+	data, err := configoverlay.ReadFile(path)
 	if err != nil {
 		return Missing
 	}
@@ -65,7 +66,7 @@ func Fingerprint(path string) string {
 
 // MarkerPresent reports whether path is an existing regular file.
 func MarkerPresent(path string) bool {
-	info, err := os.Stat(path)
+	info, err := configoverlay.Stat(path)
 	return err == nil && info.Mode().IsRegular()
 }
 

@@ -8,12 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 )
 
 type manifestDoc struct {
@@ -264,6 +267,175 @@ var _ = Describe("Shipped default configuration tree and manifest", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.ReadFile(newTarget)).To(Equal(shipped))
 			Expect(readManifest(configDir).Files).To(HaveKeyWithValue(newRelPath, testSHA256Hex(shipped)))
+		})
+	})
+
+	Describe("PreviewShippedConfig", func() {
+		const (
+			editedRelPath  = "applications/development/git.yaml"
+			deletedRelPath = "applications/development/curl.yaml"
+			newRelPath     = "applications/development/bubblewrap.yaml"
+			absentDirRel   = "applications/browsers"
+		)
+
+		BeforeEach(func() {
+			DeferCleanup(func() {
+				configoverlay.Set(nil)
+			})
+		})
+
+		snapshotDir := func(root string) map[string][]byte {
+			snap := map[string][]byte{}
+			err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if entry.IsDir() {
+					return nil
+				}
+				rel, err := filepath.Rel(root, path)
+				if err != nil {
+					return err
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				snap[filepath.ToSlash(rel)] = data
+				return nil
+			})
+			Expect(err).NotTo(HaveOccurred())
+			return snap
+		}
+
+		setupMixedUpgradeTree := func(home string) string {
+			dir := (&config.CrossPlatformSettings{HomeDir: home}).GetConfigDir()
+			Expect(config.WriteDefaultConfig(dir)).To(Succeed())
+
+			// 1. Stale unedited file (tracked hash matches disk).
+			staleTarget := filepath.Join(dir, filepath.FromSlash(relPath))
+			staleContent := []byte("name: Build Essential\ndescription: Previous shipped version\ncategory: Development Tools\ninstall:\n  - provider: apt\n    apt:\n      packages:\n        - build-essential\n")
+			staleHash := testSHA256Hex(staleContent)
+			Expect(os.WriteFile(staleTarget, staleContent, 0600)).To(Succeed())
+
+			// 2. Edited file (disk hash differs from manifest).
+			editedTarget := filepath.Join(dir, filepath.FromSlash(editedRelPath))
+			editedContent := []byte("name: git\ndescription: User edited git\ncategory: development\ninstall:\n  - provider: apt\n    apt:\n      packages:\n        - git\n")
+			Expect(os.WriteFile(editedTarget, editedContent, 0600)).To(Succeed())
+
+			// 3. Deleted tracked file (absent on disk, still tracked in manifest).
+			deletedTarget := filepath.Join(dir, filepath.FromSlash(deletedRelPath))
+			Expect(os.Remove(deletedTarget)).To(Succeed())
+
+			// 4. New shipped file in an existing directory (absent on disk and manifest).
+			newTarget := filepath.Join(dir, filepath.FromSlash(newRelPath))
+			Expect(os.Remove(newTarget)).To(Succeed())
+
+			// 5. New shipped files whose subdirectory is completely absent on disk.
+			Expect(os.RemoveAll(filepath.Join(dir, filepath.FromSlash(absentDirRel)))).To(Succeed())
+
+			manifest := readManifest(dir)
+			manifest.Files[relPath] = staleHash
+			manifest.Files[editedRelPath] = "1111111111111111111111111111111111111111111111111111111111111111"
+			manifest.Files[deletedRelPath] = "2222222222222222222222222222222222222222222222222222222222222222"
+			delete(manifest.Files, newRelPath)
+			for key := range manifest.Files {
+				if strings.HasPrefix(key, absentDirRel+"/") {
+					delete(manifest.Files, key)
+				}
+			}
+			writeManifest(dir, manifest)
+
+			return dir
+		}
+
+		It("loads the exact same applications as RefreshShippedConfig without modifying disk", func() {
+			previewHome := GinkgoT().TempDir()
+			realHome := GinkgoT().TempDir()
+
+			testhelper.SetProfileEnv(GinkgoT(), previewHome)
+			previewDir := setupMixedUpgradeTree(previewHome)
+			beforePreview := snapshotDir(previewDir)
+
+			previewUpdated, err := config.PreviewShippedConfig(previewDir)
+			Expect(err).NotTo(HaveOccurred())
+			previewSettings, err := config.LoadCrossPlatformSettings(previewHome)
+			Expect(err).NotTo(HaveOccurred())
+
+			// Preview must not touch any file or the manifest on disk.
+			Expect(snapshotDir(previewDir)).To(Equal(beforePreview))
+
+			// Clear overlay before running the real refresh on an identical tree.
+			configoverlay.Set(nil)
+
+			testhelper.SetProfileEnv(GinkgoT(), realHome)
+			realDir := setupMixedUpgradeTree(realHome)
+
+			realUpdated, err := config.RefreshShippedConfig(realDir)
+			Expect(err).NotTo(HaveOccurred())
+			realSettings, err := config.LoadCrossPlatformSettings(realHome)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(previewUpdated).To(Equal(realUpdated))
+			Expect(previewSettings.GetAllApps()).To(Equal(realSettings.GetAllApps()))
+
+			// Spot-check each case explicitly.
+			gitApp, err := previewSettings.GetApplicationByName("git")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gitApp.Description).To(Equal("User edited git"))
+
+			_, err = previewSettings.GetApplicationByName("curl")
+			Expect(err).To(HaveOccurred())
+
+			_, err = previewSettings.GetApplicationByName("bubblewrap")
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = previewSettings.GetApplicationByName("google-chrome")
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("loads newly shipped files when the entire applications directory is absent on disk", func() {
+			setupMissingAppsDir := func(home string) string {
+				dir := (&config.CrossPlatformSettings{HomeDir: home}).GetConfigDir()
+				Expect(config.WriteDefaultConfig(dir)).To(Succeed())
+				Expect(os.RemoveAll(filepath.Join(dir, "applications"))).To(Succeed())
+				manifest := readManifest(dir)
+				for key := range manifest.Files {
+					if strings.HasPrefix(key, "applications/") {
+						delete(manifest.Files, key)
+					}
+				}
+				writeManifest(dir, manifest)
+				return dir
+			}
+
+			previewHome := GinkgoT().TempDir()
+			realHome := GinkgoT().TempDir()
+
+			testhelper.SetProfileEnv(GinkgoT(), previewHome)
+			previewDir := setupMissingAppsDir(previewHome)
+			beforePreview := snapshotDir(previewDir)
+
+			previewUpdated, err := config.PreviewShippedConfig(previewDir)
+			Expect(err).NotTo(HaveOccurred())
+			previewSettings, err := config.LoadCrossPlatformSettings(previewHome)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(filepath.Join(previewDir, "applications")).NotTo(BeADirectory())
+			Expect(snapshotDir(previewDir)).To(Equal(beforePreview))
+
+			configoverlay.Set(nil)
+
+			testhelper.SetProfileEnv(GinkgoT(), realHome)
+			realDir := setupMissingAppsDir(realHome)
+
+			realUpdated, err := config.RefreshShippedConfig(realDir)
+			Expect(err).NotTo(HaveOccurred())
+			realSettings, err := config.LoadCrossPlatformSettings(realHome)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(previewUpdated).To(Equal(realUpdated))
+			Expect(previewSettings.GetAllApps()).To(Equal(realSettings.GetAllApps()))
 		})
 	})
 })

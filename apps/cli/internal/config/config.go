@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/fs"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -1091,7 +1092,7 @@ func sanitizeFilenameForKey(filename string) string {
 // Centralizes file loading logic and provides consistent error handling
 func loadYamlFileToViper(filePath string) (*viper.Viper, error) {
 	// Check file size before reading for DoS prevention
-	fileInfo, err := os.Stat(filePath)
+	fileInfo, err := configoverlay.Stat(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to stat file %s: %w", filePath, err)
 	}
@@ -1100,7 +1101,7 @@ func loadYamlFileToViper(filePath string) (*viper.Viper, error) {
 		return nil, fmt.Errorf("file %s exceeds maximum size limit (%d bytes)", filePath, maxFileSize)
 	}
 
-	content, err := os.ReadFile(filePath)
+	content, err := configoverlay.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file %s: %w", filePath, err)
 	}
