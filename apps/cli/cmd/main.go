@@ -56,9 +56,10 @@ func main() {
 		handleError("resolving directories", err)
 		return
 	}
-	// Validation must remain usable with malformed settings and must not create
-	// databases, migrate files or initialize installation state before reporting.
-	if configurationValidationCommand(os.Args[1:]) || presentationCommand(os.Args[1:]) || agentSkillInstallCommand(os.Args[1:]) || agentSkillsCommand(os.Args[1:]) || agentInitCommand(os.Args[1:]) || agentSandboxCommand(os.Args[1:]) || agentDoctorCommand(os.Args[1:]) || agentLoginCommand(os.Args[1:]) {
+	// Validation, rejected command lines, presentation routes and offline agent
+	// commands must not create databases, logs, migrate files or initialize
+	// installation state before reporting.
+	if rejectedCommand(os.Args[1:]) || configurationValidationCommand(os.Args[1:]) || presentationCommand(os.Args[1:]) || agentSkillInstallCommand(os.Args[1:]) || agentSkillsCommand(os.Args[1:]) || agentInitCommand(os.Args[1:]) || agentSandboxCommand(os.Args[1:]) || agentDoctorCommand(os.Args[1:]) || agentLoginCommand(os.Args[1:]) {
 		if presentationCommand(os.Args[1:]) {
 			if err := migrateLegacy(ctx, dirs, true, os.Args[1:], os.Stderr); err != nil {
 				handleError("checking legacy files", err)
@@ -291,29 +292,10 @@ func startupDryRun(args []string) bool {
 
 // explicitDryRun reads --dry-run as Cobra parses it, so a flag value such as
 // --template --dry-run=false is not taken for the flag, and falls back to
-// DEVEX_DRY_RUN. Unresolved or unparsable command lines are scanned up to --. set is false
-// when neither is given.
+// DEVEX_DRY_RUN. set is false when neither is given.
 func explicitDryRun(args []string) (dry, set bool) {
-	if route := resolveStartupRoute(args); route.resolved && !route.flagsInvalid {
-		if route.flagSet("dry-run") {
-			return route.flagTrue("dry-run"), true
-		}
-	} else {
-		for _, arg := range args {
-			if arg == "--" {
-				break
-			}
-			if arg == "--dry-run" {
-				dry, set = true, true
-			}
-			if strings.HasPrefix(arg, "--dry-run=") {
-				dry, _ = strconv.ParseBool(strings.TrimPrefix(arg, "--dry-run="))
-				set = true
-			}
-		}
-		if set {
-			return dry, true
-		}
+	if route := resolveStartupRoute(args); route.flagSet("dry-run") {
+		return route.flagTrue("dry-run"), true
 	}
 	if value, ok := os.LookupEnv("DEVEX_DRY_RUN"); ok && value != "" {
 		dry, _ = strconv.ParseBool(value)
@@ -429,21 +411,29 @@ func presentationCommand(args []string) bool {
 	return resolveStartupRoute(args).presentation()
 }
 
+// rejectedCommand identifies command lines Cobra will reject before execution
+// (unknown commands or flags, invalid arguments) so they fail without creating
+// logs or a datastore.
+func rejectedCommand(args []string) bool {
+	return resolveStartupRoute(args).rejected()
+}
+
 // startupRoute is the command and flags Cobra resolves for a command line. It
 // is computed before runtime initialization with Cobra's own command tree and
 // flag definitions, so every flag, including value-taking global flags such as
 // --install-concurrency 1 before the command, is parsed exactly as it is at
 // execution and cannot be mistaken for a command name.
 type startupRoute struct {
-	// resolved is false when Cobra cannot resolve the command or parse its
-	// flags; execution then fails with Cobra's own error.
+	// resolved is false when Cobra cannot resolve the command; execution then
+	// fails with Cobra's own error.
 	resolved bool
 	// path holds the command names below the root, such as [mcp serve].
 	path  []string
 	flags *pflag.FlagSet
-	// flagsInvalid is set when the command resolves but its flags do not
-	// parse; flags is then empty and execution fails with Cobra's flag error.
-	flagsInvalid bool
+	// invalid is set when the command resolves but its flags do not parse or
+	// its arguments fail validation, as an unknown command fails the root's;
+	// flags is then empty and execution fails with Cobra's own error.
+	invalid bool
 	// completion is set for Cobra's hidden shell-completion commands, which
 	// Cobra adds only while executing.
 	completion bool
@@ -485,22 +475,33 @@ func computeStartupRoute(args []string) startupRoute {
 	// Parse what Find leaves after the command path, as Cobra does at
 	// execution, so the remaining positional arguments can be validated.
 	path := strings.Fields(cmd.CommandPath())
+	// Parsed flags are dropped from a rejected line: Cobra fails before acting
+	// on any of them.
+	rejected := startupRoute{resolved: true, invalid: true, path: path[1:], flags: pflag.NewFlagSet(path[0], pflag.ContinueOnError)}
 	if err := cmd.ParseFlags(rest); err != nil {
-		// Keep the command path so read-only routes still skip runtime
-		// startup before Cobra reports the flag error. Partially parsed flags
-		// are dropped: Cobra fails before acting on any of them.
-		return startupRoute{resolved: true, flagsInvalid: true, path: path[1:], flags: pflag.NewFlagSet(path[0], pflag.ContinueOnError)}
+		return rejected
 	}
 	route := startupRoute{resolved: true, path: path[1:], flags: cmd.Flags()}
-	// Unknown commands fail the root's argument check, which Cobra runs after
-	// flag parsing and after printing help or the version; other commands keep
-	// their route until execution.
-	if !cmd.HasParent() && !route.helpRequested() {
-		if err := cmd.ValidateArgs(cmd.Flags().Args()); err != nil {
-			return startupRoute{}
+	// Validate positional arguments just as Cobra's execute does, after flag
+	// parsing and unless help or version was requested. For commands with
+	// DisableFlagParsing (such as plugin run), pass the unparsed rest slice so
+	// the command's own validator parses its flags.
+	if !route.helpRequested() {
+		posArgs := cmd.Flags().Args()
+		if cmd.DisableFlagParsing {
+			posArgs = rest
+		}
+		if err := cmd.ValidateArgs(posArgs); err != nil {
+			return rejected
 		}
 	}
 	return route
+}
+
+// rejected reports whether Cobra will reject the command line before executing
+// it due to an unknown command, invalid flags or invalid positional arguments.
+func (r startupRoute) rejected() bool {
+	return !r.resolved || r.invalid
 }
 
 // is reports whether the route is exactly the given command path.
