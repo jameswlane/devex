@@ -58,12 +58,12 @@ var _ = Describe("Elevated plugin storage symlink safety", func() {
 	})
 	It("refuses a symlinked installed binary before attempting ownership changes", func() {
 		Expect(d.PrepareInstallDirectory()).To(Succeed())
-		Expect(os.Symlink(outside, filepath.Join(pluginDir, pluginExecutableName("example", runtime.GOOS)))).To(Succeed())
+		Expect(os.Symlink(outside, filepath.Join(pluginDir, PluginExecutableName("example", runtime.GOOS)))).To(Succeed())
 		Expect(d.downloadAndVerifyPlugin(context.Background(), "example", "1", binary)).To(MatchError(ContainSubstring("symlinked plugin storage path")))
 	})
 	It("refuses a linked destination in the local plugin installer", func() {
 		Expect(d.PrepareInstallDirectory()).To(Succeed())
-		name := pluginExecutableName("example", runtime.GOOS)
+		name := PluginExecutableName("example", runtime.GOOS)
 		Expect(os.Symlink(outside, filepath.Join(pluginDir, name))).To(Succeed())
 		source := filepath.Join(home, "source")
 		Expect(os.WriteFile(source, payload, 0600)).To(Succeed())

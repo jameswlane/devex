@@ -1169,7 +1169,7 @@ func (b *PluginBootstrap) handleInstallPlugin(cmd *cobra.Command, args []string)
 		if err != nil {
 			return fmt.Errorf("preview install plugin %s: %w", args[0], err)
 		}
-		path := filepath.Join(b.manager.GetPluginDir(), "devex-plugin-"+args[0])
+		path := filepath.Join(b.manager.GetPluginDir(), sdk.PluginExecutableName(args[0], runtime.GOOS))
 		cmd.Printf("Would install %s %s\nChecksum: %s\nPath: %s\n", args[0], version, checksum, path)
 		return nil
 	}
@@ -1305,7 +1305,11 @@ func (b *PluginBootstrap) handleRemovePlugin(cmd *cobra.Command, args []string) 
 	}
 	if viper.GetBool("dry-run") {
 		recordPath := filepath.Join(b.manager.GetPluginDir(), ".devex-plugin-"+args[0]+".install.json")
-		cmd.Printf("Would remove %s\nBinary: %s\nInstall record: %s\nCommands that would stop working: %s\n", args[0], metadata.Path, recordPath, affected)
+		cmd.Printf("Would remove %s\nBinary: %s\n", args[0], metadata.Path)
+		if _, err := os.Lstat(recordPath); !errors.Is(err, os.ErrNotExist) {
+			cmd.Printf("Install record: %s\n", recordPath)
+		}
+		cmd.Printf("Commands that would stop working: %s\n", affected)
 		return nil
 	}
 	// Root confines cleanup to the plugin directory, including sidecar paths.

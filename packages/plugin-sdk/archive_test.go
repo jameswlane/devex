@@ -139,6 +139,17 @@ var _ = Describe("Plugin payload extraction", func() {
 	})
 })
 
+var _ = Describe("PluginExecutableName", func() {
+	DescribeTable("returns the executable name for the target OS",
+		func(goos, want string) {
+			Expect(sdk.PluginExecutableName("x", goos)).To(Equal(want))
+		},
+		Entry("windows", "windows", "devex-plugin-x.exe"),
+		Entry("linux", "linux", "devex-plugin-x"),
+		Entry("darwin", "darwin", "devex-plugin-x"),
+	)
+})
+
 var _ = Describe("Downloading plugins from the registry", func() {
 	var (
 		pluginDir     string
