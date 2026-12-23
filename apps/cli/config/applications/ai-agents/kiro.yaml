@@ -7,7 +7,7 @@ default: false
 desktop_environments:
   - graphical
 hooks:
-  # platform_requirements pick the package by architecture only, so a
+  # platforms entries pick the package by architecture only, so a
   # Debian testing host (no VERSION_ID) still resolves its arm64 package;
   # this guard enforces the releases: Ubuntu 24.04+, Debian 13+ or Linux
   # Mint 22+.

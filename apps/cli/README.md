@@ -253,19 +253,39 @@ lefthook run plugin-test [plugin-name]
 
 ## 📚 Configuration Examples
 
-### Application Configuration (`~/.devex/applications.yaml`)
+### Application Configuration (`~/.config/devex/config/applications/development/vscode.yaml`)
 ```yaml
-applications:
-  - name: "Visual Studio Code"
-    description: "Modern code editor"
-    categories: ["development", "editors"]
-    linux:
-      apt:
-        package: "code"
-        repository: "https://packages.microsoft.com/repos/code"
-    macos:
-      brew:
-        cask: "visual-studio-code"
+name: Visual Studio Code
+description: Source-code editor developed by Microsoft
+category: Development Tools
+role: desktop-apps
+default: false
+verify:
+  binary: code
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [code]
+      sources:
+        - name: vscode
+          uri: https://packages.microsoft.com/repos/code
+          suites: [stable]
+          components: [main]
+          key_url: https://packages.microsoft.com/keys/microsoft.asc
+          key_fingerprint: BC528686B50D79E339D3721CEB3E94ADBE1229CF
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [visual-studio-code]
+      cask: true
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Microsoft.VisualStudioCode]
 ```
 
 ### System Configuration (`~/.devex/system.yaml`)

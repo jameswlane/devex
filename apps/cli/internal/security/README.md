@@ -155,24 +155,26 @@ Commands that are validated based on:
 ### Application YAML Example
 
 ```yaml
-applications:
-  development:
-    - name: custom-dev-tool
-      description: 'Custom development tool'
-      linux:
-        install_method: 'custom'
-        install_command: 'custom-installer --setup'
-        pre_install:
-          - command: 'setup-dependencies'
-          - shell: 'export PATH=$PATH:/opt/custom'
-        post_install:
-          - command: 'configure-tool --init'
+# applications/development/custom-dev-tool.yaml
+name: custom-dev-tool
+description: Custom development tool
+category: Development Tools
+install:
+  - provider: script
+    platforms: [linux]
+    hooks:
+      pre_install:
+        - shell: setup-dependencies
+      post_install:
+        - shell: configure-tool --init
+    script:
+      options:
+        command: custom-installer --setup
 ```
 
-The validator automatically extracts and whitelists:
-- `custom-installer` (from install_command)
-- `setup-dependencies` (from pre_install)
-- `configure-tool` (from post_install)
+The `shell` hooks and `script.options.command` all pass through the command
+policy before they run. Naming a command in an application definition does not
+whitelist it: a rejected command stops the install and names the application.
 
 ### User Configuration
 

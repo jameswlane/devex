@@ -561,26 +561,31 @@ Both add and remove commands modify your configuration files:
 
 ### File Modifications
 
-<Tabs items={['applications.yaml', 'environment.yaml', 'Backup System']}>
-  <Tab value="applications.yaml">
+<Tabs items={['Applications', 'environment.yaml', 'Backup System']}>
+  <Tab value="Applications">
     ```yaml
-    # Before: ~/.devex/applications.yaml
-    applications:
-      development:
-        - name: git
-        - name: docker
-    
-    # After: devex add vscode
-    applications:
-      development:
-        - name: git
-        - name: docker
-        - name: vscode
-          description: 'Lightweight code editor'
-          category: 'Development Tools'
-          default: false
-          added_date: '2024-08-17T14:30:00Z'
-          added_by: 'user'
+    # applications/utilities/ripgrep.yaml
+    name: ripgrep
+    description: Recursively search directories for a regex pattern
+    category: Utilities
+    role: system-packages
+    default: true
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        official: true
+        apt:
+          packages: [ripgrep]
+      - provider: brew
+        platforms: [macos]
+        official: true
+        brew:
+          packages: [ripgrep]
+      - provider: winget
+        platforms: [windows]
+        official: true
+        winget:
+          packages: [BurntSushi.ripgrep.MSVC]
     ```
   </Tab>
   

@@ -153,16 +153,25 @@ yamllint ~/.devex/applications.yaml
 ```
 
 **Example fixes**:
-```yaml
+```text
 # Wrong
-categories:
-development:
-- name: code
+name: git
+install:
+- provider: apt
+apt:
+packages: [git]
+```
 
+```yaml
 # Correct
-categories:
-  development:
-    - name: code
+name: git
+description: A distributed version control system
+category: Dependency
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [git]
 ```
 
 #### Configuration Not Loading

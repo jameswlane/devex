@@ -113,21 +113,30 @@ curl -I https://get.devex.sh/install
 
 ```yaml
 # ✅ Good: Pin specific versions
-applications:
-  development:
-    - name: node
-      version: "20.11.0"  # Pin to specific LTS version
-      description: "Node.js JavaScript runtime"
-      
-    - name: docker
-      version: "24.0.7"   # Pin to known stable version
-      description: "Container platform"
+name: Node.js
+description: Node.js JavaScript runtime
+category: Programming Languages
+role: runtimes
+install:
+  - provider: mise
+    mise:
+      tools:
+        - tool: node
+          version: "20.11.0"  # Pin to specific LTS version
+```
 
+```yaml
 # ❌ Bad: Using 'latest' versions
-applications:
-  development:
-    - name: node
-      version: "latest"   # Unpredictable, potential security risk
+name: Node.js
+description: Node.js JavaScript runtime
+category: Programming Languages
+role: runtimes
+install:
+  - provider: mise
+    mise:
+      tools:
+        - tool: node
+          version: latest     # Unpredictable, potential security risk
 ```
 
 **Validate Input Sources:**

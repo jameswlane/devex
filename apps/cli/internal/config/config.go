@@ -1022,52 +1022,6 @@ func (s *CrossPlatformSettings) GetCommandValidator() (*security.CommandValidato
 	return security.NewCommandValidatorWithConfig(securityConfig.Level, securityConfig).WithOrgPolicy(orgPolicy), nil
 }
 
-// ValidateApplicationsConfig validates a legacy applications configuration map
-// This function is maintained for backward compatibility with existing tests
-func ValidateApplicationsConfig(configMap map[string]interface{}) error {
-	if configMap == nil {
-		return fmt.Errorf("configuration map is nil")
-	}
-
-	// Basic validation for legacy format
-	if len(configMap) == 0 {
-		return fmt.Errorf("configuration map is empty")
-	}
-
-	// Check for applications section
-	applications, exists := configMap["applications"]
-	if !exists {
-		return fmt.Errorf("missing required section: applications")
-	}
-
-	// Verify applications is a map (handle both string and interface{} keys from YAML)
-	var appsMap map[string]interface{}
-	switch v := applications.(type) {
-	case map[string]interface{}:
-		appsMap = v
-	case map[interface{}]interface{}:
-		// Convert interface{} keys to string keys
-		appsMap = make(map[string]interface{})
-		for k, val := range v {
-			if keyStr, ok := k.(string); ok {
-				appsMap[keyStr] = val
-			}
-		}
-	default:
-		return fmt.Errorf("applications section must be a map")
-	}
-
-	// Check for required subsections
-	requiredSections := []string{"databases"}
-	for _, section := range requiredSections {
-		if _, exists := appsMap[section]; !exists {
-			return fmt.Errorf("missing required section: applications.%s", section)
-		}
-	}
-
-	return nil
-}
-
 // Security and validation utility functions
 
 // filenameValidationRegex matches valid configuration filenames

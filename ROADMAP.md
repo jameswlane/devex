@@ -117,13 +117,20 @@ Based on implementation complexity and market share, platforms are prioritized a
 
 ### Implementation Requirements
 ```yaml
-# Example macOS app configuration
-macos:
-  install_method: "brew"
-  install_command: "visual-studio-code"
-  brew_cask: true
-  post_install:
-    - command: "defaults write com.microsoft.VSCode ApplePressAndHoldEnabled -bool false"
+# Example macOS app configuration (applications/development/vscode.yaml)
+name: Visual Studio Code
+description: Source-code editor developed by Microsoft
+category: Development Tools
+install:
+  - provider: brew
+    platforms: [macos]
+    official: true
+    hooks:
+      post_install:
+        - shell: defaults write com.microsoft.VSCode ApplePressAndHoldEnabled -bool false
+    brew:
+      packages: [visual-studio-code]
+      cask: true
 ```
 
 ---
@@ -159,17 +166,21 @@ macos:
 
 ### Implementation Requirements
 ```yaml
-# Example Windows app configuration
-windows:
-  install_method: "winget"
-  install_command: "Microsoft.VisualStudioCode"
-  alternatives:
-    - install_method: "chocolatey"
-      install_command: "vscode"
-  post_install:
-    - registry_key: "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
-      value_name: "ShowFileExtensions"
-      value: 1
+# Example Windows app configuration (applications/development/vscode.yaml)
+# Planned providers such as Chocolatey and Scoop will be added as additional entries in install:.
+# Registry changes, such as showing file extensions in Explorer, are planned too.
+name: Visual Studio Code
+description: Source-code editor developed by Microsoft
+category: Development Tools
+install:
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Microsoft.VisualStudioCode]
+      options:
+        flags: [--scope=user]
+        uninstall_command: Microsoft.VisualStudioCode
 ```
 
 ---

@@ -412,16 +412,20 @@ brew update      # macOS
 
 ### Custom Installation Order
 
-Setup automatically determines the optimal installation order based on dependencies, but you can influence this:
+Setup determines installation order from `depends_on` declarations on each application definition:
 
 ```yaml
-# In your applications.yaml
-applications:
-  development:
-    - name: docker
-      priority: 1  # Install first
-    - name: node
-      priority: 2  # Install after docker
+# applications/development-tools/ctop.yaml
+name: ctop
+description: Top-like view of container metrics
+category: Development Tools
+depends_on:
+  - docker  # Installed before ctop
+install:
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [ctop]
 ```
 
 ### Platform-Specific Behavior

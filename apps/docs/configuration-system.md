@@ -94,17 +94,18 @@ install:
 ### Programming Language Configuration
 
 ```yaml
-# config/environments/programming-languages/node.yaml
+# config/environments/programming-languages/node.js.yaml
 name: Node.js
 description: Node.js runtime
 category: Programming Languages
+role: runtimes
 default: false
 install:
   - provider: mise
     mise:
-      packages: [node@latest]
-      options:
-        uninstall_command: node
+      tools:
+        - tool: node
+          version: lts
 ```
 
 ### System Configuration
