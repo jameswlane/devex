@@ -3,10 +3,10 @@ package repository
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/errors"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -29,7 +29,7 @@ func (r *systemRepository) Get(key string) (string, error) {
 	var value string
 	err := row.Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("key '%s' not found", key)
+		return "", fmt.Errorf("%w: %s", errors.ErrKeyNotFound, key)
 	}
 	if err != nil {
 		return "", fmt.Errorf("failed to query system configuration: %w", err)
