@@ -58,14 +58,14 @@ func hasSchedulingBarrier(apps []types.CrossPlatformApp) bool {
 }
 
 // InRunDependencies maps each app to the apps in the run it depends on (app
-// or option level, matched by name or install command).
+// or option level), as types.InRunDependencies resolves them.
 func InRunDependencies(allApps []types.CrossPlatformApp) map[string][]string {
 	_, inRunDeps := inRunDependencyMap(allApps)
 	return inRunDeps
 }
 
-// inRunDependencyMap resolves each app's in-run dependencies (app-level and
-// selected-option-level) to canonical app names in allApps.
+// inRunDependencyMap returns the names conflicts match in allApps (app names
+// and selected install commands) and each app's in-run dependencies.
 func inRunDependencyMap(allApps []types.CrossPlatformApp) (runNames map[string]string, inRunDeps map[string][]string) {
 	runNames = make(map[string]string, len(allApps)*2)
 	for _, app := range allApps {
@@ -81,22 +81,7 @@ func inRunDependencyMap(allApps []types.CrossPlatformApp) (runNames map[string]s
 			}
 		}
 	}
-	inRunDeps = make(map[string][]string, len(allApps))
-	for _, app := range allApps {
-		opt := app.SelectedOption()
-		seenDep := make(map[string]bool)
-		addDeps := func(deps []string) {
-			for _, dep := range deps {
-				if target, ok := runNames[strings.ToLower(strings.TrimSpace(dep))]; ok && target != app.Name && !seenDep[target] {
-					seenDep[target] = true
-					inRunDeps[app.Name] = append(inRunDeps[app.Name], target)
-				}
-			}
-		}
-		addDeps(app.DependsOn)
-		addDeps(opt.DependsOn)
-	}
-	return runNames, inRunDeps
+	return runNames, types.InRunDependencies(allApps)
 }
 
 // providerBatchEligibility partitions provider candidates into apps eligible

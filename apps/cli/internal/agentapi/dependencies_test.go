@@ -212,4 +212,60 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(appNames(apps)).To(Equal([]string{"amux"}))
 	})
+
+	It("schedules against the app selection resolved, not another app in the run that shares its command (#810)", func() {
+		root := apt("Root", "root", "Middle")
+		root.Install = append(root.Install, types.InstallOption{
+			ID: "alt", Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"shared"}},
+		})
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt("Owner", "shared"), apt("Middle", "middle", "shared"), root)
+		onPath("shared")
+
+		snapshot, err := agentapi.ResolveExecution(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Root"}}, agentapi.ExecutionPolicy{}, agentapi.ExecutionTrust{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snapshot.RootNames()).To(Equal([]string{"Middle", "Root"}))
+		// Owner is on the host, so Middle waits for nothing; waiting for Root,
+		// which depends on Middle, would be a cycle.
+		Expect(types.InRunDependencies(snapshot.Roots)).To(Equal(map[string][]string{"Root": {"Middle"}}))
+	})
+
+	Context("when a dependency names a non-default channel's command (#810)", func() {
+		BeforeEach(func() {
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+				types.CrossPlatformApp{
+					Name:     "GitHub CLI Alt",
+					Category: "Dependency",
+					Install: []types.InstallOption{
+						{
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							Config:    map[string]any{"packages": []string{"gh-default"}},
+						},
+						{
+							ID:        "alt",
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							Config:    map[string]any{"packages": []string{"gh-alt"}},
+						},
+					},
+				},
+				apt("Alt Consumer", "alt-consumer", "gh-alt"),
+			)
+		})
+
+		It("expands the dependency and orders it before its dependent in PlanInstall (#810)", func() {
+			Expect(selectNames(nil, "Alt Consumer")).To(Equal([]string{"GitHub CLI Alt", "Alt Consumer"}))
+			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Alt Consumer"}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.DependencyOrder).To(Equal([]string{"GitHub CLI Alt", "Alt Consumer"}))
+		})
+
+		It("leaves the dependency out when the declared command is already on PATH (#810)", func() {
+			onPath("gh-alt")
+			Expect(selectNames(nil, "Alt Consumer")).To(Equal([]string{"Alt Consumer"}))
+			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Alt Consumer"}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.DependencyOrder).To(Equal([]string{"Alt Consumer"}))
+		})
+	})
 })

@@ -824,4 +824,21 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 			Expect(si.batch.batchInstalled).To(SatisfyAll(HaveKey("one"), HaveKey("two"), Not(HaveKey("three")), Not(HaveKey("four"))))
 		})
 	})
+
+	It("keeps in-run dependencies when a dependency resolves to a channel with a different command (#810)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		dep, err := types.CrossPlatformApp{
+			Name: "GitHub CLI",
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gh"}}},
+				{ID: "alt", Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"github-cli"}}},
+			},
+		}.WithChannel("alt")
+		Expect(err).NotTo(HaveOccurred())
+		consumer := providerApp("Claude Squad", "apt", "claude-squad")
+		consumer.DependsOn = []string{"gh"}
+		Expect(InRunDependencies([]types.CrossPlatformApp{consumer, dep})).To(Equal(map[string][]string{
+			"Claude Squad": {"GitHub CLI"},
+		}))
+	})
 })
