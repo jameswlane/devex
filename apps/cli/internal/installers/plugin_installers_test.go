@@ -817,6 +817,20 @@ var _ = Describe("List refresh settings on the plain InstallApp path (#841)", fu
 		Expect(got).To(Equal(map[string]any{"update": true, "skip_update": false}))
 	})
 
+	It("does not force a refresh when a rollback reinstalls a hooked apt app without its hooks", func() {
+		app := types.AppConfig{
+			BaseConfig:     types.BaseConfig{Name: "vendor-app"},
+			InstallMethod:  "apt",
+			ProviderConfig: map[string]any{"packages": []string{"vendor-pkg"}},
+			PreInstall:     []types.InstallCommand{{Scope: "user", Shell: "add-vendor-repo"}},
+		}
+		Expect(ReinstallPackage(context.Background(), app, nil)).To(Succeed())
+
+		Expect(hookRuns).To(Equal(0))
+		Expect(executor.calls).To(Equal(1))
+		Expect(executor.req.Settings).To(BeEmpty())
+	})
+
 	It("still sends skip_update: true for an apt app without pre_install hooks", func() {
 		app := types.AppConfig{
 			BaseConfig:     types.BaseConfig{Name: "plain-app"},

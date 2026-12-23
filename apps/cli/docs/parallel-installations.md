@@ -46,8 +46,9 @@ even if the run already refreshed the lists or they are younger than
 `lists_max_age`, because a hook may add a repository; hooks do not need to run
 `apt-get update` themselves. Config files,
 themes and post-install hooks still run in each app's own lifecycle afterward.
-If the preparation call fails without results, DevEx sends no `skip_update` and
-each APT app installs on its own using the plugin's normal refresh rule.
+If the preparation call fails without results, DevEx sends no
+`skip_update: true` and each APT app installs on its own. Apps without
+`pre_install` hooks then use the plugin's normal refresh rule.
 Mise and Flatpak batching remain disabled when any app in the run has hooks,
 dependencies, conflicts, config files, or themes.
 

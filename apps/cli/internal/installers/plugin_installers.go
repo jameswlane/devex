@@ -1011,8 +1011,7 @@ func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.
 	log.Info("Executing installer", "method", app.InstallMethod)
 	if plugin, ok := installer.(*PluginBasedInstaller); ok {
 		if plugin.UsesStructuredItem(ctx, app.ProviderConfig) {
-			itemCtx := withPreInstallHooks(WithItemScope(ctx, app.InstallScope), len(app.PreInstall) > 0)
-			return plugin.InstallItem(itemCtx, app.Name, app.ProviderConfig)
+			return plugin.InstallItem(WithItemScope(ctx, app.InstallScope), app.Name, app.ProviderConfig)
 		}
 		if len(app.Packages) > 0 || len(app.Options) > 0 {
 			return plugin.InstallPackages(WithItemScope(ctx, app.InstallScope), app.InstallCommand, app.Packages, app.Options)
@@ -1039,10 +1038,9 @@ func itemScope(ctx context.Context) string {
 
 type preInstallHooksKey struct{}
 
-func withPreInstallHooks(ctx context.Context, present bool) context.Context {
-	if !present {
-		return ctx
-	}
+// withPreInstallHooks marks ctx after an app's pre_install hooks ran, so its
+// install refreshes the package lists.
+func withPreInstallHooks(ctx context.Context) context.Context {
 	return context.WithValue(ctx, preInstallHooksKey{}, true)
 }
 
@@ -1212,6 +1210,9 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 	// Execute pre-install commands
 	if err := state.AuditStep(ctx, "pre-install", len(app.PreInstall) > 0, func() error { return runInstallCommands(ctx, app.PreInstall, policy) }); err != nil {
 		return fmt.Errorf("failed to execute pre-install commands: %w", err)
+	}
+	if len(app.PreInstall) > 0 {
+		ctx = withPreInstallHooks(ctx)
 	}
 
 	// Execute the actual install command

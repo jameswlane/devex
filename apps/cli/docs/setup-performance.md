@@ -31,8 +31,8 @@ with `pre_install` hooks gets its own `apt-get update` (`update: true`,
 `skip_update: false`) after its hooks and before its install, even if the run
 already refreshed the lists or they are younger than `lists_max_age`, because a
 hook may add a repository; hooks do not need to run `apt-get update` themselves.
-If preparation fails without results, DevEx omits
-`skip_update` and each app installs individually. Config files, themes, and
+If preparation fails without results, DevEx sends no
+`skip_update: true` and each app installs individually. Config files, themes, and
 post-install hooks do not block APT batching; they run in each app's own
 lifecycle after the batch. Mise and Flatpak batching keep the run-wide barrier
 check for dependencies, pre-install hooks, conflicts, config files, and themes.
