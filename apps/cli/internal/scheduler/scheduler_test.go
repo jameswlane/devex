@@ -114,6 +114,23 @@ var _ = Describe("Scheduling", func() {
 		Expect(scheduler.Run(context.Background(), tasks, 3)).To(Succeed())
 		Expect(order[len(order)-1]).To(Equal("Claude Squad"))
 	})
+	It("keeps dependency edges when a dependency resolves to a channel with a different command (#810)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		dep, err := types.CrossPlatformApp{
+			Name: "GitHub CLI",
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gh"}}},
+				{ID: "alt", Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"github-cli"}}},
+			},
+		}.WithChannel("alt")
+		Expect(err).NotTo(HaveOccurred())
+		apps := []types.CrossPlatformApp{
+			{Name: "Claude Squad", DependsOn: []string{"gh"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"claude-squad"}}}}},
+			dep,
+		}
+		tasks := scheduler.Applications(apps, func(context.Context, int, types.CrossPlatformApp) error { return nil })
+		Expect(tasks[0].DependsOn).To(Equal([]string{"GitHub CLI"}))
+	})
 })
 
 var _ = BeforeSuite(func() { DeferCleanup(testhelper.PinFirstPartyProviders()) })

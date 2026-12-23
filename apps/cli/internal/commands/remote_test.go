@@ -357,7 +357,10 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 		confirmed := confirm(settings, "git")
 		Expect(install(settings, "git", "--non-interactive", "--expect-plan", confirmed)).To(Succeed())
 		// The missing dependency base is a root too, installed first (#721).
-		Expect(installed).To(Equal([]types.CrossPlatformApp{base, git}))
+		// Selection records what each root's dependencies resolved to (#810).
+		wantBase, wantGit := base, git
+		wantBase.DependencyApps, wantGit.DependencyApps = []string{}, []string{"base"}
+		Expect(installed).To(Equal([]types.CrossPlatformApp{wantBase, wantGit}))
 		Expect(output.String()).To(ContainSubstring("installed git"))
 	})
 
@@ -530,6 +533,7 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 		Expect(install(withTool, "tool", "--non-interactive", "--expect-plan", confirmed)).To(Succeed())
 		Expect(output.String()).To(ContainSubstring("Rollback enabled"))
 		Expect(output.String()).To(ContainSubstring("Lifecycle run:"))
+		tool.DependencyApps = []string{}
 		Expect(installed).To(Equal([]types.CrossPlatformApp{tool}))
 	})
 

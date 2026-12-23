@@ -406,7 +406,6 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 	for _, app := range apps {
 		byName[normalizeInstallLookup(app.Name)] = app
 	}
-	aliases := dependencyAliases(append(s.GetAllApps(), apps...))
 	visited := map[string]bool{}
 	checkedPluginSettings := map[string]bool{}
 	var visit func(types.CrossPlatformApp) error
@@ -432,8 +431,8 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 			}
 		}
 		deps := append([]string{}, opt.DependsOn...)
-		for _, dep := range deps {
-			if dependency, ok := byName[aliases[normalizeInstallLookup(dep)]]; ok {
+		for _, name := range app.DependencyApps {
+			if dependency, ok := byName[normalizeInstallLookup(name)]; ok {
 				if err := visit(dependency); err != nil {
 					return err
 				}

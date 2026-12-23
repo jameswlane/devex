@@ -127,7 +127,10 @@ func ResolveExecution(ctx context.Context, s config.CrossPlatformSettings, r Pla
 		Security    *security.SecurityConfig
 		Inputs      execinputs.Inputs
 		Plugins     map[string]map[string]any
-	}{roots, plan, definitions, policy, trust, securityConfig, inputs, merged.Plugins})
+		// Another catalog app can change which root a dependency names, and
+		// so what waits for what, without changing the roots or the plan.
+		Dependencies map[string][]string
+	}{roots, plan, definitions, policy, trust, securityConfig, inputs, merged.Plugins, types.InRunDependencies(roots)})
 	if err != nil {
 		return ExecutionSnapshot{Plan: plan}, APIError(fmt.Errorf("encode the plan digest: %w", err))
 	}

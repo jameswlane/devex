@@ -7,6 +7,7 @@ import (
 	"os/user"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -395,6 +396,11 @@ type CrossPlatformApp struct {
 	// persisted installed definitions preserve the installed channel while
 	// keeping Install in catalog order.
 	SelectedOptionID string `mapstructure:"-" yaml:"-" json:"selected_option_id,omitempty"`
+
+	// DependencyApps names the catalog applications install selection resolved
+	// this app's dependencies to, whether or not they are part of the run. It
+	// is nil until selection resolves them; see InRunDependencies.
+	DependencyApps []string `mapstructure:"-" yaml:"-" json:"-"`
 }
 
 var catalogPlatform = sync.OnceValue(platform.DetectPlatform)
@@ -654,6 +660,7 @@ func (app CrossPlatformApp) Clone() CrossPlatformApp {
 	cloned.ConfigFiles = append([]ConfigFile(nil), app.ConfigFiles...)
 	cloned.Themes = append([]Theme(nil), app.Themes...)
 	cloned.SandboxPrerequisites = append([]string(nil), app.SandboxPrerequisites...)
+	cloned.DependencyApps = slices.Clone(app.DependencyApps)
 	if app.Install != nil {
 		cloned.Install = make([]InstallOption, len(app.Install))
 		for i, opt := range app.Install {

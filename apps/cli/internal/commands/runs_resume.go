@@ -45,10 +45,13 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 			_ = store.Close()
 
 			apps := make([]types.CrossPlatformApp, 0, len(run.ApplicationNames))
+			// Resolve dependencies against the whole catalog, as selection did.
+			aliases := types.DependencyAliases(settings.GetAllApps())
 			for _, name := range run.ApplicationNames {
 				found := false
 				for _, app := range settings.GetAllApps() {
 					if app.Name == name {
+						app.DependencyApps = types.DependencyTargets(app, aliases)
 						apps = append(apps, app)
 						found = true
 						break

@@ -2,6 +2,9 @@ package agentapi_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -92,6 +95,27 @@ var _ = Describe("Plan digests", func() {
 		Entry("the dependency order changes", func(app *types.CrossPlatformApp) { app.DependsOn = []string{"lib", "base"} }),
 	)
 
+	It("changes when another catalog app takes over a dependency between the same roots (#810)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		bin := GinkgoT().TempDir()
+		shim := "shared"
+		if runtime.GOOS == "windows" {
+			shim += ".cmd"
+		}
+		Expect(os.WriteFile(filepath.Join(bin, shim), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin)
+		lib := multiOS("lib")
+		lib.Install = append(lib.Install, types.InstallOption{ID: "alt", Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"shared"}}})
+		app := multiOS("app", "shared")
+		policy := agentapi.ExecutionPolicy{InstallConcurrency: 4}
+		waits := resolve([]types.CrossPlatformApp{lib, app}, []string{"lib", "app"}, policy)
+		owner := multiOS("owner")
+		owner.Install[0].Config = map[string]any{"packages": []string{"shared"}}
+		free := resolve([]types.CrossPlatformApp{lib, app, owner}, []string{"lib", "app"}, policy)
+		Expect(free.Plan).To(Equal(waits.Plan))
+		Expect(free.Digest).NotTo(Equal(waits.Digest))
+	})
+
 	It("runs the roots in the planned order, dependencies first", func() {
 		// The missing dependency base installs first, and lib moves before
 		// app, which depends on it (#721).
@@ -117,7 +141,12 @@ var _ = Describe("Plan digests", func() {
 	It("returns the selected roots and merged settings it was computed from", func() {
 		snapshot := resolve(base(), []string{"APP"}, agentapi.ExecutionPolicy{InstallConcurrency: 1})
 		// Missing catalog dependencies are roots too, installed first (#721).
-		Expect(snapshot.Roots).To(Equal(base()))
+		roots := base()
+		for i := range roots {
+			// Selection records what each root's dependencies resolved to (#810).
+			roots[i].DependencyApps = append([]string{}, roots[i].DependsOn...)
+		}
+		Expect(snapshot.Roots).To(Equal(roots))
 		Expect(snapshot.Settings.GetAllApps()).To(ContainElement(base()[0]))
 	})
 

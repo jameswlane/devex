@@ -13,24 +13,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// dependencyAliases maps every name a dependency may use for a catalog app,
-// its name or its install command, to the app's lookup key.
-func dependencyAliases(apps []types.CrossPlatformApp) map[string]string {
-	aliases := map[string]string{}
-	for _, app := range apps {
-		key := normalizeInstallLookup(app.Name)
-		aliases[key] = key
-	}
-	for _, app := range apps {
-		if command := normalizeInstallLookup(app.SelectedOption().InstallCommand()); command != "" {
-			if _, taken := aliases[command]; !taken {
-				aliases[command] = normalizeInstallLookup(app.Name)
-			}
-		}
-	}
-	return aliases
-}
-
 // expandDependencies adds the catalog applications that the selected apps
 // declare in dependencies (transitively) and that are missing on this host,
 // each before the first app that needs it. Dependencies that name no catalog
@@ -50,7 +32,7 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 	for _, app := range all {
 		catalog[normalizeInstallLookup(app.Name)] = app
 	}
-	aliases := dependencyAliases(append(all, apps...))
+	aliases := types.DependencyAliases(append(all, apps...))
 	selected := make(map[string]types.CrossPlatformApp, len(apps))
 	for _, app := range apps {
 		key := normalizeInstallLookup(app.Name)
@@ -73,7 +55,11 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 		visiting[key] = true
 		opt := app.SelectedOption()
 		for _, name := range opt.DependsOn {
-			depKey := aliases[normalizeInstallLookup(name)]
+			depName, ok := aliases[normalizeInstallLookup(name)]
+			if !ok {
+				continue
+			}
+			depKey := normalizeInstallLookup(depName)
 			if depKey == "" || depKey == key || emitted[depKey] || visiting[depKey] {
 				continue
 			}
@@ -85,7 +71,7 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			if !ok || !dependency.IsSupported() {
 				continue
 			}
-			if dependencyPresent(repo, dependency) {
+			if dependencyPresent(repo, dependency, name) {
 				continue
 			}
 			resolved, _, err := channels.ResolveForInstall(dependency, prefs, channels.InstalledChannelForApp(repo, dependency))
@@ -104,6 +90,7 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 		}
 		delete(visiting, key)
 		emitted[key] = true
+		app.DependencyApps = types.DependencyTargets(app, aliases)
 		expanded = append(expanded, app)
 	}
 	for _, app := range apps {
@@ -116,8 +103,9 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 }
 
 // dependencyPresent reports whether a dependency is already on this host:
-// DevEx tracks it, or its declared binary or command is found.
-func dependencyPresent(repo types.Repository, app types.CrossPlatformApp) bool {
+// DevEx tracks it, or its declared binary, command, or declared dependency
+// identifier is found.
+func dependencyPresent(repo types.Repository, app types.CrossPlatformApp, declared string) bool {
 	// A dependency whose last install failed partway (a post-install hook,
 	// say) runs again, even though its binary may already be there.
 	if repo != nil && tui.LifecycleUnfinished(repo, app.Name) {
@@ -132,7 +120,7 @@ func dependencyPresent(repo types.Repository, app types.CrossPlatformApp) bool {
 	if presence.BinaryInstalled(opt) {
 		return true
 	}
-	for _, command := range dependencyCommands(app.Name, opt) {
+	for _, command := range dependencyCommands(app.Name, opt, declared) {
 		if _, err := exec.LookPath(command); err == nil {
 			return true
 		}
@@ -141,9 +129,10 @@ func dependencyPresent(repo types.Repository, app types.CrossPlatformApp) bool {
 }
 
 // dependencyCommands returns the executable names an app most likely
-// provides: its name (git, tmux, mise) and its single-package install
-// command (gh for GitHub CLI).
-func dependencyCommands(name string, opt types.InstallOption) []string {
+// provides: its name (git, tmux, mise), its single-package install
+// command (gh for GitHub CLI), and the dependency name declared by the
+// dependent.
+func dependencyCommands(name string, opt types.InstallOption, declared string) []string {
 	var commands []string
 	add := func(command string) {
 		command = strings.TrimSpace(command)
@@ -161,5 +150,6 @@ func dependencyCommands(name string, opt types.InstallOption) []string {
 	if fields := strings.Fields(opt.InstallCommand()); len(fields) == 1 {
 		add(fields[0])
 	}
+	add(declared)
 	return commands
 }

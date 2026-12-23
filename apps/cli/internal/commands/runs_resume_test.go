@@ -86,6 +86,34 @@ var _ = Describe("Run resume command", func() {
 		Expect(runs[1].ResumeOf).To(Equal(run.ID))
 		Expect(runs[1].Status).To(Equal(state.RunStatusSucceeded))
 	})
+	It("schedules resumed apps against the full catalog, not only the apps in the run (#810)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		option := func(command string) types.InstallOption {
+			return types.InstallOption{Provider: "script", Config: map[string]any{"options": map[string]any{"command": command}}}
+		}
+		// Middle needs Owner, which is outside the run. Root shares Owner's
+		// command and needs Middle, so matching inside the run is a cycle.
+		owner := types.CrossPlatformApp{Name: "Owner", Install: []types.InstallOption{option("shared")}}
+		middle := types.CrossPlatformApp{Name: "Middle", DependsOn: []string{"shared"}, Install: []types.InstallOption{option("middle")}}
+		root := types.CrossPlatformApp{Name: "Root", DependsOn: []string{"Middle"}, Install: []types.InstallOption{option("shared")}}
+		settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{owner, middle, root}}
+		run, err := state.StartApplicationRun(context.Background(), []types.CrossPlatformApp{middle, root}, settings)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.Finish(context.Background(), context.Canceled)).To(Succeed())
+		oldPrepare, oldInstall := prepareApplicationInstallers, installApplication
+		DeferCleanup(func() { prepareApplicationInstallers = oldPrepare; installApplication = oldInstall })
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+		var installed []string
+		installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			installed = append(installed, app.Name)
+			return nil
+		}
+		cmd := newRunsResumeCmd(mocks.NewMockRepository(), settings, nil)
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetArgs([]string{run.ID})
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(installed).To(Equal([]string{"Middle", "Root"}))
+	})
 	It("rejects inherited dry-run before opening state or executing work", func() {
 		viper.Set("dry-run", true)
 		cmd := newRunsResumeCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)
