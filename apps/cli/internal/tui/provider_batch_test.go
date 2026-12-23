@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"sync"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -19,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -841,4 +844,101 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 			"Claude Squad": {"GitHub CLI"},
 		}))
 	})
+
+	It("forces an apt list refresh after a pre_install hook instead of sending skip_update (#841)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+			Architecture:     "amd64",
+		}))
+		DeferCleanup(providers.PinForTesting(providers.Provider{
+			Name:         "apt",
+			Plugin:       "package-manager-apt",
+			Platforms:    []string{providers.Linux},
+			CatalogKnown: true,
+			Catalog:      sdk.CatalogPolicy{Structured: true, RefreshLists: true},
+		}))
+
+		var (
+			mu     sync.Mutex
+			events []string
+		)
+		recordEvent := func(ev string) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		}
+
+		homeDir := GinkgoT().TempDir()
+		origResolver, origAdapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
+		DeferCleanup(func() {
+			sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = origResolver, origAdapter
+		})
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			return sdk.PrivilegeResolver{
+				CurrentUser: func() (*user.User, error) {
+					return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: homeDir}, nil
+				},
+				LookupUser: func(string) (*user.User, error) {
+					return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: homeDir}, nil
+				},
+				Getenv: func(string) string { return "" },
+			}
+		}
+		sdk.DefaultPrivilegeAdapter = privilegeAdapterFunc(func(_ context.Context, _ sdk.ExecutionPlan, _ sdk.OperationIO) error {
+			recordEvent("pre_install:vendor-app")
+			return nil
+		})
+
+		baseHandler := handler
+		handler = func(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			recordEvent(fmt.Sprintf("%s:%v", req.Command, reqItemIDs(req)))
+			return baseHandler(ctx, provider, req)
+		}
+
+		plainApp := providerApp("jq", "apt", "jq")
+		hookedApp := providerApp("vendor-app", "apt", "vendor-pkg")
+		hookedApp.Install[0].Hooks.PreInstall = []types.InstallCommand{{Scope: "user", Shell: "add-vendor-repo"}}
+
+		si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{HomeDir: homeDir})
+		defer si.cancel()
+		Expect(si.InstallApps(context.Background(), []types.CrossPlatformApp{plainApp, hookedApp}, config.CrossPlatformSettings{HomeDir: homeDir})).To(Succeed())
+
+		Expect(recorded).To(HaveLen(4))
+		Expect(recorded[0].req.Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(recorded[1].req.Command).To(Equal(sdk.CommandAddRepository))
+		Expect(reqItemIDs(recorded[1].req)).To(Equal([]string{"jq", "vendor-app"}))
+
+		// First app's combined install sends skip_update: true (no update).
+		Expect(recorded[2].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(reqItemIDs(recorded[2].req)).To(Equal([]string{"jq"}))
+		var combinedSettings map[string]any
+		Expect(json.Unmarshal(recorded[2].req.Settings, &combinedSettings)).To(Succeed())
+		Expect(combinedSettings).To(Equal(map[string]any{"skip_update": true}))
+
+		// Second app's per-app install sends update: true and skip_update: false.
+		Expect(recorded[3].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(reqItemIDs(recorded[3].req)).To(Equal([]string{"vendor-app"}))
+		var hookedSettings map[string]any
+		Expect(json.Unmarshal(recorded[3].req.Settings, &hookedSettings)).To(Succeed())
+		Expect(hookedSettings).To(Equal(map[string]any{"update": true, "skip_update": false}))
+
+		// The pre_install hook ran after the up-front add-repository refresh and before vendor-app's install.
+		Expect(events).To(Equal([]string{
+			"is-installed:[jq vendor-app]",
+			"add-repository:[jq vendor-app]",
+			"install:[jq]",
+			"pre_install:vendor-app",
+			"install:[vendor-app]",
+		}))
+	})
 })
+
+type privilegeAdapterFunc func(context.Context, sdk.ExecutionPlan, sdk.OperationIO) error
+
+func (f privilegeAdapterFunc) Run(ctx context.Context, plan sdk.ExecutionPlan, io sdk.OperationIO) error {
+	return f(ctx, plan, io)
+}
