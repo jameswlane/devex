@@ -85,6 +85,16 @@ var _ = Describe("Installation audit persistence", func() {
 		}
 		Expect(string(data)).To(ContainSubstring("[REDACTED"))
 	})
+	It("does not redact short flag-like secret environment values in unlabeled audit text", func() {
+		GinkgoT().Setenv("GITHUB_TOKEN", "1")
+		GinkgoT().Setenv("API_SECRET", "true")
+		GinkgoT().Setenv("DEPLOY_TOKEN", "ghp_a1b2c3d4e5f6g7h8i9j0")
+		RecordApprovalDecision("sha256:plan", "alice", "acme@2026.11.1", fmt.Errorf("failed with ghp_a1b2c3d4e5f6g7h8i9j0 token=1 step 1 enabled=true"))
+		events := read()
+		Expect(events).To(HaveLen(1))
+		Expect(events[0].PolicyID).To(Equal("acme@2026.11.1"))
+		Expect(events[0].Error).To(Equal("failed with [REDACTED] token=[REDACTED] step 1 enabled=true"))
+	})
 	It("records cancellation even though the caller context can no longer perform I/O", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		ctx, done := BeginApplication(ctx, "editor", "tui", "plan")
