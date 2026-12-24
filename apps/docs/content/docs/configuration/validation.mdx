@@ -20,11 +20,18 @@ Optional absent tiers are valid.
 ## Modes and severity
 
 Normal mode reports unknown schema keys as warnings. Strict mode promotes those
-keys to errors. Both modes reject malformed YAML, invalid application structures,
-unknown install providers, and cycles or conflicts between known applications. Errors cause
-a nonzero exit; mutations stop before destination files, backups or undo state
-are written. Import prepares an isolated candidate configuration first. The
-`--validate=false` flag is retained for compatibility; candidate semantic
+keys to errors. An unknown key directly in an `install` entry (alongside
+`provider` and `platforms`, including a section named after another provider)
+is an error in both modes. So are most keys from the old application format at
+the top level of an application, such as `install_method` or `dependencies`. Keys
+nested deeper in an `install` entry, such as under `hooks`,
+`system_requirements`, or `config_files`, follow the general rule; for
+plugin-owned sections, see [Sections plugins own](#sections-plugins-own).
+Both modes reject malformed YAML, invalid application structures, unknown
+install providers, and cycles or conflicts between known applications. Errors
+cause a nonzero exit; mutations stop before destination files, backups or undo
+state are written. Import prepares an isolated candidate configuration first.
+The `--validate=false` flag is retained for compatibility; candidate semantic
 validation always runs.
 
 Init and add use normal mode, as does ordinary loading. Warnings do not block
