@@ -91,14 +91,15 @@ func (m *SetupModel) installPlan() []planItem {
 	for i := range plan {
 		plan[i] = m.withPluginStep(plan[i])
 	}
+	plan = m.resolvePlanDependencies(plan)
 	return m.orderByDependencies(plan)
 }
 
 // orderByDependencies places each item after the planned items its
 // dependencies name: it visits items in plan order and each item's
-// dependencies in the order they are declared. Dependencies resolve by app
-// name or install command, as batching and automated setup's failure check
-// resolve them. Automated setup installs in this order.
+// dependencies in the order they are declared. Dependencies resolve against
+// the full catalog by app name or install command, as batching and automated
+// setup's failure check resolve them. Automated setup installs in this order.
 func (m *SetupModel) orderByDependencies(plan []planItem) []planItem {
 	inRunDeps := tui.InRunDependencies(planApps(plan))
 	index := make(map[string]int, len(plan))

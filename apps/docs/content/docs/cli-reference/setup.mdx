@@ -412,7 +412,7 @@ brew update      # macOS
 
 ### Custom Installation Order
 
-Setup determines installation order from `depends_on` declarations on each application definition:
+Setup determines installation order from `depends_on` declarations on each application definition. Entries are matched against the full catalog by application name or package identifier, and setup orders only applications that are in the plan:
 
 ```yaml
 # applications/development-tools/ctop.yaml

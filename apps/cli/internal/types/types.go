@@ -397,9 +397,9 @@ type CrossPlatformApp struct {
 	// keeping Install in catalog order.
 	SelectedOptionID string `mapstructure:"-" yaml:"-" json:"selected_option_id,omitempty"`
 
-	// DependencyApps names the catalog applications install selection resolved
-	// this app's dependencies to, whether or not they are part of the run. It
-	// is nil until selection resolves them; see InRunDependencies.
+	// DependencyApps names the catalog applications install selection or setup
+	// planning resolved this app's dependencies to, whether or not they are
+	// part of the run. It is nil until resolved; see InRunDependencies.
 	DependencyApps []string `mapstructure:"-" yaml:"-" json:"-"`
 }
 

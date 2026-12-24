@@ -197,3 +197,23 @@ func (m *SetupModel) withPluginStep(item planItem) planItem {
 	item.pluginStep = &pluginStep{plugin: plugin, command: args[0], args: args[1:], minVersion: types.PluginCommandMinVersion(cmd)}
 	return item
 }
+
+// resolvePlanDependencies resolves each planned item's declared dependencies
+// against the full catalog (applications plus programming languages) so
+// InRunDependencies matches only the catalog app that owns each name or
+// package identifier.
+func (m *SetupModel) resolvePlanDependencies(plan []planItem) []planItem {
+	if len(plan) == 0 {
+		return plan
+	}
+	allApps := m.settings.GetAllApps()
+	languages := m.languageEntries()
+	catalog := make([]types.CrossPlatformApp, 0, len(allApps)+len(languages))
+	catalog = append(catalog, allApps...)
+	catalog = append(catalog, languages...)
+	aliases := types.DependencyAliases(catalog)
+	for i := range plan {
+		plan[i].app.DependencyApps = types.DependencyTargets(plan[i].app, aliases)
+	}
+	return plan
+}

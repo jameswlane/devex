@@ -382,7 +382,7 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 	model.git.automated = true
 	var apps []types.CrossPlatformApp
 	if host {
-		plan := model.hostRequirements(map[string]bool{})
+		plan := model.resolvePlanDependencies(model.hostRequirements(map[string]bool{}))
 		if err := joinPlanChannelErrors(plan); err != nil {
 			return err
 		}
