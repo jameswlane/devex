@@ -115,3 +115,53 @@ var _ = Describe("DependencyAliases (#810)", func() {
 		Expect(aliases).NotTo(HaveKey("cross-macos"))
 	})
 })
+
+var _ = Describe("DependencyAliasesForOS (#1174)", func() {
+	It("prefers distro-specific and architecture-specific defaults over shadowed options and isolates OS families", func() {
+		shadowed := types.CrossPlatformApp{
+			Name: "Early Shadowed",
+			Install: []types.InstallOption{
+				{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"bpkg"}}},
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"pkgx"}}},
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"archpkg"}}},
+			},
+		}
+		distroDefault := types.CrossPlatformApp{
+			Name: "Distro Default",
+			Install: []types.InstallOption{
+				{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"other"}}},
+				{Provider: "apt", Platforms: []string{"debian"}, Config: map[string]any{"packages": []string{"pkgx"}}},
+			},
+		}
+		archDefault := types.CrossPlatformApp{
+			Name: "Arch Default",
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux/amd64"}, Config: map[string]any{"packages": []string{"a-amd64"}}},
+				{Provider: "apt", Platforms: []string{"linux/arm64"}, Config: map[string]any{"packages": []string{"archpkg"}}},
+				{Provider: "apt", Platforms: []string{"linux/arm64:glibc"}, Config: map[string]any{"packages": []string{"linux-pkg"}}},
+			},
+		}
+		crossApp := types.CrossPlatformApp{
+			Name: "Cross App",
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"linux-pkg"}}},
+				{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"macos-pkg"}}},
+			},
+		}
+
+		apps := []types.CrossPlatformApp{shadowed, distroDefault, archDefault, crossApp}
+
+		linuxAliases := types.DependencyAliasesForOS(apps, "linux")
+		Expect(linuxAliases["pkgx"]).To(Equal("Distro Default"))
+		Expect(linuxAliases["a-amd64"]).To(Equal("Arch Default"))
+		Expect(linuxAliases["archpkg"]).To(Equal("Arch Default"))
+		// Arch Default lists linux-pkg too, but linux/arm64 always wins over it.
+		Expect(linuxAliases["linux-pkg"]).To(Equal("Cross App"))
+		Expect(linuxAliases).NotTo(HaveKey("macos-pkg"))
+
+		macosAliases := types.DependencyAliasesForOS(apps, "macos")
+		Expect(macosAliases["macos-pkg"]).To(Equal("Cross App"))
+		Expect(macosAliases).NotTo(HaveKey("linux-pkg"))
+		Expect(macosAliases).NotTo(HaveKey("pkgx"))
+	})
+})

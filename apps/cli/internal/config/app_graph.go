@@ -134,28 +134,34 @@ func appOSFamilies(app types.CrossPlatformApp) map[string]bool {
 //
 // File in each error is the application name.
 func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationError) {
-	index := map[string]string{} // lower-case name or single package -> app name
+	owners := map[string][]string{} // lower-case name or single package -> app names
 	byName := map[string]string{}
 	definitions := map[string]types.CrossPlatformApp{}
 	for _, app := range apps {
 		lower := strings.ToLower(strings.TrimSpace(app.Name))
-		index[lower] = app.Name
+		owners[lower] = []string{app.Name}
 		byName[lower] = app.Name
 		definitions[app.Name] = app
 	}
-	// A single package identifier refers to the app when listed in depends_on.
+	// A single package identifier refers to the app when listed in conflicts.
 	for _, app := range apps {
 		for _, opt := range app.Install {
 			fields := strings.Fields(opt.InstallCommand())
 			if len(fields) != 1 {
 				continue
 			}
-			if _, taken := index[strings.ToLower(fields[0])]; !taken {
-				index[strings.ToLower(fields[0])] = app.Name
+			key := strings.ToLower(fields[0])
+			if _, named := byName[key]; !named {
+				owners[key] = append(owners[key], app.Name)
 			}
 		}
 	}
 
+	// depends_on names resolve per OS family, as install planning does.
+	aliases := map[string]map[string]string{}
+	for _, osFamily := range []string{"linux", "macos", "windows"} {
+		aliases[osFamily] = types.DependencyAliasesForOS(apps, osFamily)
+	}
 	graphs := map[string]map[string][]string{} // os -> app -> dependency apps
 	checkConfigFile := func(appName string, file types.ConfigFile, where string) {
 		for i, marker := range file.RequiresAny {
@@ -205,7 +211,10 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 
 		appPlatforms := appOSFamilies(app)
 		for i, conflict := range app.Conflicts {
-			if target, ok := index[strings.ToLower(conflict)]; ok && target != app.Name {
+			for _, target := range owners[strings.ToLower(conflict)] {
+				if target == app.Name {
+					continue
+				}
 				targetPlatforms := appOSFamilies(definitions[target])
 				overlap := false
 				for osFamily := range appPlatforms {
@@ -222,6 +231,7 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 					Field:   fmt.Sprintf("conflicts[%d]", i),
 					Message: fmt.Sprintf("application %q conflicts with %q; remove one application or choose a compatible catalog definition", app.Name, target),
 				})
+				break
 			}
 		}
 
@@ -256,15 +266,9 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 
 			resolved := app.ResolvedOption(opt)
 			for _, osFamily := range optionOSFamilies(opt) {
-				if osFamily != "linux" && osFamily != "macos" && osFamily != "windows" {
-					continue
-				}
 				for _, dependency := range resolved.DependsOn {
-					target, ok := index[strings.ToLower(dependency)]
-					if ok && target == app.Name {
-						ok = false
-					}
-					if !ok {
+					target, ok := aliases[osFamily][strings.ToLower(strings.TrimSpace(dependency))]
+					if !ok || target == app.Name {
 						continue
 					}
 					if graphs[osFamily] == nil {
