@@ -264,3 +264,30 @@ var _ = Describe("Root flag validation before config load", func() {
 			`required flag(s) "version" not set`),
 	)
 })
+
+var _ = Describe("Command group unknown subcommand rejection", func() {
+	It("makes every command group runnable and rejects unknown subcommands with suggestions", func() {
+		root := NewRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{})
+		var walk func(cmd *cobra.Command)
+		walk = func(cmd *cobra.Command) {
+			for _, sub := range cmd.Commands() {
+				if sub.HasSubCommands() && sub.Name() != "detect" {
+					Expect(sub.Runnable()).To(BeTrue(), "command group %q must be runnable so Cobra validates arguments", sub.CommandPath())
+					err := sub.ValidateArgs([]string{"bogus"})
+					Expect(err).To(MatchError(ContainSubstring(`unknown command "bogus" for "`+sub.CommandPath()+`"`)), "command group %q", sub.CommandPath())
+				}
+				walk(sub)
+			}
+		}
+		walk(root)
+
+		configCmd, _, err := root.Find([]string{"config"})
+		Expect(err).NotTo(HaveOccurred())
+		err = configCmd.ValidateArgs([]string{"shwo"})
+		Expect(err).To(MatchError(And(
+			ContainSubstring(`unknown command "shwo" for "devex config"`),
+			ContainSubstring("Did you mean this?"),
+			ContainSubstring("show"),
+		)))
+	})
+})

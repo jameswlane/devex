@@ -413,7 +413,9 @@ func presentationCommand(args []string) bool {
 
 // rejectedCommand identifies command lines Cobra will reject before execution
 // (unknown commands or flags, invalid arguments, conflicting or missing
-// required flags) so they fail without creating logs or a datastore.
+// required flags) so they fail without creating logs or a datastore. It
+// includes a command group without a subcommand, such as "devex config", for
+// which Cobra prints help and exits 0.
 func rejectedCommand(args []string) bool {
 	return resolveStartupRoute(args).rejected()
 }
@@ -433,7 +435,8 @@ type startupRoute struct {
 	// invalid is set when the command resolves but its flags do not parse,
 	// its arguments fail validation (as an unknown command fails the root's),
 	// or required or grouped flags fail validation; flags is then empty and
-	// execution fails with Cobra's own error.
+	// execution fails with Cobra's own error, or prints help when the argument
+	// validator returns pflag.ErrHelp.
 	invalid bool
 	// completion is set for Cobra's hidden shell-completion commands, which
 	// Cobra adds only while executing.

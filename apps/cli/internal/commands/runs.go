@@ -21,9 +21,6 @@ func NewRunsCmd() *cobra.Command {
 		Use:   "runs",
 		Short: "Inspect recorded template lifecycle runs",
 		Long:  "Inspect recorded template lifecycle runs, operations, and managed resources from the local DevEx state database.",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
 	}
 
 	cmd.AddCommand(newRunsListCmd())

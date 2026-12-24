@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"golang.org/x/term"
 
@@ -232,7 +233,7 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 		// command, before flags are parsed, so an unknown flag swallows the next
 		// word and "devex --bogus plugin run" reported "run" as an unknown
 		// command. Checking arguments here runs after flag parsing instead.
-		Args:         rootArgs,
+		Args:         unknownCommandArgs,
 		SilenceUsage: true, // Prevent usage spam on runtime errors
 	}
 
@@ -276,6 +277,7 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 	cmd.AddCommand(NewCompletionCmd())
 	cmd.AddCommand(bootstrap.NewPluginManagementCmdWithSettings(settings.Plugins))
 	cmd.SetHelpCommand(NewHelpCmd(repo, settings))
+	enforceGroupSubcommands(cmd)
 
 	// Define persistent flags (available to all subcommands)
 	cmd.PersistentFlags().Int("install-concurrency", 1, "Maximum concurrent installations (at least 1)")
@@ -588,9 +590,37 @@ func isAgentSkillsCommand(cmd *cobra.Command) bool {
 	return false
 }
 
-// rootArgs rejects positional arguments to the root command with the same
-// message Cobra's lookup gives an unknown command.
-func rootArgs(cmd *cobra.Command, args []string) error {
+// enforceGroupSubcommands makes every command group below parent reject unknown
+// subcommands. Cobra prints help for a command that is not runnable before it
+// checks the arguments, so a group needs a RunE for its Args to be called.
+func enforceGroupSubcommands(parent *cobra.Command) {
+	for _, sub := range parent.Commands() {
+		if sub.HasSubCommands() && !sub.Runnable() {
+			sub.Args = groupArgs
+			sub.RunE = func(cmd *cobra.Command, _ []string) error {
+				return cmd.Help()
+			}
+		}
+		enforceGroupSubcommands(sub)
+	}
+}
+
+// groupArgs validates a command group's arguments. Without a subcommand it
+// returns pflag.ErrHelp, so Cobra prints the group's help and exits 0 without
+// running PersistentPreRunE. A group with --help-context set still runs.
+func groupArgs(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return unknownCommandArgs(cmd, args)
+	}
+	if contextual, _ := cmd.Flags().GetBool("help-context"); contextual {
+		return nil
+	}
+	return pflag.ErrHelp
+}
+
+// unknownCommandArgs rejects positional arguments to a command or command group
+// with the same message Cobra's lookup gives an unknown command.
+func unknownCommandArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
 	}
