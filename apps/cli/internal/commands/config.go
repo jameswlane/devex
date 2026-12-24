@@ -219,8 +219,8 @@ Checks for:
   • YAML syntax errors
   • Required fields and structure
   • Valid application configurations
-  • Unknown install methods (methods that are recognised but have no plugin
-    yet, such as winget, are accepted; plugins don't need to be downloaded)
+  • Unknown install methods (a method must be declared by a plugin manifest,
+    or be the built-in plugin or script; plugins don't need to be downloaded)
   • Dependency cycles between applications, with the cycle path
   • Conflicts between applications that one host could install
   • File permissions and accessibility
