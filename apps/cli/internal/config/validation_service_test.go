@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -206,6 +207,20 @@ install:
 				HaveField("Message", ContainSubstring(tc.want)),
 			)), tc.name)
 		}
+	})
+
+	It("breaks ties over a shared package name in planning's catalog order (#1174)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		local := linuxApp("Local Tool", "apt", "pkgx", "Registry Tool")
+		write(filepath.Join(settings.GetUserConfigDir(), "applications", "local-tool.yaml"),
+			"name: Local Tool\ndescription: Local\ndepends_on: [Registry Tool]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [pkgx]\n")
+		settings.Catalog = &catalog.Result{Source: "registry", Apps: []types.CrossPlatformApp{linuxApp("Registry Tool", "apt", "pkgx", "pkgx")}}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{local}
+		Expect(types.DependencyAliases(settings.GetAllApps())).To(HaveKeyWithValue("pkgx", "Registry Tool"))
+
+		result, err := config.ValidateConfig(context.Background(), settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Category", config.CategoryDependencyCycle)))
 	})
 
 	It("rejects removed v1 catalog keys as errors even in local non-strict validation", func() {

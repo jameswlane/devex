@@ -136,7 +136,9 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		}
 		return result, nil
 	}
-	apps := mergeApplications(loaded.GetAllApps(), settings.GetAllApps())
+	// The settings' definitions win, and their order comes first: planning
+	// resolves shared package names in that order.
+	apps := mergeApplications(settings.GetAllApps(), loaded.GetAllApps(), settings.GetAllApps())
 	// Read the provider index within ctx before the graph looks providers
 	// up, so a cancelled validation returns ctx's error instead of
 	// reporting every provider as unknown.

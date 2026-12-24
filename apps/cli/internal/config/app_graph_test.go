@@ -111,6 +111,16 @@ var _ = Describe("Application graph validation", func() {
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).NotTo(BeEmpty())
 	})
 
+	It("reports a conflict with any owner of a shared package, in either catalog order (#1174)", func() {
+		linuxOwner := linuxApp("Linux Owner", "apt", "pkgx")
+		macOwner := types.CrossPlatformApp{Name: "Mac Owner", Install: []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"pkgx"}}}}}
+		checker := linuxApp("Checker", "apt", "checker")
+		checker.Conflicts = []string{"pkgx"}
+		reported := ConsistOf(HaveField("Message", ContainSubstring(`"Checker" conflicts with "Linux Owner"`)))
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{linuxOwner, macOwner, checker})).To(reported)
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{macOwner, linuxOwner, checker})).To(reported)
+	})
+
 	It("reports a dependency cycle once, with its path", func() {
 		apps := []types.CrossPlatformApp{
 			linuxApp("A", "apt", "a", "B"),
@@ -180,5 +190,53 @@ var _ = Describe("Application graph validation", func() {
 
 		agent.Install[0].SandboxPrerequisites = []string{"bubblewrap"}
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{bwrap, agent})).To(BeEmpty())
+	})
+
+	It("does not report a false cycle when a shadowed option shares a package name (#1174)", func() {
+		aaa := types.CrossPlatformApp{
+			Name:      "Aaa Second",
+			DependsOn: []string{"Zzz First"},
+			Install: []types.InstallOption{
+				{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"bpkg"}}},
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"pkgx"}}},
+			},
+		}
+		zzz := linuxApp("Zzz First", "apt", "pkgx", "pkgx")
+
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{aaa, zzz})).To(BeEmpty())
+	})
+
+	It("reports a real cycle through a shared package owned by a later default option (#1174)", func() {
+		aaa := types.CrossPlatformApp{
+			Name: "Aaa Second",
+			Install: []types.InstallOption{
+				{Provider: "snap", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"bpkg"}}},
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"pkgx"}}},
+			},
+		}
+		zzz := linuxApp("Zzz First", "apt", "pkgx", "Mid App")
+		mid := linuxApp("Mid App", "apt", "midpkg", "pkgx")
+
+		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{aaa, zzz, mid})
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Message).To(And(
+			ContainSubstring("dependency cycle:"),
+			ContainSubstring("Zzz First"),
+			ContainSubstring("Mid App"),
+		))
+	})
+
+	It("does not let an option for another platform claim a package name (#1174)", func() {
+		aaa := types.CrossPlatformApp{
+			Name:      "Aaa Second",
+			DependsOn: []string{"Zzz First"},
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"aaapkg"}}},
+				{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"pkgx"}}},
+			},
+		}
+		zzz := linuxApp("Zzz First", "apt", "pkgx", "pkgx")
+
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{aaa, zzz})).To(BeEmpty())
 	})
 })
