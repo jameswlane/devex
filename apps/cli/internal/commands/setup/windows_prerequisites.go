@@ -28,6 +28,9 @@ type WindowsPreflight struct {
 	Out      io.Writer
 	// InstallApps installs catalog applications by name through winget.
 	InstallApps func(ctx context.Context, names []string) error
+	// CheckApp reports why a catalog application cannot be installed, such as
+	// an organization policy denial. A nil function skips the check.
+	CheckApp func(ctx context.Context, name string) error
 }
 
 type preflightChange struct {
@@ -88,6 +91,19 @@ func (p WindowsPreflight) Run(ctx context.Context) error {
 	if p.DryRun {
 		fmt.Fprintln(out, "Planned changes (preview, nothing is applied):")
 		for _, c := range changes {
+			if c.result.Kind == winprereq.KindTool && p.CheckApp != nil {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := p.CheckApp(ctx, c.result.App); err != nil {
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						return ctxErr
+					}
+					reason := strings.ReplaceAll(strings.TrimSpace(err.Error()), "\n", "\n    ")
+					fmt.Fprintf(out, "  • Cannot %s: %s\n", lowerFirst(c.summary), reason)
+					continue
+				}
+			}
 			fmt.Fprintf(out, "  • Would %s, %s\n", lowerFirst(c.summary), p.consentNote(c.result.ID))
 		}
 		return nil

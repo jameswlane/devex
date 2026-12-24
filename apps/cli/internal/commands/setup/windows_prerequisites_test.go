@@ -100,6 +100,34 @@ var _ = Describe("Windows prerequisites preflight", func() {
 			Expect(installed).To(BeEmpty())
 		})
 
+		It("marks a prerequisite application denied by CheckApp as Cannot in dry-run while still planning others", func() {
+			preflight.Elevated = true
+			preflight.DryRun = true
+			preflight.Selected = map[string]bool{winprereq.PowerShell: true}
+			preflight.CheckApp = func(_ context.Context, name string) error {
+				if name == "PowerShell" {
+					return errors.New("organization policy denied installation:\npolicy denied application \"PowerShell\"")
+				}
+				return nil
+			}
+			Expect(preflight.Run(context.Background())).To(Succeed())
+			text := out.String()
+			Expect(text).To(ContainSubstring("  • Cannot install PowerShell 7 with winget (Microsoft.PowerShell): organization policy denied installation:\n    policy denied application \"PowerShell\"\n"))
+			Expect(text).NotTo(ContainSubstring("Would install PowerShell 7"))
+			Expect(text).To(ContainSubstring("Would install Windows Terminal with winget (Microsoft.WindowsTerminal)"))
+			Expect(writes).To(BeEmpty())
+			Expect(installed).To(BeEmpty())
+		})
+
+		It("stops a dry-run CheckApp pass when the context is cancelled", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			preflight.DryRun = true
+			preflight.CheckApp = func(context.Context, string) error { return nil }
+			Expect(preflight.Run(ctx)).To(MatchError(context.Canceled))
+			Expect(installed).To(BeEmpty())
+		})
+
 		It("applies only the changes selected in advance when not interactive", func() {
 			preflight.Elevated = true
 			preflight.Selected = map[string]bool{winprereq.LongPaths: true, winprereq.WindowsTerminal: true}

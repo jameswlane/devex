@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -196,6 +197,9 @@ func newTemplatePlanCmd(settings config.CrossPlatformSettings, getPluginBootstra
 				ValidatePlugins: planner.PluginAvailable != nil && !viper.GetBool("skip-plugin-download") && !viper.GetBool("offline"),
 			})
 			if err != nil {
+				return err
+			}
+			if err := templateexec.CheckOrgPolicy(cmd.Context(), *plan, true); err != nil {
 				return err
 			}
 			redactedPlan := templates.RedactPlan(*spec, *plan)

@@ -137,7 +137,7 @@ devex template validate ./templates/databases.yaml --format json
 devex template plan <id-or-path> [flags]
 ```
 
-Builds a concrete execution plan without running it. Plans resolve inputs, evaluate conditions, interpolate arguments, resolve app references, sort steps, and redact sensitive values in displayed output.
+Builds a concrete execution plan without running it. Plans resolve inputs, evaluate conditions, interpolate arguments, resolve app references, sort steps, and redact sensitive values in displayed output. For `install` and `maintain` actions, `devex template plan` checks active [organization policies](/docs/guides/security#organization-installation-policies) before printing the plan and exits non-zero when a planned app step is denied; `remove` and `status` plans are not blocked.
 
 Options:
 
