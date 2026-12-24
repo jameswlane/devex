@@ -50,23 +50,22 @@ var _ = Describe("Automated setup dry-run organization policy", func() {
 		viper.Set("dry-run", true)
 		settings = config.CrossPlatformSettings{
 			HomeDir: home,
+			// Setup detects the real host, so these apps must install on any OS.
 			ApplicationOverrides: []types.CrossPlatformApp{
 				{
 					Name:    "denied-one",
 					Default: true,
 					Install: []types.InstallOption{{
-						Provider:  "apt",
-						Platforms: []string{"linux"},
-						Config:    map[string]any{"packages": []string{"denied-one"}},
+						Provider: "mise",
+						Config:   map[string]any{"tools": []any{map[string]any{"tool": "denied-one", "version": "1"}}},
 					}},
 				},
 				{
 					Name:    "denied-two",
 					Default: true,
 					Install: []types.InstallOption{{
-						Provider:  "apt",
-						Platforms: []string{"linux"},
-						Config:    map[string]any{"packages": []string{"denied-two"}},
+						Provider: "mise",
+						Config:   map[string]any{"tools": []any{map[string]any{"tool": "denied-two", "version": "1"}}},
 					}},
 				},
 			},
