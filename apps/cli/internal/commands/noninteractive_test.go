@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -200,6 +201,38 @@ non-interactive: true
 		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
 		Expect(installed).To(BeEmpty())
 		Expect(out.String()).To(ContainSubstring("installed 0 of 0 applications"))
+	})
+	DescribeTable("rejects --config files without an applications list", func(filename, content string) {
+		path := filepath.Join(GinkgoT().TempDir(), filename)
+		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+		viper.Set("config", path)
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		err := run(NewInstallCmd(repo, settings), "--non-interactive")
+		Expect(err).To(MatchError(And(ContainSubstring(filepath.Base(path)), ContainSubstring("no applications list"))))
+		Expect(installed).To(BeEmpty())
+		Expect(prepared).To(BeZero())
+	},
+		Entry("null applications key", "null.yaml", "applications:\n"),
+		Entry("misspelled applications key", "typo.yaml", "applicationz:\n  - ripgrep\n"),
+		Entry("empty file", "empty.yaml", ""),
+	)
+	It("keeps catalog defaults when the standard config only contains a config key", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		Expect(os.WriteFile(path, []byte("config: other.yaml\n"), 0o600)).To(Succeed())
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(installed).To(Equal([]string{"git"}))
+	})
+	It("installs named applications even when --config has a misspelled applications key", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "typo.yaml")
+		Expect(os.WriteFile(path, []byte("applicationz:\n  - ripgrep\n"), 0o600)).To(Succeed())
+		viper.Set("config", path)
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		Expect(run(NewInstallCmd(repo, settings), "git", "--non-interactive")).To(Succeed())
+		Expect(installed).To(Equal([]string{"git"}))
 	})
 	It("uses configured applications during automated setup", func() {
 		viper.Set("applications", []any{"ripgrep"})

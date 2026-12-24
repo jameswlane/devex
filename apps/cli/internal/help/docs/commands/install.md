@@ -426,6 +426,11 @@ applications:
           packages: [jq]
 ```
 
+A file chosen with `--config` or `DEVEX_CONFIG` must include an `applications`
+list unless you select apps by name or `--categories`, or install a
+`--template`; otherwise `install`, `update`, and `upgrade` fail before
+installing or updating any packages (`applications: []` selects nothing).
+
 Explicit app arguments select from known apps and inline definitions; categories
 use `--categories`. `--dry-run` previews the selection. Installation continues
 after individual failures, prints a final count, and exits unsuccessfully if any

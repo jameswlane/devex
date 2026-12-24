@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/spf13/viper"
+
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -280,6 +282,15 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 	case present:
 		apps = configured
 	default:
+		// A typo or missing key in an explicit config file must not fall back
+		// to installing the catalog defaults. A "config" key inside the
+		// standard config.yaml names a file that was never loaded.
+		if cfg := viper.GetString("config"); cfg != "" && cfg == viper.ConfigFileUsed() {
+			return nil, s, nil, &Error{
+				Category: "invalid_config",
+				Message:  fmt.Sprintf("config file %q has no applications list: the \"applications:\" key is missing, misspelled or has no value; add the list, or select applications by name or with --categories", cfg),
+			}
+		}
 		apps = s.GetDefaultApps()
 	}
 	if err != nil {

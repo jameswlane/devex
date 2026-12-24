@@ -347,6 +347,17 @@ func main() {
 		Expect(run("update", "Git", "--categories", "Tools")).NotTo(Succeed())
 		Expect(initialized).To(BeZero())
 	})
+	It("rejects --config files with a null applications key before initialization", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "null.yaml")
+		Expect(os.WriteFile(path, []byte("applications:\n"), 0o600)).To(Succeed())
+		viper.Set("config", path)
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		err := run("upgrade")
+		Expect(err).To(MatchError(And(ContainSubstring(filepath.Base(path)), ContainSubstring("no applications list"))))
+		Expect(initialized).To(BeZero())
+		Expect(recorder.calls).To(BeEmpty())
+	})
 	Describe("plugin-owned configuration", func() {
 		var checker *bogusKeyChecker
 		BeforeEach(func() {
