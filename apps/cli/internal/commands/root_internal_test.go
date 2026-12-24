@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
@@ -289,5 +293,70 @@ var _ = Describe("Command group unknown subcommand rejection", func() {
 			ContainSubstring("Did you mean this?"),
 			ContainSubstring("show"),
 		)))
+	})
+})
+
+var _ = Describe("Standard config.yaml self-referencing config key", func() {
+	var cfgPath string
+	var settings config.CrossPlatformSettings
+
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		for _, key := range []string{"DEVEX_CONFIG", "DEVEX_CONFIG_DIR", "XDG_CONFIG_HOME"} {
+			GinkgoT().Setenv(key, "")
+		}
+		cfgDir := devexpaths.ForHome(home).Config
+		Expect(os.MkdirAll(cfgDir, 0o755)).To(Succeed())
+		cfgPath = filepath.Join(cfgDir, "config.yaml")
+		Expect(os.WriteFile(cfgPath, []byte(fmt.Sprintf("config: %q\n", cfgPath)), 0o600)).To(Succeed())
+		settings = config.CrossPlatformSettings{
+			Terminal: config.TerminalApplicationsConfig{
+				Utilities: []types.CrossPlatformApp{{Name: "git", Default: true, Category: "Utilities"}},
+			},
+		}
+	})
+
+	It("ignores a self-referencing config key when loaded from the standard location", func() {
+		cmd := NewRootCmd("test", mocks.NewMockRepository(), settings)
+		Expect(cmd.ParseFlags(nil)).To(Succeed())
+		Expect(initializeConfig(cmd)).To(Succeed())
+		Expect(viper.ConfigFileUsed()).To(Equal(cfgPath))
+
+		apps, _, err := agentapi.SelectRequestedApplications(context.Background(), settings, agentapi.PlanRequest{SkipChannels: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apps).To(HaveLen(1))
+		Expect(apps[0].Name).To(Equal("git"))
+	})
+
+	DescribeTable("still rejects the same file when explicitly chosen", func(useEnv bool) {
+		var args []string
+		if useEnv {
+			GinkgoT().Setenv("DEVEX_CONFIG", cfgPath)
+		} else {
+			args = []string{"--config", cfgPath}
+		}
+		cmd := NewRootCmd("test", mocks.NewMockRepository(), settings)
+		Expect(cmd.ParseFlags(args)).To(Succeed())
+		Expect(initializeConfig(cmd)).To(Succeed())
+
+		_, _, err := agentapi.SelectRequestedApplications(context.Background(), settings, agentapi.PlanRequest{SkipChannels: true})
+		Expect(err).To(MatchError(ContainSubstring("no applications list")))
+	},
+		Entry("via --config flag", false),
+		Entry("via DEVEX_CONFIG env", true),
+	)
+
+	It("preserves a config key naming a different file for setup", func() {
+		otherPath := filepath.Join(GinkgoT().TempDir(), "setup.yaml")
+		Expect(os.WriteFile(cfgPath, []byte(fmt.Sprintf("config: %q\n", otherPath)), 0o600)).To(Succeed())
+
+		cmd := NewRootCmd("test", mocks.NewMockRepository(), settings)
+		Expect(cmd.ParseFlags(nil)).To(Succeed())
+		Expect(initializeConfig(cmd)).To(Succeed())
+		Expect(viper.ConfigFileUsed()).To(Equal(cfgPath))
+		Expect(viper.GetString("config")).To(Equal(otherPath))
 	})
 })
