@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"go.etcd.io/bbolt"
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/redact"
 )
 
 // AuditEvent is an immutable start/result snapshot of an installation operation.
@@ -306,20 +306,21 @@ var auditURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s<>"']+`)
 var auditSecret = regexp.MustCompile(`(?i)(\b(?:[a-z0-9_]*(?:token|password|passwd|secret|api[_-]?key)[a-z0-9_]*|authorization)\b["']?\s*(?:[:=]\s*|\s+))(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)`)
 var auditBearer = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s,;]+`)
 
-func redactAudit(value string) string {
+func redactAudit(value string, secrets ...string) string {
 	// Omit URL userinfo, paths and query strings together: any component can carry credentials.
 	value = auditURL.ReplaceAllString(value, "[REDACTED_URL]")
 	value = auditBearer.ReplaceAllString(value, "[REDACTED_AUTH]")
 	value = auditSecret.ReplaceAllString(value, "${1}[REDACTED]")
 	// Environment secrets can be echoed without their key by command errors.
+	values := append([]string(nil), secrets...)
 	for _, entry := range os.Environ() {
 		key, secret, _ := strings.Cut(entry, "=")
 		lower := strings.ToLower(key)
 		if len(secret) >= minAuditSecretLen && auditSecretKey(lower) {
-			value = strings.ReplaceAll(value, secret, "[REDACTED]")
+			values = append(values, secret)
 		}
 	}
-	return value
+	return redact.Values(value, values)
 }
 
 func auditSecretKey(key string) bool {
@@ -382,8 +383,6 @@ func auditSensitiveValues(plan any) []string {
 		}
 	}
 	walk(decoded)
-	// Longest first: replacing a short value inside a longer secret would leave the rest readable.
-	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	return values
 }
 
@@ -396,11 +395,11 @@ func (a *auditApplication) redactMetadata(value string) string {
 }
 
 func (a *auditApplication) redactWithMinLen(value string, minLen int) string {
-	value = redactAudit(value)
+	var secrets []string
 	for _, secret := range a.session.sensitive {
 		if len(secret) >= minLen {
-			value = strings.ReplaceAll(value, secret, "[REDACTED]")
+			secrets = append(secrets, secret)
 		}
 	}
-	return value
+	return redactAudit(value, secrets...)
 }
