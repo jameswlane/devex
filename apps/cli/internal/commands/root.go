@@ -331,8 +331,17 @@ func initializeConfig(cmd *cobra.Command) error {
 	_ = viper.BindEnv("channel", "DEVEX_CHANNEL")
 	_ = viper.BindEnv(state.DBPathConfigKey, state.DBPathEnvVar, state.DBPathAutoEnvVar)
 
-	if err := loadCLIConfig(viper.GetString("config")); err != nil {
+	cfgFile := viper.GetString("config")
+	if err := loadCLIConfig(cfgFile); err != nil {
 		return err
+	}
+	// Clear a self-referencing config key in the config-file layer so a
+	// standard config.yaml is not mistaken for an explicit --config or
+	// DEVEX_CONFIG selection, without overriding subcommand --config flags.
+	if cfgFile == "" && viper.GetString("config") != "" && viper.GetString("config") == viper.ConfigFileUsed() {
+		if err := viper.MergeConfigMap(map[string]any{"config": ""}); err != nil {
+			return err
+		}
 	}
 
 	// 5. Bind all command flags to Viper for hierarchical configuration
