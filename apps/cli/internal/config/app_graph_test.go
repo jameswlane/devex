@@ -626,4 +626,49 @@ var _ = Describe("Application graph validation", func() {
 		)))
 		Expect(config.ValidateApplicationGraph(conflictPair("ubuntu", "linux@12"))).To(BeEmpty())
 	})
+
+	It("tests a distribution's version constraints on real releases only (#1238)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "arch", Architecture: "amd64"}))
+		for _, shared := range [][2]string{
+			{"ubuntu@>=27.04", "ubuntu"},
+			{"ubuntu@>26.10", "ubuntu@<27.10"},
+			{"ubuntu@18446744073709551614", "ubuntu"}, // the largest major version must not loop forever
+			{"fedora@>=50", "fedora"},
+			{"rhel@>=9.10,<10", "rhel"},
+			{"rocky@>=9.10,<10", "rocky"},
+			{"linuxmint@>=28", "linuxmint"},
+			{"ol@>=9.10,<10", "ol"},
+			{"pop", "ubuntu@>26.04"},
+			{"kali@>=2027.2,<2027.4", "kali"},
+			{"opensuse-tumbleweed@>20240131", "opensuse-tumbleweed@<20240202"},
+			{"opensuse-tumbleweed@>=20240200", "opensuse-tumbleweed@<20240300"},
+			{"alpine@3.22.8", "alpine"},
+			{"alpine@>=3.26", "alpine"},
+			{"ubuntu@12.04", "ubuntu"},
+			{"fedora@30", "fedora"},
+			{"rocky@8.4", "rhel"},
+		} {
+			Expect(config.ValidateApplicationGraph(cyclePair(shared[0], shared[1]))).To(HaveLen(1), "%v", shared)
+		}
+		for _, disjoint := range [][2]string{
+			{"ubuntu@>22.04", "ubuntu@<22.10"},
+			{"ubuntu@>=22.04", "linux@22.05"},
+			{"ubuntu@>27.10", "ubuntu@<28.04"},
+			{"linuxmint@>22.3", "linuxmint@<27"},
+			{"linuxmint@27.1", "linuxmint"},
+			{"amzn@>2023", "amzn@<2027"},
+			{"fedora@>=43.1", "fedora@<44"},
+			{"centos", "rhel@>=8.1,<8.3"}, // isolates CentOS from Rocky (>=8.4), AlmaLinux (>=8.3), and RHEL (<10 has no centos ID_LIKE)
+			{"pop", "ubuntu@27.04"},
+			{"rocky@8.4", "centos"},
+			{"opensuse-leap@>15.6", "opensuse-leap@<16"},
+			{"sles@>12.5", "sles@<15"},
+			{"sles@>16.6", "sles@<17"},
+			{"gentoo@>2.15", "gentoo@<2.17"},
+			{"opensuse-tumbleweed@>20240131", "opensuse-tumbleweed@<20240201"},
+		} {
+			Expect(config.ValidateApplicationGraph(cyclePair(disjoint[0], disjoint[1]))).To(BeEmpty(), "%v", disjoint)
+		}
+	})
 })
