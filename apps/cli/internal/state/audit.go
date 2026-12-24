@@ -297,6 +297,10 @@ func writeAudit(event AuditEvent) {
 	}
 }
 
+// Short flag-like environment values such as "1" or "true" would blank unrelated audit text;
+// matches agentdoctor's minRedactSecretLen threshold.
+const minAuditSecretLen = 6
+
 var auditURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s<>"']+`)
 var auditSecret = regexp.MustCompile(`(?i)(\b(?:[a-z0-9_]*(?:token|password|passwd|secret|api[_-]?key)[a-z0-9_]*|authorization)\b["']?\s*(?:[:=]\s*|\s+))(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)`)
 var auditBearer = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s,;]+`)
@@ -310,7 +314,7 @@ func redactAudit(value string) string {
 	for _, entry := range os.Environ() {
 		key, secret, _ := strings.Cut(entry, "=")
 		lower := strings.ToLower(key)
-		if secret != "" && auditSecretKey(lower) {
+		if len(secret) >= minAuditSecretLen && auditSecretKey(lower) {
 			value = strings.ReplaceAll(value, secret, "[REDACTED]")
 		}
 	}
