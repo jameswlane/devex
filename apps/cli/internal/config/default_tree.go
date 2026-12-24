@@ -356,6 +356,10 @@ func StageConfigTier(ctx context.Context, src, dst string, overwriteShipped bool
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	return stageConfigFiles(ctx, src, dst, files, overwriteShipped)
+}
+
+func stageConfigFiles(ctx context.Context, src, dst string, files []string, overwriteShipped bool) error {
 	for _, relative := range files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -388,6 +392,65 @@ func StageConfigTier(ctx context.Context, src, dst string, overwriteShipped bool
 	return nil
 }
 
+// stageSymlinks recreates symlinks from src in the staged tree dst, so the
+// loader reads or ignores them as it would in src. Shipped files must already be
+// staged: a link of the same name as a shipped file is left out, because the
+// overwrite replaces its content. os.Root keeps every step inside dst.
+func stageSymlinks(src, dst string, links []string) error {
+	root, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	for _, relative := range links {
+		if info, err := root.Lstat(relative); err == nil {
+			if !info.IsDir() {
+				continue
+			}
+			if err := root.RemoveAll(relative); err != nil {
+				return err
+			}
+		}
+		target, err := stagedLinkTarget(src, dst, relative)
+		if err != nil {
+			return err
+		}
+		if err := root.MkdirAll(filepath.Dir(relative), 0750); err != nil {
+			return err
+		}
+		// Not root.Symlink: Windows can't open the absolute links it creates.
+		// root.MkdirAll has just refused any parent that leads out of dst.
+		if err := os.Symlink(target, filepath.Join(dst, relative)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stagedLinkTarget returns the staged copy of what a link in src points at,
+// which may be a repaired shipped file, or else the link itself.
+func stagedLinkTarget(src, dst, relative string) (string, error) {
+	src, err := filepath.Abs(src)
+	if err != nil {
+		return "", err
+	}
+	link := filepath.Join(src, relative)
+	target, err := os.Readlink(link)
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(link), target)
+	}
+	if inTree, err := filepath.Rel(src, target); err == nil && filepath.IsLocal(inTree) {
+		staged := filepath.Join(dst, inTree)
+		if _, err := os.Stat(staged); err == nil {
+			return staged, nil
+		}
+	}
+	return link, nil
+}
+
 // LoadSettingsForOverwrite loads effective configuration as it would look after
 // OverwriteDefaultConfig replaces shipped files in the default tier. The real
 // configuration tree is never modified.
@@ -404,7 +467,15 @@ func LoadSettingsForOverwrite(ctx context.Context, homeDir string) (CrossPlatfor
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
 
-	if err := StageConfigTier(ctx, defaultDir, stage, true); err != nil {
+	files, links, err := configurationFiles(defaultDir)
+	if err != nil {
+		return CrossPlatformSettings{}, err
+	}
+	if err := stageConfigFiles(ctx, defaultDir, stage, files, true); err != nil {
+		return CrossPlatformSettings{}, rewriteStageError(err, stage, defaultDir)
+	}
+	// Links go in last, so no staged write can follow one into the real tree.
+	if err := stageSymlinks(defaultDir, stage, links); err != nil {
 		return CrossPlatformSettings{}, rewriteStageError(err, stage, defaultDir)
 	}
 

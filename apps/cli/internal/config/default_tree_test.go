@@ -503,5 +503,166 @@ var _ = Describe("Shipped default configuration tree and manifest", func() {
 			_, err := config.LoadSettingsForOverwrite(ctx, homeDir)
 			Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 		})
+
+		createSymlink := func(target, linkPath string) {
+			GinkgoHelper()
+			Expect(os.MkdirAll(filepath.Dir(linkPath), 0750)).To(Succeed())
+			if err := os.Symlink(target, linkPath); err != nil {
+				if runtime.GOOS == "windows" {
+					Skip("symlinks require elevated privileges on Windows: " + err.Error())
+				}
+				Expect(err).NotTo(HaveOccurred())
+			}
+		}
+
+		DescribeTable("ignores symlinks that the normal config loader ignores",
+			func(relLink string, makeTarget func() string) {
+				Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+				Expect(os.WriteFile(targetPath, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+
+				createSymlink(makeTarget(), filepath.Join(configDir, filepath.FromSlash(relLink)))
+
+				loaded, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
+			},
+			Entry("non-YAML symlink to a directory",
+				"applications/README",
+				func() string { return GinkgoT().TempDir() },
+			),
+			Entry("dangling Emacs lockfile symlink",
+				"applications/development/.#my-tool.yaml",
+				func() string { return filepath.Join(GinkgoT().TempDir(), "missing-target") },
+			),
+			Entry("dangling YAML symlink where the loader reads no files",
+				"desktop/ignored.yaml",
+				func() string { return filepath.Join(GinkgoT().TempDir(), "missing-target") },
+			),
+			Entry("symlinked directory containing malformed YAML",
+				"applications/mine",
+				func() string {
+					dir := GinkgoT().TempDir()
+					Expect(os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+					return dir
+				},
+			),
+		)
+
+		It("loads a valid YAML symlink pointing outside the config tree", func() {
+			Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+			Expect(os.WriteFile(targetPath, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+
+			externalFile := filepath.Join(GinkgoT().TempDir(), "my-tool.yaml")
+			validApp := []byte("name: my-tool\ndescription: Custom symlinked tool\ncategory: Development Tools\ninstall:\n  - provider: apt\n    apt:\n      packages:\n        - my-tool\n")
+			Expect(os.WriteFile(externalFile, validApp, 0600)).To(Succeed())
+
+			linkPath := filepath.Join(configDir, "applications", "development", "my-tool.yaml")
+			createSymlink(externalFile, linkPath)
+
+			loaded, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "my-tool")))
+		})
+
+		It("fails for a YAML symlink to a malformed file and reports the path in the config tree", func() {
+			Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+			Expect(os.WriteFile(targetPath, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+
+			externalFile := filepath.Join(GinkgoT().TempDir(), "malformed.yaml")
+			Expect(os.WriteFile(externalFile, []byte(":\n\tbroken-symlink: [\n"), 0600)).To(Succeed())
+
+			linkPath := filepath.Join(configDir, "applications", "development", "my-tool.yaml")
+			createSymlink(externalFile, linkPath)
+
+			_, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(linkPath))
+			Expect(err.Error()).NotTo(ContainSubstring("devex-overwrite-stage-"))
+			Expect(err.Error()).NotTo(ContainSubstring("is a symbolic link"))
+		})
+
+		It("fails for a dangling YAML symlink and reports the path in the config tree", func() {
+			Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+			Expect(os.WriteFile(targetPath, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+
+			linkPath := filepath.Join(configDir, "applications", "development", "my-tool.yaml")
+			createSymlink(filepath.Join(GinkgoT().TempDir(), "does-not-exist.yaml"), linkPath)
+
+			_, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(linkPath))
+			Expect(err.Error()).NotTo(ContainSubstring("devex-overwrite-stage-"))
+			Expect(err.Error()).NotTo(ContainSubstring("is a symbolic link"))
+		})
+
+		It("validates the active environment through a symlinked directory", func() {
+			GinkgoT().Setenv("DEVEX_ENV", "review")
+			Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+			Expect(os.WriteFile(targetPath, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+
+			linkPath := filepath.Join(configDir, "environments", "review")
+			externalDir := GinkgoT().TempDir()
+			createSymlink(externalDir, linkPath)
+			_, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(os.MkdirAll(filepath.Join(externalDir, "applications"), 0750)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(externalDir, "applications", "my-tool.yaml"), []byte("broken: [\n"), 0600)).To(Succeed())
+			_, err = config.LoadSettingsForOverwrite(context.Background(), homeDir)
+			Expect(err).To(MatchError(ContainSubstring(filepath.Join(linkPath, "applications", "my-tool.yaml"))))
+		})
+
+		It("reads the repaired copy through a relative symlink to the malformed shipped file", func() {
+			Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+			Expect(os.WriteFile(targetPath, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+			createSymlink(filepath.Base(targetPath), filepath.Join(filepath.Dir(targetPath), "alias.yaml"))
+
+			_, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("reads the repaired copy through a symlink to a shipped file that is itself a symlink", func() {
+			Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+			Expect(os.Remove(targetPath)).To(Succeed())
+			malformed := filepath.Join(configDir, "desktop", "local.yaml")
+			Expect(os.WriteFile(malformed, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+			createSymlink(filepath.Join("..", "..", "desktop", "local.yaml"), targetPath)
+			createSymlink(filepath.Base(targetPath), filepath.Join(filepath.Dir(targetPath), "alias.yaml"))
+
+			_, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		DescribeTable("validates a symlink in place of a shipped directory without touching its target",
+			func(relLink string, matchErr OmegaMatcher) {
+				Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+				Expect(os.WriteFile(targetPath, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+				externalDir := GinkgoT().TempDir()
+				kept := filepath.Join(externalDir, "kept.yaml")
+				Expect(os.WriteFile(kept, []byte("name: kept\n"), 0600)).To(Succeed())
+				linkPath := filepath.Join(configDir, filepath.FromSlash(relLink))
+				Expect(os.RemoveAll(filepath.Join(filepath.Dir(linkPath), strings.ToLower(filepath.Base(linkPath))))).To(Succeed())
+				createSymlink(externalDir, linkPath)
+
+				_, err := config.LoadSettingsForOverwrite(context.Background(), homeDir)
+				Expect(err).To(matchErr)
+				Expect(snapshotTree(externalDir)).To(Equal(map[string][]byte{"kept.yaml": []byte("name: kept\n")}))
+			},
+			Entry("which the configuration can do without", "applications/databases", Not(HaveOccurred())),
+			Entry("which the configuration needs", "applications/development", HaveOccurred()),
+			Entry("with different case", "applications/Databases", Not(HaveOccurred())),
+		)
+
+		It("keeps StageConfigTier rejecting symlinks", func() {
+			Expect(config.WriteDefaultConfig(configDir)).To(Succeed())
+			Expect(os.WriteFile(targetPath, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
+
+			linkPath := filepath.Join(configDir, "applications", "README")
+			createSymlink(GinkgoT().TempDir(), linkPath)
+
+			err := config.StageConfigTier(context.Background(), configDir, GinkgoT().TempDir(), true)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("is a symbolic link"))
+		})
 	})
 })
