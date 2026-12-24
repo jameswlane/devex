@@ -94,9 +94,6 @@ Examples:
   
   # Show template version summary
   devex template status`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
 	}
 
 	// Add subcommands

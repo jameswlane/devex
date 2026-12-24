@@ -77,7 +77,6 @@ func NewAgentCmdFromDeps(deps AgentCmdDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Manage coding agent integrations",
-		Args:  cobra.NoArgs,
 	}
 	var options agentSkillOptions
 	install := &cobra.Command{

@@ -21,7 +21,6 @@ Codex, and Kimi Code.
 Skills are installed to each agent's documented skills directory, pinned to a
 resolved Git commit SHA in a lock file, and protected against overwriting local
 edits or unmanaged copies.`,
-		Args: cobra.NoArgs,
 	}
 	cmd.AddCommand(newAgentSkillsAddCmd(manager))
 	cmd.AddCommand(newAgentSkillsListCmd(manager))

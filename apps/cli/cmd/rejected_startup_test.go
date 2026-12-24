@@ -26,6 +26,11 @@ var _ = Describe("Rejected command classification", func() {
 		Entry("missing args on plugin run", []string{"plugin", "run"}, true),
 		Entry("conflicting flags on self-update", []string{"self-update", "--rollback", "--check"}, true),
 		Entry("missing required flag on template custom update", []string{"template", "custom", "update", "foo"}, true),
+		Entry("unknown subcommand on config", []string{"config", "bogus"}, true),
+		Entry("unknown subcommand on agent", []string{"agent", "bogus"}, true),
+		Entry("unknown subcommand on agent skills", []string{"agent", "skills", "bogus"}, true),
+		Entry("unknown subcommand on plugin", []string{"plugin", "bogus"}, true),
+		Entry("unknown subcommand on template custom", []string{"template", "custom", "bogus"}, true),
 		Entry("no args", nil, false),
 		Entry("valid install", []string{"install", "git"}, false),
 		Entry("help before unknown command", []string{"--help", "notacommand"}, false),
@@ -36,6 +41,9 @@ var _ = Describe("Rejected command classification", func() {
 		Entry("valid plugin run", []string{"plugin", "run", "tool-git", "status"}, false),
 		Entry("valid plugin run with plugin flag", []string{"plugin", "run", "tool-git", "status", "--plugin-flag"}, false),
 		Entry("plugin run help", []string{"plugin", "run", "--help"}, false),
+		Entry("contextual help on config", []string{"config", "--help-context"}, false),
+		Entry("unknown subcommand with help flag", []string{"agent", "bogus", "--help"}, false),
+		Entry("detect with directory argument", []string{"detect", "."}, false),
 		Entry("install with explicit help=false", []string{"install", "git", "--help=false"}, false),
 		Entry("conflicting flags on self-update with help", []string{"self-update", "--rollback", "--check", "--help"}, false),
 		Entry("template custom update with required version", []string{"template", "custom", "update", "foo", "--version", "1.0.1"}, false),
@@ -44,7 +52,7 @@ var _ = Describe("Rejected command classification", func() {
 })
 
 var _ = Describe("Rejected command startup", func() {
-	It("reports Cobra errors without creating any files under HOME", func() {
+	It("reports Cobra errors and bare group help without creating any files under HOME", func() {
 		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
 		build := exec.CommandContext(GinkgoT().Context(), "go", "build", "-o", binary, ".")
 		output, err := build.CombinedOutput()
@@ -64,6 +72,9 @@ var _ = Describe("Rejected command startup", func() {
 			{args: []string{"plugin", "run"}, wantErr: "requires at least 2 arg(s)"},
 			{args: []string{"self-update", "--rollback", "--check"}, wantErr: "if any flags in the group [rollback check] are set none of the others can be"},
 			{args: []string{"template", "custom", "update", "foo"}, wantErr: `required flag(s) "version" not set`},
+			{args: []string{"config", "bogus"}, wantErr: `unknown command "bogus" for "devex config"`},
+			{args: []string{"agent", "bogus"}, wantErr: `unknown command "bogus" for "devex agent"`},
+			{args: []string{"template", "custom", "bogus"}, wantErr: `unknown command "bogus" for "devex template custom"`},
 		}
 
 		for _, tc := range cases {
@@ -78,6 +89,19 @@ var _ = Describe("Rejected command startup", func() {
 			entries, readErr := os.ReadDir(home)
 			Expect(readErr).NotTo(HaveOccurred())
 			Expect(entries).To(BeEmpty(), "args=%v created files in %s", tc.args, home)
+		}
+
+		// A command group without a subcommand prints its help instead.
+		for _, group := range []string{"config", "agent"} {
+			home := GinkgoT().TempDir()
+			cmd := exec.CommandContext(GinkgoT().Context(), binary, group)
+			cmd.Env = isolatedHomeEnv(home)
+			out, runErr := cmd.CombinedOutput()
+			Expect(runErr).NotTo(HaveOccurred(), "group=%s output=%s", group, out)
+			Expect(string(out)).To(ContainSubstring("Usage:"), "group=%s", group)
+			entries, readErr := os.ReadDir(home)
+			Expect(readErr).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty(), "group=%s created files in %s", group, home)
 		}
 	})
 })

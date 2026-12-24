@@ -95,6 +95,8 @@ Examples:
   
   # Compare current config with backup
   devex config diff backup-20240817.yaml`,
+		// AddContextualHelp below wraps RunE, so this group sets its own Args.
+		Args: groupArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmd.Help()
 		},
@@ -994,9 +996,6 @@ Examples:
   
   # Sync team configs from a shared repository
   devex config team sync https://github.com/company/devex-team-config.git`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
 	}
 
 	// Add team subcommands
@@ -1281,9 +1280,6 @@ Examples:
   
   # List available environments
   devex config env list`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
 	}
 
 	// Add environment subcommands
@@ -2105,9 +2101,6 @@ func newConfigBackupCmd(settings config.CrossPlatformSettings) *cobra.Command {
 
 The backup system automatically creates backups before major operations
 and allows manual backup creation and restoration.`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
 	}
 
 	// Add backup subcommands
@@ -2494,9 +2487,6 @@ func newConfigVersionCmd(settings config.CrossPlatformSettings) *cobra.Command {
 
 The version system automatically tracks configuration changes and 
 provides migration paths between different versions.`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
 	}
 
 	// Add version subcommands
@@ -2930,9 +2920,6 @@ func newConfigUndoCmd(settings config.CrossPlatformSettings) *cobra.Command {
 
 The undo system tracks all configuration operations and allows you to safely
 rollback changes using the backup and version control systems.`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
 	}
 
 	// Add undo subcommands
