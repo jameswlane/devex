@@ -31,7 +31,7 @@ applications:
           packages: [jq]
 ```
 
-When `applications` is present, it replaces the default application list. Explicit application arguments still take precedence and can select from both known applications and inline definitions. An unknown name fails before anything is installed.
+When `applications` is present, it replaces the default application list (`applications: []` selects nothing). A file chosen with `--config` or `DEVEX_CONFIG` must include an `applications` list unless you select applications by name or category, or install a `--template`; otherwise `install`, `update`, and `upgrade` fail before installing or updating any packages. Explicit application arguments still take precedence and can select from both known applications and inline definitions. An unknown name fails before anything is installed.
 
 Inline definitions use the same platform-specific schema as the [applications configuration](/docs/configuration/applications). They can also be removed without prompts by loading the same configuration:
 
