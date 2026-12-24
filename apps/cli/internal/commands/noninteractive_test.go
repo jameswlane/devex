@@ -234,6 +234,37 @@ non-interactive: true
 		Expect(run(NewInstallCmd(repo, settings), "git", "--non-interactive")).To(Succeed())
 		Expect(installed).To(Equal([]string{"git"}))
 	})
+	It("rejects a null applications key in the standard config", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		Expect(os.WriteFile(path, []byte("applications:\n"), 0o600)).To(Succeed())
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		err := run(NewInstallCmd(repo, settings), "--non-interactive")
+		Expect(err).To(MatchError(And(
+			ContainSubstring(filepath.Base(path)),
+			ContainSubstring("no value"),
+			ContainSubstring("applications: []"),
+		)))
+		Expect(installed).To(BeEmpty())
+		Expect(prepared).To(BeZero())
+	})
+	It("selects nothing when the standard config has an empty applications list", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		Expect(os.WriteFile(path, []byte("applications: []\n"), 0o600)).To(Succeed())
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(installed).To(BeEmpty())
+		Expect(out.String()).To(ContainSubstring("installed 0 of 0 applications"))
+	})
+	It("installs named applications even when the standard config has a null applications key", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		Expect(os.WriteFile(path, []byte("applications:\n"), 0o600)).To(Succeed())
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		Expect(run(NewInstallCmd(repo, settings), "git", "--non-interactive")).To(Succeed())
+		Expect(installed).To(Equal([]string{"git"}))
+	})
 	It("uses configured applications during automated setup", func() {
 		viper.Set("applications", []any{"ripgrep"})
 		Expect(run(NewSetupCmd(repo, settings), "--non-interactive")).To(Succeed())

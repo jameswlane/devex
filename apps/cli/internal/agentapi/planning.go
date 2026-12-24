@@ -291,6 +291,12 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 				Message:  fmt.Sprintf("config file %q has no applications list: the \"applications:\" key is missing, misspelled or has no value; add the list, or select applications by name or with --categories", cfg),
 			}
 		}
+		if slices.Contains(viper.AllKeys(), "applications") {
+			return nil, s, nil, &Error{
+				Category: "invalid_config",
+				Message:  fmt.Sprintf("config file %q has an \"applications:\" key with no value; add a list, use \"applications: []\" to select nothing, or remove the key to use the catalog defaults", viper.ConfigFileUsed()),
+			}
+		}
 		apps = s.GetDefaultApps()
 	}
 	if err != nil {

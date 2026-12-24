@@ -358,6 +358,23 @@ func main() {
 		Expect(initialized).To(BeZero())
 		Expect(recorder.calls).To(BeEmpty())
 	})
+	DescribeTable("rejects a null applications key in the standard config before initialization", func(action string) {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		Expect(os.WriteFile(path, []byte("applications:\n"), 0o600)).To(Succeed())
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		err := run(action)
+		Expect(err).To(MatchError(And(
+			ContainSubstring(filepath.Base(path)),
+			ContainSubstring("no value"),
+			ContainSubstring("applications: []"),
+		)))
+		Expect(initialized).To(BeZero())
+		Expect(recorder.calls).To(BeEmpty())
+	},
+		Entry("update", "update"),
+		Entry("upgrade", "upgrade"),
+	)
 	Describe("plugin-owned configuration", func() {
 		var checker *bogusKeyChecker
 		BeforeEach(func() {
