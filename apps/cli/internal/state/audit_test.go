@@ -126,6 +126,41 @@ var _ = Describe("Installation audit persistence", func() {
 		}
 		Expect(events[len(events)-1].Error).To(Equal("failed with [REDACTED]"))
 	})
+	It("redacts overlapping plan secrets without leaving a tail behind", func() {
+		plan := map[string]string{"first_token": "abcdefg7", "second_token": "cdefg7hi"}
+		ctx, done := BeginApplication(context.Background(), "editor", "plain", plan)
+		err := AuditStep(ctx, "install", true, func() error {
+			return fmt.Errorf("got abcdefg7hi here")
+		})
+		done(err)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		Expect(events[len(events)-1].Error).To(Equal("got [REDACTED] here"))
+	})
+	It("redacts overlapping environment secrets without leaving a tail behind", func() {
+		GinkgoT().Setenv("FIRST_AUDIT_TOKEN", "abcdefg7")
+		GinkgoT().Setenv("SECOND_AUDIT_TOKEN", "cdefg7hi")
+		ctx, done := BeginApplication(context.Background(), "editor", "plain", map[string]string{"app": "editor"})
+		err := AuditStep(ctx, "install", true, func() error {
+			return fmt.Errorf("got abcdefg7hi here")
+		})
+		done(err)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		Expect(events[len(events)-1].Error).To(Equal("got [REDACTED] here"))
+	})
+	It("redacts an environment secret overlapping a plan secret without leaving a tail behind", func() {
+		GinkgoT().Setenv("DEPLOY_TOKEN", "abcdefg7")
+		plan := map[string]string{"password": "cdefg7hi"}
+		ctx, done := BeginApplication(context.Background(), "editor", "plain", plan)
+		err := AuditStep(ctx, "install", true, func() error {
+			return fmt.Errorf("got abcdefg7hi here")
+		})
+		done(err)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		Expect(events[len(events)-1].Error).To(Equal("got [REDACTED] here"))
+	})
 	It("records cancellation even though the caller context can no longer perform I/O", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		ctx, done := BeginApplication(ctx, "editor", "tui", "plan")
