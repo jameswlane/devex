@@ -113,20 +113,6 @@ func optionOSFamilies(opt types.InstallOption) []string {
 	return out
 }
 
-// appOSFamilies returns the set of OS families supported by any install option of app.
-func appOSFamilies(app types.CrossPlatformApp) map[string]bool {
-	out := map[string]bool{}
-	for _, opt := range app.Install {
-		if opt.Provider == "" {
-			continue
-		}
-		for _, osFamily := range optionOSFamilies(opt) {
-			out[osFamily] = true
-		}
-	}
-	return out
-}
-
 // ValidateApplicationGraph checks the effective application set as a whole:
 // providers must be known and compatible with the option's platforms, and
 // dependencies that name DevEx applications must not form cycles. Dependencies
@@ -203,21 +189,12 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 		}
 		checkSandboxPrerequisites(app.Name, app.SandboxPrerequisites, "")
 
-		appPlatforms := appOSFamilies(app)
 		for i, conflict := range app.Conflicts {
 			for _, target := range owners[strings.ToLower(conflict)] {
 				if target == app.Name {
 					continue
 				}
-				targetPlatforms := appOSFamilies(definitions[target])
-				overlap := false
-				for osFamily := range appPlatforms {
-					if targetPlatforms[osFamily] {
-						overlap = true
-						break
-					}
-				}
-				if !overlap {
+				if !shareHost(app.Install, definitions[target].Install) {
 					continue
 				}
 				errs = append(errs, ValidationError{

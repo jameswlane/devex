@@ -122,6 +122,94 @@ var _ = Describe("Application graph validation", func() {
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{macOwner, linuxOwner, checker})).To(reported)
 	})
 
+	DescribeTable("does not report a conflict when no single host can install both applications (#1213)",
+		func(providerA, platformA, providerB, platformB string) {
+			a := types.CrossPlatformApp{
+				Name:      "App A",
+				Conflicts: []string{"App B"},
+				Install: []types.InstallOption{{
+					Provider:  providerA,
+					Platforms: []string{platformA},
+					Config:    map[string]any{"packages": []string{"pkg-a"}},
+				}},
+			}
+			b := types.CrossPlatformApp{
+				Name: "App B",
+				Install: []types.InstallOption{{
+					Provider:  providerB,
+					Platforms: []string{platformB},
+					Config:    map[string]any{"packages": []string{"pkg-b"}},
+				}},
+			}
+			Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(BeEmpty())
+		},
+		Entry("disjoint distributions (debian vs fedora)", "apt", "debian", "dnf", "fedora"),
+		Entry("disjoint versions of one distribution", "apt", "ubuntu@<24.04", "apt", "ubuntu@>=24.04"),
+		Entry("disjoint architectures (linux/amd64 vs linux/arm64)", "apt", "linux/amd64", "apt", "linux/arm64"),
+	)
+
+	DescribeTable("reports a conflict when some host can install both applications (#1213)",
+		func(platformA, platformB string) {
+			a := types.CrossPlatformApp{
+				Name:      "App A",
+				Conflicts: []string{"App B"},
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{platformA},
+					Config:    map[string]any{"packages": []string{"pkg-a"}},
+				}},
+			}
+			b := types.CrossPlatformApp{
+				Name: "App B",
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{platformB},
+					Config:    map[string]any{"packages": []string{"pkg-b"}},
+				}},
+			}
+			Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(ConsistOf(And(
+				HaveField("File", "App A"),
+				HaveField("Field", "conflicts[0]"),
+				HaveField("Message", ContainSubstring(`"App A" conflicts with "App B"`)),
+			)))
+		},
+		Entry("ubuntu and debian via ID_LIKE", "ubuntu", "debian"),
+		Entry("overlapping versions of one distribution", "ubuntu@>=22.04", "ubuntu@<24.04"),
+	)
+
+	It("skips a non-overlapping package owner and reports a later overlapping owner (#1213)", func() {
+		fedoraOwner := types.CrossPlatformApp{
+			Name: "Fedora Owner",
+			Install: []types.InstallOption{{
+				Provider:  "dnf",
+				Platforms: []string{"fedora"},
+				Config:    map[string]any{"packages": []string{"pkgx"}},
+			}},
+		}
+		debianOwner := types.CrossPlatformApp{
+			Name: "Debian Owner",
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian"},
+				Config:    map[string]any{"packages": []string{"pkgx"}},
+			}},
+		}
+		checker := types.CrossPlatformApp{
+			Name:      "Checker",
+			Conflicts: []string{"pkgx"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian"},
+				Config:    map[string]any{"packages": []string{"checker"}},
+			}},
+		}
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{fedoraOwner, debianOwner, checker})).To(ConsistOf(And(
+			HaveField("File", "Checker"),
+			HaveField("Field", "conflicts[0]"),
+			HaveField("Message", ContainSubstring(`"Checker" conflicts with "Debian Owner"`)),
+		)))
+	})
+
 	It("reports a dependency cycle once, with its path", func() {
 		apps := []types.CrossPlatformApp{
 			linuxApp("A", "apt", "a", "B"),

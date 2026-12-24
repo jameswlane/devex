@@ -240,26 +240,7 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 		if appNames[key] {
 			return true
 		}
-		installers := cmdOptions[key]
-		if len(installers) == 0 || len(depOpts) == 0 {
-			return false
-		}
-		combined := make([]types.InstallOption, 0, len(depOpts)+len(installers))
-		combined = append(combined, depOpts...)
-		combined = append(combined, installers...)
-		for _, host := range representativeHosts(combined) {
-			if !slices.ContainsFunc(depOpts, func(opt types.InstallOption) bool {
-				return opt.MatchesHost(host.goos, host.detected)
-			}) {
-				continue
-			}
-			if slices.ContainsFunc(installers, func(opt types.InstallOption) bool {
-				return opt.MatchesHost(host.goos, host.detected)
-			}) {
-				return true
-			}
-		}
-		return false
+		return shareHost(depOpts, cmdOptions[key])
 	}
 
 	var diagnostics []Diagnostic
