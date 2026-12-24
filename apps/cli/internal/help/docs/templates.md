@@ -160,14 +160,14 @@ Use `if: has_resource("step-id")` for `maintain`, `status`, and `remove` steps t
 
 ## bbolt State Store
 
-Lifecycle runs are recorded in a local bbolt database. The default path is `~/.devex/state.db`.
+Lifecycle runs are recorded in a local bbolt database. The default path is `~/.local/state/devex/state.db`.
 
 State path precedence follows normal DevEx configuration:
 
 - config key: `state.db_path`
 - environment variable: `DEVEX_STATE_DB`
 - compatibility environment variable: `DEVEX_STATE_DB_PATH`
-- default: `~/.devex/state.db`
+- default: `~/.local/state/devex/state.db`
 
 The state store records:
 
@@ -324,7 +324,7 @@ inputs:
   save_dir:
     type: text
     prompt: Host save directory
-    default: ~/.devex/factorio
+    default: ~/.local/share/devex/factorio
 lifecycle:
   install:
     - id: factorio

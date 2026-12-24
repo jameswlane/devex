@@ -90,7 +90,7 @@ devex config show [flags]
     └─────────────────┴────────┴─────────┴──────────────────┘
     
     Config Directory: ~/.local/share/devex/config
-    Override Directory: ~/.devex (2 files)
+    Override Directory: ~/.config/devex/config (2 files)
     Total Size: 67.8 KB
     ```
   </Tab>
@@ -630,7 +630,7 @@ devex config undo <subcommand> [flags]
     ✓ 3 operations can be undone
     ⚠ 2 operations require manual intervention
     
-    Storage: ~/.devex/undo/ (2.1 MB)
+    Storage: ~/.config/devex/config/.undo-history.json (2.1 MB)
     Retention: 30 days (configurable)
     ```
   </Tab>
@@ -647,7 +647,7 @@ devex config inheritance <subcommand> [flags]
 ### Inheritance Chain
 
 ```
-User Override (~/.devex/)
+User Override (~/.config/devex/config/)
         ↓
 Team Configuration
         ↓

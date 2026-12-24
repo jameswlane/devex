@@ -98,10 +98,10 @@ App Store and ask for an administrator password.
 
 ```bash
 cd packages/package-manager-mas
-go build -o ~/.devex/plugins/devex-plugin-package-manager-mas .
+go build -o ~/.local/share/devex/plugins/devex-plugin-package-manager-mas .
 id=497799835 # replace with an app this account owns
 
-~/.devex/plugins/devex-plugin-package-manager-mas --plugin-info # JSON naming package-manager-mas
+~/.local/share/devex/plugins/devex-plugin-package-manager-mas --plugin-info # JSON naming package-manager-mas
 devex plugin run package-manager-mas search xcode               # rows of "<id>  <name>  (<version>)"
 devex plugin run package-manager-mas list                       # installed App Store apps
 devex plugin run package-manager-mas is-installed "$id"; echo $? # 0 when installed

@@ -178,7 +178,7 @@ whitelist it: a rejected command stops the install and names the application.
 
 ### User Configuration
 
-Users can create `~/.devex/security.yaml`:
+Users can create `~/.config/devex/security.yaml`:
 
 ```yaml
 security:

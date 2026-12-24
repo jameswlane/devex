@@ -73,7 +73,7 @@ or package cache. These commands perform real installations and full upgrades
 
    ```sh
    cd packages/package-manager-yay
-   mise exec -- go build -o ~/.devex/plugins/devex-plugin-package-manager-yay .
+   mise exec -- go build -o ~/.local/share/devex/plugins/devex-plugin-package-manager-yay .
    ```
 
 2. Log in as the regular user, authenticate with `sudo -v`, and choose a small

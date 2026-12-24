@@ -227,7 +227,7 @@ DevEx uses four main configuration files:
 │       └── global.yaml
 └── assets/               # Configuration templates and files
 
-~/.devex/                 # User overrides (optional)
+~/.config/devex/config/   # User overrides (optional)
 ├── applications.yaml     # Override default apps
 └── custom-config.yaml    # Your customizations
 ```
@@ -366,10 +366,11 @@ Create custom application lists:
 
 ```bash
 # Copy default config for editing
-cp ~/.local/share/devex/config/applications.yaml ~/.devex/
+mkdir -p ~/.config/devex/config/applications/development
+cp ~/.local/share/devex/config/applications/development/git.yaml ~/.config/devex/config/applications/development/
 
 # Edit your custom configuration
-nano ~/.devex/applications.yaml
+nano ~/.config/devex/config/applications/development/git.yaml
 ```
 
 ### Add Custom Applications
@@ -414,8 +415,7 @@ devex theme create my-theme
 
 ```bash
 # Fix ownership of DevEx directories
-sudo chown -R $USER:$USER ~/.local/share/devex
-sudo chown -R $USER:$USER ~/.devex
+sudo chown -R $USER:$USER ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
 
 # Ensure binary is executable
 chmod +x ~/.local/share/devex/bin/devex
@@ -480,14 +480,14 @@ If working in a team:
 
 ```bash
 # Share team configuration
-git init ~/.devex
-git add ~/.devex/applications.yaml
+git init ~/.config/devex
+git add ~/.config/devex/config/
 git commit -m "Team DevEx configuration"
 git remote add origin https://github.com/yourteam/devex-config
 git push -u origin main
 
 # Team members can clone and use
-git clone https://github.com/yourteam/devex-config ~/.devex
+git clone https://github.com/yourteam/devex-config ~/.config/devex
 devex install
 ```
 
@@ -495,10 +495,10 @@ devex install
 
 ```bash
 # Backup current configuration
-cp -r ~/.devex ~/devex-backup-$(date +%Y%m%d)
+cp -r ~/.config/devex ~/devex-backup-$(date +%Y%m%d)
 
 # Version control your configurations
-cd ~/.devex
+cd ~/.config/devex
 git init
 git add .
 git commit -m "Initial DevEx configuration"

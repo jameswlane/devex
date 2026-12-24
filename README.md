@@ -158,10 +158,10 @@ lefthook run plugin-test        # Test specific plugin
 
 ### Custom Configuration Files
 
-Custom configurations are stored under `~/.devex/`:
+Custom configurations are stored under `~/.config/devex/`:
 
 ```plaintext
-~/.devex/
+~/.config/devex/
     ├── apps.yaml
     ├── gnome_extensions.yaml
     ├── programming_languages.yaml
@@ -172,7 +172,7 @@ Custom configurations are stored under `~/.devex/`:
 
 ### Default vs Custom Configuration
 
-DevEx prioritizes custom configurations in `~/.devex/`. If not found, it falls back to defaults in the `assets/` directory.
+DevEx prioritizes custom configurations in `~/.config/devex/`. If not found, it falls back to defaults in the `assets/` directory.
 
 #### Example: `applications/editors/vscode.yaml`
 

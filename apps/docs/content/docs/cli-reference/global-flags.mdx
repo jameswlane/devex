@@ -52,8 +52,8 @@ installer; rollback does not verify package availability or backup contents.
 Orphan packages can only be determined after successful removal.
 
 Process startup resolves `--dry-run` (from the flag, `DEVEX_DRY_RUN`, or the
-CLI configuration) before legacy migration, file logging, and datastore
-initialization: a dry-run invocation logs to stderr, skips legacy migration,
+CLI configuration) before file logging and datastore
+initialization: a dry-run invocation logs to stderr,
 previews the shipped-config refresh in memory, and opens an existing datastore
 read-only (or uses an in-memory datastore when none exists). Some commands (such as
 `install --dry-run`) still write catalog cache files under the cache directory.
@@ -74,7 +74,7 @@ or `update_check: false` in your CLI configuration; see [self-update](/docs/cli-
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--config-dir` | `string` | `~/.local/share/devex/config` | Override default configuration directory |
-| `--user-config-dir` | `string` | `~/.devex` | Override user configuration directory |
+| `--user-config-dir` | `string` | `~/.config/devex` | Override user configuration directory |
 | `--cache-dir` | `string` | `~/.cache/devex` | Override cache directory |
 | `--no-backup` | `bool` | `false` | Disable automatic backups |
 
@@ -184,9 +184,9 @@ DevEx recognizes several environment variables that control its behavior globall
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DEVEX_CONFIG_DIR` | `~/.local/share/devex/config` | Default configuration directory |
-| `DEVEX_USER_CONFIG_DIR` | `~/.devex` | User override configuration directory |
+| `DEVEX_USER_CONFIG_DIR` | `~/.config/devex` | User override configuration directory |
 | `DEVEX_CACHE_DIR` | `~/.cache/devex` | Cache directory for downloads and metadata |
-| `DEVEX_BACKUP_DIR` | `~/.devex/backups` | Directory for configuration backups |
+| `DEVEX_BACKUP_DIR` | `~/.local/share/devex/backups` | Directory for configuration backups |
 | `DEVEX_LOG_DIR` | `~/.local/share/devex/logs` | Directory for log files |
 
 ### Behavior Environment Variables
@@ -240,7 +240,7 @@ DevEx recognizes several environment variables that control its behavior globall
     ```bash
     # Team configuration
     export DEVEX_CONFIG_DIR=/shared/team-configs
-    export DEVEX_USER_CONFIG_DIR=$HOME/.devex-team
+    export DEVEX_USER_CONFIG_DIR=$HOME/.config/devex-team
     
     # Use team-wide settings
     devex template apply backend-team
@@ -579,7 +579,7 @@ devex
   <Step>
     ### Configuration Files
     ```yaml
-    # ~/.devex/config.yaml
+    # ~/.config/devex/config.yaml
     defaults:
       verbose: true
       backup: true

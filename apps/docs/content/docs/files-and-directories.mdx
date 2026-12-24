@@ -1,6 +1,6 @@
 ---
 title: Files and directories
-description: DevEx storage locations, overrides, backups, and legacy migration
+description: DevEx storage locations, overrides, and backups
 ---
 
 DevEx follows the XDG Base Directory convention on Linux and macOS. macOS deliberately uses these same defaults instead of Library directories, so developer tools and shell configuration behave consistently across both systems.
@@ -31,12 +31,6 @@ On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default
 
 Back up config and state to preserve your custom settings and installation history. Back up `data/backups` if you need copies of shell, desktop, or application configuration. Bundled defaults and plugins can be reinstalled. Cache is safe to delete; DevEx downloads or recreates it when needed. `devex cache clear` removes the CLI's cached downloads, metadata, installation and performance entries, and the verified artifacts in `artifacts/`. It keeps the artifact pins in state that `devex upgrade` compares against.
 
-## Existing installations
-
-On startup, DevEx migrates the old `~/.devex` configuration, installation database, plugins, and backups to their new directories and moves logs out of the old data tree. The old cache is discarded. Custom templates, team configuration, and auxiliary state are also preserved.
-
-Migration prints each moved file. It copies and publishes complete files before removing their sources, can resume after interruption, and never overwrites an existing destination. Conflicting source files remain in the old directory for you to review. Symlinked sources or storage directories are refused; replace them with real files and directories before retrying.
-
-Use `devex --dry-run paths` to preview migration without moving files, creating directories, or writing logs or a database. For one release, DevEx also reads a missing new location from its old location. Writers use the resolved directories. A README in `~/.devex` records the new paths; the legacy directory is retained for this compatibility release.
+## Installer
 
 The Linux/macOS installer puts the binary in `~/.local/bin`, and bundled resources in the data directory. It adds a PATH entry only for the current or explicitly selected shell, and only when the binary directory is absent from PATH. `--install-dir` selects a different binary directory.

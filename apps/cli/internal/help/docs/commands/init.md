@@ -10,7 +10,7 @@ devex init [flags]
 
 ## Description
 
-The `init` command creates a new DevEx configuration through an interactive wizard. It detects your system, asks about your development preferences, and generates the necessary configuration files in `~/.devex/`.
+The `init` command creates a new DevEx configuration through an interactive wizard. It detects your system, asks about your development preferences, and generates the necessary configuration files in `~/.local/share/devex/config/` and `~/.config/devex/`.
 
 This command is typically the first thing you run when setting up DevEx on a new machine or starting a new project.
 
@@ -129,17 +129,14 @@ devex template list
 
 ## Files Created
 
-The init command creates these files in `~/.devex/`:
+The init command creates the DevEx configuration directories:
 
 ```
-~/.devex/
-├── applications.yaml    # Application definitions
-├── environment.yaml     # Languages and development tools
-├── system.yaml         # Git, SSH, terminal settings
-├── desktop.yaml        # Desktop environment settings (optional)
-├── cache/              # Installation cache directory
-├── backups/            # Configuration backups
-└── templates/          # Custom templates
+~/.local/share/devex/config/   # Shipped default configuration
+~/.config/devex/
+├── config.yaml                # CLI settings
+├── config/                    # User overrides
+└── templates/                 # Custom templates
 ```
 
 ## Configuration Structure
@@ -231,8 +228,8 @@ After running `devex init`, you can:
 
 ### Permission Issues
 ```bash
-# If you get permission errors, ensure ~/.devex directory is writable
-chmod 755 ~/.devex
+# If you get permission errors, ensure DevEx directories are writable
+chmod 755 ~/.config/devex ~/.local/share/devex
 ```
 
 ### Existing Configuration

@@ -19,7 +19,7 @@ DevEx provides extensive customization capabilities for power users, teams, and 
 DevEx supports layered configuration inheritance for complex setups:
 
 ```yaml
-# ~/.devex/config.yaml
+# ~/.config/devex/config.yaml
 inheritance:
   base: "~/.local/share/devex/config/"
   layers:
@@ -28,19 +28,19 @@ inheritance:
       priority: 10
       
     - name: "team-specific"
-      source: "~/.devex/team/frontend.yaml"
+      source: "~/.config/devex/team/frontend.yaml"
       priority: 20
       condition:
         team: "frontend"
         
     - name: "project-overrides"
-      source: "~/.devex/projects/mobile-app.yaml"
+      source: "~/.config/devex/projects/mobile-app.yaml"
       priority: 30
       condition:
         project: "mobile-app"
         
     - name: "personal"
-      source: "~/.devex/personal.yaml"
+      source: "~/.config/devex/personal.yaml"
       priority: 100
 ```
 
@@ -148,7 +148,7 @@ applications:
         - name: "configure"
           commands:
             - template:
-                source: "~/.devex/templates/dev-stack.conf"
+                source: "~/.config/devex/templates/dev-stack.conf"
                 destination: "~/.local/share/custom-stack/config.yaml"
                 variables:
                   stack_version: "2024.1"
@@ -192,7 +192,7 @@ install:
 Create sophisticated desktop themes:
 
 ```yaml
-# ~/.devex/themes/corporate-theme.yaml
+# ~/.config/devex/themes/corporate-theme.yaml
 theme:
   name: "Corporate Professional"
   description: "Professional theme for corporate environments"
@@ -208,11 +208,11 @@ theme:
     # Shell theme
     shell:
       theme: "corporate-shell"
-      source: "~/.devex/themes/corporate-theme/gnome-shell.css"
+      source: "~/.config/devex/themes/corporate-theme/gnome-shell.css"
       
     # Wallpaper
     wallpaper:
-      source: "~/.devex/themes/corporate-theme/wallpaper.jpg"
+      source: "~/.config/devex/themes/corporate-theme/wallpaper.jpg"
       mode: "scaled"
       
     # Extensions
@@ -284,7 +284,7 @@ theme:
 Organize theme assets:
 
 ```
-~/.devex/themes/corporate-theme/
+~/.config/devex/themes/corporate-theme/
 ├── theme.yaml              # Theme definition
 ├── assets/
 │   ├── wallpaper.jpg       # Desktop wallpaper
@@ -305,7 +305,7 @@ Organize theme assets:
 
 ```bash
 # Install custom theme
-devex theme install ~/.devex/themes/corporate-theme.yaml
+devex theme install ~/.config/devex/themes/corporate-theme.yaml
 
 # Apply theme
 devex theme apply corporate-professional
@@ -327,7 +327,7 @@ devex theme package corporate-professional --output corporate-theme.tar.gz
 Create reusable configuration templates:
 
 ```yaml
-# ~/.devex/templates/development-env.yaml
+# ~/.config/devex/templates/development-env.yaml
 template:
   name: "Modern Development Environment"
   description: "Full-stack development setup with modern tools"
@@ -418,13 +418,13 @@ devex template plan databases --answer databases=postgres,redis
 Implement custom automation with hooks:
 
 ```yaml
-# ~/.devex/hooks.yaml
+# ~/.config/devex/hooks.yaml
 hooks:
   pre_install:
     - name: "backup-current-config"
       script: |
         #!/bin/bash
-        backup_dir="$HOME/.devex/backups/$(date +%Y%m%d-%H%M%S)"
+        backup_dir="$HOME/.local/share/devex/backups/$(date +%Y%m%d-%H%M%S)"
         mkdir -p "$backup_dir"
         cp -r ~/.config "$backup_dir/"
         echo "Backup created at $backup_dir"
@@ -441,7 +441,7 @@ hooks:
       script: |
         #!/bin/bash
         if [ -d .git ]; then
-          cp ~/.devex/assets/git-hooks/* .git/hooks/
+          cp ~/.config/devex/assets/git-hooks/* .git/hooks/
           chmod +x .git/hooks/*
         fi
         
@@ -458,7 +458,7 @@ hooks:
 #### HashiCorp Vault Integration
 
 ```yaml
-# ~/.devex/integrations/vault.yaml
+# ~/.config/devex/integrations/vault.yaml
 vault:
   address: "https://vault.company.com"
   auth_method: "ldap"
@@ -471,7 +471,7 @@ vault:
         - "id_ed25519.pub"
         
     - path: "secret/devex/certificates"
-      destination: "~/.devex/certs/"
+      destination: "~/.config/devex/certs/"
       files:
         - "company-ca.crt"
 ```
@@ -479,7 +479,7 @@ vault:
 #### LDAP/Active Directory Integration
 
 ```yaml
-# ~/.devex/integrations/ldap.yaml
+# ~/.config/devex/integrations/ldap.yaml
 ldap:
   server: "ldap.company.com"
   base_dn: "dc=company,dc=com"
@@ -504,7 +504,7 @@ ldap:
 Configure parallel installation for speed:
 
 ```yaml
-# ~/.devex/performance.yaml
+# ~/.config/devex/performance.yaml
 performance:
   parallel_installations: true
   max_concurrent: 4
@@ -518,7 +518,7 @@ performance:
   # Caching configuration
   cache:
     enabled: true
-    directory: "~/.devex/cache"
+    directory: "~/.cache/devex"
     ttl: "7d"
     
     # Cache downloaded files
@@ -534,7 +534,7 @@ performance:
 Control resource usage during installation:
 
 ```yaml
-# ~/.devex/resources.yaml
+# ~/.config/devex/resources.yaml
 resources:
   memory:
     max_usage: "80%"
@@ -561,7 +561,7 @@ resources:
 Implement security best practices:
 
 ```yaml
-# ~/.devex/security.yaml
+# ~/.config/devex/security.yaml
 security:
   verification:
     # Verify checksums for all downloads
@@ -586,7 +586,7 @@ security:
     # SOC 2 compliance mode
     soc2_mode: true
     # Log all activities
-    audit_log: "~/.devex/audit.log"
+    audit_log: "~/.local/state/devex/audit.log"
     # Encrypt sensitive data
     encrypt_secrets: true
 ```
@@ -613,7 +613,7 @@ devex policy show --format json > policy.json
 Develop custom installation methods:
 
 ```go
-// ~/.devex/installers/custom_installer.go
+// ~/.local/share/devex/installers/custom_installer.go
 package installers
 
 import (
@@ -658,7 +658,7 @@ func (c *CustomInstaller) Name() string {
 Extend DevEx with plugins:
 
 ```yaml
-# ~/.devex/plugins.yaml
+# ~/.config/devex/config/plugins.yaml
 plugins:
   - name: "company-plugin"
     source: "https://github.com/company/devex-plugin"
@@ -666,7 +666,7 @@ plugins:
     enabled: true
     
   - name: "security-scanner"
-    source: "~/.devex/plugins/security-scanner"
+    source: "~/.local/share/devex/plugins/security-scanner"
     enabled: true
     config:
       scan_frequency: "daily"
@@ -688,7 +688,7 @@ export DEVEX_TRACE=1
 devex --verbose --log-level debug install complex-application
 
 # Analyze logs
-tail -f ~/.devex/logs/debug.log
+tail -f ~/.local/state/devex/logs/debug.log
 ```
 
 ### Configuration Validation

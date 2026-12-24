@@ -385,7 +385,7 @@ sudo systemctl enable --now docker
 devex cache cleanup
 
 # Check available space
-df -h ~/.devex/cache
+df -h ~/.cache/devex
 ```
 
 ## Related Commands

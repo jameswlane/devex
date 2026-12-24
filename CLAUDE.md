@@ -19,7 +19,7 @@ The DevEx CLI follows 12-Factor App methodology and enterprise patterns:
 **Configuration Hierarchy** (highest to lowest precedence):
 1. Command-line flags (`--port 3000`)
 2. Environment variables (`DEVEX_PORT=9000`) 
-3. Configuration files (`~/.devex/config.yaml`)
+3. Configuration files (`~/.config/devex/config.yaml`)
 4. Sensible defaults
 
 **Project Structure** (follows Cobra enterprise patterns):
@@ -106,7 +106,7 @@ func initializeConfig(cmd *cobra.Command) error {
     } else {
         home, _ := os.UserHomeDir()
         viper.AddConfigPath(".")
-        viper.AddConfigPath(home + "/.devex")
+        viper.AddConfigPath(home + "/.config/devex")
         viper.AddConfigPath(home + "/.local/share/devex/config")
         viper.SetConfigName("config")
         viper.SetConfigType("yaml")
@@ -168,7 +168,7 @@ go run ./internal/tools/docgen -out ./docs/cli -format markdown
 **Configuration Features**:
 - **12-Factor compliant**: Environment variable overrides
 - **Cross-platform**: Linux, macOS, Windows support
-- **User overrides**: `~/.devex/` overrides defaults
+- **User overrides**: `~/.config/devex/config/` overrides defaults
 - **Validation**: Built-in YAML schema validation
 - **Auto-discovery**: Platform and desktop environment detection
 

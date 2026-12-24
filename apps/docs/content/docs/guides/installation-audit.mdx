@@ -16,8 +16,7 @@ Events extend the existing operation record model in the local bbolt state
 database; template runs and managed resources remain available through the other
 `devex runs` subcommands. On Linux the default database is
 `$XDG_STATE_HOME/devex/state.db`, falling back to
-`$HOME/.local/state/devex/state.db`. Existing legacy state follows the shared
-DevEx directory migration policy. Run `devex paths` to inspect your directories.
+`$HOME/.local/state/devex/state.db`. Run `devex paths` to inspect your directories.
 The state directory is created with mode `0700` and the database with `0600`.
 
 ## Configuration

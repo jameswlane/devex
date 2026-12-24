@@ -253,7 +253,7 @@ All recovery operations are logged for audit and debugging:
 
 ```bash
 # Logs are saved to:
-~/.devex/logs/recovery/recovery-20240101-120000.json
+~/.local/state/devex/logs/recovery/recovery-20240101-120000.json
 ```
 
 ## Safety Features
