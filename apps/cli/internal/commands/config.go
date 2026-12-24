@@ -229,7 +229,8 @@ Exits non-zero when any error is found. With --format json, stdout is a JSON
 object {valid, errors, warnings, infos, diagnostics[]} where each diagnostic
 has a severity, a stable category (file_missing, file_invalid_yaml, schema,
 install_method_unknown, dependency_cycle, application_conflict,
-dependency_native, plugin_schema, plugin_unvalidated), file, field and message.
+dependency_native, plugin_schema, plugin_unvalidated) and a message, plus a
+file and field when they apply.
 
 Examples:
   # Basic validation
@@ -737,11 +738,7 @@ func renderValidationTable(out io.Writer, configs []struct {
 	if len(graph) == 0 {
 		_, _ = fmt.Fprintf(out, "%s\n", green("✅ No unknown install methods, dependency cycles or conflicts"))
 	} else {
-		if slices.ContainsFunc(graph, func(d agentapi.Diagnostic) bool { return d.Severity == agentapi.SeverityError }) {
-			_, _ = fmt.Fprintf(out, "%s\n", red(fmt.Sprintf("❌ %d problem(s)", len(graph))))
-		} else {
-			_, _ = fmt.Fprintf(out, "%s\n", yellow(fmt.Sprintf("⚠️ %d warning(s)", len(graph))))
-		}
+		_, _ = fmt.Fprintf(out, "%s\n", red(fmt.Sprintf("❌ %d problem(s)", len(graph))))
 		for _, d := range graph {
 			label := "Error"
 			if d.Severity == agentapi.SeverityWarning {
