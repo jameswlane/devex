@@ -22,8 +22,6 @@ install:
   - provider: curlpipe
     platforms: [debian@>=10, ubuntu@>=20.04]
     official: true
-    depends_on:
-      - curl
     hooks:
       post_install:
         - scope: system
