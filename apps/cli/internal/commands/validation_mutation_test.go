@@ -1,10 +1,12 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -83,5 +85,64 @@ var _ = Describe("Validation before mutation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeFalse())
 		Expect(result.Diagnostics).To(ContainElement(And(HaveField("File", path), HaveField("Category", config.CategoryInstallMethodUnknown))))
+	})
+
+	It("prints application conflicts in table output with file and field", func() {
+		appA := filepath.Join(settings.GetConfigDir(), "applications", "app-a.yaml")
+		appB := filepath.Join(settings.GetConfigDir(), "applications", "app-b.yaml")
+		Expect(os.MkdirAll(filepath.Dir(appA), 0750)).To(Succeed())
+		Expect(os.WriteFile(appA, []byte("name: app-a\nconflicts:\n  - app-b\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [app-a]\n"), 0600)).To(Succeed())
+		Expect(os.WriteFile(appB, []byte("name: app-b\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [app-b]\n"), 0600)).To(Succeed())
+
+		var out bytes.Buffer
+		err := validateConfigurationFiles(context.Background(), &out, settings, false, "table")
+
+		Expect(err).To(MatchError(ContainSubstring("validation failed")))
+		output := out.String()
+		Expect(output).To(ContainSubstring(`application "app-a" conflicts with "app-b"`))
+		Expect(output).To(ContainSubstring(appA + ".conflicts[0]"))
+		Expect(output).NotTo(ContainSubstring("✅ No unknown install methods"))
+	})
+
+	It("prints every error diagnostic category in text output including unknown categories", func() {
+		categories := []config.Category{
+			config.CategoryFileMissing,
+			config.CategoryFileInvalidYAML,
+			config.CategorySchema,
+			config.CategoryInstallMethodUnknown,
+			config.CategoryDependencyCycle,
+			config.CategoryApplicationConflict,
+			config.CategoryDependencyNative,
+			config.CategoryPluginSchema,
+			config.CategoryPluginUnvalidated,
+			config.Category("future_unknown_category"),
+		}
+
+		result := agentapi.ValidationResult{Valid: true}
+		for _, cat := range categories {
+			result.Add(agentapi.Diagnostic{
+				Severity: agentapi.SeverityError,
+				Category: cat,
+				File:     string(cat) + ".yaml",
+				Field:    "field_" + string(cat),
+				Message:  "unique-error-" + string(cat),
+			})
+		}
+		result.Add(agentapi.Diagnostic{
+			Severity: agentapi.SeverityInfo,
+			Category: config.CategoryDependencyNative,
+			File:     "native.yaml",
+			Field:    "depends_on[0]",
+			Message:  "unique-info-native",
+		})
+
+		var out bytes.Buffer
+		renderValidationTable(&out, nil, result)
+		output := out.String()
+
+		for _, cat := range categories {
+			Expect(output).To(ContainSubstring("unique-error-"+string(cat)), "missing category %s", cat)
+		}
+		Expect(output).NotTo(ContainSubstring("unique-info-native"))
 	})
 })

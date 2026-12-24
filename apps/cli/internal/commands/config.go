@@ -722,20 +722,37 @@ func renderValidationTable(out io.Writer, configs []struct {
 				label = "Warning"
 			}
 			_, _ = fmt.Fprintf(out, "  %s: %s in %s.%s\n", label, d.Message, d.File, d.Field)
-		case agentapi.CategoryInstallMethodUnknown, agentapi.CategoryDependencyCycle:
-			graph = append(graph, d)
 		case agentapi.CategoryPluginSchema, agentapi.CategoryPluginUnvalidated:
 			plugins = append(plugins, d)
+		default:
+			if d.Severity != agentapi.SeverityInfo {
+				graph = append(graph, d)
+			}
 		}
 	}
 
 	_, _ = fmt.Fprintf(out, "Checking application references... ")
 	if len(graph) == 0 {
-		_, _ = fmt.Fprintf(out, "%s\n", green("✅ No unknown install methods or dependency cycles"))
+		_, _ = fmt.Fprintf(out, "%s\n", green("✅ No unknown install methods, dependency cycles or conflicts"))
 	} else {
-		_, _ = fmt.Fprintf(out, "%s\n", red(fmt.Sprintf("❌ %d problem(s)", len(graph))))
+		hasError := false
 		for _, d := range graph {
-			_, _ = fmt.Fprintf(out, "  Error: %s in %s.%s\n", d.Message, d.File, d.Field)
+			if d.Severity != agentapi.SeverityWarning {
+				hasError = true
+				break
+			}
+		}
+		if hasError {
+			_, _ = fmt.Fprintf(out, "%s\n", red(fmt.Sprintf("❌ %d problem(s)", len(graph))))
+		} else {
+			_, _ = fmt.Fprintf(out, "%s\n", yellow(fmt.Sprintf("⚠️ %d warning(s)", len(graph))))
+		}
+		for _, d := range graph {
+			label := "Error"
+			if d.Severity == agentapi.SeverityWarning {
+				label = "Warning"
+			}
+			_, _ = fmt.Fprintf(out, "  %s: %s in %s.%s\n", label, d.Message, d.File, d.Field)
 		}
 	}
 
