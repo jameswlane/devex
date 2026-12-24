@@ -2,6 +2,7 @@ package templateexec_test
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,17 +27,21 @@ type preparingPluginExecutor struct {
 
 func (e *preparingPluginExecutor) PreparePlugin(_ context.Context, pluginName, minVersion string) error {
 	e.prepared = append(e.prepared, pluginName+"@"+minVersion)
-	e.onPrepare(minVersion)
+	if e.onPrepare != nil {
+		e.onPrepare(minVersion)
+	}
 	return nil
 }
 
+func writeTestOrgPolicy(contents string) {
+	GinkgoHelper()
+	teamDir := os.Getenv("DEVEX_TEAM_CONFIG_DIR")
+	Expect(os.MkdirAll(teamDir, 0o750)).To(Succeed())
+	Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte(contents), 0o600)).To(Succeed())
+}
+
 var _ = Describe("Template dry-run organization policy", func() {
-	writePolicy := func(contents string) {
-		GinkgoHelper()
-		teamDir := os.Getenv("DEVEX_TEAM_CONFIG_DIR")
-		Expect(os.MkdirAll(teamDir, 0o750)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte(contents), 0o600)).To(Succeed())
-	}
+	writePolicy := writeTestOrgPolicy
 
 	makePlan := func(action templates.LifecycleAction) templates.ExecutionPlan {
 		return templates.ExecutionPlan{
@@ -352,4 +357,129 @@ var _ = Describe("Template dry-run organization policy", func() {
 		_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
 		Expect(err).NotTo(HaveOccurred())
 	})
+})
+
+var _ = Describe("Template resume organization policy", func() {
+	makeResumePlan := func(firstIdempotent bool) templates.ExecutionPlan {
+		return templates.ExecutionPlan{
+			ID:         "first",
+			TemplateID: "resume-policy",
+			Action:     templates.LifecycleInstall,
+			Steps: []templates.PlannedStep{
+				{
+					ID:         "step-1",
+					Type:       templates.StepTypeApp,
+					Idempotent: firstIdempotent,
+					App: &types.AppConfig{
+						BaseConfig:    types.BaseConfig{Name: "curl"},
+						InstallMethod: "apt",
+					},
+					Request: templates.ExecutionRequest{
+						Plugin:           "package-manager-apt",
+						Command:          "install",
+						Args:             []string{"curl"},
+						MinPluginVersion: "1.0.0",
+					},
+				},
+				{
+					ID:   "step-2",
+					Type: templates.StepTypeApp,
+					App: &types.AppConfig{
+						BaseConfig:    types.BaseConfig{Name: "git"},
+						InstallMethod: "apt",
+					},
+					Request: templates.ExecutionRequest{
+						Plugin:  "tool-setup",
+						Command: "run",
+						Args:    []string{"ok"},
+					},
+				},
+			},
+		}
+	}
+
+	It("skips policy checks for a completed idempotent app step on resume", func() {
+		store := newMemoryStateStore()
+		exec := &recordingPluginExecutor{errs: map[string]error{"tool-setup": errors.New("step failed")}}
+		runtime := templateexec.NewExecutionRuntime(store, exec)
+		plan := makeResumePlan(true)
+
+		_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		Expect(err).To(MatchError("step failed"))
+
+		writeTestOrgPolicy("version: '1'\napplications:\n  deny: [curl]\n")
+		exec.calls = nil
+		exec.errs = nil
+		plan.ID = "resume"
+
+		res, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{ResumeRunID: "first"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.StepsExecuted).To(Equal(1))
+		Expect(exec.calls).To(HaveLen(1))
+		Expect(exec.calls[0].name).To(Equal("tool-setup"))
+	})
+
+	It("skips source policy checks and plugin preparation for a completed idempotent step on resume", func() {
+		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+		store := newMemoryStateStore()
+		exec := &preparingPluginExecutor{
+			recordingPluginExecutor: recordingPluginExecutor{
+				errs: map[string]error{"tool-setup": errors.New("step failed")},
+			},
+		}
+		runtime := templateexec.NewExecutionRuntime(store, exec)
+		plan := makeResumePlan(true)
+		settings := map[string]map[string]any{
+			"package-manager-apt": {
+				"sources": []any{map[string]any{"name": "custom", "uri": "https://denied.example/apt"}},
+			},
+		}
+
+		_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{PluginSettings: settings})
+		Expect(err).To(MatchError("step failed"))
+
+		writeTestOrgPolicy("version: '1'\nsources:\n  deny: ['https://denied.example/']\n")
+		exec.calls = nil
+		exec.prepared = nil
+		exec.errs = nil
+		plan.ID = "resume"
+
+		res, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{
+			ResumeRunID:    "first",
+			PluginSettings: settings,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.StepsExecuted).To(Equal(1))
+		Expect(exec.prepared).To(Equal([]string{"tool-setup@"}))
+		Expect(exec.calls).To(HaveLen(1))
+		Expect(exec.calls[0].name).To(Equal("tool-setup"))
+	})
+
+	DescribeTable("still refuses resume before executing or recording a run when a denied step will run again",
+		func(firstIdempotent bool, deniedApp string) {
+			store := newMemoryStateStore()
+			exec := &recordingPluginExecutor{errs: map[string]error{"tool-setup": errors.New("step failed")}}
+			runtime := templateexec.NewExecutionRuntime(store, exec)
+			plan := makeResumePlan(firstIdempotent)
+
+			_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+			Expect(err).To(MatchError("step failed"))
+
+			writeTestOrgPolicy("version: '1'\napplications:\n  deny: [" + deniedApp + "]\n")
+			exec.calls = nil
+			exec.errs = nil
+			plan.ID = "resume"
+
+			_, err = runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{ResumeRunID: "first"})
+			Expect(err).To(MatchError(And(
+				ContainSubstring("organization policy denied installation:"),
+				ContainSubstring(`"`+deniedApp+`"`),
+			)))
+			Expect(exec.calls).To(BeEmpty())
+			_, getErr := store.GetRun(context.Background(), "resume")
+			Expect(getErr).To(HaveOccurred())
+		},
+		Entry("completed non-idempotent step", false, "curl"),
+		Entry("failed step", true, "git"),
+	)
 })

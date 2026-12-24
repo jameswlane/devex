@@ -458,7 +458,9 @@ package name or local file) is not checked. URL schemes and hosts are normalized
 case-insensitively before prefix matching. Sources are checked during planning,
 for every catalog-backed app step and each step's effective plugin settings
 before a lifecycle template starts (dry runs included), and for settings again
-before each plugin request. URLs in the
+before each plugin request. A template resume (`devex runs resume`) makes
+these checks only for the steps it will run, not for completed
+`idempotent: true` steps it skips. URLs in the
 fields DevEx owns itself (`config_files`, theme files and copy hooks) are
 checked too. When the policy has source rules and a plugin's schema can't be
 read, for example offline with the plugin not installed, its section is
