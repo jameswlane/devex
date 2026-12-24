@@ -24,6 +24,8 @@ install:
     platforms: [linux, macos]
     official: true
     self_updating: true
+    # mise.run's installer script needs curl on Linux; macOS ships curl and skips this entry.
+    depends_on: [curl]
     plugin:
       packages: [package-manager-mise, ensure-installed]
   # On Windows, mise's recommended installer is its PowerShell script

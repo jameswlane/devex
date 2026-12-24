@@ -82,7 +82,7 @@ What a plan never does:
 
 Requested config or data cleanup failures return a failed outcome even after the package was removed. Installation records are retained for retry, and the outcome’s `recovery` target preserves the approved command and config/data paths for manual cleanup. Reprepare after reviewing the failure; native packages already absent still allow cleanup to be retried.
 
-Errors in outcomes are bounded to one line, and URL credentials, query strings and secret-looking values are redacted. An error outside individual applications, such as failing to record the run, is reported in `note` and makes the result `partial_failure` or `failed`. Installs and uninstalls are serialized and limited by `--mutation-timeout` (default 30 minutes). While mutations are enabled, the server keeps its original stdout for MCP messages; everything else written to stdout or stderr, including installer, plugin and child-process output, is redacted the same way line by line and sent to stderr. Installers, plugins and their child processes get the null device as stdin, so they cannot read MCP requests. With mutations, the server starts like other DevEx commands and needs curl, git and unzip. `--allow-mutations` is available on Linux and macOS.
+Errors in outcomes are bounded to one line, and URL credentials, query strings and secret-looking values are redacted. An error outside individual applications, such as failing to record the run, is reported in `note` and makes the result `partial_failure` or `failed`. Installs and uninstalls are serialized and limited by `--mutation-timeout` (default 30 minutes). While mutations are enabled, the server keeps its original stdout for MCP messages; everything else written to stdout or stderr, including installer, plugin and child-process output, is redacted the same way line by line and sent to stderr. Installers, plugins and their child processes get the null device as stdin, so they cannot read MCP requests. With mutations, the server starts like other DevEx commands and needs git and unzip. `--allow-mutations` is available on Linux and macOS.
 
 Claude Code with mutations:
 
@@ -96,7 +96,7 @@ claude mcp add devex -- devex mcp serve --allow-mutations
 - **Stdout** carries only MCP messages. Diagnostics go to stderr.
 - **Deadlines**: each tool call or resource read ends after `--request-timeout` (default 30 seconds) with a `timeout` error, including time spent waiting behind other requests. Cancelling a request from the client stops it, even while it waits. The deadline also covers the registry index fetch the first request may make to learn install providers. A request that ends during that fetch leaves the index unread, and the next request fetches it again.
 - **Concurrency**: requests are handled one at a time, so concurrent calls cannot see each other's configuration access.
-- **Dependencies**: without `--allow-mutations`, the server needs none of the installer tools (curl, git, unzip) that other DevEx commands check for, so it starts in minimal containers.
+- **Dependencies**: without `--allow-mutations`, the server needs none of the installer tools (git, unzip) that other DevEx commands check for, so it starts in minimal containers.
 - **Protocol**: built on the official Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.8.0), which negotiates the protocol version with the client.
 
 ## Troubleshooting

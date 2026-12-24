@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"net/http"
 	"os/exec"
 	"strings"
 
@@ -124,10 +125,15 @@ func checkApacheHealth(ctx context.Context) string {
 	return "healthy"
 }
 
+var (
+	jenkinsHealthURL       = "http://localhost:8080/login"
+	elasticsearchHealthURL = "http://localhost:9200/_cluster/health"
+)
+
 func checkJenkinsHealth(ctx context.Context) string {
 	// Check Jenkins via HTTP if running
-	cmd := exec.CommandContext(ctx, "curl", "-s", "-f", "http://localhost:8080/login")
-	if err := cmd.Run(); err != nil {
+	statusCode, _, err := probeHTTPGet(ctx, jenkinsHealthURL)
+	if err != nil || statusCode >= http.StatusBadRequest {
 		return "Jenkins web interface not accessible"
 	}
 	return "healthy"
@@ -135,13 +141,12 @@ func checkJenkinsHealth(ctx context.Context) string {
 
 func checkElasticsearchHealth(ctx context.Context) string {
 	// Check Elasticsearch cluster health
-	cmd := exec.CommandContext(ctx, "curl", "-s", "http://localhost:9200/_cluster/health")
-	output, err := cmd.Output()
+	_, body, err := probeHTTPGet(ctx, elasticsearchHealthURL)
 	if err != nil {
 		return "Elasticsearch cluster not accessible"
 	}
 
-	if strings.Contains(string(output), `"status":"red"`) {
+	if strings.Contains(string(body), `"status":"red"`) {
 		return "Elasticsearch cluster status is red"
 	}
 	return "healthy"

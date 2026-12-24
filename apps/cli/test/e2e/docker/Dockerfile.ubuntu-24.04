@@ -17,7 +17,7 @@ RUN printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "20";' 'Acquir
         > /etc/apt/apt.conf.d/80-devex-e2e-retries
 
 # Unpinned on purpose: the sandbox should track the distro's current packages.
-# curl, git and unzip are the CLI's required startup dependencies.
+# git and unzip are the CLI's required startup dependencies.
 # hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \

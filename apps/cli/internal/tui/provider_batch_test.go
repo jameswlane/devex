@@ -352,6 +352,77 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(si.batch.batchInstalled).To(BeEmpty())
 	})
 
+	It("batches mise tools when mise depends on curl and curl is not in the run or is preinstalled (#1191)", func() {
+		bootstrap := types.CrossPlatformApp{Name: "mise", Install: []types.InstallOption{{
+			Provider:  "plugin",
+			DependsOn: []string{"curl"},
+			Config:    map[string]any{"packages": []string{"package-manager-mise", sdk.CommandEnsureInstalled}},
+		}}}
+		tool := func(name, id string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, DependsOn: []string{"mise"}, Install: []types.InstallOption{{
+				Provider: "mise",
+				Config:   map[string]any{"tools": []any{map[string]any{"tool": id}}},
+			}}}
+		}
+
+		// curl not in the run (e.g. already on PATH or on macOS): mise tools still batch.
+		ctx := context.Background()
+		apps := []types.CrossPlatformApp{bootstrap, tool("Go", "go"), tool("Python", "python")}
+		si := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
+		defer si.cancel()
+		Expect(si.preparePackageRun(ctx, apps, apps, "")).To(Succeed())
+		Expect(si.batch.batchInstalled).To(HaveKey("Go"))
+		Expect(si.batch.batchInstalled).To(HaveKey("Python"))
+
+		// curl in the run and already preinstalled: mise tools still batch.
+		recorded = nil
+		curl := providerApp("curl", "apt", "curl")
+		handler = func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			results := make([]sdk.Result, 0, len(req.Items))
+			for _, id := range reqItemIDs(req) {
+				status := sdk.StatusInstalled
+				if req.Command == sdk.CommandIsInstalled && provider != "apt" {
+					status = sdk.StatusNotInstalled
+				}
+				results = append(results, sdk.Result{Item: id, Status: status})
+			}
+			return sdk.Response{Results: results}, nil
+		}
+		appsWithPreinstalledCurl := []types.CrossPlatformApp{curl, bootstrap, tool("Go", "go"), tool("Python", "python")}
+		si2 := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
+		defer si2.cancel()
+		Expect(si2.preparePackageRun(ctx, appsWithPreinstalledCurl, appsWithPreinstalledCurl, "")).To(Succeed())
+		Expect(si2.batch.preinstalled).To(HaveKey("curl"))
+		Expect(si2.batch.batchInstalled).To(HaveKey("Go"))
+		Expect(si2.batch.batchInstalled).To(HaveKey("Python"))
+	})
+
+	It("keeps mise tools per-app when mise depends on an unfinished curl in the run (#1191)", func() {
+		curl := providerApp("curl", "apt", "curl")
+		bootstrap := types.CrossPlatformApp{Name: "mise", Install: []types.InstallOption{{
+			Provider:  "plugin",
+			DependsOn: []string{"curl"},
+			Config:    map[string]any{"packages": []string{"package-manager-mise", sdk.CommandEnsureInstalled}},
+		}}}
+		tool := func(name, id string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, DependsOn: []string{"mise"}, Install: []types.InstallOption{{
+				Provider: "mise",
+				Config:   map[string]any{"tools": []any{map[string]any{"tool": id}}},
+			}}}
+		}
+		apps := []types.CrossPlatformApp{curl, bootstrap, tool("Go", "go"), tool("Python", "python")}
+
+		ctx := context.Background()
+		si := NewStreamingInstaller(nil, &MockRepository{}, ctx, config.CrossPlatformSettings{})
+		defer si.cancel()
+		Expect(si.preparePackageRun(ctx, apps, apps, "")).To(Succeed())
+		Expect(si.batch.batchInstalled).NotTo(HaveKey("Go"))
+		Expect(si.batch.batchInstalled).NotTo(HaveKey("Python"))
+		for _, call := range recorded {
+			Expect(call.provider == "mise" && call.req.Command == sdk.CommandInstall).To(BeFalse())
+		}
+	})
+
 	It("batches apps with config files, themes, or post-install hooks and keeps an unfinished dependency chain per app", func() {
 		apps := []types.CrossPlatformApp{
 			providerAppWithSources("GitHub CLI", "apt", []string{"gh"}, []map[string]any{

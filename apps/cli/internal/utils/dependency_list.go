@@ -14,7 +14,6 @@ func requiredDependencies(goos string) []Dependency {
 		return []Dependency{{Name: "git", Command: "git"}}
 	}
 	return []Dependency{
-		{Name: "curl", Command: "curl"},
 		{Name: "git", Command: "git"},
 		{Name: "unzip", Command: "unzip"},
 	}

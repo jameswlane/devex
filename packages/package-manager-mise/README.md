@@ -59,7 +59,8 @@ install:
 Run `devex plugin schema package-manager-mise` for the full schema.
 
 The plugin's manifest declares `requires: [mise]`, so DevEx plans the `mise` catalog
-entry before any `provider: mise` option and skips it when mise is already installed.
+entry (and `curl` before `mise` on Linux when `curl` is missing) before any
+`provider: mise` option and skips them when already installed.
 Don't list `mise` in the entry's `depends_on`: `devex config validate` rejects it.
 `devex uninstall --app mise` keeps mise while tracked apps still use it. Removing them
 in the same command removes mise after they are removed successfully. `--force`

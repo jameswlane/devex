@@ -35,7 +35,7 @@ if systemctl is-active --quiet systemd-networkd; then
 	printf '[Match]\nType=ether\n\n[Network]\nDHCP=yes\n' >/etc/systemd/network/10-devex-vm.network
 fi
 
-# curl, git and unzip are the CLI's startup dependencies; fontconfig verifies fonts.
+# git and unzip are the CLI's startup dependencies; fontconfig verifies fonts.
 packages=(curl git unzip fontconfig python3)
 case "$DESKTOP:$ID" in
 gnome:ubuntu) packages+=(ubuntu-desktop-minimal) ;;

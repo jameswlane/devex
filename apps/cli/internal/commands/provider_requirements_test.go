@@ -73,9 +73,9 @@ var _ = Describe("Provider requirements (#862)", func() {
 		settings = loaded
 	})
 
-	It("plans mise before Node.js on a host without mise", func() {
+	It("plans curl before mise and Node.js on Ubuntu without curl", func() {
 		pin("linux", ubuntu)
-		Expect(selection("Node.js")).To(Equal([]string{"mise", "Node.js"}))
+		Expect(selection("Node.js")).To(Equal([]string{"curl", "mise", "Node.js"}))
 
 		request, err := catalogApp("mise").SelectedOption().ResolvePackages()
 		Expect(err).NotTo(HaveOccurred())
@@ -83,7 +83,7 @@ var _ = Describe("Provider requirements (#862)", func() {
 
 		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Node.js"}})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(plan.DependencyOrder).To(Equal([]string{"mise", "Node.js"}))
+		Expect(plan.DependencyOrder).To(Equal([]string{"curl", "mise", "Node.js"}))
 
 		var out bytes.Buffer
 		cmd := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
@@ -91,8 +91,34 @@ var _ = Describe("Provider requirements (#862)", func() {
 		cmd.SetErr(&out)
 		cmd.SetArgs([]string{"install", "--dry-run", "Node.js"})
 		Expect(cmd.Execute()).To(Succeed(), out.String())
+		Expect(out.String()).To(ContainSubstring("Would install curl"))
 		Expect(out.String()).To(ContainSubstring("Would install mise"))
+		Expect(strings.Index(out.String(), "Would install curl")).To(BeNumerically("<", strings.Index(out.String(), "Would install mise")), out.String())
 		Expect(strings.Index(out.String(), "Would install mise")).To(BeNumerically("<", strings.Index(out.String(), "Would install Node.js")), out.String())
+	})
+
+	It("skips curl for Node.js on Ubuntu when curl is already on PATH", func() {
+		pin("linux", ubuntu)
+		binDir := GinkgoT().TempDir()
+		curl := "curl"
+		if runtime.GOOS == "windows" {
+			curl = "curl.exe"
+		}
+		Expect(os.WriteFile(filepath.Join(binDir, curl), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", binDir)
+
+		Expect(selection("Node.js")).To(Equal([]string{"mise", "Node.js"}))
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Node.js"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"mise", "Node.js"}))
+	})
+
+	It("plans mise before Node.js without curl on macOS", func() {
+		pin("darwin", macos)
+		Expect(selection("Node.js")).To(Equal([]string{"mise", "Node.js"}))
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Node.js"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"mise", "Node.js"}))
 	})
 
 	It("plans curl before Claude Code on Ubuntu without curl", func() {

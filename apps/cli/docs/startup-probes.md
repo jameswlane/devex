@@ -9,8 +9,11 @@ validated read-only so existing repair warnings remain available.
 Logging reads runtime information, environment variables and `/etc/os-release`.
 It no longer runs `uname` or inventories tool versions, including in debug mode.
 Dependency availability and installer registration use PATH lookups, not version
-execution. There is no global curl/git/unzip prerequisite: operations report a
-missing executable when they actually need it.
+execution. Runtime commands check `PATH` for `git` and `unzip` on Linux and
+macOS, and `git` on Windows, and stop with an install hint when any are missing.
+Help, version, completion, and the read-only MCP server skip this check. `curl`
+is not checked at startup because install plans install it when something needs
+it.
 
 `platform.GatherSystemInfo` also gathers metadata without subprocesses.
 Explicit diagnostic callers can use `GatherSystemInfoForTools(ctx, version,
