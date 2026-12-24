@@ -195,6 +195,30 @@ func representativeHosts(opts []types.InstallOption) []representativeHost {
 	return hosts
 }
 
+// shareHost reports whether at least one representative host matches an install
+// option from a and an install option from b.
+func shareHost(a, b []types.InstallOption) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	combined := make([]types.InstallOption, 0, len(a)+len(b))
+	combined = append(combined, a...)
+	combined = append(combined, b...)
+	for _, host := range representativeHosts(combined) {
+		if !slices.ContainsFunc(a, func(opt types.InstallOption) bool {
+			return opt.MatchesHost(host.goos, host.detected)
+		}) {
+			continue
+		}
+		if slices.ContainsFunc(b, func(opt types.InstallOption) bool {
+			return opt.MatchesHost(host.goos, host.detected)
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
 // sampleConstraintVersions returns sample versions around every version number
 // mentioned in constraint (v, v+patch, v+minor, v+major, and just below v) so
 // every interval of >=, <, ~, ^, !=, wildcard, and range constraints is hit.
