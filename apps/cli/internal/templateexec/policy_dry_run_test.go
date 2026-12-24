@@ -2,6 +2,7 @@ package templateexec_test
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -9,6 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -69,6 +71,26 @@ var _ = Describe("Template dry-run organization policy", func() {
 			ContainSubstring(`"denied-[REDACTED]"`),
 			Not(ContainSubstring("denied-one")),
 			ContainSubstring(`"denied-two"`),
+		)))
+	})
+
+	It("redacts sensitive answers that a denial would escape", func() {
+		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+		writePolicy("version: '1'\napplications:\n  deny: ['denied-*']\nsources:\n  deny: ['https://']\n")
+		const secret = `S3"cr\et`
+		plan := makePlan(templates.LifecycleInstall)
+		plan.SensitiveValues = []string{secret}
+		plan.Steps[0].App.Name = "denied-" + secret
+		plan.Steps[1].App.Name = "private-repo"
+		plan.Steps[1].App.ProviderConfig = map[string]any{"sources": []any{map[string]any{
+			"name": "private", "uri": "https://user:" + url.QueryEscape(secret) + "@denied.example/apt", "key_url": "https://user:" + secret + "@denied.example/key",
+		}}}
+
+		_, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: true})
+		Expect(err).To(MatchError(And(
+			ContainSubstring(`"denied-[REDACTED]" by applications.deny`),
+			ContainSubstring(`"private-repo" by sources.deny`),
+			Not(ContainSubstring("S3")),
 		)))
 	})
 

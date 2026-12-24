@@ -115,15 +115,27 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, dryRun bo
 			continue
 		}
 		if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
-			// A denial quotes the resolved name or source, which can hold a
-			// sensitive answer.
-			violations = append(violations, templates.RedactStringWithSensitiveValues(err.Error(), plan.SensitiveValues))
+			violations = append(violations, denialText(err, step.App.Name, plan.SensitiveValues))
 		}
 	}
 	if len(violations) > 0 {
 		return fmt.Errorf("organization policy denied installation:\n%s", strings.Join(violations, "\n"))
 	}
 	return nil
+}
+
+// denialText describes a denied app step without showing sensitive answers. A
+// violation quotes the resolved name or source after escaping or normalizing
+// it, so an answer inside it may no longer match its raw value; a plan with
+// sensitive answers names the redacted app instead.
+func denialText(err error, appName string, sensitive []string) string {
+	var violation *security.PolicyViolationError
+	if len(sensitive) > 0 && errors.As(err, &violation) {
+		safe := *violation
+		safe.Subject = templates.RedactStringWithSensitiveValues(appName, sensitive)
+		err = &safe
+	}
+	return templates.RedactStringWithSensitiveValues(err.Error(), sensitive)
 }
 
 func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.ExecutionPlan, opts ExecuteOptions) (*ExecutionResult, error) {
