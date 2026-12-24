@@ -25,7 +25,7 @@ func NewCurlpipePlugin() *CurlpipePlugin {
 		Repository:   "https://github.com/jameswlane/devex",
 		Tags:         []string{"package-manager", "curl", "download", "script", "installation"},
 		Provides:     []string{"curlpipe"},
-		Requires:     []string{},
+		Requires:     []string{"curl"},
 		Schemas:      []string{"item", "settings"},
 		Capabilities: []string{sdk.CapabilityDownloadsArtifacts, sdk.CapabilityRequiresInstalledBinary},
 		Commands: []sdk.PluginCommand{

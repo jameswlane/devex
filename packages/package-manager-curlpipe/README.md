@@ -66,6 +66,8 @@ On `devex upgrade`, an unpinned script is re-run, whether or not its binary is p
 
 In `--plugin-info`, this plugin declares the `downloads-artifacts` and `requires-installed-binary` capabilities: `devex add --custom` rejects `curlpipe` (write the YAML entry directly so URL and verification settings are explicit), and `devex status` only runs `is-installed` on items that set `installed_binary` (reporting `unknown` otherwise).
 
+The plugin's manifest declares `requires: [curl]`, so DevEx plans the `curl` catalog entry before any `provider: curlpipe` option and skips it when `curl` is already on `PATH`. Don't list `curl` in `depends_on` on a `curlpipe` option: `devex config validate` rejects it. macOS and Windows ship with `curl` and have no `curl` catalog option, so DevEx skips it there.
+
 ## 🔧 Configuration
 
 This plugin owns its configuration schema. Read it with:

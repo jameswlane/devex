@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -92,6 +93,48 @@ var _ = Describe("Provider requirements (#862)", func() {
 		Expect(cmd.Execute()).To(Succeed(), out.String())
 		Expect(out.String()).To(ContainSubstring("Would install mise"))
 		Expect(strings.Index(out.String(), "Would install mise")).To(BeNumerically("<", strings.Index(out.String(), "Would install Node.js")), out.String())
+	})
+
+	It("plans curl before Claude Code on Ubuntu without curl", func() {
+		pin("linux", ubuntu)
+		Expect(selection("Claude Code")).To(Equal([]string{"Bubblewrap", "socat", "curl", "Claude Code"}))
+
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Claude Code"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"Bubblewrap", "socat", "curl", "Claude Code"}))
+
+		var out bytes.Buffer
+		cmd := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"install", "--dry-run", "Claude Code"})
+		Expect(cmd.Execute()).To(Succeed(), out.String())
+		Expect(out.String()).To(ContainSubstring("Would install curl"))
+		Expect(strings.Index(out.String(), "Would install curl")).To(BeNumerically("<", strings.Index(out.String(), "Would install Claude Code")), out.String())
+	})
+
+	It("skips curl for Claude Code on Ubuntu when curl is already on PATH", func() {
+		pin("linux", ubuntu)
+		binDir := GinkgoT().TempDir()
+		curl := "curl"
+		if runtime.GOOS == "windows" {
+			curl = "curl.exe"
+		}
+		Expect(os.WriteFile(filepath.Join(binDir, curl), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", binDir)
+
+		Expect(selection("Claude Code")).To(Equal([]string{"Bubblewrap", "socat", "Claude Code"}))
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Claude Code"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"Bubblewrap", "socat", "Claude Code"}))
+	})
+
+	It("plans no curl for a curlpipe app on macOS", func() {
+		pin("darwin", macos)
+		Expect(selection("Kimi Code")).To(Equal([]string{"Kimi Code"}))
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Kimi Code"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"Kimi Code"}))
 	})
 
 	It("plans PowerShell curlpipe mise before Node.js on Windows and keeps winget selectable", func() {

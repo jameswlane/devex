@@ -39,6 +39,10 @@ var _ = Describe("Curlpipe Package Manager", func() {
 			})).To(Equal(&sdk.OperationPrivilege{Scope: sdk.ScopeUser}))
 		})
 
+		It("declares curl in Info().Requires", func() {
+			Expect(plugin.Info().Requires).To(Equal([]string{"curl"}))
+		})
+
 		It("refuses requests with a mismatched api_version", func() {
 			req := sdktest.NewRequest(sdk.CommandInstall).
 				APIVersion(sdk.APIVersion + 1).
