@@ -478,6 +478,17 @@ func (b *PluginBootstrap) ensurePluginAPIVersion(ctx context.Context, pluginName
 	return b.refreshOutdatedPlugin(ctx, pluginName, err)
 }
 
+// PreparePlugin installs or updates a plugin the way running it would: at
+// minVersion or newer (when set) and speaking sdk.APIVersion.
+func (b *PluginBootstrap) PreparePlugin(ctx context.Context, pluginName, minVersion string) error {
+	plugin, err := b.EnsurePluginVersionWithContext(ctx, pluginName, minVersion)
+	if err != nil {
+		return err
+	}
+	_, err = b.ensurePluginAPIVersion(ctx, pluginName, plugin)
+	return err
+}
+
 // EnsureMaintenancePlugin upgrades older executables that predate catalog
 // declarations. The caller must verify the refreshed operation and scope.
 func (b *PluginBootstrap) EnsureMaintenancePlugin(ctx context.Context, pluginName string) (sdk.PluginMetadata, error) {

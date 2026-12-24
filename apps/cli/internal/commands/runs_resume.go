@@ -7,6 +7,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
@@ -118,13 +119,16 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 				return err
 			}
 			resumeProvider = func() *bootstrap.PluginBootstrap { return pb }
+			// The policy check downloads a missing plugin through pb, so it must
+			// read that plugin's schema through pb too.
+			security.SetSchemaLoader(pb.Schemas())
 		}
 		executor, err := templatePluginExecutorResolver(resumeProvider)
 		if err != nil {
 			return err
 		}
 		runtime := templateexec.NewExecutionRuntime(store, executor)
-		result, err := runtime.Execute(cmd.Context(), *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), ResumeRunID: run.ID, Source: source})
+		result, err := runtime.Execute(cmd.Context(), *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), ResumeRunID: run.ID, Source: source, PluginSettings: settings.Plugins})
 		if result != nil {
 			fmt.Fprintf(cmd.OutOrStdout(), "Resume attempt: %s\n", result.RunID)
 		}

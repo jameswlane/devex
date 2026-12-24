@@ -199,7 +199,7 @@ func newTemplatePlanCmd(settings config.CrossPlatformSettings, getPluginBootstra
 			if err != nil {
 				return err
 			}
-			if err := templateexec.CheckOrgPolicy(cmd.Context(), *plan, true); err != nil {
+			if err := templateexec.CheckOrgPolicy(cmd.Context(), *plan, nil, templateexec.ExecuteOptions{DryRun: true, PluginSettings: settings.Plugins}); err != nil {
 				return err
 			}
 			redactedPlan := templates.RedactPlan(*spec, *plan)

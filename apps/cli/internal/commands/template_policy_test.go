@@ -12,6 +12,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -209,5 +210,57 @@ lifecycle:
 		})
 		Expect(removeErr).NotTo(HaveOccurred())
 		Expect(removeOut).To(ContainSubstring("remove-blocked"))
+	})
+
+	It("fails install and maintain dry runs and template plan, printing no plan, when plugin settings contain a denied source", func() {
+		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+		writePolicy("version: '1'\nsources:\n  deny: ['https://denied.example/']\n")
+		seedInstallRun()
+
+		settings.Plugins = map[string]map[string]any{
+			"package-manager-apt": {
+				"sources": []any{
+					map[string]any{"name": "blocked", "uri": "https://denied.example/apt"},
+				},
+			},
+		}
+
+		var installErr error
+		installOut := sdktest.CaptureStdout(GinkgoT(), func() {
+			installErr = executeTemplateInstall(context.Background(), templatePath, templateInstallOptions{
+				DryRun:         true,
+				NonInteractive: true,
+			}, settings, nil)
+		})
+		Expect(installErr).To(MatchError(And(
+			ContainSubstring("organization policy denied installation:"),
+			ContainSubstring("sources.deny"),
+		)))
+		Expect(installOut).To(BeEmpty())
+
+		var maintainErr error
+		maintainOut := sdktest.CaptureStdout(GinkgoT(), func() {
+			maintainErr = executeTemplateLifecycle(context.Background(), templatePath, templates.LifecycleMaintain, templateLifecycleOptions{
+				DryRun:         true,
+				NonInteractive: true,
+				Format:         "table",
+			}, settings, nil)
+		})
+		Expect(maintainErr).To(MatchError(And(
+			ContainSubstring("organization policy denied installation:"),
+			ContainSubstring("sources.deny"),
+		)))
+		Expect(maintainOut).To(BeEmpty())
+
+		var planErr error
+		planOut := sdktest.CaptureStdout(GinkgoT(), func() {
+			cmd := newTemplatePlanCmd(settings, nil)
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			cmd.SetArgs([]string{templatePath, "--action", "install", "--non-interactive"})
+			planErr = cmd.Execute()
+		})
+		Expect(planErr).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(planOut).To(BeEmpty())
 	})
 })

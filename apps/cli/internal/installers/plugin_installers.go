@@ -375,11 +375,11 @@ func EffectivePluginSettings(pluginName string) map[string]any {
 	return pluginBootstrap.PluginSettings(pluginName)
 }
 
-// effectiveRequestSettings merges the configured plugins.<name> block (via
-// executor.PluginSettings, if supported) with reqSettings using the same
+// EffectiveRequestSettings merges the configured plugins.<name> block (via
+// executor.PluginSettings, if supported) with rawReqSettings using the same
 // request-wins case-insensitive override and CLI-owned key stripping as
 // bootstrap.applyPluginSettings.
-func effectiveRequestSettings(executor any, pluginName string, rawReqSettings json.RawMessage) (map[string]any, error) {
+func EffectiveRequestSettings(executor any, pluginName string, rawReqSettings json.RawMessage) (map[string]any, error) {
 	merged := make(map[string]any)
 	if provider, ok := executor.(pluginSettingsSource); ok && provider != nil {
 		for k, v := range provider.PluginSettings(pluginName) {
@@ -425,7 +425,7 @@ func effectiveRequestSettings(executor any, pluginName string, rawReqSettings js
 // the settings or publishes no schema) are returned in failedResults and
 // excluded from validReq.
 func ValidateProviderRequest(ctx context.Context, executor any, pluginName string, req sdk.Request) (validReq sdk.Request, validIndices []int, failedResults map[int]sdk.Result, err error) {
-	effectiveSettings, err := effectiveRequestSettings(executor, pluginName, req.Settings)
+	effectiveSettings, err := EffectiveRequestSettings(executor, pluginName, req.Settings)
 	if err != nil {
 		return sdk.Request{}, nil, nil, err
 	}
