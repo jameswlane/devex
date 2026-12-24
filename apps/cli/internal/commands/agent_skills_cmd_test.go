@@ -16,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/skillpacks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -234,6 +235,6 @@ var _ = Describe("Agent skills CLI commands", func() {
 		root.SetArgs([]string{"agent", "skills", "list", "--scope", "user"})
 		Expect(root.Execute()).To(Succeed())
 		Expect(stdout.String()).To(ContainSubstring("No agent skill packs installed."))
-		Expect(filepath.Join(home, ".devex", "plugins")).NotTo(BeADirectory())
+		Expect(devexpaths.ForHome(home).Plugins()).NotTo(BeADirectory())
 	})
 })

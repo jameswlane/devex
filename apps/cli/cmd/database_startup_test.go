@@ -12,11 +12,12 @@ import (
 
 var _ = Describe("Database startup", func() {
 	BeforeEach(func() {
-		// On Windows the state directory comes from %LOCALAPPDATA%/%APPDATA%
-		// before the home directory, so clear them to keep each spec's
-		// datastore under its temporary home instead of the real profile.
-		GinkgoT().Setenv("LOCALAPPDATA", "")
-		GinkgoT().Setenv("APPDATA", "")
+		// The state directory comes from these variables before the home
+		// directory, so clear them to keep each spec's datastore under its
+		// temporary home instead of the real profile.
+		for _, key := range []string{"LOCALAPPDATA", "APPDATA", "XDG_STATE_HOME", "DEVEX_STATE_DIR"} {
+			GinkgoT().Setenv(key, "")
+		}
 	})
 
 	It("migrates before returning a repository and preserves apps on repeat startup", func(ctx SpecContext) {
@@ -39,8 +40,9 @@ var _ = Describe("Database startup", func() {
 
 	It("returns an actionable error instead of a repository for an unsupported schema", func(ctx SpecContext) {
 		home := GinkgoT().TempDir()
-		Expect(os.MkdirAll(filepath.Join(home, ".devex"), 0750)).To(Succeed())
-		conn, err := sql.Open("sqlite", filepath.Join(home, ".devex", "datastore.db"))
+		state := devexpaths.ForHome(home).State
+		Expect(os.MkdirAll(state, 0750)).To(Succeed())
+		conn, err := sql.Open("sqlite", filepath.Join(state, "datastore.db"))
 		Expect(err).NotTo(HaveOccurred())
 		_, err = conn.ExecContext(ctx, "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY); INSERT INTO schema_migrations VALUES (99)")
 		Expect(err).NotTo(HaveOccurred())
@@ -67,25 +69,6 @@ var _ = Describe("Database startup", func() {
 		Expect(repo.AddApp("must-not-write")).NotTo(Succeed())
 		Expect(db.Close()).To(Succeed())
 		Expect(os.ReadFile(path)).To(Equal(before))
-	})
-
-	It("reads the legacy datastore in previews without creating the absent state directory", func(ctx SpecContext) {
-		home := GinkgoT().TempDir()
-		repo, db, err := initializeDatabase(ctx, home, false)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(repo.AddApp("legacy-editor")).To(Succeed())
-		Expect(db.Close()).To(Succeed())
-		state := devexpaths.ForHome(home).State
-		Expect(os.MkdirAll(filepath.Join(home, ".devex"), 0700)).To(Succeed())
-		Expect(os.Rename(filepath.Join(state, "datastore.db"), filepath.Join(home, ".devex", "datastore.db"))).To(Succeed())
-		Expect(os.RemoveAll(state)).To(Succeed())
-		repo, db, err = initializeDatabase(ctx, home, true)
-		Expect(err).NotTo(HaveOccurred())
-		apps, err := repo.ListApps()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(apps).To(ConsistOf(HaveField("Name", "legacy-editor")))
-		Expect(db.Close()).To(Succeed())
-		Expect(state).NotTo(BeADirectory())
 	})
 
 	It("keeps a first-run preview off disk when no datastore exists", func(ctx SpecContext) {

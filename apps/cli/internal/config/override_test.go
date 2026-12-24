@@ -12,6 +12,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 var _ = Describe("Config Override Functionality", func() {
@@ -30,8 +31,9 @@ var _ = Describe("Config Override Functionality", func() {
 		tempHomeDir, err = os.MkdirTemp("", "devex-config-test")
 		Expect(err).ToNot(HaveOccurred())
 
-		defaultConfigDir = filepath.Join(tempHomeDir, ".local/share/devex/config")
-		overrideConfigDir = filepath.Join(tempHomeDir, ".devex/config")
+		dirs := devexpaths.ForHome(tempHomeDir)
+		defaultConfigDir = dirs.Defaults()
+		overrideConfigDir = filepath.Join(dirs.Config, "config")
 
 		err = os.MkdirAll(defaultConfigDir, 0755)
 		Expect(err).ToNot(HaveOccurred())
@@ -201,7 +203,7 @@ applications:
 		})
 
 		It("uses correct directory structure for overrides", func() {
-			// Verify the override path is ~/.devex/config/ not ~/.devex/
+			// Verify the override path is <config>/config/ not <config>/
 
 			// Create default config
 			defaultConfigPath := filepath.Join(defaultConfigDir, "test.yaml")
@@ -211,7 +213,7 @@ applications:
 			Expect(err).ToNot(HaveOccurred())
 
 			// Create override config in the WRONG location (should not be used)
-			wrongOverrideDir := filepath.Join(tempHomeDir, ".devex")
+			wrongOverrideDir := devexpaths.ForHome(tempHomeDir).Config
 			err = os.MkdirAll(wrongOverrideDir, 0755)
 			Expect(err).ToNot(HaveOccurred())
 
@@ -233,7 +235,7 @@ applications:
 			Expect(err).ToNot(HaveOccurred())
 			Expect(viper).ToNot(BeNil())
 
-			// Verify the correct override is used (from ~/.devex/config/)
+			// Verify the correct override is used (from <config>/config/)
 			Expect(viper.GetString("test_setting")).To(Equal("correct_override"))
 		})
 	})

@@ -53,4 +53,27 @@ var _ = Describe("Elevated plugin download ownership", func() {
 		d.chown = func(string, int, int) error { return os.ErrPermission }
 		Expect(d.PrepareInstallDirectory()).To(MatchError(ContainSubstring("set plugin owner")))
 	})
+	It("opens elevated storage when HOME passes through a symlink while refusing symlinks below HOME", func() {
+		real := GinkgoT().TempDir()
+		linked := filepath.Join(GinkgoT().TempDir(), "home")
+		Expect(os.Symlink(real, linked)).To(Succeed())
+		home := filepath.Join(linked, "user")
+		Expect(os.MkdirAll(home, 0755)).To(Succeed())
+
+		pluginDir := PathsForHome(home).Plugins()
+		d := NewDownloader("http://unused.invalid", pluginDir)
+		Expect(d.SetInstallOwner(UserIdentity{Username: "alice", UID: fmt.Sprint(os.Getuid()), GID: fmt.Sprint(os.Getgid()), HomeDir: home})).To(Succeed())
+		d.chown = func(string, int, int) error { return nil }
+
+		root, err := d.openInstallStorage(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(root.Close()).To(Succeed())
+		Expect(pluginDir).To(BeADirectory())
+
+		outside := GinkgoT().TempDir()
+		Expect(os.Remove(pluginDir)).To(Succeed())
+		Expect(os.Symlink(outside, pluginDir)).To(Succeed())
+		_, err = d.openInstallStorage(false)
+		Expect(err).To(MatchError(ContainSubstring("symlinked plugin storage directory")))
+	})
 })

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -382,9 +381,9 @@ func readCLIConfig(v *viper.Viper, cfgFile string) error {
 		}
 
 		// Search config in home directory with name "config" (without extension)
-		v.AddConfigPath(".")                                                                                                            // Current directory
-		v.AddConfigPath(filepath.Dir(devexpaths.ForHome(home).ReadPath(filepath.Join(devexpaths.ForHome(home).Config, "config.yaml")))) // User override
-		v.AddConfigPath(devexpaths.ForHome(home).Defaults())                                                                            // Default location
+		v.AddConfigPath(".")                                 // Current directory
+		v.AddConfigPath(devexpaths.ForHome(home).Config)     // User override
+		v.AddConfigPath(devexpaths.ForHome(home).Defaults()) // Default location
 		v.SetConfigName("config")
 		v.SetConfigType("yaml")
 	}

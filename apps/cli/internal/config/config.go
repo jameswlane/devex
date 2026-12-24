@@ -644,7 +644,6 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 	var consolidatedApps consolidatedAppSections
 	var pluginSection map[string]any
 	for _, configDir := range configDirs {
-		configDir = devexpaths.ForHome(homeDir).ReadPath(configDir)
 		tier, err := loadLegacyConfigDirectory(configDir)
 		if err != nil {
 			return CrossPlatformSettings{}, err

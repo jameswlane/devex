@@ -16,7 +16,7 @@ const (
 )
 
 func DefaultDBPath(homeDir string) string {
-	return devexpaths.ForHome(homeDir).ReadPath(filepath.Join(devexpaths.ForHome(homeDir).State, "state.db"))
+	return filepath.Join(devexpaths.ForHome(homeDir).State, "state.db")
 }
 
 func ConfiguredDBPath() (string, error) {

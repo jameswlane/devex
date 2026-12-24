@@ -20,12 +20,13 @@ func LoadConfigs(homeDir string, files []string) (*viper.Viper, error) {
 	v := viper.New()
 
 	// Default configuration path
-	defaultConfigPath := devexpaths.ForHome(homeDir).Defaults()
-	overrideConfigPath := devexpaths.ForHome(homeDir).ReadPath(filepath.Join(devexpaths.ForHome(homeDir).Config, "config"))
+	dirs := devexpaths.ForHome(homeDir)
+	defaultConfigPath := dirs.Defaults()
+	overrideConfigPath := filepath.Join(dirs.Config, "config")
 
 	// Load default configurations
 	for _, file := range files {
-		defaultPath := devexpaths.ForHome(homeDir).ReadPath(filepath.Join(defaultConfigPath, file))
+		defaultPath := filepath.Join(defaultConfigPath, file)
 		if err := mergeConfigFile(v, defaultPath); err != nil {
 			log.Warn("Failed to load default config; skipping", "file", file, "error", err)
 		}
@@ -33,7 +34,7 @@ func LoadConfigs(homeDir string, files []string) (*viper.Viper, error) {
 
 	// Apply overrides
 	for _, file := range files {
-		overridePath := devexpaths.ForHome(homeDir).ReadPath(filepath.Join(overrideConfigPath, file))
+		overridePath := filepath.Join(overrideConfigPath, file)
 		if _, err := fs.Stat(overridePath); err == nil {
 			log.Info("Applying override", "file", overridePath)
 			if err := mergeConfigFile(v, overridePath); err != nil {

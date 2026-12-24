@@ -155,25 +155,24 @@ var _ = Describe("CLI startup regression coverage", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), string(output))
 	})
 
-	It("keeps inspection commands usable with a linked legacy config", func(ctx SpecContext) {
+	It("leaves files in the old ~/.devex directory alone when a command writes state (#1180)", func(ctx SpecContext) {
 		if sdk.NewPrivilegeResolver().Elevated {
-			Skip("elevated processes ignore HOME/USERPROFILE overrides by security policy; legacy migration refusal is covered in-process")
+			Skip("elevated processes resolve the invoking account's home instead of the spec's")
 		}
 		home := GinkgoT().TempDir()
 		_, env := isolatedGoRunEnv(home)
-		// Set a legacy link that migration refuses before touching any source.
-		Expect(os.MkdirAll(filepath.Join(home, ".devex"), 0700)).To(Succeed())
-		Expect(os.Symlink("dotfiles.yaml", filepath.Join(home, ".devex", "config.yaml"))).To(Succeed())
-		for _, args := range [][]string{{"--help"}, {"completion", "bash"}, {"paths"}, {"--version"}, {"config", "show"}} {
-			cmd := exec.CommandContext(ctx, binary, args...)
-			cmd.Env = append(env, "DEVEX_OFFLINE=true", "DEVEX_DISABLE_UPDATE_CHECK=true")
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			output, err := cmd.Output()
-			Expect(err).NotTo(HaveOccurred(), "%v: %s", args, stderr.String())
-			Expect(output).NotTo(BeEmpty())
-			Expect(stderr.String()).To(And(ContainSubstring("Warning: legacy migration skipped"), ContainSubstring("devex paths")))
-		}
+		old := filepath.Join(home, ".devex")
+		app := filepath.Join(old, "config", "applications", "development", "git.yaml")
+		Expect(os.MkdirAll(filepath.Dir(app), 0700)).To(Succeed())
+		Expect(os.WriteFile(app, []byte("name: git\n"), 0600)).To(Succeed())
+		cmd := exec.CommandContext(ctx, binary, "status", "--dry-run=false")
+		cmd.Env = append(env, "DEVEX_OFFLINE=true", "DEVEX_DISABLE_UPDATE_CHECK=true")
+		output, err := cmd.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(output))
+		dirs := sdk.ResolvePathsFor(runtime.GOOS, home, func(string) string { return "" })
+		Expect(filepath.Join(dirs.State, "datastore.db")).To(BeAnExistingFile(), "status must take the writing startup path")
+		Expect(os.ReadFile(app)).To(Equal([]byte("name: git\n")))
+		Expect(os.ReadDir(old)).To(HaveLen(1), "startup must not write to the old directory")
 	})
 
 	It("previews tracked applications without mutating the datastore", func(ctx SpecContext) {

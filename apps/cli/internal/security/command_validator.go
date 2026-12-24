@@ -504,13 +504,13 @@ func LoadSecurityConfig(configPath string) (*SecurityConfig, error) {
 func LoadSecurityConfigFromDefaults(homeDir string) (*SecurityConfig, error) {
 	paths := devexpaths.ForHome(homeDir)
 	// Try user override first
-	userConfigPath := paths.ReadPath(filepath.Join(paths.Config, "security.yaml"))
+	userConfigPath := filepath.Join(paths.Config, "security.yaml")
 	if _, err := configoverlay.Stat(userConfigPath); err == nil {
 		return LoadSecurityConfig(userConfigPath)
 	}
 
 	// Try system default
-	systemConfigPath := filepath.Join(paths.ReadPath(paths.Defaults()), "security.yaml")
+	systemConfigPath := filepath.Join(paths.Defaults(), "security.yaml")
 	if _, err := configoverlay.Stat(systemConfigPath); err == nil {
 		return LoadSecurityConfig(systemConfigPath)
 	}

@@ -37,7 +37,7 @@ WORKDIR /home/testuser
 
 # Create DevEx directory structure
 RUN mkdir -p ~/.local/share/devex/assets ~/.local/share/devex/bin ~/.local/share/devex/config ~/.local/share/devex/help ~/.local/share/devex/cache ~/.local/share/devex/logs ~/.local/share/devex/themes \
-    && mkdir -p ~/.devex/{templates,backups} \
+    && mkdir -p ~/.config/devex/templates ~/.local/share/devex/backups ~/.cache/devex \
     && mkdir -p ~/workspace
 
 # Copy DevEx binary and assets

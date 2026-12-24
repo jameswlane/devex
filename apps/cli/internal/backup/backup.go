@@ -149,7 +149,7 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 }
 
 func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error {
-	backupDir := bm.readPath(filepath.Join(bm.backupsDir, backupID))
+	backupDir := filepath.Join(bm.backupsDir, backupID)
 	if _, err := os.Stat(backupDir); os.IsNotExist(err) {
 		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
 	}
@@ -245,7 +245,7 @@ func pathExists(path string) bool {
 }
 
 func (bm *BackupManager) ListBackups(filter string, limit int) ([]*BackupMetadata, error) {
-	metadataPath := bm.readPath(filepath.Join(bm.backupsDir, MetadataFile))
+	metadataPath := filepath.Join(bm.backupsDir, MetadataFile)
 	if _, err := os.Stat(metadataPath); os.IsNotExist(err) {
 		return []*BackupMetadata{}, nil
 	}
@@ -279,7 +279,7 @@ func (bm *BackupManager) ListBackups(filter string, limit int) ([]*BackupMetadat
 }
 
 func (bm *BackupManager) GetBackup(backupID string) (*BackupMetadata, error) {
-	backupDir := bm.readPath(filepath.Join(bm.backupsDir, backupID))
+	backupDir := filepath.Join(bm.backupsDir, backupID)
 	return bm.loadMetadata(backupDir)
 }
 
@@ -845,13 +845,6 @@ func BackupBeforeOperation(baseDir string, operation string) (*BackupMetadata, e
 	})
 }
 
-func (bm *BackupManager) readPath(path string) string {
-	if dirs, err := devexpaths.Resolve(); err == nil {
-		return dirs.ReadPath(path)
-	}
-	return path
-}
-
 // ValidateID accepts a backup ID that names one directory entry.
 func ValidateID(id string) error {
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) || strings.HasPrefix(id, ".") {
@@ -865,7 +858,7 @@ func (bm *BackupManager) BackupDir(id string) (string, error) {
 	if err := ValidateID(id); err != nil {
 		return "", err
 	}
-	dir := bm.readPath(filepath.Join(bm.backupsDir, id))
+	dir := filepath.Join(bm.backupsDir, id)
 	info, err := os.Stat(dir)
 	if err != nil {
 		return "", fmt.Errorf("backup %s not found: %w", id, err)
@@ -926,7 +919,7 @@ func (bm *BackupManager) ImportBackup(id, staging string) (*BackupMetadata, erro
 // index it cannot parse, which would drop the other backups from it.
 func (bm *BackupManager) registerMetadata(metadata *BackupMetadata) error {
 	var all []*BackupMetadata
-	data, err := os.ReadFile(bm.readPath(filepath.Join(bm.backupsDir, MetadataFile)))
+	data, err := os.ReadFile(filepath.Join(bm.backupsDir, MetadataFile))
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(data, &all); err != nil {

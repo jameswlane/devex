@@ -184,7 +184,7 @@ func (tm *TemplateManager) GetAvailableTemplateSpecsWithSources() ([]TemplateSpe
 		}
 	}
 
-	userSpecs, err := tm.loadTemplateSpecsFromDir(tm.readTemplatesDir())
+	userSpecs, err := tm.loadTemplateSpecsFromDir(tm.userTemplatesDir)
 	if err != nil {
 		log.Info("No user template specs found", "error", err)
 	} else {

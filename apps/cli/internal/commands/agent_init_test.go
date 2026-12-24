@@ -10,6 +10,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -120,7 +121,7 @@ var _ = Describe("Agent init command", func() {
 		Expect(string(gitignore)).To(Equal("# DevEx agent-local files\n.claude/settings.local.json\nCLAUDE.local.md\n"))
 
 		Expect(filepath.Join(project, ".mcp.json")).NotTo(BeAnExistingFile())
-		Expect(filepath.Join(home, ".devex", "plugins")).NotTo(BeADirectory())
+		Expect(devexpaths.ForHome(home).Plugins()).NotTo(BeADirectory())
 	})
 
 	It("uses the current working directory when --project-dir is omitted", func() {

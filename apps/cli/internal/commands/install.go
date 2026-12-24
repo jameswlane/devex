@@ -730,7 +730,7 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 	// metadata directly so dry runs stay offline and can still display privileges.
 	if plugins == nil {
 		if home, err := utils.GetHomeDir(); err == nil {
-			manager := sdk.NewExecutableManager(devexpaths.ForHome(home).ReadPath(devexpaths.ForHome(home).Plugins()))
+			manager := sdk.NewExecutableManager(devexpaths.ForHome(home).Plugins())
 			manager.SetPluginFilter(security.PluginFilter(home))
 			plugins = manager.ListPluginsWithContext(ctx)
 		}

@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -92,7 +93,7 @@ var _ = Describe("MCP execution snapshots", func() {
 		case "registry":
 			GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", "https://example.invalid/new")
 		case "security":
-			Expect(os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".devex"), 0700)).To(Succeed())
+			Expect(os.MkdirAll(devexpaths.ForHome(os.Getenv("HOME")).Config, 0700)).To(Succeed())
 			// Changing the resolved embedded security settings is covered by this
 			// adapter's effective settings, without writing a host policy.
 			e.settings.Security.Level = 2

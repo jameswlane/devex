@@ -252,11 +252,7 @@ Data Files: %d files
 func (bm *BackupManager) ListBackups() ([]BackupEntry, error) {
 	// This is a simplified implementation
 	// In production, this would query the database
-	readDir := bm.backupDir
-	if dirs, err := devexpaths.Resolve(); err == nil {
-		readDir = dirs.ReadPath(readDir)
-	}
-	entries, err := os.ReadDir(readDir)
+	entries, err := os.ReadDir(bm.backupDir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []BackupEntry{}, nil
@@ -275,7 +271,7 @@ func (bm *BackupManager) ListBackups() ([]BackupEntry, error) {
 					appName = parts[0]
 				}
 
-				backupPath := filepath.Join(readDir, entry.Name())
+				backupPath := filepath.Join(bm.backupDir, entry.Name())
 				info, err := entry.Info()
 				if err != nil {
 					continue

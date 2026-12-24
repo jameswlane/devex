@@ -50,7 +50,7 @@ func loadInstalledProviders() (map[string]sdk.PluginMetadata, error) {
 		return nil, err
 	}
 	dirs := devexpaths.ForHome(identity.HomeDir)
-	pluginDir := dirs.ReadPath(dirs.Plugins())
+	pluginDir := dirs.Plugins()
 	if _, err := os.Stat(pluginDir); err != nil {
 		return nil, nil
 	}

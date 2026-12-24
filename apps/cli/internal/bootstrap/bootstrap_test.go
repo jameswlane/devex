@@ -248,7 +248,7 @@ var _ = Describe("PluginBootstrap", func() {
 
 		It("returns the original download failure when a command needs the plugin", func() {
 			GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", "http://127.0.0.1:1")
-			Expect(os.MkdirAll(filepath.Join(tempHomeDir, ".devex", "plugins"), 0755)).To(Succeed())
+			Expect(os.MkdirAll(sdk.PathsForHome(tempHomeDir).Plugins(), 0755)).To(Succeed())
 			pluginBootstrap, err := bootstrap.NewPluginBootstrap(false)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pluginBootstrap.Initialize(ctx)).To(Succeed())

@@ -43,7 +43,7 @@ var _ = Describe("Install privilege previews", func() {
 		}
 		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver { return resolver }
 		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
-		pluginDir := filepath.Join(home, ".devex", "plugins")
+		pluginDir := sdk.PathsForHome(home).Plugins()
 		Expect(os.MkdirAll(pluginDir, 0755)).To(Succeed())
 		script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '{\"name\":\"package-manager-brew\",\"commands\":[{\"name\":\"install\",\"privilege\":{\"scope\":\"user\"}}]}'\nelse\n exit 42\nfi\n"
 		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-package-manager-brew"), []byte(script), 0755)).To(Succeed())
@@ -90,7 +90,7 @@ var _ = Describe("Install privilege previews", func() {
 		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte("version: '1'\nplugins:\n  deny: [package-manager-brew]\n"), 0o600)).To(Succeed())
 		security.ResetOrgPolicyCache()
 		DeferCleanup(security.ResetOrgPolicyCache)
-		pluginDir := filepath.Join(home, ".devex", "plugins")
+		pluginDir := sdk.PathsForHome(home).Plugins()
 		Expect(os.MkdirAll(pluginDir, 0o755)).To(Succeed())
 		marker := filepath.Join(home, "ran")
 		script := "#!/bin/sh\ntouch " + marker + "\necho '{\"name\":\"package-manager-brew\"}'\n"

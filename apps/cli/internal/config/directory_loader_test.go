@@ -13,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 var _ = Describe("Directory application loader", func() {
@@ -29,8 +30,8 @@ var _ = Describe("Directory application loader", func() {
 	})
 
 	It("loads nested applications and applies tier overrides by name", func() {
-		defaultDir := filepath.Join(homeDir, ".local/share/devex/config")
-		userDir := filepath.Join(homeDir, ".devex/config")
+		defaultDir := devexpaths.ForHome(homeDir).Defaults()
+		userDir := filepath.Join(devexpaths.ForHome(homeDir).Config, "config")
 		writeConfigFile(filepath.Join(defaultDir, "applications/development/git.yaml"), `
 name: git
 description: Default Git
@@ -75,7 +76,7 @@ install:
 	})
 
 	It("loads the shipped tree without warnings", func() {
-		configDir := filepath.Join(homeDir, ".local/share/devex/config")
+		configDir := devexpaths.ForHome(homeDir).Defaults()
 		for _, name := range []string{"applications", "environments", "system", "desktop"} {
 			Expect(os.MkdirAll(configDir, 0750)).To(Succeed())
 			Expect(os.CopyFS(filepath.Join(configDir, name), os.DirFS(filepath.Join("../../config", name)))).To(Succeed())
@@ -101,18 +102,19 @@ install:
 	})
 
 	It("honors all six tiers even when higher tiers use legacy files", func() {
+		paths := devexpaths.ForHome(homeDir)
 		dirs := []string{
-			".local/share/devex/config",
-			".local/share/devex/config/environments/test",
-			".devex/team",
-			".devex/team/environments/test",
-			".devex/config",
-			".devex/config/environments/test",
+			paths.Defaults(),
+			filepath.Join(paths.Defaults(), "environments/test"),
+			filepath.Join(paths.Config, "team"),
+			filepath.Join(paths.Config, "team/environments/test"),
+			filepath.Join(paths.Config, "config"),
+			filepath.Join(paths.Config, "config/environments/test"),
 		}
 		for index, dir := range dirs {
 			name := fmt.Sprintf("tier-%d", index)
 			if index%2 == 0 {
-				writeConfigFile(filepath.Join(homeDir, dir, "applications/development/git.yaml"), fmt.Sprintf(`
+				writeConfigFile(filepath.Join(dir, "applications/development/git.yaml"), fmt.Sprintf(`
 name: git
 description: %s
 install:
@@ -122,7 +124,7 @@ install:
       packages: [git]
 `, name))
 			} else {
-				writeConfigFile(filepath.Join(homeDir, dir, "terminal.yaml"), fmt.Sprintf(`
+				writeConfigFile(filepath.Join(dir, "terminal.yaml"), fmt.Sprintf(`
 terminal_applications:
   development:
     - name: git
@@ -141,14 +143,14 @@ terminal_applications:
 	})
 
 	It("loads old init preferences without treating the shell name as an application", func() {
-		writeConfigFile(filepath.Join(homeDir, ".local/share/devex/config/environment.yaml"), "shell: zsh\neditor: vim\nlanguages: [go]\n")
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Defaults(), "environment.yaml"), "shell: zsh\neditor: vim\nlanguages: [go]\n")
 		settings, err := config.LoadCrossPlatformSettings(homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.Shell).To(BeEmpty())
 	})
 
 	It("loads canonical environment applications and preserves their platform configuration", func() {
-		writeConfigFile(filepath.Join(homeDir, ".local/share/devex/config/environments/shell/zsh.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Defaults(), "environments/shell/zsh.yaml"), `
 name: zsh
 description: Z shell
 install:
@@ -165,7 +167,7 @@ install:
 	})
 
 	It("reports malformed nested application YAML with its path", func() {
-		path := filepath.Join(homeDir, ".local/share/devex/config/applications/development/broken.yaml")
+		path := filepath.Join(devexpaths.ForHome(homeDir).Defaults(), "applications/development/broken.yaml")
 		writeConfigFile(path, "name: [broken")
 		_, err := config.LoadCrossPlatformSettings(homeDir)
 		Expect(err).To(HaveOccurred())
@@ -173,7 +175,7 @@ install:
 	})
 
 	It("keeps legacy monolithic applications loading with a deprecation warning", func() {
-		configDir := filepath.Join(homeDir, ".local/share/devex/config")
+		configDir := devexpaths.ForHome(homeDir).Defaults()
 		writeConfigFile(filepath.Join(configDir, "applications.yaml"), `
 applications:
   - name: git
@@ -213,8 +215,8 @@ terminal_applications:
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		defaultDir := filepath.Join(homeDir, ".local/share/devex/config")
-		userDir := filepath.Join(homeDir, ".devex/config")
+		defaultDir := devexpaths.ForHome(homeDir).Defaults()
+		userDir := filepath.Join(devexpaths.ForHome(homeDir).Config, "config")
 		writeConfigFile(filepath.Join(defaultDir, "applications/development/docker.yaml"), `
 name: docker
 description: Default Docker
@@ -262,7 +264,7 @@ terminal_applications:
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		writeConfigFile(filepath.Join(homeDir, ".devex/config", "terminal.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Config, "config", "terminal.yaml"), `
 base: &base
   terminal_applications:
     development:
@@ -286,7 +288,7 @@ base: &base
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		userDir := filepath.Join(homeDir, ".devex/config")
+		userDir := filepath.Join(devexpaths.ForHome(homeDir).Config, "config")
 		writeConfigFile(filepath.Join(userDir, "terminal.yaml"), `
 terminal_applications:
   development:
@@ -319,14 +321,14 @@ var _ = Describe("Plugin settings across configuration tiers", func() {
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		writeConfigFile(filepath.Join(homeDir, ".local/share/devex/config/plugins.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Defaults(), "plugins.yaml"), `
 plugins:
   package-manager-mise:
     enabled: false
   package-manager-brew:
     tap: homebrew/core
 `)
-		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Config, "config", "plugins.yaml"), `
 plugins:
   package-manager-brew:
     cask: true
@@ -347,7 +349,7 @@ plugins:
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Config, "config", "plugins.yaml"), `
 plugins:
   Package-Manager-Mise:
     settings:
@@ -371,7 +373,7 @@ plugins:
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Config, "config", "plugins.yaml"), `
 base: &base
   0x20: from-base
 plugins:
@@ -401,14 +403,14 @@ plugins:
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		writeConfigFile(filepath.Join(homeDir, ".local/share/devex/config/plugins.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Defaults(), "plugins.yaml"), `
 plugins:
   package-manager-mise:
     enabled: false
     settings:
       jobs: 4
 `)
-		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Config, "config", "plugins.yaml"), `
 plugins:
   package-manager-mise:
     enabled:
@@ -437,7 +439,7 @@ plugins:
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Config, "config", "plugins.yaml"), `
 first: &first
   plugins:
     package-manager-mise:
@@ -458,7 +460,7 @@ second: &second
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Config, "config", "plugins.yaml"), `
 Plugins:
   package-manager-mise:
     jobs: 1
@@ -478,7 +480,7 @@ plugins:
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		writeConfigFile(filepath.Join(homeDir, ".devex/config/plugins.yaml"), `
+		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Config, "config", "plugins.yaml"), `
 plugins:
   package-manager-mise: true
 `)
@@ -493,7 +495,7 @@ var _ = Describe("Shipped APT catalog debconf preseeds", func() {
 		homeDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "test")
-		Expect(config.WriteDefaultConfig(filepath.Join(homeDir, ".local/share/devex/config"))).To(Succeed())
+		Expect(config.WriteDefaultConfig(devexpaths.ForHome(homeDir).Defaults())).To(Succeed())
 
 		settings, err := config.LoadCrossPlatformSettings(homeDir)
 		Expect(err).NotTo(HaveOccurred())

@@ -100,7 +100,7 @@ only.`,
 					home, _ = devexHomeDir()
 				}
 				dirs := devexpaths.ForHome(home)
-				security.SetSchemaLoader(pluginschema.NewCachedStore(home, dirs.ReadPath(dirs.Plugins())))
+				security.SetSchemaLoader(pluginschema.NewCachedStore(home, dirs.Plugins()))
 			}
 			if allowMutations {
 				// Installers and plugins may read stdin or write to stdout; keep

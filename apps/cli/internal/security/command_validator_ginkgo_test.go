@@ -593,7 +593,7 @@ var _ = Describe("SecurityConfig", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Create user override config
-			userConfigDir := filepath.Join(tempDir, ".devex")
+			userConfigDir := devexpaths.ForHome(tempDir).Config
 			err = os.MkdirAll(userConfigDir, 0755)
 			Expect(err).ToNot(HaveOccurred())
 

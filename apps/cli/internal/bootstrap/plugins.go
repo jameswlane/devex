@@ -143,7 +143,7 @@ func getRegistryURLFromConfig() string {
 	}
 
 	// Check for config file
-	configPath := devexpaths.ForHome(identity.HomeDir).ReadPath(filepath.Join(devexpaths.ForHome(identity.HomeDir).Config, "config.yaml"))
+	configPath := filepath.Join(devexpaths.ForHome(identity.HomeDir).Config, "config.yaml")
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		return ""
@@ -205,7 +205,7 @@ func NewPluginBootstrap(skipDownload bool) (*PluginBootstrap, error) {
 		return nil, fmt.Errorf("failed to get user home directory: home directory not accessible: %w", err)
 	}
 
-	pluginDir := devexpaths.ForHome(homeDir).ReadPath(devexpaths.ForHome(homeDir).Plugins())
+	pluginDir := devexpaths.ForHome(homeDir).Plugins()
 
 	// Get registry URL with fallback to default
 	registryURL := GetRegistryURL()

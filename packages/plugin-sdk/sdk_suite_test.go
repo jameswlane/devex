@@ -16,4 +16,12 @@ func TestSDK(t *testing.T) {
 	RunSpecs(t, "Plugin SDK Suite")
 }
 
-var _ = BeforeEach(func() { GinkgoT().Setenv("CI", ""); GinkgoT().Setenv("DEVEX_UNATTENDED", "") })
+var _ = BeforeEach(func() {
+	GinkgoT().Setenv("CI", "")
+	GinkgoT().Setenv("DEVEX_UNATTENDED", "")
+	// Inherited directory overrides would point PathsForHome outside a spec's temporary home.
+	for _, kind := range []string{"CONFIG", "DATA", "STATE", "CACHE"} {
+		GinkgoT().Setenv("XDG_"+kind+"_HOME", "")
+		GinkgoT().Setenv("DEVEX_"+kind+"_DIR", "")
+	}
+})
