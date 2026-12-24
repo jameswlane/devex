@@ -616,6 +616,13 @@ func (e pluginBootstrapExecutor) EnsurePluginWithContext(ctx context.Context, pl
 	return e.bootstrap.EnsurePluginWithContext(ctx, pluginName)
 }
 
+func (e pluginBootstrapExecutor) PreparePlugin(ctx context.Context, pluginName, minVersion string) error {
+	if e.bootstrap == nil {
+		return fmt.Errorf("plugin bootstrap is required")
+	}
+	return e.bootstrap.PreparePlugin(ctx, pluginName, minVersion)
+}
+
 func sortedEnvSlice(env map[string]string) []string {
 	if len(env) == 0 {
 		return nil
@@ -670,7 +677,7 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 		return err
 	}
 	execRuntime := templateexec.NewExecutionRuntime(store, pluginExecutor)
-	result, err := execRuntime.Execute(ctx, *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), Source: idOrPath, DryRun: opts.DryRun, RollbackOnFailure: viper.GetBool("rollback-on-failure")})
+	result, err := execRuntime.Execute(ctx, *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), Source: idOrPath, DryRun: opts.DryRun, RollbackOnFailure: viper.GetBool("rollback-on-failure"), PluginSettings: settings.Plugins})
 	reportRollback(os.Stderr, result)
 	if err != nil {
 		return err

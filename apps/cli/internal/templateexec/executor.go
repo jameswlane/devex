@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -44,10 +46,11 @@ type PluginExecutor interface {
 }
 
 type ExecutionRuntime struct {
-	Store     state.StateStore
-	Executors map[templates.StepType]StepExecutor
-	Now       func() time.Time
-	Hostname  func() (string, error)
+	Store          state.StateStore
+	PluginExecutor PluginExecutor
+	Executors      map[templates.StepType]StepExecutor
+	Now            func() time.Time
+	Hostname       func() (string, error)
 }
 
 type ExecuteOptions struct {
@@ -60,6 +63,9 @@ type ExecuteOptions struct {
 	LockHeartbeatInterval time.Duration
 	ForceLock             bool
 	RollbackOnFailure     bool
+	// PluginSettings is the user's `plugins:` configuration. The policy check
+	// reads the settings each step's plugin would receive from it.
+	PluginSettings map[string]map[string]any
 }
 
 type ExecutionResult struct {
@@ -82,16 +88,34 @@ func NewExecutionRuntime(store state.StateStore, pluginExecutor PluginExecutor) 
 		templates.StepTypeGroup:   NoopStepExecutor{},
 	}
 	return &ExecutionRuntime{
-		Store:     store,
-		Executors: executors,
+		Store:          store,
+		PluginExecutor: pluginExecutor,
+		Executors:      executors,
 	}
 }
 
+// pluginPreparer installs or updates a plugin the way running it would.
+type pluginPreparer interface {
+	PreparePlugin(ctx context.Context, pluginName, minVersion string) error
+}
+
+type configuredPluginSettings map[string]map[string]any
+
+func (c configuredPluginSettings) PluginSettings(pluginName string) map[string]any {
+	block := c[pluginName]
+	if pluginschema.Disabled(block) {
+		return nil
+	}
+	return pluginschema.ProviderSettings(block)
+}
+
 // CheckOrgPolicy loads the active organization policy and validates a template
-// execution plan. Only install and maintain plans are checked; dry runs skip
-// plan approval checks so plans can still be previewed under an approval-only
-// policy.
-func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, dryRun bool) error {
+// execution plan, including each app step's definition and the effective plugin
+// settings for every app and plugin step. Only install and maintain plans are
+// checked. Under source rules a real run first installs or updates the plugins
+// the plan uses, so the schemas it reads are the ones the steps will use. Dry
+// runs skip that and the plan approval check.
+func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExecutor PluginExecutor, opts ExecuteOptions) error {
 	if plan.Action != templates.LifecycleInstall && plan.Action != templates.LifecycleMaintain {
 		return nil
 	}
@@ -102,26 +126,76 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, dryRun bo
 	if orgPolicy == nil {
 		return nil
 	}
-	if !dryRun {
+	if !opts.DryRun {
 		// Template plans cannot carry an approval, so a policy that requires
 		// one refuses them before any step runs.
 		if err := orgPolicy.CheckApproval(ctx); err != nil {
 			return err
 		}
+		if preparer, ok := pluginExecutor.(pluginPreparer); ok && orgPolicy.HasSourceRules() {
+			preparePlugins(ctx, preparer, plan.Steps)
+		}
 	}
 	var violations []string
+	seen := make(map[string]bool)
+	addViolation := func(text string) {
+		if seen[text] {
+			return
+		}
+		seen[text] = true
+		violations = append(violations, text)
+	}
+	configured := configuredPluginSettings(opts.PluginSettings)
 	for _, step := range plan.Steps {
-		if step.App == nil {
+		if step.App != nil {
+			if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
+				addViolation(denialText(err, step.App.Name, plan.SensitiveValues))
+			}
+		}
+		if !usesPlugin(step) {
 			continue
 		}
-		if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
-			violations = append(violations, denialText(err, step.App.Name, plan.SensitiveValues))
+		req, err := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
+		if err != nil {
+			// The step itself refuses arguments that don't parse.
+			continue
+		}
+		effective, err := installers.EffectiveRequestSettings(configured, step.Request.Plugin, req.Settings)
+		if err == nil {
+			err = orgPolicy.CheckPluginSettings(ctx, step.Request.Plugin, effective)
+		}
+		if err != nil {
+			addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
 		}
 	}
 	if len(violations) > 0 {
 		return fmt.Errorf("organization policy denied installation:\n%s", strings.Join(violations, "\n"))
 	}
 	return nil
+}
+
+func usesPlugin(step templates.PlannedStep) bool {
+	return (step.Type == templates.StepTypeApp || step.Type == templates.StepTypePlugin) && step.Request.Plugin != ""
+}
+
+// preparePlugins brings every plugin steps use to the version they will run
+// with. All of them are prepared before any schema is read, because one step
+// can update a plugin that another also uses. A failure is not a policy
+// decision: the check refuses a plugin whose schema can't be read, and the
+// step reports the rest.
+func preparePlugins(ctx context.Context, preparer pluginPreparer, steps []templates.PlannedStep) {
+	prepared := make(map[[2]string]bool)
+	for _, step := range steps {
+		plugin, minVersion := step.Request.Plugin, step.Request.MinPluginVersion
+		key := [2]string{plugin, minVersion}
+		if !usesPlugin(step) || prepared[key] {
+			continue
+		}
+		prepared[key] = true
+		if err := preparer.PreparePlugin(ctx, plugin, minVersion); err != nil {
+			log.Warn("Failed to prepare plugin for the organization policy check", "plugin", plugin, "error", err)
+		}
+	}
 }
 
 // denialText describes a denied app step without showing sensitive answers. A
@@ -145,7 +219,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	if plan.TemplateID == "" {
 		return nil, fmt.Errorf("execution plan template id is required")
 	}
-	if err := CheckOrgPolicy(ctx, plan, opts.DryRun); err != nil {
+	if err := CheckOrgPolicy(ctx, plan, r.PluginExecutor, opts); err != nil {
 		return nil, err
 	}
 	if opts.DryRun {

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
-	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
@@ -283,11 +282,8 @@ type pluginSettingsProvider interface {
 
 func (e PluginStepExecutor) effectivePluginSettings(pluginName string) map[string]any {
 	if e.PluginSettings != nil {
-		block := e.PluginSettings[pluginName]
-		if !pluginschema.Disabled(block) {
-			if cfg := pluginschema.ProviderSettings(block); len(cfg) > 0 {
-				return cfg
-			}
+		if cfg := configuredPluginSettings(e.PluginSettings).PluginSettings(pluginName); len(cfg) > 0 {
+			return cfg
 		}
 	}
 	if provider, ok := e.PluginExecutor.(pluginSettingsProvider); ok {

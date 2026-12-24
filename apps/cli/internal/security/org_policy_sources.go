@@ -42,10 +42,10 @@ const (
 	sectionSettings = "settings"
 )
 
-// hasSourceRules reports whether the policy restricts sources at all. A
+// HasSourceRules reports whether the policy restricts sources at all. A
 // policy without source rules allows every source, so it never needs a
 // plugin's schema.
-func (p *OrgPolicy) hasSourceRules() bool {
+func (p *OrgPolicy) HasSourceRules() bool {
 	return len(p.Sources.Allow) > 0 || len(p.Sources.Deny) > 0
 }
 
@@ -54,7 +54,7 @@ func (p *OrgPolicy) hasSourceRules() bool {
 // cannot be read is refused, because the CLI cannot tell which of its values
 // the plugin will trust.
 func (p *OrgPolicy) checkSection(ctx context.Context, plugin, section string, value any) error {
-	if p == nil || !p.hasSourceRules() {
+	if p == nil || !p.HasSourceRules() {
 		return nil
 	}
 	decoded, err := jsonValue(value)

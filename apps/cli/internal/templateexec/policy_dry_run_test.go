@@ -5,16 +5,30 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
+
+type preparingPluginExecutor struct {
+	recordingPluginExecutor
+	prepared  []string
+	onPrepare func(minVersion string)
+}
+
+func (e *preparingPluginExecutor) PreparePlugin(_ context.Context, pluginName, minVersion string) error {
+	e.prepared = append(e.prepared, pluginName+"@"+minVersion)
+	e.onPrepare(minVersion)
+	return nil
+}
 
 var _ = Describe("Template dry-run organization policy", func() {
 	writePolicy := func(contents string) {
@@ -106,5 +120,236 @@ var _ = Describe("Template dry-run organization policy", func() {
 			Expect(res.DryRun).To(BeTrue())
 			Expect(res.StepsPlanned).To(Equal(2))
 		}
+	})
+
+	aptSettings := func(uri string) map[string]map[string]any {
+		return map[string]map[string]any{
+			"package-manager-apt": {
+				"sources": []any{
+					map[string]any{"name": "custom", "uri": uri},
+				},
+			},
+		}
+	}
+
+	makeSettingsPlan := func(stepType templates.StepType) templates.ExecutionPlan {
+		second := templates.PlannedStep{
+			ID:   "step-second",
+			Type: stepType,
+			Request: templates.ExecutionRequest{
+				Plugin:  "package-manager-apt",
+				Command: "install",
+				Args:    []string{"curl"},
+			},
+		}
+		if stepType == templates.StepTypeApp {
+			second.App = &types.AppConfig{
+				BaseConfig:    types.BaseConfig{Name: "curl"},
+				InstallMethod: "apt",
+			}
+		}
+		return templates.ExecutionPlan{
+			ID:         "plan-settings",
+			TemplateID: "policy-settings-test",
+			Action:     templates.LifecycleInstall,
+			Steps: []templates.PlannedStep{
+				{
+					ID:   "step-first",
+					Type: templates.StepTypePlugin,
+					Request: templates.ExecutionRequest{
+						Plugin:  "tool-setup",
+						Command: "run",
+						Args:    []string{"ok"},
+					},
+				},
+				second,
+			},
+		}
+	}
+
+	DescribeTable("rejects a denied plugin settings source before any step runs",
+		func(dryRun bool, stepType templates.StepType) {
+			policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+			writePolicy("version: '1'\nsources:\n  deny: ['https://denied.example/']\n")
+
+			exec := &recordingPluginExecutor{}
+			runtime := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec)
+			_, err := runtime.Execute(context.Background(), makeSettingsPlan(stepType), templateexec.ExecuteOptions{
+				DryRun:         dryRun,
+				PluginSettings: aptSettings("https://denied.example/apt"),
+			})
+			Expect(err).To(MatchError(And(
+				ContainSubstring("organization policy denied installation:"),
+				ContainSubstring("sources.deny"),
+			)))
+			Expect(exec.calls).To(BeEmpty())
+		},
+		Entry("dry-run app step", true, templates.StepTypeApp),
+		Entry("real-run app step", false, templates.StepTypeApp),
+		Entry("dry-run plugin step", true, templates.StepTypePlugin),
+		Entry("real-run plugin step", false, templates.StepTypePlugin),
+	)
+
+	It("allows a template when plugin settings sources are allowed", func() {
+		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+		writePolicy("version: '1'\nsources:\n  allow: ['https://allowed.example/']\n")
+
+		res, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), makeSettingsPlan(templates.StepTypePlugin), templateexec.ExecuteOptions{
+			DryRun:         true,
+			PluginSettings: aptSettings("https://allowed.example/apt"),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.DryRun).To(BeTrue())
+	})
+
+	It("lists identical plugin settings violations only once across steps", func() {
+		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+		writePolicy("version: '1'\nsources:\n  deny: ['https://denied.example/']\n")
+
+		plan := templates.ExecutionPlan{
+			ID:         "plan-dedupe",
+			TemplateID: "policy-dedupe",
+			Action:     templates.LifecycleInstall,
+			Steps: []templates.PlannedStep{
+				{
+					ID:   "step-1",
+					Type: templates.StepTypePlugin,
+					Request: templates.ExecutionRequest{
+						Plugin:  "package-manager-apt",
+						Command: "install",
+						Args:    []string{"curl"},
+					},
+				},
+				{
+					ID:   "step-2",
+					Type: templates.StepTypePlugin,
+					Request: templates.ExecutionRequest{
+						Plugin:  "package-manager-apt",
+						Command: "install",
+						Args:    []string{"git"},
+					},
+				},
+			},
+		}
+
+		_, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{
+			DryRun:         true,
+			PluginSettings: aptSettings("https://denied.example/apt"),
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(strings.Count(err.Error(), "sources.deny")).To(Equal(1))
+	})
+
+	It("checks a step's own flag settings against source policy", func() {
+		policytest.Use(policytest.Schemas{
+			"package-manager-npm": &pluginschema.Doc{
+				Settings: policytest.Object(map[string]any{"registry": policytest.Source("url")}),
+			},
+		})
+		writePolicy("version: '1'\nsources:\n  deny: ['https://denied.example/']\n")
+
+		plan := templates.ExecutionPlan{
+			ID:         "plan-flags",
+			TemplateID: "policy-flags",
+			Action:     templates.LifecycleInstall,
+			Steps: []templates.PlannedStep{{
+				ID:   "step-npm",
+				Type: templates.StepTypePlugin,
+				Request: templates.ExecutionRequest{
+					Plugin:  "package-manager-npm",
+					Command: "install",
+					Args:    []string{"--registry=https://denied.example/npm", "typescript"},
+				},
+			}},
+		}
+
+		_, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: true})
+		Expect(err).To(MatchError(ContainSubstring("sources.deny")))
+	})
+
+	It("does not print a sensitive answer inside a denied settings source", func() {
+		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+		writePolicy("version: '1'\nsources:\n  deny: ['https://']\n")
+		const secret = `S3"cr\et`
+		plan := makeSettingsPlan(templates.StepTypePlugin)
+		plan.SensitiveValues = []string{secret}
+
+		_, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{
+			DryRun:         true,
+			PluginSettings: aptSettings("https://user:" + url.QueryEscape(secret) + "@denied.example/apt"),
+		})
+		Expect(err).To(MatchError(And(
+			ContainSubstring(`"plugins.package-manager-apt" by sources.deny`),
+			Not(ContainSubstring("S3")),
+		)))
+	})
+
+	DescribeTable("checks settings against the plugin a real run will use, and never prepares one for a dry run",
+		func(installed *pluginschema.Doc, uri, dryError, realError string) {
+			schemas := policytest.Schemas{}
+			if installed != nil {
+				schemas["package-manager-apt"] = installed
+			}
+			policytest.Use(schemas)
+			writePolicy("version: '1'\nsources:\n  deny: ['https://denied.example/']\n")
+			exec := &preparingPluginExecutor{onPrepare: func(string) { schemas["package-manager-apt"] = policytest.APTSources() }}
+			runtime := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec)
+			plan := makeSettingsPlan(templates.StepTypePlugin)
+			plan.Steps[1].Request.MinPluginVersion = "2.0.0"
+			expect := func(err error, want string) {
+				GinkgoHelper()
+				if want == "" {
+					Expect(err).NotTo(HaveOccurred())
+				} else {
+					Expect(err).To(MatchError(ContainSubstring(want)))
+				}
+			}
+
+			_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: true, PluginSettings: aptSettings(uri)})
+			expect(err, dryError)
+			Expect(exec.prepared).To(BeEmpty())
+
+			_, err = runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{PluginSettings: aptSettings(uri)})
+			expect(err, realError)
+			Expect(exec.prepared).To(Equal([]string{"tool-setup@", "package-manager-apt@2.0.0"}))
+			Expect(exec.calls).To(HaveLen(map[bool]int{true: 2, false: 0}[realError == ""]))
+		},
+		Entry("missing plugin, allowed source", nil, "https://ok.example/apt", "is not installed", ""),
+		Entry("missing plugin, denied source", nil, "https://denied.example/apt", "is not installed", "sources.deny"),
+		Entry("outdated plugin that did not mark the source", &pluginschema.Doc{Settings: policytest.Object(nil)}, "https://denied.example/apt", "", "sources.deny"),
+	)
+
+	DescribeTable("checks every step against the plugin version the last update leaves installed", func(deniedStep int, updateArgs ...string) {
+		schemas := policytest.Schemas{"package-manager-npm": &pluginschema.Doc{Settings: policytest.Object(nil)}}
+		policytest.Use(schemas)
+		writePolicy("version: '1'\nsources:\n  deny: ['https://denied.example/']\n")
+		exec := &preparingPluginExecutor{onPrepare: func(minVersion string) {
+			if minVersion != "" {
+				schemas["package-manager-npm"] = &pluginschema.Doc{Settings: policytest.Object(map[string]any{"registry": policytest.Source("url")})}
+			}
+		}}
+		plan := makeSettingsPlan(templates.StepTypePlugin)
+		update := 1 - deniedStep
+		plan.Steps[deniedStep].Request = templates.ExecutionRequest{Plugin: "package-manager-npm", Command: "install", Args: []string{"--registry=https://denied.example/npm", "a"}}
+		plan.Steps[update].Request = templates.ExecutionRequest{Plugin: "package-manager-npm", Command: "install", Args: updateArgs, MinPluginVersion: "2.0.0"}
+
+		_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		Expect(err).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(exec.calls).To(BeEmpty())
+	},
+		Entry("updated by a later step", 0, "--registry=https://ok.example/npm", "b"),
+		Entry("updated by an earlier step without settings", 1, "b"),
+	)
+
+	It("reads an app step's own sources with the schema of the plugin a real run installs", func() {
+		schemas := policytest.Schemas{}
+		policytest.Use(schemas)
+		writePolicy("version: '1'\nsources:\n  deny: ['https://denied.example/']\n")
+		exec := &preparingPluginExecutor{onPrepare: func(string) { schemas["package-manager-apt"] = policytest.APTSources() }}
+		plan := makeSettingsPlan(templates.StepTypeApp)
+		plan.Steps[1].App.ProviderConfig = map[string]any{"packages": []any{"curl"}}
+
+		_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
 	})
 })

@@ -98,7 +98,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 	}
 
 	if opts.DryRun {
-		if err := templateexec.CheckOrgPolicy(ctx, *plan, true); err != nil {
+		if err := templateexec.CheckOrgPolicy(ctx, *plan, nil, templateexec.ExecuteOptions{DryRun: true, PluginSettings: settings.Plugins}); err != nil {
 			return err
 		}
 		redactedPlan := templates.RedactPlan(*spec, *plan)
@@ -110,7 +110,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		return err
 	}
 	execRuntime := templateexec.NewExecutionRuntime(store, pluginExecutor)
-	result, err := execRuntime.Execute(ctx, *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), Source: idOrPath})
+	result, err := execRuntime.Execute(ctx, *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), Source: idOrPath, PluginSettings: settings.Plugins})
 	reportRollback(os.Stderr, result)
 	if err != nil {
 		if action == templates.LifecycleStatus && len(resources) > 0 {
