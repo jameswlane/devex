@@ -222,7 +222,7 @@ Checks for:
   • Unknown install methods (methods that are recognised but have no plugin
     yet, such as winget, are accepted; plugins don't need to be downloaded)
   • Dependency cycles between applications, with the cycle path
-  • Conflicts between applications that share a platform
+  • Conflicts between applications that one host could install
   • File permissions and accessibility
 
 Exits non-zero when any error is found. With --format json, stdout is a JSON
