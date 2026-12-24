@@ -594,31 +594,44 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 // out (Docker Desktop on macOS stays the user's choice). When the template
 // declares none, the tool is added from the catalog as a new step; one with
 // no install option for this host, or already installed, is reported as
-// skipped, and the app step runs without it. Tools added from the catalog
-// also pull in their own catalog dependencies (such as curl before mise).
+// skipped, and the app step runs without it. A step that runs a plugin to
+// install a tool (mise's ensure-installed), declared or added, also waits for
+// the catalog apps its catalog entry depends on (curl).
 func (p *TemplatePlanner) addProviderRequirements(ctx context.Context, declared []TemplateStepSpec, planned []PlannedStep, evalCtx EvaluationContext, validatePlugins bool) ([]PlannedStep, []SkippedStep, error) {
 	var skipped []SkippedStep
 	unavailable := map[string]bool{}
-	declaredCount := len(planned)
 	// planned grows while it is walked, so added tools get their own
 	// requirements (pnpm needs Node.js, which may need mise, which needs curl).
 	for i := 0; i < len(planned); i++ {
 		step := planned[i]
-		if step.Type != StepTypeApp || step.App == nil {
+		var app *types.AppConfig
+		var provider string
+		var tools []string
+		if step.Type == StepTypeApp && step.App != nil {
+			app = step.App
+			provider = strings.TrimSpace(app.InstallMethod)
+			tools = types.ProviderRequirements(provider)
+		} else if provider = StepProvider(step); provider != "" && step.Request.Command == sdk.CommandEnsureInstalled {
+			app = p.catalogApp(provider)
+		}
+		if app == nil {
 			continue
 		}
-		provider := strings.TrimSpace(step.App.InstallMethod)
-		tools := types.ProviderRequirements(provider)
 		providerTools := len(tools)
-		if i >= declaredCount {
-			tools = append(tools, step.App.Dependencies...)
+		if app.InstallMethod == types.InstallMethodPlugin {
+			for _, dependency := range app.Dependencies {
+				// Other names are native packages, not catalog apps.
+				if p.catalogApp(dependency) != nil {
+					tools = append(tools, dependency)
+				}
+			}
 		}
 		for n, tool := range tools {
 			neededBy := fmt.Sprintf("the %s provider", provider)
 			if n >= providerTools {
-				neededBy = step.App.Name
+				neededBy = app.Name
 			}
-			if strings.EqualFold(strings.TrimSpace(tool), strings.TrimSpace(step.App.Name)) {
+			if strings.EqualFold(strings.TrimSpace(tool), strings.TrimSpace(app.Name)) {
 				continue
 			}
 			key := strings.ToLower(strings.TrimSpace(tool))
@@ -654,6 +667,18 @@ func (p *TemplatePlanner) addProviderRequirements(ctx context.Context, declared 
 		}
 	}
 	return planned, skipped, nil
+}
+
+// catalogApp returns the catalog entry name resolves to, or nil without one.
+func (p *TemplatePlanner) catalogApp(name string) *types.AppConfig {
+	if p.AppResolver == nil {
+		return nil
+	}
+	app, err := p.AppResolver.ResolveTemplateApp(name)
+	if err != nil {
+		return nil
+	}
+	return app
 }
 
 // providesTool reports whether a step installs tool for provider: an app

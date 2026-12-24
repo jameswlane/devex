@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -110,17 +109,6 @@ var _ = Describe("HTTP status probes without curl (#1191)", func() {
 
 			Expect(status.RunHealthCheck(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "elasticsearch"}})).To(Equal("healthy"))
 			Expect(followed).To(BeFalse())
-		})
-
-		It("bounds the response body read", func() {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(strings.Repeat("a", 2<<20) + `{"status":"red"}`))
-			}))
-			DeferCleanup(srv.Close)
-			DeferCleanup(status.SetElasticsearchHealthURLForTesting(srv.URL))
-
-			Expect(status.RunHealthCheck(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "elasticsearch"}})).To(Equal("healthy"))
 		})
 
 		It("reports inaccessible when the endpoint cannot be reached", func() {

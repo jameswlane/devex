@@ -399,7 +399,8 @@ lifecycle:
 			DeferCleanup(types.PinCatalogOSForTesting(goos))
 			resolver := dockerTestAppResolver()
 			miseCopy := *resolver.apps["mise"]
-			miseCopy.Dependencies = []string{"curl"}
+			// zlib1g-dev is a native package, not a catalog app, so no step installs it.
+			miseCopy.Dependencies = []string{"zlib1g-dev", "curl"}
 			resolver.apps["mise"] = &miseCopy
 			curlApp := &types.AppConfig{
 				BaseConfig:    types.BaseConfig{Name: "curl", Category: "Dependency"},
@@ -478,7 +479,7 @@ lifecycle:
 			Expect(plannedStep(result, "requires-mise").DependsOn).To(Equal([]string{"install-curl"}))
 		})
 
-		It("does not expand catalog dependencies for steps declared by the template author", func() {
+		DescribeTable("plans curl before a mise step the template declares", func(step string) {
 			result := planWithMiseDeps(`schema_version: devex.template/v1
 id: explicit-mise
 name: Explicit mise
@@ -486,11 +487,17 @@ version: 1.0.0
 lifecycle:
   install:
     - id: my-mise
-      app:
+`+step, "linux", "apt", noCommandsOnPath)
+			Expect(stepIDs(result)).To(Equal([]string{"requires-curl", "my-mise"}))
+			Expect(plannedStep(result, "my-mise").DependsOn).To(Equal([]string{"requires-curl"}))
+		},
+			Entry("as a catalog app", `      app:
         ref: mise
-`, "linux", "apt", noCommandsOnPath)
-			Expect(stepIDs(result)).To(Equal([]string{"my-mise"}))
-			Expect(result.SkippedSteps).To(BeEmpty())
-		})
+`),
+			Entry("as a plugin step", `      plugin:
+        name: package-manager-mise
+        command: ensure-installed
+`),
+		)
 	})
 })
