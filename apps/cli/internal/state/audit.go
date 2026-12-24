@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -236,7 +237,7 @@ func (a *auditApplication) start(step string) func(OperationStatus, error) {
 	a.visited[step] = true
 	a.mu.Unlock()
 	now := time.Now().UTC()
-	event := AuditEvent{OperationRecord: OperationRecord{ID: uuid.NewString(), RunID: a.session.runID, StepID: step, Action: "install", Status: OperationStatusRunning, StartedAt: now}, SchemaVersion: 1, Event: "start", Timestamp: now, Actor: a.redact(a.actor), Target: a.redact(a.target), ToolVersion: a.redact(a.session.version), PlanID: a.session.planID, PolicyID: "installation-v1", Mode: a.session.mode}
+	event := AuditEvent{OperationRecord: OperationRecord{ID: uuid.NewString(), RunID: a.session.runID, StepID: step, Action: "install", Status: OperationStatusRunning, StartedAt: now}, SchemaVersion: 1, Event: "start", Timestamp: now, Actor: a.redactMetadata(a.actor), Target: a.redactMetadata(a.target), ToolVersion: a.redactMetadata(a.session.version), PlanID: a.session.planID, PolicyID: "installation-v1", Mode: a.session.mode}
 	writeAudit(event)
 	return func(status OperationStatus, err error) {
 		now := time.Now().UTC()
@@ -297,8 +298,8 @@ func writeAudit(event AuditEvent) {
 	}
 }
 
-// Short flag-like environment values such as "1" or "true" would blank unrelated audit text;
-// matches agentdoctor's minRedactSecretLen threshold.
+// Short flag-like environment values and short plan values in metadata (such as "1" or "true")
+// would blank unrelated audit text; matches agentdoctor's minRedactSecretLen threshold.
 const minAuditSecretLen = 6
 
 var auditURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s<>"']+`)
@@ -381,13 +382,25 @@ func auditSensitiveValues(plan any) []string {
 		}
 	}
 	walk(decoded)
+	// Longest first: replacing a short value inside a longer secret would leave the rest readable.
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	return values
 }
 
 func (a *auditApplication) redact(value string) string {
+	return a.redactWithMinLen(value, 0)
+}
+
+func (a *auditApplication) redactMetadata(value string) string {
+	return a.redactWithMinLen(value, minAuditSecretLen)
+}
+
+func (a *auditApplication) redactWithMinLen(value string, minLen int) string {
 	value = redactAudit(value)
 	for _, secret := range a.session.sensitive {
-		value = strings.ReplaceAll(value, secret, "[REDACTED]")
+		if len(secret) >= minLen {
+			value = strings.ReplaceAll(value, secret, "[REDACTED]")
+		}
 	}
 	return value
 }

@@ -82,9 +82,10 @@ Bearer/Basic credentials, URLs, and matching secret environment values.
 Environment values shorter than six bytes are not matched on their own, so that
 flag-like values such as `1` or `true` do not blank versions or policy IDs;
 labelled forms such as `token=1` are still redacted. Values identified as
-secrets in the resolved plan are also removed from unlabeled error echoes. The
-actor follows the SDK invoking-account policy, including `SUDO_USER` when
-elevated.
+secrets in the resolved plan are removed from unlabeled error echoes whatever
+their length; in `actor`, `target`, and `tool_version`, plan values shorter than
+six bytes are not matched on their own, for the same reason. The actor follows
+the SDK invoking-account policy, including `SUDO_USER` when elevated.
 
 ## Failures and cancellation
 
