@@ -123,8 +123,9 @@ func (l *SetupConfigLoader) loadDefaultConfig() ([]byte, error) {
 
 	// Add user home directory path
 	if home, err := devexHomeDir(); err == nil {
-		searchPaths = append(searchPaths, devexpaths.ForHome(home).ReadPath(filepath.Join(devexpaths.ForHome(home).Config, "config", "setup.yaml")))
-		searchPaths = append(searchPaths, filepath.Join(devexpaths.ForHome(home).Defaults(), "setup.yaml"))
+		dirs := devexpaths.ForHome(home)
+		searchPaths = append(searchPaths, filepath.Join(dirs.Config, "config", "setup.yaml"))
+		searchPaths = append(searchPaths, filepath.Join(dirs.Defaults(), "setup.yaml"))
 	}
 
 	// Try each path
@@ -145,7 +146,7 @@ func LoadDefaultSetupConfig() (*types.SetupConfig, error) {
 	loader := NewSetupConfigLoader("")
 	if home, err := devexHomeDir(); err == nil {
 		paths := devexpaths.ForHome(home)
-		path := paths.ReadPath(filepath.Join(paths.Config, "config", "setup.yaml"))
+		path := filepath.Join(paths.Config, "config", "setup.yaml")
 		if data, err := os.ReadFile(path); err == nil {
 			config, err := loader.parse(data, false)
 			if err != nil {

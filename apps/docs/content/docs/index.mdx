@@ -310,23 +310,24 @@ devex config show
 
 ## Override Configurations
 
-You can override any default configuration by creating files in `~/.devex/`:
+You can override any default configuration by creating files in `~/.config/devex/config/`:
 
 ```bash
 # Create user override directory
-mkdir -p ~/.devex
+mkdir -p ~/.config/devex/config/applications/development
 
 # Override specific applications
-cp ~/.local/share/devex/config/applications.yaml ~/.devex/
-# Edit ~/.devex/applications.yaml with your changes
+cp ~/.local/share/devex/config/applications/development/git.yaml ~/.config/devex/config/applications/development/
+# Edit ~/.config/devex/config/applications/development/git.yaml with your changes
 
 # Override just environment settings
-cp ~/.local/share/devex/config/environment.yaml ~/.devex/
+mkdir -p ~/.config/devex/config/environments/programming-languages
+cp ~/.local/share/devex/config/environments/programming-languages/go.yaml ~/.config/devex/config/environments/programming-languages/
 ```
 
 ### Override Priority
 
-1. **User overrides** (`~/.devex/`) - highest priority
+1. **User overrides** (`~/.config/devex/config/`) - highest priority
 2. **Default configs** (`~/.local/share/devex/config/`) - fallback
 3. **Built-in defaults** - last resort
 

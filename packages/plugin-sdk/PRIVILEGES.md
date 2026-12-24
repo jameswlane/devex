@@ -25,7 +25,7 @@ must authorize with `sudo -v` while they own the foreground terminal, before
 starting privileged work; automation must arrange credentials in advance.
 YAY remains a user process and manages its own package-manager elevation.
 
-Bootstrap and offline previews use the same resolved home for `.devex/plugins`;
+Bootstrap and offline previews use the same resolved home for the plugin directory;
 under sudo this is the account home even when HOME points at `/root`. Elevated downloads
 assign the resolved UID/GID to plugin storage directories, published executables,
 install records and cache files. Ownership failures for installed artifacts fail
@@ -202,7 +202,7 @@ adapter contract and noninteractive probe.
 
 ## Trust model
 
-Under sudo, the invoking user's `~/.devex` configuration and plugin directory
+Under sudo, the invoking user's DevEx configuration (`~/.config/devex`) and plugin (`~/.local/share/devex/plugins`) directories
 decide what root runs, so that account and its plugins are trusted with the
 requested system operations. DevEx refuses symlinked storage paths there and
 requires elevated storage directories to belong to the intended user; writes

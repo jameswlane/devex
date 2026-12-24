@@ -73,7 +73,7 @@ var _ = Describe("Bare root command", func() {
 		Expect(cmd.ExecuteContext(ctx)).To(Succeed())
 		Expect(calls).To(Equal(1))
 		Expect(preRuns).To(Equal(1))
-		Expect(filepath.Join(os.Getenv("HOME"), ".devex", "plugins")).NotTo(BeADirectory())
+		Expect(devexpaths.ForHome(os.Getenv("HOME")).Plugins()).NotTo(BeADirectory())
 	})
 
 	It("propagates setup errors without retrying", func() {
@@ -234,7 +234,7 @@ var _ = Describe("Root platform support help", func() {
 		Expect(output.String()).To(ContainSubstring("Planned (no plugin): Chocolatey, Scoop"))
 		Expect(output.String()).To(ContainSubstring("https://docs.devex.sh/platforms"))
 		Expect(diagnostics.String()).To(BeEmpty())
-		Expect(filepath.Join(home, ".devex", "plugins")).NotTo(BeADirectory())
+		Expect(devexpaths.ForHome(home).Plugins()).NotTo(BeADirectory())
 	},
 		Entry("help flag", []string{"--help"}),
 		Entry("help command", []string{"help"}),

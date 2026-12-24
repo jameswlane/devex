@@ -146,7 +146,14 @@ func (d *Downloader) openInstallStorage(cache bool) (*os.Root, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return nil, fmt.Errorf("elevated storage must remain beneath invoking user's home: %s", path)
 	}
-	home, err := openPathRoot(d.installOwner.HomeDir, []string{d.installOwner.HomeDir}, false, nil)
+	// Resolve symlinks in and above the invoking user's home (for example
+	// /var -> /private/var on macOS); every component below is verified by
+	// openOwnedDirectory without following symlinks.
+	resolvedHome, err := filepath.EvalSymlinks(d.installOwner.HomeDir)
+	if err != nil {
+		return nil, err
+	}
+	home, err := os.OpenRoot(resolvedHome)
 	if err != nil {
 		return nil, err
 	}

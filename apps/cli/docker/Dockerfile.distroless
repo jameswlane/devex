@@ -21,7 +21,7 @@ RUN adduser -D -s /bin/sh -u 1001 testuser
 # Create directory structure
 USER testuser
 RUN mkdir -p /home/testuser/.local/share/devex/assets /home/testuser/.local/share/devex/bin /home/testuser/.local/share/devex/config /home/testuser/.local/share/devex/help /home/testuser/.local/share/devex/cache /home/testuser/.local/share/devex/logs /home/testuser/.local/share/devex/themes \
-    && mkdir -p /home/testuser/.devex/{templates,backups} \
+    && mkdir -p /home/testuser/.config/devex/templates /home/testuser/.local/share/devex/backups /home/testuser/.cache/devex \
     && mkdir -p /home/testuser/workspace
 
 # Stage 3: Distroless final image

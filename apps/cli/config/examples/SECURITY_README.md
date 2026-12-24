@@ -44,7 +44,7 @@ The DevEx security system balances functionality with safety by:
 - **Override**: Can be overridden by user-specific config
 
 ### User Override Configuration
-- **Location**: `~/.devex/security.yaml`
+- **Location**: `~/.config/devex/security.yaml`
 - **Purpose**: User-specific security overrides
 - **Priority**: Takes precedence over system defaults
 
@@ -153,7 +153,7 @@ For enterprise environments with additional security controls.
 
 ```bash
 # Set security config via environment variable
-export DEVEX_SECURITY_CONFIG="~/.devex/security-custom.yaml"
+export DEVEX_SECURITY_CONFIG="~/.config/devex/security-custom.yaml"
 devex install
 
 # Or specify during installation
@@ -164,7 +164,7 @@ devex install --security-config /path/to/security.yaml
 
 1. Copy an example configuration:
    ```bash
-   cp ~/.local/share/devex/config/examples/security-permissive.yaml ~/.devex/security.yaml
+   cp ~/.local/share/devex/config/examples/security-permissive.yaml ~/.config/devex/security.yaml
    ```
 
 2. Edit to add your specific overrides:
@@ -179,7 +179,7 @@ devex install --security-config /path/to/security.yaml
 
 3. Validate your configuration:
    ```bash
-   devex security validate ~/.devex/security.yaml
+   devex security validate ~/.config/devex/security.yaml
    ```
 
 ## Best Practices

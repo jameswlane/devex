@@ -58,7 +58,7 @@ devex plugin run system-setup backup
 ## 🔧 Configuration
 
 ```yaml
-# ~/.devex/system-setup.yaml
+# ~/.config/devex/system-setup.yaml
 system:
   user:
     groups: ["docker", "sudo", "wheel"]

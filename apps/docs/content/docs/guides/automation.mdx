@@ -413,8 +413,8 @@ To generate a `.devcontainer/devcontainer.json` and `Dockerfile` directly from y
         && rm -rf /var/lib/apt/lists/*
     RUN curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
     ENV PATH="/root/.local/bin:${PATH}"
-    COPY .devex/build.yaml /root/.devex/build.yaml
-    RUN devex install --config /root/.devex/build.yaml --non-interactive
+    COPY .devex/build.yaml /root/.config/devex/build.yaml
+    RUN devex install --config /root/.config/devex/build.yaml --non-interactive
 
     # Stage 2: Build stage
     FROM devex-setup AS builder
@@ -452,14 +452,14 @@ To generate a `.devcontainer/devcontainer.json` and `Dockerfile` directly from y
     ENV DEVEX_NONINTERACTIVE=1
 
     # Pre-install common CI tools
-    COPY ci-config.yaml /root/.devex/ci-config.yaml
-    RUN devex install --config /root/.devex/ci-config.yaml --install-concurrency 4 --non-interactive
+    COPY ci-config.yaml /root/.config/devex/ci-config.yaml
+    RUN devex install --config /root/.config/devex/ci-config.yaml --install-concurrency 4 --non-interactive
 
     # Create workspace
     WORKDIR /workspace
 
     # Upgrade configured packages when the container starts
-    CMD ["devex", "upgrade", "--config", "/root/.devex/ci-config.yaml", "--non-interactive"]
+    CMD ["devex", "upgrade", "--config", "/root/.config/devex/ci-config.yaml", "--non-interactive"]
     ```
   </Tab>
 </Tabs>

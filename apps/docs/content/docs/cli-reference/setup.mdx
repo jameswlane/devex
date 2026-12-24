@@ -326,13 +326,13 @@ The setup command works with your configuration files in `~/.local/share/devex/c
   </Tab>
   
   <Tab value="Custom Configs">
-    If you have custom configurations in `~/.devex/`, setup will use those instead.
+    If you have custom configurations in `~/.config/devex/config/`, setup will use those instead.
     
     ```bash
     # Create custom config
-    mkdir -p ~/.devex
-    cp ~/.local/share/devex/config/applications.yaml ~/.devex/
-    # Edit ~/.devex/applications.yaml
+    mkdir -p ~/.config/devex/config/applications/development
+    cp ~/.local/share/devex/config/applications/development/git.yaml ~/.config/devex/config/applications/development/
+    # Edit ~/.config/devex/config/applications/development/git.yaml
     
     devex setup  # Now uses your custom config
     ```

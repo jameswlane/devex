@@ -73,7 +73,7 @@ devex plugin run package-manager-dnf search --query="web server"
 ## 🔧 Configuration
 
 ```yaml
-# ~/.devex/package-manager-dnf.yaml
+# ~/.config/devex/package-manager-dnf.yaml
 dnf:
   repositories:
     - name: "fedora"

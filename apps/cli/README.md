@@ -86,12 +86,12 @@ DevEx follows 12-Factor App configuration principles:
 
 1. **Command-line flags** (highest precedence)
 2. **Environment variables** (`DEVEX_*`)
-3. **Configuration files** (`~/.devex/config.yaml`)
+3. **Configuration files** (`~/.config/devex/config.yaml`)
 4. **Default values** (lowest precedence)
 
 ### Automated setup shell
 
-Automated setup uses the basename of `$SHELL`, falling back to `bash` when it is unset or unsupported. Override it with `devex setup --non-interactive --shell=fish`, or set the following in `~/.devex/config.yaml`:
+Automated setup uses the basename of `$SHELL`, falling back to `bash` when it is unset or unsupported. Override it with `devex setup --non-interactive --shell=fish`, or set the following in `~/.config/devex/config.yaml`:
 
 ```yaml
 setup:
@@ -288,7 +288,7 @@ install:
       packages: [Microsoft.VisualStudioCode]
 ```
 
-### System Configuration (`~/.devex/system.yaml`)
+### System Configuration (`~/.config/devex/config/system.yaml`)
 ```yaml
 git:
   user_name: "Your Name"

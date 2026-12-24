@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -15,7 +14,6 @@ import (
 	"sync"
 	"syscall"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/spf13/pflag"
 
@@ -51,21 +49,10 @@ func main() {
 	defer stop()
 	// A provider lookup's registry fetch stops when the command is interrupted.
 	defer providers.UseContext(ctx)()
-	dirs, err := devexpaths.Resolve()
-	if err != nil {
-		handleError("resolving directories", err)
-		return
-	}
 	// Validation, rejected command lines, presentation routes and offline agent
-	// commands must not create databases, logs, migrate files or initialize
-	// installation state before reporting.
+	// commands must not create databases, logs or initialize installation state
+	// before reporting.
 	if rejectedCommand(os.Args[1:]) || configurationValidationCommand(os.Args[1:]) || presentationCommand(os.Args[1:]) || agentSkillInstallCommand(os.Args[1:]) || agentSkillsCommand(os.Args[1:]) || agentInitCommand(os.Args[1:]) || agentSandboxCommand(os.Args[1:]) || agentDoctorCommand(os.Args[1:]) || agentLoginCommand(os.Args[1:]) {
-		if presentationCommand(os.Args[1:]) {
-			if err := migrateLegacy(ctx, dirs, true, os.Args[1:], os.Stderr); err != nil {
-				handleError("checking legacy files", err)
-				return
-			}
-		}
 		homeDir, homeErr := utils.GetHomeDir()
 		if homeErr != nil {
 			handleError("determining home directory", homeErr)
@@ -88,10 +75,6 @@ func main() {
 		return
 	}
 	dryRun := startupDryRun(os.Args[1:]) || readCommand(os.Args[1:])
-	if err := migrateLegacy(ctx, dirs, dryRun, os.Args[1:], os.Stderr); err != nil {
-		handleError("migrating legacy files", err)
-		return
-	}
 
 	// Initialize the log destination before resolving runtime verbosity.
 	if dryRun {
@@ -236,11 +219,10 @@ func exitCode(err error) int {
 func refreshShippedConfig(homeDir string, dryRun bool) {
 	configDir := (&config.CrossPlatformSettings{HomeDir: homeDir}).GetConfigDir()
 	if dryRun {
-		readDir := devexpaths.ForHome(homeDir).ReadPath(configDir)
-		if updated, err := config.PreviewShippedConfig(readDir); err != nil {
-			log.Warn("Failed to preview shipped configuration refresh", "dir", readDir, "error", err)
+		if updated, err := config.PreviewShippedConfig(configDir); err != nil {
+			log.Warn("Failed to preview shipped configuration refresh", "dir", configDir, "error", err)
 		} else if len(updated) > 0 {
-			log.Debug("Previewing refreshed shipped configuration files in memory", "dir", readDir, "count", len(updated))
+			log.Debug("Previewing refreshed shipped configuration files in memory", "dir", configDir, "count", len(updated))
 		}
 		return
 	}
@@ -255,7 +237,7 @@ func refreshShippedConfig(homeDir string, dryRun bool) {
 func initializeDatabase(ctx context.Context, homeDir string, dryRun bool) (types.Repository, *datastore.SQLite, error) {
 	dirs := devexpaths.ForHome(homeDir)
 	devexDir := dirs.State
-	dbPath := dirs.ReadPath(filepath.Join(devexDir, "datastore.db"))
+	dbPath := filepath.Join(devexDir, "datastore.db")
 	var sqlite *datastore.SQLite
 	var err error
 	if dryRun {
@@ -279,10 +261,10 @@ func initializeDatabase(ctx context.Context, homeDir string, dryRun bool) (types
 	return repository.NewRepository(sqlite), sqlite, nil
 }
 
-// startupDryRun decides before Cobra startup whether migration, logging and
-// database initialization must stay side-effect free. It follows the
-// precedence of initializeConfig: the --dry-run flag, then DEVEX_DRY_RUN, then
-// the config file.
+// startupDryRun decides before Cobra startup whether logging and database
+// initialization must stay side-effect free. It follows the precedence of
+// initializeConfig: the --dry-run flag, then DEVEX_DRY_RUN, then the config
+// file.
 func startupDryRun(args []string) bool {
 	if dry, set := explicitDryRun(args); set {
 		return dry
@@ -312,25 +294,6 @@ func startupConfigFile(args []string) string {
 		return route.flagValue("config")
 	}
 	return os.Getenv("DEVEX_CONFIG")
-}
-
-// Informational commands validate migration without moving any files, keeping
-// inspection and repair available even when migration cannot proceed.
-func informationalCommand(args []string) bool {
-	return resolveStartupRoute(args).informational()
-}
-
-func migrateLegacy(ctx context.Context, dirs devexpaths.Dirs, dryRun bool, args []string, out io.Writer) error {
-	informational := informationalCommand(args) //nolint:contextcheck // only builds a throwaway command tree to classify args; nothing executes
-	err := dirs.Migrate(ctx, dryRun || informational, out)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if err != nil && (informational || errors.Is(err, sdk.ErrMigrationRefused)) {
-		_, _ = fmt.Fprintf(out, "Warning: legacy migration skipped: %v. Inspect with devex paths; replace linked or special legacy files with regular files, or move the reported files aside after backing them up, then retry. For access errors, check directory permissions.\n", err)
-		return nil
-	}
-	return err
 }
 
 // configurationValidationCommand identifies the read-only validation route before startup.
@@ -569,14 +532,6 @@ func (r startupRoute) helpRequested() bool {
 // presentation identifies Cobra-only routes: help, completion and --version.
 func (r startupRoute) presentation() bool {
 	return r.completion || r.helpRequested() || r.under("help") || r.under("completion")
-}
-
-// informational identifies inspection routes that only preview migration.
-func (r startupRoute) informational() bool {
-	if r.presentation() {
-		return true
-	}
-	return r.under("paths") || r.under("version") || r.is("config", "show")
 }
 
 // agentSkillInstall identifies "devex agent install-skill".

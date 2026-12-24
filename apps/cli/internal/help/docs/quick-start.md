@@ -40,7 +40,7 @@ This launches an interactive wizard that will:
 - Detect your operating system and platform
 - Ask about your development stack preferences
 - Create initial configuration files
-- Set up the directory structure in `~/.devex/`
+- Set up the directory structure in `~/.config/devex/` and `~/.local/share/devex/`
 
 Example initialization flow:
 ```
@@ -71,9 +71,9 @@ Welcome to DevEx! Let's set up your development environment.
     Other editors
 
 Creating configuration files...
-✓ Created ~/.devex/applications.yaml
-✓ Created ~/.devex/environment.yaml
-✓ Created ~/.devex/system.yaml
+✓ Created ~/.local/share/devex/config/applications/
+✓ Created ~/.local/share/devex/config/environments/
+✓ Created ~/.local/share/devex/config/system/
 ✓ Set up cache directory
 
 Your DevEx environment is ready!

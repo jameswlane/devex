@@ -9,6 +9,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,8 +37,9 @@ var _ = Describe("Undo command partial failures", func() {
 		}
 		encoded, err := setupundo.Encode(changes)
 		Expect(err).NotTo(HaveOccurred())
-		manager := undo.NewUndoManager(filepath.Join(home, ".devex"))
-		Expect(os.MkdirAll(filepath.Join(home, ".devex", "config"), 0o750)).To(Succeed())
+		base := devexpaths.ForHome(home).Config
+		manager := undo.NewUndoManager(base)
+		Expect(os.MkdirAll(filepath.Join(base, "config"), 0o750)).To(Succeed())
 		operation, err := manager.RecordOperation(setupundo.Operation, "devex setup", "", map[string]interface{}{setupundo.MetadataKey: encoded})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(aliases, []byte("user customization\n"), 0o600)).To(Succeed())

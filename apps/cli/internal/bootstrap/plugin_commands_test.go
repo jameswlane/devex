@@ -66,7 +66,7 @@ var _ = Describe("Registered plugin commands", func() {
 		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
 		viper.Reset()
 		DeferCleanup(viper.Reset)
-		dir = filepath.Join(home, ".devex", "plugins")
+		dir = sdk.PathsForHome(home).Plugins()
 		Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
 		payload = script("recorder", "2.0.0")
 		checksum = fmt.Sprintf("%x", sha256.Sum256(payload))

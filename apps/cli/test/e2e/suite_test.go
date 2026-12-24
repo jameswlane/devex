@@ -31,7 +31,7 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred(), "resolve sandbox HOME")
 	Expect(filepath.IsAbs(sandbox.home)).To(BeTrue(), "HOME must be absolute")
 	dirs := sandbox.paths(sandbox.home, nil)
-	for _, path := range []string{filepath.Join(sandbox.home, ".devex"), dirs.Config, dirs.Data, dirs.State, dirs.Cache} {
+	for _, path := range []string{dirs.Config, dirs.Data, dirs.State, dirs.Cache} {
 		_, err = os.Lstat(path)
 		Expect(os.IsNotExist(err)).To(BeTrue(), "sandbox HOME must start without %s (got %v)", path, err)
 	}

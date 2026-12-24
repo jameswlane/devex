@@ -12,7 +12,7 @@ import (
 )
 
 var _ = Describe("Directory policy regression guard", func() {
-	It("keeps legacy home paths confined to migration and fallback code", func() {
+	It("forbids legacy ~/.devex home paths in production code", func() {
 		_, source, _, ok := runtime.Caller(0)
 		Expect(ok).To(BeTrue())
 		repo := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
@@ -22,7 +22,6 @@ var _ = Describe("Directory policy regression guard", func() {
 		// The project-scoped PROJECT/.devex directory is defined once here; it is
 		// not the legacy home directory.
 		allowed := map[string]bool{
-			filepath.Join(repo, "packages/plugin-sdk/paths_legacy.go"):  true,
 			filepath.Join(repo, "apps/cli/internal/skillpacks/lock.go"): true,
 		}
 		hardcoded := regexp.MustCompile(`(?:"|/|\\|~)\.devex(?:"|/|\\)`)
@@ -52,6 +51,6 @@ var _ = Describe("Directory policy regression guard", func() {
 				return nil
 			})).To(Succeed())
 		}
-		Expect(violations).To(BeEmpty(), "use the shared paths package; legacy literals belong only in paths_legacy.go")
+		Expect(violations).To(BeEmpty(), "use the shared paths package; legacy ~/.devex literals are forbidden in production code (only apps/cli/internal/skillpacks/lock.go may define PROJECT/.devex)")
 	})
 })

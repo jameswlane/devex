@@ -316,7 +316,7 @@ devex config diff [source] [target] [flags]
 devex config diff current backup-20240115-143022
 
 # Compare configuration files
-devex config diff ~/.devex/applications.yaml ~/.devex/backups/apps.yaml.bak
+devex config diff ~/.config/devex/config/applications.yaml ~/.local/share/devex/backups/apps.yaml.bak
 
 # Compare with template
 devex config diff current template:react-fullstack
@@ -434,9 +434,9 @@ devex config backup cleanup --keep-count 5 --keep-days 14
 ```
 
 ### Backup Storage
-Backups are stored in `~/.devex/backups/` with metadata:
+Backups are stored in `~/.local/share/devex/backups/` with metadata:
 ```
-~/.devex/backups/
+~/.local/share/devex/backups/
 ├── backup-20240115-143022/
 │   ├── applications.yaml
 │   ├── environment.yaml

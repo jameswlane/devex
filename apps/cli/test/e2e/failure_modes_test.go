@@ -13,21 +13,13 @@ import (
 )
 
 var _ = Describe("Startup dependency checks", func() {
-	DescribeTable("explains a missing required tool on stderr instead of failing silently", func(legacyWarning bool) {
+	It("explains a missing required tool on stderr instead of failing silently", func() {
 		home := sandbox.isolatedHome()
-		if legacyWarning {
-			legacy := filepath.Join(home, ".devex")
-			Expect(os.MkdirAll(legacy, 0700)).To(Succeed())
-			Expect(os.Symlink("dotfiles.yaml", filepath.Join(legacy, "config.yaml"))).To(Succeed())
-		}
 		_, output, err := sandbox.runWithStderr(home, sandbox.binary, 30*time.Second, map[string]string{"PATH": pathWithout("unzip")}, "status", "--no-tui")
 		Expect(err).To(HaveOccurred(), "the CLI must refuse to start without unzip:\n%s", output)
 		Expect(output).To(ContainSubstring("missing dependency: unzip"), "the error must name the missing tool")
 		Expect(output).To(MatchRegexp(`(apt-get install|dnf install|zypper install|pacman -S)`), "the error must say how to install it")
-		if legacyWarning {
-			Expect(output).To(ContainSubstring("Warning: legacy migration skipped"), "migration warnings must not hide dependency diagnostics")
-		}
-	}, Entry("on a fresh HOME", false), Entry("after a legacy migration warning", true))
+	})
 })
 
 // Status and undo use installed plugins only (#940), so these specs exercise

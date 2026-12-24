@@ -13,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -349,7 +350,7 @@ var _ = Describe("Agent skill installer", func() {
 		root.SetArgs([]string{"agent", "install-skill", "--agent", "claude", "--scope", "user"})
 		Expect(root.Execute()).To(Succeed())
 		Expect(stdout.String()).To(ContainSubstring("Installed: "))
-		Expect(filepath.Join(home, ".devex", "plugins")).NotTo(BeADirectory())
+		Expect(devexpaths.ForHome(home).Plugins()).NotTo(BeADirectory())
 	})
 
 	It("reports the resolved destination in command help", func() {

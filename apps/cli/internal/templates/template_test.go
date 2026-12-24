@@ -172,7 +172,7 @@ var _ = Describe("Template System", func() {
 		})
 
 		It("should load user canonical template specs", func() {
-			userTemplatesDir := filepath.Join(tempDir, ".devex", "templates")
+			userTemplatesDir := filepath.Join(devexpaths.ForHome(tempDir).Config, "templates")
 			Expect(os.MkdirAll(userTemplatesDir, 0750)).To(Succeed())
 
 			templateFile := filepath.Join(userTemplatesDir, "databases.yaml")
@@ -621,7 +621,7 @@ lifecycle:
 		})
 
 		It("should skip canonical template specs in the legacy template loader", func() {
-			userTemplatesDir := filepath.Join(tempDir, ".devex", "templates")
+			userTemplatesDir := filepath.Join(devexpaths.ForHome(tempDir).Config, "templates")
 			Expect(os.MkdirAll(userTemplatesDir, 0750)).To(Succeed())
 
 			templateFile := filepath.Join(userTemplatesDir, "canonical.yaml")

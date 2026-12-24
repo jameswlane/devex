@@ -11,8 +11,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
-
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 // Severity of a diagnostic.
@@ -89,11 +87,7 @@ func EffectiveConfigDirs(settings CrossPlatformSettings) []string {
 // environment (profile).
 func EffectiveConfigDirsFor(settings CrossPlatformSettings, env string) []string {
 	d, t, u, e := settings.ConfigDirsForEnvironment(env)
-	dirs := []string{d, e["default"], t, e["team"], u, e["user"]}
-	for i := range dirs {
-		dirs[i] = devexpaths.ForHome(settings.HomeDir).ReadPath(dirs[i])
-	}
-	return dirs
+	return []string{d, e["default"], t, e["team"], u, e["user"]}
 }
 
 // ValidateConfig is the shared, read-only semantic validation entry point.

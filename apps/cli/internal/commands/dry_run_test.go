@@ -155,8 +155,9 @@ var _ = Describe("Mutation-free command previews", func() {
 			Expect(os.WriteFile(testhelper.Executable(bin, name), fakeBytes, 0o700)).To(Succeed())
 		}
 		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		Expect(os.MkdirAll(filepath.Join(home, ".devex"), 0o700)).To(Succeed())
-		db, err := datastore.NewSQLite(filepath.Join(home, ".devex", "datastore.db"))
+		stateDir := devexpaths.ForHome(home).State
+		Expect(os.MkdirAll(stateDir, 0o700)).To(Succeed())
+		db, err := datastore.NewSQLite(filepath.Join(stateDir, "datastore.db"))
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(db.Close)
 		realRepo := repository.NewRepository(db)

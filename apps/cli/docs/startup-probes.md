@@ -3,8 +3,7 @@
 Help (`--help`, `help <command>`), version (`--version`), completion script
 commands and Cobra's `__complete` / `__completeNoDesc` routes construct the
 command tree without starting the runtime. They launch no subprocesses and
-need no installed tools, database, or settings files. Legacy migration is
-validated read-only so existing repair warnings remain available.
+need no installed tools, database, or settings files.
 
 Logging reads runtime information, environment variables and `/etc/os-release`.
 It no longer runs `uname` or inventories tool versions, including in debug mode.

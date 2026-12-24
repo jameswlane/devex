@@ -177,7 +177,7 @@ Use `if: has_resource("step-id")` for `maintain`, `status`, and `remove` steps t
 DevEx records lifecycle activity in a local bbolt database. The default path is:
 
 ```text
-~/.devex/state.db
+~/.local/state/devex/state.db
 ```
 
 The state path can be overridden with:
@@ -399,7 +399,7 @@ inputs:
   save_dir:
     type: text
     prompt: Host save directory
-    default: ~/.devex/factorio
+    default: ~/.local/share/devex/factorio
 lifecycle:
   install:
     - id: factorio

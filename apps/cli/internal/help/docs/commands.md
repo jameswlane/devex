@@ -549,8 +549,8 @@ devex version [flags]
 
 ### Environment Variables
 
-- `DEVEX_CONFIG_DIR` - Override config directory (default: ~/.devex)
-- `DEVEX_CACHE_DIR` - Override cache directory (default: ~/.devex/cache)
+- `DEVEX_CONFIG_DIR` - Override config directory (default: ~/.config/devex)
+- `DEVEX_CACHE_DIR` - Override cache directory (default: ~/.cache/devex)
 - `DEVEX_LOG_LEVEL` - Set log level (debug, info, warn, error)
 - `DEVEX_NO_TUI` - Disable TUI globally
 - `DEVEX_INSTALLER` - Force specific installer globally
@@ -559,7 +559,7 @@ devex version [flags]
 
 1. Command-line flags
 2. Environment variables
-3. User config files (`~/.devex/`)
+3. User config files (`~/.config/devex/`)
 4. System defaults
 
 ### Exit Codes

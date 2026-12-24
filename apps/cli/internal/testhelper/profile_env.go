@@ -8,14 +8,19 @@ import (
 
 // ProfileEnv returns environment entries that point every per-user directory
 // root at home: HOME for Unix, plus USERPROFILE, APPDATA and LOCALAPPDATA,
-// which Windows uses instead of HOME and XDG_*. Append them to a child
-// process environment so specs never touch the real user profile.
+// which Windows uses instead of HOME and XDG_*. It also blanks inherited XDG and
+// DevEx directory overrides, which take precedence over HOME. Append them to a
+// child process environment so specs never touch the real user profile.
 func ProfileEnv(home string) []string {
 	return []string{
 		"HOME=" + home,
 		"USERPROFILE=" + home,
 		"APPDATA=" + filepath.Join(home, "AppData", "Roaming"),
 		"LOCALAPPDATA=" + filepath.Join(home, "AppData", "Local"),
+		"XDG_CONFIG_HOME=", "DEVEX_CONFIG_DIR=",
+		"XDG_DATA_HOME=", "DEVEX_DATA_DIR=",
+		"XDG_STATE_HOME=", "DEVEX_STATE_DIR=",
+		"XDG_CACHE_HOME=", "DEVEX_CACHE_DIR=",
 	}
 }
 

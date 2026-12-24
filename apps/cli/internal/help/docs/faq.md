@@ -59,16 +59,21 @@ No! DevEx automatically detects available package managers and can help install 
 
 ### Where are DevEx configurations stored?
 
-DevEx stores all configurations in `~/.devex/`:
+DevEx stores user configuration in `~/.config/devex/`, data and backups in `~/.local/share/devex/`, state in `~/.local/state/devex/`, and cache in `~/.cache/devex/`:
 ```
-~/.devex/
-├── applications.yaml    # Application definitions
-├── environment.yaml     # Languages and tools
-├── system.yaml         # Git, SSH, terminal settings
-├── desktop.yaml        # Desktop customizations (optional)
-├── cache/              # Installation cache
-├── backups/            # Configuration backups
-└── templates/          # Custom templates
+~/.config/devex/
+├── config.yaml          # CLI settings
+├── config/              # User overrides of shipped config
+├── environments/        # Environment-specific overrides
+└── templates/           # Custom templates
+
+~/.local/share/devex/
+├── config/              # Shipped default configuration
+├── plugins/             # Installed plugins
+└── backups/             # Configuration backups
+
+~/.local/state/devex/    # Databases (datastore.db, state.db), undo, logs
+~/.cache/devex/          # Installation and registry cache
 ```
 
 ### Can I use DevEx with existing configurations?
@@ -172,7 +177,7 @@ Yes! You can:
 devex template create my-stack
 
 # Create manually
-# Edit ~/.devex/templates/my-stack.yaml
+# Edit ~/.config/devex/templates/my-stack.yaml
 
 # Share with team
 devex template export my-stack --output my-template.yaml

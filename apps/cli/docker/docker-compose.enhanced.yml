@@ -18,7 +18,7 @@ services:
       - ../bin:/home/testuser/.local/share/devex/bin:ro
       - ../config:/home/testuser/.local/share/devex/config:ro
       - ../help:/home/testuser/.local/share/devex/help:ro
-      - test-cache:/home/testuser/.devex/cache
+      - test-cache:/home/testuser/.cache/devex
       - test-logs:/home/testuser/.local/share/devex/logs
     working_dir: /home/testuser
     user: testuser
@@ -99,7 +99,6 @@ services:
     command: >
       bash -c "
 
-
         echo 'Starting test orchestration...' &&
         ./cli-docker-test-enhanced.sh test-parallel &&
         echo 'Test orchestration completed'
@@ -144,7 +143,6 @@ services:
     working_dir: /results
     command: >
       bash -c "
-
 
         echo 'Aggregating test results...' &&
         find /results -name '*.json' -exec cat {} \; > /reports/combined-results.json &&

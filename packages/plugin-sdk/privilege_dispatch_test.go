@@ -59,7 +59,7 @@ var _ = Describe("Privilege dispatch integration", func() {
 	})
 	It("dispatches user-scope metadata under elevated facts and decodes native authorization results", func() {
 		GinkgoT().Setenv("HOME", "/root")
-		dir := filepath.Join(home, ".devex", "plugins")
+		dir := PathsForHome(home).Plugins()
 		Expect(os.MkdirAll(dir, 0755)).To(Succeed())
 		script := `#!/bin/sh
 if [ "$1" = --plugin-info ]; then

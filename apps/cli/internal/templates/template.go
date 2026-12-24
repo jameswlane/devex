@@ -118,7 +118,6 @@ type DesktopTemplate struct {
 type TemplateManager struct {
 	builtinTemplates fs.FS
 	userTemplatesDir string
-	paths            devexpaths.Dirs
 }
 
 // NewTemplateManager creates a new template manager. Built-in templates come
@@ -127,7 +126,6 @@ func NewTemplateManager(homeDir string) *TemplateManager {
 	return &TemplateManager{
 		builtinTemplates: assets.Templates,
 		userTemplatesDir: filepath.Join(devexpaths.ForHome(homeDir).Config, "templates"),
-		paths:            devexpaths.ForHome(homeDir),
 	}
 }
 
@@ -146,7 +144,7 @@ func (tm *TemplateManager) GetAvailableTemplates() ([]Template, error) {
 	}
 
 	// Load user templates and allow them to override built-in ones
-	userTemplates, err := tm.loadTemplatesFromDir(tm.readTemplatesDir())
+	userTemplates, err := tm.loadTemplatesFromDir(tm.userTemplatesDir)
 	if err != nil {
 		// User templates directory might not exist, that's okay
 		fmt.Printf("Note: No user templates found (%v)\n", err)
@@ -181,7 +179,7 @@ func (tm *TemplateManager) ListTemplatesSources() (map[string]string, error) {
 	}
 
 	// Load user templates and mark overrides
-	userTemplates, err := tm.loadTemplatesFromDir(tm.readTemplatesDir())
+	userTemplates, err := tm.loadTemplatesFromDir(tm.userTemplatesDir)
 	if err == nil {
 		for _, template := range userTemplates {
 			if _, exists := sources[template.Metadata.Name]; exists {
@@ -404,5 +402,3 @@ func isCanonicalTemplateData(data []byte) bool {
 	}
 	return spec.SchemaVersion == TemplateSchemaVersion
 }
-
-func (tm *TemplateManager) readTemplatesDir() string { return tm.paths.ReadPath(tm.userTemplatesDir) }

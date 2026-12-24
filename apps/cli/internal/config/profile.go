@@ -84,7 +84,7 @@ func (s *CrossPlatformSettings) Profiles() (map[string][]string, error) {
 	found := map[string][]string{}
 	defaultDir, teamDir, userDir := s.GetAllConfigDirs()
 	for _, tier := range []struct{ name, dir string }{{"default", defaultDir}, {"team", teamDir}, {"user", userDir}} {
-		entries, err := os.ReadDir(devexpaths.ForHome(s.HomeDir).ReadPath(filepath.Join(tier.dir, "environments")))
+		entries, err := os.ReadDir(filepath.Join(tier.dir, "environments"))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

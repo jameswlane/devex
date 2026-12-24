@@ -144,7 +144,7 @@ sudo systemctl restart docker
 devex config validate
 
 # Check YAML syntax online or with tools
-yamllint ~/.devex/applications.yaml
+yamllint ~/.config/devex/config/applications.yaml
 
 # Common YAML issues:
 # - Incorrect indentation (use spaces, not tabs)
@@ -180,13 +180,13 @@ install:
 **Solutions**:
 ```bash
 # Check configuration file locations
-ls -la ~/.devex/
+ls -la ~/.config/devex/
 
 # Validate configuration
 devex config validate
 
 # Check file permissions
-chmod 644 ~/.devex/*.yaml
+chmod 644 ~/.config/devex/*.yaml
 
 # Reload configuration
 devex config list
@@ -223,8 +223,11 @@ devex config backup verify backup-id
 # Try different backup
 devex config backup restore older-backup-id
 
-# Manual recovery
-cp ~/.devex/backups/backup-*/applications.yaml ~/.devex/
+# Manual recovery: use a backup ID from the list above
+backup_dir=~/.local/share/devex/backups/"backup-id"
+mkdir -p ~/.config/devex/config
+tar -xzf "$backup_dir/config.tar.gz" -C ~/.config/devex/config   # compressed backup
+cp -r "$backup_dir/config/." ~/.config/devex/config/             # uncompressed backup
 ```
 
 #### No Backups Available
@@ -320,7 +323,7 @@ devex cache cleanup
 # Configure package manager to use local mirrors
 
 # Check disk space
-df -h ~/.devex/cache
+df -h ~/.cache/devex
 ```
 
 #### High Memory Usage
@@ -514,8 +517,8 @@ devex install app --installer flatpak
 devex install --user app
 
 # Fix directory permissions
-chmod 755 ~/.devex
-chmod 644 ~/.devex/*.yaml
+chmod 755 ~/.config/devex
+chmod 644 ~/.config/devex/*.yaml
 
 # Add user to sudo group (if appropriate)
 sudo usermod -aG sudo $USER
@@ -603,8 +606,8 @@ devex status --all
 #### Configuration Management
 ```bash
 # Version control your configurations
-git init ~/.devex
-git add ~/.devex/*.yaml
+git init ~/.config/devex
+git add ~/.config/devex/
 git commit -m "DevEx configuration"
 
 # Regular exports

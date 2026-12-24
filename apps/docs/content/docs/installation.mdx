@@ -194,8 +194,9 @@ For containerized environments:
 ```bash
 # Run DevEx in a container
 docker run --rm -it \
-  -v $HOME/.devex:/root/.devex \
+  -v $HOME/.config/devex:/root/.config/devex \
   -v $HOME/.local/share/devex:/root/.local/share/devex \
+  -v $HOME/.local/state/devex:/root/.local/state/devex \
   jameswlane/devex:latest
 
 # Or build from source
@@ -273,9 +274,9 @@ To completely remove DevEx:
 # Remove installed applications (if desired)
 devex uninstall --all
 
-# Remove DevEx binary and data
-rm -rf ~/.local/share/devex
-rm -rf ~/.devex
+# Remove DevEx binary and directories
+rm -f ~/.local/bin/devex
+rm -rf ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
 
 # Remove from PATH (edit ~/.bashrc)
 # Remove the line: export PATH="$PATH:$HOME/.local/share/devex/bin"
@@ -293,8 +294,7 @@ If you encounter permission errors:
 
 ```bash
 # Ensure proper ownership
-sudo chown -R $USER:$USER ~/.local/share/devex
-sudo chown -R $USER:$USER ~/.devex
+sudo chown -R $USER:$USER ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
 
 # Fix binary permissions
 chmod +x ~/.local/bin/devex
@@ -335,7 +335,7 @@ After installation:
 
 1. **Review security practices** - Read our [Security Guide](/docs/guides/security)
 2. **Review the configuration** - Check `~/.local/share/devex/config/` files
-3. **Customize settings** - Copy files to `~/.devex/` and modify
+3. **Customize settings** - Copy files to `~/.config/devex/config/` and modify
 4. **Add applications** - Extend the configuration with your tools
 5. **Set up themes** - Configure desktop appearance
 6. **Configure git** - Set up your development identity

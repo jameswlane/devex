@@ -48,8 +48,7 @@ devex inventory --check
     sudo -v
 
     # Fix ownership of DevEx directories
-    sudo chown -R $USER:$USER ~/.local/share/devex
-    sudo chown -R $USER:$USER ~/.devex
+    sudo chown -R $USER:$USER ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
     
     # Ensure binary is executable
     chmod +x ~/.local/share/devex/bin/devex
@@ -235,7 +234,7 @@ devex config paths
 devex config validate --strict
 
 # Check file permissions
-ls -la ~/.devex/
+ls -la ~/.config/devex/
 ls -la ~/.local/share/devex/config/
 ```
 
@@ -257,7 +256,7 @@ devex install --config /path/to/config.yaml --dry-run
 
 **Example Configuration:**
 ```yaml
-# ~/.devex/variables.yaml
+# ~/.config/devex/variables.yaml
 variables:
   nodejs_version: "18.17.0"
   company_domain: "example.com"
@@ -765,9 +764,10 @@ When all else fails, completely reset your DevEx environment:
     backup_dir="$HOME/devex-backup-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$backup_dir"
     
-    # Backup configurations
-    cp -r ~/.devex "$backup_dir/" 2>/dev/null || true
-    cp -r ~/.local/share/devex "$backup_dir/" 2>/dev/null || true
+    # Backup configurations and state. Stop here if a copy fails.
+    cp -r ~/.config/devex "$backup_dir/config"
+    cp -r ~/.local/share/devex "$backup_dir/data"
+    cp -r ~/.local/state/devex "$backup_dir/state"
     
     # Backup important files
     cp ~/.bashrc "$backup_dir/bashrc.backup"
@@ -786,8 +786,8 @@ When all else fails, completely reset your DevEx environment:
     devex uninstall --all --force
     
     # Remove DevEx completely
-    rm -rf ~/.local/share/devex
-    rm -rf ~/.devex
+    rm -f ~/.local/bin/devex
+    rm -rf ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
     
     # Clean PATH
     sed -i '/devex/d' ~/.bashrc
@@ -816,7 +816,8 @@ When all else fails, completely reset your DevEx environment:
     
     ```bash
     # Restore custom configurations
-    cp -r "$backup_dir/.devex" ~/
+    mkdir -p ~/.config/devex
+    cp -r "$backup_dir/config/." ~/.config/devex/
     
     # Apply restored configuration
     devex config validate

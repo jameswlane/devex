@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 var _ = Describe("Configuration tree operations", func() {
@@ -171,7 +172,7 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(config.LoadApplicationConfigs(dir)).To(ConsistOf(HaveField("Name", "first"), HaveField("Name", "second")))
 	})
 	It("resets recovery configuration to a loadable tree", func() {
-		base := filepath.Join(settings.HomeDir, ".devex")
+		base := devexpaths.ForHome(settings.HomeDir).Config
 		dir := filepath.Join(base, "config")
 		Expect(os.MkdirAll(dir, 0750)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "applications.yaml"), []byte("broken: ["), 0600)).To(Succeed())
@@ -186,7 +187,7 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 	})
 	It("includes canonical files in custom templates", func() {
-		base := filepath.Join(settings.HomeDir, ".devex")
+		base := devexpaths.ForHome(settings.HomeDir).Config
 		dir := filepath.Join(base, "config")
 		Expect(initializeConfigTree(dir, true)).To(Succeed())
 		manager, err := templates.NewCustomTemplateManager(base, dir, version.NewVersionManager(base), backup.NewBackupManager(base), undo.NewUndoManager(base))

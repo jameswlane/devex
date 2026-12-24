@@ -142,7 +142,7 @@ devex init
 ```
 
 This will:
-- Create the `~/.devex/` directory structure
+- Create the DevEx configuration and data directories (`~/.config/devex/` and `~/.local/share/devex/`)
 - Set up default configuration files
 - Initialize the template system
 - Create the cache directory
@@ -240,16 +240,10 @@ sudo rm /usr/local/bin/devex
 rm ~/.local/bin/devex
 ```
 
-### Remove Configuration
+### Remove Configuration, Data, State, and Cache
 
 ```bash
-rm -rf ~/.devex/
-```
-
-### Remove Cache
-
-```bash
-rm -rf ~/.cache/devex/
+rm -rf ~/.config/devex/ ~/.local/share/devex/ ~/.local/state/devex/ ~/.cache/devex/
 ```
 
 ## Next Steps

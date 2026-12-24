@@ -1,18 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("Startup migration preview policy", func() {
+var _ = Describe("Startup dry-run preview policy", func() {
 	It("honors environment and explicit true/false flags, stopping at the argument boundary", func() {
 		explicit := func(args []string) bool { dry, _ := explicitDryRun(args); return dry }
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
@@ -87,51 +84,6 @@ var _ = Describe("Startup preview from the config file", func() {
 
 	It("writes nothing first when the config file cannot be read", func() {
 		Expect(startupDryRun([]string{"--config", filepath.Join(home, "missing.yaml"), "install", "editor"})).To(BeTrue())
-	})
-})
-
-var _ = Describe("Startup migration recovery", func() {
-	It("recognizes inspection commands with global flag values and preserves normal setup migration", func() {
-		Expect(informationalCommand([]string{"--log-level", "debug", "--config", "custom.yaml", "paths"})).To(BeTrue())
-		Expect(informationalCommand(nil)).To(BeFalse())
-		Expect(informationalCommand([]string{"install", "--app", "paths"})).To(BeFalse())
-	})
-
-	It("warns with repair guidance and continues after a refusal for every command", func(ctx SpecContext) {
-		home := GinkgoT().TempDir()
-		testhelper.SetProfileEnv(GinkgoT(), home)
-		dirs := devexpaths.ForHome(home)
-		Expect(os.MkdirAll(filepath.Join(home, ".devex"), 0700)).To(Succeed())
-		Expect(os.Symlink("dotfiles.yaml", filepath.Join(home, ".devex", "config.yaml"))).To(Succeed())
-		for _, args := range [][]string{{"--help"}, {"completion", "bash"}, {"paths"}, {"--version"}, {"config", "show"}, {"install", "editor"}} {
-			var output bytes.Buffer
-			Expect(migrateLegacy(ctx, dirs, false, args, &output)).To(Succeed())
-			Expect(output.String()).To(And(ContainSubstring("Warning:"), ContainSubstring("devex paths"), ContainSubstring("regular files"), ContainSubstring("backing them up")))
-		}
-		Expect(dirs.Config).NotTo(BeADirectory())
-	})
-
-	It("allows inspection after I/O failures while operational commands return the error", func(ctx SpecContext) {
-		home := GinkgoT().TempDir()
-		testhelper.SetProfileEnv(GinkgoT(), home)
-		// An overlong component produces an I/O error even when tests run as root.
-		dirs := devexpaths.ForHome(filepath.Join(home, strings.Repeat("x", 300)))
-		var output bytes.Buffer
-		Expect(migrateLegacy(ctx, dirs, false, []string{"paths"}, &output)).To(Succeed())
-		Expect(output.String()).To(ContainSubstring("Warning:"))
-		Expect(migrateLegacy(ctx, dirs, false, []string{"install", "editor"}, &output)).To(HaveOccurred())
-	})
-
-	It("leaves safe legacy files in place during informational commands", func(ctx SpecContext) {
-		home := GinkgoT().TempDir()
-		testhelper.SetProfileEnv(GinkgoT(), home)
-		legacy := filepath.Join(home, ".devex", "config.yaml")
-		Expect(os.MkdirAll(filepath.Dir(legacy), 0700)).To(Succeed())
-		Expect(os.WriteFile(legacy, []byte("config"), 0600)).To(Succeed())
-		var output bytes.Buffer
-		Expect(migrateLegacy(ctx, devexpaths.ForHome(home), false, []string{"paths"}, &output)).To(Succeed())
-		Expect(legacy).To(BeAnExistingFile())
-		Expect(devexpaths.ForHome(home).Config).NotTo(BeADirectory())
 	})
 })
 
@@ -218,9 +170,6 @@ var _ = Describe("Read-only startup classification", func() {
 		Entry("completion", presentationCommand, []string{"--install-concurrency", "1", "completion", "bash"}, true),
 		Entry("root version flag", presentationCommand, []string{"--install-concurrency", "1", "--version"}, true),
 		Entry("install is not presentation", presentationCommand, []string{"--install-concurrency", "1", "install", "git"}, false),
-		Entry("paths", informationalCommand, []string{"--install-concurrency", "1", "paths"}, true),
-		Entry("config show", informationalCommand, []string{"--log-level", "warn", "config", "show"}, true),
-		Entry("install is not informational", informationalCommand, []string{"--install-concurrency", "1", "install", "git"}, false),
 		Entry("agent install-skill", agentSkillInstallCommand, []string{"agent", "install-skill", "--agent", "claude", "--scope", "user"}, true),
 		Entry("agent install-skill after an integer flag", agentSkillInstallCommand, []string{"--install-concurrency", "4", "agent", "install-skill", "--agent", "claude"}, true),
 		Entry("agent install-skill after a log level flag", agentSkillInstallCommand, []string{"--log-level", "warn", "agent", "install-skill", "--agent", "kimi"}, true),
@@ -256,8 +205,6 @@ var _ = Describe("Read-only startup classification", func() {
 		Entry("install with --help=true then --help=false", presentationCommand, []string{"install", "git", "--help=true", "--help=false"}, false),
 		Entry("uninstall --forget with --help=false", presentationCommand, []string{"uninstall", "--forget", "git", "--force", "--help=false"}, false),
 		Entry("root --version=false", presentationCommand, []string{"--version=false"}, false),
-		Entry("install with --help=false is not informational", informationalCommand, []string{"install", "git", "--help=false"}, false),
-		Entry("root --version=false is not informational", informationalCommand, []string{"--version=false"}, false),
 		Entry("install with --help=true", presentationCommand, []string{"install", "git", "--help=true"}, true),
 		Entry("root --version=true", presentationCommand, []string{"--version=true"}, true),
 		Entry("root --version before an unknown command", presentationCommand, []string{"--version", "notacommand"}, true),

@@ -148,7 +148,7 @@ Not run in the headless worker environment. In a disposable Linux VM with a GNOM
 Wayland session:
 
 1. Build with `task build` in `packages/desktop-gnome`, install the built
-   `devex-plugin-desktop-gnome` binary into `~/.devex/plugins/`, and run the
+   `devex-plugin-desktop-gnome` binary into `~/.local/share/devex/plugins/`, and run the
    `devex plugin run desktop-gnome` examples above.
 2. Record `gnome-shell --version`; export settings with `dconf dump / > before.ini`.
    Declare a compatible UUID (or a local bundle) and one observable setting.

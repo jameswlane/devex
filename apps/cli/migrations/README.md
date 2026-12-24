@@ -56,7 +56,7 @@ The startup error includes the database path and the failing check or migration.
 It recommends restoring a backup only for corruption or schema problems. For lock
 contention (`database is locked`) or cancellation it advises retrying and closing
 other `devex` processes instead; the database itself is not damaged in that case.
-The default path is `~/.devex/datastore.db` for the resolved user home.
+The default path is `~/.local/state/devex/datastore.db` for the resolved user home.
 
 1. Stop all DevEx processes before copying or restoring the database. Keep a
    backup of the database and any `-wal`/`-shm` sidecars; use SQLite's backup

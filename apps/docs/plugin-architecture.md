@@ -90,7 +90,7 @@ Along with those primary package-manager plugins, startup includes the detected 
 ### 3. Download Process
 
 ```
-1. Check ~/.devex/plugins/ for existing plugins
+1. Check ~/.local/share/devex/plugins/ for existing plugins
 2. Query registry for missing plugins
 3. Download platform-specific binaries
 4. Verify checksums
