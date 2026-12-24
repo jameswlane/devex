@@ -378,4 +378,126 @@ lifecycle:
 		Expect(plannedStep(result, "node").DependsOn).To(Equal([]string{"requires-mise-2"}))
 		Expect(plannedStep(result, "requires-mise-2").App.Name).To(Equal("mise"))
 	})
+
+	Describe("catalog dependencies of added provider tools (#1191)", func() {
+		nodeTemplate := `schema_version: devex.template/v1
+id: my-node
+name: My Node
+version: 1.0.0
+lifecycle:
+  install:
+    - id: node
+      app:
+        name: Node.js
+        category: development
+        installer: mise
+        args:
+          - node@24
+`
+		planWithMiseDeps := func(content, goos string, curlMethod string, lookPath func(string) (string, error)) *templates.ExecutionPlan {
+			GinkgoHelper()
+			DeferCleanup(types.PinCatalogOSForTesting(goos))
+			resolver := dockerTestAppResolver()
+			miseCopy := *resolver.apps["mise"]
+			// zlib1g-dev is a native package, not a catalog app, so no step installs it.
+			miseCopy.Dependencies = []string{"zlib1g-dev", "curl"}
+			resolver.apps["mise"] = &miseCopy
+			curlApp := &types.AppConfig{
+				BaseConfig:    types.BaseConfig{Name: "curl", Category: "Dependency"},
+				InstallMethod: curlMethod,
+			}
+			if curlMethod != "" {
+				curlApp.Packages = []string{"curl"}
+				curlApp.ProviderConfig = map[string]any{"packages": []string{"curl"}}
+			}
+			resolver.apps["curl"] = curlApp
+			planner := templates.TemplatePlanner{
+				Manager:     templates.NewTemplateManager(GinkgoT().TempDir()),
+				AppResolver: resolver,
+				AppBinary: func(name string) string {
+					return map[string]string{"Docker": "docker", "mise": "mise", "curl": "curl"}[name]
+				},
+				System:   map[string]string{"os": goos},
+				LookPath: lookPath,
+			}
+			result, err := planner.Plan(context.Background(), writeSpecFile(GinkgoT().TempDir(), content), templates.PlanOptions{Action: templates.LifecycleInstall})
+			Expect(err).NotTo(HaveOccurred())
+			return result
+		}
+
+		It("plans requires-curl before requires-mise with mise in the description", func() {
+			result := planWithMiseDeps(nodeTemplate, "linux", "apt", noCommandsOnPath)
+			Expect(stepIDs(result)).To(Equal([]string{"requires-curl", "requires-mise", "node"}))
+			curlStep := plannedStep(result, "requires-curl")
+			Expect(curlStep.App.Name).To(Equal("curl"))
+			Expect(curlStep.Metadata["description"]).To(Equal("Install curl, which mise needs"))
+			Expect(plannedStep(result, "requires-mise").DependsOn).To(Equal([]string{"requires-curl"}))
+			Expect(plannedStep(result, "node").DependsOn).To(Equal([]string{"requires-mise"}))
+		})
+
+		It("skips requires-curl when curl is already on PATH", func() {
+			curlOnPath := func(name string) (string, error) {
+				if name == "curl" {
+					return "/usr/bin/curl", nil
+				}
+				return "", exec.ErrNotFound
+			}
+			result := planWithMiseDeps(nodeTemplate, "linux", "apt", curlOnPath)
+			Expect(stepIDs(result)).To(Equal([]string{"requires-mise", "node"}))
+			Expect(plannedStep(result, "requires-mise").DependsOn).To(BeEmpty())
+			Expect(result.SkippedSteps).To(ConsistOf(templates.SkippedStep{ID: "requires-curl", Reason: "curl is already installed"}))
+		})
+
+		It("skips requires-curl when curl has no install option for the host", func() {
+			result := planWithMiseDeps(nodeTemplate, "darwin", "", noCommandsOnPath)
+			Expect(stepIDs(result)).To(Equal([]string{"requires-mise", "node"}))
+			Expect(plannedStep(result, "requires-mise").DependsOn).To(BeEmpty())
+			Expect(result.SkippedSteps).To(ConsistOf(templates.SkippedStep{ID: "requires-curl", Reason: "curl has no install option for darwin"}))
+		})
+
+		It("reuses a template-declared curl step instead of adding requires-curl", func() {
+			result := planWithMiseDeps(`schema_version: devex.template/v1
+id: my-node-with-curl
+name: My Node With Curl
+version: 1.0.0
+lifecycle:
+  install:
+    - id: install-curl
+      order: 10
+      app:
+        ref: curl
+    - id: node
+      order: 20
+      app:
+        name: Node.js
+        category: development
+        installer: mise
+        args:
+          - node@24
+`, "linux", "apt", noCommandsOnPath)
+			Expect(stepIDs(result)).To(Equal([]string{"install-curl", "requires-mise", "node"}))
+			Expect(plannedStep(result, "requires-mise").DependsOn).To(Equal([]string{"install-curl"}))
+		})
+
+		DescribeTable("plans curl before a mise step the template declares", func(step string) {
+			result := planWithMiseDeps(`schema_version: devex.template/v1
+id: explicit-mise
+name: Explicit mise
+version: 1.0.0
+lifecycle:
+  install:
+    - id: my-mise
+`+step, "linux", "apt", noCommandsOnPath)
+			Expect(stepIDs(result)).To(Equal([]string{"requires-curl", "my-mise"}))
+			Expect(plannedStep(result, "my-mise").DependsOn).To(Equal([]string{"requires-curl"}))
+		},
+			Entry("as a catalog app", `      app:
+        ref: mise
+`),
+			Entry("as a plugin step", `      plugin:
+        name: package-manager-mise
+        command: ensure-installed
+`),
+		)
+	})
 })

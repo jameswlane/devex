@@ -31,7 +31,23 @@ func miseCatalogEntry() types.CrossPlatformApp {
 			Platforms:    []string{"linux", "macos"},
 			Official:     true,
 			SelfUpdating: true,
+			DependsOn:    []string{"curl"},
 			Config:       map[string]any{"packages": []string{"package-manager-mise", "ensure-installed"}},
+		}},
+	}
+}
+
+// curlCatalogEntry mirrors config/applications/development/curl.yaml on Debian/Ubuntu.
+func curlCatalogEntry() types.CrossPlatformApp {
+	return types.CrossPlatformApp{
+		Name:     "curl",
+		Category: "Dependency",
+		Verify:   types.Verify{Binary: "curl"},
+		Install: []types.InstallOption{{
+			Provider:  "apt",
+			Platforms: []string{"debian", "ubuntu"},
+			Official:  true,
+			Config:    map[string]any{"packages": []string{"curl"}},
 		}},
 	}
 }
@@ -307,6 +323,41 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		model.selections.selectedAIAgents["Agent"] = true
 
 		Expect(planNames(model.installPlan())).To(Equal([]string{"Agent"}))
+	})
+
+	It("plans curl before mise on Ubuntu and makes mise wait for it (#1191)", func() {
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64",
+		}))
+		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest", "mise")}, miseCatalogEntry(), curlCatalogEntry())
+		model.selections.selectedLangs[0] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"curl", "mise", "Go"}))
+		Expect(plan[0].group).To(Equal(planDependency))
+		Expect(plan[0].reason).To(Equal("languages: mise"))
+		Expect(plan[1].group).To(Equal(planDependency))
+		Expect(plan[1].reason).To(Equal("languages: Go"))
+
+		dependsOn := map[string][]string{}
+		for _, task := range scheduler.Applications(planApps(plan), nil) {
+			dependsOn[task.ID] = task.DependsOn
+		}
+		Expect(dependsOn["curl"]).To(BeEmpty())
+		Expect(dependsOn["mise"]).To(ContainElement("curl"))
+		Expect(dependsOn["Go"]).To(ContainElement("mise"))
+	})
+
+	It("does not plan curl for mise on macOS (#1191)", func() {
+		macos := platform.DetectionResult{OS: "darwin", Distribution: "macos", Architecture: "arm64"}
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(macos))
+		model = newModel([]types.CrossPlatformApp{miseLanguage("Go", "go@latest", "mise")}, miseCatalogEntry(), curlCatalogEntry())
+		model.system.detectedPlatform = macos
+		model.selections.selectedLangs[0] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"mise", "Go"}))
 	})
 
 	It("shows the plugin's own description of the mise step on the Confirmation screen", func() {

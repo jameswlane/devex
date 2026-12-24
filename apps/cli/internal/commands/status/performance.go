@@ -255,20 +255,21 @@ func getRedisMetrics(ctx context.Context) *PerformanceMetrics {
 	return metrics
 }
 
+var nginxStatusURL = "http://localhost/nginx_status"
+
 // getNginxMetrics collects Nginx-specific performance metrics
 func getNginxMetrics(ctx context.Context) *PerformanceMetrics {
 	metrics := &PerformanceMetrics{}
 
 	// Get Nginx status if status module is enabled
-	cmd := exec.CommandContext(ctx, "curl", "-s", "http://localhost/nginx_status")
-	output, err := cmd.Output()
+	_, body, err := probeHTTPGet(ctx, nginxStatusURL)
 	if err != nil {
 		// Nginx status not available
 		return nil
 	}
 
 	// Parse nginx status output
-	lines := strings.Split(string(output), "\n")
+	lines := strings.Split(string(body), "\n")
 	for _, line := range lines {
 		if strings.Contains(line, "Active connections:") {
 			// Extract connection count - this could be used for load metrics

@@ -9,8 +9,9 @@ import (
 // planDependencies collects the prerequisite tools that selected items need:
 // the tools their provider requires (mise for mise tools, Docker for
 // containers), installed however the catalog installs them on this platform,
-// and declared dependencies whose catalog app installs through a plugin step
-// (provider: plugin).
+// declared dependencies whose catalog app installs through a plugin step
+// (provider: plugin), and the dependencies those plugin steps declare (such as
+// curl for mise on Linux).
 // Programming languages a catalog entry depends on are walked through but not
 // added: a language is the user's own choice on the Languages screen, so an AI
 // agent that depends on a language pulls in that language's prerequisites, not
@@ -105,7 +106,7 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), opt, visiting)
 			continue
 		}
-		if opt.Provider != types.InstallMethodPlugin && !containsFold(providerTools, name) {
+		if opt.Provider != types.InstallMethodPlugin && !containsFold(providerTools, name) && from.Provider != types.InstallMethodPlugin {
 			continue
 		}
 		if d.m.system.detectedPlatform.OS != "" && !isCompatibleWithPlatform(app, d.m.system.detectedPlatform) {

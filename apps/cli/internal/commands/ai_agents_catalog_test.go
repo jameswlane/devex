@@ -304,8 +304,8 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		for _, app := range apps {
 			names = append(names, app.Name)
 		}
-		Expect(names).To(Equal([]string{"Bubblewrap", "mise", "Codex CLI"}))
-		Expect(apps[2].SelectedChannel()).To(Equal("mise"))
+		Expect(names).To(Equal([]string{"Bubblewrap", "curl", "mise", "Codex CLI"}))
+		Expect(apps[3].SelectedChannel()).To(Equal("mise"))
 	})
 
 	It("ships and strictly validates every AI coding agent definition", func() {
