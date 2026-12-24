@@ -95,6 +95,37 @@ var _ = Describe("Installation audit persistence", func() {
 		Expect(events[0].PolicyID).To(Equal("acme@2026.11.1"))
 		Expect(events[0].Error).To(Equal("failed with [REDACTED] token=[REDACTED] step 1 enabled=true"))
 	})
+	It("preserves versions and targets when plan secrets are short while still scrubbing error echoes", func() {
+		plan := map[string]string{"install_command": "USE_TOKEN=1 PIN_SECRET=4821 USER_TOKEN=devex install.sh"}
+		ctx, done := BeginApplication(WithAuditVersion(context.Background(), "1.2.3"), "node18", "plain", plan)
+		err := AuditStep(ctx, "install", true, func() error {
+			return fmt.Errorf("authentication failed for 4821")
+		})
+		done(err)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		for _, event := range events {
+			Expect(event.ToolVersion).To(Equal("1.2.3"))
+			Expect(event.Target).To(Equal("node18"))
+			Expect(event.Actor).To(Equal("devex-test-user"))
+		}
+		// The PIN contains the other secret, 1; no part of it may be left behind.
+		Expect(events[len(events)-1].Error).To(Equal("authentication failed for [REDACTED]"))
+	})
+	It("still redacts longer plan secrets from both errors and targets", func() {
+		plan := map[string]string{"install_command": "API_TOKEN=s3cr3tval install.sh"}
+		ctx, done := BeginApplication(WithAuditVersion(context.Background(), "1.2.3"), "app-s3cr3tval", "plain", plan)
+		err := AuditStep(ctx, "install", true, func() error {
+			return fmt.Errorf("failed with s3cr3tval")
+		})
+		done(err)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		for _, event := range events {
+			Expect(event.Target).To(Equal("app-[REDACTED]"))
+		}
+		Expect(events[len(events)-1].Error).To(Equal("failed with [REDACTED]"))
+	})
 	It("records cancellation even though the caller context can no longer perform I/O", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		ctx, done := BeginApplication(ctx, "editor", "tui", "plan")
