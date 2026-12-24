@@ -305,6 +305,8 @@ login shell as part of this opt-in.
 devex setup --dry-run
 ```
 
+If an active [organization policy](/docs/guides/security#organization-installation-policies) denies a planned application that is not already installed, `devex setup --dry-run` reports the denial and exits non-zero.
+
 ## Configuration Integration
 
 The setup command works with your configuration files in `~/.local/share/devex/config/`:

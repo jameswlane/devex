@@ -491,10 +491,17 @@ security:
 
 Inspect the active file and its SHA-256 digest with `devex policy show`, or use
 `devex policy show --format json` for the complete policy. When the policy
-denies an application you name, `devex install --dry-run` (table or JSON)
-reports the denial and exits non-zero. Dry-run JSON plans include an
-`organization_policy` reference, and execution digests bind that reference so a
-confirmed plan cannot run under different policy content. See
+denies an application, install method, or source, `devex install --dry-run`
+(table or JSON), `devex install --template <id> --dry-run`,
+`devex maintain --template <id> --dry-run`, and `devex setup --dry-run` report
+the denial and exit non-zero. A dry run is still
+allowed when the policy only requires plan approval. With its default
+selections, `devex setup --dry-run` checks only applications that are not
+already installed; with an `applications` list it checks every listed
+application, like `devex install --dry-run`. JSON plans from
+`devex install --dry-run --format json` include an `organization_policy`
+reference, and execution digests bind that reference so a confirmed plan
+cannot run under different policy content. See
 `apps/cli/config/examples/organization-policy.yaml` for all fields and defaults.
 
 ### Plan approvals

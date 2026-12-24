@@ -98,6 +98,9 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 	}
 
 	if opts.DryRun {
+		if err := templateexec.CheckOrgPolicy(ctx, *plan, true); err != nil {
+			return err
+		}
 		redactedPlan := templates.RedactPlan(*spec, *plan)
 		return displayExecutionPlan(&redactedPlan, opts.Format)
 	}

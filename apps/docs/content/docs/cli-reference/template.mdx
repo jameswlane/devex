@@ -165,7 +165,7 @@ devex template plan ./templates/databases.yaml \
 
 ## Lifecycle Commands
 
-Runtime templates execute through top-level lifecycle commands.
+Runtime templates execute through top-level lifecycle commands. `devex install --template <id> --dry-run` and `devex maintain --template <id> --dry-run` check active [organization policies](/docs/guides/security#organization-installation-policies) and exit non-zero when a planned app step is denied.
 
 ### Install
 

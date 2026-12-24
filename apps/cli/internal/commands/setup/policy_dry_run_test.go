@@ -1,0 +1,138 @@
+package setup
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+)
+
+var _ = Describe("Automated setup dry-run organization policy", func() {
+	var (
+		home     string
+		settings config.CrossPlatformSettings
+		ubuntu   platform.DetectionResult
+	)
+
+	writePolicy := func(contents string) {
+		GinkgoHelper()
+		teamDir := os.Getenv("DEVEX_TEAM_CONFIG_DIR")
+		Expect(os.MkdirAll(teamDir, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte(contents), 0o600)).To(Succeed())
+	}
+
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		ubuntu = platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogArchForTesting("amd64"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(ubuntu))
+
+		originalCheck := installedAppsCheck
+		DeferCleanup(func() { installedAppsCheck = originalCheck })
+		installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool { return map[string]bool{} }
+
+		viper.Set("dry-run", true)
+		settings = config.CrossPlatformSettings{
+			HomeDir: home,
+			// Setup detects the real host, so these apps must install on any OS.
+			ApplicationOverrides: []types.CrossPlatformApp{
+				{
+					Name:    "denied-one",
+					Default: true,
+					Install: []types.InstallOption{{
+						Provider: "mise",
+						Config:   map[string]any{"tools": []any{map[string]any{"tool": "denied-one", "version": "1"}}},
+					}},
+				},
+				{
+					Name:    "denied-two",
+					Default: true,
+					Install: []types.InstallOption{{
+						Provider: "mise",
+						Config:   map[string]any{"tools": []any{map[string]any{"tool": "denied-two", "version": "1"}}},
+					}},
+				},
+			},
+		}
+	})
+
+	It("fails dry-run RunAutomatedSetup naming every denied app and prints no plan", func() {
+		writePolicy("version: '1'\napplications:\n  deny: [denied-one, denied-two]\n")
+
+		var runErr error
+		out := sdktest.CaptureStdout(GinkgoT(), func() {
+			runErr = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)
+		})
+
+		Expect(runErr).To(MatchError(And(
+			ContainSubstring("organization policy denied installation:"),
+			ContainSubstring(`"denied-one"`),
+			ContainSubstring(`"denied-two"`),
+		)))
+		Expect(out).NotTo(ContainSubstring("Starting automated DevEx setup"))
+	})
+
+	It("allows dry-run RunAutomatedSetup under an approval-only policy", func() {
+		_, public, err := security.GenerateApprovalKey()
+		Expect(err).NotTo(HaveOccurred())
+		writePolicy("version: '1'\napproval:\n  required: true\n  approvers:\n    - id: it\n      public_key: " + public + "\n")
+
+		var runErr error
+		out := sdktest.CaptureStdout(GinkgoT(), func() {
+			runErr = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)
+		})
+
+		Expect(runErr).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("Starting automated DevEx setup"))
+	})
+
+	It("does not report a denied app that is already installed", func() {
+		writePolicy("version: '1'\napplications:\n  deny: [denied-one]\n")
+		installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool {
+			return map[string]bool{"denied-one": true}
+		}
+
+		var runErr error
+		out := sdktest.CaptureStdout(GinkgoT(), func() {
+			runErr = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)
+		})
+
+		Expect(runErr).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("Starting automated DevEx setup"))
+	})
+
+	It("denies vcs-host prerequisites in ConfigureAutomatedGit dry run before printing them", func() {
+		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
+		loaded, err := config.LoadCrossPlatformSettings(home)
+		Expect(err).NotTo(HaveOccurred())
+		viper.Set("stack", map[string]any{"vcs-host": "github"})
+		writePolicy("version: '1'\napplications:\n  deny: ['GitHub CLI']\n")
+
+		var runErr error
+		out := sdktest.CaptureStdout(GinkgoT(), func() {
+			runErr = ConfigureAutomatedGit(context.Background(), mocks.NewMockRepository(), loaded)
+		})
+
+		Expect(runErr).To(MatchError(And(
+			ContainSubstring("organization policy denied installation:"),
+			ContainSubstring(`"GitHub CLI"`),
+		)))
+		Expect(out).NotTo(ContainSubstring("Required by vcs-host"))
+	})
+})
