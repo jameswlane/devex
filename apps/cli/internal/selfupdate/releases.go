@@ -14,7 +14,12 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-const repository = "/repos/jameswlane/devex"
+const (
+	repository = "/repos/jameswlane/devex"
+	// GitHub lists only the first 1,000 releases (10 pages of 100) and answers
+	// HTTP 422 past them.
+	maxReleasePages = 10
+)
 
 var cliTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
 
@@ -116,8 +121,21 @@ func (c *Client) Find(ctx context.Context, version string, pre bool) (Release, e
 		}
 		return release, nil
 	}
+	if !pre {
+		data, err := c.get(ctx, base+"/releases/latest", true, 8<<20)
+		if err != nil {
+			return Release{}, err
+		}
+		var release Release
+		if err := json.Unmarshal(data, &release); err != nil {
+			return Release{}, fmt.Errorf("decode release: %w", err)
+		}
+		if eligible(release, false) {
+			return release, nil
+		}
+	}
 	var latest Release
-	for page := 1; ; page++ {
+	for page := 1; page <= maxReleasePages; page++ {
 		data, err := c.get(ctx, fmt.Sprintf("%s/releases?per_page=100&page=%d", base, page), true, 8<<20)
 		if err != nil {
 			return Release{}, err
