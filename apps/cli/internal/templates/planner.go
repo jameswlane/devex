@@ -1095,9 +1095,6 @@ func compactSensitiveValues(values []string) []string {
 		seen[value] = true
 		compacted = append(compacted, value)
 	}
-	sort.SliceStable(compacted, func(i, j int) bool {
-		return len(compacted[i]) > len(compacted[j])
-	})
 	return compacted
 }
 
@@ -1184,11 +1181,51 @@ func redactStringMap(source map[string]string, values []string) map[string]strin
 	return redacted
 }
 
+// redactString matches every value against the original text, because replacing
+// one value first would hide another that overlaps it.
 func redactString(value string, values []string) string {
-	for _, sensitive := range values {
-		value = strings.ReplaceAll(value, sensitive, "[REDACTED]")
+	type matchRange struct {
+		start int
+		end   int
 	}
-	return value
+	var ranges []matchRange
+	for _, sensitive := range values {
+		for offset := 0; offset < len(value); {
+			idx := strings.Index(value[offset:], sensitive)
+			if idx < 0 {
+				break
+			}
+			start := offset + idx
+			ranges = append(ranges, matchRange{start: start, end: start + len(sensitive)})
+			offset = start + 1
+		}
+	}
+	if len(ranges) == 0 {
+		return value
+	}
+	sort.Slice(ranges, func(i, j int) bool {
+		return ranges[i].start < ranges[j].start
+	})
+
+	var out strings.Builder
+	cur := ranges[0]
+	pos := 0
+	for _, next := range ranges[1:] {
+		if next.start < cur.end {
+			if next.end > cur.end {
+				cur.end = next.end
+			}
+			continue
+		}
+		out.WriteString(value[pos:cur.start])
+		out.WriteString("[REDACTED]")
+		pos = cur.end
+		cur = next
+	}
+	out.WriteString(value[pos:cur.start])
+	out.WriteString("[REDACTED]")
+	out.WriteString(value[cur.end:])
+	return out.String()
 }
 
 func firstNonEmptyMap(first map[string]any, second map[string]any) map[string]any {
