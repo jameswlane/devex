@@ -502,7 +502,8 @@ already installed; with an `applications` list it checks every listed
 application, like `devex install --dry-run`. On Windows, the
 `devex setup --dry-run` prerequisite preflight also checks each missing
 prerequisite application against the policy and marks denied items as `Cannot`
-with the reason while continuing to list the remaining prerequisites. JSON plans from
+with the reason while continuing to list the remaining prerequisites. A `Cannot`
+mark does not change the exit status by itself. JSON plans from
 `devex install --dry-run --format json` include an `organization_policy`
 reference, and execution digests bind that reference so a confirmed plan
 cannot run under different policy content. See
