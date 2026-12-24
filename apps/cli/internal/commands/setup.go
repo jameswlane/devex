@@ -150,8 +150,11 @@ Run 'devex setup' to begin the guided installation process.`,
 					Selected:    prerequisites,
 					In:          cmd.InOrStdin(),
 					Out:         out,
+					CheckApp: func(ctx context.Context, name string) error {
+						return checkWindowsPrerequisiteAppPolicy(ctx, settings, repo, name)
+					},
 					InstallApps: func(ctx context.Context, names []string) error {
-						apps, selected, err := agentapi.SelectApplications(ctx, settings, agentapi.PlanRequest{Names: names, Repo: repo, RefuseChannelSwitch: true})
+						apps, selected, err := agentapi.SelectApplications(ctx, settings, windowsPrerequisitePlanRequest(names, repo))
 						if err != nil {
 							return err
 						}
@@ -260,4 +263,17 @@ Run 'devex setup' to begin the guided installation process.`,
 	_ = viper.BindPFlag("setup.windows.prerequisites", cmd.Flags().Lookup("windows-prerequisites"))
 
 	return cmd
+}
+
+func windowsPrerequisitePlanRequest(names []string, repo types.Repository) agentapi.PlanRequest {
+	return agentapi.PlanRequest{Names: names, Repo: repo, RefuseChannelSwitch: true}
+}
+
+func checkWindowsPrerequisiteAppPolicy(ctx context.Context, settings config.CrossPlatformSettings, repo types.Repository, name string) error {
+	apps, selected, err := agentapi.SelectApplications(ctx, settings, windowsPrerequisitePlanRequest([]string{name}, repo))
+	if err != nil {
+		return err
+	}
+	_, err = agentapi.CheckOrgPolicy(ctx, agentapi.SelectionResult{Apps: apps, Settings: selected})
+	return err
 }

@@ -50,7 +50,9 @@ or unknown (unknown means DevEx could not read the registry value).
   configuration): `developer-mode`, `long-paths`, `powershell`,
   `windows-terminal` or `all`.
 - `devex setup --dry-run` shows each check and each planned change without
-  applying anything.
+  applying anything. If an active organization policy denies a missing
+  prerequisite application, the preview marks that item as `Cannot` with the
+  reason and keeps listing the other prerequisites.
 
 ```powershell
 # Preview the checks and planned changes

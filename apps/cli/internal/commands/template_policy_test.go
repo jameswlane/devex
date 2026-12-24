@@ -167,4 +167,47 @@ lifecycle:
 		Expect(removeErr).NotTo(HaveOccurred())
 		Expect(removeOut).To(ContainSubstring("remove-blocked"))
 	})
+
+	It("fails template plan for install and maintain in table, json and yaml and allows remove under a denying policy", func() {
+		writePolicy("version: '1'\napplications:\n  deny: [blocked-app]\n")
+
+		for _, action := range []string{"install", "maintain"} {
+			for _, format := range []string{"table", "json", "yaml"} {
+				var runErr error
+				out := sdktest.CaptureStdout(GinkgoT(), func() {
+					cmd := newTemplatePlanCmd(settings, nil)
+					cmd.SilenceUsage = true
+					cmd.SilenceErrors = true
+					cmd.SetArgs([]string{
+						templatePath,
+						"--action", action,
+						"--format", format,
+						"--non-interactive",
+					})
+					runErr = cmd.Execute()
+				})
+
+				Expect(runErr).To(MatchError(And(
+					ContainSubstring("organization policy denied installation:"),
+					ContainSubstring(`"blocked-app"`),
+				)), "action=%s format=%s", action, format)
+				Expect(out).To(BeEmpty(), "action=%s format=%s", action, format)
+			}
+		}
+
+		var removeErr error
+		removeOut := sdktest.CaptureStdout(GinkgoT(), func() {
+			cmd := newTemplatePlanCmd(settings, nil)
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			cmd.SetArgs([]string{
+				templatePath,
+				"--action", "remove",
+				"--non-interactive",
+			})
+			removeErr = cmd.Execute()
+		})
+		Expect(removeErr).NotTo(HaveOccurred())
+		Expect(removeOut).To(ContainSubstring("remove-blocked"))
+	})
 })
