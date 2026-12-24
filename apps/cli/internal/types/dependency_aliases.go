@@ -115,10 +115,11 @@ func (s PlatformSpec) covers(other PlatformSpec) bool {
 }
 
 // InRunDependencies maps each app to the apps in the run it depends on (app or
-// option level), by canonical name. Apps that install selection resolved keep
-// the catalog applications it chose: the run leaves out dependencies already on
-// the host, so matching their names against the run alone could pick another app
-// that shares a command, and even close a dependency cycle.
+// option level), by canonical name. Apps whose dependencies were resolved
+// against the catalog keep the catalog applications chosen: the run can leave
+// out dependencies already on the host or not selected, so matching their names
+// against the run alone could pick another app that shares a command, and even
+// close a dependency cycle.
 func InRunDependencies(apps []CrossPlatformApp) map[string][]string {
 	aliases := DependencyAliases(apps)
 	inRun := make(map[string]bool, len(apps))

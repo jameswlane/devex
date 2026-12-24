@@ -382,4 +382,85 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		Expect(view).To(ContainSubstring("plugin: package-manager-mise ensure-installed"))
 		Expect(view).To(ContainSubstring("installs mise to ~/.local/bin/mise (user)"))
 	})
+
+	Context("resolving dependency names against the full catalog (#1175)", func() {
+		makeFixture := func(ownerDefault bool) (types.CrossPlatformApp, types.CrossPlatformApp, types.CrossPlatformApp) {
+			owner := types.CrossPlatformApp{
+				Name:    "Owner",
+				Default: ownerDefault,
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"packages": []string{"shared-pkg"}},
+				}},
+			}
+			consumer := types.CrossPlatformApp{
+				Name:      "Consumer",
+				Default:   true,
+				DependsOn: []string{"shared-pkg"},
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"packages": []string{"consumer-pkg"}},
+				}},
+			}
+			lookalike := types.CrossPlatformApp{
+				Name:      "Lookalike",
+				Default:   true,
+				DependsOn: []string{"Consumer"},
+				Install: []types.InstallOption{
+					{
+						Provider:  "apt",
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"packages": []string{"lookalike-pkg"}},
+					},
+					{
+						Provider:  "snap",
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"packages": []string{"shared-pkg"}},
+					},
+				},
+			}
+			return owner, consumer, lookalike
+		}
+
+		It("does not bind an unplanned package dependency to a lookalike app in the plan", func() {
+			owner, consumer, lookalike := makeFixture(false)
+			model = newModel(nil, owner, consumer, lookalike)
+
+			plan := model.installPlan()
+			apps := planApps(plan)
+			Expect(planNames(plan)).To(Equal([]string{"Consumer", "Lookalike"}))
+			Expect(types.InRunDependencies(apps)).To(Equal(map[string][]string{
+				"Lookalike": {"Consumer"},
+			}))
+
+			tasks := scheduler.Applications(apps, func(context.Context, int, types.CrossPlatformApp) error { return nil })
+			Expect(scheduler.Run(context.Background(), tasks, 2)).To(Succeed())
+		})
+
+		It("orders Consumer after Owner when Owner is in the plan", func() {
+			owner, consumer, lookalike := makeFixture(true)
+			model = newModel(nil, consumer, lookalike, owner)
+
+			plan := model.installPlan()
+			Expect(planNames(plan)).To(Equal([]string{"Owner", "Consumer", "Lookalike"}))
+			Expect(types.InRunDependencies(planApps(plan))).To(Equal(map[string][]string{
+				"Consumer":  {"Owner"},
+				"Lookalike": {"Consumer"},
+			}))
+		})
+
+		It("resolves against unselected programming languages that are only in ProgrammingLanguages", func() {
+			owner, consumer, lookalike := makeFixture(false)
+			owner.Category = "Programming Languages"
+			model = newModel([]types.CrossPlatformApp{owner}, consumer, lookalike)
+
+			plan := model.installPlan()
+			Expect(planNames(plan)).To(Equal([]string{"Consumer", "Lookalike"}))
+			Expect(types.InRunDependencies(planApps(plan))).To(Equal(map[string][]string{
+				"Lookalike": {"Consumer"},
+			}))
+		})
+	})
 })
