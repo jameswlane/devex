@@ -87,12 +87,54 @@ func NewExecutionRuntime(store state.StateStore, pluginExecutor PluginExecutor) 
 	}
 }
 
+// CheckOrgPolicy loads the active organization policy and validates a template
+// execution plan. Only install and maintain plans are checked; dry runs skip
+// plan approval checks so plans can still be previewed under an approval-only
+// policy.
+func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, dryRun bool) error {
+	if plan.Action != templates.LifecycleInstall && plan.Action != templates.LifecycleMaintain {
+		return nil
+	}
+	orgPolicy, err := security.LoadOrgPolicy("")
+	if err != nil {
+		return err
+	}
+	if orgPolicy == nil {
+		return nil
+	}
+	if !dryRun {
+		// Template plans cannot carry an approval, so a policy that requires
+		// one refuses them before any step runs.
+		if err := orgPolicy.CheckApproval(ctx); err != nil {
+			return err
+		}
+	}
+	var violations []string
+	for _, step := range plan.Steps {
+		if step.App == nil {
+			continue
+		}
+		if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
+			// A denial quotes the resolved name or source, which can hold a
+			// sensitive answer.
+			violations = append(violations, templates.RedactStringWithSensitiveValues(err.Error(), plan.SensitiveValues))
+		}
+	}
+	if len(violations) > 0 {
+		return fmt.Errorf("organization policy denied installation:\n%s", strings.Join(violations, "\n"))
+	}
+	return nil
+}
+
 func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.ExecutionPlan, opts ExecuteOptions) (*ExecutionResult, error) {
 	if plan.ID == "" {
 		return nil, fmt.Errorf("execution plan id is required")
 	}
 	if plan.TemplateID == "" {
 		return nil, fmt.Errorf("execution plan template id is required")
+	}
+	if err := CheckOrgPolicy(ctx, plan, opts.DryRun); err != nil {
+		return nil, err
 	}
 	if opts.DryRun {
 		return &ExecutionResult{
@@ -103,25 +145,6 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	}
 	if r.Store == nil {
 		return nil, fmt.Errorf("state store is required")
-	}
-	if plan.Action == templates.LifecycleInstall || plan.Action == templates.LifecycleMaintain {
-		// Template plans cannot carry an approval, so a policy that requires
-		// one refuses them before any step runs. Catalog-backed app steps are
-		// also checked against organization policy before any step executes.
-		orgPolicy, err := security.LoadOrgPolicy("")
-		if err != nil {
-			return nil, err
-		}
-		if err := orgPolicy.CheckApproval(ctx); err != nil {
-			return nil, err
-		}
-		for _, step := range plan.Steps {
-			if step.App != nil {
-				if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
-					return nil, err
-				}
-			}
-		}
 	}
 	fingerprint, err := PlanFingerprint(plan)
 	if err != nil {

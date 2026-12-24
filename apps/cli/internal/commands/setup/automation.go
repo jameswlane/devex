@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -213,6 +214,11 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	log.Info("Automated setup will install apps:", "appCount", len(apps), "shell", model.getSelectedShell(), "languages", model.getSelectedLanguages(), "databases", model.getSelectedDatabases())
 	// Apps whose DevEx lifecycle is unfinished run it again, so failed hooks are retried.
 	model.selections.alreadyInstalled = tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
+	if viper.GetBool("dry-run") {
+		if err := checkDryRunOrgPolicy(ctx, apps, model.selections.alreadyInstalled, settings); err != nil {
+			return err
+		}
+	}
 	model.refreshPluginPreviews(ctx, plan)
 
 	// Display the planned installation to the user
@@ -387,6 +393,12 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 			return err
 		}
 		apps = planApps(plan)
+		if viper.GetBool("dry-run") {
+			installed := tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
+			if err := checkDryRunOrgPolicy(ctx, apps, installed, settings); err != nil {
+				return err
+			}
+		}
 		for _, app := range apps {
 			fmt.Println("Required by vcs-host:", app.Name)
 		}
@@ -426,4 +438,18 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 		return model.CompletionError()
 	}
 	return nil
+}
+
+func checkDryRunOrgPolicy(ctx context.Context, apps []types.CrossPlatformApp, alreadyInstalled map[string]bool, settings config.CrossPlatformSettings) error {
+	var pending []types.CrossPlatformApp
+	for _, app := range apps {
+		if !alreadyInstalled[app.Name] {
+			pending = append(pending, app)
+		}
+	}
+	_, err := agentapi.CheckOrgPolicy(ctx, agentapi.SelectionResult{
+		Apps:     pending,
+		Settings: settings,
+	})
+	return err
 }

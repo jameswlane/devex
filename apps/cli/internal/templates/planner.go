@@ -1046,6 +1046,12 @@ func RedactPlanWithSensitiveValues(rawPlan ExecutionPlan) ExecutionPlan {
 	return plan
 }
 
+// RedactStringWithSensitiveValues redacts sensitive input values from text
+// shown to the user, such as an error that quotes a resolved step.
+func RedactStringWithSensitiveValues(value string, values []string) string {
+	return redactString(value, compactSensitiveValues(values))
+}
+
 func RedactMapWithSensitiveValues(source map[string]any, values []string) map[string]any {
 	return redactAnyMap(source, compactSensitiveValues(values))
 }
