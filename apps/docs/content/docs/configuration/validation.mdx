@@ -21,7 +21,7 @@ Optional absent tiers are valid.
 
 Normal mode reports unknown schema keys as warnings. Strict mode promotes those
 keys to errors. Both modes reject malformed YAML, invalid application structures,
-unknown install providers and cycles between known applications. Errors cause
+unknown install providers, and cycles or conflicts between known applications. Errors cause
 a nonzero exit; mutations stop before destination files, backups or undo state
 are written. Import prepares an isolated candidate configuration first. The
 `--validate=false` flag is retained for compatibility; candidate semantic

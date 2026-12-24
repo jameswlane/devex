@@ -222,12 +222,15 @@ Checks for:
   • Unknown install methods (methods that are recognised but have no plugin
     yet, such as winget, are accepted; plugins don't need to be downloaded)
   • Dependency cycles between applications, with the cycle path
+  • Conflicts between applications that one host could install
   • File permissions and accessibility
 
 Exits non-zero when any error is found. With --format json, stdout is a JSON
-object {valid, errors, warnings, diagnostics[]} where each diagnostic has a
-stable category (file_missing, file_invalid_yaml, schema,
-install_method_unknown, dependency_cycle), file, field and message.
+object {valid, errors, warnings, infos, diagnostics[]} where each diagnostic
+has a severity, a stable category (file_missing, file_invalid_yaml, schema,
+install_method_unknown, dependency_cycle, application_conflict,
+dependency_native, plugin_schema, plugin_unvalidated) and a message, plus a
+file and field when they apply.
 
 Examples:
   # Basic validation
@@ -722,20 +725,26 @@ func renderValidationTable(out io.Writer, configs []struct {
 				label = "Warning"
 			}
 			_, _ = fmt.Fprintf(out, "  %s: %s in %s.%s\n", label, d.Message, d.File, d.Field)
-		case agentapi.CategoryInstallMethodUnknown, agentapi.CategoryDependencyCycle:
-			graph = append(graph, d)
 		case agentapi.CategoryPluginSchema, agentapi.CategoryPluginUnvalidated:
 			plugins = append(plugins, d)
+		default:
+			if d.Severity != agentapi.SeverityInfo {
+				graph = append(graph, d)
+			}
 		}
 	}
 
 	_, _ = fmt.Fprintf(out, "Checking application references... ")
 	if len(graph) == 0 {
-		_, _ = fmt.Fprintf(out, "%s\n", green("✅ No unknown install methods or dependency cycles"))
+		_, _ = fmt.Fprintf(out, "%s\n", green("✅ No unknown install methods, dependency cycles or conflicts"))
 	} else {
 		_, _ = fmt.Fprintf(out, "%s\n", red(fmt.Sprintf("❌ %d problem(s)", len(graph))))
 		for _, d := range graph {
-			_, _ = fmt.Fprintf(out, "  Error: %s in %s.%s\n", d.Message, d.File, d.Field)
+			label := "Error"
+			if d.Severity == agentapi.SeverityWarning {
+				label = "Warning"
+			}
+			_, _ = fmt.Fprintf(out, "  %s: %s in %s.%s\n", label, d.Message, d.File, d.Field)
 		}
 	}
 
