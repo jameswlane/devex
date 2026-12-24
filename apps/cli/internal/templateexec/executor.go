@@ -212,6 +212,24 @@ func denialText(err error, appName string, sensitive []string) string {
 	return templates.RedactStringWithSensitiveValues(err.Error(), sensitive)
 }
 
+func stepInherited(step templates.PlannedStep, completed map[string]bool) bool {
+	return step.Idempotent && completed[step.ID]
+}
+
+func planWithoutInheritedSteps(plan templates.ExecutionPlan, completed map[string]bool) templates.ExecutionPlan {
+	if len(completed) == 0 {
+		return plan
+	}
+	steps := make([]templates.PlannedStep, 0, len(plan.Steps))
+	for _, step := range plan.Steps {
+		if !stepInherited(step, completed) {
+			steps = append(steps, step)
+		}
+	}
+	plan.Steps = steps
+	return plan
+}
+
 func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.ExecutionPlan, opts ExecuteOptions) (*ExecutionResult, error) {
 	if plan.ID == "" {
 		return nil, fmt.Errorf("execution plan id is required")
@@ -219,10 +237,10 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	if plan.TemplateID == "" {
 		return nil, fmt.Errorf("execution plan template id is required")
 	}
-	if err := CheckOrgPolicy(ctx, plan, r.PluginExecutor, opts); err != nil {
-		return nil, err
-	}
 	if opts.DryRun {
+		if err := CheckOrgPolicy(ctx, plan, r.PluginExecutor, opts); err != nil {
+			return nil, err
+		}
 		return &ExecutionResult{
 			RunID:        plan.ID,
 			DryRun:       true,
@@ -238,6 +256,9 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	}
 	completed, err := r.resumeSteps(ctx, plan, opts.ResumeRunID, fingerprint)
 	if err != nil {
+		return nil, err
+	}
+	if err := CheckOrgPolicy(ctx, planWithoutInheritedSteps(plan, completed), r.PluginExecutor, opts); err != nil {
 		return nil, err
 	}
 	redactedPlan := templates.RedactPlanWithSensitiveValues(plan)
@@ -337,7 +358,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if step.Idempotent && completed[step.ID] {
+			if stepInherited(step, completed) {
 				if err := r.inheritStep(ctx, run, step, index); err != nil {
 					return err
 				}
