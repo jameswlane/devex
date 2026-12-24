@@ -329,6 +329,9 @@ func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []str
 
 	// Handle dry run
 	if dryRun {
+		if _, err := agentapi.CheckOrgPolicy(ctx, selection); err != nil {
+			return err
+		}
 		return previewInstallationWithRepo(ctx, appsToInstall, repo, provider, out)
 	}
 	if len(appsToInstall) == 0 && len(selection.Warnings) > 0 {
