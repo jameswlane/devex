@@ -45,11 +45,13 @@ Otherwise, any provider no manifest declares is reported as an
 `install_method_unknown` error naming it.
 
 Dependencies (`depends_on`) matching known application names or package aliases participate in
-cycle detection. Shared package names are resolved separately for Linux, macOS, and Windows, in
-the same order install planning uses: an application name wins, then the application whose
-default install option uses the package, then any other option for that OS. The first application
-in catalog order breaks a tie. A cycle diagnostic includes its path, for example `A -> B -> A`.
-Unmatched dependencies produce `info` diagnostics and remain native package names; validation
+cycle detection. Shared package names are resolved per representative host (OS, distribution
+including `ID_LIKE`, version, architecture, and libc, plus the current host), in the same order
+install planning uses: an application name wins, then the application whose default install
+option on that host uses the package, then any other option matching that host. The first
+application in catalog order breaks a tie. A cycle diagnostic includes its path, for example
+`A -> B -> A`. Dependencies that match no application name and share no host with an option
+installing that command produce `info` diagnostics and remain native package names; validation
 does not attempt a network lookup or treat them as missing apps.
 
 ## Diagnostics and file schemas

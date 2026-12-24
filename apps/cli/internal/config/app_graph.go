@@ -157,12 +157,6 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 		}
 	}
 
-	// depends_on names resolve per OS family, as install planning does.
-	aliases := map[string]map[string]string{}
-	for _, osFamily := range []string{"linux", "macos", "windows"} {
-		aliases[osFamily] = types.DependencyAliasesForOS(apps, osFamily)
-	}
-	graphs := map[string]map[string][]string{} // os -> app -> dependency apps
 	checkConfigFile := func(appName string, file types.ConfigFile, where string) {
 		for i, marker := range file.RequiresAny {
 			location := fmt.Sprintf("%s.requires_any[%d]", where, i)
@@ -263,40 +257,188 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 				}
 			}
 			checkSandboxPrerequisites(app.Name, opt.SandboxPrerequisites, field)
+		}
+	}
 
+	errs = append(errs, findDependencyCycles(apps)...)
+	return errs
+}
+
+func normalizeDepName(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+// findDependencyCycles checks for application dependency cycles per
+// representative host using the same alias and option selection as install
+// planning. An over-approximated graph prunes apps that cannot lie on any cycle
+// before enumerating hosts.
+func findDependencyCycles(apps []types.CrossPlatformApp) []ValidationError {
+	nameOwner := make(map[string]string, len(apps))
+	cmdOwners := make(map[string][]string, len(apps))
+	for _, app := range apps {
+		if key := normalizeDepName(app.Name); key != "" {
+			nameOwner[key] = app.Name
+		}
+		for _, opt := range app.Install {
+			if strings.TrimSpace(opt.Provider) == "" {
+				continue
+			}
+			if key := normalizeDepName(opt.InstallCommand()); key != "" && !slices.Contains(cmdOwners[key], app.Name) {
+				cmdOwners[key] = append(cmdOwners[key], app.Name)
+			}
+		}
+	}
+
+	outAdj := make(map[string][]string, len(apps))
+	inAdj := make(map[string][]string, len(apps))
+	appDepKeys := make(map[string][]string, len(apps))
+	for _, app := range apps {
+		var depKeys []string
+		for _, opt := range app.Install {
+			if strings.TrimSpace(opt.Provider) == "" {
+				continue
+			}
 			resolved := app.ResolvedOption(opt)
-			for _, osFamily := range optionOSFamilies(opt) {
-				for _, dependency := range resolved.DependsOn {
-					target, ok := aliases[osFamily][strings.ToLower(strings.TrimSpace(dependency))]
-					if !ok || target == app.Name {
-						continue
+			for _, dep := range resolved.DependsOn {
+				key := normalizeDepName(dep)
+				if key == "" {
+					continue
+				}
+				if !slices.Contains(depKeys, key) {
+					depKeys = append(depKeys, key)
+				}
+				if target, ok := nameOwner[key]; ok {
+					if target != app.Name && !slices.Contains(outAdj[app.Name], target) {
+						outAdj[app.Name] = append(outAdj[app.Name], target)
+						inAdj[target] = append(inAdj[target], app.Name)
 					}
-					if graphs[osFamily] == nil {
-						graphs[osFamily] = map[string][]string{}
+					continue
+				}
+				for _, target := range cmdOwners[key] {
+					if target != app.Name && !slices.Contains(outAdj[app.Name], target) {
+						outAdj[app.Name] = append(outAdj[app.Name], target)
+						inAdj[target] = append(inAdj[target], app.Name)
 					}
-					if !slices.Contains(graphs[osFamily][app.Name], target) {
-						graphs[osFamily][app.Name] = append(graphs[osFamily][app.Name], target)
-					}
+				}
+			}
+		}
+		if len(depKeys) > 0 {
+			appDepKeys[app.Name] = depKeys
+		}
+	}
+
+	remaining := pruneAcyclicNodes(apps, outAdj, inAdj)
+	if len(remaining) == 0 {
+		return nil
+	}
+
+	// Keep catalog order over remaining apps plus any app their dependency
+	// names can refer to, since catalog order decides alias ties.
+	relevantSet := make(map[string]bool, len(remaining))
+	for name := range remaining {
+		relevantSet[name] = true
+		for _, key := range appDepKeys[name] {
+			if target, ok := nameOwner[key]; ok {
+				relevantSet[target] = true
+			} else {
+				for _, owner := range cmdOwners[key] {
+					relevantSet[owner] = true
 				}
 			}
 		}
 	}
 
+	remainingApps := make([]types.CrossPlatformApp, 0, len(remaining))
+	relevantApps := make([]types.CrossPlatformApp, 0, len(relevantSet))
+	var relevantOpts []types.InstallOption
+	for _, app := range apps {
+		if relevantSet[app.Name] {
+			relevantApps = append(relevantApps, app)
+			relevantOpts = append(relevantOpts, app.Install...)
+		}
+		if remaining[app.Name] {
+			remainingApps = append(remainingApps, app)
+		}
+	}
+
 	seenCycles := map[string]bool{}
-	for _, osFamily := range sortedKeys(graphs) {
-		for _, cycle := range findCycles(graphs[osFamily]) {
+	var errs []ValidationError
+	for _, host := range representativeHosts(relevantOpts) {
+		aliases := types.DependencyAliasesForHost(relevantApps, host.goos, host.detected)
+		graph := make(map[string][]string, len(remainingApps))
+		for _, app := range remainingApps {
+			for _, opt := range app.SelectableOptionsForHost(host.goos, host.detected) {
+				for _, dep := range opt.DependsOn {
+					target, ok := aliases[normalizeDepName(dep)]
+					if !ok || target == app.Name {
+						continue
+					}
+					if !slices.Contains(graph[app.Name], target) {
+						graph[app.Name] = append(graph[app.Name], target)
+					}
+				}
+			}
+		}
+		for _, cycle := range findCycles(graph) {
 			key := canonicalCycle(cycle)
 			if seenCycles[key] {
 				continue
 			}
 			seenCycles[key] = true
 			errs = append(errs, ValidationError{
-				File: cycle[0], Field: osFamily + ".depends_on",
+				File:    cycle[0],
+				Field:   host.goos + ".depends_on",
 				Message: "dependency cycle: " + strings.Join(cycle, " -> ") + "; remove a dependency edge or choose a definition without this cycle",
 			})
 		}
 	}
 	return errs
+}
+
+func pruneAcyclicNodes(apps []types.CrossPlatformApp, outAdj, inAdj map[string][]string) map[string]bool {
+	outDeg := make(map[string]int, len(apps))
+	inDeg := make(map[string]int, len(apps))
+	removed := make(map[string]bool, len(apps))
+	var queue []string
+	for _, app := range apps {
+		outDeg[app.Name] = len(outAdj[app.Name])
+		inDeg[app.Name] = len(inAdj[app.Name])
+		if outDeg[app.Name] == 0 || inDeg[app.Name] == 0 {
+			removed[app.Name] = true
+			queue = append(queue, app.Name)
+		}
+	}
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		for _, v := range outAdj[u] {
+			if removed[v] {
+				continue
+			}
+			inDeg[v]--
+			if inDeg[v] == 0 {
+				removed[v] = true
+				queue = append(queue, v)
+			}
+		}
+		for _, w := range inAdj[u] {
+			if removed[w] {
+				continue
+			}
+			outDeg[w]--
+			if outDeg[w] == 0 {
+				removed[w] = true
+				queue = append(queue, w)
+			}
+		}
+	}
+	remaining := make(map[string]bool)
+	for _, app := range apps {
+		if !removed[app.Name] {
+			remaining[app.Name] = true
+		}
+	}
+	return remaining
 }
 
 // findCycles returns each distinct dependency cycle once, as a path that
