@@ -429,7 +429,10 @@ applications:
 A file chosen with `--config` or `DEVEX_CONFIG` must include an `applications`
 list unless you select apps by name or `--categories`, or install a
 `--template`; otherwise `install`, `update`, and `upgrade` fail before
-installing or updating any packages (`applications: []` selects nothing).
+installing or updating any packages (`applications: []` selects nothing). In
+the standard config file, `applications` is optional, but an `applications:`
+key with no value fails under the same conditions; remove the key to use the
+catalog defaults.
 
 Explicit app arguments select from known apps and inline definitions; categories
 use `--categories`. `--dry-run` previews the selection. Installation continues
