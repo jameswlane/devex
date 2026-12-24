@@ -111,3 +111,8 @@ Set `GITHUB_TOKEN` optionally to raise the GitHub API rate limit. The token is s
 only to API requests and is never forwarded to release asset downloads. Explicit
 checks and updates return actionable connection and rate-limit errors; background
 notifications remain silent on failure.
+
+Releases up to `v0.91.25` fail with `release download returned HTTP 422` when
+looking up the newest release. To upgrade past that once, pin a newer tag from
+https://github.com/jameswlane/devex/releases/latest with
+`devex self-update --version vX.Y.Z`, or run the install script again.

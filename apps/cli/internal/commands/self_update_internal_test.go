@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -88,7 +89,12 @@ var _ = Describe("Self-update command", func() {
 		output.Reset()
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer GinkgoRecover()
-			_ = json.NewEncoder(w).Encode([]selfupdate.Release{{Tag: "v0.3.3", URL: "https://example.test/notes"}})
+			release := selfupdate.Release{Tag: "v0.3.3", URL: "https://example.test/notes"}
+			if strings.HasSuffix(r.URL.Path, "/releases/latest") {
+				_ = json.NewEncoder(w).Encode(release)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]selfupdate.Release{release})
 		}))
 		DeferCleanup(server.Close)
 		binary = filepath.Join(GinkgoT().TempDir(), "devex")

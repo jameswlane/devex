@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ var _ = Describe("Self update", func() {
 	var server *httptest.Server
 	var client *selfupdate.Client
 	var releases []selfupdate.Release
+	var latestRelease *selfupdate.Release
 	var assets map[string][]byte
 	var requests atomic.Int32
 	var status int
@@ -37,6 +39,7 @@ var _ = Describe("Self update", func() {
 		requests.Store(0)
 		status = http.StatusOK
 		token.Store("")
+		latestRelease = nil
 		releases = []selfupdate.Release{{Tag: "packages/tool-shell/v99.0.0"}, {Tag: "v0.3.2"}, {Tag: "v0.3.3"}, {Tag: "v0.4.0-rc.1", Prerelease: true}, {Tag: "v9.0.0", Draft: true}}
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer GinkgoRecover()
@@ -48,6 +51,24 @@ var _ = Describe("Self update", func() {
 			if strings.HasPrefix(r.URL.Path, "/repos/") {
 				token.Store(r.Header.Get("Authorization"))
 				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(r.URL.Path, "/releases/latest") {
+					if latestRelease != nil {
+						_ = json.NewEncoder(w).Encode(*latestRelease)
+						return
+					}
+					var best selfupdate.Release
+					for _, release := range releases {
+						if !release.Draft && !release.Prerelease && strings.HasPrefix(release.Tag, "v") && !strings.Contains(release.Tag, "-") && (best.Tag == "" || selfupdate.Newer(release.Tag, best.Tag)) {
+							best = release
+						}
+					}
+					if best.Tag == "" {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(best)
+					return
+				}
 				if strings.Contains(r.URL.Path, "/tags/") {
 					tag := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 					for _, release := range releases {
@@ -59,11 +80,21 @@ var _ = Describe("Self update", func() {
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
-				if r.URL.Query().Get("page") != "1" {
+				page, err := strconv.Atoi(r.URL.Query().Get("page"))
+				if err != nil || page < 1 {
+					page = 1
+				}
+				if page > 10 {
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					return
+				}
+				start := (page - 1) * 100
+				if start >= len(releases) {
 					_ = json.NewEncoder(w).Encode([]selfupdate.Release{})
 					return
 				}
-				_ = json.NewEncoder(w).Encode(releases)
+				end := min(start+100, len(releases))
+				_ = json.NewEncoder(w).Encode(releases[start:end])
 				return
 			}
 			Expect(r.Header.Get("Authorization")).To(BeEmpty())
@@ -122,7 +153,36 @@ var _ = Describe("Self update", func() {
 		_, err = client.Find(context.Background(), "packages/tool-shell/v99.0.0", true)
 		Expect(err).To(HaveOccurred())
 	})
-	It("paginates through plugin releases", func() {
+	It("finds the newest stable CLI release and notifies in one request past 1,000 releases", func() {
+		releases = make([]selfupdate.Release, 1050)
+		for i := range releases {
+			releases[i].Tag = "packages/plugin/v1.0.0"
+		}
+		releases[0].Tag = "v0.3.3"
+		release, err := client.Find(context.Background(), "", false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(release.Tag).To(Equal("v0.3.3"))
+		Expect(requests.Load()).To(Equal(int32(1)))
+
+		requests.Store(0)
+		msg := selfupdate.CheckNotification(context.Background(), client, "0.3.2", GinkgoT().TempDir(), time.Now())
+		Expect(msg).To(ContainSubstring("DevEx 0.3.3 is available (you have 0.3.2)"))
+		Expect(requests.Load()).To(Equal(int32(1)))
+	})
+	It("bounds prerelease listing to ten pages and returns the highest prerelease", func() {
+		releases = make([]selfupdate.Release, 1000)
+		for i := range releases {
+			releases[i].Tag = "packages/plugin/v1.0.0"
+		}
+		releases[0] = selfupdate.Release{Tag: "v0.3.3"}
+		releases[999] = selfupdate.Release{Tag: "v0.4.0-rc.1", Prerelease: true}
+		release, err := client.Find(context.Background(), "", true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(release.Tag).To(Equal("v0.4.0-rc.1"))
+		Expect(requests.Load()).To(Equal(int32(10)))
+	})
+	It("falls back to paginated listing when latest is a plugin release", func() {
+		latestRelease = &selfupdate.Release{Tag: "packages/plugin/v1.0.0"}
 		releases = make([]selfupdate.Release, 100)
 		for i := range releases {
 			releases[i].Tag = "packages/plugin/v1.0.0"
@@ -131,7 +191,7 @@ var _ = Describe("Self update", func() {
 		release, err := client.Find(context.Background(), "", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(release.Tag).To(Equal("v0.3.3"))
-		Expect(requests.Load()).To(Equal(int32(2)))
+		Expect(requests.Load()).To(Equal(int32(3)))
 	})
 	DescribeTable("compares release versions", func(latest, current string, newer bool) { Expect(selfupdate.Newer(latest, current)).To(Equal(newer)) },
 		Entry("newer", "v0.3.3", "0.3.2", true), Entry("same", "v0.3.3", "0.3.3", false), Entry("older", "v0.3.2", "0.3.3", false), Entry("dev", "v0.3.3", "dev", false))
