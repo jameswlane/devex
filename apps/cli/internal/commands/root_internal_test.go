@@ -236,3 +236,31 @@ var _ = Describe("Root platform support help", func() {
 		Entry("help command", []string{"help"}),
 	)
 })
+
+var _ = Describe("Root flag validation before config load", func() {
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		malformed := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		Expect(os.WriteFile(malformed, []byte(":\n\tinvalid: [yaml\n"), 0600)).To(Succeed())
+		GinkgoT().Setenv("DEVEX_CONFIG", malformed)
+	})
+
+	DescribeTable("reports flag validation errors before loading configuration",
+		func(args []string, wantErr string) {
+			var output bytes.Buffer
+			cmd := NewRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{})
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			cmd.SetArgs(args)
+			Expect(cmd.Execute()).To(MatchError(ContainSubstring(wantErr)))
+		},
+		Entry("mutually exclusive flags on self-update",
+			[]string{"self-update", "--rollback", "--check"},
+			"if any flags in the group [rollback check] are set none of the others can be"),
+		Entry("missing required flag on template custom update",
+			[]string{"template", "custom", "update", "foo"},
+			`required flag(s) "version" not set`),
+	)
+})
