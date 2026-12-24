@@ -5,6 +5,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -238,5 +239,242 @@ var _ = Describe("Application graph validation", func() {
 		zzz := linuxApp("Zzz First", "apt", "pkgx", "pkgx")
 
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{aaa, zzz})).To(BeEmpty())
+	})
+
+	It("does not report a false cycle across disjoint distributions (#1205)", func() {
+		aaa := types.CrossPlatformApp{
+			Name:      "Aaa Fedora",
+			DependsOn: []string{"Zzz Debian"},
+			Install: []types.InstallOption{{
+				Provider:  "dnf",
+				Platforms: []string{"fedora"},
+				Config:    map[string]any{"packages": []string{"pkgx"}},
+			}},
+		}
+		zzz := types.CrossPlatformApp{
+			Name:      "Zzz Debian",
+			DependsOn: []string{"pkgx"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian"},
+				Config:    map[string]any{"packages": []string{"pkgx"}},
+			}},
+		}
+
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{aaa, zzz})).To(BeEmpty())
+	})
+
+	It("reports a real debian cycle even when a fedora app sharing the package is listed first (#1205)", func() {
+		fedoraFirst := types.CrossPlatformApp{
+			Name: "Fedora First",
+			Install: []types.InstallOption{{
+				Provider:  "dnf",
+				Platforms: []string{"fedora"},
+				Config:    map[string]any{"packages": []string{"pkgx"}},
+			}},
+		}
+		debianA := types.CrossPlatformApp{
+			Name:      "Debian A",
+			DependsOn: []string{"Debian B"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian"},
+				Config:    map[string]any{"packages": []string{"pkgx"}},
+			}},
+		}
+		debianB := types.CrossPlatformApp{
+			Name:      "Debian B",
+			DependsOn: []string{"pkgx"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian"},
+				Config:    map[string]any{"packages": []string{"pkgb"}},
+			}},
+		}
+
+		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{fedoraFirst, debianA, debianB})
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Field).To(Equal("linux.depends_on"))
+		Expect(errs[0].Message).To(And(
+			ContainSubstring("dependency cycle:"),
+			ContainSubstring("Debian A"),
+			ContainSubstring("Debian B"),
+		))
+	})
+
+	It("reports a real macos/arm64 cycle when an amd64 app claims the package on amd64 (#1205)", func() {
+		a := types.CrossPlatformApp{
+			Name:      "A",
+			DependsOn: []string{"M"},
+			Install: []types.InstallOption{
+				{Provider: "brew", Platforms: []string{"macos/arm64"}, Config: map[string]any{"packages": []string{"a"}}},
+				{ID: "alt", Provider: "brew", Platforms: []string{"macos/arm64"}, Config: map[string]any{"packages": []string{"pkgx"}}},
+			},
+		}
+		b := types.CrossPlatformApp{
+			Name: "B",
+			Install: []types.InstallOption{{
+				Provider:  "brew",
+				Platforms: []string{"macos/amd64"},
+				Config:    map[string]any{"packages": []string{"pkgx"}},
+			}},
+		}
+		m := types.CrossPlatformApp{
+			Name:      "M",
+			DependsOn: []string{"pkgx"},
+			Install: []types.InstallOption{{
+				Provider:  "brew",
+				Platforms: []string{"macos"},
+				Config:    map[string]any{"packages": []string{"m"}},
+			}},
+		}
+
+		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b, m})
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Field).To(Equal("macos.depends_on"))
+		Expect(errs[0].Message).To(And(
+			ContainSubstring("dependency cycle:"),
+			ContainSubstring("A"),
+			ContainSubstring("M"),
+		))
+	})
+
+	It("does not treat debian@>=12 listed after debian@>=10 as the default for its package (#1205)", func() {
+		early := types.CrossPlatformApp{
+			Name: "Early",
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"debian@>=10"}, Config: map[string]any{"packages": []string{"early-pkg"}}},
+				{ID: "alt", Provider: "apt", Platforms: []string{"debian@>=12"}, Config: map[string]any{"packages": []string{"pkgx"}}},
+			},
+		}
+		target := types.CrossPlatformApp{
+			Name:      "Target",
+			DependsOn: []string{"Mid"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian@>=12"},
+				Config:    map[string]any{"packages": []string{"pkgx"}},
+			}},
+		}
+		mid := types.CrossPlatformApp{
+			Name:      "Mid",
+			DependsOn: []string{"pkgx"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian@>=12"},
+				Config:    map[string]any{"packages": []string{"mid-pkg"}},
+			}},
+		}
+
+		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{early, target, mid})
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Field).To(Equal("linux.depends_on"))
+		Expect(errs[0].Message).To(And(
+			ContainSubstring("dependency cycle:"),
+			ContainSubstring("Target"),
+			ContainSubstring("Mid"),
+		))
+	})
+
+	It("does not report a cycle across disjoint version ranges (#1205)", func() {
+		oldApp := types.CrossPlatformApp{
+			Name:      "Old Debian",
+			DependsOn: []string{"New Debian"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian@<12"},
+				Config:    map[string]any{"packages": []string{"old-pkg"}},
+			}},
+		}
+		newApp := types.CrossPlatformApp{
+			Name:      "New Debian",
+			DependsOn: []string{"Old Debian"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian@>=12"},
+				Config:    map[string]any{"packages": []string{"new-pkg"}},
+			}},
+		}
+
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{oldApp, newApp})).To(BeEmpty())
+	})
+
+	It("reports a cycle between an ubuntu option and a debian option through ID_LIKE (#1205)", func() {
+		ubuntuApp := types.CrossPlatformApp{
+			Name:      "Ubuntu App",
+			DependsOn: []string{"Debian App"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"ubuntu"},
+				Config:    map[string]any{"packages": []string{"u-pkg"}},
+			}},
+		}
+		debianApp := types.CrossPlatformApp{
+			Name:      "Debian App",
+			DependsOn: []string{"Ubuntu App"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"debian"},
+				Config:    map[string]any{"packages": []string{"d-pkg"}},
+			}},
+		}
+
+		errs := config.ValidateApplicationGraph([]types.CrossPlatformApp{ubuntuApp, debianApp})
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Field).To(Equal("linux.depends_on"))
+		Expect(errs[0].Message).To(And(
+			ContainSubstring("dependency cycle:"),
+			ContainSubstring("Ubuntu App"),
+			ContainSubstring("Debian App"),
+		))
+	})
+
+	It("ignores edges from a debian option shadowed by the same app's same-id ubuntu option (#1205)", func() {
+		shadowed := types.CrossPlatformApp{
+			Name: "Shadowed",
+			Install: []types.InstallOption{
+				{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"Ubuntu Only"},
+					Config:    map[string]any{"packages": []string{"s-pkg"}},
+				},
+				{
+					Provider:  "apt",
+					Platforms: []string{"ubuntu"},
+					Config:    map[string]any{"packages": []string{"s-pkg"}},
+				},
+			},
+		}
+		ubuntuOnly := types.CrossPlatformApp{
+			Name:      "Ubuntu Only",
+			DependsOn: []string{"Shadowed"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"ubuntu"},
+				Config:    map[string]any{"packages": []string{"u-pkg"}},
+			}},
+		}
+
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{shadowed, ubuntuOnly})).To(BeEmpty())
+	})
+
+	It("uses the ID_LIKE of the matching release when it differs between releases (#1205)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "arch"}))
+		pair := func(a, b string) []types.CrossPlatformApp {
+			app := func(name, dependency, target string) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: name, DependsOn: []string{dependency}, Install: []types.InstallOption{{
+					Provider: "apt", Platforms: []string{target}, Config: map[string]any{"packages": []string{name + "-pkg"}},
+				}}}
+			}
+			return []types.CrossPlatformApp{app("A", "B", a), app("B", "A", b)}
+		}
+		for _, shared := range [][2]string{{"linuxmint@>=21", "ubuntu"}, {"linuxmint@6", "debian"}, {"sles@>=16", "opensuse"}, {"amzn@2", "rhel"}, {"ubuntu@>=20.04,<21.10", "linuxmint"}} {
+			Expect(config.ValidateApplicationGraph(pair(shared[0], shared[1]))).To(HaveLen(1), "%v", shared)
+		}
+		for _, disjoint := range [][2]string{{"linuxmint@6", "ubuntu"}, {"sles@<16", "opensuse"}, {"amzn@>=2023", "rhel"}, {"amzn@>2018.03", "rhel"}} {
+			Expect(config.ValidateApplicationGraph(pair(disjoint[0], disjoint[1]))).To(BeEmpty(), "%v", disjoint)
+		}
 	})
 })

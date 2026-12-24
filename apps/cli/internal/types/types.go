@@ -556,6 +556,26 @@ func (app CrossPlatformApp) SelectedOptionForPlatform(goos string, detected plat
 	return app.ResolvedOption(raw), true
 }
 
+// SelectableOptionsForHost returns the resolved install options selectable on
+// (goos, detected): for each distinct option id (case-insensitive), the option
+// selectRawOption picks for that id, in catalog order.
+func (app CrossPlatformApp) SelectableOptionsForHost(goos string, detected platform.DetectionResult) []InstallOption {
+	var out []InstallOption
+	seen := make(map[string]bool, len(app.Install))
+	for _, opt := range app.Install {
+		id := opt.OptionID()
+		key := strings.ToLower(id)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if chosen, ok := app.selectRawOption(goos, detected, id); ok {
+			out = append(out, app.ResolvedOption(chosen))
+		}
+	}
+	return out
+}
+
 // IsSupported reports whether the application has an install option matching
 // the current platform.
 func (app CrossPlatformApp) IsSupported() bool {

@@ -223,6 +223,78 @@ install:
 		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Category", config.CategoryDependencyCycle)))
 	})
 
+	It("emits native-package info when the only app installing the name is on another OS or distribution (#1205)", func() {
+		settings.ApplicationOverrides = []types.CrossPlatformApp{
+			{
+				Name:      "Debian Tool",
+				DependsOn: []string{"mac-only-pkg"},
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					DependsOn: []string{"fedora-only-pkg"},
+					Config:    map[string]any{"packages": []string{"debian-tool"}},
+				}},
+			},
+			{
+				Name: "Mac Provider",
+				Install: []types.InstallOption{{
+					Provider:  "brew",
+					Platforms: []string{"macos"},
+					Config:    map[string]any{"packages": []string{"mac-only-pkg"}},
+				}},
+			},
+			{
+				Name: "Fedora Provider",
+				Install: []types.InstallOption{{
+					Provider:  "dnf",
+					Platforms: []string{"fedora"},
+					Config:    map[string]any{"packages": []string{"fedora-only-pkg"}},
+				}},
+			},
+			{
+				Name: "Ubuntu Tool",
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"ubuntu"},
+					DependsOn: []string{"debian-shared-pkg"},
+					Config:    map[string]any{"packages": []string{"ubuntu-tool"}},
+				}},
+			},
+			{
+				Name: "Debian Provider",
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"debian"},
+					Config:    map[string]any{"packages": []string{"debian-shared-pkg"}},
+				}},
+			},
+		}
+
+		result, err := config.ValidateConfig(context.Background(), settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+		Expect(result.Diagnostics).To(ContainElements(
+			And(
+				HaveField("Category", config.CategoryDependencyNative),
+				HaveField("Severity", config.SeverityInfo),
+				HaveField("File", "Debian Tool"),
+				HaveField("Field", "depends_on[0]"),
+				HaveField("Message", ContainSubstring(`"mac-only-pkg"`)),
+			),
+			And(
+				HaveField("Category", config.CategoryDependencyNative),
+				HaveField("Severity", config.SeverityInfo),
+				HaveField("File", "Debian Tool"),
+				HaveField("Field", "install[0].depends_on[0]"),
+				HaveField("Message", ContainSubstring(`"fedora-only-pkg"`)),
+			),
+		))
+		Expect(result.Diagnostics).NotTo(ContainElement(And(
+			HaveField("Category", config.CategoryDependencyNative),
+			HaveField("Message", ContainSubstring(`"debian-shared-pkg"`)),
+		)))
+	})
+
 	It("rejects removed v1 catalog keys as errors even in local non-strict validation", func() {
 		for _, sample := range []struct {
 			name  string

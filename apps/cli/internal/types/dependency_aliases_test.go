@@ -1,6 +1,7 @@
 package types_test
 
 import (
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -116,8 +117,8 @@ var _ = Describe("DependencyAliases (#810)", func() {
 	})
 })
 
-var _ = Describe("DependencyAliasesForOS (#1174)", func() {
-	It("prefers distro-specific and architecture-specific defaults over shadowed options and isolates OS families", func() {
+var _ = Describe("DependencyAliasesForHost (#1205)", func() {
+	It("prefers host-specific defaults over shadowed options and isolates OS, distro, arch, and version (#1205)", func() {
 		shadowed := types.CrossPlatformApp{
 			Name: "Early Shadowed",
 			Install: []types.InstallOption{
@@ -151,17 +152,61 @@ var _ = Describe("DependencyAliasesForOS (#1174)", func() {
 
 		apps := []types.CrossPlatformApp{shadowed, distroDefault, archDefault, crossApp}
 
-		linuxAliases := types.DependencyAliasesForOS(apps, "linux")
-		Expect(linuxAliases["pkgx"]).To(Equal("Distro Default"))
-		Expect(linuxAliases["a-amd64"]).To(Equal("Arch Default"))
-		Expect(linuxAliases["archpkg"]).To(Equal("Arch Default"))
-		// Arch Default lists linux-pkg too, but linux/arm64 always wins over it.
-		Expect(linuxAliases["linux-pkg"]).To(Equal("Cross App"))
-		Expect(linuxAliases).NotTo(HaveKey("macos-pkg"))
+		debianArm64 := platform.DetectionResult{OS: "linux", Distribution: "debian", Version: "12", Architecture: "arm64", Libc: platform.LibcGlibc}
+		debianAliases := types.DependencyAliasesForHost(apps, "linux", debianArm64)
+		Expect(debianAliases["pkgx"]).To(Equal("Distro Default"))
+		Expect(debianAliases["archpkg"]).To(Equal("Arch Default"))
+		Expect(debianAliases["linux-pkg"]).To(Equal("Cross App"))
+		Expect(debianAliases).NotTo(HaveKey("a-amd64"))
+		Expect(debianAliases).NotTo(HaveKey("macos-pkg"))
 
-		macosAliases := types.DependencyAliasesForOS(apps, "macos")
+		fedoraAmd64 := platform.DetectionResult{OS: "linux", Distribution: "fedora", Version: "42", Architecture: "amd64", Libc: platform.LibcGlibc}
+		fedoraAliases := types.DependencyAliasesForHost(apps, "linux", fedoraAmd64)
+		Expect(fedoraAliases["pkgx"]).To(Equal("Early Shadowed"))
+		Expect(fedoraAliases["a-amd64"]).To(Equal("Arch Default"))
+		Expect(fedoraAliases["archpkg"]).To(Equal("Early Shadowed"))
+		Expect(fedoraAliases["linux-pkg"]).To(Equal("Cross App"))
+		Expect(fedoraAliases).NotTo(HaveKey("macos-pkg"))
+
+		ubuntuArm64 := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "arm64", Libc: platform.LibcGlibc}
+		ubuntuAliases := types.DependencyAliasesForHost(apps, "linux", ubuntuArm64)
+		Expect(ubuntuAliases["pkgx"]).To(Equal("Distro Default"))
+
+		macosArm64 := platform.DetectionResult{OS: "macos", Architecture: "arm64"}
+		macosAliases := types.DependencyAliasesForHost(apps, "macos", macosArm64)
 		Expect(macosAliases["macos-pkg"]).To(Equal("Cross App"))
 		Expect(macosAliases).NotTo(HaveKey("linux-pkg"))
 		Expect(macosAliases).NotTo(HaveKey("pkgx"))
+	})
+
+	It("returns selectable options per option id without shadowed options (#1205)", func() {
+		app := types.CrossPlatformApp{
+			Name:      "Tool",
+			DependsOn: []string{"base-dep"},
+			Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"debian"}, DependsOn: []string{"debian-dep"}, Config: map[string]any{"packages": []string{"tool-deb"}}},
+				{Provider: "apt", Platforms: []string{"ubuntu"}, DependsOn: []string{"ubuntu-dep"}, Config: map[string]any{"packages": []string{"tool-ubu"}}},
+				{ID: "alt", Provider: "snap", Platforms: []string{"linux"}, DependsOn: []string{"snap-dep"}, Config: map[string]any{"packages": []string{"tool-snap"}}},
+				{ID: "mac", Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"tool-mac"}}},
+			},
+		}
+
+		ubuntu := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64", Libc: platform.LibcGlibc}
+		ubuntuOpts := app.SelectableOptionsForHost("linux", ubuntu)
+		Expect(ubuntuOpts).To(HaveLen(2))
+		Expect(ubuntuOpts[0].InstallCommand()).To(Equal("tool-ubu"))
+		Expect(ubuntuOpts[0].DependsOn).To(Equal([]string{"base-dep", "ubuntu-dep"}))
+		Expect(ubuntuOpts[1].InstallCommand()).To(Equal("tool-snap"))
+		Expect(ubuntuOpts[1].DependsOn).To(Equal([]string{"base-dep", "snap-dep"}))
+
+		debian := platform.DetectionResult{OS: "linux", Distribution: "debian", Version: "12", Architecture: "amd64", Libc: platform.LibcGlibc}
+		debianOpts := app.SelectableOptionsForHost("linux", debian)
+		Expect(debianOpts).To(HaveLen(2))
+		Expect(debianOpts[0].InstallCommand()).To(Equal("tool-deb"))
+		Expect(debianOpts[0].DependsOn).To(Equal([]string{"base-dep", "debian-dep"}))
+		Expect(debianOpts[1].InstallCommand()).To(Equal("tool-snap"))
+
+		windows := platform.DetectionResult{OS: "windows", Architecture: "amd64"}
+		Expect(app.SelectableOptionsForHost("windows", windows)).To(BeEmpty())
 	})
 })

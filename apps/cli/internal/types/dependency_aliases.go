@@ -3,6 +3,8 @@ package types
 import (
 	"slices"
 	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 )
 
 // DependencyAliases maps every name a dependency may use for a catalog app —
@@ -14,36 +16,14 @@ import (
 // selection, planning, scheduling, and batching must all resolve a dependency
 // name to the same application regardless of which channel was chosen.
 func DependencyAliases(apps []CrossPlatformApp) map[string]string {
-	return dependencyAliases(
-		apps,
-		func(app CrossPlatformApp) []InstallOption {
-			defaultApp := app
-			defaultApp.SelectedOptionID = ""
-			return []InstallOption{defaultApp.SelectedOption()}
-		},
-		func(opt InstallOption) bool { return opt.MatchesCurrentPlatform() },
-	)
+	return DependencyAliasesForHost(apps, catalogOS, currentCatalogPlatform())
 }
 
-// DependencyAliasesForOS maps every name a dependency may use for a catalog
-// app on osFamily ("linux", "macos", or "windows") to the app's canonical
-// Name, using the same key normalization and precedence as DependencyAliases:
-// app name first, then any option that is the default on some host of that
-// family, then any other option applying to that family. SelectedOptionID is
-// ignored.
-func DependencyAliasesForOS(apps []CrossPlatformApp, osFamily string) map[string]string {
-	return dependencyAliases(
-		apps,
-		func(app CrossPlatformApp) []InstallOption { return defaultOptionsForOS(app, osFamily) },
-		func(opt InstallOption) bool { return opt.AppliesToOS(osFamily) },
-	)
-}
-
-func dependencyAliases(
-	apps []CrossPlatformApp,
-	defaults func(CrossPlatformApp) []InstallOption,
-	other func(InstallOption) bool,
-) map[string]string {
+// DependencyAliasesForHost maps every name a dependency may use for a catalog
+// app on (goos, detected) to the app's canonical Name, in precedence order:
+// application name first, then each app's default option on that host, then
+// any other option matching that host. SelectedOptionID is ignored.
+func DependencyAliasesForHost(apps []CrossPlatformApp, goos string, detected platform.DetectionResult) map[string]string {
 	aliases := make(map[string]string, len(apps)*2)
 	add := func(raw, appName string) {
 		if key := strings.ToLower(strings.TrimSpace(raw)); key != "" {
@@ -58,60 +38,19 @@ func dependencyAliases(
 		}
 	}
 	for _, app := range apps {
-		for _, opt := range defaults(app) {
+		if opt, ok := app.selectRawOption(goos, detected, ""); ok {
 			add(opt.InstallCommand(), app.Name)
 		}
 	}
 	for _, app := range apps {
 		for _, opt := range app.Install {
-			if !other(opt) {
+			if !opt.MatchesHost(goos, detected) {
 				continue
 			}
 			add(opt.InstallCommand(), app.Name)
 		}
 	}
 	return aliases
-}
-
-// defaultOptionsForOS returns app's options that are the default on some host
-// of osFamily. Distributions can have different defaults: selection prefers an
-// exact distribution over "linux", and the first listed among equals.
-func defaultOptionsForOS(app CrossPlatformApp, osFamily string) []InstallOption {
-	var covered []PlatformSpec
-	var defaults []InstallOption
-	for _, opt := range app.Install {
-		if !opt.AppliesToOS(osFamily) {
-			continue
-		}
-		platforms := opt.Platforms
-		if len(platforms) == 0 {
-			platforms = []string{osFamily}
-		}
-		isDefault := false
-		for _, raw := range platforms {
-			spec, err := ParsePlatformSpec(raw)
-			if err != nil || spec.OSFamily() != osFamily {
-				continue
-			}
-			if !slices.ContainsFunc(covered, func(earlier PlatformSpec) bool { return earlier.covers(spec) }) {
-				covered = append(covered, spec)
-				isDefault = true
-			}
-		}
-		if isDefault {
-			defaults = append(defaults, opt)
-		}
-	}
-	return defaults
-}
-
-// covers reports whether every host that other matches also matches s, for
-// specs with the same target.
-func (s PlatformSpec) covers(other PlatformSpec) bool {
-	return s.Target == other.Target &&
-		(s.Version == "" || s.Version == other.Version) &&
-		(s.Arch == "" || s.Arch == other.Arch) &&
-		(s.Libc == "" || s.Libc == other.Libc)
 }
 
 // InRunDependencies maps each app to the apps in the run it depends on (app or

@@ -225,15 +225,49 @@ func fromValidationError(severity Severity, category Category, e ValidationError
 }
 
 func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[string]string) []Diagnostic {
-	known := map[string]bool{}
+	appNames := make(map[string]bool, len(apps))
+	cmdOptions := make(map[string][]types.InstallOption, len(apps))
 	for _, app := range apps {
-		known[strings.ToLower(app.Name)] = true
+		if key := normalizeDepName(app.Name); key != "" {
+			appNames[key] = true
+		}
 		for _, opt := range app.Install {
-			if cmd := opt.InstallCommand(); len(strings.Fields(cmd)) == 1 {
-				known[strings.ToLower(cmd)] = true
+			if strings.TrimSpace(opt.Provider) == "" {
+				continue
+			}
+			if key := normalizeDepName(opt.InstallCommand()); key != "" {
+				cmdOptions[key] = append(cmdOptions[key], opt)
 			}
 		}
 	}
+
+	resolvesOnAnyHost := func(dep string, depOpts []types.InstallOption) bool {
+		key := normalizeDepName(dep)
+		if appNames[key] {
+			return true
+		}
+		installers := cmdOptions[key]
+		if len(installers) == 0 || len(depOpts) == 0 {
+			return false
+		}
+		combined := make([]types.InstallOption, 0, len(depOpts)+len(installers))
+		combined = append(combined, depOpts...)
+		combined = append(combined, installers...)
+		for _, host := range representativeHosts(combined) {
+			if !slices.ContainsFunc(depOpts, func(opt types.InstallOption) bool {
+				return opt.MatchesHost(host.goos, host.detected)
+			}) {
+				continue
+			}
+			if slices.ContainsFunc(installers, func(opt types.InstallOption) bool {
+				return opt.MatchesHost(host.goos, host.detected)
+			}) {
+				return true
+			}
+		}
+		return false
+	}
+
 	var diagnostics []Diagnostic
 	for _, app := range apps {
 		file := sources[strings.ToLower(app.Name)]
@@ -241,7 +275,7 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 			file = app.Name
 		}
 		for i, dependency := range app.DependsOn {
-			if !known[strings.ToLower(dependency)] {
+			if !resolvesOnAnyHost(dependency, app.Install) {
 				diagnostics = append(diagnostics, Diagnostic{
 					Severity: SeverityInfo,
 					Category: CategoryDependencyNative,
@@ -253,8 +287,9 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 		}
 		for i, opt := range app.Install {
 			field := fmt.Sprintf("install[%d]", i)
+			depOpts := []types.InstallOption{opt}
 			for j, dependency := range opt.DependsOn {
-				if !known[strings.ToLower(dependency)] {
+				if !resolvesOnAnyHost(dependency, depOpts) {
 					diagnostics = append(diagnostics, Diagnostic{
 						Severity: SeverityInfo,
 						Category: CategoryDependencyNative,
