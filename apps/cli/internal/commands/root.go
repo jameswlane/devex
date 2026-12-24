@@ -89,6 +89,14 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 		Version:     version,
 		Annotations: map[string]string{catalogAnnotation: catalogRequired},
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			// Cobra checks required and grouped flags only after this hook, so
+			// checking here fails before configuration or plugins load.
+			if err := cmd.ValidateRequiredFlags(); err != nil {
+				return err
+			}
+			if err := cmd.ValidateFlagGroups(); err != nil {
+				return err
+			}
 			// Presentation routes must not initialize plugins or update checks.
 			if cmd.Name() == "help" || cmd.Name() == "completion" || cmd.Name() == "__complete" || cmd.Name() == "__completeNoDesc" {
 				return nil

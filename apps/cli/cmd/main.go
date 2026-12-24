@@ -412,8 +412,8 @@ func presentationCommand(args []string) bool {
 }
 
 // rejectedCommand identifies command lines Cobra will reject before execution
-// (unknown commands or flags, invalid arguments) so they fail without creating
-// logs or a datastore.
+// (unknown commands or flags, invalid arguments, conflicting or missing
+// required flags) so they fail without creating logs or a datastore.
 func rejectedCommand(args []string) bool {
 	return resolveStartupRoute(args).rejected()
 }
@@ -430,9 +430,10 @@ type startupRoute struct {
 	// path holds the command names below the root, such as [mcp serve].
 	path  []string
 	flags *pflag.FlagSet
-	// invalid is set when the command resolves but its flags do not parse or
-	// its arguments fail validation, as an unknown command fails the root's;
-	// flags is then empty and execution fails with Cobra's own error.
+	// invalid is set when the command resolves but its flags do not parse,
+	// its arguments fail validation (as an unknown command fails the root's),
+	// or required or grouped flags fail validation; flags is then empty and
+	// execution fails with Cobra's own error.
 	invalid bool
 	// completion is set for Cobra's hidden shell-completion commands, which
 	// Cobra adds only while executing.
@@ -482,10 +483,11 @@ func computeStartupRoute(args []string) startupRoute {
 		return rejected
 	}
 	route := startupRoute{resolved: true, path: path[1:], flags: cmd.Flags()}
-	// Validate positional arguments just as Cobra's execute does, after flag
-	// parsing and unless help or version was requested. For commands with
-	// DisableFlagParsing (such as plugin run), pass the unparsed rest slice so
-	// the command's own validator parses its flags.
+	// Validate positional arguments, required flags and flag groups just as
+	// Cobra's execute does, after flag parsing and unless help or version was
+	// requested. For commands with DisableFlagParsing (such as plugin run),
+	// pass the unparsed rest slice so the command's own validator parses its
+	// flags.
 	if !route.helpRequested() {
 		posArgs := cmd.Flags().Args()
 		if cmd.DisableFlagParsing {
@@ -494,12 +496,19 @@ func computeStartupRoute(args []string) startupRoute {
 		if err := cmd.ValidateArgs(posArgs); err != nil {
 			return rejected
 		}
+		if err := cmd.ValidateRequiredFlags(); err != nil {
+			return rejected
+		}
+		if err := cmd.ValidateFlagGroups(); err != nil {
+			return rejected
+		}
 	}
 	return route
 }
 
 // rejected reports whether Cobra will reject the command line before executing
-// it due to an unknown command, invalid flags or invalid positional arguments.
+// it due to an unknown command, invalid, conflicting or missing required flags,
+// or invalid positional arguments.
 func (r startupRoute) rejected() bool {
 	return !r.resolved || r.invalid
 }

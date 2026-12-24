@@ -24,6 +24,8 @@ var _ = Describe("Rejected command classification", func() {
 		Entry("unexpected positional arg on paths", []string{"paths", "extra"}, true),
 		Entry("unknown flag on plugin run", []string{"plugin", "run", "--bogus", "x", "y"}, true),
 		Entry("missing args on plugin run", []string{"plugin", "run"}, true),
+		Entry("conflicting flags on self-update", []string{"self-update", "--rollback", "--check"}, true),
+		Entry("missing required flag on template custom update", []string{"template", "custom", "update", "foo"}, true),
 		Entry("no args", nil, false),
 		Entry("valid install", []string{"install", "git"}, false),
 		Entry("help before unknown command", []string{"--help", "notacommand"}, false),
@@ -35,6 +37,9 @@ var _ = Describe("Rejected command classification", func() {
 		Entry("valid plugin run with plugin flag", []string{"plugin", "run", "tool-git", "status", "--plugin-flag"}, false),
 		Entry("plugin run help", []string{"plugin", "run", "--help"}, false),
 		Entry("install with explicit help=false", []string{"install", "git", "--help=false"}, false),
+		Entry("conflicting flags on self-update with help", []string{"self-update", "--rollback", "--check", "--help"}, false),
+		Entry("template custom update with required version", []string{"template", "custom", "update", "foo", "--version", "1.0.1"}, false),
+		Entry("single flag on self-update", []string{"self-update", "--rollback"}, false),
 	)
 })
 
@@ -57,6 +62,8 @@ var _ = Describe("Rejected command startup", func() {
 			{args: []string{"paths", "extra"}, wantErr: `unknown command "extra" for "devex paths"`},
 			{args: []string{"plugin", "run", "--bogus", "x", "y"}, wantErr: "unknown flag: --bogus"},
 			{args: []string{"plugin", "run"}, wantErr: "requires at least 2 arg(s)"},
+			{args: []string{"self-update", "--rollback", "--check"}, wantErr: "if any flags in the group [rollback check] are set none of the others can be"},
+			{args: []string{"template", "custom", "update", "foo"}, wantErr: `required flag(s) "version" not set`},
 		}
 
 		for _, tc := range cases {
