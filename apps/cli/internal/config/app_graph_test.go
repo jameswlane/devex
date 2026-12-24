@@ -547,22 +547,83 @@ var _ = Describe("Application graph validation", func() {
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{shadowed, ubuntuOnly})).To(BeEmpty())
 	})
 
+	cyclePair := func(a, b string) []types.CrossPlatformApp {
+		app := func(name, dependency, target string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, DependsOn: []string{dependency}, Install: []types.InstallOption{{
+				Provider: "script", Platforms: []string{target}, Config: map[string]any{"command": "true"},
+			}}}
+		}
+		return []types.CrossPlatformApp{app("A", "B", a), app("B", "A", b)}
+	}
+
 	It("uses the ID_LIKE of the matching release when it differs between releases (#1205)", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
-		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "arch"}))
-		pair := func(a, b string) []types.CrossPlatformApp {
-			app := func(name, dependency, target string) types.CrossPlatformApp {
-				return types.CrossPlatformApp{Name: name, DependsOn: []string{dependency}, Install: []types.InstallOption{{
-					Provider: "apt", Platforms: []string{target}, Config: map[string]any{"packages": []string{name + "-pkg"}},
-				}}}
-			}
-			return []types.CrossPlatformApp{app("A", "B", a), app("B", "A", b)}
-		}
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "arch", Architecture: "amd64"}))
 		for _, shared := range [][2]string{{"linuxmint@>=21", "ubuntu"}, {"linuxmint@6", "debian"}, {"sles@>=16", "opensuse"}, {"amzn@2", "rhel"}, {"ubuntu@>=20.04,<21.10", "linuxmint"}} {
-			Expect(config.ValidateApplicationGraph(pair(shared[0], shared[1]))).To(HaveLen(1), "%v", shared)
+			Expect(config.ValidateApplicationGraph(cyclePair(shared[0], shared[1]))).To(HaveLen(1), "%v", shared)
 		}
 		for _, disjoint := range [][2]string{{"linuxmint@6", "ubuntu"}, {"sles@<16", "opensuse"}, {"amzn@>=2023", "rhel"}, {"amzn@>2018.03", "rhel"}} {
-			Expect(config.ValidateApplicationGraph(pair(disjoint[0], disjoint[1]))).To(BeEmpty(), "%v", disjoint)
+			Expect(config.ValidateApplicationGraph(cyclePair(disjoint[0], disjoint[1]))).To(BeEmpty(), "%v", disjoint)
 		}
+	})
+
+	It("checks every OS, architecture, and published Linux release a platforms entry can name (#1230)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "arch", Architecture: "amd64"}))
+		for _, shared := range [][2]string{
+			{"windows/386", "windows/386"},
+			{"windows/arm", "windows"},
+			{"macos/386", "macos/386"},
+			{"freebsd", "freebsd"},
+			{"ubuntu", "linux@>=24.10"},
+			{"ubuntu", "debian@>=24.10"},
+			{"ubuntu", "linux@>=24.05,<24.11"},
+			{"rocky", "linux@>=9.3,<9.5"},
+			{"fedora", "linux@>=43,<44"},
+			{"nixos", "linux@>=24.10"},
+			{"sles", "linux@>=12,<13"},
+			{"ubuntu", "linux@16.04"},
+			{"alpine", "linux@3.22.1"},
+		} {
+			Expect(config.ValidateApplicationGraph(cyclePair(shared[0], shared[1]))).To(HaveLen(1), "%v", shared)
+		}
+		for _, disjoint := range [][2]string{
+			{"windows/386", "windows/amd64"},
+			{"ubuntu", "debian@>=11,<14"},
+			{"ubuntu", "linux@12"},
+			{"fedora", "linux@24.04"},
+			{"alpine", "linux@>=12"},
+			{"sles@<15", "suse"}, // SLES 12 has no ID_LIKE
+		} {
+			Expect(config.ValidateApplicationGraph(cyclePair(disjoint[0], disjoint[1]))).To(BeEmpty(), "%v", disjoint)
+		}
+	})
+
+	It("checks conflicts against published Linux releases without inventing impossible versions (#1230)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "arch", Architecture: "amd64"}))
+		conflictPair := func(a, b string) []types.CrossPlatformApp {
+			return []types.CrossPlatformApp{
+				{
+					Name:      "A",
+					Conflicts: []string{"B"},
+					Install: []types.InstallOption{{
+						Provider: "script", Platforms: []string{a}, Config: map[string]any{"command": "true"},
+					}},
+				},
+				{
+					Name: "B",
+					Install: []types.InstallOption{{
+						Provider: "script", Platforms: []string{b}, Config: map[string]any{"command": "true"},
+					}},
+				},
+			}
+		}
+		Expect(config.ValidateApplicationGraph(conflictPair("ubuntu", "linux@>=24.10"))).To(ConsistOf(And(
+			HaveField("File", "A"),
+			HaveField("Field", "conflicts[0]"),
+			HaveField("Message", ContainSubstring(`"A" conflicts with "B"`)),
+		)))
+		Expect(config.ValidateApplicationGraph(conflictPair("ubuntu", "linux@12"))).To(BeEmpty())
 	})
 })
