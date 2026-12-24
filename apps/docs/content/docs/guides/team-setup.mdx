@@ -384,7 +384,7 @@ install_methods:
 # Show the active policy and its SHA-256 digest
 devex policy show
 
-# The JSON plan reports a policy_denied error for anything the policy blocks
+# A dry run fails and reports what the policy blocks (policy_denied in JSON)
 devex install --config configs/roles/frontend.yaml --dry-run --format json --non-interactive
 ```
 

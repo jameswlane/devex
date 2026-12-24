@@ -395,6 +395,41 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 	return planSelection(ctx, selection)
 }
 
+// CheckOrgPolicy loads the active organization policy and validates every
+// selected application and referenced plugin settings block against it.
+func CheckOrgPolicy(ctx context.Context, selection SelectionResult) (*security.OrgPolicy, error) {
+	orgPolicy, err := security.LoadOrgPolicy(selection.Settings.HomeDir)
+	if err != nil {
+		return nil, &Error{Category: "policy_denied", Message: err.Error(), cause: err}
+	}
+	if orgPolicy == nil {
+		return nil, nil
+	}
+	var violations []string
+	checkedPluginSettings := map[string]bool{}
+	for _, app := range selection.Apps {
+		if err := ctx.Err(); err != nil {
+			return orgPolicy, APIError(err)
+		}
+		if err := orgPolicy.CheckApp(ctx, app); err != nil {
+			violations = append(violations, err.Error())
+		}
+		opt := app.SelectedOption()
+		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
+		if pluginName != "" && !checkedPluginSettings[pluginName] {
+			checkedPluginSettings[pluginName] = true
+			if err := orgPolicy.CheckPluginSettings(ctx, pluginName, effectiveSettingsForPlugin(selection.Settings.Plugins, pluginName)); err != nil {
+				violations = append(violations, err.Error())
+			}
+		}
+	}
+	if len(violations) > 0 {
+		err := fmt.Errorf("organization policy denied installation:\n%s", strings.Join(violations, "\n"))
+		return orgPolicy, &Error{Category: "policy_denied", Message: err.Error(), cause: err}
+	}
+	return orgPolicy, nil
+}
+
 // planSelection plans an existing selection. Selection reads host state
 // (binaries on PATH, tracked apps, the graphical session), so a caller that
 // also executes the selection plans it here instead of selecting again (#811).
@@ -408,14 +443,13 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 	if err := config.RequireValidConfig(ctx, s); err != nil {
 		return result, APIError(err)
 	}
-	orgPolicy, err := security.LoadOrgPolicy(s.HomeDir)
-	if err != nil {
-		return result, &Error{Category: "policy_denied", Message: err.Error(), cause: err}
-	}
+	orgPolicy, err := CheckOrgPolicy(ctx, selection)
 	if orgPolicy != nil {
 		result.OrganizationPolicy = &PolicyRef{Name: orgPolicy.Name, Version: orgPolicy.Version, Source: orgPolicy.Source, SHA256: orgPolicy.SHA256, ApprovalRequired: orgPolicy.ApprovalRequired()}
 	}
-	var violations []string
+	if err != nil {
+		return result, err
+	}
 	// The selection already holds every dependency that will install, so the
 	// plan orders only those; missing or present dependencies stay listed in
 	// each app's dependencies.
@@ -424,7 +458,6 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 		byName[normalizeInstallLookup(app.Name)] = app
 	}
 	visited := map[string]bool{}
-	checkedPluginSettings := map[string]bool{}
 	var visit func(types.CrossPlatformApp) error
 	visit = func(app types.CrossPlatformApp) error {
 		if err := ctx.Err(); err != nil {
@@ -435,18 +468,9 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 			return nil
 		}
 		visited[key] = true
-		if err := orgPolicy.CheckApp(ctx, app); err != nil {
-			violations = append(violations, err.Error())
-		}
 		opt := app.SelectedOption()
 		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
 		effectivePluginSettings := effectiveSettingsForPlugin(s.Plugins, pluginName)
-		if pluginName != "" && !checkedPluginSettings[pluginName] {
-			checkedPluginSettings[pluginName] = true
-			if err := orgPolicy.CheckPluginSettings(ctx, pluginName, effectivePluginSettings); err != nil {
-				violations = append(violations, err.Error())
-			}
-		}
 		deps := append([]string{}, opt.DependsOn...)
 		for _, name := range app.DependencyApps {
 			if dependency, ok := byName[normalizeInstallLookup(name)]; ok {
@@ -500,10 +524,6 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 		if err := visit(app); err != nil {
 			return result, APIError(err)
 		}
-	}
-	if len(violations) > 0 {
-		err := fmt.Errorf("organization policy denied installation:\n%s", strings.Join(violations, "\n"))
-		return result, &Error{Category: "policy_denied", Message: err.Error(), cause: err}
 	}
 	if len(apps) > 0 {
 		result.Warnings = append(result.Warnings, "Plugin effects and required privileges are unknown; no plugins or hooks were executed.")
