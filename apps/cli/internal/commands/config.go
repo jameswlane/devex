@@ -222,12 +222,14 @@ Checks for:
   • Unknown install methods (methods that are recognised but have no plugin
     yet, such as winget, are accepted; plugins don't need to be downloaded)
   • Dependency cycles between applications, with the cycle path
+  • Conflicts between applications that share a platform
   • File permissions and accessibility
 
 Exits non-zero when any error is found. With --format json, stdout is a JSON
-object {valid, errors, warnings, diagnostics[]} where each diagnostic has a
-stable category (file_missing, file_invalid_yaml, schema,
-install_method_unknown, dependency_cycle), file, field and message.
+object {valid, errors, warnings, infos, diagnostics[]} where each diagnostic
+has a severity, a stable category (file_missing, file_invalid_yaml, schema,
+install_method_unknown, dependency_cycle, application_conflict,
+dependency_native, plugin_schema, plugin_unvalidated), file, field and message.
 
 Examples:
   # Basic validation
@@ -735,14 +737,7 @@ func renderValidationTable(out io.Writer, configs []struct {
 	if len(graph) == 0 {
 		_, _ = fmt.Fprintf(out, "%s\n", green("✅ No unknown install methods, dependency cycles or conflicts"))
 	} else {
-		hasError := false
-		for _, d := range graph {
-			if d.Severity != agentapi.SeverityWarning {
-				hasError = true
-				break
-			}
-		}
-		if hasError {
+		if slices.ContainsFunc(graph, func(d agentapi.Diagnostic) bool { return d.Severity == agentapi.SeverityError }) {
 			_, _ = fmt.Fprintf(out, "%s\n", red(fmt.Sprintf("❌ %d problem(s)", len(graph))))
 		} else {
 			_, _ = fmt.Fprintf(out, "%s\n", yellow(fmt.Sprintf("⚠️ %d warning(s)", len(graph))))
