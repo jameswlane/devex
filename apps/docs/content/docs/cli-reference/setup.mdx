@@ -305,7 +305,7 @@ login shell as part of this opt-in.
 devex setup --dry-run
 ```
 
-If an active [organization policy](/docs/guides/security#organization-installation-policies) denies a planned application that is not already installed, `devex setup --dry-run` reports the denial and exits non-zero. On Windows, the prerequisite preflight also marks any missing prerequisite application denied by the policy as `Cannot` with the reason while listing the remaining prerequisites.
+If an active [organization policy](/docs/guides/security#organization-installation-policies) denies a planned application that is not already installed, `devex setup --dry-run` reports the denial and exits non-zero. When a non-interactive dry run uses an explicit `applications` list with `stack.vcs-host`, the listed applications and any missing Git host prerequisites are checked together, so all denials are listed before the application or Git host preview is printed. On Windows, the prerequisite preflight also marks any missing prerequisite application denied by the policy as `Cannot` with the reason while listing the remaining prerequisites.
 
 ## Configuration Integration
 
