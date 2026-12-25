@@ -209,31 +209,6 @@ func (tm *TemplateManager) GetTemplate(name string) (*Template, error) {
 	return nil, fmt.Errorf("template '%s' not found", name)
 }
 
-// SaveTemplate saves a template to the user templates directory
-func (tm *TemplateManager) SaveTemplate(template Template) error {
-	// Ensure user templates directory exists
-	if err := os.MkdirAll(tm.userTemplatesDir, 0750); err != nil {
-		return fmt.Errorf("failed to create templates directory: %w", err)
-	}
-
-	// Create filename from template name
-	filename := fmt.Sprintf("%s.yaml", strings.ToLower(strings.ReplaceAll(template.Metadata.Name, " ", "-")))
-	path := filepath.Join(tm.userTemplatesDir, filename)
-
-	// Marshal template to YAML
-	data, err := yaml.Marshal(template)
-	if err != nil {
-		return fmt.Errorf("failed to marshal template: %w", err)
-	}
-
-	// Write to file
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		return fmt.Errorf("failed to save template: %w", err)
-	}
-
-	return nil
-}
-
 // ValidateTemplate validates a template structure
 func (tm *TemplateManager) ValidateTemplate(template Template) error {
 	// Check required metadata
