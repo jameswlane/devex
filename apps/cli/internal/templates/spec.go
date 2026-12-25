@@ -624,38 +624,7 @@ func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error
 			}
 			continue
 		}
-		installCmd := opt.InstallCommand()
-		var packages, options []string
-		if opt.Provider != types.InstallMethodPlugin && len(opt.Packages()) > 0 {
-			packages = opt.Packages()
-			options = opt.Flags()
-			installCmd = ""
-		}
-		apps = append(apps, types.AppConfig{
-			BaseConfig: types.BaseConfig{
-				Name:        cross.Name,
-				Description: cross.Description,
-				Category:    cross.Category,
-			},
-			Default:            cross.Default,
-			Channel:            opt.OptionID(),
-			InstallMethod:      opt.Provider,
-			InstallCommand:     installCmd,
-			InstallScope:       opt.Scope,
-			SelfUpdating:       opt.SelfUpdating,
-			Packages:           packages,
-			Options:            options,
-			UninstallCommand:   opt.UninstallCommand(),
-			Dependencies:       opt.DependsOn,
-			PreInstall:         opt.Hooks.PreInstall,
-			PostInstall:        opt.Hooks.PostInstall,
-			ConfigFiles:        opt.ConfigFiles,
-			Themes:             opt.Themes,
-			ProviderConfig:     opt.Config,
-			CleanupFiles:       opt.CleanupFiles(),
-			Conflicts:          cross.Conflicts,
-			SystemRequirements: opt.SystemRequirements,
-		})
+		apps = append(apps, cross.ToLegacyAppConfig())
 	}
 	return apps, nil
 }

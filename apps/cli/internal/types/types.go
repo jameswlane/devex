@@ -24,28 +24,29 @@ type BaseConfig struct {
 
 // AppConfig defines the configuration for an application, including its installation method, dependencies, and optional post-install steps.
 type AppConfig struct {
-	Packages           []string `mapstructure:"packages" yaml:"packages,omitempty"`
-	Options            []string `mapstructure:"options" yaml:"options,omitempty"`
-	BaseConfig         `yaml:",inline" mapstructure:",squash"`
-	Default            bool               `mapstructure:"default" yaml:"default"`
-	Channel            string             `mapstructure:"channel" yaml:"channel,omitempty"`
-	InstallMethod      string             `mapstructure:"install_method" yaml:"install_method"`
-	InstallCommand     string             `mapstructure:"install_command" yaml:"install_command"`
-	InstallScope       string             `mapstructure:"install_scope" yaml:"install_scope,omitempty"`
-	SelfUpdating       bool               `mapstructure:"self_updating" yaml:"self_updating,omitempty"`
-	UninstallCommand   string             `mapstructure:"uninstall_command" yaml:"uninstall_command"`
-	Dependencies       []string           `mapstructure:"dependencies" yaml:"dependencies"`
-	SystemRequirements SystemRequirements `mapstructure:"system_requirements" yaml:"system_requirements,omitempty"`
-	PreInstall         []InstallCommand   `mapstructure:"pre_install" yaml:"pre_install"`
-	PostInstall        []InstallCommand   `mapstructure:"post_install" yaml:"post_install"`
-	ConfigFiles        []ConfigFile       `mapstructure:"config_files" yaml:"config_files"`
-	Themes             []Theme            `mapstructure:"themes" yaml:"themes"`
-	ProviderConfig     map[string]any     `mapstructure:"provider_config" yaml:"provider_config,omitempty" json:"provider_config,omitempty"`
-	CleanupFiles       []string           `mapstructure:"cleanup_files" yaml:"cleanup_files"`
-	Conflicts          []string           `mapstructure:"conflicts" yaml:"conflicts"`
-	DockerOptions      DockerOptions      `mapstructure:"docker_options" yaml:"docker_options"`
-	Symlink            string             `mapstructure:"symlink" yaml:"symlink"`
-	ShellUpdates       []string           `mapstructure:"shell_updates" yaml:"shell_updates"`
+	Packages             []string `mapstructure:"packages" yaml:"packages,omitempty"`
+	Options              []string `mapstructure:"options" yaml:"options,omitempty"`
+	BaseConfig           `yaml:",inline" mapstructure:",squash"`
+	Default              bool               `mapstructure:"default" yaml:"default"`
+	Channel              string             `mapstructure:"channel" yaml:"channel,omitempty"`
+	InstallMethod        string             `mapstructure:"install_method" yaml:"install_method"`
+	InstallCommand       string             `mapstructure:"install_command" yaml:"install_command"`
+	InstallScope         string             `mapstructure:"install_scope" yaml:"install_scope,omitempty"`
+	SelfUpdating         bool               `mapstructure:"self_updating" yaml:"self_updating,omitempty"`
+	UninstallCommand     string             `mapstructure:"uninstall_command" yaml:"uninstall_command"`
+	Dependencies         []string           `mapstructure:"dependencies" yaml:"dependencies"`
+	SandboxPrerequisites []string           `mapstructure:"sandbox_prerequisites" yaml:"sandbox_prerequisites,omitempty" json:"sandbox_prerequisites,omitempty"`
+	SystemRequirements   SystemRequirements `mapstructure:"system_requirements" yaml:"system_requirements,omitempty"`
+	PreInstall           []InstallCommand   `mapstructure:"pre_install" yaml:"pre_install"`
+	PostInstall          []InstallCommand   `mapstructure:"post_install" yaml:"post_install"`
+	ConfigFiles          []ConfigFile       `mapstructure:"config_files" yaml:"config_files"`
+	Themes               []Theme            `mapstructure:"themes" yaml:"themes"`
+	ProviderConfig       map[string]any     `mapstructure:"provider_config" yaml:"provider_config,omitempty" json:"provider_config,omitempty"`
+	CleanupFiles         []string           `mapstructure:"cleanup_files" yaml:"cleanup_files"`
+	Conflicts            []string           `mapstructure:"conflicts" yaml:"conflicts"`
+	DockerOptions        DockerOptions      `mapstructure:"docker_options" yaml:"docker_options"`
+	Symlink              string             `mapstructure:"symlink" yaml:"symlink"`
+	ShellUpdates         []string           `mapstructure:"shell_updates" yaml:"shell_updates"`
 }
 
 // DownloadURL returns the url field of the app's provider section.
@@ -708,24 +709,25 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 			Description: app.Description,
 			Category:    app.Category,
 		},
-		Default:            app.Default,
-		Channel:            opt.OptionID(),
-		InstallMethod:      opt.Provider,
-		InstallCommand:     installCommand,
-		InstallScope:       opt.Scope,
-		SelfUpdating:       opt.SelfUpdating,
-		Packages:           packages,
-		Options:            options,
-		UninstallCommand:   opt.UninstallCommand(),
-		Dependencies:       opt.DependsOn,
-		PreInstall:         opt.Hooks.PreInstall,
-		PostInstall:        opt.Hooks.PostInstall,
-		ConfigFiles:        opt.ConfigFiles,
-		Themes:             opt.Themes,
-		ProviderConfig:     cloneAnyMap(opt.Config),
-		CleanupFiles:       opt.CleanupFiles(),
-		Conflicts:          app.Conflicts,
-		SystemRequirements: opt.SystemRequirements,
+		Default:              app.Default,
+		Channel:              opt.OptionID(),
+		InstallMethod:        opt.Provider,
+		InstallCommand:       installCommand,
+		InstallScope:         opt.Scope,
+		SelfUpdating:         opt.SelfUpdating,
+		Packages:             packages,
+		Options:              options,
+		UninstallCommand:     opt.UninstallCommand(),
+		Dependencies:         opt.DependsOn,
+		SandboxPrerequisites: opt.SandboxPrerequisites,
+		PreInstall:           opt.Hooks.PreInstall,
+		PostInstall:          opt.Hooks.PostInstall,
+		ConfigFiles:          opt.ConfigFiles,
+		Themes:               opt.Themes,
+		ProviderConfig:       cloneAnyMap(opt.Config),
+		CleanupFiles:         opt.CleanupFiles(),
+		Conflicts:            app.Conflicts,
+		SystemRequirements:   opt.SystemRequirements,
 	}
 }
 

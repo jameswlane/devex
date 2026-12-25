@@ -128,7 +128,7 @@ func DependencyPresent(repo types.Repository, app types.CrossPlatformApp, declar
 	if presence.BinaryInstalled(opt) {
 		return true
 	}
-	for _, command := range dependencyCommands(app.Name, opt, declared) {
+	for _, command := range DependencyCommands(app.Name, opt, declared) {
 		if _, err := exec.LookPath(command); err == nil {
 			return true
 		}
@@ -136,11 +136,11 @@ func DependencyPresent(repo types.Repository, app types.CrossPlatformApp, declar
 	return false
 }
 
-// dependencyCommands returns the executable names an app most likely
+// DependencyCommands returns the executable names an app most likely
 // provides: its name (git, tmux, mise), its single-package install
 // command (gh for GitHub CLI), and the dependency name declared by the
 // dependent.
-func dependencyCommands(name string, opt types.InstallOption, declared string) []string {
+func DependencyCommands(name string, opt types.InstallOption, declared string) []string {
 	var commands []string
 	add := func(command string) {
 		command = strings.TrimSpace(command)

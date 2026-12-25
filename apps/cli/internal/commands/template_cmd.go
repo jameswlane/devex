@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
@@ -32,7 +34,7 @@ func newTemplatePlanner(manager *templates.TemplateManager, settings config.Cros
 	planner := templates.TemplatePlanner{
 		Manager:     manager,
 		AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
-		AppBinary:   func(name string) string { return catalogAppBinary(settings, name) },
+		AppBinaries: func(name, declared string) []string { return catalogAppBinaries(settings, name, declared) },
 		HasItemSchema: func(ctx context.Context, provider string) bool {
 			return installers.ProviderHasItemSchema(ctx, plugins.resolve(), provider)
 		},
@@ -45,19 +47,37 @@ func newTemplatePlanner(manager *templates.TemplateManager, settings config.Cros
 	return planner
 }
 
-// catalogAppBinary returns the verify binary of the catalog app name, as it
-// installs on this host, or "" when no app matches or it has none.
-func catalogAppBinary(settings config.CrossPlatformSettings, name string) string {
+// catalogAppBinaries returns the executable names that show the catalog app
+// name is already installed on this host (its installed_binary, verify.binary,
+// and agentapi.DependencyCommands), or nil when no app matches or it has no
+// install option on this host.
+func catalogAppBinaries(settings config.CrossPlatformSettings, name, declared string) []string {
 	resolved, err := settings.GetApplicationByName(name)
 	if err != nil || resolved == nil {
-		return ""
+		return nil
 	}
 	for _, app := range settings.GetAllApps() {
 		if app.Name == resolved.Name {
-			return app.SelectedOption().Verify.Binary
+			opt := app.SelectedOption()
+			if strings.TrimSpace(opt.Provider) == "" {
+				return nil
+			}
+			var binaries []string
+			add := func(cmd string) {
+				cmd = strings.TrimSpace(cmd)
+				if cmd != "" && !slices.Contains(binaries, cmd) {
+					binaries = append(binaries, cmd)
+				}
+			}
+			add(opt.InstalledBinary())
+			add(opt.Verify.Binary)
+			for _, cmd := range agentapi.DependencyCommands(app.Name, opt, declared) {
+				add(cmd)
+			}
+			return binaries
 		}
 	}
-	return ""
+	return nil
 }
 
 // NewTemplateCmd creates a new template command with versioning support
