@@ -240,7 +240,7 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 	}
 	resolvedSelected := make([]resolvedAgent, 0, len(selected))
 	for _, app := range selected {
-		resolved, chErr := m.resolvePlanApp(app, false)
+		resolved, chErr := m.resolvePlanApp(app)
 		resolvedSelected = append(resolvedSelected, resolvedAgent{app: resolved, err: chErr})
 		opt := m.platformOption(resolved)
 		dependencies.add(resolved.Name, opt)
@@ -256,7 +256,7 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 			}
 			if _, seen := prereqApps[key]; !seen {
 				prereqOrder = append(prereqOrder, key)
-				resolvedPrereq, prereqErr := m.resolvePlanApp(prereqApp, true)
+				resolvedPrereq, prereqErr := m.resolvePlanApp(prereqApp)
 				prereqApps[key] = resolvedPrereq
 				prereqErrs[key] = prereqErr
 				// A prerequisite's own declared prerequisites are planned first too.

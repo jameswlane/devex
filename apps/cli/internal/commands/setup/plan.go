@@ -38,7 +38,7 @@ func (m *SetupModel) installPlan() []planItem {
 			if m.selections.excludedDefaults[app.Name] {
 				continue
 			}
-			resolved, chErr := m.resolvePlanApp(app, false)
+			resolved, chErr := m.resolvePlanApp(app)
 			plan = append(plan, planItem{app: resolved, group: planDefault, channelErr: chErr})
 		}
 	}
@@ -63,7 +63,7 @@ func (m *SetupModel) installPlan() []planItem {
 	if databases := m.getDatabaseApps(); len(databases) > 0 {
 		dependencies := m.newPlanDependencies()
 		for _, app := range databases {
-			dependencies.add(app.Name, m.platformOption(app))
+			dependencies.add(app.Name, m.plannedOption(app))
 		}
 		plan = append(plan, dependencies.items("databases: ", existing)...)
 		for _, app := range databases {
@@ -74,7 +74,7 @@ func (m *SetupModel) installPlan() []planItem {
 	if m.system.hasDesktop {
 		for _, name := range m.getSelectedDesktopApps() {
 			if app := m.getDesktopAppByName(name); app != nil {
-				resolved, chErr := m.resolvePlanApp(*app, false)
+				resolved, chErr := m.resolvePlanApp(*app)
 				plan = append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
 			}
 		}
@@ -147,7 +147,7 @@ func (m *SetupModel) appendSelection(plan []planItem, existing map[string]bool, 
 		return plan
 	}
 	existing[key] = true
-	resolved, chErr := m.resolvePlanApp(withDependsOn(app, prerequisites), false)
+	resolved, chErr := m.resolvePlanApp(withDependsOn(app, prerequisites))
 	return append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
 }
 

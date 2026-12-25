@@ -130,6 +130,14 @@ var _ = Describe("vcs-host setup", func() {
 		}
 		Expect(names).To(Equal([]string{"curl", "gpg", "GitHub CLI"}))
 	})
+	It("keeps --channel off host prerequisites when setup installs an application list", func() {
+		selectHost("github")
+		model.selections.skipDefaultApps = false
+		viper.Set("channel", "docker")
+		apps, err := model.gitHostPrerequisiteApps()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apps).To(ContainElement(HaveField("Name", "GitHub CLI")))
+	})
 	It("hands an interactive sign-in to the terminal and skips an unselected key", func(ctx SpecContext) {
 		selectHost("github")
 		original := hostTerminal

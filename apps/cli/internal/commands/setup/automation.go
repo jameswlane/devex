@@ -439,8 +439,14 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 	return nil
 }
 
+// gitHostPrerequisiteApps returns the Git host's prerequisites when setup
+// installs an explicit application list. The model's default selections aren't
+// installed then, so --channel must not reach the prerequisites through them.
 func (m *SetupModel) gitHostPrerequisiteApps() ([]types.CrossPlatformApp, error) {
-	plan := m.resolvePlanDependencies(m.hostRequirements(map[string]bool{}))
+	host := &SetupModel{repo: m.repo, settings: m.settings, system: m.system}
+	host.selections.stack = m.selections.stack
+	host.selections.skipDefaultApps = true
+	plan := host.resolvePlanDependencies(host.hostRequirements(map[string]bool{}))
 	if err := joinPlanChannelErrors(plan); err != nil {
 		return nil, err
 	}
