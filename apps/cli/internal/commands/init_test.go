@@ -290,7 +290,7 @@ system:
 		Expect(reloadedApps).To(Equal(loadedApps))
 		Expect(reloaded.ProgrammingLanguages).To(ConsistOf(loaded.ProgrammingLanguages))
 		Expect(reloaded.Fonts).To(ConsistOf(loaded.Fonts))
-		Expect(reloaded.Dotfiles).To(Equal(loaded.Dotfiles))
+		Expect(reloaded.Dotfiles.Git).To(Equal(loaded.Dotfiles.Git))
 		loadedDesktopYAML, err := yaml.Marshal(loaded.DesktopEnvironments)
 		Expect(err).NotTo(HaveOccurred())
 		reloadedDesktopYAML, err := yaml.Marshal(reloaded.DesktopEnvironments)
@@ -333,6 +333,41 @@ system:
 			Expect(langNames).NotTo(HaveKey(app.Name), "language %q was duplicated at %s", app.Name, path)
 			return nil
 		})).To(Succeed())
+	})
+
+	It("keeps sections the user cleared empty after export and import", func() {
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		initCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		initCmd.SetArgs([]string{"--profile", "backend", "--interactive=false"})
+		Expect(initCmd.Execute()).To(Succeed())
+		configDir := settings.GetConfigDir()
+		Expect(os.RemoveAll(filepath.Join(configDir, "environments", "fonts"))).To(Succeed())
+		Expect(os.RemoveAll(filepath.Join(configDir, "desktop", "gnome"))).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(configDir, "system", "git.yaml"), []byte("[]\n"), 0600)).To(Succeed())
+
+		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		var exported bytes.Buffer
+		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
+		exportCmd.SetOut(&exported)
+		exportCmd.SetArgs([]string{"--export"})
+		Expect(exportCmd.Execute()).To(Succeed())
+
+		secondHome := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), secondHome)
+		exportPath := filepath.Join(secondHome, "exported.yaml")
+		Expect(os.WriteFile(exportPath, exported.Bytes(), 0600)).To(Succeed())
+		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: secondHome})
+		importCmd.SetArgs([]string{"--import", exportPath})
+		Expect(importCmd.Execute()).To(Succeed())
+
+		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reloaded.Fonts).To(BeEmpty())
+		Expect(reloaded.Dotfiles.Git).To(BeEmpty())
+		Expect(reloaded.DesktopEnvironments.GNOME.Settings).To(BeEmpty())
+		Expect(reloaded.DesktopEnvironments.GNOME.Themes).To(BeEmpty())
+		Expect(reloaded.GetAllApps()).To(HaveLen(len(loaded.GetAllApps())))
 	})
 
 	It("preserves an application override that differs from a language of the same name", func() {

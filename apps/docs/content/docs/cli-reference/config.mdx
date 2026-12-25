@@ -63,7 +63,7 @@ devex init --export > my-config.yaml
 devex init --import my-config.yaml
 ```
 
-`devex init --export` merges every configuration layer into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Each imported section replaces the shipped files for that section; sections omitted from the file keep the shipped defaults. Files exported by older versions are not accepted, so export again with a current version. For plugin, security, and other settings, use `devex config export`.
+`devex init --export` merges every configuration layer into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Imported applications, languages, fonts, shell entries, desktop environments, and system settings each replace their shipped files; anything the file leaves out keeps the shipped defaults. Import writes the default configuration layer, so team and personal overrides on the other machine still take precedence. Files exported by older versions are not accepted, so export again with a current version. For plugin, security, and other settings, use `devex config export`.
 
 ## Core Subcommands
 

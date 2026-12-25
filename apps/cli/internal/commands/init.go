@@ -472,18 +472,45 @@ func initWithProfile(profileName string, settings config.CrossPlatformSettings, 
 }
 
 func exportInitConfiguration(out io.Writer, settings config.CrossPlatformSettings) error {
+	// An initialized home exports empty sections too, so import clears what the
+	// user cleared. Without a configuration there is nothing to clear, and an
+	// empty section would only remove the shipped defaults on import.
+	_, statErr := os.Stat(settings.GetConfigDir())
+	initialized := !os.IsNotExist(statErr)
 	export := map[string]interface{}{}
-	if apps := exportedApplications(settings); len(apps) > 0 {
-		export["applications"] = apps
-	}
-	for name, section := range map[string]map[string]interface{}{
-		"environment": settings.GetEnvironmentSettings(),
-		"system":      settings.GetSystemSettings(),
-		"desktop":     settings.GetDesktopSettings(),
-	} {
-		if len(section) > 0 {
-			export[name] = section
+	add := func(section, key string, value interface{}, empty bool) {
+		if empty && !initialized {
+			return
 		}
+		if key == "" {
+			export[section] = value
+			return
+		}
+		entries, ok := export[section].(map[string]interface{})
+		if !ok {
+			entries = map[string]interface{}{}
+			export[section] = entries
+		}
+		entries[key] = value
+	}
+
+	apps := exportedApplications(settings)
+	add("applications", "", apps, len(apps) == 0)
+	add("environment", "programming_languages", settings.ProgrammingLanguages, len(settings.ProgrammingLanguages) == 0)
+	add("environment", "fonts", settings.Fonts, len(settings.Fonts) == 0)
+	add("environment", "shell", settings.Shell, len(settings.Shell) == 0)
+	add("system", "git", settings.Dotfiles.Git, len(settings.Dotfiles.Git) == 0)
+	add("system", "ssh", settings.Dotfiles.SSH, len(settings.Dotfiles.SSH) == 0)
+	add("system", "terminal", settings.Dotfiles.Terminal, len(settings.Dotfiles.Terminal) == 0)
+	add("system", "global_theme", settings.Dotfiles.GlobalTheme, settings.Dotfiles.GlobalTheme == "")
+	for name, desktop := range map[string]config.DesktopEnvConfig{
+		"gnome":   settings.DesktopEnvironments.GNOME,
+		"kde":     settings.DesktopEnvironments.KDE,
+		"macos":   settings.DesktopEnvironments.MacOS,
+		"windows": settings.DesktopEnvironments.Windows,
+	} {
+		add("desktop", name, desktop, len(desktop.Platforms)+len(desktop.Themes)+
+			len(desktop.Settings)+len(desktop.Extensions)+len(desktop.Dock) == 0)
 	}
 
 	// Marshal to YAML
@@ -543,6 +570,9 @@ func importInitConfiguration(file string, settings config.CrossPlatformSettings,
 		return fmt.Errorf("failed to create default configuration: %w", err)
 	}
 
+	if err := clearImportedSections(configDir, imported); err != nil {
+		return fmt.Errorf("failed to replace shipped configuration: %w", err)
+	}
 	if content, ok := imported["applications"]; ok {
 		if err := importApplications(content, configDir); err != nil {
 			return fmt.Errorf("failed to import applications: %w", err)
@@ -567,6 +597,38 @@ func importInitConfiguration(file string, settings config.CrossPlatformSettings,
 	green := color.New(color.FgGreen).SprintFunc()
 	fmt.Printf("%s Configuration imported successfully!\n", green("✅"))
 	fmt.Printf("Configuration saved to: %s\n", configDir)
+	return nil
+}
+
+// clearImportedSections removes the shipped files of the environment and desktop
+// sections an init import supplies. Shipped files can have other names than the
+// imported ones and load after them, which would undo the import.
+// importApplications clears its own directory.
+func clearImportedSections(configDir string, imported map[string]interface{}) error {
+	var stale []string
+	if environment, ok := imported["environment"].(map[string]interface{}); ok {
+		for key, directory := range map[string]string{
+			"programming_languages": "programming-languages",
+			"fonts":                 "fonts",
+			"shell":                 "shell",
+		} {
+			if _, exists := environment[key]; exists {
+				stale = append(stale, filepath.Join(configDir, "environments", directory))
+			}
+		}
+	}
+	if desktop, ok := imported["desktop"].(map[string]interface{}); ok {
+		for name := range desktop {
+			if directory := configurationPathPart(name); directory != "" {
+				stale = append(stale, filepath.Join(configDir, "desktop", directory))
+			}
+		}
+	}
+	for _, dir := range stale {
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -642,12 +704,6 @@ func importEnvironment(content interface{}, configDir string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", item.key, err)
 		}
-		dir := filepath.Join(configDir, item.directory, item.category)
-		// Clear shipped files so they do not load alongside and override
-		// imported entries written under normalized filenames.
-		if err := os.RemoveAll(dir); err != nil {
-			return err
-		}
 		for _, app := range apps {
 			var path string
 			if item.category == "" {
@@ -675,11 +731,6 @@ func importEnvironment(content interface{}, configDir string) error {
 		var fonts []types.Font
 		if err := yaml.Unmarshal(data, &fonts); err != nil {
 			return fmt.Errorf("fonts must be a list: %w", err)
-		}
-		// Clear shipped fonts so they do not load alongside and override
-		// imported font files written under normalized filenames.
-		if err := os.RemoveAll(filepath.Join(configDir, "environments", "fonts")); err != nil {
-			return err
 		}
 		for _, font := range fonts {
 			name := configurationPathPart(font.Name)
@@ -726,11 +777,6 @@ func importDesktop(content interface{}, configDir string) error {
 		directory := configurationPathPart(name)
 		if directory == "" {
 			return fmt.Errorf("desktop environment name is required")
-		}
-		// Clear shipped files for this desktop environment so they do not load
-		// later and override imported.yaml.
-		if err := os.RemoveAll(filepath.Join(configDir, "desktop", directory)); err != nil {
-			return err
 		}
 		if err := writeYAMLConfig(value, filepath.Join(configDir, "desktop", directory, "imported.yaml"), ""); err != nil {
 			return err
