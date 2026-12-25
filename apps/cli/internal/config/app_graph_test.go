@@ -641,6 +641,10 @@ var _ = Describe("Application graph validation", func() {
 			{"ol@>=9.10,<10", "ol"},
 			{"pop", "ubuntu@>26.04"},
 			{"kali@>=2027.2,<2027.4", "kali"},
+			{"kali@2016.2", "kali"},
+			{"kali@2017.1", "kali"},
+			{"kali@2017.3", "kali"},
+			{"kali@2018.4", "kali"},
 			{"opensuse-tumbleweed@>20240131", "opensuse-tumbleweed@<20240202"},
 			{"opensuse-tumbleweed@>=20240200", "opensuse-tumbleweed@<20240300"},
 			{"alpine@3.22.8", "alpine"},
@@ -667,6 +671,8 @@ var _ = Describe("Application graph validation", func() {
 			{"sles@>16.6", "sles@<17"},
 			{"gentoo@>2.15", "gentoo@<2.17"},
 			{"opensuse-tumbleweed@>20240131", "opensuse-tumbleweed@<20240201"},
+			{"kali@>2016.2", "kali@<2017.1"},
+			{"kali@>2017.3", "kali@<2018.1"},
 		} {
 			Expect(config.ValidateApplicationGraph(cyclePair(disjoint[0], disjoint[1]))).To(BeEmpty(), "%v", disjoint)
 		}
