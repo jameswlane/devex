@@ -259,6 +259,17 @@ func Configure(level string, quiet bool) {
 	SetLevel(selected)
 }
 
+// PauseConsole keeps debug logs in the log file only, while a full-screen
+// interface owns the terminal. The returned func restores the console copy.
+func PauseConsole() func() {
+	if logger == nil || logger.logFile == nil || !logger.debugMode {
+		return func() {}
+	}
+	paused := logger
+	paused.logger.SetOutput(paused.logFile)
+	return func() { paused.logger.SetOutput(io.MultiWriter(paused.logFile, os.Stderr)) }
+}
+
 // WithContext adds contextual metadata to the logger.
 func WithContext(ctx map[string]any) {
 	if logger != nil {

@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
@@ -103,6 +106,41 @@ var _ = Describe("Installation program lifecycle", func() {
 		Expect(errors.Is(err, workerErr)).To(BeTrue())
 		Expect(err.Error()).To(ContainSubstring("render failed"))
 		Expect(p.killed).To(BeClosed())
+	})
+	It("keeps verbose logs off the terminal while the TUI runs (#770)", func() {
+		home := GinkgoT().TempDir()
+		for _, name := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_STATE_HOME"} {
+			GinkgoT().Setenv(name, home)
+		}
+		terminal, err := os.Create(filepath.Join(home, "terminal"))
+		Expect(err).NotTo(HaveOccurred())
+		original := os.Stderr
+		os.Stderr = terminal
+		DeferCleanup(func() {
+			os.Stderr = original
+			Expect(log.Close()).To(Succeed())
+			Expect(terminal.Close()).To(Succeed())
+			log.InitTestLogger()
+		})
+		Expect(log.InitFileLogger(false)).To(Succeed())
+		log.Configure("debug", false)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		model := NewModel(nil)
+		p := tea.NewProgram(model, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+		Expect(runInstallationProgram(ctx, cancel, model, p, func() error {
+			log.Info("during the TUI")
+			return nil
+		})).To(Succeed())
+		log.Info("after the TUI")
+
+		shown, err := os.ReadFile(terminal.Name())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(shown)).NotTo(ContainSubstring("during the TUI"))
+		Expect(string(shown)).To(ContainSubstring("after the TUI"))
+		logged, err := os.ReadFile(log.GetLogFile())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(logged)).To(ContainSubstring("during the TUI"))
 	})
 	It("returns nil only when installation finishes successfully", func() {
 		ctx, cancel := context.WithCancel(context.Background())

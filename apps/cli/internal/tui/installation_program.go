@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/jameswlane/devex/apps/cli/internal/log"
 )
 
 // installationProgram allows the lifecycle to be exercised without a terminal.
@@ -19,6 +21,7 @@ type installationProgram interface {
 // A user quit before the worker finishes is cancellation, even if that worker
 // ignores cancellation and returns nil. TUI and worker failures are both kept.
 func runInstallationProgram(ctx context.Context, cancel context.CancelFunc, model *Model, program installationProgram, install func() error) (result error) {
+	defer log.PauseConsole()()
 	outcome := make(chan error, 1)
 	done := make(chan struct{})
 	go func() {
