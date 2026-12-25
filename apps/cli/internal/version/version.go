@@ -12,6 +12,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"gopkg.in/yaml.v3"
 )
 
@@ -77,14 +78,26 @@ type MigrationChange struct {
 	Metadata    map[string]interface{} `json:"metadata,omitempty" yaml:"metadata,omitempty"`
 }
 
+// StateDir returns the directory where version and undo state files live.
+// When baseDir is the active DevEx config directory, state files go directly
+// into the resolved state directory rather than under config.
+func StateDir(baseDir string) string {
+	dirs, err := devexpaths.Resolve()
+	if err == nil && baseDir == dirs.Config {
+		return dirs.State
+	}
+	return filepath.Join(baseDir, "state")
+}
+
 // NewVersionManager creates a new version manager
 func NewVersionManager(baseDir string) *VersionManager {
 	configDir := filepath.Join(baseDir, "config")
+	stateDir := StateDir(baseDir)
 	return &VersionManager{
 		baseDir:       baseDir,
 		configDir:     configDir,
-		versionFile:   filepath.Join(configDir, VersionFile),
-		historyFile:   filepath.Join(configDir, HistoryFile),
+		versionFile:   filepath.Join(stateDir, VersionFile),
+		historyFile:   filepath.Join(stateDir, HistoryFile),
 		migrationsDir: filepath.Join(configDir, MigrationsDir),
 	}
 }
@@ -120,6 +133,12 @@ func (vm *VersionManager) UpdateVersion(description string, changes []string) (*
 	nextVersion, err := vm.calculateNextVersion(current)
 	if err != nil {
 		return nil, fmt.Errorf("failed to calculate next version: %w", err)
+	}
+
+	// CreateBackup requires the config directory to exist; version state lives
+	// outside it, so ensure the directory exists even when state already does.
+	if err := os.MkdirAll(vm.configDir, 0750); err != nil {
+		return nil, fmt.Errorf("failed to create config directory: %w", err)
 	}
 
 	// Create backup before version update
@@ -406,6 +425,19 @@ func (vm *VersionManager) saveCurrentVersion(info *VersionInfo) error {
 	return os.WriteFile(vm.versionFile, data, 0600)
 }
 
+func (vm *VersionManager) saveHistory(history *VersionHistory) error {
+	if err := os.MkdirAll(filepath.Dir(vm.historyFile), 0750); err != nil {
+		return fmt.Errorf("failed to create history directory: %w", err)
+	}
+
+	data, err := json.MarshalIndent(history, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(vm.historyFile, data, 0600)
+}
+
 func (vm *VersionManager) updateHistory(previous, current *VersionInfo) error {
 	history, err := vm.GetHistory()
 	if err != nil {
@@ -426,12 +458,7 @@ func (vm *VersionManager) updateHistory(previous, current *VersionInfo) error {
 
 	history.Current = current
 
-	data, err := json.MarshalIndent(history, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(vm.historyFile, data, 0600)
+	return vm.saveHistory(history)
 }
 
 func (vm *VersionManager) findMigrationPath(fromVersion, toVersion string) ([]*Migration, error) {
@@ -737,12 +764,15 @@ func (vm *VersionManager) RollbackToVersion(targetVersion string) error {
 	}
 
 	var targetInfo *VersionInfo
+	var olderPrevious []*VersionInfo
 	if history.Current != nil && history.Current.Version == targetVersion {
 		targetInfo = history.Current
+		olderPrevious = history.Previous
 	} else {
-		for _, v := range history.Previous {
+		for i, v := range history.Previous {
 			if v.Version == targetVersion {
 				targetInfo = v
+				olderPrevious = history.Previous[i+1:]
 				break
 			}
 		}
@@ -763,6 +793,17 @@ func (vm *VersionManager) RollbackToVersion(targetVersion string) error {
 		if err := vm.MigrateTo(targetVersion); err != nil {
 			return fmt.Errorf("failed to migrate to version: %w", err)
 		}
+	}
+
+	if olderPrevious == nil {
+		olderPrevious = []*VersionInfo{}
+	}
+	// History lives in state outside the config backup, so update it explicitly.
+	if err := vm.saveHistory(&VersionHistory{
+		Current:  targetInfo,
+		Previous: olderPrevious,
+	}); err != nil {
+		return fmt.Errorf("failed to update history: %w", err)
 	}
 
 	// Update current version

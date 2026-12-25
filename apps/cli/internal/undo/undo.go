@@ -25,7 +25,6 @@ const (
 // UndoManager manages undo operations for configuration changes
 type UndoManager struct {
 	baseDir        string
-	configDir      string
 	historyFile    string
 	backupManager  *backup.BackupManager
 	versionManager *version.VersionManager
@@ -64,11 +63,9 @@ type UndoResult struct {
 
 // NewUndoManager creates a new undo manager
 func NewUndoManager(baseDir string) *UndoManager {
-	configDir := filepath.Join(baseDir, "config")
 	return &UndoManager{
 		baseDir:        baseDir,
-		configDir:      configDir,
-		historyFile:    filepath.Join(configDir, UndoHistoryFile),
+		historyFile:    filepath.Join(version.StateDir(baseDir), UndoHistoryFile),
 		backupManager:  backup.NewBackupManager(baseDir),
 		versionManager: version.NewVersionManager(baseDir),
 	}
@@ -84,6 +81,12 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 
 	// Create operation ID
 	operationID := fmt.Sprintf("%s-%s", operation, time.Now().Format("20060102-150405"))
+
+	// CreateBackup requires the config directory to exist; version and undo
+	// state live outside it, so ensure the directory exists before backing up.
+	if err := os.MkdirAll(filepath.Join(um.baseDir, "config"), 0750); err != nil {
+		return nil, fmt.Errorf("failed to create config directory: %w", err)
+	}
 
 	// Create backup before recording operation
 	backupMetadata, err := um.backupManager.CreateBackup(backup.BackupOptions{
@@ -379,8 +382,8 @@ func (um *UndoManager) getHistory() (*UndoHistory, error) {
 }
 
 func (um *UndoManager) saveHistory(history *UndoHistory) error {
-	if err := os.MkdirAll(um.configDir, 0750); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
+	if err := os.MkdirAll(filepath.Dir(um.historyFile), 0750); err != nil {
+		return fmt.Errorf("failed to create state directory: %w", err)
 	}
 
 	data, err := json.MarshalIndent(history, "", "  ")
