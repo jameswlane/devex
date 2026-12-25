@@ -84,36 +84,48 @@ devex status
 
 All DevEx commands support these global flags:
 
-| Flag | Short | Description | Default |
-|------|-------|-------------|---------|
-| `--verbose` | `-v` | Enable verbose output | `false` |
-| `--dry-run` | `-n` | Show what would be done without executing | `false` |
-| `--config-dir` | | Override default config directory | `~/.local/share/devex/config` |
-| `--help` | `-h` | Show command help | |
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--config` | | `$DEVEX_CONFIG_DIR/config.yaml` | Config file path |
+| `--dry-run` | | `false` | Show what would be done without executing |
+| `--install-concurrency` | | `1` | Maximum concurrent installations (at least 1) |
+| `--log-level` | | `info` | Log level (`debug`, `info`, `warn`, `error`) |
+| `--no-cache` | | `false` | Bypass installation artifact and validation caches |
+| `--non-interactive` | | `false` | Run without interactive prompts |
+| `--offline` | | `false` | Use installed plugins and cached pinned installation artifacts only |
+| `--quiet` | `-q` | `false` | Suppress routine logs and notifications; preserve errors, results, and consent prompts |
+| `--skip-plugin-download` | | `false` | Skip automatic plugin downloads |
+| `--verbose` | `-v` | `false` | Enable debug logging unless `log-level` is configured |
+| `--help` | `-h` | `false` | Show command help |
+
+`--version` is available on the root `devex` command only.
 
 ### Examples
 
 ```bash
-# Verbose installation
-devex install --verbose
+# Verbose dry-run installation
+devex install git --dry-run --verbose
 
-# Dry-run to see what would be installed
+# Dry-run to preview adding an application
 devex add docker --dry-run
 
-# Use custom config directory
-devex install --config-dir ./custom-configs
+# Use a specific config file
+devex install --config /etc/devex/config.yaml --dry-run
 ```
 
 ## Environment Variables
 
-DevEx recognizes these environment variables:
+Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable, with dashes replaced by underscores. Not every command reads `DEVEX_DRY_RUN`; pass `--dry-run` when you need a preview. See [Global Flags & Completion](/docs/cli-reference/global-flags#environment-variables) and [Files and directories](/docs/files-and-directories) for the full list and platform defaults.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `DEVEX_DEBUG` | Enable debug logging | `false` |
-| `DEVEX_CONFIG_DIR` | Override config directory | `~/.local/share/devex/config` |
-| `DEVEX_NO_COLOR` | Disable colored output | `false` |
-| `DEVEX_CACHE_DIR` | Override cache directory | `~/.cache/devex` |
+| `DEVEX_CONFIG_DIR` | Override config directory (must be absolute) | `~/.config/devex` |
+| `DEVEX_DATA_DIR` | Override data directory (must be absolute) | `~/.local/share/devex` |
+| `DEVEX_STATE_DIR` | Override state directory, including `logs/` (must be absolute) | `~/.local/state/devex` |
+| `DEVEX_CACHE_DIR` | Override cache directory (must be absolute) | `~/.cache/devex` |
+| `DEVEX_LOG_LEVEL` | Log level (`debug`, `info`, `warn`, `error`) | `info` |
+| `DEVEX_NONINTERACTIVE` | Run without interactive prompts (`DEVEX_NON_INTERACTIVE` also accepted) | `false` |
+| `DEVEX_NO_UPDATE_CHECK` | Disable background release update checks when set to `1` | |
 
 ## Exit Codes
 
@@ -128,37 +140,22 @@ DevEx commands return standard exit codes:
 
 ## Output Formats
 
-Many commands support different output formats:
+Commands such as `status`, `list`, and `config show` accept `--format` (`table`, `json`, `yaml`):
 
-<Tabs items={['Human-readable', 'JSON', 'YAML']}>
-  <Tab value="Human-readable">
+<Tabs items={['Table', 'JSON', 'YAML']}>
+  <Tab value="Table">
     ```bash
-    devex status
-    # ✓ git (installed via apt)
-    # ✓ docker (installed via apt)
-    # ✗ node (not installed)
+    devex status --format table
     ```
   </Tab>
   <Tab value="JSON">
     ```bash
-    devex status --output json
-    # {
-    #   "installed": [
-    #     {"name": "git", "method": "apt", "version": "2.39.2"}
-    #   ],
-    #   "not_installed": ["node"]
-    # }
+    devex status --format json
     ```
   </Tab>
   <Tab value="YAML">
     ```bash
-    devex status --output yaml
-    # installed:
-    #   - name: git
-    #     method: apt
-    #     version: 2.39.2
-    # not_installed:
-    #   - node
+    devex status --format yaml
     ```
   </Tab>
 </Tabs>

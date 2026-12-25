@@ -6,10 +6,19 @@ Complete reference for all DevEx commands with examples and options.
 
 All commands support these global flags:
 
-- `--verbose`, `-v` - Enable verbose output
-- `--dry-run` - Show what would be done without making changes
+- `--config <path>` - Config file (default: `$DEVEX_CONFIG_DIR/config.yaml`)
+- `--dry-run` - Show what would be done without executing
+- `--install-concurrency <int>` - Maximum concurrent installations (at least 1, default: `1`)
+- `--log-level <level>` - Log level (`debug`, `info`, `warn`, `error`; default: `info`)
+- `--no-cache` - Bypass installation artifact and validation caches
+- `--non-interactive` - Run without interactive prompts
+- `--offline` - Use installed plugins and cached pinned installation artifacts only
+- `--quiet`, `-q` - Suppress routine logs and notifications; preserve errors, results, and consent prompts
+- `--skip-plugin-download` - Skip automatic plugin downloads
+- `--verbose`, `-v` - Enable debug logging unless `log-level` is configured
 - `--help`, `-h` - Show help for any command
-- `--no-tui` - Disable TUI and use simple text output
+
+`--version` is available on the root `devex` command only.
 
 ## Core Commands
 
@@ -549,11 +558,27 @@ devex version [flags]
 
 ### Environment Variables
 
-- `DEVEX_CONFIG_DIR` - Override config directory (default: ~/.config/devex)
-- `DEVEX_CACHE_DIR` - Override cache directory (default: ~/.cache/devex)
-- `DEVEX_LOG_LEVEL` - Set log level (debug, info, warn, error)
-- `DEVEX_NO_TUI` - Disable TUI globally
-- `DEVEX_INSTALLER` - Force specific installer globally
+Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable, with dashes replaced by underscores. The config, data, state and cache directories must be absolute paths.
+
+- `DEVEX_CONFIG_DIR` - Override config directory (default: `~/.config/devex`)
+- `DEVEX_DATA_DIR` - Override data directory (default: `~/.local/share/devex`)
+- `DEVEX_STATE_DIR` - Override state directory, including `logs/` (default: `~/.local/state/devex`)
+- `DEVEX_CACHE_DIR` - Override cache directory (default: `~/.cache/devex`)
+- `DEVEX_TEAM_CONFIG_DIR` - Override team configuration directory (default: `$DEVEX_CONFIG_DIR/team`)
+- `DEVEX_CONFIG` - Config file path (default: `$DEVEX_CONFIG_DIR/config.yaml`)
+- `DEVEX_LOG_LEVEL` - Set log level (`debug`, `info`, `warn`, `error`)
+- `DEVEX_VERBOSE` - Enable debug logging unless a log level is configured (`DEVEX_DEBUG` and `DEBUG` are lower-priority aliases)
+- `DEVEX_QUIET` - Suppress routine logs and notifications
+- `DEVEX_DRY_RUN` - Show what would be done without executing. Not every command reads it; pass `--dry-run` when you need a preview
+- `DEVEX_NONINTERACTIVE` - Run without interactive prompts (`DEVEX_NON_INTERACTIVE` also accepted)
+- `DEVEX_OFFLINE` - Use installed plugins and cached pinned installation artifacts only
+- `DEVEX_NO_CACHE` - Bypass installation artifact and validation caches
+- `DEVEX_INSTALL_CONCURRENCY` - Maximum concurrent installations (at least 1)
+- `DEVEX_SKIP_PLUGIN_DOWNLOAD` - Skip automatic plugin downloads
+- `DEVEX_NO_UPDATE_CHECK` - Set to `1` to disable background release update checks
+- `DEVEX_CHANNEL` - Preferred install channel
+- `DEVEX_ENV` - Active DevEx environment name
+- `DEVEX_PLUGIN_REGISTRY_URL` - Override plugin registry URL
 
 ### Configuration File Precedence
 

@@ -36,9 +36,16 @@ DevEx supports multiple package managers and can install:
 ## Global Flags
 
 ```
-      --dry-run     Show what would be done without making changes
-      --no-tui      Disable TUI and use simple text output
-  -v, --verbose     Enable verbose output
+      --config string             Config file (default: $DEVEX_CONFIG_DIR/config.yaml)
+      --dry-run                   Show what would be done without executing
+      --install-concurrency int   Maximum concurrent installations (at least 1) (default 1)
+      --log-level string          Log level (debug, info, warn, error) (default "info")
+      --no-cache                  Bypass installation artifact and validation caches
+      --non-interactive           Run without interactive prompts
+      --offline                   Use installed plugins and cached pinned installation artifacts only
+  -q, --quiet                     Suppress routine logs and notifications; preserve errors, results and consent prompts
+      --skip-plugin-download      Skip automatic plugin downloads
+  -v, --verbose                   Enable debug logging unless log-level is configured
 ```
 
 ## Usage Patterns
