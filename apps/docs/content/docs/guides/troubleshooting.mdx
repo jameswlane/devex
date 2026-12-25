@@ -904,12 +904,11 @@ When creating bug reports, include:
 For complex issues:
 
 ```bash
-# Enable trace mode
-export DEVEX_TRACE=1
+# Enable debug mode
 export DEVEX_DEBUG=1
 
-# Run with maximum verbosity
-devex --verbose --log-level trace install problematic-app
+# Run with debug logging
+devex --verbose --log-level debug install problematic-app
 
 # Use debugging tools
 strace -o devex.trace devex install app

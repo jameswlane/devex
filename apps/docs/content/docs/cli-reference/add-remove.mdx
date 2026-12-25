@@ -274,23 +274,32 @@ install:
 
 ## devex remove
 
-Remove applications from your development environment configuration with intelligent dependency checking.
+Remove an application from your DevEx configuration, or remove an installed inline application.
+
+When given an application name:
+- For a catalog or config-only entry, `devex remove` checks for dependent configured applications, creates a backup (unless `--no-backup` is set), and removes the entry from `$DEVEX_DATA_DIR/config/applications/` (normally `~/.local/share/devex/config/applications/`). Use `devex uninstall` to uninstall system packages for catalog applications.
+- For an inline application (defined inline in a config file or recorded as an installed inline definition), `devex remove` requires `--force` (except with `--dry-run`), uninstalls it through its provider, and clears its tracking records.
 
 ### Usage
 
 ```bash
-devex remove [application...] [flags]
+devex remove [application-name] [flags]
 ```
 
 ### Options
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
-| `--uninstall` | `-u` | `bool` | `false` | Uninstall from system after removing from config |
-| `--force` | `-f` | `bool` | `false` | Remove even if other apps depend on it |
-| `--backup` | `-b` | `bool` | `true` | Create backup before removal |
-| `--interactive` | | `bool` | `true` | Use interactive selection mode |
-| `--dry-run` | `-n` | `bool` | `false` | Show what would be removed without executing |
+| `--answer` | | `stringArray` | | Template input answer in `key=value` form |
+| `--answers` | | `stringArray` | | YAML file containing template input answers |
+| `--cascade` | | `bool` | `false` | Remove dependent applications as well |
+| `--dry-run` | | `bool` | `false` | Show what would be removed without making changes. `DEVEX_DRY_RUN` has no effect here |
+| `--force` | `-f` | `bool` | `false` | Force removal even if dependencies exist |
+| `--format` | | `string` | `table` | Output format (`table`, `json`, `yaml`) |
+| `--no-backup` | | `bool` | `false` | Don't create a backup before removing a configured application |
+| `--non-interactive` | | `bool` | `false` | Fail instead of prompting for missing template inputs |
+| `--run` | | `string` | `latest` | Template install run to remove (`latest` or run ID) |
+| `--template` | | `string` | | Remove resources created by a DevEx lifecycle template |
 
 ### Dependency Safety
 
@@ -357,58 +366,43 @@ The interactive remove mode shows dependency information and removal risks:
 
 ### Non-Interactive Mode
 
-Remove applications directly with safety checks:
+Remove a single application directly:
 
-<Tabs items={['Safe Removal', 'Force Removal', 'Uninstall', 'Backup']}>
+<Tabs items={['Safe Removal', 'Force Removal', 'Cascade', 'Skip Backup']}>
   <Tab value="Safe Removal">
     ```bash
-    # Remove application (config only)
-    devex remove slack
-    
-    # Remove multiple applications
-    devex remove slack chrome postman
-    
-    # Preview removal
+    # Remove a configured application
+    devex remove git
+
+    # Preview removal without making changes
     devex remove docker --dry-run
     ```
   </Tab>
-  
+
   <Tab value="Force Removal">
     ```bash
-    # Force remove despite dependencies
+    # Force remove despite dependencies (or remove an installed inline app)
     devex remove docker --force
-    
-    # Force remove without backup
-    devex remove docker --force --backup=false
-    
-    # Remove and ignore all warnings
-    devex remove docker --force --uninstall
+
+    # Force remove without creating a backup
+    devex remove docker --force --no-backup
     ```
   </Tab>
-  
-  <Tab value="Uninstall">
+
+  <Tab value="Cascade">
     ```bash
-    # Remove from config and uninstall from system
-    devex remove slack --uninstall
-    
-    # Remove multiple with uninstall
-    devex remove slack chrome --uninstall
-    
-    # Uninstall with backup
-    devex remove docker --uninstall --backup
+    # Remove an application and its dependent configured apps
+    devex remove docker --cascade
+
+    # Preview cascade removal
+    devex remove docker --cascade --dry-run
     ```
   </Tab>
-  
-  <Tab value="Backup">
+
+  <Tab value="Skip Backup">
     ```bash
-    # Create named backup before removal
-    devex remove docker --backup --backup-name="before-docker-removal"
-    
-    # Remove without backup (not recommended)
-    devex remove slack --backup=false
-    
-    # Custom backup location
-    devex remove docker --backup --backup-dir=./my-backups
+    # Remove from configuration without creating a backup
+    devex remove git --no-backup
     ```
   </Tab>
 </Tabs>
