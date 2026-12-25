@@ -55,7 +55,11 @@ var _ = Describe("Git settings config loading and validation", func() {
 	It("keeps YAML merge precedence for an inherited root git section", func() {
 		dir := settings.GetUserConfigDir()
 		merged := "variables:\n  a: &a {git: [{aliases: {pick: status}}]}\n  b: &b {git: [{aliases: {pick: log}}]}\n<<: [*a, *b]\n"
-		for content, want := range map[string]string{merged: "status", "git: [{aliases: {pick: diff}}]\n" + merged: "diff"} {
+		for content, want := range map[string]string{
+			merged: "status",
+			"git: [{aliases: {pick: diff}}]\n" + merged: "diff",
+			"Git: [{aliases: {pick: diff}}]\n" + merged: "diff",
+		} {
 			write(filepath.Join(dir, "dotfiles.yaml"), content)
 			loaded, err := config.LoadConfigDirs(context.Background(), home, []string{dir}, config.FileApplicationLoader{})
 			Expect(err).NotTo(HaveOccurred())

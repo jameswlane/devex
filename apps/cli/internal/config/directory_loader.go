@@ -980,8 +980,10 @@ func loadGitConfigFromRootFile(path string) ([]types.GitConfig, bool, error) {
 	var gitNode *yaml.Node
 	for _, key := range slices.Sorted(maps.Keys(entries)) {
 		if strings.EqualFold(strings.TrimSpace(key), "git") {
+			// As in Viper, "Git" wins over "git" when a file has both.
 			node := entries[key]
 			gitNode = &node
+			break
 		}
 	}
 	if gitNode == nil {
