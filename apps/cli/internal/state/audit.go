@@ -307,10 +307,6 @@ var auditSecret = regexp.MustCompile(`(?i)(\b(?:[a-z0-9_]*(?:token|password|pass
 var auditBearer = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s,;]+`)
 
 func redactAudit(value string, secrets ...string) string {
-	// Omit URL userinfo, paths and query strings together: any component can carry credentials.
-	value = auditURL.ReplaceAllString(value, "[REDACTED_URL]")
-	value = auditBearer.ReplaceAllString(value, "[REDACTED_AUTH]")
-	value = auditSecret.ReplaceAllString(value, "${1}[REDACTED]")
 	// Environment secrets can be echoed without their key by command errors.
 	values := append([]string(nil), secrets...)
 	for _, entry := range os.Environ() {
@@ -320,6 +316,10 @@ func redactAudit(value string, secrets ...string) string {
 			values = append(values, secret)
 		}
 	}
+	// Omit URL userinfo, paths and query strings together: any component can carry credentials.
+	value = redact.Pattern(value, auditURL, "[REDACTED_URL]", values)
+	value = redact.Pattern(value, auditBearer, "[REDACTED_AUTH]", values)
+	value = redact.Pattern(value, auditSecret, "${1}[REDACTED]", values)
 	return redact.Values(value, values)
 }
 

@@ -161,6 +161,79 @@ var _ = Describe("Installation audit persistence", func() {
 		Expect(events).NotTo(BeEmpty())
 		Expect(events[len(events)-1].Error).To(Equal("got [REDACTED] here"))
 	})
+	It("redacts a whole environment secret with a comma when labelled or unlabelled", func() {
+		GinkgoT().Setenv("DB_PASSWORD", "abc,defgh")
+		ctx, done := BeginApplication(context.Background(), "editor", "plain", map[string]string{"app": "editor"})
+		err := AuditStep(ctx, "install", true, func() error {
+			return fmt.Errorf("login failed: password=abc,defgh")
+		})
+		done(err)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		Expect(events[len(events)-1].Error).To(Equal("login failed: password=[REDACTED]"))
+
+		ctx2, done2 := BeginApplication(context.Background(), "editor", "plain", map[string]string{"app": "editor"})
+		err2 := AuditStep(ctx2, "install", true, func() error {
+			return fmt.Errorf("login failed: abc,defgh")
+		})
+		done2(err2)
+		events = read()
+		Expect(events[len(events)-1].Error).To(Equal("login failed: [REDACTED]"))
+	})
+	It("redacts a whole plan secret with a comma when labelled or unlabelled", func() {
+		plan := map[string]string{"password": "abc,defgh"}
+		ctx, done := BeginApplication(context.Background(), "editor", "plain", plan)
+		err := AuditStep(ctx, "install", true, func() error {
+			return fmt.Errorf("login failed: password=abc,defgh")
+		})
+		done(err)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		Expect(events[len(events)-1].Error).To(Equal("login failed: password=[REDACTED]"))
+
+		ctx2, done2 := BeginApplication(context.Background(), "editor", "plain", plan)
+		err2 := AuditStep(ctx2, "install", true, func() error {
+			return fmt.Errorf("login failed: abc,defgh")
+		})
+		done2(err2)
+		events = read()
+		Expect(events[len(events)-1].Error).To(Equal("login failed: [REDACTED]"))
+	})
+	It("redacts whole labelled secrets containing spaces, semicolons, or Bearer headers", func() {
+		GinkgoT().Setenv("SPACE_PASSWORD", "abc defgh")
+		GinkgoT().Setenv("SEMI_PASSWORD", "abc;defgh")
+		GinkgoT().Setenv("BEARER_TOKEN", "abc,defgh")
+		ctx, done := BeginApplication(context.Background(), "editor", "plain", map[string]string{"app": "editor"})
+		err := AuditStep(ctx, "install", true, func() error {
+			return fmt.Errorf("password=abc defgh | password=abc;defgh | Authorization: Bearer abc,defgh")
+		})
+		done(err)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		Expect(events[len(events)-1].Error).To(Equal("password=[REDACTED] | password=[REDACTED] | Authorization: [REDACTED]"))
+	})
+	It("redacts a whole labelled plan secret from audit metadata", func() {
+		plan := map[string]string{"password": "abc,defgh"}
+		_, done := BeginApplication(context.Background(), "password=abc,defgh", "plain", plan)
+		done(nil)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		for _, event := range events {
+			Expect(event.Target).To(Equal("password=[REDACTED]"))
+		}
+	})
+	It("redacts a whole labelled secret even when a one-character plan secret is also present", func() {
+		plan := map[string]string{"short_token": "a", "password": "abc,defgh"}
+		ctx, done := BeginApplication(context.Background(), "editor", "plain", plan)
+		err := AuditStep(ctx, "install", true, func() error {
+			return fmt.Errorf("login failed: password=abc,defgh")
+		})
+		done(err)
+		events := read()
+		Expect(events).NotTo(BeEmpty())
+		Expect(events[len(events)-1].Error).NotTo(ContainSubstring("abc"))
+		Expect(events[len(events)-1].Error).NotTo(ContainSubstring("defgh"))
+	})
 	It("records cancellation even though the caller context can no longer perform I/O", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		ctx, done := BeginApplication(ctx, "editor", "tui", "plan")
