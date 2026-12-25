@@ -59,7 +59,8 @@ lifecycle:
 Only declare idempotence when the entire step, including hooks and external
 side effects, is safe to repeat without additional changes. Failed,
 interrupted, and pending steps execute again. Steps with recorded rollback
-attempts also execute again. Inherited completion evidence is retained across
+attempts, or whose resources were removed with `devex remove --template` after
+the run started, also execute again. Inherited completion evidence is retained across
 multiple resume attempts. A template resume checks applications and sources
 against the organization policy only for the steps it will run; completed
 idempotent steps it skips are not checked again. A policy that requires plan

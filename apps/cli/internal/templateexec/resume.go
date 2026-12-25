@@ -52,9 +52,14 @@ func (r *ExecutionRuntime) resumeSteps(ctx context.Context, plan templates.Execu
 }
 
 // CompletedSteps reports, by step ID, whether run id completed that step. A
-// rolled-back step counts as not completed.
+// step that was rolled back, or whose resources were removed since the run
+// started, counts as not completed.
 func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map[string]bool, error) {
 	completed := map[string]bool{}
+	run, err := store.GetRun(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	ops, err := store.ListOperationsByRun(ctx, id)
 	if err != nil {
 		return nil, err
@@ -78,6 +83,17 @@ func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map
 	for _, op := range ops {
 		if isRollback(op) {
 			completed[op.StepID] = false
+		}
+	}
+	// A later attempt records its own copy of an inherited resource, so a
+	// removal can be recorded under another run of the template.
+	resources, err := store.ListResourcesByTemplate(ctx, run.TemplateID)
+	if err != nil {
+		return nil, err
+	}
+	for _, resource := range resources {
+		if resource.RemovedAt != nil && resource.RemovedAt.After(run.StartedAt) {
+			completed[resource.StepID] = false
 		}
 	}
 	return completed, nil

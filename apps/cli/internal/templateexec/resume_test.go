@@ -198,6 +198,29 @@ var _ = Describe("Resuming persisted runs", func() {
 		_, err = runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{ResumeRunID: "second"})
 		Expect(err).To(MatchError(ContainSubstring("already succeeded")))
 	})
+	It("runs a completed step again when a later attempt's copy of its resource was removed", func() {
+		ctx := context.Background()
+		plan.Steps = []templates.PlannedStep{
+			{ID: "safe", Type: templates.StepTypeGroup, Idempotent: true, Resources: []templates.ResourceDeclaration{{Type: "file", Name: "safe"}}},
+			{ID: "failed", Type: templates.StepTypeGroup, Idempotent: true, OnError: templates.ErrorPolicyContinue},
+		}
+		_, err := runtime.Execute(ctx, plan, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		executor.fail = false
+		plan.ID = "second"
+		_, err = runtime.Execute(ctx, plan, templateexec.ExecuteOptions{ResumeRunID: "first"})
+		Expect(err).NotTo(HaveOccurred())
+		resources, err := store.ListResourcesByRun(ctx, "second")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resources).To(HaveLen(1))
+		Expect(store.MarkResourceRemoved(ctx, resources[0].ID)).To(Succeed())
+
+		executor.calls = nil
+		plan.ID = "third"
+		_, err = runtime.Execute(ctx, plan, templateexec.ExecuteOptions{ResumeRunID: "first"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.calls).To(Equal([]string{"safe", "failed"}))
+	})
 })
 
 var _ = Describe("CompletedSteps", func() {
