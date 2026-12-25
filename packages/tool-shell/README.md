@@ -66,6 +66,10 @@ lists the clone and files it created. `devex setup` records those with its rc
 snapshot, so `devex undo` can remove exactly those; running the plugin directly
 records nothing to undo.
 
+Under `sudo`, the plugin's `setup` and `oh-my-zsh` commands run as the invoking
+user (`SUDO_USER`), so that user owns the files they write. Running as root
+without an invoking user sets up root's own home directory.
+
 ## 🚀 Platform Support
 
 - **Linux**: All distributions

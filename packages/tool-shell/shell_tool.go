@@ -61,6 +61,15 @@ func (p *ShellPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitt
 	if err := p.validateCommand(req.Command); err != nil {
 		return nil, err
 	}
+	if !req.Options.DryRun && (req.Command == "setup" || req.Command == ohMyZshCommand) {
+		user, err := invokingUser()
+		if err != nil {
+			return nil, err
+		}
+		if user != nil {
+			return runAsInvokingUser(ctx, user, req, emitter)
+		}
+	}
 	if p.provider == nil {
 		p.initProvider(p.BasePlugin.Info())
 	}

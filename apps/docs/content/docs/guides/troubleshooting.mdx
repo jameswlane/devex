@@ -50,6 +50,9 @@ devex inventory --check
     # Fix ownership of DevEx directories
     sudo chown -R $USER:$USER ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
     
+    # Fix ownership of shell files left owned by root by an earlier sudo devex setup
+    sudo chown -R "$USER": ~/.oh-my-zsh ~/.zshrc
+    
     # Ensure binary is executable
     chmod +x ~/.local/share/devex/bin/devex
     
