@@ -104,7 +104,7 @@ non-control characters; `key` starts with a letter and uses letters, digits,
 and `-`. `section` and `key` are case-insensitive while `subsection` is
 case-sensitive; duplicate keys for the same setting are rejected. Put
 `user.name`/`user.email` in top-level `name`/`email` and `alias.*` in
-`aliases`. Do not put secrets in `settings`—values are shown on the setup
+`aliases`. Do not put secrets in `settings`: values are shown on the setup
 Confirmation screen and stored in undo history. `devex setup` applies only
 missing aliases and settings (keeping existing global values), and `devex undo`
 removes what setup added if still unchanged. Alias names must match
@@ -132,8 +132,11 @@ plugins:
       url.git@github.com:.insteadOf: https://github.com/
 ```
 
-`devex plugin schema tool-git` prints every accepted key, and a flag typed on
-the command line overrides the configured value. See
+This block applies to direct runs such as `devex plugin run tool-git setup`;
+`devex setup` takes Git aliases and settings only from `system/git.yaml` and
+ignores `aliases`, `settings`, and `defaults` here even when `system/git.yaml`
+has none. `devex plugin schema tool-git` prints every accepted key, and a flag
+typed on the command line overrides the configured value. See
 [USAGE.md](USAGE.md#plugin-schema-and-previews) for the provider settings and
 preview examples.
 

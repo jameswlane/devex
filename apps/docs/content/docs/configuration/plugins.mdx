@@ -148,16 +148,19 @@ plugins:
       url.git@github.com:.insteadOf: https://github.com/
 ```
 
-DevEx merges this block into operational `tool-git` requests (including
-`devex plugin run tool-git ...`), excluding `schema` requests. A top-level key
-the request already carries wins: a typed flag, or the identity, aliases, and
-settings from `system/git.yaml` that `devex setup` sends. `devex setup`
-loads shared Git defaults from [`system/git.yaml`](/configuration/system#git)
-and applies only missing aliases and settings, keeping existing global values.
-Each `settings` key must follow `section[.subsection].key` with a single
-non-empty value (no lists); put `user.name`/`user.email` in `name`/`email`,
-`alias.*` in `aliases`, and never put secrets in `settings` (values appear on
-Confirmation and in undo history).
+This block applies to direct runs such as `devex plugin run tool-git setup`
+(excluding `schema`), where any typed flag overrides the matching key.
+`devex setup` takes Git aliases and settings only from
+[`system/git.yaml`](/configuration/system#git) and applies only missing values,
+keeping existing global config. It ignores `aliases`, `settings`, and
+`defaults` under `plugins.tool-git` even when `system/git.yaml` has none, so
+setup only applies what the Confirmation screen lists.
+
+Each `settings` key must follow `section[.subsection].key` and hold a single
+non-empty value, not a list. Put `user.name` and `user.email` in `name` and
+`email`, and put `alias.*` entries in `aliases`. Never put secrets in
+`settings`, because values appear on the Confirmation screen and in undo
+history.
 
 ## Git hosts
 
