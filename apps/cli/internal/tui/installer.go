@@ -627,6 +627,13 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 			result = errors.Join(result, run.Finish(ctx, result))
 		}
 	}()
+	// Keep plugin subprocesses off the terminal while the full-screen TUI owns it.
+	if si.program != nil {
+		ctx = installers.WithPluginStreams(ctx, func() (sdk.OperationIO, func()) {
+			stdout, stderr, finish := si.openLogStreams()
+			return sdk.OperationIO{Stdin: nil, Stdout: stdout, Stderr: stderr}, finish
+		})
+	}
 	ctx = state.WithInstallationAudit(ctx, "tui", struct {
 		Apps     []types.CrossPlatformApp
 		Settings config.CrossPlatformSettings
@@ -1166,8 +1173,8 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	// pipes as soon as the process exits, so reading them concurrently with
 	// Wait drops a short-lived command's output. With writers, Wait normally
 	// returns only after every byte has been copied to the readers below.
-	stdoutReader, stdoutWriter := io.Pipe()
-	stderrReader, stderrWriter := io.Pipe()
+	stdoutWriter, stderrWriter, finishStreams := si.openLogStreams()
+	defer finishStreams()
 	cmd.Stdout = stdoutWriter
 	cmd.Stderr = stderrWriter
 
@@ -1179,27 +1186,10 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 		cmd.WaitDelay = time.Second
 	}
 
-	// Use WaitGroup to ensure all goroutines complete
-	var wg sync.WaitGroup
-	stream := func(reader *io.PipeReader, source string) {
-		defer wg.Done()
-		si.streamOutput(reader, source)
-		// Drain anything streamOutput left unread so the copy into the pipe
-		// never blocks Wait.
-		_, _ = io.Copy(io.Discard, reader)
-	}
-
 	// Start command
 	if err := cmd.Start(); err != nil {
-		_ = stdoutWriter.Close()
-		_ = stderrWriter.Close()
 		return err
 	}
-
-	// Stream output with goroutine tracking
-	wg.Add(2)
-	go stream(stdoutReader, "STDOUT")
-	go stream(stderrReader, "STDERR")
 
 	// Wait for command completion and bounded output copying.
 	cmdErr := cmd.Wait()
@@ -1210,9 +1200,7 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	}
 
 	// Signal EOF to the readers and wait for them to log the remaining lines.
-	_ = stdoutWriter.Close()
-	_ = stderrWriter.Close()
-	wg.Wait()
+	finishStreams()
 	if captureCutOff {
 		si.sendLog("WARN", fmt.Sprintf("Command output capture ended before copying completed; output may be incomplete (WaitDelay=%s)", cmd.WaitDelay))
 	}
@@ -1226,6 +1214,36 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 		}
 	}
 	return cmdErr
+}
+
+// openLogStreams returns writers that forward stdout and stderr lines to the
+// installer log, and a finish function that closes both writers and waits for
+// the readers to flush.
+func (si *StreamingInstaller) openLogStreams() (stdout, stderr io.Writer, finish func()) {
+	stdoutReader, stdoutWriter := io.Pipe()
+	stderrReader, stderrWriter := io.Pipe()
+
+	var wg sync.WaitGroup
+	stream := func(reader *io.PipeReader, source string) {
+		defer wg.Done()
+		si.streamOutput(reader, source)
+		// Drain anything streamOutput left unread so the writer never blocks.
+		_, _ = io.Copy(io.Discard, reader)
+	}
+
+	wg.Add(2)
+	go stream(stdoutReader, "STDOUT")
+	go stream(stderrReader, "STDERR")
+
+	var once sync.Once
+	finish = func() {
+		once.Do(func() {
+			_ = stdoutWriter.Close()
+			_ = stderrWriter.Close()
+			wg.Wait()
+		})
+	}
+	return stdoutWriter, stderrWriter, finish
 }
 
 // streamOutput streams command output to the TUI with proper error handling

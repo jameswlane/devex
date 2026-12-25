@@ -165,7 +165,7 @@ DevEx communicates with plugin binaries using plugin protocol v2 (`sdk.APIVersio
 devex-plugin-package-manager-sample --request <dir>/request.json --response <dir>/events.ndjson
 ```
 
-Requests do not travel over stdin, and structured responses do not travel over stdout. `stdin`, `stdout`, and `stderr` stay attached to the user's terminal so `sudo` prompts, interactive tools, and live command output work on both Unix and Windows. When running elevated on Unix for a `ScopeUser` command, the SDK chowns the run directory and transport files to the resolved user, and the plugin opens `events.ndjson` with `O_WRONLY|O_APPEND` (without `O_CREATE`) to preserve ownership. The run directory is always removed before `sdk.RunBinary` returns.
+Requests do not travel over stdin, and structured responses do not travel over stdout. In plain CLI runs, `stdin`, `stdout`, and `stderr` stay attached to the user's terminal so `sudo` prompts, interactive tools, and live command output work on both Unix and Windows. In the full-screen installer, `stdin` is closed and `stdout` and `stderr` go line by line to the install log pane and the persistent log, so a plugin must not depend on reading stdin there. When running elevated on Unix for a `ScopeUser` command, the SDK chowns the run directory and transport files to the resolved user, and the plugin opens `events.ndjson` with `O_WRONLY|O_APPEND` (without `O_CREATE`) to preserve ownership. The run directory is always removed before `sdk.RunBinary` returns.
 
 ### Request JSON (`sdk.Request`)
 
@@ -457,7 +457,7 @@ The CLI replaces fields marked `x-devex-secret: true` with `[redacted]` in the c
 - Setup command previews (`RedactKnownSecrets`) redact known secret flags once the plugin schema is available.
 - Schema validation errors on a secret field report only its shape (`expected string, got [redacted]`) and never descend into secret children or echo the value.
 
-`x-devex-secret` does **not** redact arbitrary plugin stdout/stderr, `cc.Progress` messages (which the SDK mirrors to stderr), or error strings returned by handlers. Keep secrets out of all plugin output, progress messages, and returned errors.
+`x-devex-secret` does **not** redact arbitrary plugin stdout/stderr, `cc.Progress` messages (which the SDK mirrors to stderr), or error strings returned by handlers. In the full-screen installer, plugin stdout and stderr are also saved in the persistent log. Keep secrets out of all plugin output, progress messages, and returned errors.
 
 ### CLI-owned settings (`x-devex-cli`)
 

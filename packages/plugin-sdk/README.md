@@ -27,7 +27,7 @@ DevEx communicates with standalone plugin executables (`devex-plugin-<name>`) us
   ```sh
   <plugin> --request <dir>/request.json --response <dir>/events.ndjson
   ```
-- **Terminal I/O**: The request is not sent on stdin, and structured events are not sent on stdout. `stdin`, `stdout`, and `stderr` stay attached to the terminal so sudo prompts, interactive tools, and live command output work normally, including across sudo elevation and on Windows. On Unix, when running elevated for a `ScopeUser` command, the SDK chowns the run directory and files to the target user; the plugin opens the response file with `O_WRONLY|O_APPEND` (without `O_CREATE`) to preserve ownership. The run directory is always removed before `RunBinary` returns.
+- **Terminal I/O**: The request is not sent on stdin, and structured events are not sent on stdout. In plain CLI runs, `stdin`, `stdout`, and `stderr` stay attached to the terminal so sudo prompts, interactive tools, and live command output work normally, including across sudo elevation and on Windows. In the full-screen installer, `stdin` is closed and `stdout` and `stderr` go line by line to the install log pane and the persistent log, so a plugin must not depend on reading stdin there. On Unix, when running elevated for a `ScopeUser` command, the SDK chowns the run directory and files to the target user; the plugin opens the response file with `O_WRONLY|O_APPEND` (without `O_CREATE`) to preserve ownership. The run directory is always removed before `RunBinary` returns.
 
 ### Request format
 
@@ -295,7 +295,7 @@ type ExampleSettings struct {
 | --- | --- |
 | `required` | The field is listed in the schema's `required`. Nothing is required unless it says so. The CLI applies it to a complete section; a settings block and a command's flags are partial, so it checks their names and types and leaves a missing required setting to you. |
 | `source` or `source=<kind>` | Emits `x-devex-source: <kind>` (default `url`). The value names something the plugin will trust: a URL, repository, tap, remote or signing key. DevEx lists them and checks them against organization `sources` policy without knowing your fields. A trusted value you leave unannotated is invisible to that policy. |
-| `secret` | Emits `x-devex-secret: true`. The CLI redacts the value in `devex config show`, plugin command logs, setup command previews, and schema-validation errors. It does not redact plugin stdout/stderr, progress messages, or handler errors, so never print secrets from a plugin. |
+| `secret` | Emits `x-devex-secret: true`. The CLI redacts the value in `devex config show`, plugin command logs, setup command previews, and schema-validation errors. It does not redact plugin stdout/stderr (which are also saved in the persistent log during full-screen installs), progress messages, or handler errors, so never print secrets from a plugin. |
 | `description=<text>` | Sets the field's `description`. |
 | `enum=a\|b\|c` | Sets the field's `enum`. |
 | `keys=<regex>` | On a map field, emits `propertyNames: {pattern: <regex>}`, so the CLI rejects a key the pattern does not match when it validates config. The regex uses Go `regexp` syntax and cannot contain a comma; a pattern Go cannot compile constrains nothing. Other fields ignore it. Until #1025 is fixed, the CLI's config loader lowercases these keys and splits them at dots before it validates them, so write a pattern that accepts lowercase keys. |
