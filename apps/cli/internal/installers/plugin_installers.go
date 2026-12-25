@@ -162,7 +162,7 @@ func (p *PluginBasedInstaller) Install(command string, repo types.Repository) er
 	if err != nil {
 		return err
 	}
-	_, err = p.pluginBootstrap.RunPlugin(p.context(), "package-manager-"+p.method, req)
+	_, err = runPlugin(p.context(), p.pluginBootstrap, "package-manager-"+p.method, req, nil)
 	return err
 }
 
@@ -185,7 +185,7 @@ func (p *PluginBasedInstaller) Uninstall(command string, repo types.Repository) 
 	if err != nil {
 		return err
 	}
-	_, err = p.pluginBootstrap.RunPlugin(p.context(), pluginName, req)
+	_, err = runPlugin(p.context(), p.pluginBootstrap, pluginName, req, nil)
 	return err
 }
 
@@ -624,14 +624,13 @@ func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecut
 	if err != nil {
 		return sdk.Response{}, markProviderNoResults(err)
 	}
+	var defaultIO *sdk.OperationIO
+	if quiet {
+		q := quietPluginIO()
+		defaultIO = &q
+	}
 	if len(failed) == 0 {
-		var resp sdk.Response
-		var runErr error
-		if ioExec, ok := executor.(pluginIOExecutor); ok && quiet {
-			resp, runErr = ioExec.RunPluginWithIO(ctx, pluginName, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
-		} else {
-			resp, runErr = executor.RunPlugin(ctx, pluginName, req)
-		}
+		resp, runErr := runPlugin(ctx, executor, pluginName, req, defaultIO)
 		if pluginReturnedNothing(resp, runErr) {
 			// Every result was synthesized by the SDK for a plugin that never
 			// answered; drop them so callers retry the items instead of
@@ -650,17 +649,7 @@ func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecut
 		return resp, resp.Err()
 	}
 
-	var pluginResp sdk.Response
-	var runErr error
-	if quiet {
-		if ioExec, ok := executor.(pluginIOExecutor); ok {
-			pluginResp, runErr = ioExec.RunPluginWithIO(ctx, pluginName, validReq, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
-		} else {
-			pluginResp, runErr = executor.RunPlugin(ctx, pluginName, validReq)
-		}
-	} else {
-		pluginResp, runErr = executor.RunPlugin(ctx, pluginName, validReq)
-	}
+	pluginResp, runErr := runPlugin(ctx, executor, pluginName, validReq, defaultIO)
 
 	if pluginReturnedNothing(pluginResp, runErr) {
 		// The plugin produced nothing for the items that passed the schema
@@ -888,10 +877,8 @@ func BuildPluginCommandRequest(command string) (pluginName, minVersion string, r
 // commands that print machine-readable results (for example
 // `devex status --format json`) keep stdout clean.
 func (p *PluginBasedInstaller) executeQuietly(pluginName string, req sdk.Request) (sdk.Response, error) {
-	if ioExec, ok := p.pluginBootstrap.(pluginIOExecutor); ok {
-		return ioExec.RunPluginWithIO(p.context(), pluginName, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
-	}
-	return p.pluginBootstrap.RunPlugin(p.context(), pluginName, req)
+	q := quietPluginIO()
+	return runPlugin(p.context(), p.pluginBootstrap, pluginName, req, &q)
 }
 
 // packageSelectors keeps only options that identify the installed target.
@@ -934,11 +921,8 @@ func runPluginCommand(ctx context.Context, executor pluginExecutor, command stri
 			}
 		}
 	}
-	if ioExec, ok := executor.(pluginIOExecutor); ok {
-		_, err = ioExec.RunPluginWithIO(ctx, plugin, req, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr})
-		return err
-	}
-	_, err = executor.RunPlugin(ctx, plugin, req)
+	defaultIO := sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr}
+	_, err = runPlugin(ctx, executor, plugin, req, &defaultIO)
 	return err
 }
 
@@ -983,7 +967,7 @@ func (p *PluginBasedInstaller) InstallPackages(ctx context.Context, command stri
 	if scope := itemScope(ctx); scope != "" && req.Options.Scope == "" {
 		req.Options.Scope = scope
 	}
-	_, err = p.pluginBootstrap.RunPlugin(ctx, "package-manager-"+p.method, req)
+	_, err = runPlugin(ctx, p.pluginBootstrap, "package-manager-"+p.method, req, nil)
 	return err
 }
 
@@ -1100,7 +1084,7 @@ func ItemFromOperand(ctx context.Context, method, operand string) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	resp, err := pluginBootstrap.RunPlugin(ctx, providers.PluginPrefix+method, req)
+	resp, err := runPlugin(ctx, pluginBootstrap, providers.PluginPrefix+method, req, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s item-from-operand: %w", method, err)
 	}
@@ -1428,9 +1412,10 @@ func queryPackageResult(ctx context.Context, method, command, name string, local
 	case pluginBootstrap == nil:
 		return sdk.Result{}, fmt.Errorf("plugin_unavailable: cannot query %s without plugin bootstrap", method)
 	case localOnly:
-		resp, err = pluginBootstrap.RunInstalledPlugin(ctx, providers.PluginPrefix+method, req, sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr}})
+		resp, err = runInstalledPlugin(ctx, pluginBootstrap, providers.PluginPrefix+method, req, quietPluginIO())
 	default:
-		resp, err = pluginBootstrap.RunPluginWithIO(ctx, providers.PluginPrefix+method, req, sdk.OperationIO{Stdout: os.Stderr, Stderr: os.Stderr})
+		q := quietPluginIO()
+		resp, err = runPlugin(ctx, pluginBootstrap, providers.PluginPrefix+method, req, &q)
 	}
 	if err != nil {
 		return sdk.Result{}, err

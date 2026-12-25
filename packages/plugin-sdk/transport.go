@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -145,6 +146,11 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 
 	if ctx.Err() != nil {
 		return resp, ctx.Err()
+	}
+	// The plugin itself succeeded; a background process it started, such as a
+	// daemon, still holds its output.
+	if errors.Is(runErr, exec.ErrWaitDelay) {
+		runErr = nil
 	}
 	if runErr != nil {
 		decoded := decodeExecutionError(diagnostic.String(), runErr)

@@ -2,6 +2,12 @@
 
 package sdk
 
-import "os/exec"
+import (
+	"os/exec"
+	"time"
+)
 
-func configureCancellation(cmd *exec.Cmd) {}
+// A background process that keeps the command's output open must not block Wait.
+func configureCancellation(cmd *exec.Cmd) {
+	cmd.WaitDelay = 2 * time.Second
+}
