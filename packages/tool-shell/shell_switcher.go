@@ -83,8 +83,12 @@ func (p *ShellPlugin) getShellPath(ctx context.Context, shell string) (string, e
 
 // changeDefaultShell changes the user's default shell using chsh.
 func (p *ShellPlugin) changeDefaultShell(ctx context.Context, shellPath string) error {
-	fmt.Printf("Changing default shell to %s...\n", shellPath)
-	if err := sdk.ExecCommandWithContext(ctx, true, "chsh", "-s", shellPath); err != nil {
+	targetUser, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return fmt.Errorf("resolve the user whose shell to change: %w", err)
+	}
+	fmt.Printf("Changing default shell for %s to %s...\n", targetUser.Username, shellPath)
+	if err := sdk.ExecCommandWithContext(ctx, true, "chsh", "-s", shellPath, targetUser.Username); err != nil {
 		return fmt.Errorf("failed to change shell: %w", err)
 	}
 	return nil

@@ -254,11 +254,12 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 
 		Context("when chsh command fails", func() {
 			It("should handle missing chsh command", func() {
-				_ = os.Setenv("PATH", "/tmp")
+				recorder := sdktest.NewRecorder(GinkgoT(), "which")
+				recorder.Script("which", []string{"bash"}, sdktest.Response{Stdout: "/bin/bash\n"})
 
 				err := runShellCmd(plugin, "switch", map[string]any{"shell": "bash"})
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(Not(ContainSubstring("panic")))
+				Expect(err.Error()).To(ContainSubstring("failed to change shell"))
 			})
 		})
 	})
