@@ -4,9 +4,10 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"runtime"
+	"reflect"
 	"strings"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -185,7 +186,7 @@ Examples:
 			}
 
 			if export {
-				return exportInitConfiguration(settings)
+				return exportInitConfiguration(cmd.OutOrStdout(), settings)
 			}
 
 			if importFile != "" {
@@ -470,22 +471,19 @@ func initWithProfile(profileName string, settings config.CrossPlatformSettings, 
 	return nil
 }
 
-func exportInitConfiguration(settings config.CrossPlatformSettings) error {
-	// Create a comprehensive export of all configurations
-	export := map[string]interface{}{
-		"version": "1.0",
-		"platform": map[string]string{
-			"os":           runtime.GOOS,
-			"architecture": runtime.GOARCH,
-		},
-		"applications": settings.GetApplications(),
-		"environment":  settings.GetEnvironmentSettings(),
-		"system":       settings.GetSystemSettings(),
+func exportInitConfiguration(out io.Writer, settings config.CrossPlatformSettings) error {
+	export := map[string]interface{}{}
+	if apps := exportedApplications(settings); len(apps) > 0 {
+		export["applications"] = apps
 	}
-
-	// Add desktop settings if available
-	if desktop := settings.GetDesktopSettings(); desktop != nil {
-		export["desktop"] = desktop
+	for name, section := range map[string]map[string]interface{}{
+		"environment": settings.GetEnvironmentSettings(),
+		"system":      settings.GetSystemSettings(),
+		"desktop":     settings.GetDesktopSettings(),
+	} {
+		if len(section) > 0 {
+			export[name] = section
+		}
 	}
 
 	// Marshal to YAML
@@ -494,8 +492,30 @@ func exportInitConfiguration(settings config.CrossPlatformSettings) error {
 		return fmt.Errorf("failed to export configuration: %w", err)
 	}
 
-	fmt.Print(string(data))
-	return nil
+	_, err = out.Write(data)
+	return err
+}
+
+// exportedApplications omits entries identical to programming_languages or shell
+// entries so import does not duplicate them under applications/ and shadow
+// later edits under environments/. An application entry that overrides a
+// language or shell entry with a different definition is kept.
+func exportedApplications(settings config.CrossPlatformSettings) []types.CrossPlatformApp {
+	environment := make(map[string]types.CrossPlatformApp)
+	for _, app := range settings.ProgrammingLanguages {
+		environment[app.Name] = app
+	}
+	for _, app := range settings.Shell {
+		environment[app.Name] = app
+	}
+	var apps []types.CrossPlatformApp
+	for _, app := range settings.GetAllApps() {
+		if same, ok := environment[app.Name]; ok && reflect.DeepEqual(same, app) {
+			continue
+		}
+		apps = append(apps, app)
+	}
+	return apps
 }
 
 func importInitConfiguration(file string, settings config.CrossPlatformSettings, force bool) error {
@@ -622,6 +642,12 @@ func importEnvironment(content interface{}, configDir string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", item.key, err)
 		}
+		dir := filepath.Join(configDir, item.directory, item.category)
+		// Clear shipped files so they do not load alongside and override
+		// imported entries written under normalized filenames.
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
 		for _, app := range apps {
 			var path string
 			if item.category == "" {
@@ -649,6 +675,11 @@ func importEnvironment(content interface{}, configDir string) error {
 		var fonts []types.Font
 		if err := yaml.Unmarshal(data, &fonts); err != nil {
 			return fmt.Errorf("fonts must be a list: %w", err)
+		}
+		// Clear shipped fonts so they do not load alongside and override
+		// imported font files written under normalized filenames.
+		if err := os.RemoveAll(filepath.Join(configDir, "environments", "fonts")); err != nil {
+			return err
 		}
 		for _, font := range fonts {
 			name := configurationPathPart(font.Name)
@@ -695,6 +726,11 @@ func importDesktop(content interface{}, configDir string) error {
 		directory := configurationPathPart(name)
 		if directory == "" {
 			return fmt.Errorf("desktop environment name is required")
+		}
+		// Clear shipped files for this desktop environment so they do not load
+		// later and override imported.yaml.
+		if err := os.RemoveAll(filepath.Join(configDir, "desktop", directory)); err != nil {
+			return err
 		}
 		if err := writeYAMLConfig(value, filepath.Join(configDir, "desktop", directory, "imported.yaml"), ""); err != nil {
 			return err

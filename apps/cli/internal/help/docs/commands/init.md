@@ -17,7 +17,9 @@ This command is typically the first thing you run when setting up DevEx on a new
 ## Options
 
 ```
+      --export              Export current configuration
       --force               Overwrite existing configuration without prompting
+      --import string       Import configuration from file
       --template string     Start with a specific template (e.g., "react-fullstack")
       --minimal             Create minimal configuration without interactive wizard
       --non-interactive     Skip interactive questions and use defaults
@@ -111,6 +113,13 @@ Overwrite existing configuration without prompting for confirmation.
 devex init --dry-run
 ```
 See what files would be created without actually creating them.
+
+### Export and Import
+```bash
+devex init --export > my-config.yaml
+devex init --import my-config.yaml
+```
+Export the merged applications, environment, system, and desktop configuration to one YAML file and import it elsewhere (pass `--force` if a configuration already exists).
 
 ## Templates
 

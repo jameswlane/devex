@@ -912,35 +912,52 @@ func (s *CrossPlatformSettings) GetApplications() []types.AppConfig {
 }
 
 // GetEnvironmentSettings returns environment configuration
-func (s *CrossPlatformSettings) GetEnvironmentSettings() interface{} {
-	return map[string]interface{}{
-		"programming_languages": s.ProgrammingLanguages,
-		"fonts":                 s.Fonts,
-		"shell":                 s.Shell,
+func (s *CrossPlatformSettings) GetEnvironmentSettings() map[string]interface{} {
+	section := map[string]interface{}{}
+	if len(s.ProgrammingLanguages) > 0 {
+		section["programming_languages"] = s.ProgrammingLanguages
 	}
+	if len(s.Fonts) > 0 {
+		section["fonts"] = s.Fonts
+	}
+	if len(s.Shell) > 0 {
+		section["shell"] = s.Shell
+	}
+	return section
 }
 
 // GetSystemSettings returns system configuration
-func (s *CrossPlatformSettings) GetSystemSettings() interface{} {
-	return map[string]interface{}{
-		"git":      s.Dotfiles.Git,
-		"ssh":      s.Dotfiles.SSH,
-		"terminal": s.Dotfiles.Terminal,
+func (s *CrossPlatformSettings) GetSystemSettings() map[string]interface{} {
+	section := map[string]interface{}{}
+	if len(s.Dotfiles.Git) > 0 {
+		section["git"] = s.Dotfiles.Git
 	}
+	if len(s.Dotfiles.SSH) > 0 {
+		section["ssh"] = s.Dotfiles.SSH
+	}
+	if len(s.Dotfiles.Terminal) > 0 {
+		section["terminal"] = s.Dotfiles.Terminal
+	}
+	if s.Dotfiles.GlobalTheme != "" {
+		section["global_theme"] = s.Dotfiles.GlobalTheme
+	}
+	return section
 }
 
 // GetDesktopSettings returns desktop configuration
-func (s *CrossPlatformSettings) GetDesktopSettings() interface{} {
-	if len(s.DesktopEnvironments.GNOME.Themes) == 0 &&
-		len(s.DesktopEnvironments.GNOME.Settings) == 0 &&
-		len(s.DesktopEnvironments.GNOME.Extensions) == 0 {
-		return nil
+func (s *CrossPlatformSettings) GetDesktopSettings() map[string]interface{} {
+	section := map[string]interface{}{}
+	for name, desktop := range map[string]DesktopEnvConfig{
+		"gnome":   s.DesktopEnvironments.GNOME,
+		"kde":     s.DesktopEnvironments.KDE,
+		"macos":   s.DesktopEnvironments.MacOS,
+		"windows": s.DesktopEnvironments.Windows,
+	} {
+		if len(desktop.Platforms)+len(desktop.Themes)+len(desktop.Settings)+len(desktop.Extensions)+len(desktop.Dock) > 0 {
+			section[name] = desktop
+		}
 	}
-
-	return map[string]interface{}{
-		"gnome": s.DesktopEnvironments.GNOME,
-		"kde":   s.DesktopEnvironments.KDE,
-	}
+	return section
 }
 
 // defaultHomeDir returns the default home directory

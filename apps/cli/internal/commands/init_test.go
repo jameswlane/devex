@@ -1,6 +1,7 @@
 package commands_test
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -218,6 +220,205 @@ system:
 		Expect(filepath.Join(dirs.State, version.VersionFile)).To(BeAnExistingFile())
 		Expect(filepath.Join(dirs.State, version.HistoryFile)).To(BeAnExistingFile())
 		Expect(filepath.Join(dirs.State, undo.UndoHistoryFile)).To(BeAnExistingFile())
+	})
+
+	It("round-trips exported configuration with customizations into an empty home", func() {
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		initCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		initCmd.SetArgs([]string{"--profile", "backend", "--interactive=false"})
+		Expect(initCmd.Execute()).To(Succeed())
+
+		configDir := settings.GetConfigDir()
+
+		// 1. Customize global_theme
+		globalPath := filepath.Join(configDir, "system", "global.yaml")
+		Expect(os.WriteFile(globalPath, []byte("global_theme: 'Gruvbox'\n"), 0600)).To(Succeed())
+
+		// 2. Customize Node.js version
+		nodePath := filepath.Join(configDir, "environments", "programming-languages", "node.js.yaml")
+		nodeData, err := os.ReadFile(nodePath)
+		Expect(err).NotTo(HaveOccurred())
+		modifiedNode := strings.Replace(string(nodeData), "version: lts", `version: "22"`, 1)
+		Expect(modifiedNode).NotTo(Equal(string(nodeData)))
+		Expect(os.WriteFile(nodePath, []byte(modifiedNode), 0600)).To(Succeed())
+
+		// 3. Customize one GNOME setting value
+		gnomePath := filepath.Join(configDir, "desktop", "gnome", "settings", "settings.yaml")
+		gnomeData, err := os.ReadFile(gnomePath)
+		Expect(err).NotTo(HaveOccurred())
+		modifiedGnome := strings.Replace(
+			string(gnomeData),
+			"org.gnome.desktop.wm.preferences num-workspaces\n        value: 6",
+			"org.gnome.desktop.wm.preferences num-workspaces\n        value: 8",
+			1,
+		)
+		Expect(modifiedGnome).NotTo(Equal(string(gnomeData)))
+		Expect(os.WriteFile(gnomePath, []byte(modifiedGnome), 0600)).To(Succeed())
+
+		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loaded.Dotfiles.GlobalTheme).To(Equal("Gruvbox"))
+
+		var exported bytes.Buffer
+		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
+		exportCmd.SetOut(&exported)
+		exportCmd.SetArgs([]string{"--export"})
+		Expect(exportCmd.Execute()).To(Succeed())
+
+		secondHome := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), secondHome)
+		exportPath := filepath.Join(secondHome, "exported.yaml")
+		Expect(os.WriteFile(exportPath, exported.Bytes(), 0600)).To(Succeed())
+
+		destSettings := config.CrossPlatformSettings{HomeDir: secondHome}
+		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), destSettings)
+		importCmd.SetArgs([]string{"--import", exportPath})
+		Expect(importCmd.Execute()).To(Succeed())
+
+		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
+		Expect(err).NotTo(HaveOccurred())
+
+		loadedApps := make(map[string]types.CrossPlatformApp, len(loaded.GetAllApps()))
+		for _, app := range loaded.GetAllApps() {
+			loadedApps[app.Name] = app
+		}
+		reloadedApps := make(map[string]types.CrossPlatformApp, len(reloaded.GetAllApps()))
+		for _, app := range reloaded.GetAllApps() {
+			reloadedApps[app.Name] = app
+		}
+		Expect(reloaded.GetAllApps()).To(HaveLen(len(loaded.GetAllApps())))
+		Expect(reloadedApps).To(Equal(loadedApps))
+		Expect(reloaded.ProgrammingLanguages).To(ConsistOf(loaded.ProgrammingLanguages))
+		Expect(reloaded.Fonts).To(ConsistOf(loaded.Fonts))
+		Expect(reloaded.Dotfiles).To(Equal(loaded.Dotfiles))
+		loadedDesktopYAML, err := yaml.Marshal(loaded.DesktopEnvironments)
+		Expect(err).NotTo(HaveOccurred())
+		reloadedDesktopYAML, err := yaml.Marshal(reloaded.DesktopEnvironments)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reloadedDesktopYAML).To(MatchYAML(loadedDesktopYAML))
+
+		Expect(reloaded.Dotfiles.GlobalTheme).To(Equal("Gruvbox"))
+		Expect(reloaded.ProgrammingLanguages).To(ContainElement(SatisfyAll(
+			HaveField("Name", "Node.js"),
+			HaveField("Install", ContainElement(HaveField("Config", HaveKeyWithValue("tools", ConsistOf(
+				HaveKeyWithValue("version", "22"),
+			))))),
+		)))
+		Expect(reloaded.DesktopEnvironments.GNOME.Settings).To(ContainElement(SatisfyAll(
+			HaveField("Name", "Workspaces"),
+			HaveField("Settings", ContainElement(SatisfyAll(
+				HaveField("Key", "org.gnome.desktop.wm.preferences num-workspaces"),
+				HaveField("Value", 8),
+			))),
+		)))
+
+		// Programming languages must not be duplicated under applications/.
+		langNames := make(map[string]struct{}, len(reloaded.ProgrammingLanguages))
+		for _, lang := range reloaded.ProgrammingLanguages {
+			langNames[lang.Name] = struct{}{}
+		}
+		appsDir := filepath.Join(destSettings.GetConfigDir(), "applications")
+		Expect(filepath.WalkDir(appsDir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() || filepath.Ext(d.Name()) != ".yaml" {
+				return walkErr
+			}
+			raw, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			var app types.CrossPlatformApp
+			if unmarshalErr := yaml.Unmarshal(raw, &app); unmarshalErr != nil {
+				return unmarshalErr
+			}
+			Expect(langNames).NotTo(HaveKey(app.Name), "language %q was duplicated at %s", app.Name, path)
+			return nil
+		})).To(Succeed())
+	})
+
+	It("preserves an application override that differs from a language of the same name", func() {
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		initCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		initCmd.SetArgs([]string{"--profile", "backend", "--interactive=false"})
+		Expect(initCmd.Execute()).To(Succeed())
+
+		overridePath := filepath.Join(settings.GetConfigDir(), "applications", "development", "node-override.yaml")
+		overrideYAML := `name: Node.js
+description: Custom Node.js application override
+category: Development
+role: runtimes
+install:
+  - provider: mise
+    mise:
+      tools:
+        - tool: node
+          version: "24"
+`
+		Expect(os.WriteFile(overridePath, []byte(overrideYAML), 0600)).To(Succeed())
+
+		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+
+		var exported bytes.Buffer
+		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
+		exportCmd.SetOut(&exported)
+		exportCmd.SetArgs([]string{"--export"})
+		Expect(exportCmd.Execute()).To(Succeed())
+
+		secondHome := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), secondHome)
+		exportPath := filepath.Join(secondHome, "exported.yaml")
+		Expect(os.WriteFile(exportPath, exported.Bytes(), 0600)).To(Succeed())
+
+		destSettings := config.CrossPlatformSettings{HomeDir: secondHome}
+		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), destSettings)
+		importCmd.SetArgs([]string{"--import", exportPath})
+		Expect(importCmd.Execute()).To(Succeed())
+
+		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
+		Expect(err).NotTo(HaveOccurred())
+
+		var found *types.CrossPlatformApp
+		for _, app := range reloaded.GetAllApps() {
+			if app.Name == "Node.js" {
+				a := app
+				found = &a
+				break
+			}
+		}
+		Expect(found).NotTo(BeNil())
+		Expect(found.Description).To(Equal("Custom Node.js application override"))
+		Expect(found.Install).To(HaveLen(1))
+		Expect(found.Install[0].Provider).To(Equal("mise"))
+		Expect(found.Install[0].Config).To(HaveKeyWithValue("tools", ConsistOf(
+			HaveKeyWithValue("version", "24"),
+		)))
+	})
+
+	It("exports from an uninitialized home and imports to yield the shipped apps", func() {
+		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+
+		var exported bytes.Buffer
+		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
+		exportCmd.SetOut(&exported)
+		exportCmd.SetArgs([]string{"--export"})
+		Expect(exportCmd.Execute()).To(Succeed())
+		Expect(strings.TrimSpace(exported.String())).To(Equal("{}"))
+
+		secondHome := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), secondHome)
+		exportPath := filepath.Join(secondHome, "exported.yaml")
+		Expect(os.WriteFile(exportPath, exported.Bytes(), 0600)).To(Succeed())
+
+		destSettings := config.CrossPlatformSettings{HomeDir: secondHome}
+		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), destSettings)
+		importCmd.SetArgs([]string{"--import", exportPath})
+		Expect(importCmd.Execute()).To(Succeed())
+
+		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reloaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
+		Expect(reloaded.GetAllApps()).To(ContainElement(HaveField("Name", "PostgreSQL")))
 	})
 })
 
