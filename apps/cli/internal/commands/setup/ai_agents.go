@@ -212,8 +212,10 @@ func (m *SetupModel) userConfigDir() string {
 	return s.GetUserConfigDir()
 }
 
-// expandAIAgentPlanItems returns prerequisite planItems (the plugin-step
-// prerequisites their YAML dependencies declare, and sandbox prerequisites) followed by the selected AI agent planItems.
+// expandAIAgentPlanItems returns prerequisite planItems (provider-required
+// tools, plugin-step prerequisites, missing system-package prerequisites from
+// depends_on, and sandbox prerequisites) followed by the selected AI agent
+// planItems.
 func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]planItem, []planItem) {
 	selected := m.getSelectedAIAgentApps()
 	if len(selected) == 0 {

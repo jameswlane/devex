@@ -241,6 +241,11 @@ type SetupModel struct {
 	// External dependencies
 	repo     types.Repository
 	settings config.CrossPlatformSettings
+
+	// dependencyPresent remembers whether each native dependency was already on
+	// this host when first checked, so later installPlan calls (including the
+	// post-install change inventory) keep the plan the user confirmed.
+	dependencyPresent map[string]bool
 }
 
 // Init satisfies the tea.Model interface
