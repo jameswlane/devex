@@ -54,6 +54,9 @@ func validateImportCandidate(ctx context.Context, settings config.CrossPlatformS
 			if !ok {
 				return fmt.Errorf("%s configurations must be a map", names[i])
 			}
+			if err := clearImportedSections(dst, entries); err != nil {
+				return err
+			}
 			for key, value := range entries {
 				if err := writeImportedConfiguration(dst, key, value); err != nil {
 					return err

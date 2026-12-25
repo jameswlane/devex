@@ -911,38 +911,6 @@ func (s *CrossPlatformSettings) GetApplications() []types.AppConfig {
 	return apps
 }
 
-// GetEnvironmentSettings returns environment configuration
-func (s *CrossPlatformSettings) GetEnvironmentSettings() interface{} {
-	return map[string]interface{}{
-		"programming_languages": s.ProgrammingLanguages,
-		"fonts":                 s.Fonts,
-		"shell":                 s.Shell,
-	}
-}
-
-// GetSystemSettings returns system configuration
-func (s *CrossPlatformSettings) GetSystemSettings() interface{} {
-	return map[string]interface{}{
-		"git":      s.Dotfiles.Git,
-		"ssh":      s.Dotfiles.SSH,
-		"terminal": s.Dotfiles.Terminal,
-	}
-}
-
-// GetDesktopSettings returns desktop configuration
-func (s *CrossPlatformSettings) GetDesktopSettings() interface{} {
-	if len(s.DesktopEnvironments.GNOME.Themes) == 0 &&
-		len(s.DesktopEnvironments.GNOME.Settings) == 0 &&
-		len(s.DesktopEnvironments.GNOME.Extensions) == 0 {
-		return nil
-	}
-
-	return map[string]interface{}{
-		"gnome": s.DesktopEnvironments.GNOME,
-		"kde":   s.DesktopEnvironments.KDE,
-	}
-}
-
 // defaultHomeDir returns the default home directory
 func defaultHomeDir() string {
 	homeDir, err := devexHomeDir()

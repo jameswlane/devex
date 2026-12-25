@@ -173,7 +173,15 @@ func writeImportedConfiguration(dir, key string, data interface{}) error {
 			} else if !os.IsNotExist(err) {
 				return err
 			}
-			metadata["environment"] = preferences
+			// Keep the preferences the import does not name.
+			merged, ok := metadata["environment"].(map[string]interface{})
+			if !ok {
+				merged = make(map[string]interface{})
+			}
+			for key, value := range preferences {
+				merged[key] = value
+			}
+			metadata["environment"] = merged
 			if err := writeYAMLConfig(metadata, metadataPath, ""); err != nil {
 				return err
 			}

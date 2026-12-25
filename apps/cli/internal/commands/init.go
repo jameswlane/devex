@@ -4,9 +4,10 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"runtime"
+	"reflect"
 	"strings"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -185,7 +186,7 @@ Examples:
 			}
 
 			if export {
-				return exportInitConfiguration(settings)
+				return exportInitConfiguration(cmd.OutOrStdout(), settings)
 			}
 
 			if importFile != "" {
@@ -470,22 +471,46 @@ func initWithProfile(profileName string, settings config.CrossPlatformSettings, 
 	return nil
 }
 
-func exportInitConfiguration(settings config.CrossPlatformSettings) error {
-	// Create a comprehensive export of all configurations
-	export := map[string]interface{}{
-		"version": "1.0",
-		"platform": map[string]string{
-			"os":           runtime.GOOS,
-			"architecture": runtime.GOARCH,
-		},
-		"applications": settings.GetApplications(),
-		"environment":  settings.GetEnvironmentSettings(),
-		"system":       settings.GetSystemSettings(),
+func exportInitConfiguration(out io.Writer, settings config.CrossPlatformSettings) error {
+	// An initialized home exports empty sections too, so import clears what the
+	// user cleared. Without a configuration there is nothing to clear, and an
+	// empty section would only remove the shipped defaults on import.
+	_, statErr := os.Stat(settings.GetConfigDir())
+	initialized := !os.IsNotExist(statErr)
+	export := map[string]interface{}{}
+	add := func(section, key string, value interface{}, empty bool) {
+		if empty && !initialized {
+			return
+		}
+		if key == "" {
+			export[section] = value
+			return
+		}
+		entries, ok := export[section].(map[string]interface{})
+		if !ok {
+			entries = map[string]interface{}{}
+			export[section] = entries
+		}
+		entries[key] = value
 	}
 
-	// Add desktop settings if available
-	if desktop := settings.GetDesktopSettings(); desktop != nil {
-		export["desktop"] = desktop
+	apps := exportedApplications(settings)
+	add("applications", "", apps, len(apps) == 0)
+	add("environment", "programming_languages", settings.ProgrammingLanguages, len(settings.ProgrammingLanguages) == 0)
+	add("environment", "fonts", settings.Fonts, len(settings.Fonts) == 0)
+	add("environment", "shell", settings.Shell, len(settings.Shell) == 0)
+	add("system", "git", settings.Dotfiles.Git, len(settings.Dotfiles.Git) == 0)
+	add("system", "ssh", settings.Dotfiles.SSH, len(settings.Dotfiles.SSH) == 0)
+	add("system", "terminal", settings.Dotfiles.Terminal, len(settings.Dotfiles.Terminal) == 0)
+	add("system", "global_theme", settings.Dotfiles.GlobalTheme, settings.Dotfiles.GlobalTheme == "")
+	for name, desktop := range map[string]config.DesktopEnvConfig{
+		"gnome":   settings.DesktopEnvironments.GNOME,
+		"kde":     settings.DesktopEnvironments.KDE,
+		"macos":   settings.DesktopEnvironments.MacOS,
+		"windows": settings.DesktopEnvironments.Windows,
+	} {
+		add("desktop", name, desktop, len(desktop.Platforms)+len(desktop.Themes)+
+			len(desktop.Settings)+len(desktop.Extensions)+len(desktop.Dock) == 0)
 	}
 
 	// Marshal to YAML
@@ -494,8 +519,30 @@ func exportInitConfiguration(settings config.CrossPlatformSettings) error {
 		return fmt.Errorf("failed to export configuration: %w", err)
 	}
 
-	fmt.Print(string(data))
-	return nil
+	_, err = out.Write(data)
+	return err
+}
+
+// exportedApplications omits entries identical to programming_languages or shell
+// entries so import does not duplicate them under applications/ and shadow
+// later edits under environments/. An application entry that overrides a
+// language or shell entry with a different definition is kept.
+func exportedApplications(settings config.CrossPlatformSettings) []types.CrossPlatformApp {
+	environment := make(map[string]types.CrossPlatformApp)
+	for _, app := range settings.ProgrammingLanguages {
+		environment[app.Name] = app
+	}
+	for _, app := range settings.Shell {
+		environment[app.Name] = app
+	}
+	var apps []types.CrossPlatformApp
+	for _, app := range settings.GetAllApps() {
+		if same, ok := environment[app.Name]; ok && reflect.DeepEqual(same, app) {
+			continue
+		}
+		apps = append(apps, app)
+	}
+	return apps
 }
 
 func importInitConfiguration(file string, settings config.CrossPlatformSettings, force bool) error {
@@ -523,30 +570,59 @@ func importInitConfiguration(file string, settings config.CrossPlatformSettings,
 		return fmt.Errorf("failed to create default configuration: %w", err)
 	}
 
-	if content, ok := imported["applications"]; ok {
-		if err := importApplications(content, configDir); err != nil {
-			return fmt.Errorf("failed to import applications: %w", err)
-		}
+	if err := clearImportedSections(configDir, imported); err != nil {
+		return fmt.Errorf("failed to replace shipped configuration: %w", err)
 	}
-	if content, ok := imported["environment"]; ok {
-		if err := importEnvironment(content, configDir); err != nil {
-			return fmt.Errorf("failed to import environment: %w", err)
+	// The writer validation used, so import cannot fail on input it accepted.
+	for _, section := range []string{"applications", "environment", "system", "desktop"} {
+		content, ok := imported[section]
+		if !ok {
+			continue
 		}
-	}
-	if content, ok := imported["system"]; ok {
-		if err := importSystem(content, configDir); err != nil {
-			return fmt.Errorf("failed to import system: %w", err)
-		}
-	}
-	if content, ok := imported["desktop"]; ok {
-		if err := importDesktop(content, configDir); err != nil {
-			return fmt.Errorf("failed to import desktop: %w", err)
+		if err := writeImportedConfiguration(configDir, section, content); err != nil {
+			return fmt.Errorf("failed to import %s: %w", section, err)
 		}
 	}
 
 	green := color.New(color.FgGreen).SprintFunc()
 	fmt.Printf("%s Configuration imported successfully!\n", green("✅"))
 	fmt.Printf("Configuration saved to: %s\n", configDir)
+	return nil
+}
+
+// clearImportedSections removes the shipped files of the environment and desktop
+// sections an init import supplies. Shipped files can have other names than the
+// imported ones and load after them, which would undo the import.
+// importApplications clears its own directory.
+func clearImportedSections(configDir string, imported map[string]interface{}) error {
+	var stale []string
+	if environment, ok := imported["environment"].(map[string]interface{}); ok {
+		for key, directory := range map[string]string{
+			"programming_languages": "programming-languages",
+			"fonts":                 "fonts",
+			"shell":                 "shell",
+		} {
+			// A shell name is a preference, not a replacement for the shell files.
+			if _, list := environment[key].([]interface{}); list {
+				stale = append(stale, filepath.Join(configDir, "environments", directory))
+			}
+		}
+	}
+	if desktop, ok := imported["desktop"].(map[string]interface{}); ok {
+		if environments, wrapped := desktop["desktop_environments"].(map[string]interface{}); wrapped {
+			desktop = environments
+		}
+		for name := range desktop {
+			if directory := configurationPathPart(name); directory != "" {
+				stale = append(stale, filepath.Join(configDir, "desktop", directory))
+			}
+		}
+	}
+	for _, dir := range stale {
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
