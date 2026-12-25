@@ -85,14 +85,23 @@ func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map
 			completed[op.StepID] = false
 		}
 	}
-	// A later attempt records its own copy of an inherited resource, so a
-	// removal can be recorded under another run of the template.
+	// A later attempt records its own copy of an inherited resource, so the
+	// removal of one of this run's resources can be recorded under another run.
 	resources, err := store.ListResourcesByTemplate(ctx, run.TemplateID)
 	if err != nil {
 		return nil, err
 	}
+	identity := func(r state.ManagedResource) [4]string {
+		return [4]string{r.StepID, r.Type, r.Name, r.ExternalID}
+	}
+	own := make(map[[4]string]bool)
 	for _, resource := range resources {
-		if resource.RemovedAt != nil && resource.RemovedAt.After(run.StartedAt) {
+		if resource.RunID == id {
+			own[identity(resource)] = true
+		}
+	}
+	for _, resource := range resources {
+		if own[identity(resource)] && resource.RemovedAt != nil && resource.RemovedAt.After(run.StartedAt) {
 			completed[resource.StepID] = false
 		}
 	}
