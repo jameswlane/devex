@@ -374,7 +374,7 @@ steps:
           email: "{{git_email}}"
 ```
 
-A step's `show_if` can test whether an earlier answer was set with `variable` and `operator: exists`. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits.
+A step's `show_if` can test an earlier answer with `variable` and `operator: exists`, which is false when the question wasn't asked or nothing was picked. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits.
 
 ## Error Handling
 

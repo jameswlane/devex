@@ -133,6 +133,21 @@ var _ = Describe("ConditionEvaluator", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(result).To(BeFalse())
 			})
+
+			DescribeTable("tells an empty selection from a picked one", func(answer interface{}, expected bool) {
+				evaluator := setup.NewConditionEvaluator(&types.SetupState{Answers: map[string]interface{}{"picked": answer}}, platform.DetectionResult{})
+				exists, err := evaluator.Evaluate(&types.Condition{Operator: types.OperatorExists, Variable: "picked"})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(exists).To(Equal(expected))
+				notExists, err := evaluator.Evaluate(&types.Condition{Operator: types.OperatorNotExists, Variable: "picked"})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(notExists).To(Equal(!expected))
+			},
+				Entry("nothing picked in the wizard", []string(nil), false),
+				Entry("an empty list", []interface{}{}, false),
+				Entry("one database", []string{"postgresql"}, true),
+				Entry("answered No", false, true),
+			)
 		})
 
 		Context("with System condition", func() {
