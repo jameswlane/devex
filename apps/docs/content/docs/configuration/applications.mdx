@@ -361,7 +361,7 @@ The `Optional Apps` category includes `Tailscale` (`https://tailscale.com/instal
 
 Set `verify.binary` so `devex status` and `devex setup` can tell whether the app is already present. Removal needs an explicit `plugin.options.uninstall_command` in the same form; without one, DevEx reports that the app must be removed manually instead of running the install command again. When a plugin can preview a command, the `devex setup` Confirmation screen shows the changes it will make.
 
-`devex setup` adds required provider entries to its plan for you: when a selected application uses a provider whose manifest declares `requires:` (such as `package-manager-mise` requiring `mise`), that entry is installed first and shown under "Required by your selections". For example, every language installed through `mise` pulls in `mise`, and every database that runs in a container pulls in Docker, without either being listed in `depends_on`.
+`devex setup` adds required provider entries to its plan for you: when a selected application uses a provider whose manifest declares `requires:` (such as `package-manager-mise` requiring `mise`), that entry is installed first and shown under "Required by your selections". Prerequisites come from the install channel setup will actually use, not just the default option. For example, switching a language from `mise` to `apt` leaves `mise` out of the plan, while selecting a database's `docker` channel pulls in Docker without listing it in `depends_on`.
 
 An entry can also set a top-level `setup_hint`. When `devex setup` plans the app, it shows the hint as a next step on its completion screen, for example `setup_hint: "Check mise with 'mise doctor', and list its tools with 'mise list'."`.
 

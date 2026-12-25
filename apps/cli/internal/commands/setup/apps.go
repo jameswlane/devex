@@ -97,7 +97,7 @@ func (m *SetupModel) getLanguageApps() []types.CrossPlatformApp {
 			return
 		}
 		seen[key] = true
-		for _, dependency := range m.platformOption(language).DependsOn {
+		for _, dependency := range m.plannedOption(language).DependsOn {
 			addLanguage(dependency)
 		}
 		apps = append(apps, language)

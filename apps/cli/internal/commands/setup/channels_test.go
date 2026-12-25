@@ -378,3 +378,408 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		Expect(receipt.Manager).To(Equal("mise"))
 	})
 })
+
+var _ = Describe("Channel-aware prerequisite planning (#789, #920)", func() {
+	var (
+		repo *mocks.MockRepository
+		plat platform.DetectionResult
+	)
+
+	planNames := func(plan []planItem) []string {
+		names := make([]string, 0, len(plan))
+		for _, item := range plan {
+			names = append(names, item.app.Name)
+		}
+		return names
+	}
+
+	aptApp := func(name string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{
+			Name:     name,
+			Category: "Dependency",
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Official:  true,
+				Config:    map[string]any{"packages": []string{name}},
+			}},
+		}
+	}
+
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		plat = platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(plat))
+		origPresent := dependencyPresentCheck
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+		DeferCleanup(func() { dependencyPresentCheck = origPresent })
+		repo = mocks.NewMockRepository()
+	})
+
+	It("plans mise for a language's default mise option and omits mise when apt is selected", func() {
+		settings := config.CrossPlatformSettings{
+			ApplicationOverrides: []types.CrossPlatformApp{miseCatalogEntry()},
+			ProgrammingLanguages: []types.CrossPlatformApp{{
+				Name:     "Go",
+				Category: "Programming Languages",
+				Install: []types.InstallOption{
+					{
+						Provider:  "mise",
+						Platforms: []string{"linux"},
+						Official:  true,
+						Config:    map[string]any{"tools": []any{miseTool("go@latest")}},
+					},
+					{
+						Provider:  "apt",
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"packages": []string{"golang-go"}},
+					},
+				},
+			}},
+		}
+
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.system.languages = []string{"Go"}
+		model.selections.selectedLangs = map[int]bool{0: true}
+
+		Expect(planNames(model.installPlan())).To(Equal([]string{"mise", "Go"}))
+
+		model.selections.selectedChannels = map[string]string{"Go": "apt"}
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"Go"}))
+		Expect(plan[0].app.SelectedChannel()).To(Equal("apt"))
+	})
+
+	It("plans Docker before a database when channels config selects its docker option (#920)", func() {
+		settings := config.CrossPlatformSettings{
+			ApplicationOverrides: []types.CrossPlatformApp{
+				{
+					Name:     "Docker",
+					Category: "Development Tools",
+					Verify:   types.Verify{Binary: "docker"},
+					Install: []types.InstallOption{{
+						Provider:  "apt",
+						Platforms: []string{"ubuntu"},
+						Official:  true,
+						Config:    map[string]any{"packages": []string{"docker-ce"}},
+					}},
+				},
+				{
+					Name:     "PostgreSQL",
+					Category: "Databases",
+					Install: []types.InstallOption{
+						{
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							Official:  true,
+							Config:    map[string]any{"packages": []string{"postgresql"}},
+						},
+						{
+							Provider:  "docker",
+							Platforms: []string{"linux"},
+							Official:  true,
+							Config:    map[string]any{"packages": []string{"postgres:16"}},
+						},
+					},
+				},
+			},
+		}
+
+		viper.Set("channels", map[string]any{"postgresql": "docker"})
+
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.system.databases = []string{"PostgreSQL"}
+		model.selections.selectedDBs = map[int]bool{0: true}
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"Docker", "PostgreSQL"}))
+		Expect(plan[0].group).To(Equal(planDependency))
+		Expect(plan[1].app.SelectedChannel()).To(Equal("docker"))
+	})
+
+	It("plans only the chosen channel's prerequisites for a prerequisite app", func() {
+		settings := config.CrossPlatformSettings{
+			ApplicationOverrides: []types.CrossPlatformApp{
+				aptApp("dep-a"),
+				aptApp("dep-b"),
+				{
+					Name:     "Helper",
+					Category: "Dependency",
+					Install: []types.InstallOption{
+						{
+							ID:        "apt",
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							Official:  true,
+							DependsOn: []string{"dep-a"},
+							Config:    map[string]any{"packages": []string{"helper"}},
+						},
+						{
+							ID:        "apt-alt",
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							DependsOn: []string{"dep-b"},
+							Config:    map[string]any{"packages": []string{"helper-alt"}},
+						},
+					},
+				},
+			},
+			ProgrammingLanguages: []types.CrossPlatformApp{{
+				Name:     "Lang",
+				Category: "Programming Languages",
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Official:  true,
+					DependsOn: []string{"Helper"},
+					Config:    map[string]any{"packages": []string{"lang"}},
+				}},
+			}},
+		}
+
+		viper.Set("channels", map[string]any{"helper": "apt-alt"})
+
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.system.languages = []string{"Lang"}
+		model.selections.selectedLangs = map[int]bool{0: true}
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"dep-b", "Helper", "Lang"}))
+		Expect(planNames(plan)).NotTo(ContainElement("dep-a"))
+	})
+
+	It("walks prerequisites of a planned default tool using its resolved run-level channel", func() {
+		settings := config.CrossPlatformSettings{
+			ApplicationOverrides: []types.CrossPlatformApp{
+				aptApp("dep-a"),
+				aptApp("dep-b"),
+				{
+					Name:     "Helper",
+					Category: "Development Tools",
+					Default:  true,
+					Install: []types.InstallOption{
+						{
+							ID:        "apt",
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							Official:  true,
+							DependsOn: []string{"dep-a"},
+							Config:    map[string]any{"packages": []string{"helper"}},
+						},
+						{
+							ID:        "alt",
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							DependsOn: []string{"dep-b"},
+							Config:    map[string]any{"packages": []string{"helper-alt"}},
+						},
+					},
+				},
+			},
+			ProgrammingLanguages: []types.CrossPlatformApp{{
+				Name:     "Lang",
+				Category: "Programming Languages",
+				Install: []types.InstallOption{{
+					ID:        "alt",
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Official:  true,
+					DependsOn: []string{"Helper"},
+					Config:    map[string]any{"packages": []string{"lang"}},
+				}},
+			}},
+		}
+
+		viper.Set("channel", "alt")
+
+		model := NewSetupModel(repo, settings, plat)
+		model.system.languages = []string{"Lang"}
+		model.selections.selectedLangs = map[int]bool{0: true}
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"dep-b", "Helper", "Lang"}))
+		Expect(planNames(plan)).NotTo(ContainElement("dep-a"))
+		Expect(plan[1].app.SelectedChannel()).To(Equal("alt"))
+	})
+
+	It("does not plan a language dependency that only the default option declares", func() {
+		settings := config.CrossPlatformSettings{
+			ApplicationOverrides: []types.CrossPlatformApp{miseCatalogEntry()},
+			ProgrammingLanguages: []types.CrossPlatformApp{
+				{
+					Name:     "Elixir",
+					Category: "Programming Languages",
+					Install: []types.InstallOption{
+						{
+							Provider:  "mise",
+							Platforms: []string{"linux"},
+							Official:  true,
+							DependsOn: []string{"Erlang"},
+							Config:    map[string]any{"tools": []any{miseTool("elixir@latest")}},
+						},
+						{
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							Config:    map[string]any{"packages": []string{"elixir"}},
+						},
+					},
+				},
+				miseLanguage("Erlang", "erlang@latest"),
+			},
+		}
+
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.system.languages = []string{"Elixir", "Erlang"}
+		model.selections.selectedLangs = map[int]bool{0: true}
+		model.selections.selectedChannels = map[string]string{"Elixir": "apt"}
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"Elixir"}))
+		Expect(plan[0].app.SelectedChannel()).To(Equal("apt"))
+	})
+
+	It("plans only the resolved channel's prerequisites when a selected AI agent is also a sandbox prerequisite", func() {
+		settings := config.CrossPlatformSettings{
+			ApplicationOverrides: []types.CrossPlatformApp{
+				aptApp("dep-a"),
+				aptApp("dep-b"),
+				{
+					Name:     "Alpha Wrapper",
+					Category: CategoryAICodingAgents,
+					Install: []types.InstallOption{{
+						ID:                   "alt",
+						Provider:             "curlpipe",
+						Platforms:            []string{"linux"},
+						Official:             true,
+						Scope:                "user",
+						SandboxPrerequisites: []string{"Beta Helper"},
+						Config:               map[string]any{"url": "https://example.invalid/wrapper.sh"},
+					}},
+				},
+				{
+					Name:     "Beta Helper",
+					Category: CategoryAICodingAgents,
+					Install: []types.InstallOption{
+						{
+							ID:        "default-opt",
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							Official:  true,
+							DependsOn: []string{"dep-a"},
+							Config:    map[string]any{"packages": []string{"beta-helper"}},
+						},
+						{
+							ID:        "alt",
+							Provider:  "apt",
+							Platforms: []string{"linux"},
+							DependsOn: []string{"dep-b"},
+							Config:    map[string]any{"packages": []string{"beta-helper-alt"}},
+						},
+					},
+				},
+			},
+		}
+
+		viper.Set("channel", "alt")
+
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.selections.selectedAIAgents["Alpha Wrapper"] = true
+		model.selections.selectedAIAgents["Beta Helper"] = true
+
+		plan := model.installPlan()
+		names := planNames(plan)
+		Expect(names).To(ContainElements("dep-b", "Beta Helper", "Alpha Wrapper"))
+		Expect(names).NotTo(ContainElement("dep-a"))
+		var helperItem *planItem
+		for i := range plan {
+			if plan[i].app.Name == "Beta Helper" {
+				helperItem = &plan[i]
+			}
+		}
+		Expect(helperItem).NotTo(BeNil())
+		Expect(helperItem.app.SelectedChannel()).To(Equal("alt"))
+	})
+
+	// option is an apt install option named id that needs dependsOn.
+	option := func(id string, dependsOn ...string) types.InstallOption {
+		return types.InstallOption{ID: id, Provider: "apt", Platforms: []string{"linux"}, DependsOn: dependsOn,
+			Config: map[string]any{"packages": []string{"pkg-" + id}}}
+	}
+
+	It("installs a selected database through --channel when another selection also needs it", func() {
+		settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
+			aptApp("dep-a"), aptApp("dep-b"),
+			{Name: "First", Category: "Databases", Install: []types.InstallOption{option("alt", "Second")}},
+			{Name: "Second", Category: "Databases", Install: []types.InstallOption{option("main", "dep-a"), option("alt", "dep-b")}},
+		}}
+		viper.Set("channel", "alt")
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.system.databases = []string{"First", "Second"}
+		model.selections.selectedDBs = map[int]bool{0: true, 1: true}
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"dep-b", "Second", "First"}))
+		Expect(plan[1].app.SelectedChannel()).To(Equal("alt"))
+	})
+
+	It("keeps --channel off a language that only another language needs", func() {
+		settings := config.CrossPlatformSettings{ProgrammingLanguages: []types.CrossPlatformApp{
+			{Name: "Elixir", Category: "Programming Languages", Install: []types.InstallOption{option("alt", "Erlang")}},
+			{Name: "Erlang", Category: "Programming Languages", Install: []types.InstallOption{option("main")}},
+		}}
+		viper.Set("channel", "alt")
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.system.languages = []string{"Elixir", "Erlang"}
+		model.selections.selectedLangs = map[int]bool{0: true}
+
+		Expect(model.validatePlanChannels()).To(Succeed())
+		Expect(planNames(model.installPlan())).To(Equal([]string{"Erlang", "Elixir"}))
+
+		model.selections.selectedLangs[1] = true
+		Expect(model.validatePlanChannels()).To(MatchError(ContainSubstring("Erlang")))
+	})
+
+	It("checks whether a prerequisite is present through its chosen channel", func() {
+		settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
+			{Name: "Helper", Category: "Dependency", Install: []types.InstallOption{option("main"), option("alt")}},
+			{Name: "DB", Category: "Databases", Install: []types.InstallOption{option("main", "Helper")}},
+		}}
+		// Only the main channel's program is on this host.
+		dependencyPresentCheck = func(_ types.Repository, app types.CrossPlatformApp, _ string) bool {
+			return app.SelectedChannel() == "main"
+		}
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.system.databases = []string{"DB"}
+		model.selections.selectedDBs = map[int]bool{0: true}
+		Expect(planNames(model.installPlan())).To(Equal([]string{"DB"}))
+
+		viper.Set("channels", map[string]any{"helper": "alt"})
+		Expect(planNames(model.installPlan())).To(Equal([]string{"Helper", "DB"}))
+	})
+
+	It("keeps a missing prerequisite whose chosen channel is not a system package", func() {
+		mise := types.InstallOption{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{miseTool("helper@latest")}}}
+		settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
+			miseCatalogEntry(),
+			{Name: "Helper", Category: "Dependency", Install: []types.InstallOption{option("main"), mise}},
+			{Name: "DB", Category: "Databases", Install: []types.InstallOption{option("main", "Helper")}},
+		}}
+		viper.Set("channels", map[string]any{"helper": "mise"})
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.system.databases = []string{"DB"}
+		model.selections.selectedDBs = map[int]bool{0: true}
+
+		Expect(planNames(model.installPlan())).To(Equal([]string{"mise", "Helper", "DB"}))
+	})
+})

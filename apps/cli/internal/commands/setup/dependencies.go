@@ -65,11 +65,11 @@ func dependencyKey(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
 }
 
-// languageOption returns a configured language's install option for this platform.
+// languageOption returns the install option setup installs a configured language with.
 func (m *SetupModel) languageOption(name string) types.InstallOption {
 	for _, language := range m.languageEntries() {
 		if strings.EqualFold(language.Name, name) {
-			return m.platformOption(language)
+			return m.plannedOption(language)
 		}
 	}
 	return types.InstallOption{}
@@ -107,12 +107,17 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 			continue
 		}
 		visiting[key] = true
+		// Which kinds of entry setup adds depends on the catalog's default
+		// option, so choosing another channel never drops a prerequisite.
+		provider := d.m.platformOption(app).Provider
+		// Walk the option setup installs app with; items reports a channel error.
+		app, _ = d.m.resolvePlanApp(app)
 		opt := d.m.platformOption(app)
 		if d.languages[key] && !containsFold(providerTools, name) {
 			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), opt, visiting)
 			continue
 		}
-		if opt.Provider != types.InstallMethodPlugin && !containsFold(providerTools, name) && from.Provider != types.InstallMethodPlugin && !d.isMissingNativePrerequisite(app, opt, name) {
+		if provider != types.InstallMethodPlugin && !containsFold(providerTools, name) && from.Provider != types.InstallMethodPlugin && !d.isMissingNativePrerequisite(app, provider, name) {
 			continue
 		}
 		if d.m.system.detectedPlatform.OS != "" && !isCompatibleWithPlatform(app, d.m.system.detectedPlatform) {
@@ -135,11 +140,11 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 	}
 }
 
-// isMissingNativePrerequisite reports whether app installs through a
+// isMissingNativePrerequisite reports whether app's default provider is a
 // system-packages provider, is not an AI agents screen entry, and is not
 // already present on this host.
-func (d *planDependencies) isMissingNativePrerequisite(app types.CrossPlatformApp, opt types.InstallOption, declared string) bool {
-	if !types.ProviderHasRole(opt.Provider, "system-packages") {
+func (d *planDependencies) isMissingNativePrerequisite(app types.CrossPlatformApp, provider, declared string) bool {
+	if !types.ProviderHasRole(provider, "system-packages") {
 		return false
 	}
 	if _, idx := aiAgentGroupHeading(app.Category); idx >= 0 {
@@ -149,7 +154,7 @@ func (d *planDependencies) isMissingNativePrerequisite(app types.CrossPlatformAp
 }
 
 func (m *SetupModel) isDependencyPresent(app types.CrossPlatformApp, declared string) bool {
-	key := dependencyKey(app.Name)
+	key := dependencyKey(app.Name) + "@" + app.SelectedChannel()
 	if present, ok := m.dependencyPresent[key]; ok {
 		return present
 	}
@@ -170,7 +175,7 @@ func (d *planDependencies) items(reasonPrefix string, existing map[string]bool) 
 			continue
 		}
 		existing[key] = true
-		resolved, err := d.m.resolvePlanApp(d.catalog[key], true)
+		resolved, err := d.m.resolvePlanApp(d.catalog[key])
 		items = append(items, planItem{
 			app:        resolved,
 			group:      planDependency,

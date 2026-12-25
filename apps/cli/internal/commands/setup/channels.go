@@ -10,10 +10,10 @@ import (
 )
 
 // resolvePlanApp resolves app's install channel for setup planning and refuses
-// switches away from a different recorded channel. When isDependency is true,
-// the run-level --channel / DEVEX_CHANNEL override is omitted so auto-expanded
+// switches away from a different recorded channel. The run-level --channel /
+// DEVEX_CHANNEL override applies only to apps the user chose, so auto-expanded
 // prerequisites keep their own preferences or recorded channel.
-func (m *SetupModel) resolvePlanApp(app types.CrossPlatformApp, isDependency bool) (types.CrossPlatformApp, error) {
+func (m *SetupModel) resolvePlanApp(app types.CrossPlatformApp) (types.CrossPlatformApp, error) {
 	var resolved types.CrossPlatformApp
 	var err error
 	if m.selections.selectedChannels != nil {
@@ -26,7 +26,7 @@ func (m *SetupModel) resolvePlanApp(app types.CrossPlatformApp, isDependency boo
 	}
 	if resolved.Name == "" {
 		prefs := channels.PreferencesFromViper()
-		if isDependency {
+		if !m.isChosen(app) {
 			prefs = prefs.WithoutExplicitChannel()
 		}
 		recorded := channels.InstalledChannelForApp(m.repo, app)
@@ -39,6 +39,37 @@ func (m *SetupModel) resolvePlanApp(app types.CrossPlatformApp, isDependency boo
 		return resolved, switchErr
 	}
 	return resolved, nil
+}
+
+// isChosen reports whether app is in the plan by the user's choice (a selection
+// or a default tool they kept) rather than only as a prerequisite.
+func (m *SetupModel) isChosen(app types.CrossPlatformApp) bool {
+	if app.Default && !m.selections.skipDefaultApps && !m.selections.excludedDefaults[app.Name] {
+		return true
+	}
+	if m.selections.selectedAIAgents[app.Name] || (m.system.hasDesktop && m.selections.selectedDesktopApps[app.Name]) {
+		return true
+	}
+	key := dependencyKey(app.Name)
+	for _, language := range m.getSelectedLanguages() {
+		if dependencyKey(catalogName(m.system.languageNames, language)) == key {
+			return true
+		}
+	}
+	for _, database := range m.getSelectedDatabases() {
+		if dependencyKey(catalogName(m.system.databaseNames, database)) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// plannedOption is the install option setup installs app with: the one its
+// resolved channel selects. A channel error still returns a usable app, and
+// the plan item for app reports that error, so it is ignored here.
+func (m *SetupModel) plannedOption(app types.CrossPlatformApp) types.InstallOption {
+	resolved, _ := m.resolvePlanApp(app)
+	return m.platformOption(resolved)
 }
 
 // appWithSelectedChannel applies any interactive TUI channel choice for app,
