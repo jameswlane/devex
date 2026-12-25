@@ -3,12 +3,15 @@ package setup
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 )
 
 // renderInstallPlan lists everything setup will install or change, plus any
@@ -125,10 +128,32 @@ func (m *SetupModel) renderInstallPlan() string {
 		}
 		b.WriteString("\n")
 	}
+	hasAliases := false
+	plannedSettings := map[string]string{}
+	seenCanonical := map[string]bool{}
 	for _, cfg := range m.settings.Dotfiles.Git {
-		if len(cfg.Aliases) > 0 || cfg.Settings.Pull.Rebase != nil || cfg.Settings.Pull.FastForward != nil {
-			b.WriteString("  • Apply missing Git aliases and pull settings from system/git.yaml. Existing values are kept.\n")
-			break
+		if len(cfg.Aliases) > 0 {
+			hasAliases = true
+		}
+		for _, key := range slices.Sorted(maps.Keys(cfg.Settings)) {
+			canon, ok := gitsettings.CanonicalKey(key)
+			if !ok {
+				canon = key
+			}
+			if seenCanonical[canon] {
+				continue
+			}
+			seenCanonical[canon] = true
+			plannedSettings[key] = cfg.Settings[key]
+		}
+	}
+	if hasAliases {
+		b.WriteString("  • Apply missing Git aliases from system/git.yaml. Existing values are kept.\n")
+	}
+	if len(plannedSettings) > 0 {
+		b.WriteString("  • Apply missing Git settings from system/git.yaml. Existing values are kept.\n")
+		for _, key := range slices.Sorted(maps.Keys(plannedSettings)) {
+			fmt.Fprintf(&b, "      %s = %s\n", displayText(key), displayText(plannedSettings[key]))
 		}
 	}
 	b.WriteString(m.renderSSHPreview())

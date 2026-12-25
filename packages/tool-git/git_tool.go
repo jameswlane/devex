@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -26,21 +27,16 @@ type GitItem struct {
 // GitSettings holds provider-wide settings for tool-git commands.
 type GitSettings struct {
 	sdk.SettingsBase
-	Settings struct {
-		Pull struct {
-			Rebase      *bool `json:"rebase,omitempty"`
-			FastForward *bool `json:"fast_forward,omitempty"`
-		} `json:"pull,omitempty"`
-	} `json:"settings,omitempty"`
-	Name     string            `json:"name,omitempty"`
-	Email    string            `json:"email,omitempty"`
-	Defaults bool              `json:"defaults,omitempty"`
-	Mode     string            `json:"mode,omitempty"`
-	Path     string            `json:"path,omitempty"`
-	Apply    bool              `json:"apply,omitempty"`
-	Alias    string            `json:"alias,omitempty"`
-	Command  string            `json:"command,omitempty"`
-	Aliases  map[string]string `json:"aliases,omitempty"`
+	Settings map[string]json.RawMessage `json:"settings,omitempty" devex:"keys=^[A-Za-z0-9][A-Za-z0-9-]*(\\.[^\\x00-\\x1f\\x7f-\\x9f]+)?\\.[A-Za-z][A-Za-z0-9-]*$"`
+	Name     string                     `json:"name,omitempty"`
+	Email    string                     `json:"email,omitempty"`
+	Defaults bool                       `json:"defaults,omitempty"`
+	Mode     string                     `json:"mode,omitempty"`
+	Path     string                     `json:"path,omitempty"`
+	Apply    bool                       `json:"apply,omitempty"`
+	Alias    string                     `json:"alias,omitempty"`
+	Command  string                     `json:"command,omitempty"`
+	Aliases  map[string]string          `json:"aliases,omitempty"`
 }
 
 // GitPlugin implements the Git configuration plugin over protocol v2.

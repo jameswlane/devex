@@ -15,7 +15,7 @@ import (
 
 const (
 	Name       = "tool-git"
-	MinVersion = "0.5.0"
+	MinVersion = "0.6.0"
 )
 
 type Identity struct {

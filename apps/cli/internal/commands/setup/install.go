@@ -255,7 +255,12 @@ func (m *SetupModel) configureLocalGit(ctx context.Context, plugins *bootstrap.P
 		// Identity is handled exclusively by identity set, including its undo data.
 		cfg.Name, cfg.Email = "", ""
 		req := sdk.NewRequest("setup")
-		req.Settings, _ = sdk.MarshalSettings(cfg)
+		// A plugins.yaml block fills in only absent keys. Send every key setup
+		// covers, so nothing applies that Confirmation did not list.
+		req.Settings, _ = sdk.MarshalSettings(struct {
+			types.GitConfig
+			Defaults bool `json:"defaults"`
+		}{GitConfig: cfg})
 		result, err := runPluginStep(ctx, plugins, gitplugin.Name, req)
 		m.recordPluginStep(result)
 		if err != nil {

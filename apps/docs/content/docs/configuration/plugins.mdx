@@ -127,7 +127,7 @@ the npm change still succeeds and the plugin prints a warning asking you to run
 
 ## Git
 
-The `tool-git` plugin owns global Git identity, aliases, pull settings, global
+The `tool-git` plugin owns global Git identity, aliases, Git settings, global
 excludes inspection, and optional Linux SSH key setup. Inspect its `item` and
 `settings` schemas with `devex plugin schema tool-git`.
 
@@ -142,18 +142,26 @@ plugins:
       ci: commit
       st: status
     settings:
-      pull:
-        rebase: true
-        fast_forward: false
+      init.defaultBranch: main
+      pull.rebase: true
+      fetch.prune: true
+      url.git@github.com:.insteadOf: https://github.com/
 ```
 
-DevEx merges this block into operational `tool-git` requests (including
-`devex plugin run tool-git ...`), excluding `schema` requests. A top-level key
-the request already carries wins: a typed flag, or the identity and the
-`system/git.yaml` aliases and pull settings that `devex setup` sends. `devex setup`
-loads shared Git defaults from [`system/git.yaml`](/configuration/system#git)
-and applies only missing aliases and pull settings (`pull.rebase`, `pull.ff`),
-keeping existing global values.
+This block applies to direct runs such as `devex plugin run tool-git setup`
+(excluding `schema`), where any typed flag overrides the matching key.
+`devex setup` takes Git aliases and settings from
+[`system/git.yaml`](/configuration/system#git), or from a `git:` section in a
+root file such as `dotfiles.yaml`, and applies only missing values, keeping
+existing global config. It always ignores `aliases`, `settings`, and `defaults`
+under `plugins.tool-git`, so setup only applies what the Confirmation screen
+lists.
+
+Each `settings` key must follow `section[.subsection].key` and hold a single
+non-empty value, not a list. Put `user.name` and `user.email` in `name` and
+`email`, and put `alias.*` entries in `aliases`. Never put secrets in
+`settings`, because values appear on the Confirmation screen and in undo
+history.
 
 ## Git hosts
 

@@ -59,7 +59,13 @@ func main() {
 			return
 		}
 		settings := config.CrossPlatformSettings{HomeDir: homeDir}
-		if agentInitCommand(os.Args[1:]) && agentInitRequestsMCP(os.Args[1:]) {
+		loadsSettings := agentInitCommand(os.Args[1:]) && agentInitRequestsMCP(os.Args[1:])
+		if loadsSettings || configurationValidationCommand(os.Args[1:]) {
+			// Read the shipped files the next command will use, not an older
+			// release's copies that it is about to replace.
+			refreshShippedConfig(homeDir, true)
+		}
+		if loadsSettings {
 			loaded, loadErr := config.LoadCrossPlatformSettingsContext(ctx, homeDir)
 			if loadErr != nil {
 				handleError("loading cross-platform configuration", loadErr)
@@ -148,6 +154,12 @@ func main() {
 	crossPlatformSettings, err := config.LoadCrossPlatformSettingsContext(ctx, homeDir)
 	if err != nil && overwriting {
 		crossPlatformSettings, err = config.LoadSettingsForOverwrite(ctx, homeDir)
+	}
+	if err != nil && resolveStartupRoute(os.Args[1:]).is("config", "show") {
+		// An older release's unedited shipped file may no longer load. The next
+		// command replaces it, so show the configuration that command will use.
+		refreshShippedConfig(homeDir, true)
+		crossPlatformSettings, err = config.LoadCrossPlatformSettingsContext(ctx, homeDir)
 	}
 	if err != nil {
 		handleError("loading cross-platform configuration", err)

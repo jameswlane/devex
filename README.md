@@ -71,8 +71,9 @@ Each plugin owns its own configuration schema — see
 
 ### System Plugins
 - **Git configuration** uses `tool-git` to manage your global Git identity,
-  apply missing aliases and pull settings from `system/git.yaml` (keeping
-  existing values, with guarded undo), and handle optional Linux SSH key setup.
+  apply missing aliases and `section[.subsection].key` settings from
+  `system/git.yaml` (keeping existing values, with guarded undo), and handle
+  optional Linux SSH key setup.
 - **Git hosting** uses `tool-github` or `tool-gitlab` when you choose
   `github` or `gitlab` for `stack.vcs-host` in `devex setup`. Setup installs
   the host CLI, checks sign-in, uploads a selected public key and configures

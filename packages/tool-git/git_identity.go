@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 )
 
 // A restore item carries exactly one Git key. Its value may be empty,
@@ -89,12 +90,17 @@ func identityPlan(items []GitItem, settings GitSettings) ([]identityChange, erro
 		if item.Unset && item.Value != "" {
 			return nil, fmt.Errorf("cannot unset a Git identity key and provide a value")
 		}
-		// Aliases and pull settings are only created when absent. Their
-		// restore records can remove a key, never write an alias command.
+		// Aliases and configured settings are only created when absent. Their
+		// restore records can remove a key, never write a value for anything
+		// except user.name and user.email.
 		alias, isAlias := strings.CutPrefix(item.Key, "alias.")
 		identity := (item.Key == "user.name" || item.Key == "user.email") && item.Installed == ""
-		removeSetting := item.Unset && item.Installed != "" && !strings.ContainsAny(item.Installed, "\x00\r\n") &&
-			(item.Key == "pull.rebase" || item.Key == "pull.ff" || (isAlias && aliasKey.MatchString(alias)))
+		// Alias commands may hold control characters that settings reject.
+		removable := gitsettings.CheckKey(item.Key) == nil && gitsettings.CheckValue(item.Key, item.Installed) == nil
+		if isAlias {
+			removable = aliasKey.MatchString(alias) && item.Installed != "" && !strings.ContainsAny(item.Installed, "\x00\r\n")
+		}
+		removeSetting := item.Unset && item.Value == "" && removable
 		if !identity && !removeSetting {
 			return nil, fmt.Errorf("invalid Git identity key %q", item.Key)
 		}

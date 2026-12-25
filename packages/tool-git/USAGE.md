@@ -33,9 +33,9 @@ devex plugin run tool-git is-installed
 
 Flag values must be passed inline (`--key=value`). Bare flags mean `true`.
 
-`config` changes only `user.name` and `user.email` by default. `setup` sets `user.name` and `user.email` when given, applies missing `aliases` and `settings.pull.rebase` (`pull.rebase`) / `settings.pull.fast_forward` (`pull.ff`) from plugin settings without overwriting existing global values, and returns `{changes, undo}` in its protocol v2 result data covering only the missing configured aliases and pull settings it created (use `identity set` for identity undo records). Pass `--defaults` to either command to also apply the nine recommended global settings without overwriting existing values.
+`config` changes only `user.name` and `user.email` by default. `setup` sets `user.name` and `user.email` when given, applies missing `aliases` and flat `section[.subsection].key` `settings` from plugin settings without overwriting existing global values, and returns `{changes, undo}` in its protocol v2 result data covering only the missing configured aliases and settings it created (use `identity set` for identity undo records). Pass `--defaults` to either command to also apply the nine recommended global settings without overwriting existing values.
 
-In `setup`, alias names must match `^[a-zA-Z][a-zA-Z0-9-]*$` and commands cannot start with `!` or contain shell metacharacters.
+In `setup`, alias names must match `^[a-zA-Z][a-zA-Z0-9-]*$` and commands cannot start with `!` or contain shell metacharacters. Each `settings` key must follow `section[.subsection].key` (section: letters, digits, `-`, starting with a letter or digit; optional subsection: non-control characters, may contain dots; key: letter then letters, digits, `-`; case-insensitive section/key, case-sensitive subsection) with a single non-empty scalar value (no lists, maps, `null`, or control characters other than tab). Put `user.name`/`user.email` in `name`/`email` and `alias.*` in `aliases`, and do not put secrets in `settings` (values show on setup Confirmation and are kept in undo history).
 
 ```bash
 # Configure Git user name and email
@@ -47,7 +47,7 @@ devex plugin run tool-git config \
   --email="your.email@example.com" \
   --defaults
 
-# Run setup (applies identity, configured aliases/pull settings, and optional --defaults)
+# Run setup (applies identity, configured aliases/settings, and optional --defaults)
 devex plugin run tool-git setup --name="Your Name" --email="your.email@example.com"
 devex plugin run tool-git setup --defaults
 ```
@@ -98,7 +98,7 @@ devex plugin run tool-git excludes-file
 # core.excludesfile: /home/you/.gitignore_global
 ```
 
-When `devex undo` calls `identity set` with a recorded undo item, it restores previous `user.name` and `user.email` values (unsetting keys that were unset before setup) and handles setup-created aliases or pull settings as follows: if a key still has the single value setup wrote, it is removed; if it was already removed, it is skipped; if it now has a single different value, `tool-git` keeps it and reports `Preserved global Git <key> because it changed after setup`; if it now has several values, undo fails and asks you to review them with `git config --global --get-all <key>` and remove unwanted entries before retrying.
+When `devex undo` calls `identity set` with a recorded undo item, it restores previous `user.name` and `user.email` values (unsetting keys that were unset before setup) and handles setup-created aliases or settings as follows: if a key still has the single value setup wrote, it is removed; if it was already removed, it is skipped; if it now has a single different value, `tool-git` keeps it and reports `Preserved global Git <key> because it changed after setup`; if it now has several values, undo fails and asks you to review them with `git config --global --get-all <key>` and remove unwanted entries before retrying.
 
 ## Alias Management
 
@@ -152,7 +152,7 @@ devex plugin run tool-git describe aliases --defaults
 devex plugin run tool-git describe ssh --mode=generate --path="$HOME/.ssh/id_devex"
 ```
 
-Persistent settings for `tool-git` go under `plugins.tool-git` in `$DEVEX_CONFIG_DIR/config/plugins.yaml` (normally `~/.config/devex/config/plugins.yaml`; see [Files and directories](https://docs.devex.sh/files-and-directories) for XDG and Windows paths). Requests validate settings strictly against the `settings` schema (`name`, `email`, `aliases`, `settings.pull.rebase`, `settings.pull.fast_forward`, `defaults`, `mode`, `path`, `apply`, `alias`, `command`) and reject unknown fields:
+Persistent settings for `tool-git` go under `plugins.tool-git` in `$DEVEX_CONFIG_DIR/config/plugins.yaml` (normally `~/.config/devex/config/plugins.yaml`; see [Files and directories](https://docs.devex.sh/files-and-directories) for XDG and Windows paths). Requests validate settings strictly against the `settings` schema (`name`, `email`, `aliases`, `settings`, `defaults`, `mode`, `path`, `apply`, `alias`, `command`) and reject unknown fields or malformed `settings` keys:
 
 ```yaml
 plugins:
@@ -165,7 +165,8 @@ plugins:
       ci: commit
       st: status
     settings:
-      pull:
-        rebase: true
-        fast_forward: false
+      init.defaultBranch: main
+      pull.rebase: true
+      fetch.prune: true
+      url.git@github.com:.insteadOf: https://github.com/
 ```

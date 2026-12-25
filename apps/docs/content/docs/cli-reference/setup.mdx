@@ -153,8 +153,8 @@ The setup command includes:
     Setup reads and writes global Git configuration only through the `tool-git` plugin:
 
     - Reads any existing global `user.name` and `user.email` via `tool-git identity get` and pre-fills the fields (falling back to `name` and `email` defaults in `system/git.yaml`). When a valid global identity is already set, setup skips this screen—except on Linux when a Git host (`stack.vcs-host`) was chosen, where it still opens so you can pick an SSH key. Otherwise, press `p` from Confirmation to edit the identity or configure a Linux SSH key.
-    - Writes changed global `user.name` and `user.email` via `tool-git identity set`, and applies missing aliases and pull settings (`pull.rebase`, `pull.ff`) from `system/git.yaml` via `tool-git setup`. Existing global values are kept.
-    - Lists the planned Git identity (marked `(existing, unchanged)` if unchanged) and `Apply missing Git aliases and pull settings from system/git.yaml. Existing values are kept.` on the Confirmation screen.
+    - Writes changed global `user.name` and `user.email` via `tool-git identity set`, and applies missing aliases and flat `section[.subsection].key` settings from `system/git.yaml` via `tool-git setup`. Existing global values are kept.
+    - Lists the planned Git identity (marked `(existing, unchanged)` if unchanged), `Apply missing Git aliases from system/git.yaml. Existing values are kept.` when aliases are configured, and `Apply missing Git settings from system/git.yaml. Existing values are kept.` followed by each sorted `key = value` line on the Confirmation screen. Do not put secrets in `settings`.
     - In automated setup, `--git-name` / `--git-email` (or `setup.git.name` / `setup.git.email`, then `system/git.yaml`) fill only unset identity fields and never overwrite an existing global identity.
   </Step>
   
@@ -479,7 +479,7 @@ After setup completes:
 The final screen lists **What changed**: which apps were installed, already
 installed (skipped), failed, canceled or not run, the default tools you chose to
 skip, and each configuration change (shell, desktop settings, Git identity,
-aliases and pull settings, SSH key, theme).
+aliases and settings, SSH key, theme).
 
 Setup also records an undo operation for the changes it makes outside DevEx's
 own configuration, and the final screen shows its ID:
@@ -503,10 +503,10 @@ Undo restores:
   Undo moves the clone to a unique sibling directory and reports the preserved
   path, so themes, plugins, and other content you added later are not deleted.
   An existing installation is never moved or removed.
-- your global Git `user.name` and `user.email`, plus any aliases and pull
-  settings (`pull.rebase`, `pull.ff`) setup created from `system/git.yaml`.
+- your global Git `user.name` and `user.email`, plus any aliases and settings
+  setup created from `system/git.yaml`.
   A `user.name` or `user.email` key that had no value before is unset again.
-  An alias or pull setting that setup created is removed only if it still has
+  An alias or setting that setup created is removed only if it still has
   the single value setup wrote: if it was already removed, undo skips it; if
   it now has a single different value, undo keeps your value and prints
   `Preserved global Git <key> because it changed after setup`; if it now has
@@ -515,7 +515,7 @@ Undo restores:
   retrying. Undo uses the installed `tool-git` plugin for this and never
   downloads plugins. If `tool-git` is missing, undo asks you to install it with
   `devex plugin install tool-git`, or to run `devex plugin update tool-git`
-  when it is older than 0.5.0. `devex status --app git` gives the same hint.
+  when it is older than 0.6.0. `devex status --app git` gives the same hint.
 - each GNOME (`gsettings`) or KDE (`kwriteconfig5`) setting setup changed, put
   back to its previous value. A KDE key that had no value is deleted.
 

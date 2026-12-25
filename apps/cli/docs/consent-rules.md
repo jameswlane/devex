@@ -27,10 +27,12 @@ Use these rules when reviewing application YAML and plugins:
    Setup snapshots the managed rc blocks and every desktop key in the accepted
    plan before changing them, collects `git-config` undo records returned by
    `tool-git` (`identity set` for global `user.name`/`user.email` and `setup`
-   for missing `system/git.yaml` aliases and pull settings), and records one
-   `setup` undo operation (`internal/setupundo`). `devex undo` restores each
+   for missing `system/git.yaml` aliases and settings), and records one
+   `setup` undo operation (`internal/setupundo`). The setup Confirmation screen
+   lists each configured Git setting as `key = value` because settings can name
+   programs Git runs. `devex undo` restores each
    `git-config` record through the installed `tool-git` plugin: it removes a
-   setup-created alias or pull setting only when its single value still matches
+   setup-created alias or setting only when its single value still matches
    what setup wrote, skips one already removed, preserves a changed single
    value, and fails if a key now has several values. Desktop plans must use
    `gsettings set SCHEMA KEY VALUE` or `kwriteconfig5 --file F --group G --key K

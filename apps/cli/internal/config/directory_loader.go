@@ -220,8 +220,8 @@ func loadLegacyConfigDirectory(configDir string) (*viper.Viper, error) {
 				}
 			}
 			// Viper splits dotted keys and lowercases them, so plugin blocks
-			// are read with yaml.v3 by loadTierPluginsConfig instead.
-			if key == "plugins" {
+			// and git settings are read with yaml.v3 instead.
+			if key == "plugins" || key == "git" {
 				continue
 			}
 			v.Set(key, value)
@@ -920,6 +920,82 @@ func loadTierConsolidatedApps(configDir string, target *CrossPlatformSettings) (
 	return present, nil
 }
 
+// loadTierGitConfig decodes the top-level `git` section with yaml.v3 from
+// every YAML file a tier loads in CrossPlatformFiles order so Git setting key
+// case, subsection case, and scalar YAML text survive without Viper/mapstructure
+// lowercasing or weak coercion.
+func loadTierGitConfig(configDir string) ([]types.GitConfig, bool, error) {
+	var (
+		resolved []types.GitConfig
+		found    bool
+	)
+	for _, filename := range CrossPlatformFiles {
+		path := filepath.Join(configDir, filename)
+		exists, err := configFileExists(path)
+		if err != nil {
+			return nil, false, fmt.Errorf("check configuration %s: %w", path, err)
+		}
+		if !exists {
+			continue
+		}
+		configs, ok, err := loadGitConfigFromRootFile(path)
+		if err != nil {
+			return nil, false, err
+		}
+		if ok {
+			resolved = configs
+			found = true
+		}
+	}
+	return resolved, found, nil
+}
+
+func loadGitConfigFromRootFile(path string) ([]types.GitConfig, bool, error) {
+	data, err := readConfigYAML(path)
+	if err != nil {
+		return nil, false, fmt.Errorf("read Git config %s: %w", path, err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, false, nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, false, fmt.Errorf("decode Git config %s: %w", path, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil, false, nil
+	}
+	root := doc.Content[0]
+	for root.Kind == yaml.AliasNode && root.Alias != nil {
+		root = root.Alias
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil, false, nil
+	}
+	// Decoding into a map applies YAML merge precedence.
+	var entries map[string]yaml.Node
+	if err := root.Decode(&entries); err != nil {
+		return nil, false, fmt.Errorf("decode Git config %s: %w", path, err)
+	}
+	var gitNode *yaml.Node
+	for _, key := range slices.Sorted(maps.Keys(entries)) {
+		if strings.EqualFold(strings.TrimSpace(key), "git") {
+			// As in Viper, "Git" wins over "git" when a file has both.
+			node := entries[key]
+			gitNode = &node
+			break
+		}
+	}
+	if gitNode == nil {
+		return nil, false, nil
+	}
+	configs, err := decodeGitConfigNode(gitNode, path, false)
+	if err != nil {
+		return nil, false, err
+	}
+	return configs, true, nil
+}
+
 func loadGitConfig(path string) ([]types.GitConfig, error) {
 	info, err := configoverlay.Stat(path)
 	if err != nil {
@@ -932,15 +1008,42 @@ func loadGitConfig(path string) ([]types.GitConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read Git config %s: %w", path, err)
 	}
-	var git types.GitConfig
-	if err := yaml.Unmarshal(data, &git); err == nil {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("decode Git config %s: %w", path, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return []types.GitConfig{{}}, nil
+	}
+	return decodeGitConfigNode(doc.Content[0], path, true)
+}
+
+func decodeGitConfigNode(node *yaml.Node, path string, emptyNullIsObject bool) ([]types.GitConfig, error) {
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	switch node.Kind {
+	case yaml.SequenceNode:
+		configs := make([]types.GitConfig, 0, len(node.Content))
+		if err := node.Decode(&configs); err != nil {
+			return nil, fmt.Errorf("decode Git config %s: %w", path, err)
+		}
+		return configs, nil
+	case yaml.MappingNode:
+		var git types.GitConfig
+		if err := node.Decode(&git); err != nil {
+			return nil, fmt.Errorf("decode Git config %s: %w", path, err)
+		}
 		return []types.GitConfig{git}, nil
+	case yaml.ScalarNode:
+		if node.ShortTag() == "!!null" {
+			if emptyNullIsObject {
+				return []types.GitConfig{{}}, nil
+			}
+			return []types.GitConfig{}, nil
+		}
 	}
-	var configs []types.GitConfig
-	if err := yaml.Unmarshal(data, &configs); err != nil {
-		return nil, fmt.Errorf("decode Git config %s as an object or list: %w", path, err)
-	}
-	return configs, nil
+	return nil, fmt.Errorf("decode Git config %s: expected an object or list", path)
 }
 
 func loadDesktopDirectory(settings *CrossPlatformSettings, dir string) error {

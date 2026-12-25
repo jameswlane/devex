@@ -7,8 +7,7 @@ git:
       ci: 'commit'
       st: 'status'
     settings:
-      pull:
-        rebase: true
+      pull.rebase: true
 ssh: {}
 terminal: {}
 # Global theme preference for applications

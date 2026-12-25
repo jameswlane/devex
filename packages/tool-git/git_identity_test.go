@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-git"
 )
@@ -81,6 +82,7 @@ var _ = Describe("Global Git identity and settings", func() {
 		req := identity("set", "--name=New", "--email=new@example.com")
 		resp, err := run(req)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
 		Expect(resp.Results[0].Data).To(MatchJSON(`{"changes":["Global Git user.name set","Global Git user.email set"],"undo":[{"kind":"git-config","description":"Global Git user.name","key":"user.name","value":"Old"},{"kind":"git-config","description":"Global Git user.email","key":"user.email","unset":true}]}`))
 		repeated, err := run(req)
 		Expect(err).NotTo(HaveOccurred())
@@ -128,6 +130,12 @@ var _ = Describe("Global Git identity and settings", func() {
 			Expect(string(resp.Results[0].Data)).NotTo(ContainSubstring("Preserved"))
 		}
 	})
+	It("removes an unchanged alias whose command holds an escape character", func() {
+		write("[alias]\n lg = log --format=\x1b[31m%h\n")
+		_, err := run(remove("alias.lg", "log --format=\x1b[31m%h"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(contents()).NotTo(ContainSubstring("lg ="))
+	})
 	It("keeps a pull setting changed after setup and reports a missing key as a no-op", func() {
 		write("[pull]\n rebase = false\n")
 		resp, err := run(remove("pull.rebase", "true"))
@@ -159,16 +167,20 @@ var _ = Describe("Global Git identity and settings", func() {
 		Expect(global).NotTo(BeAnExistingFile())
 	})
 	It("only removes valid setup settings and refuses to remove multiple values", func() {
-		write("[alias]\n Test-2 = status\n Test-2 = branch\n[pull]\n ff = false\n")
+		write("[alias]\n Test-2 = status\n Test-2 = branch\n[pull]\n ff = false\n[init]\n defaultBranch = main\n")
 		_, err := run(remove("alias.Test-2", "branch"))
 		Expect(err).To(MatchError(ContainSubstring("now has several values")))
 		_, err = run(remove("pull.ff", "false"))
 		Expect(err).NotTo(HaveOccurred())
-		for _, key := range []string{"alias.", "alias.2test", "alias.a.b", "alias.bad_name", "pull.other"} {
+		_, err = run(remove("init.defaultBranch", "main"))
+		Expect(err).NotTo(HaveOccurred())
+		for _, key := range []string{"alias.", "alias.2test", "alias.a.b", "alias.bad_name", "pull", "pull.1bad", "-pull.rebase", "user.name", "user.email"} {
 			_, err = run(remove(key, "status"))
 			Expect(err).To(HaveOccurred(), key)
 		}
 		_, err = run(restore("alias.review", "!sh", false))
+		Expect(err).To(HaveOccurred())
+		_, err = run(restore("init.defaultBranch", "main", false))
 		Expect(err).To(HaveOccurred())
 		Expect(contents()).To(Equal("[alias]\n Test-2 = status\n Test-2 = branch\n"))
 	})
@@ -184,7 +196,23 @@ var _ = Describe("Global Git identity and settings", func() {
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
 		Expect(global).NotTo(BeAnExistingFile())
 	})
-	It("publishes typed settings for identity, aliases and pull policy", func() {
+	It("describes setup aliases and settings in sorted order", func() {
+		req := sdk.NewRequest("setup")
+		req.Settings = json.RawMessage(`{"aliases":{"st":"status","br":"branch"},"settings":{"url.git@github.com:.insteadOf":"https://github.com/","init.defaultBranch":"main"}}`)
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		targets := make([]string, len(desc.Actions))
+		for i, a := range desc.Actions {
+			targets[i] = a.Target
+		}
+		Expect(targets).To(Equal([]string{
+			"git config --global alias.br",
+			"git config --global alias.st",
+			"git config --global init.defaultBranch",
+			"git config --global url.git@github.com:.insteadOf",
+		}))
+	})
+	It("publishes typed settings for identity, aliases and flat Git settings", func() {
 		Expect(plugin.Info().Schemas).To(ConsistOf("item", "settings"))
 		resp, err := run(sdk.NewRequest(sdk.CommandSchema))
 		Expect(err).NotTo(HaveOccurred())
@@ -194,13 +222,17 @@ var _ = Describe("Global Git identity and settings", func() {
 		Expect(props).To(HaveKey("name"))
 		Expect(props).To(HaveKey("email"))
 		Expect(props["aliases"]).To(HaveKeyWithValue("additionalProperties", HaveKeyWithValue("type", "string")))
-		Expect(props["settings"]).To(HaveKeyWithValue("properties", HaveKeyWithValue("pull", HaveKeyWithValue("properties", HaveKeyWithValue("rebase", HaveKeyWithValue("type", "boolean"))))))
+		Expect(props["settings"]).To(And(
+			HaveKeyWithValue("type", "object"),
+			HaveKeyWithValue("propertyNames", HaveKeyWithValue("pattern", gitsettings.KeyPattern)),
+			HaveKeyWithValue("additionalProperties", BeEmpty()),
+		))
 		Expect(props).NotTo(HaveKey("config"))
 		Expect(props).NotTo(HaveKey("parameters"))
 	})
 	It("sets explicit false without overwriting existing aliases or populating omitted keys", func() {
 		write("[alias]\n co = switch\n")
-		req := sdktest.NewRequest("setup").Settings(map[string]any{"aliases": map[string]string{"co": "checkout", "st": "status"}, "settings": map[string]any{"pull": map[string]any{"rebase": false}}}).Build()
+		req := sdktest.NewRequest("setup").Settings(map[string]any{"aliases": map[string]string{"co": "checkout", "st": "status"}, "settings": map[string]any{"pull.rebase": false}}).Build()
 		resp, err := run(req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(contents()).To(And(ContainSubstring("co = switch"), ContainSubstring("st = status"), ContainSubstring("rebase = false"), Not(ContainSubstring("ff ="))))
@@ -219,7 +251,7 @@ var _ = Describe("Global Git identity and settings", func() {
 		Expect(os.WriteFile(extra, []byte("[alias]\n sw = switch --detach\n[pull]\n rebase = true\n"), 0600)).To(Succeed())
 		included := "[include]\n path = extra\n"
 		write(included)
-		req := sdktest.NewRequest("setup").Settings(map[string]any{"aliases": map[string]string{"sw": "switch"}, "settings": map[string]any{"pull": map[string]any{"rebase": false}}}).Build()
+		req := sdktest.NewRequest("setup").Settings(map[string]any{"aliases": map[string]string{"sw": "switch"}, "settings": map[string]any{"pull.rebase": false}}).Build()
 		resp, err := run(req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(contents()).To(Equal(included))
@@ -240,7 +272,7 @@ var _ = Describe("Global Git identity and settings", func() {
 		}
 		recorder.Script("git", []string{"config", "--global", "pull.ff", "true"}, sdktest.Response{ExitCode: 4})
 		req := sdk.NewRequest("setup")
-		req.Settings = json.RawMessage(`{"aliases":{"br":"branch"},"settings":{"pull":{"fast_forward":true}}}`)
+		req.Settings = json.RawMessage(`{"aliases":{"br":"branch"},"settings":{"pull.ff":true}}`)
 		resp, err := run(req)
 		Expect(err).To(MatchError(ContainSubstring("configure pull.ff")))
 		Expect(resp.Results).NotTo(BeEmpty())
@@ -250,6 +282,49 @@ var _ = Describe("Global Git identity and settings", func() {
 			"undo":[{"kind":"git-config","description":"Global Git alias.br","key":"alias.br","unset":true,"installed":"branch"}]
 		}`))
 	})
+	It("applies arbitrary flat settings including subsections and bang values and undoes unchanged ones", func() {
+		write("[init]\n defaultBranch = master\n")
+		req := sdk.NewRequest("setup")
+		req.Settings = json.RawMessage(`{"settings":{"init.defaultBranch":"main","pull.rebase":false,"http.postBuffer":536870912,"url.git@github.com:.insteadOf":"https://github.com/","credential.helper":"!gh auth git-credential"}}`)
+		resp, err := run(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Data).To(MatchJSON(`{
+			"changes":[
+				"Global Git credential.helper set",
+				"Global Git http.postBuffer set",
+				"Global Git pull.rebase set",
+				"Global Git url.git@github.com:.insteadOf set"
+			],
+			"undo":[
+				{"kind":"git-config","description":"Global Git credential.helper","key":"credential.helper","unset":true,"installed":"!gh auth git-credential"},
+				{"kind":"git-config","description":"Global Git http.postBuffer","key":"http.postBuffer","unset":true,"installed":"536870912"},
+				{"kind":"git-config","description":"Global Git pull.rebase","key":"pull.rebase","unset":true,"installed":"false"},
+				{"kind":"git-config","description":"Global Git url.git@github.com:.insteadOf","key":"url.git@github.com:.insteadOf","unset":true,"installed":"https://github.com/"}
+			]
+		}`))
+		Expect(contents()).To(And(
+			ContainSubstring("defaultBranch = master"),
+			ContainSubstring("rebase = false"),
+			ContainSubstring("postBuffer = 536870912"),
+			ContainSubstring(`[url "git@github.com:"]`),
+			ContainSubstring("insteadOf = https://github.com/"),
+			ContainSubstring("helper = !gh auth git-credential"),
+		))
+		repeated, err := run(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repeated.Results[0].Data).To(MatchJSON(`{"changes":[],"undo":[]}`))
+
+		// Edit http.postBuffer after setup so undo must preserve it while removing unchanged ones.
+		_, err = run(remove("http.postBuffer", "12345"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(contents()).To(ContainSubstring("postBuffer = 536870912"))
+		_, err = run(remove("url.git@github.com:.insteadOf", "https://github.com/"))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = run(remove("credential.helper", "!gh auth git-credential"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(contents()).NotTo(ContainSubstring("insteadOf ="))
+		Expect(contents()).NotTo(ContainSubstring("helper ="))
+	})
 	DescribeTable("validates settings before writing", func(settings string) {
 		req := sdk.NewRequest("setup")
 		req.Settings = json.RawMessage(settings)
@@ -258,7 +333,15 @@ var _ = Describe("Global Git identity and settings", func() {
 		Expect(global).NotTo(BeAnExistingFile())
 	}, Entry("invalid alias", `{"name":"Ada","aliases":{"a":"status","bad alias":"checkout"}}`),
 		Entry("shell alias", `{"aliases":{"bad":"!sh"}}`),
-		Entry("invalid pull setting", `{"settings":{"pull":{"rebase":5}}}`),
-		Entry("unrecognized setting", `{"settings":{"core":{"editor":"sh"}}}`),
+		Entry("old nested pull setting", `{"settings":{"pull":{"rebase":true}}}`),
+		Entry("nested mapping", `{"settings":{"core":{"editor":"sh"}}}`),
+		Entry("list value", `{"settings":{"credential.helper":["cache"]}}`),
+		Entry("null value", `{"settings":{"pull.rebase":null}}`),
+		Entry("empty value", `{"settings":{"pull.rebase":""}}`),
+		Entry("control char value", `{"settings":{"core.pager":"less\n-FRX"}}`),
+		Entry("malformed key", `{"settings":{"pull.1bad":"true"}}`),
+		Entry("reserved user.name", `{"settings":{"user.name":"Ada"}}`),
+		Entry("reserved alias.*", `{"settings":{"alias.st":"status"}}`),
+		Entry("duplicate case-insensitive key", `{"settings":{"pull.rebase":true,"Pull.Rebase":false}}`),
 		Entry("legacy wrapper", `{"parameters":{"git_full_name":"Ada"}}`))
 })
