@@ -10,7 +10,7 @@ import (
 // ImagePlatform derives the Linux platform.DetectionResult represented by a
 // container image reference without making network or Docker calls. When the
 // image name does not identify Debian or Ubuntu, Distribution and Version are
-// empty.
+// empty, and so is Architecture unless the name states it.
 func ImagePlatform(image string) platform.DetectionResult {
 	ref := strings.ToLower(strings.TrimSpace(image))
 	if idx := strings.IndexByte(ref, '@'); idx >= 0 {
@@ -31,6 +31,11 @@ func ImagePlatform(image string) platform.DetectionResult {
 
 	arch := imageArch(parentNamespace, tokens)
 	distro, version := imageDistroVersion(repoName, tokens)
+	if arch == "" && distro != "" {
+		// Debian and Ubuntu images are multi-arch; Docker builds them for the
+		// host CPU unless told otherwise.
+		arch = types.CatalogArch()
+	}
 
 	res := platform.DetectionResult{
 		OS:           "linux",
@@ -53,6 +58,7 @@ func splitImageRepoTag(ref string) (repo, tag string) {
 	return ref, ""
 }
 
+// imageArch returns the architecture the image name states, or "".
 func imageArch(namespace string, tokens []string) string {
 	switch namespace {
 	case "amd64":
@@ -72,7 +78,7 @@ func imageArch(namespace string, tokens []string) string {
 			return "arm64"
 		}
 	}
-	return types.CatalogArch()
+	return ""
 }
 
 func imageDistroVersion(repoName string, tokens []string) (distro, version string) {
