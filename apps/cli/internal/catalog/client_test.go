@@ -67,8 +67,8 @@ var _ = Describe("Registry catalog", func() {
 					"platforms": ["debian", "ubuntu"],
 					"official": true,
 					"hooks": {
-						"pre_install": [{"command": "prepare-tool", "shell": "bash", "sleep": 2}],
-						"post_install": [{"command": "tool init", "shell_init": {"PowerShell": "tool init pwsh", "bash": "eval \"$(tool init bash)\""}, "path": ["~/.tool/bin"]}]
+						"pre_install": [{"shell": "prepare-tool", "sleep": 2}],
+						"post_install": [{"shell": "tool init", "shell_init": {"PowerShell": "tool init pwsh", "bash": "eval \"$(tool init bash)\""}, "path": ["~/.tool/bin"]}]
 					},
 					"apt": {
 						"packages": ["tool"],
@@ -94,9 +94,9 @@ var _ = Describe("Registry catalog", func() {
 		Expect(app.Install[0].Official).To(BeTrue())
 		Expect(app.Install[0].UninstallCommand()).To(Equal("tool"))
 		Expect(app.Install[0].HasProviderSources()).To(BeTrue())
-		Expect(app.Install[0].Hooks.PreInstall).To(Equal([]types.InstallCommand{{Command: "prepare-tool", Shell: "bash", Sleep: 2}}))
+		Expect(app.Install[0].Hooks.PreInstall).To(Equal([]types.InstallCommand{{Shell: "prepare-tool", Sleep: 2}}))
 		Expect(app.Install[0].Hooks.PostInstall).To(Equal([]types.InstallCommand{{
-			Command:   "tool init",
+			Shell:     "tool init",
 			ShellInit: map[string]string{"PowerShell": "tool init pwsh", "bash": `eval "$(tool init bash)"`},
 			Path:      []string{"~/.tool/bin"},
 		}}))
@@ -105,7 +105,7 @@ var _ = Describe("Registry catalog", func() {
 	})
 	It("decodes universal options with omitted platforms and keeps them installable", func() {
 		var a Application
-		Expect(json.Unmarshal([]byte(`{"name":"universal-tool","description":"Cross-platform tool","category":"Development","platforms":{"install":[{"provider":"mise","hooks":{"post_install":[{"command":"universal-tool --version"}]},"mise":{"packages":["universal-tool@latest"]}}]}}`), &a)).To(Succeed())
+		Expect(json.Unmarshal([]byte(`{"name":"universal-tool","description":"Cross-platform tool","category":"Development","platforms":{"install":[{"provider":"mise","hooks":{"post_install":[{"shell":"universal-tool --version"}]},"mise":{"packages":["universal-tool@latest"]}}]}}`), &a)).To(Succeed())
 		app, err := Map(a)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(app.Install).To(HaveLen(1))
@@ -115,7 +115,7 @@ var _ = Describe("Registry catalog", func() {
 		opt := merged[1].SelectedOption()
 		Expect(opt.Provider).To(Equal("mise"))
 		Expect(opt.InstallCommand()).To(Equal("universal-tool@latest"))
-		Expect(opt.Hooks.PostInstall).To(Equal([]types.InstallCommand{{Command: "universal-tool --version"}}))
+		Expect(opt.Hooks.PostInstall).To(Equal([]types.InstallCommand{{Shell: "universal-tool --version"}}))
 	})
 	It("rejects a malformed install list", func() {
 		_, err := Map(Application{Name: "tool", Platforms: map[string]json.RawMessage{"install": json.RawMessage(`"apt"`)}})

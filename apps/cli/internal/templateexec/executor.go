@@ -110,11 +110,11 @@ func (c configuredPluginSettings) PluginSettings(pluginName string) map[string]a
 }
 
 // CheckOrgPolicy loads the active organization policy and validates a template
-// execution plan, including each app step's definition and the effective plugin
-// settings for every app and plugin step. Only install and maintain plans are
-// checked. Under source rules a real run first installs or updates the plugins
-// the plan uses, so the schemas it reads are the ones the steps will use. Dry
-// runs skip that and the plan approval check.
+// execution plan: each app step's definition, each plugin step's operands and
+// the effective plugin settings for every app and plugin step. Only install and
+// maintain plans are checked. Under source rules a real run first installs or
+// updates the plugins the plan uses, so the schemas it reads are the ones the
+// steps will use. Dry runs skip that and the plan approval check.
 func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExecutor PluginExecutor, opts ExecuteOptions) error {
 	if plan.Action != templates.LifecycleInstall && plan.Action != templates.LifecycleMaintain {
 		return nil
@@ -148,7 +148,7 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 	configured := configuredPluginSettings(opts.PluginSettings)
 	for _, step := range plan.Steps {
 		if step.App != nil {
-			if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
+			if err := orgPolicy.CheckPlannedApp(ctx, *step.App, step.Request.Plugin, step.Request.Command, step.Request.Args); err != nil {
 				addViolation(denialText(err, step.App.Name, plan.SensitiveValues))
 			}
 		}
@@ -166,6 +166,12 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 		}
 		if err != nil {
 			addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
+		}
+		// An app step's items were checked with its application above.
+		if step.App == nil {
+			if err := orgPolicy.CheckPluginItems(ctx, step.Request.Plugin, req.Items); err != nil {
+				addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
+			}
 		}
 	}
 	if len(violations) > 0 {
@@ -606,7 +612,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		if policyErr != nil {
 			return nil, policyErr
 		}
-		if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
+		if err := orgPolicy.CheckPlannedApp(ctx, *step.App, step.Request.Plugin, step.Request.Command, step.Request.Args); err != nil {
 			return nil, stepDenialError{err}
 		}
 	}
@@ -637,8 +643,11 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		}
 		req = validReq
 	}
-	if step.App != nil && step.Request.Command == "install" {
-		if err := executeAppHooks(ctx, step.App.PreInstall); err != nil {
+	// A plugin-method app installs with its own plugin command, such as
+	// ensure-installed; the planner accepts no other action for it.
+	installs := step.App != nil && (step.Request.Command == sdk.CommandInstall || step.App.InstallMethod == types.InstallMethodPlugin)
+	if installs {
+		if err := executeAppHooks(ctx, step.App.Name, step.App.PreInstall); err != nil {
 			return nil, fmt.Errorf("%s pre-install hook: %w", step.App.Name, err)
 		}
 	}
@@ -658,8 +667,8 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 			return nil, fmt.Errorf("%s is-installed: not installed: %s", step.Request.Plugin, strings.Join(missing, ", "))
 		}
 	}
-	if step.App != nil && step.Request.Command == "install" {
-		if err := executeAppHooks(ctx, step.App.PostInstall); err != nil {
+	if installs {
+		if err := executeAppHooks(ctx, step.App.Name, step.App.PostInstall); err != nil {
 			return nil, fmt.Errorf("%s post-install hook: %w", step.App.Name, err)
 		}
 	}
@@ -681,20 +690,13 @@ func mergeRequestSettings(existing json.RawMessage, extra map[string]any) (json.
 	return sdk.MarshalSettings(merged)
 }
 
-func executeAppHooks(ctx context.Context, hooks []types.InstallCommand) error {
-	for _, hook := range hooks {
-		if hook.Shell == "" {
-			continue
-		}
-		output, err := utils.ExecInstallHookWithContext(ctx, hook)
-		if output != "" {
+func executeAppHooks(ctx context.Context, appName string, hooks []types.InstallCommand) error {
+	return utils.RunInstallHooks(ctx, hooks, utils.InstallHookRunOptions{
+		Policy: utils.InstallHookPolicy{AppName: appName},
+		OnShellOutput: func(output string) {
 			fmt.Fprint(os.Stderr, output)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+		},
+	})
 }
 
 // ShellStepExecutor runs a shell step's executable directly with its argument

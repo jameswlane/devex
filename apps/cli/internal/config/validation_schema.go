@@ -262,7 +262,7 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 			childType, ok := fields[key.Value]
 			if !ok {
 				message := fmt.Sprintf("Unknown field (line %d, column %d)", key.Line, key.Column)
-				if v.strict || t == reflect.TypeOf(types.InstallOption{}) || (t == reflect.TypeOf(types.CrossPlatformApp{}) && removedAppTopKeys[key.Value]) {
+				if v.strict || t == reflect.TypeOf(types.InstallOption{}) || t == reflect.TypeOf(types.Hooks{}) || t == reflect.TypeOf(types.InstallCommand{}) || t == reflect.TypeOf(types.CopyCommand{}) || (t == reflect.TypeOf(types.CrossPlatformApp{}) && removedAppTopKeys[key.Value]) {
 					v.addError(path, location, message, nil)
 				} else {
 					v.addWarning(path, location, message, nil)

@@ -200,7 +200,6 @@ var _ = Describe("Template dry-run organization policy", func() {
 					Request: templates.ExecutionRequest{
 						Plugin:  "tool-setup",
 						Command: "run",
-						Args:    []string{"ok"},
 					},
 				},
 				second,
@@ -357,7 +356,7 @@ var _ = Describe("Template dry-run organization policy", func() {
 		},
 		Entry("missing plugin, allowed source", nil, "https://ok.example/apt", "is not installed", ""),
 		Entry("missing plugin, denied source", nil, "https://denied.example/apt", "is not installed", "sources.deny"),
-		Entry("outdated plugin that did not mark the source", &pluginschema.Doc{Settings: policytest.Object(nil)}, "https://denied.example/apt", "", "sources.deny"),
+		Entry("outdated plugin that did not mark the source", &pluginschema.Doc{Item: policytest.Object(nil), Settings: policytest.Object(nil)}, "https://denied.example/apt", "", "sources.deny"),
 	)
 
 	DescribeTable("checks every step against the plugin version the last update leaves installed", func(deniedStep int, updateArgs ...string) {
@@ -456,7 +455,10 @@ var _ = Describe("Template resume organization policy", func() {
 	})
 
 	It("skips source policy checks and plugin preparation for a completed idempotent step on resume", func() {
-		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+		policytest.Use(policytest.Schemas{
+			"package-manager-apt": policytest.APTSources(),
+			"tool-setup":          &pluginschema.Doc{Item: policytest.Object(nil)},
+		})
 		store := newMemoryStateStore()
 		exec := &preparingPluginExecutor{
 			recordingPluginExecutor: recordingPluginExecutor{

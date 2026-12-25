@@ -35,11 +35,9 @@ var _ = Describe("Application config_files lifecycle", func() {
 			var home, source, destination string
 			var recorder *sdktest.Recorder
 			var app types.CrossPlatformApp
-			var hookObserved bool
 			BeforeEach(func() {
-				recorder = sdktest.NewRecorder(GinkgoT(), "config-test", "config-post-test")
+				recorder = sdktest.NewRecorder(GinkgoT(), "config-test")
 				home = GinkgoT().TempDir()
-				hookObserved = false
 				testhelper.SetProfileEnv(GinkgoT(), home)
 				GinkgoT().Setenv("CONFIG_TEST_HOME", home)
 				source = filepath.Join(home, "source")
@@ -68,12 +66,6 @@ var _ = Describe("Application config_files lifecycle", func() {
 						if command == "config-test" && len(app.Hooks.PostInstall) > 0 {
 							Expect(destination).NotTo(BeAnExistingFile(), "config_files run after package installation")
 						}
-						if command == "config-post-test" {
-							data, err := os.ReadFile(destination)
-							Expect(err).NotTo(HaveOccurred())
-							Expect(string(data)).To(Equal("configured"))
-							hookObserved = true
-						}
 					}}
 					Expect(installer.InstallApp(ctx, app, config.CrossPlatformSettings{})).To(Succeed())
 					Expect(recorder.Calls("config-test")).To(HaveLen(1))
@@ -81,15 +73,11 @@ var _ = Describe("Application config_files lifecycle", func() {
 			}
 			It("copies the selected platform files before post-install hooks and records ownership", func(ctx SpecContext) {
 				after := filepath.Join(home, "after")
-				app.Hooks.PostInstall = []types.InstallCommand{{Command: "config-post-test", Copy: &types.CopyCommand{Source: destination, Destination: after}}}
+				app.Hooks.PostInstall = []types.InstallCommand{{Copy: &types.CopyCommand{Source: destination, Destination: after}}}
 				run(ctx)
-				if path == "plain" {
-					data, err := os.ReadFile(after)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(string(data)).To(Equal("configured"))
-				} else {
-					Expect(hookObserved).To(BeTrue())
-				}
+				data, err := os.ReadFile(after)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(data)).To(Equal("configured"))
 				result, err := configfiles.ReadResult(app.Name)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(result.Warnings).To(BeEmpty())

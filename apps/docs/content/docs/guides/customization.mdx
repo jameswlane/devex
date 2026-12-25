@@ -415,43 +415,35 @@ devex template plan databases --answer databases=postgres,redis
 
 ### Custom Hooks and Scripts
 
-Implement custom automation with hooks:
+Define `hooks.pre_install` and `hooks.post_install` directly inside an application definition (at the application root or on an individual `install` option). DevEx does not load a separate `hooks.yaml` file and does not support uninstall hooks.
 
 ```yaml
-# ~/.config/devex/hooks.yaml
+# ~/.config/devex/config/applications/development/my-tool.yaml
+name: my-tool
+description: Custom developer CLI
+category: Development Tools
 hooks:
   pre_install:
-    - name: "backup-current-config"
-      script: |
-        #!/bin/bash
-        backup_dir="$HOME/.local/share/devex/backups/$(date +%Y%m%d-%H%M%S)"
-        mkdir -p "$backup_dir"
-        cp -r ~/.config "$backup_dir/"
-        echo "Backup created at $backup_dir"
-        
+    - shell: mkdir -p "$HOME/.local/share/my-tool"
   post_install:
-    - name: "notify-team"
-      script: |
-        #!/bin/bash
-        curl -X POST -H 'Content-type: application/json' \
-          --data "{\"text\":\"🔧 $USER updated their dev environment\"}" \
-          "$SLACK_WEBHOOK_URL"
-          
-    - name: "setup-git-hooks"
-      script: |
-        #!/bin/bash
-        if [ -d .git ]; then
-          cp ~/.config/devex/assets/git-hooks/* .git/hooks/
-          chmod +x .git/hooks/*
-        fi
-        
-  pre_uninstall:
-    - name: "confirm-removal"
-      script: |
-        #!/bin/bash
-        read -p "Are you sure you want to remove these applications? (y/N) " confirm
-        [[ $confirm == [yY] ]] || exit 1
+    - copy:
+        source: $HOME/.local/share/devex/assets/my-tool/defaults.toml
+        destination: $HOME/.local/share/my-tool/defaults.toml
+    - shell_init:
+        bash: 'eval "$(my-tool init bash)"'
+        zsh: 'eval "$(my-tool init zsh)"'
+      path:
+        - ~/.local/share/my-tool/bin
+    - sleep: 1
+    - shell: my-tool --version
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [my-tool]
 ```
+
+Each hook entry accepts only `shell`, `scope` (`user` or `system`), `copy` (`source` and `destination`), `shell_init`, `path`, and `sleep`. Any other key is an error.
 
 ### Integration with External Systems
 

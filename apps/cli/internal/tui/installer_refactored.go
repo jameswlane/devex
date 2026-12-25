@@ -286,12 +286,6 @@ func (rsi *RefactoredStreamingInstaller) executeCommands(ctx context.Context, co
 		default:
 		}
 
-		if cmd.Command != "" {
-			if err := rsi.executeCommand(ctx, cmd.Command); err != nil {
-				return err
-			}
-		}
-
 		if cmd.Shell != "" {
 			if err := rsi.executeCommand(ctx, cmd.Shell); err != nil {
 				return err

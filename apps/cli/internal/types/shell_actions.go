@@ -18,13 +18,11 @@ var protectedUserConfig = regexp.MustCompile(`(?i)(?:~|\$HOME|\$\{HOME\}|\$env:U
 
 // Validate rejects shell writes that bypass the managed rc editor.
 func (command InstallCommand) Validate() error {
-	if rawRCAppend.MatchString(command.Shell) || rawRCAppend.MatchString(command.Command) {
+	if rawRCAppend.MatchString(command.Shell) {
 		return fmt.Errorf("raw shell rc appends are not allowed; use declarative shell_init or path post-install actions")
 	}
-	for _, raw := range []string{command.Shell, command.Command, command.UpdateShellConfig} {
-		if protectedUserConfig.MatchString(raw) {
-			return fmt.Errorf("raw hooks may not access user configuration outside managed actions; use declarative shell_init, path or config_files")
-		}
+	if protectedUserConfig.MatchString(command.Shell) {
+		return fmt.Errorf("raw hooks may not access user configuration outside managed actions; use declarative shell_init, path or config_files")
 	}
 	if command.Copy != nil && protectedUserConfig.MatchString(command.Copy.Destination) {
 		return fmt.Errorf("copy hooks may not overwrite user configuration; use backed-up config_files")

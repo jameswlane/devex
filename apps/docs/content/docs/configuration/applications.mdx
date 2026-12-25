@@ -367,21 +367,41 @@ An entry can also set a top-level `setup_hint`. When `devex setup` plans the app
 
 ## Custom install hooks
 
-`hooks.pre_install` and `hooks.post_install` accept explicit `shell` scripts. Treat application YAML and any referenced scripts as trusted executable code: command validation is a pattern-based policy, not a shell sandbox. Both interactive and noninteractive installation validate the original script with the configured security level, global overrides, and the application's `app_overrides` before execution. A rejection names the application and points to `security.yaml`; review the hook first and use a narrowly scoped override only for code you trust.
+Applications and install options support `hooks.pre_install` and `hooks.post_install`. Each entry in those lists accepts only these keys:
+
+- `shell`: script passed intact as one argument to `bash -c`
+- `scope`: `user` (default) or `system`
+- `copy`: mapping with `source` and `destination` (use `$HOME`, not `~`; copied under the invoking user; cannot overwrite protected user configuration directories — use `config_files` instead)
+- `shell_init`: mapping of `bash`, `zsh`, or `fish` to a single startup line
+- `path`: list of directories added to `PATH` through managed shell rc edits
+- `sleep`: integer number of seconds to wait
+
+Any other key in `hooks`, a hook entry, or a `copy` mapping is an error.
+
+Treat application YAML and any referenced scripts as trusted executable code: command validation is a pattern-based policy, not a shell sandbox. Both interactive and noninteractive installation validate the original script with the configured security level, global overrides, and the application's `app_overrides` before execution. A rejection names the application and points to `security.yaml`; review the hook first and use a narrowly scoped override only for code you trust.
 
 ```yaml
 hooks:
   post_install:
     - shell: |
         printf '%s\n' "Configuring $USER"
-        mkdir -p "$HOME/.config/example" && printf '%s\n' 'ready'
+        mkdir -p "$HOME/.local/share/example" && printf '%s\n' 'ready'
+    - copy:
+        source: $HOME/.local/share/devex/assets/example/defaults.conf
+        destination: $HOME/.local/share/example/defaults.conf
+    - shell_init:
+        bash: 'eval "$(example init bash)"'
+        zsh: 'eval "$(example init zsh)"'
+      path:
+        - ~/.local/share/example/bin
+    - sleep: 1
 ```
 
-Each script is passed intact as one argument to `bash -c`. Quotes, pipes, redirections, compound commands, globs, and command substitutions follow Bash rules. Variables expand in Bash at execution time, respecting single quotes and escapes; DevEx does not substitute environment values into script text beforehand. Quote variable expansions when they should remain one argument.
+Each `shell` script is passed intact as one argument to `bash -c`. Quotes, pipes, redirections, compound commands, globs, and command substitutions follow Bash rules. Variables expand in Bash at execution time, respecting single quotes and escapes; DevEx does not substitute environment values into script text beforehand. Quote variable expansions when they should remain one argument.
 
-Hooks default to `scope: user`, using the original invoking account (including when DevEx was launched with sudo). The SDK passes the target username separately from the script and supplies that account's environment when switching users. `scope: system` must be explicit and contain only a shell script; it runs elevated, retaining shell variables and exposing the invoking username through `DEVEX_INVOKING_USER`. Quote it as `"$DEVEX_INVOKING_USER"`. Embedded `sudo` calls run noninteractively and require prior authorization.
+Hooks default to `scope: user`, using the original invoking account (including when DevEx was launched with sudo). The SDK passes the target username separately from the script and supplies that account's environment when switching users. `scope: system` must be explicit and contain only a `shell` script; it runs elevated, retaining shell variables and exposing the invoking username through `DEVEX_INVOKING_USER`. Quote it as `"$DEVEX_INVOKING_USER"`. Embedded `sudo` calls run noninteractively and require prior authorization.
 
-Use the declarative `shell_init` and `path` actions for shell startup configuration. Their behavior is unchanged; they do not evaluate shell text during installation.
+Use `shell_init` and `path` for shell startup configuration. They do not evaluate shell text during installation.
 
 For APT applications (and any provider declaring `refresh_lists`), an app with `pre_install` hooks gets its own `apt-get update` after its hooks and before its install, even if the run already refreshed the package lists or they are younger than `lists_max_age`, because a hook may add a repository. `pre_install` hooks do not need to run `apt-get update` themselves.
 

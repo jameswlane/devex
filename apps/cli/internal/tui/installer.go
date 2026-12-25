@@ -1110,70 +1110,36 @@ var installPackagesWithPlugin = func(ctx context.Context, method, command string
 
 // executeCommands executes a list of install commands with context cancellation support
 func (si *StreamingInstaller) executeCommands(ctx context.Context, commands []types.InstallCommand, policies ...utils.InstallHookPolicy) error {
-	for _, cmd := range commands {
-		if _, err := utils.InstallHookPrivilege(cmd); err != nil {
-			return err
-		}
-		if err := utils.ApplyShellActions(ctx, cmd); err != nil {
-			return err
-		}
-		// Check for context cancellation before each command
-		select {
-		case <-ctx.Done():
-			si.sendLog("INFO", "Command execution cancelled")
-			return ctx.Err()
-		default:
-		}
-
-		if cmd.Command != "" {
-			si.sendLog("INFO", fmt.Sprintf("Executing: %s", cmd.Command))
-			appName := ""
-			if len(policies) > 0 {
-				appName = policies[0].AppName
-			}
-			if err := utils.GuardHookScope(appName, func() error { return si.executeCommandStream(ctx, cmd.Command) }); err != nil {
-				var rejected *CommandRejectedError
-				if errors.As(err, &rejected) {
-					return &utils.HookPolicyError{AppName: appName, Err: err, Command: true}
-				}
-				return err
-			}
-		}
-
-		if cmd.Shell != "" {
-			si.sendLog("INFO", fmt.Sprintf("Executing shell: %s", cmd.Shell))
-			timeout := si.config.InstallationTimeout
-			if timeout <= 0 {
-				timeout = DefaultInstallerConfig().InstallationTimeout
-			}
-			hookCtx, cancel := context.WithTimeout(ctx, timeout)
-			output, err := utils.ExecInstallHookWithContext(hookCtx, cmd, policies...)
-			cancel()
-			if output != "" {
-				si.sendLog("INFO", output)
-			}
-			if err != nil {
-				return fmt.Errorf("install hook failed: %w", err)
-			}
-		}
-
-		if cmd.Copy != nil {
-			si.sendLog("INFO", fmt.Sprintf("Copying %s to %s", cmd.Copy.Source, cmd.Copy.Destination))
-			// Handle file copy
-		}
-
-		if cmd.Sleep > 0 {
-			si.sendLog("INFO", fmt.Sprintf("Sleeping for %d seconds", cmd.Sleep))
-			// Use context-aware sleep
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Duration(cmd.Sleep) * time.Second):
-				// Sleep completed normally
-			}
-		}
+	var policy utils.InstallHookPolicy
+	if len(policies) > 0 {
+		policy = policies[0]
 	}
-	return nil
+	timeout := si.config.InstallationTimeout
+	if timeout <= 0 {
+		timeout = DefaultInstallerConfig().InstallationTimeout
+	}
+	return utils.RunInstallHooks(ctx, commands, utils.InstallHookRunOptions{
+		Policy:       policy,
+		ShellTimeout: timeout,
+		OnCancel: func() {
+			si.sendLog("INFO", "Command execution cancelled")
+		},
+		OnShell: func(script string) {
+			si.sendLog("INFO", fmt.Sprintf("Executing shell: %s", script))
+		},
+		OnShellOutput: func(output string) {
+			si.sendLog("INFO", output)
+		},
+		OnShellError: func(err error, _ string) error {
+			return fmt.Errorf("install hook failed: %w", err)
+		},
+		OnCopy: func(source, destination string) {
+			si.sendLog("INFO", fmt.Sprintf("Copying %s to %s", source, destination))
+		},
+		OnSleep: func(seconds int) {
+			si.sendLog("INFO", fmt.Sprintf("Sleeping for %d seconds", seconds))
+		},
+	})
 }
 
 // executeCommandStream executes a command with streaming output

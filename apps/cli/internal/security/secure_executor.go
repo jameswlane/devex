@@ -39,7 +39,6 @@ func NewSecureCommandExecutorWithApps(level SecurityLevel, apps []types.CrossPla
 
 		// Whitelist commands from pre_install
 		for _, cmd := range opt.Hooks.PreInstall {
-			executor.whitelistCommandFromString(cmd.Command)
 			if cmd.Shell != "" {
 				executor.whitelistCommandFromString(cmd.Shell)
 			}
@@ -47,7 +46,6 @@ func NewSecureCommandExecutorWithApps(level SecurityLevel, apps []types.CrossPla
 
 		// Whitelist commands from post_install
 		for _, cmd := range opt.Hooks.PostInstall {
-			executor.whitelistCommandFromString(cmd.Command)
 			if cmd.Shell != "" {
 				executor.whitelistCommandFromString(cmd.Shell)
 			}
