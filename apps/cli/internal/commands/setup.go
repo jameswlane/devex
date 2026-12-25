@@ -174,7 +174,15 @@ Run 'devex setup' to begin the guided installation process.`,
 			if !setup.IsInteractiveMode() {
 				log.Info("Running in non-interactive automated mode")
 				if viper.IsSet("applications") {
-					installErr := executeInstallWithChannelPolicy(ctx, nil, nil, strings.TrimSpace(viper.GetString("channel")), true, verbose, viper.GetBool("dry-run"), repo, settings, cmd.OutOrStdout(), nil)
+					dryRun := viper.GetBool("dry-run")
+					var hostApps []types.CrossPlatformApp
+					if dryRun {
+						hostApps, err = setup.PendingGitHostApps(ctx, repo, settings)
+						if err != nil {
+							return err
+						}
+					}
+					installErr := executeInstallWithChannelPolicy(ctx, nil, nil, strings.TrimSpace(viper.GetString("channel")), true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), nil, hostApps)
 					if installErr != nil {
 						return installErr
 					}

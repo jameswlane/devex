@@ -388,11 +388,10 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 	model.git.automated = true
 	var apps []types.CrossPlatformApp
 	if host {
-		plan := model.resolvePlanDependencies(model.hostRequirements(map[string]bool{}))
-		if err := joinPlanChannelErrors(plan); err != nil {
+		apps, err = model.gitHostPrerequisiteApps()
+		if err != nil {
 			return err
 		}
-		apps = planApps(plan)
 		if viper.GetBool("dry-run") {
 			installed := tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
 			if err := checkDryRunOrgPolicy(ctx, apps, installed, settings); err != nil {
@@ -440,15 +439,45 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 	return nil
 }
 
-func checkDryRunOrgPolicy(ctx context.Context, apps []types.CrossPlatformApp, alreadyInstalled map[string]bool, settings config.CrossPlatformSettings) error {
+func (m *SetupModel) gitHostPrerequisiteApps() ([]types.CrossPlatformApp, error) {
+	plan := m.resolvePlanDependencies(m.hostRequirements(map[string]bool{}))
+	if err := joinPlanChannelErrors(plan); err != nil {
+		return nil, err
+	}
+	return planApps(plan), nil
+}
+
+func pendingApps(apps []types.CrossPlatformApp, alreadyInstalled map[string]bool) []types.CrossPlatformApp {
 	var pending []types.CrossPlatformApp
 	for _, app := range apps {
 		if !alreadyInstalled[app.Name] {
 			pending = append(pending, app)
 		}
 	}
+	return pending
+}
+
+// PendingGitHostApps returns the prerequisites for the configured vcs-host
+// that are not already installed, without printing anything.
+func PendingGitHostApps(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) ([]types.CrossPlatformApp, error) {
+	if configuredStack().Roles["vcs-host"] == "" {
+		return nil, nil
+	}
+	model, err := createAutomatedSetupModel(repo, settings)
+	if err != nil {
+		return nil, err
+	}
+	apps, err := model.gitHostPrerequisiteApps()
+	if err != nil {
+		return nil, err
+	}
+	installed := tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
+	return pendingApps(apps, installed), nil
+}
+
+func checkDryRunOrgPolicy(ctx context.Context, apps []types.CrossPlatformApp, alreadyInstalled map[string]bool, settings config.CrossPlatformSettings) error {
 	_, err := agentapi.CheckOrgPolicy(ctx, agentapi.SelectionResult{
-		Apps:     pending,
+		Apps:     pendingApps(apps, alreadyInstalled),
 		Settings: settings,
 	})
 	return err

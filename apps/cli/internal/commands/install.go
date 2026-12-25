@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -276,10 +278,13 @@ func executeInstallWithOutput(ctx context.Context, apps, categories []string, ve
 }
 
 func executeInstallWithOutputAndChannel(ctx context.Context, apps, categories []string, channel string, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
-	return executeInstallWithChannelPolicy(ctx, apps, categories, channel, false, verbose, dryRun, repo, settings, out, provider)
+	return executeInstallWithChannelPolicy(ctx, apps, categories, channel, false, verbose, dryRun, repo, settings, out, provider, nil)
 }
 
-func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []string, channel string, refuseChannelSwitch, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
+// executeInstallWithChannelPolicy selects and installs or previews apps.
+// policyApps are installed by a later step of the same run: a dry run checks
+// them against the organization policy with the selection, but does not preview them.
+func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []string, channel string, refuseChannelSwitch, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider, policyApps []types.CrossPlatformApp) error {
 	_, span := tracer.Start(ctx, "install_command",
 		trace.WithAttributes(
 			attribute.StringSlice("apps", apps),
@@ -329,7 +334,15 @@ func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []str
 
 	// Handle dry run
 	if dryRun {
-		if _, err := agentapi.CheckOrgPolicy(ctx, selection); err != nil {
+		policySelection := selection
+		policySelection.Apps = slices.Clone(selection.Apps)
+		for _, app := range policyApps {
+			// The list can define a prerequisite differently, so a matching name is not enough.
+			if !slices.ContainsFunc(selection.Apps, func(selected types.CrossPlatformApp) bool { return reflect.DeepEqual(selected, app) }) {
+				policySelection.Apps = append(policySelection.Apps, app)
+			}
+		}
+		if _, err := agentapi.CheckOrgPolicy(ctx, policySelection); err != nil {
 			return err
 		}
 		return previewInstallationWithRepo(ctx, appsToInstall, repo, provider, out)
