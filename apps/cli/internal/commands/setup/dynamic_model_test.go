@@ -117,7 +117,13 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 				Prompt:   "Full name:",
 			},
 		}
-		model := newModel(types.SetupStep{ID: "welcome", Type: types.StepTypeInfo}, textStep)
+		emailStep := types.SetupStep{
+			ID:         "git_email",
+			Type:       types.StepTypeQuestion,
+			Navigation: types.StepNavigation{AllowBack: true},
+			Question:   &types.Question{Type: types.QuestionTypeText, Variable: "git_email", Prompt: "Email:"},
+		}
+		model := newModel(types.SetupStep{ID: "welcome", Type: types.StepTypeInfo}, textStep, emailStep)
 		model.Update(enter)
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("git_name"))
 
@@ -134,5 +140,13 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 		model.Update(enter)
 
 		Expect(model.executor.GetState().Answers["git_full_name"]).To(Equal("Bob Jakq"))
+		Expect(model.textInput.Value()).To(BeEmpty(), "the next question starts empty")
+
+		// Going back shows the submitted answer, and typing continues at its end.
+		model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("git_name"))
+		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'!'}})
+		model.Update(enter)
+		Expect(model.executor.GetState().Answers["git_full_name"]).To(Equal("Bob Jakq!"))
 	})
 })

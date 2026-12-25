@@ -341,6 +341,12 @@ func (m *DynamicSetupModel) resetCursor() {
 	if step == nil || step.Question == nil {
 		return
 	}
+	if step.Question.Type == types.QuestionTypeText {
+		// Going back to an answered question shows the answer for editing.
+		answer, _ := m.executor.GetAnswer(step.Question.Variable)
+		text, _ := answer.(string)
+		m.textInput.SetValue(text)
+	}
 	options, err := m.executor.LoadOptions(step.Question)
 	if err != nil {
 		m.err = fmt.Errorf("failed to load options for step %q: %w", step.ID, err)
