@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,11 +13,22 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+// requestRecorder records the requests template steps send to plugins.
+type requestRecorder struct{ requests []sdk.Request }
+
+func (r *requestRecorder) RunPlugin(_ context.Context, _ string, req sdk.Request, _ templateexec.PluginExecOptions) (sdk.Response, error) {
+	r.requests = append(r.requests, req)
+	return sdk.Response{}, nil
+}
 
 var _ = Describe("Real catalog app refs in template plans on Ubuntu 24.04 amd64 (#697)", func() {
 	var (
@@ -158,6 +170,34 @@ lifecycle:
 			templates.SkippedStep{ID: "requires-curl", Reason: "curl is already installed"},
 			templates.SkippedStep{ID: "requires-zstd", Reason: "zstd is already installed"},
 		))
+	})
+
+	It("installs Redis with the image and run flags, not the docker run command words", func() {
+		plan := planTemplate(`schema_version: devex.template/v1
+id: redis-ref
+name: Redis Ref
+version: 1.0.0
+lifecycle:
+  install:
+    - id: redis
+      app:
+        ref: Redis
+`, "docker")
+		executor := &requestRecorder{}
+		_, err := (templateexec.PluginStepExecutor{PluginExecutor: executor}).ExecuteStep(context.Background(), stepByID(plan, "redis"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.requests).To(HaveLen(1))
+		Expect(executor.requests[0].Items).To(HaveLen(1))
+
+		app, err := settings.GetApplicationByName("Redis")
+		Expect(err).NotTo(HaveOccurred())
+		direct, err := installers.PackageInstallRequest(app.InstallMethod, app.InstallCommand, app.Packages, app.Options)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.requests[0].Items).To(Equal(direct.Items))
+		var item sdk.PackagesItem
+		Expect(json.Unmarshal(executor.requests[0].Items[0], &item)).To(Succeed())
+		Expect(item.Packages).To(Equal([]string{"redis:7"}))
+		Expect(item.Options).To(HaveKeyWithValue("name", "redis"))
 	})
 
 	It("plans LM Studio with the deb URL on Ubuntu 24.04 amd64", func() {

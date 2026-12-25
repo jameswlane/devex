@@ -834,6 +834,20 @@ func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig ma
 	return len(resp.MissingItems()) == 0, nil
 }
 
+// PackageInstallRequest resolves a catalog install command, or packages with
+// options, to the install request its provider receives: a manager command such
+// as `docker run` is stripped and the options are attached to each item.
+func PackageInstallRequest(method, command string, packages, options []string) (sdk.Request, error) {
+	request, err := types.ResolvePackageInstall(method, command, packages, options)
+	if err != nil {
+		return sdk.Request{}, err
+	}
+	if len(request.Packages) == 0 {
+		return sdk.Request{}, fmt.Errorf("no packages specified")
+	}
+	return buildPackageRequest(sdk.CommandInstall, request.Packages, request.Options)
+}
+
 // buildPackageRequest constructs a single v2 Request carrying one PackagesItem per package.
 func buildPackageRequest(command string, packages, options []string) (sdk.Request, error) {
 	req := sdk.NewRequest(command)
@@ -951,14 +965,7 @@ func (p *PluginBasedInstaller) InstallPackages(ctx context.Context, command stri
 	if p.pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap not initialized")
 	}
-	request, err := types.ResolvePackageInstall(p.method, command, packages, options)
-	if err != nil {
-		return err
-	}
-	if len(request.Packages) == 0 {
-		return fmt.Errorf("no packages specified")
-	}
-	req, err := buildPackageRequest(sdk.CommandInstall, request.Packages, request.Options)
+	req, err := PackageInstallRequest(p.method, command, packages, options)
 	if err != nil {
 		return err
 	}

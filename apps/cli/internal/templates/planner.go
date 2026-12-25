@@ -91,6 +91,10 @@ type PlannedStep struct {
 	DependsOn   []string              `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
 	Metadata    map[string]any        `json:"metadata,omitempty" yaml:"metadata,omitempty"`
 	App         *types.AppConfig      `json:"app,omitempty" yaml:"app,omitempty"`
+	// CatalogArgs marks an app ref step whose args come from the catalog entry
+	// rather than the template, so it installs with the request `devex install`
+	// sends for that entry.
+	CatalogArgs bool `json:"catalog_args,omitempty" yaml:"catalog_args,omitempty"`
 }
 
 type ResourceDeclaration struct {
@@ -236,7 +240,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		planned = append(planned, plannedStep)
 	}
 
-	if opts.Action == LifecycleInstall {
+	if opts.Action == LifecycleInstall || opts.Action == LifecycleMaintain {
 		var skipped []SkippedStep
 		planned, skipped, err = p.addProviderRequirements(ctx, steps, planned, evalCtx, opts.ValidatePlugins)
 		if err != nil {
@@ -533,19 +537,25 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		return result, err
 	}
 
-	command := action.Command
+	command := interpolateString(action.Command, evalCtx)
 	if command == "" {
 		command = "install"
 	}
 	plugin := "package-manager-" + app.InstallMethod
-	if app.InstallMethod == "script" {
+	// These install without a plugin: a script runs in the CLI's shell, and a
+	// hook-driven curlpipe app does its work in its hooks.
+	noPlugin := app.InstallMethod == "script" || (command == sdk.CommandInstall && app.IsHookDrivenCurlpipe())
+	if noPlugin {
 		plugin = ""
+		if action.Ref != "" && len(action.Args) > 0 {
+			return result, fmt.Errorf("app %s installs without a plugin, so its step cannot set args", app.Name)
+		}
 	}
 	result.DisplayName = app.Name
 	result.App = app
 	result.Request = ExecutionRequest{
 		Plugin:   plugin,
-		Command:  interpolateString(command, evalCtx),
+		Command:  command,
 		Args:     interpolateStringSlice(action.Args, evalCtx),
 		Metadata: interpolateAnyMap(action.Metadata, evalCtx),
 	}
@@ -569,13 +579,14 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 			result.Request.MinPluginVersion = minVer
 		}
 	} else if len(result.Request.Args) == 0 {
+		result.CatalogArgs = action.Ref != ""
 		if app.InstallCommand != "" {
 			result.Request.Args = splitInstallCommand(app.InstallCommand)
 		} else if len(app.Packages) > 0 {
 			result.Request.Args = append(append([]string(nil), app.Options...), app.Packages...)
 		}
 	}
-	if app.InstallMethod == "script" {
+	if noPlugin {
 		if err := validateLifecycleCommand(result.Request.Command); err != nil {
 			return result, err
 		}

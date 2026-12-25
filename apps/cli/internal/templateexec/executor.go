@@ -651,6 +651,14 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		}
 	}
 
+	if step.CatalogArgs && step.Request.Command == sdk.CommandInstall && !skipPlugin && !structured && !providers.Policy(step.App.InstallMethod).ScriptDownload {
+		var err error
+		req, err = installers.PackageInstallRequest(step.App.InstallMethod, step.App.InstallCommand, step.App.Packages, step.App.Options)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	if step.App != nil && step.Request.Command != sdk.CommandUninstall && step.Request.Command != "remove" && step.Request.Command != sdk.CommandIsInstalled && step.Request.Command != "remove-repository" {
 		orgPolicy, policyErr := security.LoadOrgPolicy("")
 		if policyErr != nil {

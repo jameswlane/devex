@@ -49,6 +49,53 @@ lifecycle:
 		Expect(templates.StepProvider(step)).To(BeEmpty())
 	})
 
+	Context("with apps that install without a plugin", func() {
+		plan := func(action, step string) (*templates.ExecutionPlan, error) {
+			planner := templates.TemplatePlanner{
+				Manager: templates.NewTemplateManager(GinkgoT().TempDir()),
+				AppResolver: testAppResolver{apps: map[string]*types.AppConfig{
+					"Ollama": {
+						BaseConfig:    types.BaseConfig{Name: "Ollama"},
+						InstallMethod: "curlpipe",
+						Dependencies:  []string{"zstd"},
+						PostInstall:   []types.InstallCommand{{Scope: "system", Shell: "echo ollama"}},
+					},
+					"Tool": {BaseConfig: types.BaseConfig{Name: "Tool"}, InstallMethod: "script", InstallCommand: "echo ok"},
+					"zstd": {BaseConfig: types.BaseConfig{Name: "zstd"}, InstallMethod: "apt", Packages: []string{"zstd"}},
+					"curl": {BaseConfig: types.BaseConfig{Name: "curl"}, InstallMethod: "apt", Packages: []string{"curl"}},
+				}},
+				PluginAvailable: func(_ context.Context, name string) bool { return name != "package-manager-curlpipe" },
+				System:          map[string]string{"os": "linux"},
+				LookPath:        noCommandsOnPath,
+			}
+			return planner.Plan(context.Background(), writeSpecFile(GinkgoT().TempDir(), `schema_version: devex.template/v1
+id: no-plugin
+name: No Plugin
+version: 1.0.0
+lifecycle:
+  `+action+`:
+    - id: app
+      app: `+step+`
+`), templates.PlanOptions{Action: templates.LifecycleAction(action), ValidatePlugins: true})
+		}
+
+		It("plans a hook-driven app and its dependencies when the curlpipe plugin is unavailable", func() {
+			for _, action := range []string{"install", "maintain"} {
+				result, err := plan(action, "{ ref: Ollama }")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(plannedStep(result, "app").Request.Plugin).To(BeEmpty())
+				Expect(plannedStep(result, "app").DependsOn).To(ContainElement("requires-zstd"), action)
+			}
+		})
+
+		It("refuses step args, which nothing would receive", func() {
+			for _, ref := range []string{"Ollama", "Tool"} {
+				_, err := plan("install", "{ ref: "+ref+", args: [--dry-run] }")
+				Expect(err).To(MatchError(ContainSubstring("app " + ref + " installs without a plugin, so its step cannot set args")))
+			}
+		})
+	})
+
 	It("plans catalog dependencies for non-plugin install methods and ignores native packages", func() {
 		resolver := testAppResolver{apps: map[string]*types.AppConfig{
 			"Ollama": {
