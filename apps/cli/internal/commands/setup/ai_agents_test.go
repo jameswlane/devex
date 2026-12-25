@@ -22,6 +22,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -908,6 +909,79 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			for _, name := range newAgents {
 				Expect(names).To(ContainElement(name))
 			}
+		})
+
+		Context("missing native prerequisites from shipped catalog (#710)", func() {
+			planForAgent := func(detected platform.DetectionResult, agentName string) (*SetupModel, []planItem, []string) {
+				DeferCleanup(testhelper.PinFirstPartyProviders())
+				DeferCleanup(types.PinCatalogOSForTesting(detected.OS))
+				DeferCleanup(types.PinCatalogPlatformForTesting(detected))
+				original := dependencyPresentCheck
+				DeferCleanup(func() { dependencyPresentCheck = original })
+				dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+
+				model := NewSetupModel(repo, shippedSettings, detected)
+				model.selections.skipDefaultApps = true
+				model.selections.selectedLangs = map[int]bool{}
+				model.selections.selectedDBs = map[int]bool{}
+				model.selections.selectedAIAgents = map[string]bool{agentName: true}
+
+				plan := model.installPlan()
+				names := make([]string, 0, len(plan))
+				for _, item := range plan {
+					names = append(names, item.app.Name)
+				}
+				return model, plan, names
+			}
+
+			DescribeTable("plans curl, zstd, and Ollama on Linux distributions without zstd",
+				func(detected platform.DetectionResult, provider string) {
+					model, plan, names := planForAgent(detected, "Ollama")
+					Expect(names).To(Equal([]string{"curl", "zstd", "Ollama"}))
+					Expect(model.platformOption(plan[0].app).Provider).To(Equal(provider))
+					Expect(model.platformOption(plan[1].app).Provider).To(Equal(provider))
+					Expect(model.platformOption(plan[2].app).Provider).To(Equal("curlpipe"))
+
+					dependsOn := map[string][]string{}
+					for _, task := range scheduler.Applications(planApps(plan), nil) {
+						dependsOn[task.ID] = task.DependsOn
+					}
+					Expect(dependsOn["Ollama"]).To(ContainElement("zstd"))
+				},
+				Entry("Ubuntu (apt)",
+					platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64"},
+					"apt"),
+				Entry("Fedora (dnf)",
+					platform.DetectionResult{OS: "linux", Distribution: "fedora", Version: "44", Architecture: "amd64"},
+					"dnf"),
+				Entry("Arch (pacman)",
+					platform.DetectionResult{OS: "linux", Distribution: "arch", Architecture: "amd64"},
+					"pacman"),
+				Entry("openSUSE (zypper)",
+					platform.DetectionResult{OS: "linux", Distribution: "opensuse-tumbleweed", DistributionLike: []string{"opensuse", "suse"}, Architecture: "amd64"},
+					"zypper"),
+			)
+
+			It("plans only curl, mise, and Gemini CLI on Linux without adding Node.js", func() {
+				ubuntu := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64"}
+				_, _, names := planForAgent(ubuntu, "Gemini CLI")
+				Expect(names).To(Equal([]string{"curl", "mise", "Gemini CLI"}))
+			})
+
+			It("plans git through dnf for Claude Squad on Fedora", func() {
+				fedora := platform.DetectionResult{OS: "linux", Distribution: "fedora", Version: "44", Architecture: "amd64"}
+				model, plan, names := planForAgent(fedora, "Claude Squad")
+				gitIdx := indexOf(names, "git")
+				Expect(gitIdx).To(BeNumerically(">=", 0))
+				Expect(gitIdx).To(BeNumerically("<", indexOf(names, "Claude Squad")))
+				Expect(model.platformOption(plan[gitIdx].app).Provider).To(Equal("dnf"))
+			})
+
+			It("does not plan Codex CLI when Codex ACP is selected on macOS", func() {
+				macos := platform.DetectionResult{OS: "darwin", Distribution: "macos", Architecture: "arm64"}
+				_, _, names := planForAgent(macos, "Codex ACP")
+				Expect(names).To(Equal([]string{"mise", "Codex ACP"}))
+			})
 		})
 	})
 })

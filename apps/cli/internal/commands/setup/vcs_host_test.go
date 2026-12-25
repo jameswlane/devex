@@ -97,6 +97,9 @@ var _ = Describe("vcs-host setup", func() {
 		Expect(model.installPlan()).To(BeEmpty())
 	})
 	DescribeTable("plans and executes the selected provider in order", func(ctx SpecContext, name, app, method string) {
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return true }
 		selectHost(name)
 		model.git.sshMode = "existing"
 		model.git.sshPath = "/tmp/id"
@@ -114,6 +117,19 @@ var _ = Describe("vcs-host setup", func() {
 		Expect(model.systemUndo.changes).To(HaveLen(1))
 		Expect(model.systemUndo.changes[0].HostChange.KeyID).To(Equal(int64(19)))
 	}, Entry("GitHub", "github", "GitHub CLI", "apt"), Entry("GitLab", "gitlab", "GitLab CLI", "deb"))
+	It("plans missing apt prerequisites before GitHub CLI", func() {
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+		selectHost("github")
+		plan := model.installPlan()
+		Expect(joinPlanChannelErrors(plan)).To(Succeed())
+		names := make([]string, 0, len(plan))
+		for _, item := range plan {
+			names = append(names, item.app.Name)
+		}
+		Expect(names).To(Equal([]string{"curl", "gpg", "GitHub CLI"}))
+	})
 	It("hands an interactive sign-in to the terminal and skips an unselected key", func(ctx SpecContext) {
 		selectHost("github")
 		original := hostTerminal

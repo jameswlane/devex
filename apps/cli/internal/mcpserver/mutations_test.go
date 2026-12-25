@@ -99,7 +99,10 @@ func (f *fakeExecutor) Uninstall(_ context.Context, targets []mcpserver.Uninstal
 
 var _ = Describe("MCP mutating tools", func() {
 	// The fixtures model Linux catalog entries; pin them so macOS hosts agree with CI.
-	BeforeEach(func() { DeferCleanup(types.PinCatalogOSForTesting("linux")) })
+	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}}))
+	})
 
 	var (
 		ctx      context.Context

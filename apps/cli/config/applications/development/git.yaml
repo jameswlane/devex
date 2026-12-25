@@ -4,6 +4,34 @@ category: Dependency
 role: system-packages
 install:
   - provider: apt
-    platforms: [linux]
+    platforms: [debian, ubuntu]
+    official: true
     apt:
       packages: [git]
+      options:
+        uninstall_command: git
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [git]
+      options:
+        uninstall_command: git
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [git]
+      options:
+        uninstall_command: git
+  - provider: zypper
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
+    official: true
+    zypper:
+      packages: [git]
+      options:
+        uninstall_command: git

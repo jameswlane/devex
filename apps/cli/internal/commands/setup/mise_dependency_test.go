@@ -97,7 +97,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 			},
 		}
 		for _, app := range apps {
-			if app.Category == CategoryAICodingAgents {
+			if _, idx := aiAgentGroupHeading(app.Category); idx >= 0 {
 				m.system.aiAgentApps = append(m.system.aiAgentApps, app)
 			}
 		}
@@ -315,14 +315,73 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 			types.InstallOption{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"Docker.DockerDesktop"}}}),
 	)
 
-	It("doesn't plan dependencies that aren't plugin-step prerequisites", func() {
-		git := types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}}
-		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"git"},
+	It("plans a missing system-package dependency before an agent, and omits one already present (#710)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+
+		zstd := types.CrossPlatformApp{Name: "zstd", Category: "Dependency", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"zstd"}}}}}
+		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"zstd"},
 			Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"url": "https://example.invalid/install.sh"}}}}
-		model = newModel(nil, git, agent)
+
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+		model = newModel(nil, zstd, agent)
+		model.selections.selectedAIAgents["Agent"] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"zstd", "Agent"}))
+		Expect(plan[0].group).To(Equal(planDependency))
+		Expect(plan[0].reason).To(Equal("AI agents: Agent"))
+
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return true }
+		model = newModel(nil, zstd, agent)
 		model.selections.selectedAIAgents["Agent"] = true
 
 		Expect(planNames(model.installPlan())).To(Equal([]string{"Agent"}))
+	})
+
+	It("does not plan a dependency that belongs to an AI agents category (#710)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+
+		codex := types.CrossPlatformApp{Name: "Codex CLI", Category: CategoryAICodingAgents,
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"codex"}}}}}
+		connector := types.CrossPlatformApp{Name: "Codex ACP", Category: CategoryAIAgentConnectors, DependsOn: []string{"Codex CLI"},
+			Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"url": "https://example.invalid/install.sh"}}}}
+		model = newModel(nil, codex, connector)
+		model.selections.selectedAIAgents["Codex ACP"] = true
+
+		Expect(planNames(model.installPlan())).To(Equal([]string{"Codex ACP"}))
+	})
+
+	It("keeps a planned native dependency in the plan after it becomes present (#710)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+
+		present := false
+		checks := 0
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool {
+			checks++
+			return present
+		}
+
+		zstd := types.CrossPlatformApp{Name: "zstd", Category: "Dependency", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"zstd"}}}}}
+		agent := types.CrossPlatformApp{Name: "Agent", Category: CategoryAICodingAgents, DependsOn: []string{"zstd"},
+			Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"url": "https://example.invalid/install.sh"}}}}
+		model = newModel(nil, zstd, agent)
+		model.selections.selectedAIAgents["Agent"] = true
+
+		Expect(planNames(model.installPlan())).To(Equal([]string{"zstd", "Agent"}))
+		Expect(checks).To(Equal(1))
+
+		// Simulate installation making the dependency present before post-install
+		// calls like renderChangeInventory recompute installPlan.
+		present = true
+		Expect(planNames(model.installPlan())).To(Equal([]string{"zstd", "Agent"}))
+		Expect(checks).To(Equal(1))
 	})
 
 	It("plans curl before mise on Ubuntu and makes mise wait for it (#1191)", func() {

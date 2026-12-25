@@ -75,7 +75,7 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			if !ok || !dependency.IsSupported() {
 				continue
 			}
-			if dependencyPresent(repo, dependency, name) {
+			if DependencyPresent(repo, dependency, name) {
 				continue
 			}
 			if headless && dependency.RequiresGraphicalDesktop() {
@@ -110,10 +110,10 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 	return expanded, warnings, nil
 }
 
-// dependencyPresent reports whether a dependency is already on this host:
+// DependencyPresent reports whether a dependency is already on this host:
 // DevEx tracks it, or its declared binary, command, or declared dependency
 // identifier is found.
-func dependencyPresent(repo types.Repository, app types.CrossPlatformApp, declared string) bool {
+func DependencyPresent(repo types.Repository, app types.CrossPlatformApp, declared string) bool {
 	// A dependency whose last install failed partway (a post-install hook,
 	// say) runs again, even though its binary may already be there.
 	if repo != nil && tui.LifecycleUnfinished(repo, app.Name) {
