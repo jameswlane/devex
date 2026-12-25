@@ -393,11 +393,15 @@ system:
 		Expect(err).NotTo(HaveOccurred())
 		var saved struct {
 			Environment struct {
-				Shell string `yaml:"shell"`
+				Shell     string   `yaml:"shell"`
+				Editor    string   `yaml:"editor"`
+				Languages []string `yaml:"languages"`
 			} `yaml:"environment"`
 		}
 		Expect(yaml.Unmarshal(metadata, &saved)).To(Succeed())
 		Expect(saved.Environment.Shell).To(Equal("zsh"))
+		Expect(saved.Environment.Editor).To(Equal("vim"))
+		Expect(saved.Environment.Languages).To(ConsistOf("go", "python", "rust"))
 	})
 
 	It("imports desktop settings wrapped in desktop_environments", func() {
