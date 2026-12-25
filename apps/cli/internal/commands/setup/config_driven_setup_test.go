@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	tea "github.com/charmbracelet/bubbletea"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
@@ -38,6 +39,8 @@ var _ = Describe("Config-driven setup (#763)", func() {
 				shipped("applications/development/docker.yaml"),
 				shipped("applications/databases/postgresql.yaml"),
 				shipped("applications/databases/mysql.yaml"),
+				shipped("applications/databases/redis.yaml"),
+				shipped("applications/databases/mongodb.yaml"),
 			},
 			ProgrammingLanguages: []types.CrossPlatformApp{
 				shipped("environments/programming-languages/node.js.yaml"),
@@ -335,5 +338,82 @@ steps:
 		Expect(executor.Execute(context.Background(), languages, state)).To(Succeed())
 		Expect(executor.Execute(context.Background(), databases, state)).To(Succeed())
 		Expect(installed).To(Equal([]string{"mise", "Go", "Docker", "PostgreSQL"}))
+	})
+
+	It("reaches install_databases in the shipped setup.yaml flow and requests all four databases (#766)", func() {
+		setupCfg, err := config.LoadSetupConfig(filepath.Join("..", "..", "..", "config", "setup.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+
+		model := NewDynamicSetupModel(setupCfg, mocks.NewMockRepository(), shippedSettings(), ubuntu, nil)
+		installed := make(map[string]types.CrossPlatformApp)
+		model.actionExecutor.installApps = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings) error {
+			for _, app := range apps {
+				installed[app.Name] = app
+			}
+			return nil
+		}
+
+		enter := tea.KeyMsg{Type: tea.KeyEnter}
+		down := tea.KeyMsg{Type: tea.KeyDown}
+		space := tea.KeyMsg{Type: tea.KeySpace}
+		typeText := func(s string) {
+			for _, r := range s {
+				model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			}
+		}
+
+		visited := []string{}
+		reachedDatabases := false
+		for i := 0; i < 30; i++ {
+			step := model.executor.GetCurrentStep()
+			if step == nil || model.quitting {
+				break
+			}
+			visited = append(visited, step.ID)
+
+			switch step.ID {
+			case "databases":
+				// PostgreSQL is selected by default; select MySQL, Redis, and MongoDB too.
+				for range 3 {
+					model.Update(down)
+					model.Update(space)
+				}
+				model.Update(enter)
+			case "git_config_name":
+				typeText("Jane Doe")
+				model.Update(enter)
+			case "git_config_email":
+				typeText("jane@example.com")
+				model.Update(enter)
+			default:
+				if step.Type == types.StepTypeAction {
+					model.Update(enter)
+					execErr := model.actionExecutor.Execute(context.Background(), step.Action, model.executor.GetState())
+					model.Update(ActionCompleteMsg{err: execErr})
+					if step.ID == "install_databases" {
+						reachedDatabases = true
+					}
+				} else {
+					model.Update(enter)
+				}
+			}
+
+			if reachedDatabases {
+				break
+			}
+		}
+
+		Expect(model.CompletionError()).NotTo(HaveOccurred())
+		Expect(reachedDatabases).To(BeTrue(), "expected flow to reach install_databases; visited steps: %v", visited)
+		Expect(visited).To(ContainElement("shell_selection"))
+		Expect(visited).NotTo(ContainElement("install_desktop_apps"))
+
+		for _, name := range []string{"PostgreSQL", "MySQL", "Redis", "MongoDB"} {
+			app, ok := installed[name]
+			Expect(ok).To(BeTrue(), "expected %s to be requested for installation", name)
+			cmd := app.SelectedOption().InstallCommand()
+			Expect(cmd).To(HavePrefix("docker run -d"), "unexpected install command for %s", name)
+			Expect(cmd).To(ContainSubstring(" -p 127.0.0.1:"), "expected localhost port binding for %s", name)
+		}
 	})
 })

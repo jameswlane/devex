@@ -105,4 +105,34 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 		model.Update(enter)
 		Expect(model.executor.GetState().Answers["tool"]).To(Equal("one"))
 	})
+
+	It("accepts typed text with backspace edits and uses esc to go back on text questions", func() {
+		textStep := types.SetupStep{
+			ID:         "git_name",
+			Type:       types.StepTypeQuestion,
+			Navigation: types.StepNavigation{AllowBack: true},
+			Question: &types.Question{
+				Type:     types.QuestionTypeText,
+				Variable: "git_full_name",
+				Prompt:   "Full name:",
+			},
+		}
+		model := newModel(types.SetupStep{ID: "welcome", Type: types.StepTypeInfo}, textStep)
+		model.Update(enter)
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("git_name"))
+
+		model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("welcome"))
+
+		model.Update(enter)
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("git_name"))
+
+		for _, r := range "Bob Jakqx" {
+			model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		}
+		model.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		model.Update(enter)
+
+		Expect(model.executor.GetState().Answers["git_full_name"]).To(Equal("Bob Jakq"))
+	})
 })
