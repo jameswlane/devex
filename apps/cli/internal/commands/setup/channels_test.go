@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	. "github.com/onsi/ginkgo/v2"
@@ -712,6 +713,67 @@ var _ = Describe("Channel-aware prerequisite planning (#789, #920)", func() {
 		return types.InstallOption{ID: id, Provider: "apt", Platforms: []string{"linux"}, DependsOn: dependsOn,
 			Config: map[string]any{"packages": []string{"pkg-" + id}}}
 	}
+
+	// planLine is the rendered plan's line for the app named name.
+	planLine := func(model *SetupModel, name string) string {
+		for _, line := range strings.Split(model.renderInstallPlan(), "\n") {
+			if strings.Contains(line, "• "+name+" ") {
+				return line
+			}
+		}
+		return ""
+	}
+
+	// stackNoteAgents are two AI agents, Beta Helper being Alpha Wrapper's
+	// sandbox prerequisite, with --channel set and a stack that names a
+	// provider Beta Helper has no option for.
+	stackNoteAgents := func() config.CrossPlatformSettings {
+		viper.Set("channel", "alt")
+		viper.Set("stack", map[string]any{"runtimes": "brew", "default": []any{"official"}})
+		wrapper := option("alt")
+		wrapper.Official = true
+		wrapper.SandboxPrerequisites = []string{"Beta Helper"}
+		main := option("main")
+		main.Official = true
+		return config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
+			{Name: "Alpha Wrapper", Category: CategoryAICodingAgents, Install: []types.InstallOption{wrapper}},
+			{Name: "Beta Helper", Category: CategoryAICodingAgents, Role: "runtimes", Install: []types.InstallOption{main, option("alt")}},
+		}}
+	}
+
+	It("shows no stack note for a selected AI agent that --channel placed as a sandbox prerequisite", func() {
+		model := NewSetupModel(repo, stackNoteAgents(), plat)
+		model.selections.skipDefaultApps = true
+		model.selections.selectedAIAgents["Alpha Wrapper"] = true
+		model.selections.selectedAIAgents["Beta Helper"] = true
+
+		Expect(planLine(model, "Beta Helper")).To(ContainSubstring("[alt"))
+		Expect(model.renderInstallPlan()).NotTo(ContainSubstring("falling back to stack.default"))
+	})
+
+	It("keeps the stack note for a sandbox prerequisite --channel does not apply to", func() {
+		model := NewSetupModel(repo, stackNoteAgents(), plat)
+		model.selections.skipDefaultApps = true
+		model.selections.selectedAIAgents["Alpha Wrapper"] = true
+
+		Expect(planLine(model, "Beta Helper")).To(ContainSubstring("Beta Helper has no brew option for the runtimes role here; falling back to stack.default"))
+	})
+
+	It("shows no stack note for a selected database that --channel placed as a prerequisite", func() {
+		settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
+			{Name: "First", Category: "Databases", Install: []types.InstallOption{option("alt", "Second")}},
+			{Name: "Second", Category: "Databases", Role: "runtimes", Install: []types.InstallOption{option("main"), option("alt")}},
+		}}
+		viper.Set("channel", "alt")
+		viper.Set("stack", map[string]any{"runtimes": "brew", "default": []any{"official"}})
+		model := NewSetupModel(repo, settings, plat)
+		model.selections.skipDefaultApps = true
+		model.system.databases = []string{"First", "Second"}
+		model.selections.selectedDBs = map[int]bool{0: true, 1: true}
+
+		Expect(planLine(model, "Second")).To(ContainSubstring("[alt"))
+		Expect(model.renderInstallPlan()).NotTo(ContainSubstring("falling back to stack.default"))
+	})
 
 	It("installs a selected database through --channel when another selection also needs it", func() {
 		settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{

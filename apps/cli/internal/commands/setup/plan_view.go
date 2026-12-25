@@ -37,11 +37,10 @@ func (m *SetupModel) renderInstallPlan() string {
 					items = append(items, planItem{app: m.appWithSelectedChannel(app), group: planDefault})
 					continue
 				}
-				resolved, chErr := m.resolvePlanApp(app)
 				// Keep the plugin step the plan was built with, so the item
 				// shows its previewed, redacted command rather than the raw
 				// install command.
-				items = append(items, m.withPluginStep(planItem{app: resolved, group: planDefault, channelErr: chErr}))
+				items = append(items, m.withPluginStep(m.resolvePlanItem(app, planDefault)))
 			}
 		}
 
@@ -73,8 +72,8 @@ func (m *SetupModel) renderInstallPlan() string {
 			if item.reason != "" {
 				line += noteStyle.Render(" (for " + item.reason + ")")
 			}
-			if note := m.stackNote(item); note != "" {
-				line += noteStyle.Render(" (" + note + ")")
+			if item.stackNote != "" {
+				line += noteStyle.Render(" (" + item.stackNote + ")")
 			}
 			if item.channelErr != nil {
 				blocked++

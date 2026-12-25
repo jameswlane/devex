@@ -175,13 +175,9 @@ func (d *planDependencies) items(reasonPrefix string, existing map[string]bool) 
 			continue
 		}
 		existing[key] = true
-		resolved, err := d.m.resolvePlanApp(d.catalog[key])
-		items = append(items, planItem{
-			app:        resolved,
-			group:      planDependency,
-			reason:     reasonPrefix + strings.Join(d.requesters[key], ", "),
-			channelErr: err,
-		})
+		item := d.m.resolvePlanItem(d.catalog[key], planDependency)
+		item.reason = reasonPrefix + strings.Join(d.requesters[key], ", ")
+		items = append(items, item)
 	}
 	return items
 }

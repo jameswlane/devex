@@ -167,17 +167,3 @@ func (m *SetupModel) renderStack() string {
 	s += "Use ↑/↓ to navigate, Space to change the provider, Enter to continue"
 	return s
 }
-
-// stackNote explains, on the plan, when the stack names a provider for
-// item's role that item has no option for here, so stack.default placed it.
-// A channel picked on screen decides first, so it gets no note.
-func (m *SetupModel) stackNote(item planItem) string {
-	if strings.TrimSpace(m.selections.selectedChannels[item.app.Name]) != "" {
-		return ""
-	}
-	prefs := channels.PreferencesFromViper()
-	if item.group == planDependency {
-		prefs = prefs.WithoutExplicitChannel()
-	}
-	return channels.StackNote(item.app, prefs)
-}
