@@ -45,7 +45,7 @@ func (r *ExecutionRuntime) resumeSteps(ctx context.Context, plan templates.Execu
 	if run.Fingerprint != fingerprint {
 		return nil, fmt.Errorf("configuration/plan fingerprint differs from run %s; restore the original configuration and answers or start a new install", id)
 	}
-	if run.Status == state.RunStatusSucceeded {
+	if run.Status == state.RunStatusSucceeded && run.Error == "" {
 		return nil, fmt.Errorf("run %s already succeeded", id)
 	}
 	return CompletedSteps(ctx, r.Store, id)

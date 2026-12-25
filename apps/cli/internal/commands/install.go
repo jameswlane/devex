@@ -692,6 +692,7 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	execRuntime := templateexec.NewExecutionRuntime(store, pluginExecutor)
 	result, err := execRuntime.Execute(ctx, *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), Source: idOrPath, DryRun: opts.DryRun, RollbackOnFailure: viper.GetBool("rollback-on-failure"), PluginSettings: settings.Plugins})
 	reportRollback(os.Stderr, result)
+	reportContinuedFailures(os.Stderr, result)
 	if err != nil {
 		return err
 	}

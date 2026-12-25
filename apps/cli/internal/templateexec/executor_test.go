@@ -422,8 +422,11 @@ var _ = Describe("Template Execution Runtime", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(result.RunID).To(Equal(plan.ID))
 		Expect(result.StepsExecuted).To(Equal(1))
+		Expect(result.ContinuedFailures).To(Equal([]templateexec.StepFailure{
+			{StepID: "postgres", Error: "docker failed"},
+		}))
 		Expect(plugin.calls).To(HaveLen(2))
-		Expect(store.runs[plan.ID].Status).To(Equal(state.RunStatusFailed))
+		Expect(store.runs[plan.ID].Status).To(Equal(state.RunStatusSucceeded))
 		Expect(store.runs[plan.ID].Error).To(Equal("docker failed"))
 		Expect(store.operations["databases-install-1-001-postgres"].Status).To(Equal(state.OperationStatusFailed))
 		Expect(store.operations["databases-install-1-002-redis"].Status).To(Equal(state.OperationStatusSucceeded))

@@ -38,7 +38,7 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 			_ = store.Close()
 			return fmt.Errorf("run %s has no saved fingerprint; start a new install", run.ID)
 		}
-		if run.Status == state.RunStatusSucceeded {
+		if run.Status == state.RunStatusSucceeded && run.Error == "" {
 			_ = store.Close()
 			return fmt.Errorf("run %s already succeeded", run.ID)
 		}
@@ -129,6 +129,7 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 		}
 		runtime := templateexec.NewExecutionRuntime(store, executor)
 		result, err := runtime.Execute(cmd.Context(), *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), ResumeRunID: run.ID, Source: source, PluginSettings: settings.Plugins})
+		reportContinuedFailures(cmd.ErrOrStderr(), result)
 		if result != nil {
 			fmt.Fprintf(cmd.OutOrStdout(), "Resume attempt: %s\n", result.RunID)
 		}

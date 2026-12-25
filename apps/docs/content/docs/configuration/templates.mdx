@@ -86,6 +86,12 @@ Supported step actions:
 
 Every step must define exactly one primary action. Common step fields are `id`, `order`, `if`, `depends_on`, `on_error`, `description`, and `resources`.
 
+`on_error` controls how DevEx handles a failed step:
+
+- `stop` (default): stop scheduling new steps and mark the run `failed`.
+- `continue`: warn on stderr, record the step operation as `failed`, and continue running unrelated steps. If only `on_error: continue` steps fail, the run still completes with status `succeeded` while keeping the first continued failure's error so lifecycle commands accept it and `devex runs resume <run-id>` can retry the failed step. A later step that lists the failed step in `depends_on` does not run and fails the run, even when the failed step uses `on_error: continue`.
+- `rollback`: stop on failure and run automatic rollback compensation in reverse plan order for journaled steps (the run remains `failed` even if rollback succeeds).
+
 A `depends_on` entry that names a step skipped by its own `if` condition counts as satisfied. A step can therefore depend on a platform-guarded setup step, such as Docker Engine installed only on Linux.
 
 An `install` app step whose provider needs its own tool first, such as mise for `installer: mise` or Docker for `installer: docker`, waits for that tool, as `devex install` does. The tools come from the provider plugin's `requires`. A step that installs the tool counts: an `app` step for the catalog app (`ref: Docker`, `name: mise`) or the provider plugin's `ensure-installed` step. DevEx makes the app step depend on it, so you don't need to list it in `depends_on`. When the template has no such step, DevEx adds one named `requires-<tool>` that installs the tool from the catalog. It skips that step, and reports why in plan output, when the tool has no install option for the host, or when the tool's catalog entry sets `verify.binary` and that binary is already on `PATH`. When the template has its own step for the tool and that step's `if` leaves it out on this host, DevEx adds nothing. This lets a template leave Docker Desktop on macOS to the user.

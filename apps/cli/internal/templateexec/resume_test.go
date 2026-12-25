@@ -169,6 +169,35 @@ var _ = Describe("Resuming persisted runs", func() {
 		_, err = runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{ResumeRunID: "legacy"})
 		Expect(err).To(MatchError(ContainSubstring("predates")))
 	})
+	It("resumes a run that succeeded with a continued failure and refuses a cleanly succeeded run", func() {
+		plan.Steps = []templates.PlannedStep{
+			{ID: "safe", Type: templates.StepTypeGroup, Idempotent: true},
+			{ID: "failed", Type: templates.StepTypeGroup, Idempotent: true, OnError: templates.ErrorPolicyContinue},
+			{ID: "pending", Type: templates.StepTypeGroup, Idempotent: true},
+		}
+		_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		firstRun, err := store.GetRun(context.Background(), "first")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(firstRun.Status).To(Equal(state.RunStatusSucceeded))
+		Expect(firstRun.Error).To(Equal("step failed"))
+		Expect(executor.calls).To(Equal([]string{"safe", "failed", "pending"}))
+
+		executor.fail = false
+		executor.calls = nil
+		plan.ID = "second"
+		_, err = runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{ResumeRunID: "first"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.calls).To(Equal([]string{"failed"}))
+		secondRun, err := store.GetRun(context.Background(), "second")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(secondRun.Status).To(Equal(state.RunStatusSucceeded))
+		Expect(secondRun.Error).To(BeEmpty())
+
+		plan.ID = "third"
+		_, err = runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{ResumeRunID: "second"})
+		Expect(err).To(MatchError(ContainSubstring("already succeeded")))
+	})
 })
 
 var _ = Describe("CompletedSteps", func() {

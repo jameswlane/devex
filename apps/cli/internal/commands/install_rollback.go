@@ -127,3 +127,12 @@ func reportRollback(out io.Writer, result *templateexec.ExecutionResult) {
 		fmt.Fprintf(out, "rollback %s: %s %s\n", outcome.StepID, outcome.Status, outcome.Detail)
 	}
 }
+
+func reportContinuedFailures(out io.Writer, result *templateexec.ExecutionResult) {
+	if result == nil {
+		return
+	}
+	for _, failure := range result.ContinuedFailures {
+		fmt.Fprintf(out, "Warning: step %q failed, continuing because of on_error: continue: %s\n", failure.StepID, failure.Error)
+	}
+}
