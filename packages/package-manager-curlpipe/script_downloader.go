@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -86,91 +85,6 @@ func (p *CurlpipePlugin) SanitizeScriptContent(content string) string {
 	}
 
 	return content
-}
-
-// ValidateScriptContent performs basic validation on script content
-func (p *CurlpipePlugin) ValidateScriptContent(content string) error {
-	if content == "" {
-		return fmt.Errorf("script content is empty")
-	}
-
-	// Check for null bytes
-	if strings.Contains(content, "\x00") {
-		return fmt.Errorf("script contains null bytes")
-	}
-
-	// Check for extremely long lines that might indicate binary content
-	lines := strings.Split(content, "\n")
-	for _, line := range lines {
-		if len(line) > 10000 {
-			return fmt.Errorf("script contains suspiciously long lines - may be binary content")
-		}
-	}
-
-	return nil
-}
-
-// ExecuteScriptFromURL downloads and executes a script from URL with validation
-func (p *CurlpipePlugin) ExecuteScriptFromURL(ctx context.Context, scriptURL string, metadata ...sdk.ArtifactVerification) error {
-	p.logger.Printf("Executing script from: %s\n", scriptURL)
-
-	// Validate URL first
-	if err := p.ValidateScriptURL(scriptURL); err != nil {
-		return fmt.Errorf("invalid URL '%s': %w", scriptURL, err)
-	}
-	if err := validateScriptPlatform(scriptURL); err != nil {
-		return err
-	}
-
-	tempFile, err := os.CreateTemp("", scriptTempPattern("curlpipe-exec"))
-	if err != nil {
-		return fmt.Errorf("failed to create temp file: %w", err)
-	}
-	defer func() { _ = os.Remove(tempFile.Name()) }()
-	_ = tempFile.Close()
-
-	if err := sdk.ExecCommandWithContext(ctx, false, "curl", "-fsSL", "-o", tempFile.Name(), "--", scriptURL); err != nil {
-		return fmt.Errorf("failed to download script from '%s': %w", scriptURL, err)
-	}
-
-	verification := sdk.ArtifactVerification{}
-	if len(metadata) > 0 {
-		verification = metadata[0]
-	}
-	if _, err := sdk.VerifyArtifact(ctx, tempFile.Name(), verification); err != nil {
-		return fmt.Errorf("download integrity verification failed: %w", err)
-	}
-	// Validate script content before execution
-	contentBytes, err := os.ReadFile(tempFile.Name())
-	if err != nil {
-		return fmt.Errorf("failed to read downloaded script: %w", err)
-	}
-	scriptContent := string(contentBytes)
-	if err := p.ValidateScriptContent(scriptContent); err != nil {
-		return fmt.Errorf("script validation failed: %w", err)
-	}
-
-	// Perform additional runtime security checks
-	if err := p.ValidateScriptSecurity(scriptContent); err != nil {
-		return fmt.Errorf("script security validation failed: %w", err)
-	}
-
-	p.logger.Printf("Script content validated successfully, proceeding with execution\n")
-
-	// Execute the validated script with the platform interpreter.
-	interp, args := scriptInterpreter(tempFile.Name())
-	resetWindowsPowerShellModulePath()
-	if targetOS == "windows" {
-		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, interp, args...); err != nil {
-			return fmt.Errorf("failed to execute script: %w", err)
-		}
-		return nil
-	}
-	if err := sdk.ExecCommandWithContext(ctx, true, interp, args...); err != nil {
-		return fmt.Errorf("failed to execute script: %w", err)
-	}
-
-	return nil
 }
 
 // CheckCurlAvailability checks if curl is available on the system

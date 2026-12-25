@@ -135,36 +135,6 @@ var _ = Describe("Windows PowerShell script execution (#961)", func() {
 		Expect(recorder.Calls("powershell.exe")).To(HaveLen(1))
 	})
 
-	It("runs ExecuteScriptFromURL through powershell.exe with a .ps1 temp file on Windows", func() {
-		body := []byte("Write-Host 'hello'\n")
-		original := sdk.NewCommandContext
-		DeferCleanup(func() { sdk.NewCommandContext = original })
-		sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-			if name == "curl" {
-				Expect(os.WriteFile(args[2], body, 0o600)).To(Succeed())
-			}
-			return original(ctx, name, args...)
-		}
-
-		Expect(plugin.ExecuteScriptFromURL(context.Background(), "https://mise.run/powershell")).To(Succeed())
-		curlCalls := recorder.Calls("curl")
-		Expect(curlCalls).To(HaveLen(1))
-		scriptPath := curlCalls[0].Args[2]
-		Expect(scriptPath).To(HaveSuffix(".ps1"))
-		Expect(recorder.Calls("powershell.exe")).To(Equal([]sdktest.Call{
-			{
-				Args: []string{
-					"-NoProfile",
-					"-NonInteractive",
-					"-ExecutionPolicy", "Bypass",
-					"-File", scriptPath,
-				},
-				ElevationRequested: false,
-			},
-		}))
-		Expect(recorder.Calls("bash")).To(BeEmpty())
-	})
-
 	It("refuses to hand a POSIX .sh script to PowerShell on Windows", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Scope("user").
