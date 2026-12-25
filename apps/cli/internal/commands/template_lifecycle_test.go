@@ -555,6 +555,27 @@ func TestRemovedResourceIDsForSuccessfulOperationsIgnoresFailedForcedOperations(
 			CurrentState: state.ResourceStatePresent,
 		},
 	}
+	plan := templates.ExecutionPlan{
+		Action: templates.LifecycleRemove,
+		Steps: []templates.PlannedStep{
+			{
+				ID:   "postgres",
+				Type: templates.StepTypePlugin,
+				Request: templates.ExecutionRequest{
+					Command: "remove",
+					Args:    []string{"devex-postgres"},
+				},
+			},
+			{
+				ID:   "redis",
+				Type: templates.StepTypePlugin,
+				Request: templates.ExecutionRequest{
+					Command: "remove",
+					Args:    []string{"devex-redis"},
+				},
+			},
+		},
+	}
 	operations := []state.OperationRecord{
 		{
 			ID:     "remove-1-001-postgres",
@@ -580,7 +601,7 @@ func TestRemovedResourceIDsForSuccessfulOperationsIgnoresFailedForcedOperations(
 		},
 	}
 
-	removed := removedResourceIDsForSuccessfulOperations(operations, resources)
+	removed := removedResourceIDsForSuccessfulOperations(plan, operations, resources)
 	if removed["postgres-resource"] {
 		t.Fatal("failed forced postgres operation was marked removed")
 	}
