@@ -601,6 +601,9 @@ type PluginStepExecutor struct {
 	Repository     types.Repository
 	PluginExecutor PluginExecutor
 	PluginSettings map[string]map[string]any
+	// CommandValidator checks hook and script commands with the user's
+	// security settings. When nil, the default security level applies.
+	CommandValidator *security.CommandValidator
 }
 
 // HasItemSchema gives planning and execution the same view of installed plugins.
@@ -629,8 +632,8 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 	}
 
 	var req sdk.Request
+	structured := !skipPlugin && templates.IsStructuredCatalogStep(ctx, step, e.HasItemSchema)
 	if !isScript {
-		structured := !hookDriven && templates.IsStructuredCatalogStep(ctx, step, e.HasItemSchema)
 		if structured {
 			if err := templates.ValidateStructuredCatalogStepArgs(step); err != nil {
 				return nil, err
@@ -669,7 +672,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 				req.Settings = merged
 			}
 		}
-		if templates.IsStructuredCatalogStep(ctx, step, e.HasItemSchema) {
+		if structured {
 			raw, buildErr := installers.BuildProviderItem(step.App.Name, step.App.ProviderConfig)
 			if buildErr != nil {
 				return nil, fmt.Errorf("build %s request item for %s: %w", step.Request.Command, step.App.Name, buildErr)
@@ -698,7 +701,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 	case installs:
 		if err := installers.RunAppLifecycle(ctx, *step.App, installers.AppLifecycleOptions{
 			RunHooks: func(hookCtx context.Context, hooks []types.InstallCommand) error {
-				return executeAppHooks(hookCtx, step.App.Name, hooks)
+				return e.executeAppHooks(hookCtx, step.App.Name, hooks)
 			},
 			WrapPreInstallError: func(err error) error {
 				return fmt.Errorf("%s pre-install hook: %w", step.App.Name, err)
@@ -716,9 +719,9 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 					if cmdErr != nil {
 						return cmdErr
 					}
-					return executeAppHooks(installCtx, step.App.Name, []types.InstallCommand{{Shell: command}})
+					return e.executeAppHooks(installCtx, step.App.Name, []types.InstallCommand{{Shell: command}})
 				}
-				if req.Options.Scope == "" && step.App.InstallScope != "" {
+				if req.Options.Scope == "" && step.App.InstallMethod != types.InstallMethodPlugin {
 					req.Options.Scope = step.App.InstallScope
 				}
 				_, runErr := e.PluginExecutor.RunPlugin(installCtx, step.Request.Plugin, req, opts)
@@ -732,7 +735,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 			if strings.TrimSpace(step.App.UninstallCommand) == "" {
 				return nil, fmt.Errorf("script app %s has no uninstall_command", step.App.Name)
 			}
-			if err := executeAppHooks(ctx, step.App.Name, []types.InstallCommand{{Shell: step.App.UninstallCommand}}); err != nil {
+			if err := e.executeAppHooks(ctx, step.App.Name, []types.InstallCommand{{Shell: step.App.UninstallCommand}}); err != nil {
 				return nil, err
 			}
 		} else {
@@ -770,9 +773,9 @@ func mergeRequestSettings(existing json.RawMessage, extra map[string]any) (json.
 	return sdk.MarshalSettings(merged)
 }
 
-func executeAppHooks(ctx context.Context, appName string, hooks []types.InstallCommand) error {
+func (e PluginStepExecutor) executeAppHooks(ctx context.Context, appName string, hooks []types.InstallCommand) error {
 	return utils.RunInstallHooks(ctx, hooks, utils.InstallHookRunOptions{
-		Policy: utils.InstallHookPolicy{AppName: appName},
+		Policy: utils.InstallHookPolicy{Validator: e.CommandValidator, AppName: appName},
 		OnShellOutput: func(output string) {
 			fmt.Fprint(os.Stderr, output)
 		},

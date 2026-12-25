@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -45,6 +46,18 @@ func newTemplatePlanner(manager *templates.TemplateManager, settings config.Cros
 		}
 	}
 	return planner
+}
+
+// newTemplateRuntime returns a runtime whose app steps check hook and script
+// commands against the user's security settings, as `devex install` does.
+func newTemplateRuntime(store state.StateStore, executor templateexec.PluginExecutor, settings config.CrossPlatformSettings) (*templateexec.ExecutionRuntime, error) {
+	validator, err := settings.GetCommandValidator()
+	if err != nil {
+		return nil, err
+	}
+	runtime := templateexec.NewExecutionRuntime(store, executor)
+	runtime.Executors[templates.StepTypeApp] = templateexec.PluginStepExecutor{PluginExecutor: executor, CommandValidator: validator}
+	return runtime, nil
 }
 
 // catalogAppBinaries returns the executable names that show the catalog app
