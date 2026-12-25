@@ -576,7 +576,6 @@ var _ = Describe("Application graph validation", func() {
 			{"macos/386", "macos/386"},
 			{"freebsd", "freebsd"},
 			{"ubuntu", "linux@>=24.10"},
-			{"ubuntu", "debian@>=24.10"},
 			{"ubuntu", "linux@>=24.05,<24.11"},
 			{"rocky", "linux@>=9.3,<9.5"},
 			{"fedora", "linux@>=43,<44"},
@@ -589,6 +588,7 @@ var _ = Describe("Application graph validation", func() {
 		}
 		for _, disjoint := range [][2]string{
 			{"windows/386", "windows/amd64"},
+			{"ubuntu", "debian@>=24.10"},
 			{"ubuntu", "debian@>=11,<14"},
 			{"ubuntu", "linux@12"},
 			{"fedora", "linux@24.04"},
@@ -673,6 +673,27 @@ var _ = Describe("Application graph validation", func() {
 			{"opensuse-tumbleweed@>20240131", "opensuse-tumbleweed@<20240201"},
 			{"kali@>2016.2", "kali@<2017.1"},
 			{"kali@>2017.3", "kali@<2018.1"},
+		} {
+			Expect(config.ValidateApplicationGraph(cyclePair(disjoint[0], disjoint[1]))).To(BeEmpty(), "%v", disjoint)
+		}
+	})
+
+	It("compares parent constraints with the parent release (#1245)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "arch", Architecture: "amd64"}))
+		for _, shared := range [][2]string{
+			{"linuxmint@>=22,<23", "ubuntu@24.04"},
+			{"linuxmint@7", "debian@>=13"},
+			{"linuxmint@27", "ubuntu@26.04"},
+			{"linuxmint", "ubuntu@16.04"},
+		} {
+			Expect(config.ValidateApplicationGraph(cyclePair(shared[0], shared[1]))).To(HaveLen(1), "%v", shared)
+		}
+		for _, disjoint := range [][2]string{
+			{"linuxmint@>=22", "debian@>=13"},
+			{"ubuntu", "debian@>=13"},
+			{"linuxmint@20", "debian"},
+			{"rocky", "fedora@<45"},
 		} {
 			Expect(config.ValidateApplicationGraph(cyclePair(disjoint[0], disjoint[1]))).To(BeEmpty(), "%v", disjoint)
 		}

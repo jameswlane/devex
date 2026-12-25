@@ -29,7 +29,7 @@ install:
       options:
         uninstall_command: fastfetch
   - provider: apt
-    platforms: [debian@>=13]
+    platforms: [debian@>=13, ubuntu@>=25.04]
     official: true
     apt:
       packages: [fastfetch]

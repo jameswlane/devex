@@ -246,3 +246,57 @@ var _ = Describe("Libc detection", func() {
 		Entry("macOS ignores ldd", "darwin", "GNU C Library", ""),
 	)
 })
+
+var _ = Describe("Parent release detection", func() {
+	DescribeTable("reads UbuntuRelease from UBUNTU_CODENAME and DebianRelease from /etc/debian_version",
+		func(goos, osRelease, debianVersion, wantUbuntu, wantDebian string) {
+			mockFS := MockFileSystemProvider{files: map[string][]byte{}, stats: map[string]bool{}}
+			if osRelease != "" {
+				mockFS.files["/etc/os-release"] = []byte(osRelease)
+			}
+			if debianVersion != "" {
+				mockFS.files["/etc/debian_version"] = []byte(debianVersion)
+			}
+			detector := NewPlatformDetectorWithProviders(MockRuntimeProvider{goos: goos, goarch: "amd64"}, mockFS)
+			result := detector.Detect()
+			Expect(result.UbuntuRelease).To(Equal(wantUbuntu))
+			Expect(result.DebianRelease).To(Equal(wantDebian))
+		},
+		Entry("Linux Mint 22.3",
+			"linux",
+			"ID=linuxmint\nID_LIKE=\"ubuntu debian\"\nVERSION_ID=\"22.3\"\nUBUNTU_CODENAME=\"noble\"\n",
+			"trixie/sid\n",
+			"24.04", "",
+		),
+		Entry("LMDE 7",
+			"linux",
+			"ID=linuxmint\nID_LIKE=debian\nVERSION_ID=\"7\"\nDEBIAN_CODENAME=trixie\n",
+			"13.0\n",
+			"", "13",
+		),
+		Entry("Ubuntu 26.04",
+			"linux",
+			"ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"26.04\"\nUBUNTU_CODENAME=resolute\n",
+			"forky/sid\n",
+			"26.04", "",
+		),
+		Entry("Parrot 7.5",
+			"linux",
+			"ID=parrot\nID_LIKE=debian\nVERSION_ID=\"7.5\"\n",
+			"13.6\n",
+			"", "13",
+		),
+		Entry("Kali",
+			"linux",
+			"ID=kali\nID_LIKE=debian\nVERSION_ID=\"2026.4\"\n",
+			"kali-rolling\n",
+			"", "",
+		),
+		Entry("non-Linux ignores Linux release files",
+			"darwin",
+			"ID=linuxmint\nUBUNTU_CODENAME=noble\n",
+			"13.0\n",
+			"", "",
+		),
+	)
+})

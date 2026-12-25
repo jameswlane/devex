@@ -98,7 +98,13 @@ type DetectionResult struct {
 	DesktopEnv       string
 	Distribution     string
 	Version          string
-	Architecture     string
+	// UbuntuRelease is the Ubuntu release the host is based on (from
+	// UBUNTU_CODENAME), or "" when unknown.
+	UbuntuRelease string
+	// DebianRelease is the Debian major release the host is based on (from
+	// /etc/debian_version), or "" when unknown.
+	DebianRelease string
+	Architecture  string
 	// Libc is the Linux C library: "glibc", "musl", or "" when unknown or
 	// not Linux.
 	Libc string
@@ -140,6 +146,8 @@ func (pd *PlatformDetector) Detect() DetectionResult {
 		Distribution:     pd.detectDistribution(),
 		DistributionLike: pd.detectDistributionLike(),
 		Version:          pd.detectVersion(),
+		UbuntuRelease:    pd.detectUbuntuRelease(),
+		DebianRelease:    pd.detectDebianRelease(),
 		Architecture:     pd.runtime.GOARCH(),
 		Libc:             pd.detectLibc(),
 	}

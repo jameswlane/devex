@@ -450,4 +450,61 @@ install:
 			Expect(glibcOnly.MatchesHost("linux", host(""))).To(BeTrue())
 		})
 	})
+
+	Describe("parent distribution version matching", func() {
+		DescribeTable("compares ID_LIKE constraints with the parent release",
+			func(detected platform.DetectionResult, spec string, want bool) {
+				opt := types.InstallOption{Provider: "apt", Platforms: []string{spec}}
+				Expect(opt.MatchesHost("linux", detected)).To(Equal(want))
+			},
+			Entry("LMDE 7 matches debian@>=10",
+				platform.DetectionResult{OS: "linux", Distribution: "linuxmint", DistributionLike: []string{"debian"}, Version: "7", DebianRelease: "13", Architecture: "amd64"},
+				"debian@>=10", true,
+			),
+			Entry("Linux Mint 22.3 matches ubuntu@>=24.04",
+				platform.DetectionResult{OS: "linux", Distribution: "linuxmint", DistributionLike: []string{"ubuntu", "debian"}, Version: "22.3", UbuntuRelease: "24.04", Architecture: "amd64"},
+				"ubuntu@>=24.04", true,
+			),
+			Entry("Linux Mint 22.3 does not match debian@>=13",
+				platform.DetectionResult{OS: "linux", Distribution: "linuxmint", DistributionLike: []string{"ubuntu", "debian"}, Version: "22.3", UbuntuRelease: "24.04", Architecture: "amd64"},
+				"debian@>=13", false,
+			),
+			Entry("Ubuntu 22.04 does not match debian@>=13",
+				platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "22.04", UbuntuRelease: "22.04", Architecture: "amd64"},
+				"debian@>=13", false,
+			),
+			Entry("Pop!_OS 24.04 matches ubuntu@>=24.04",
+				platform.DetectionResult{OS: "linux", Distribution: "pop", DistributionLike: []string{"ubuntu", "debian"}, Version: "24.04", Architecture: "amd64"},
+				"ubuntu@>=24.04", true,
+			),
+			Entry("Rocky 9.9 matches rhel@>=9",
+				platform.DetectionResult{OS: "linux", Distribution: "rocky", DistributionLike: []string{"rhel", "centos", "fedora"}, Version: "9.9", Architecture: "amd64"},
+				"rhel@>=9", true,
+			),
+			Entry("Rocky 9.9 does not match fedora@<45",
+				platform.DetectionResult{OS: "linux", Distribution: "rocky", DistributionLike: []string{"rhel", "centos", "fedora"}, Version: "9.9", Architecture: "amd64"},
+				"fedora@<45", false,
+			),
+			Entry("Amazon Linux 2023 does not match fedora@>=41",
+				platform.DetectionResult{OS: "linux", Distribution: "amzn", DistributionLike: []string{"fedora"}, Version: "2023", Architecture: "amd64"},
+				"fedora@>=41", false,
+			),
+			Entry("Amazon Linux AMI 2018.03 does not match rhel@>=9",
+				platform.DetectionResult{OS: "linux", Distribution: "amzn", DistributionLike: []string{"rhel", "fedora"}, Version: "2018.03", Architecture: "amd64"},
+				"rhel@>=9", false,
+			),
+			Entry("Nobara 43 matches fedora@>=41",
+				platform.DetectionResult{OS: "linux", Distribution: "nobara", DistributionLike: []string{"fedora"}, Version: "43", Architecture: "amd64"},
+				"fedora@>=41", true,
+			),
+			Entry("Kali 2026.4 matches debian@>=10",
+				platform.DetectionResult{OS: "linux", Distribution: "kali", DistributionLike: []string{"debian"}, Version: "2026.4", Architecture: "amd64"},
+				"debian@>=10", true,
+			),
+			Entry("Linux Mint 22.3 matches plain debian",
+				platform.DetectionResult{OS: "linux", Distribution: "linuxmint", DistributionLike: []string{"ubuntu", "debian"}, Version: "22.3", UbuntuRelease: "24.04", Architecture: "amd64"},
+				"debian", true,
+			),
+		)
+	})
 })
