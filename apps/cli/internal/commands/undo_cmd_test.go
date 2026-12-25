@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
@@ -56,5 +58,45 @@ var _ = Describe("Undo command partial failures", func() {
 		aside := filepath.Join(asides[0], ".oh-my-zsh")
 		Expect(output).To(ContainSubstring(aside))
 		Expect(filepath.Join(aside, "custom", "plugins", "mine", "mine.plugin.zsh")).To(BeAnExistingFile())
+	})
+})
+
+var _ = Describe("Undo history storage", func() {
+	It("stores history in state, ignores legacy config garbage, lists via devex undo --list, and restores the config backup", func() {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		dirs := devexpaths.ForHome(home)
+
+		configDir := filepath.Join(dirs.Config, "config")
+		Expect(os.MkdirAll(configDir, 0o750)).To(Succeed())
+		customFile := filepath.Join(configDir, "custom.yaml")
+		Expect(os.WriteFile(customFile, []byte("before: true\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(configDir, undo.UndoHistoryFile), []byte("{not json"), 0o600)).To(Succeed())
+
+		manager := undo.NewUndoManager(dirs.Config)
+		op, err := manager.RecordOperation("config-change", "edit custom", "custom", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Join(dirs.State, undo.UndoHistoryFile)).To(BeAnExistingFile())
+
+		Expect(os.WriteFile(customFile, []byte("after: true\n"), 0o600)).To(Succeed())
+
+		var listErr error
+		listOutput := sdktest.CaptureStdout(GinkgoT(), func() {
+			cmd := NewUndoCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+			cmd.SetArgs([]string{"--list"})
+			listErr = cmd.Execute()
+		})
+		Expect(listErr).NotTo(HaveOccurred())
+		Expect(listOutput).To(ContainSubstring(op.ID))
+		Expect(listOutput).To(ContainSubstring("edit custom"))
+
+		result, err := manager.UndoLast(true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Success).To(BeTrue())
+		Expect(result.RestoredFrom).To(Equal("backup"))
+
+		restored, err := os.ReadFile(customFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(restored)).To(Equal("before: true\n"))
 	})
 })

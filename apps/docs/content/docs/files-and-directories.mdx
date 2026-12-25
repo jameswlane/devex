@@ -11,7 +11,7 @@ Run `devex paths` to print the resolved directories for the invoking user, inclu
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/devex` (`~/.config/devex`) | `config.yaml`, user override `config/`, `environments/`, team configuration, custom templates |
 | Data | `$XDG_DATA_HOME/devex` (`~/.local/share/devex`) | `plugins/`, bundled default `config/`, `assets/`, `help/`, `migrations/`, `backups/` |
-| State | `$XDG_STATE_HOME/devex` (`~/.local/state/devex`) | `datastore.db`, run state, `logs/`, artifact pins (`artifacts/`) |
+| State | `$XDG_STATE_HOME/devex` (`~/.local/state/devex`) | `datastore.db`, run state, `logs/`, artifact pins (`artifacts/`), version and undo history (`.version`, `.version-history.json`, `.undo-history.json`) |
 | Cache | `$XDG_CACHE_HOME/devex` (`~/.cache/devex`) | Registry cache, downloads, verified SHA-256 artifacts (`artifacts/`), setup cache, update checks |
 | Binary | `~/.local/bin/devex` | CLI executable |
 

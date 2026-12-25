@@ -1,6 +1,7 @@
 package commands_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,9 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/undo"
+	"github.com/jameswlane/devex/apps/cli/internal/version"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 var _ = Describe("Init command configuration layout", func() {
@@ -190,6 +194,30 @@ system:
 		validate := commands.NewConfigCmd(mocks.NewMockRepository(), loaded)
 		validate.SetArgs([]string{"validate"})
 		Expect(validate.Execute()).To(Succeed())
+	})
+
+	It("stores version and undo state in the state directory with no dotfiles under config", func() {
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		cmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		cmd.SetArgs([]string{"--profile", "minimal", "--interactive=false"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		dirs := devexpaths.ForHome(homeDir)
+		var dotfiles []string
+		Expect(filepath.WalkDir(dirs.Config, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !d.IsDir() && strings.HasPrefix(d.Name(), ".") {
+				dotfiles = append(dotfiles, path)
+			}
+			return nil
+		})).To(Succeed())
+		Expect(dotfiles).To(BeEmpty())
+
+		Expect(filepath.Join(dirs.State, version.VersionFile)).To(BeAnExistingFile())
+		Expect(filepath.Join(dirs.State, version.HistoryFile)).To(BeAnExistingFile())
+		Expect(filepath.Join(dirs.State, undo.UndoHistoryFile)).To(BeAnExistingFile())
 	})
 })
 
