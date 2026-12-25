@@ -1,7 +1,6 @@
 package devcontainer
 
 import (
-	"reflect"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -170,25 +169,20 @@ func isVersionLike(s string) bool {
 }
 
 // selectOption picks the install option for app on target. When target has no
-// known distribution, an option is used only if versionless Debian and
-// versionless Ubuntu pick the exact same option; otherwise selection falls back
-// to Linux-only options.
+// known distribution, only options that match both Debian and Ubuntu, whatever
+// the release, are considered.
 func selectOption(app types.CrossPlatformApp, target platform.DetectionResult) (types.InstallOption, bool) {
 	if target.Distribution != "" {
 		return app.SelectedOptionForPlatform("linux", target)
 	}
-	deb, debOK := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
-		OS:           "linux",
-		Distribution: "debian",
-		Architecture: target.Architecture,
-	})
-	ubu, ubuOK := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
-		OS:           "linux",
-		Distribution: "ubuntu",
-		Architecture: target.Architecture,
-	})
-	if debOK && ubuOK && reflect.DeepEqual(deb, ubu) {
-		return deb, true
+	debian, ubuntu := target, target
+	debian.Distribution, ubuntu.Distribution = "debian", "ubuntu"
+	var shared []types.InstallOption
+	for _, opt := range app.Install {
+		if opt.MatchesHost("linux", debian) && opt.MatchesHost("linux", ubuntu) {
+			shared = append(shared, opt)
+		}
 	}
-	return app.SelectedOptionForPlatform("linux", target)
+	app.Install = shared
+	return app.SelectedOptionForPlatform("linux", debian)
 }

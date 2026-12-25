@@ -193,6 +193,21 @@ var _ = Describe("Devcontainer generation", func() {
 				Expect(result.Skipped).To(BeEmpty())
 			})
 
+			It("finds the option shared by debian and ubuntu behind a debian-only one on an unknown image", func() {
+				app := types.CrossPlatformApp{
+					Name: "shared",
+					Install: []types.InstallOption{
+						{Provider: "apt", Platforms: []string{"debian"}, Config: map[string]any{"packages": []string{"debian-name"}}},
+						{ID: "apt-shared", Provider: "apt", Platforms: []string{"debian", "ubuntu"}, Config: map[string]any{"packages": []string{"shared-name"}}},
+					},
+				}
+
+				result, err := devcontainer.Generate([]types.CrossPlatformApp{app}, devcontainer.Options{Image: "ghcr.io/acme/dev:1"})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.AptPackages).To(ConsistOf("shared-name"))
+				Expect(app.Install).To(HaveLen(2))
+			})
+
 			It("uses image architecture over host architecture for debian/arm64-only options", func() {
 				armOnly := types.CrossPlatformApp{
 					Name: "armtool",
