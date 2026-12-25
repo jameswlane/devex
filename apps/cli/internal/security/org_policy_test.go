@@ -142,6 +142,20 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckHook("echo forbidden", sdk.ScopeUser)).To(MatchError(ContainSubstring("security.deny_commands")))
 			Expect(policy.CheckHook("echo ok", sdk.ScopeSystem)).To(MatchError(ContainSubstring("privilege.max_scope")))
 		})
+
+		It("applies command rules to the shell_init lines of a hook", func() {
+			policy := &OrgPolicy{Version: "1", Security: OrgSecurityPolicy{DenyCommands: []string{`forbidden`}}}
+			appWith := func(line string) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+					Provider: "apt",
+					Hooks:    types.Hooks{PostInstall: []types.InstallCommand{{ShellInit: map[string]string{"bash": line}}}},
+				}}}
+			}
+			Expect(policy.CheckApp(ctx, appWith("forbidden --init"))).To(MatchError(And(ContainSubstring("security.deny_commands"), ContainSubstring(`"tool"`))))
+			Expect(policy.CheckApp(ctx, appWith("tool init bash"))).To(Succeed())
+			policy.Security.DenyCommands = []string{`^forbidden$`}
+			Expect(policy.CheckApp(ctx, appWith(" forbidden\n"))).To(MatchError(ContainSubstring("security.deny_commands")))
+		})
 	})
 
 	Describe("sources a plugin's schema marks", func() {

@@ -27,7 +27,6 @@ var _ = Describe("Shell action validation", func() {
 var _ = Describe("Consent validation for user configuration", func() {
 	DescribeTable("rejects raw access to protected configuration", func(raw string) {
 		Expect((types.InstallCommand{Shell: raw}).Validate()).To(HaveOccurred())
-		Expect((types.InstallCommand{Command: raw}).Validate()).To(HaveOccurred())
 	},
 		Entry("overwrite rc", "echo init > ~/.zshrc"),
 		Entry("tee rc", "echo init | tee ~/.bashrc"),

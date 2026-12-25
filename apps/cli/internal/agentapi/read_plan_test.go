@@ -98,7 +98,7 @@ var _ = Describe("Read and plan contracts", func() {
 		defer server.Close()
 		app := &settings.ApplicationOverrides[1]
 		app.Install[0].Config["options"].(map[string]any)["url"] = server.URL + "/SECRET"
-		app.Install[0].Hooks.PreInstall = []types.InstallCommand{{Command: "echo SECRET"}}
+		app.Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "echo SECRET"}}
 		viper.Set("api_token", "SECRET")
 		before := snapshot(settings.HomeDir)
 		effective, err := agentapi.Effective(context.Background(), settings)

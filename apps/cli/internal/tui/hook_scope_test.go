@@ -44,7 +44,6 @@ var _ = Describe("Interactive hook scope", func() {
 			Expect(filepath.Join(home, ".zshrc")).NotTo(BeAnExistingFile())
 		},
 		Entry("shell hook", types.InstallCommand{Shell: `n=zsh; echo x >> "$HOME/.${n}rc"`}),
-		Entry("legacy command hook", types.InstallCommand{Command: `n=zsh; echo x >> "$HOME/.${n}rc"`}),
 	)
 
 	It("keeps ordinary optional hook failures as warnings", func(ctx SpecContext) {

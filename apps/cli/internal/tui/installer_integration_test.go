@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -382,9 +385,25 @@ func TestStreamingInstaller_RepositoryError(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// recordHookShell stubs the shell hooks run in. The recorder isolates PATH, and
+// on Windows the mock executor runs cmd, so its directory is appended.
+func recordHookShell(t *testing.T) {
+	t.Helper()
+	cmd, lookErr := exec.LookPath("cmd")
+	sdktest.NewRecorder(t, "bash", "true")
+	if lookErr == nil {
+		t.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(cmd))
+	}
+}
+
 func TestStreamingInstaller_PrePostInstallCommands(t *testing.T) {
 	// The fixtures model Linux catalog entries.
 	defer types.PinCatalogOSForTesting("linux")()
+	origExec := utils.CommandExec
+	utils.CommandExec = utils.OSCommandExecutor{}
+	defer func() { utils.CommandExec = origExec }()
+	recordHookShell(t)
+
 	ctx := context.Background()
 	mockRepo := &MockRepository{}
 	mockExecutor := NewMockCommandExecutor()
@@ -400,12 +419,12 @@ func TestStreamingInstaller_PrePostInstallCommands(t *testing.T) {
 				Config:    map[string]any{"options": map[string]any{"command": "echo 'main install'"}},
 				Hooks: types.Hooks{
 					PreInstall: []types.InstallCommand{
-						{Command: "echo 'pre-install step 1'"},
-						{Command: "echo 'pre-install step 2'"},
+						{Shell: "echo 'pre-install step 1'"},
+						{Shell: "echo 'pre-install step 2'"},
 					},
 					PostInstall: []types.InstallCommand{
-						{Command: "echo 'post-install step 1'"},
-						{Command: "echo 'post-install step 2'"},
+						{Shell: "echo 'post-install step 1'"},
+						{Shell: "echo 'post-install step 2'"},
 					},
 				},
 			}},
@@ -426,6 +445,11 @@ func TestStreamingInstaller_PrePostInstallCommands(t *testing.T) {
 func TestStreamingInstaller_SleepCommand(t *testing.T) {
 	// The fixtures model Linux catalog entries.
 	defer types.PinCatalogOSForTesting("linux")()
+	origExec := utils.CommandExec
+	utils.CommandExec = utils.OSCommandExecutor{}
+	defer func() { utils.CommandExec = origExec }()
+	recordHookShell(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -444,7 +468,7 @@ func TestStreamingInstaller_SleepCommand(t *testing.T) {
 				Hooks: types.Hooks{
 					PostInstall: []types.InstallCommand{
 						{Sleep: 1}, // 1 second sleep
-						{Command: "echo 'after sleep'"},
+						{Shell: "echo 'after sleep'"},
 					},
 				},
 			}},

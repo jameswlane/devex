@@ -33,7 +33,7 @@ func NeedsElevation(apps []types.CrossPlatformApp) bool {
 			return true
 		}
 		for _, hook := range append(append([]types.InstallCommand{}, opt.Hooks.PreInstall...), opt.Hooks.PostInstall...) {
-			if strings.Contains(hook.Command+hook.Shell, "sudo ") || hook.Scope == "system" {
+			if strings.Contains(hook.Shell, "sudo ") || hook.Scope == "system" {
 				return true
 			}
 		}

@@ -26,8 +26,8 @@ func InstallHookPrivilege(command types.InstallCommand) (sdk.OperationPrivilege,
 	if scope != sdk.ScopeUser && scope != sdk.ScopeSystem {
 		return sdk.OperationPrivilege{}, fmt.Errorf("invalid install hook scope %q: use user or system", command.Scope)
 	}
-	if scope == sdk.ScopeSystem && (command.Shell == "" || command.Copy != nil || command.Command != "" || command.Sleep != 0 || len(command.ShellInit) > 0 || len(command.Path) > 0) {
-		return sdk.OperationPrivilege{}, fmt.Errorf("system install hooks require a shell command only; use separate user hooks for copies, commands or delays")
+	if scope == sdk.ScopeSystem && (command.Shell == "" || command.Copy != nil || command.Sleep != 0 || len(command.ShellInit) > 0 || len(command.Path) > 0) {
+		return sdk.OperationPrivilege{}, fmt.Errorf("system install hooks require a shell command only; use separate user hooks for copies, shell actions or delays")
 	}
 	return sdk.OperationPrivilege{Scope: scope}, nil
 }
@@ -44,15 +44,9 @@ type InstallHookPolicy struct {
 type HookPolicyError struct {
 	AppName string
 	Err     error
-	// Command marks a rejected legacy `command:` hook, whose installer-side
-	// checks security.yaml cannot override.
-	Command bool
 }
 
 func (e *HookPolicyError) Error() string {
-	if e.Command {
-		return fmt.Sprintf("install hook policy rejected command for app %q: %v", e.AppName, e.Err)
-	}
 	return fmt.Sprintf("install hook policy rejected shell for app %q: %v; review the hook and security.yaml level or app_overrides before retrying", e.AppName, e.Err)
 }
 
@@ -100,18 +94,6 @@ func ExecInstallHookWithContext(ctx context.Context, command types.InstallComman
 		return runErr
 	})
 	return output, err
-}
-
-// GuardHookScope runs a hook that does not go through ExecInstallHookWithContext
-// (such as a legacy command hook) with the same protected-file guard.
-func GuardHookScope(appName string, fn func() error) error {
-	userPlan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{
-		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hook",
-	})
-	if err != nil {
-		return fmt.Errorf("resolve install hook invoking user: %w", err)
-	}
-	return guardHookScope(userPlan.IntendedUser.HomeDir, appName, fn)
 }
 
 // IsHookRejection reports whether err is a policy or scope rejection, which

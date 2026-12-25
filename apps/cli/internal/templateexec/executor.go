@@ -637,8 +637,11 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		}
 		req = validReq
 	}
-	if step.App != nil && step.Request.Command == "install" {
-		if err := executeAppHooks(ctx, step.App.PreInstall); err != nil {
+	// A plugin-method app installs with its own plugin command, such as
+	// ensure-installed; the planner accepts no other action for it.
+	installs := step.App != nil && (step.Request.Command == sdk.CommandInstall || step.App.InstallMethod == types.InstallMethodPlugin)
+	if installs {
+		if err := executeAppHooks(ctx, step.App.Name, step.App.PreInstall); err != nil {
 			return nil, fmt.Errorf("%s pre-install hook: %w", step.App.Name, err)
 		}
 	}
@@ -658,8 +661,8 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 			return nil, fmt.Errorf("%s is-installed: not installed: %s", step.Request.Plugin, strings.Join(missing, ", "))
 		}
 	}
-	if step.App != nil && step.Request.Command == "install" {
-		if err := executeAppHooks(ctx, step.App.PostInstall); err != nil {
+	if installs {
+		if err := executeAppHooks(ctx, step.App.Name, step.App.PostInstall); err != nil {
 			return nil, fmt.Errorf("%s post-install hook: %w", step.App.Name, err)
 		}
 	}
@@ -681,20 +684,13 @@ func mergeRequestSettings(existing json.RawMessage, extra map[string]any) (json.
 	return sdk.MarshalSettings(merged)
 }
 
-func executeAppHooks(ctx context.Context, hooks []types.InstallCommand) error {
-	for _, hook := range hooks {
-		if hook.Shell == "" {
-			continue
-		}
-		output, err := utils.ExecInstallHookWithContext(ctx, hook)
-		if output != "" {
+func executeAppHooks(ctx context.Context, appName string, hooks []types.InstallCommand) error {
+	return utils.RunInstallHooks(ctx, hooks, utils.InstallHookRunOptions{
+		Policy: utils.InstallHookPolicy{AppName: appName},
+		OnShellOutput: func(output string) {
 			fmt.Fprint(os.Stderr, output)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+		},
+	})
 }
 
 // ShellStepExecutor runs a shell step's executable directly with its argument

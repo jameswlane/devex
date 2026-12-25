@@ -1286,40 +1286,35 @@ func runInstallCommands(ctx context.Context, commands []types.InstallCommand, po
 	if len(commands) == 0 {
 		return nil
 	}
-	plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hooks"})
-	if err != nil {
-		return err
+	var policy utils.InstallHookPolicy
+	if len(policies) > 0 {
+		policy = policies[0]
 	}
 	log.Info("Starting runInstallCommands", "commands", len(commands))
-
-	for _, cmd := range commands {
-		if _, err := utils.InstallHookPrivilege(cmd); err != nil {
-			return err
-		}
-		if err := utils.ApplyShellActions(ctx, cmd); err != nil {
-			return err
-		}
-		if cmd.Shell != "" {
-			log.Info("Executing shell command", "command", cmd.Shell)
-			output, err := utils.ExecInstallHookWithContext(ctx, cmd, policies...)
-			if output != "" {
-				fmt.Fprint(os.Stdout, output)
-			}
-			if err != nil {
-				log.Error("Failed to execute shell command", err, "output", output)
-				return fmt.Errorf("failed to execute shell command: %w", err)
-			}
-		}
-
-		if cmd.Copy != nil {
-			source := utils.ExpandUserPlaceholders(cmd.Copy.Source, *plan.IntendedUser)
-			destination := utils.ExpandUserPlaceholders(cmd.Copy.Destination, *plan.IntendedUser)
+	if err := utils.RunInstallHooks(ctx, commands, utils.InstallHookRunOptions{
+		Policy: policy,
+		OnShell: func(script string) {
+			log.Info("Executing shell command", "command", script)
+		},
+		OnShellOutput: func(output string) {
+			fmt.Fprint(os.Stdout, output)
+		},
+		OnShellError: func(err error, output string) error {
+			log.Error("Failed to execute shell command", err, "output", output)
+			return fmt.Errorf("failed to execute shell command: %w", err)
+		},
+		OnCopy: func(source, destination string) {
 			log.Info("Copying file", "source", source, "destination", destination)
-			if err := utils.CopyUserFileWithContext(ctx, source, destination); err != nil {
-				log.Error("Failed to copy file", err, "source", source, "destination", destination)
-				return fmt.Errorf("failed to copy file from %s to %s: %w", source, destination, err)
-			}
-		}
+		},
+		OnCopyError: func(source, destination string, err error) error {
+			log.Error("Failed to copy file", err, "source", source, "destination", destination)
+			return fmt.Errorf("failed to copy file from %s to %s: %w", source, destination, err)
+		},
+		OnSleep: func(seconds int) {
+			log.Info("Sleeping", "seconds", seconds)
+		},
+	}); err != nil {
+		return err
 	}
 
 	log.Info("Completed runInstallCommands successfully")

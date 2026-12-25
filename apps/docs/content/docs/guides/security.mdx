@@ -467,7 +467,8 @@ read, for example offline with the plugin not installed, its section is
 refused rather than skipped. Deny rules win over allow rules; an empty allow
 list allows everything not denied. Additional rules can limit hooks to user
 privileges, set a minimum command-security level, disable user security overrides,
-and deny shell commands with regular expressions. User configuration may be
+and deny shell commands, including `shell_init` lines, with regular
+expressions. User configuration may be
 stricter, but DevEx warns and clamps it when it would weaken the policy.
 
 ```yaml

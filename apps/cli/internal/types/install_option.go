@@ -193,8 +193,47 @@ func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
+// flattenMappingNode returns node's keys and values with merge keys (<<)
+// expanded. As in YAML, a key node sets itself wins over a merged one, and the
+// first of several merged mappings wins.
 func flattenMappingNode(node *yaml.Node) ([]*yaml.Node, error) {
-	var out []*yaml.Node
+	return flattenMapping(node, map[*yaml.Node][]*yaml.Node{})
+}
+
+// flattenMapping expands node. expanded holds each mapping's result, so one
+// merged many times is expanded once; it is nil while the mapping is being
+// expanded, so one that merges itself is an error.
+func flattenMapping(node *yaml.Node, expanded map[*yaml.Node][]*yaml.Node) ([]*yaml.Node, error) {
+	if entries, ok := expanded[node]; ok {
+		if entries == nil {
+			return nil, fmt.Errorf("YAML mapping merges itself (line %d)", node.Line)
+		}
+		return entries, nil
+	}
+	expanded[node] = nil
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if key := node.Content[i]; key.Tag != "!!merge" {
+			if seen[key.Value] {
+				return nil, fmt.Errorf("mapping key %q already defined (line %d)", key.Value, key.Line)
+			}
+			seen[key.Value] = true
+		}
+	}
+	out := []*yaml.Node{}
+	merge := func(source *yaml.Node) error {
+		entries, err := flattenMapping(source, expanded)
+		if err != nil {
+			return err
+		}
+		for i := 0; i+1 < len(entries); i += 2 {
+			if key := entries[i].Value; !seen[key] {
+				seen[key] = true
+				out = append(out, entries[i], entries[i+1])
+			}
+		}
+		return nil
+	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key, val := node.Content[i], node.Content[i+1]
 		if key.Tag == "!!merge" {
@@ -204,11 +243,9 @@ func flattenMappingNode(node *yaml.Node) ([]*yaml.Node, error) {
 			}
 			switch merged.Kind {
 			case yaml.MappingNode:
-				sub, err := flattenMappingNode(merged)
-				if err != nil {
+				if err := merge(merged); err != nil {
 					return nil, err
 				}
-				out = append(out, sub...)
 			case yaml.SequenceNode:
 				for _, item := range merged.Content {
 					if item.Kind == yaml.AliasNode && item.Alias != nil {
@@ -217,11 +254,9 @@ func flattenMappingNode(node *yaml.Node) ([]*yaml.Node, error) {
 					if item.Kind != yaml.MappingNode {
 						return nil, fmt.Errorf("YAML merge target must be a mapping (line %d)", item.Line)
 					}
-					sub, err := flattenMappingNode(item)
-					if err != nil {
+					if err := merge(item); err != nil {
 						return nil, err
 					}
-					out = append(out, sub...)
 				}
 			default:
 				return nil, fmt.Errorf("YAML merge target must be a mapping (line %d)", val.Line)
@@ -230,6 +265,7 @@ func flattenMappingNode(node *yaml.Node) ([]*yaml.Node, error) {
 		}
 		out = append(out, key, val)
 	}
+	expanded[node] = out
 	return out, nil
 }
 

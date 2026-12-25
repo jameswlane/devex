@@ -428,6 +428,13 @@ func (p *OrgPolicy) checkOption(ctx context.Context, opt types.InstallOption) er
 		if err := p.CheckHook(hook.Shell, sdk.OperationScope(hook.Scope)); err != nil {
 			return err
 		}
+		// shell_init lines are shell commands too: they run when a shell starts.
+		// The shell file gets them trimmed, so the rules match that form.
+		for _, line := range hook.ShellInit {
+			if err := p.CheckHook(strings.TrimSpace(line), sdk.OperationScope(hook.Scope)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
