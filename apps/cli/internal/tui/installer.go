@@ -1275,8 +1275,9 @@ func (si *StreamingInstaller) streamOutput(reader io.Reader, source string) {
 			}
 		}
 
-		// If we're at EOF, return what we have
-		if atEOF {
+		// At EOF return what we have. Also cut a very long line, because the
+		// scanner stops for good at a line over its 64 KiB limit.
+		if atEOF || len(data) >= 32*1024 {
 			return len(data), data, nil
 		}
 
@@ -1305,24 +1306,20 @@ func (si *StreamingInstaller) streamOutput(reader io.Reader, source string) {
 			strings.Contains(line, "Readin database") { // Handle partial lines from carriage returns
 			// These are progress indicators that update in place
 			// We'll show them once when complete
-			if strings.Contains(line, "done") ||
-				strings.Contains(line, "100%") ||
-				strings.Contains(line, "... done") {
-				currentLine = line
-			} else {
+			if !strings.Contains(line, "done") && !strings.Contains(line, "100%") {
 				// Store but don't display intermediate progress
 				currentLine = line
 				continue
 			}
+			currentLine = ""
 		}
 
-		// Send the cleaned line
+		// Send the last progress line, then the line that followed it
 		if currentLine != "" {
 			si.sendLog(source, currentLine)
 			currentLine = ""
-		} else {
-			si.sendLog(source, line)
 		}
+		si.sendLog(source, line)
 	}
 
 	// Send any remaining line

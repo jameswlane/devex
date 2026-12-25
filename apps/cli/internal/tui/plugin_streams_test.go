@@ -188,6 +188,27 @@ var _ = Describe("Plugin output streaming in the setup TUI (#770)", func() {
 		Expect(persistentLog.String()).To(ContainSubstring("rollback finished"))
 	})
 
+	DescribeTable("keeps the line that follows", func(output string, expected ...string) {
+		var persistentLog bytes.Buffer
+		log.InitDefaultLogger(&persistentLog)
+		DeferCleanup(log.InitTestLogger)
+		installer := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+		defer installer.cancel()
+
+		stdout, _, finish := installer.openLogStreams()
+		_, err := fmt.Fprint(stdout, output)
+		Expect(err).NotTo(HaveOccurred())
+		finish()
+
+		for _, line := range expected {
+			Expect(persistentLog.String()).To(ContainSubstring(line))
+		}
+		Expect(persistentLog.String()).NotTo(ContainSubstring("database ... 5%"))
+	},
+		Entry("dpkg progress", "(Reading database ... 5%\r(Reading database ... 75138 files installed.)\nPreparing to unpack jq.deb\n", "75138 files installed", "Preparing to unpack jq.deb"),
+		Entry("a line over the scanner limit", strings.Repeat("x", 70*1024)+"\ninstallation failed\n", "installation failed"),
+	)
+
 	It("cleans up stream readers without hanging when executeCommandStream fails to start", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
