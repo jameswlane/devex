@@ -144,15 +144,15 @@ var _ = Describe("Setup undo record", func() {
 		Expect(retry.systemUndo.changes).To(BeEmpty())
 		Expect(gitplugin.ReadIdentity(ctx)).To(Equal(gitplugin.Identity{Name: "Dynamic", Email: "d@example.com", NameSet: true, EmailSet: true}))
 
-		// Setup applies only the settings Confirmation listed, so a plugins.yaml
-		// block must not fill in for a git.yaml without settings.
-		plugins.SetPluginSettings(map[string]map[string]any{"tool-git": {"settings": map[string]any{"core.pager": "unlisted"}}})
+		// Setup applies only what Confirmation listed, so a plugins.yaml block
+		// must not add aliases, settings or recommended defaults.
+		plugins.SetPluginSettings(map[string]map[string]any{"tool-git": {"defaults": true, "aliases": map[string]any{"zz": "unlisted"}, "settings": map[string]any{"core.pager": "unlisted"}}})
 		unlisted := SetupModel{settings: config.CrossPlatformSettings{HomeDir: home}}
-		unlisted.settings.Dotfiles.Git = []types.GitConfig{{Aliases: map[string]string{"sw": "switch"}}}
+		unlisted.settings.Dotfiles.Git = []types.GitConfig{{Aliases: map[string]string{"sw": "switch"}}, {Settings: types.GitSettings{"init.defaultBranch": "main"}}}
 		Expect(unlisted.handleGitConfiguration(ctx, plugins)).To(Succeed())
 		configured, err = os.ReadFile(global)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(configured)).To(And(ContainSubstring("sw = switch"), Not(ContainSubstring("unlisted"))))
+		Expect(string(configured)).To(And(ContainSubstring("sw = switch"), Not(ContainSubstring("unlisted")), Not(ContainSubstring("colorMoved"))))
 	})
 
 	It("reports unavailable and outdated providers without running an old command", func(ctx SpecContext) {

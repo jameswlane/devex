@@ -259,12 +259,10 @@ func (g *GitSettings) UnmarshalYAML(node *yaml.Node) error {
 
 // GitConfig represents Git configuration settings and aliases.
 type GitConfig struct {
-	Name    string            `mapstructure:"name" yaml:"name,omitempty" json:"name"`
-	Email   string            `mapstructure:"email" yaml:"email,omitempty" json:"email"`
-	Aliases map[string]string `mapstructure:"aliases" yaml:"aliases" json:"aliases,omitempty"`
-	// Always sent to tool-git, even when empty: a plugins.yaml block fills in only
-	// absent keys, and setup must not apply settings Confirmation did not list.
-	Settings GitSettings `mapstructure:"settings" yaml:"settings,omitempty" json:"settings"`
+	Name     string            `mapstructure:"name" yaml:"name,omitempty" json:"name"`
+	Email    string            `mapstructure:"email" yaml:"email,omitempty" json:"email"`
+	Aliases  map[string]string `mapstructure:"aliases" yaml:"aliases" json:"aliases"`
+	Settings GitSettings       `mapstructure:"settings" yaml:"settings,omitempty" json:"settings"`
 }
 
 // Repository defines data storage operations
