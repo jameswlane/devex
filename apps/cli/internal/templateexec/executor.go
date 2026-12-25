@@ -232,6 +232,23 @@ func denialText(err error, appName string, sensitive []string) string {
 	return templates.RedactStringWithSensitiveValues(err.Error(), sensitive)
 }
 
+// redactedError hides sensitive answers in a step's error text, which is saved
+// and printed, and keeps the original error for errors.Is and errors.As.
+type redactedError struct {
+	error
+	text string
+}
+
+func (e redactedError) Error() string { return e.text }
+func (e redactedError) Unwrap() error { return e.error }
+
+func redactError(err error, sensitive []string) error {
+	if err == nil {
+		return nil
+	}
+	return redactedError{err, templates.RedactStringWithSensitiveValues(err.Error(), sensitive)}
+}
+
 func stepInherited(step templates.PlannedStep, completed map[string]bool) bool {
 	return step.Idempotent && completed[step.ID]
 }
@@ -394,7 +411,8 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 
 			compensation, err := r.prepareCompensation(ctx, step)
 			if err != nil {
-				return err
+				err = redactError(err, plan.SensitiveValues)
+				return errors.Join(err, r.finishStep(ctx, opID, nil, err))
 			}
 			journal := map[string]any{compensationKey: compensation}
 			if err := r.Store.CompleteOperation(ctx, opID, state.OperationStatusRunning, journal, ""); err != nil {
@@ -409,6 +427,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 				if errors.As(err, &denial) {
 					err = errors.New(denialText(denial.error, step.App.Name, plan.SensitiveValues))
 				}
+				err = redactError(err, plan.SensitiveValues)
 			}
 			if outputs == nil {
 				outputs = make(map[string]any)

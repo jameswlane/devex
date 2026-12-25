@@ -665,6 +665,33 @@ func main() {
 		Expect(plugin.calls[0].opts.MinVersion).To(Equal("0.2.9"))
 	})
 
+	It("redacts sensitive answers in step errors and fails a step that can't be prepared", func() {
+		dir := GinkgoT().TempDir()
+		plan.SensitiveValues = []string{"super-secret"}
+		plan.Steps = []templates.PlannedStep{
+			{
+				ID: "copy", Type: templates.StepTypeFile, OnError: templates.ErrorPolicyContinue,
+				Request: templates.ExecutionRequest{Command: "copy", Metadata: map[string]any{"source": filepath.Join(dir, "super-secret"), "destination": filepath.Join(dir, "out")}},
+			},
+			{
+				ID: "directory", Type: templates.StepTypeFile, OnError: templates.ErrorPolicyContinue,
+				Request: templates.ExecutionRequest{Command: "write", Metadata: map[string]any{"destination": dir, "content": "x"}},
+			},
+		}
+
+		result, err := templateexec.NewExecutionRuntime(store, plugin).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.ContinuedFailures).To(HaveLen(2))
+		copyOperation := store.operations["databases-install-1-001-copy"]
+		for _, text := range []string{result.ContinuedFailures[0].Error, store.runs[plan.ID].Error, copyOperation.Error} {
+			Expect(text).To(ContainSubstring("[REDACTED]"))
+			Expect(text).NotTo(ContainSubstring("super-secret"))
+		}
+		Expect(store.operations["databases-install-1-002-directory"].Status).To(Equal(state.OperationStatusFailed))
+		Expect(store.operations["databases-install-1-002-directory"].Error).To(ContainSubstring("non-regular file"))
+	})
+
 	It("does not write sensitive plaintext to the bbolt state file", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "state.db")
 		boltStore, err := state.OpenBoltStore(path, 0o600)

@@ -296,7 +296,7 @@ devex runs resources <run-id>
 devex runs operations <run-id> --format json
 ```
 
-If a step with `on_error: continue` fails and no other step fails, the run is still recorded as `succeeded` with the first continued failure saved in its error field. `status`, `maintain`, and `remove` still accept that run, and you can retry the failed step with `devex runs resume <run-id>`. Resume also repeats completed steps that don't set `idempotent: true`.
+If a step with `on_error: continue` fails and no other step fails, the run is still recorded as `succeeded` with the first continued failure saved in its error field. `status`, `maintain`, and `remove` still accept an install run recorded this way, and you can retry its failed step with `devex runs resume <run-id>`. Resume also repeats completed steps that don't set `idempotent: true`.
 
 Removal uses recorded resources from the selected install run. If the template file changed after install, `devex remove --template <id-or-path> --run <run-id>` still targets the resources recorded for that run when removal hints are available.
 
