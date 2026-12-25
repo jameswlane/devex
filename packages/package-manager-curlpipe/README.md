@@ -13,7 +13,6 @@ Direct download installation plugin for DevEx. Downloads vendor install scripts 
 - **⚡ Fast Installation**: Direct downloads without package manager overhead
 - **🚀 Latest Versions**: Always get the newest releases automatically
 - **📦 Binary Detection**: Smart architecture and OS detection for downloads
-- **🛡️ Script Analysis**: Basic safety checks for installation scripts
 
 ## 🚀 Quick Start
 
