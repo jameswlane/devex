@@ -456,7 +456,10 @@ var _ = Describe("Template resume organization policy", func() {
 	})
 
 	It("skips source policy checks and plugin preparation for a completed idempotent step on resume", func() {
-		policytest.Use(policytest.Schemas{"package-manager-apt": policytest.APTSources()})
+		policytest.Use(policytest.Schemas{
+			"package-manager-apt": policytest.APTSources(),
+			"tool-setup":          &pluginschema.Doc{Item: policytest.Object(nil)},
+		})
 		store := newMemoryStateStore()
 		exec := &preparingPluginExecutor{
 			recordingPluginExecutor: recordingPluginExecutor{

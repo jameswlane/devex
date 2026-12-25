@@ -148,7 +148,7 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 	configured := configuredPluginSettings(opts.PluginSettings)
 	for _, step := range plan.Steps {
 		if step.App != nil {
-			if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
+			if err := orgPolicy.CheckPlannedApp(ctx, *step.App, step.Request.Plugin, step.Request.Command, step.Request.Args); err != nil {
 				addViolation(denialText(err, step.App.Name, plan.SensitiveValues))
 			}
 		}
@@ -606,7 +606,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		if policyErr != nil {
 			return nil, policyErr
 		}
-		if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
+		if err := orgPolicy.CheckPlannedApp(ctx, *step.App, step.Request.Plugin, step.Request.Command, step.Request.Args); err != nil {
 			return nil, stepDenialError{err}
 		}
 	}

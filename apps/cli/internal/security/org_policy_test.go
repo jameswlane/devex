@@ -390,7 +390,7 @@ var _ = Describe("Organization policy", func() {
 
 		It("checks an inline template installer step as the request its arguments become", func() {
 			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
-			schemas.docs["package-manager-settings-only"] = &pluginschema.Doc{Settings: object(map[string]any{"url": str("url")})}
+			schemas.docs["package-manager-settings-only"] = &pluginschema.Doc{Settings: object(map[string]any{"note": str(""), "url": str("url")})}
 			app := types.AppConfig{}
 			app.Name = "tool"
 			app.InstallMethod = "settings-only"
@@ -402,6 +402,19 @@ var _ = Describe("Organization policy", func() {
 			// An operand is an item, which this plugin's schema does not describe.
 			app.InstallCommand = "tool --url=https://ok.example/"
 			Expect(policy.CheckAppConfig(ctx, app)).To(MatchError(ContainSubstring("publishes no item schema")))
+
+			// Planned template steps preserve whitespace inside flag values.
+			app.InstallCommand = "--note=hello world --url=https://ok.example/"
+			Expect(policy.CheckPlannedApp(ctx, app, "package-manager-settings-only", "install", []string{"--note=hello world", "--url=https://ok.example/"})).To(Succeed())
+			app.InstallCommand = "--note=hello world --url=https://evil.example/"
+			Expect(policy.CheckPlannedApp(ctx, app, "package-manager-settings-only", "install", []string{"--note=hello world", "--url=https://evil.example/"})).To(MatchError(And(
+				ContainSubstring("sources.deny"),
+				ContainSubstring(`for application "tool"`),
+			)))
+			Expect(policy.CheckPlannedApp(ctx, app, "package-manager-settings-only", "install", []string{"--note=hello world", "item"})).To(MatchError(And(
+				ContainSubstring("publishes no item schema"),
+				ContainSubstring("application tool:"),
+			)))
 		})
 
 		It("reads no schema when the policy has no source rules or the section is empty", func() {

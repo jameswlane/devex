@@ -363,18 +363,14 @@ func (p *OrgPolicy) CheckApp(ctx context.Context, app types.CrossPlatformApp) er
 	return forApplication(app.Name, p.checkOption(ctx, app.SelectedOption()))
 }
 
-// CheckAppConfig applies application policy to the flat AppConfig shape.
-func (p *OrgPolicy) CheckAppConfig(ctx context.Context, app types.AppConfig) error {
-	if p == nil {
-		return nil
-	}
+func (p *OrgPolicy) checkAppConfigBase(ctx context.Context, app types.AppConfig) (map[string]any, error) {
 	cfg := app.ProviderConfig
 	if len(cfg) == 0 && app.InstallCommand != "" && app.InstallMethod == types.InstallMethodPlugin {
 		// An inline template plugin step names its command only; it is the
 		// provider section.
 		cfg = types.ProviderConfig(strings.Fields(app.InstallCommand), nil)
 	}
-	if err := p.CheckApp(ctx, types.CrossPlatformApp{
+	err := p.CheckApp(ctx, types.CrossPlatformApp{
 		Name:        app.Name,
 		DependsOn:   app.Dependencies,
 		Conflicts:   app.Conflicts,
@@ -387,13 +383,52 @@ func (p *OrgPolicy) CheckAppConfig(ctx context.Context, app types.AppConfig) err
 			SelfUpdating: app.SelfUpdating,
 			Config:       cfg,
 		}},
-	}); err != nil {
+	})
+	return cfg, err
+}
+
+// CheckAppConfig applies application policy to the flat AppConfig shape.
+func (p *OrgPolicy) CheckAppConfig(ctx context.Context, app types.AppConfig) error {
+	if p == nil {
+		return nil
+	}
+	cfg, err := p.checkAppConfigBase(ctx, app)
+	if err != nil {
 		return err
 	}
 	if len(cfg) == 0 && app.InstallCommand != "" {
 		// An inline template step for an installer sends its arguments as
 		// a request: flags are settings and operands are items.
 		return forApplication(app.Name, p.checkRequest(ctx, types.InstallPluginName(app.InstallMethod, ""), sdk.CommandInstall, strings.Fields(app.InstallCommand)))
+	}
+	return nil
+}
+
+// CheckPlannedApp applies application policy to a planned template app step.
+// It performs all checks CheckAppConfig does, but for a step without a provider
+// section (and not install method "plugin") it checks the planned request
+// instead of splitting InstallCommand with strings.Fields.
+func (p *OrgPolicy) CheckPlannedApp(ctx context.Context, app types.AppConfig, plugin, command string, args []string) error {
+	if p == nil {
+		return nil
+	}
+	cfg, err := p.checkAppConfigBase(ctx, app)
+	if err != nil {
+		return err
+	}
+	if len(cfg) == 0 && app.InstallMethod != types.InstallMethodPlugin {
+		if len(args) > 0 {
+			if plugin == "" {
+				plugin = types.InstallPluginName(app.InstallMethod, "")
+			}
+			if command == "" {
+				command = sdk.CommandInstall
+			}
+			return forApplication(app.Name, p.checkRequest(ctx, plugin, command, args))
+		}
+		if app.InstallCommand != "" {
+			return forApplication(app.Name, p.checkRequest(ctx, types.InstallPluginName(app.InstallMethod, ""), sdk.CommandInstall, strings.Fields(app.InstallCommand)))
+		}
 	}
 	return nil
 }
