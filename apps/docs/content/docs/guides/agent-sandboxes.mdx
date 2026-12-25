@@ -22,14 +22,14 @@ DevEx installs each agent's documented sandbox prerequisites automatically and v
 
 ## Automatic Prerequisite Installation
 
-Catalog entries declare their runtime sandbox prerequisites under `linux.sandbox_prerequisites`. When you install an agent (by name or via `--categories "AI Coding Agents"`), DevEx prepends any missing, platform-supported prerequisites before the agent and includes them in both text dry runs and JSON plans:
+Catalog entries declare their runtime sandbox prerequisites in `sandbox_prerequisites` on an `install` option (or at the top level of the app as a fallback for options that do not set it). When you install an agent (by name or via `--categories "AI Coding Agents"`), DevEx prepends any missing, platform-supported prerequisites before the agent and includes them in both text dry runs and JSON plans:
 
 ```sh
 devex install "Claude Code" --dry-run
 devex install "Claude Code" --dry-run --format json
 ```
 
-On Debian/Ubuntu, `Bubblewrap` and `socat` are batched through `apt`. On Fedora/RHEL, Arch, and openSUSE, DevEx selects the matching `dnf`, `pacman`, or `zypper` alternative.
+On Debian/Ubuntu, `Bubblewrap` and `socat` are batched through `apt`. On Fedora/RHEL, Arch, and openSUSE, DevEx selects the matching `dnf`, `pacman`, or `zypper` install option. On a distribution where the catalog has no `Bubblewrap` or `socat` package (such as Alpine), DevEx leaves them out of the plan and you install them yourself.
 
 ## What `devex agent sandbox` Checks
 

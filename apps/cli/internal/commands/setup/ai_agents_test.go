@@ -982,6 +982,42 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 				_, _, names := planForAgent(macos, "Codex ACP")
 				Expect(names).To(Equal([]string{"mise", "Codex ACP"}))
 			})
+
+			DescribeTable("plans sandbox prerequisites for Claude Code only on distributions with a catalog installer (#700)",
+				func(detected platform.DetectionResult, provider string) {
+					model, plan, names := planForAgent(detected, "Claude Code")
+					claudeIdx := indexOf(names, "Claude Code")
+					Expect(claudeIdx).To(BeNumerically(">=", 0))
+
+					if provider == "" {
+						Expect(names).NotTo(ContainElement("Bubblewrap"))
+						Expect(names).NotTo(ContainElement("socat"))
+						return
+					}
+
+					for _, prereq := range []string{"Bubblewrap", "socat"} {
+						idx := indexOf(names, prereq)
+						Expect(idx).To(BeNumerically(">=", 0), prereq)
+						Expect(idx).To(BeNumerically("<", claudeIdx), prereq)
+						Expect(model.platformOption(plan[idx].app).Provider).To(Equal(provider), prereq)
+					}
+				},
+				Entry("Ubuntu (apt)",
+					platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64"},
+					"apt"),
+				Entry("Fedora 44 (dnf)",
+					platform.DetectionResult{OS: "linux", Distribution: "fedora", Version: "44", Architecture: "amd64"},
+					"dnf"),
+				Entry("Arch (pacman)",
+					platform.DetectionResult{OS: "linux", Distribution: "arch", Architecture: "amd64"},
+					"pacman"),
+				Entry("openSUSE Tumbleweed (zypper)",
+					platform.DetectionResult{OS: "linux", Distribution: "opensuse-tumbleweed", DistributionLike: []string{"opensuse", "suse"}, Architecture: "amd64"},
+					"zypper"),
+				Entry("Alpine (no catalog installer)",
+					platform.DetectionResult{OS: "linux", Distribution: "alpine", Architecture: "amd64"},
+					""),
+			)
 		})
 	})
 })
