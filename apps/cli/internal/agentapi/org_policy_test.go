@@ -78,6 +78,19 @@ var _ = Describe("Organization policy installation plans", func() {
 		Expect(err).To(MatchError(And(ContainSubstring(`"app"`), ContainSubstring(`"base"`))))
 	})
 
+	It("names each application an install method rule denies", func() {
+		writePolicy("version: '1'\ninstall_methods:\n  deny: [apt]\n")
+		apt := []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}}}
+		_, err := agentapi.CheckOrgPolicy(context.Background(), agentapi.SelectionResult{
+			Settings: settings,
+			Apps:     []types.CrossPlatformApp{{Name: "bat", Install: apt}, {Name: "ripgrep", Install: apt}},
+		})
+		Expect(err).To(MatchError(And(
+			ContainSubstring(`"apt" for application "bat" by install_methods.deny`),
+			ContainSubstring(`"apt" for application "ripgrep" by install_methods.deny`),
+		)))
+	})
+
 	It("records an allowed policy reference in the plan", func() {
 		writePolicy("version: '2026.11.1'\nname: acme\napplications:\n  allow: [app, base]\n")
 		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"app"}})

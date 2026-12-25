@@ -138,7 +138,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				continue
 			}
 			if policyErr := policy.CheckApp(cmd.Context(), resolved); policyErr != nil {
-				unresolved = append(unresolved, fmt.Errorf("%s: %w", app.Name, policyErr))
+				unresolved = append(unresolved, policyErr)
 				continue
 			}
 			resolvedApps = append(resolvedApps, resolved)

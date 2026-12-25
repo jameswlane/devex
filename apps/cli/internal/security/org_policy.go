@@ -89,6 +89,10 @@ type PolicyViolationError struct {
 	PolicyVersion string
 	Rule          string
 	Subject       string
+	// Application is the application whose install method, plugin, source or
+	// hook was denied. It is empty when Subject is the application itself or
+	// no application is involved.
+	Application string
 }
 
 func (e *PolicyViolationError) Error() string {
@@ -96,7 +100,27 @@ func (e *PolicyViolationError) Error() string {
 	if name == "" {
 		name = "organization"
 	}
-	return fmt.Sprintf("organization policy %s %s denied %q by %s; contact your administrator or run 'devex policy show'", name, e.PolicyVersion, e.Subject, e.Rule)
+	subject := fmt.Sprintf("%q", e.Subject)
+	if e.Application != "" {
+		subject += fmt.Sprintf(" for application %q", e.Application)
+	}
+	return fmt.Sprintf("organization policy %s %s denied %s by %s; contact your administrator or run 'devex policy show'", name, e.PolicyVersion, subject, e.Rule)
+}
+
+// forApplication names the application a denial of its installation
+// definition belongs to.
+func forApplication(name string, err error) error {
+	if err == nil || name == "" {
+		return err
+	}
+	var violation *PolicyViolationError
+	if errors.As(err, &violation) {
+		named := *violation
+		named.Application = name
+		return &named
+	}
+	// %s, not %q: redaction of sensitive answers matches the raw text.
+	return fmt.Errorf("application %s: %w", name, err)
 }
 
 // DisplayName returns a useful name when the optional policy name is omitted.
@@ -336,7 +360,7 @@ func (p *OrgPolicy) CheckApp(ctx context.Context, app types.CrossPlatformApp) er
 	if err := p.checkRules(p.Applications, "applications", app.Name); err != nil {
 		return err
 	}
-	return p.checkOption(ctx, app.SelectedOption())
+	return forApplication(app.Name, p.checkOption(ctx, app.SelectedOption()))
 }
 
 // CheckAppConfig applies application policy to the flat AppConfig shape.
@@ -369,7 +393,7 @@ func (p *OrgPolicy) CheckAppConfig(ctx context.Context, app types.AppConfig) err
 	if len(cfg) == 0 && app.InstallCommand != "" {
 		// An inline template step for an installer sends its arguments as
 		// a request: flags are settings and operands are items.
-		return p.checkRequest(ctx, types.InstallPluginName(app.InstallMethod, ""), sdk.CommandInstall, strings.Fields(app.InstallCommand))
+		return forApplication(app.Name, p.checkRequest(ctx, types.InstallPluginName(app.InstallMethod, ""), sdk.CommandInstall, strings.Fields(app.InstallCommand)))
 	}
 	return nil
 }

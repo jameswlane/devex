@@ -113,6 +113,42 @@ var _ = Describe("Template dry-run organization policy", func() {
 		)))
 	})
 
+	It("redacts an app name holding an answer from an install method denial", func() {
+		writePolicy("version: '1'\ninstall_methods:\n  deny: [apt]\n")
+		const secret = `S3"cr\et`
+		plan := makePlan(templates.LifecycleInstall)
+		plan.SensitiveValues = []string{secret}
+		plan.Steps[0].App.Name = "denied-" + secret
+
+		_, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: true})
+		Expect(err).To(MatchError(And(
+			ContainSubstring(`"denied-[REDACTED]" by install_methods.deny`),
+			ContainSubstring(`"denied-two" by install_methods.deny`),
+			Not(ContainSubstring("S3")),
+		)))
+	})
+
+	It("redacts answers when a running step is denied", func() {
+		// Status plans skip the plan check, so the step's own check denies it.
+		writePolicy("version: '1'\ninstall_methods:\n  deny: [apt]\n")
+		const secret = `S3"cr\et`
+		plan := makePlan(templates.LifecycleStatus)
+		plan.SensitiveValues = []string{secret}
+		plan.Steps = plan.Steps[:1]
+		plan.Steps[0].App.Name = "denied-" + secret
+		plan.Steps[0].Request = templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "status"}
+		store := newMemoryStateStore()
+
+		_, err := templateexec.NewExecutionRuntime(store, &recordingPluginExecutor{}).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		denied := And(ContainSubstring(`"denied-[REDACTED]" by install_methods.deny`), Not(ContainSubstring("S3")))
+		Expect(err).To(MatchError(denied))
+		Expect(store.runs[plan.ID].Error).To(denied)
+		Expect(store.operations).To(HaveLen(1))
+		for _, op := range store.operations {
+			Expect(op.Error).To(denied)
+		}
+	})
+
 	It("allows dry-run Execute under an approval-only policy", func() {
 		_, public, err := security.GenerateApprovalKey()
 		Expect(err).NotTo(HaveOccurred())
