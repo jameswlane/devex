@@ -13,7 +13,7 @@ A streamlined setup for developers who want just the essentials:
 **Use case:** Quick setup for new developers or minimal environments
 
 ```bash
-devex setup --config=config/examples/minimal-setup.yaml
+devex setup --setup-config=config/examples/minimal-setup.yaml
 ```
 
 ### 2. `full-stack-setup.yaml`
@@ -28,7 +28,7 @@ Comprehensive setup for full-stack web developers:
 **Use case:** Professional full-stack developers setting up a complete environment
 
 ```bash
-devex setup --config=config/examples/full-stack-setup.yaml
+devex setup --setup-config=config/examples/full-stack-setup.yaml
 ```
 
 ## Creating Your Own Setup Configuration
@@ -278,19 +278,10 @@ navigation:
 
 ## Testing Your Configuration
 
-1. Validate syntax:
-```bash
-devex setup --config=your-config.yaml --validate
-```
+Run the workflow with verbose logging:
 
-2. Dry run (no installations):
 ```bash
-devex setup --config=your-config.yaml --dry-run
-```
-
-3. Run with verbose logging:
-```bash
-devex setup --config=your-config.yaml --verbose
+devex setup --setup-config=your-config.yaml --verbose
 ```
 
 ## Best Practices
