@@ -2,6 +2,8 @@ package main_test
 
 import (
 	"context"
+	"os"
+	"os/user"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -91,6 +93,78 @@ var _ = Describe("Shell Switcher", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.Results).To(HaveLen(1))
 				Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			})
+		})
+
+		Context("when invoking chsh for the target user", func() {
+			overrideResolver := func(elevated bool, current *user.User, lookup map[string]*user.User) {
+				origResolver := sdk.NewPrivilegeResolver
+				DeferCleanup(func() {
+					sdk.NewPrivilegeResolver = origResolver
+				})
+				sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+					return sdk.PrivilegeResolver{
+						Elevated: elevated,
+						CurrentUser: func() (*user.User, error) {
+							return current, nil
+						},
+						LookupUser: func(name string) (*user.User, error) {
+							if u, ok := lookup[name]; ok {
+								return u, nil
+							}
+							return nil, user.UnknownUserError(name)
+						},
+						Getenv: os.Getenv,
+					}
+				}
+			}
+
+			DescribeTable("passes the resolved username to chsh",
+				func(elevated bool, sudoUser, expectedUser string, expectElevation bool) {
+					recorder := sdktest.NewRecorder(GinkgoT(), "which", "chsh")
+					recorder.Script("which", []string{"zsh"}, sdktest.Response{Stdout: "/usr/bin/zsh\n"})
+					GinkgoT().Setenv("SUDO_USER", sudoUser)
+
+					if elevated {
+						root := &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: "/root"}
+						alice := &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: "/home/alice"}
+						overrideResolver(true, root, map[string]*user.User{"alice": alice})
+					}
+
+					req := sdktest.NewRequest("switch").
+						Settings(map[string]any{"shell": "zsh"}).
+						Build()
+					resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(resp.Results).To(HaveLen(1))
+					Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+
+					calls := recorder.Calls("chsh")
+					Expect(calls).To(HaveLen(1))
+					Expect(calls[0].Args).To(Equal([]string{"-s", "/usr/bin/zsh", expectedUser}))
+					Expect(calls[0].ElevationRequested).To(Equal(expectElevation))
+				},
+				Entry("unelevated user", false, "", "devex-test-user", true),
+				Entry("elevated with SUDO_USER=alice", true, "alice", "alice", false),
+				Entry("elevated root without SUDO_USER", true, "", "root", false),
+			)
+
+			It("fails without calling chsh when SUDO_USER does not resolve", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "which", "chsh")
+				recorder.Script("which", []string{"zsh"}, sdktest.Response{Stdout: "/usr/bin/zsh\n"})
+				GinkgoT().Setenv("SUDO_USER", "ghost")
+
+				root := &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: "/root"}
+				overrideResolver(true, root, nil)
+
+				req := sdktest.NewRequest("switch").
+					Settings(map[string]any{"shell": "zsh"}).
+					Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("resolve the user whose shell to change"))
+				Expect(err.Error()).To(ContainSubstring("ghost"))
+				Expect(recorder.Calls("chsh")).To(BeEmpty())
 			})
 		})
 	})

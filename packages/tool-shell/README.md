@@ -36,6 +36,9 @@ Shell configuration and management plugin for DevEx. Provides comprehensive setu
 # Set up a specific shell
 devex plugin run tool-shell setup --shell=zsh
 
+# Change your login shell
+devex plugin run tool-shell switch --shell=zsh
+
 # View shell configuration status
 devex plugin run tool-shell config
 
@@ -69,6 +72,10 @@ records nothing to undo.
 Under `sudo`, the plugin's `setup` and `oh-my-zsh` commands run as the invoking
 user (`SUDO_USER`), so that user owns the files they write. Running as root
 without an invoking user sets up root's own home directory.
+
+`switch` uses `sudo` to run `chsh` for the invoking user (`SUDO_USER` when run
+under `sudo`). Running as root without an invoking user changes root's own
+login shell.
 
 ## 🚀 Platform Support
 
