@@ -207,7 +207,7 @@ devex runs operations <run-id>
 
 `status`, `maintain`, and `remove` select a recorded install run with `--run latest` or `--run <run-id>`. `latest` is the default for these commands.
 
-`remove` uses the state store, not only the current template file. If a template file changes after install, DevEx still targets resources recorded by the selected install run. When possible, remove planning augments or synthesizes cleanup steps from recorded resource removal hints.
+`remove` uses the state store, not only the current template file. If a template file changes after install, DevEx still targets resources recorded by the selected install run. When possible, remove planning augments or synthesizes cleanup steps from recorded resource removal hints. A remove step with the same ID as the install step counts as cleanup for that step's resources whatever its command is, so DevEx adds no removal step of its own for them. A `group` step never counts. A step with a different ID counts only when its command is `remove`, `uninstall` or `devex uninstall` and it names the resource. If a recorded resource has neither a matching remove step nor a removal hint, DevEx refuses the removal.
 
 Use `--dry-run` on lifecycle commands to display the redacted plan without executing it:
 

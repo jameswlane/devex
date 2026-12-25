@@ -58,3 +58,69 @@ var _ = Describe("Template removal of a plugin-method app (#757)", func() {
 		Expect(plan).To(BeNil())
 	})
 })
+
+var _ = Describe("Template cleanup steps matched to recorded resources (#772)", func() {
+	run := state.TemplateRun{ID: "db-install-1", TemplateID: "db", Action: templates.LifecycleInstall, Status: state.RunStatusSucceeded}
+
+	// recorded is what install step "db" left behind; an empty hintCommand
+	// records no removal hint.
+	recorded := func(hintCommand string) []state.ManagedResource {
+		resource := state.ManagedResource{
+			ID: "db-resource", RunID: run.ID, TemplateID: run.TemplateID, StepID: "db", Type: "container", Name: "devex-db",
+			ExternalID: "devex-db", Plugin: "package-manager-docker", CurrentState: state.ResourceStatePresent,
+		}
+		if hintCommand != "" {
+			resource.Metadata = map[string]any{"removal": map[string]any{
+				"plugin": "package-manager-docker", "command": hintCommand, "args": []string{"devex-db"},
+			}}
+		}
+		return []state.ManagedResource{resource}
+	}
+	removePlan := func(steps ...templates.PlannedStep) templates.ExecutionPlan {
+		return templates.ExecutionPlan{Action: templates.LifecycleRemove, Steps: steps}
+	}
+	pluginStep := func(id, command string) templates.PlannedStep {
+		return templates.PlannedStep{ID: id, Order: 1, Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
+			Plugin: "package-manager-docker", Command: command, Args: []string{"devex-db"},
+		}}
+	}
+	operation := func(stepID string, status state.OperationStatus) []state.OperationRecord {
+		return []state.OperationRecord{{StepID: stepID, Action: templates.LifecycleRemove, Status: status}}
+	}
+
+	DescribeTable("a same-ID teardown step is the resource's only removal", func(hintCommand string) {
+		resources := recorded(hintCommand)
+		plan := removePlan(pluginStep("db", "teardown"))
+
+		augmented, err := augmentRemovePlanWithRecordedResources(plan, run, resources, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(augmented.Steps).To(Equal(plan.Steps))
+		Expect(removedResourceIDsForSuccessfulOperations(augmented, operation("db", state.OperationStatusSucceeded), resources)).To(HaveKey("db-resource"))
+		Expect(removedResourceIDsForSuccessfulOperations(augmented, operation("db", state.OperationStatusFailed), resources)).To(BeEmpty())
+	},
+		Entry("without a removal hint", ""),
+		Entry("with a removal hint", "uninstall"),
+	)
+
+	It("still refuses a resource without a hint that only a different-ID status step names", func() {
+		_, err := augmentRemovePlanWithRecordedResources(removePlan(pluginStep("db-check", "status")), run, recorded(""), false)
+		Expect(err).To(MatchError(ContainSubstring("does not include removal hints")))
+	})
+
+	It("still adds the recorded removal when the same-ID step is a group", func() {
+		group := templates.PlannedStep{ID: "db", Order: 1, Type: templates.StepTypeGroup}
+		augmented, err := augmentRemovePlanWithRecordedResources(removePlan(group), run, recorded("uninstall"), false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(augmented.Steps).To(HaveLen(2))
+		Expect(augmented.Steps[1].Request.Command).To(Equal("uninstall"))
+	})
+
+	It("marks a resource removed after its own hint's custom command succeeds", func() {
+		resources := recorded("teardown")
+		augmented, err := augmentRemovePlanWithRecordedResources(removePlan(), run, resources, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(augmented.Steps).To(HaveLen(1))
+		Expect(augmented.Steps[0].Request.Command).To(Equal("teardown"))
+		Expect(removedResourceIDsForSuccessfulOperations(augmented, operation(augmented.Steps[0].ID, state.OperationStatusSucceeded), resources)).To(HaveKey("db-resource"))
+	})
+})

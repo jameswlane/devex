@@ -128,7 +128,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		if err != nil {
 			return err
 		}
-		removedResourceIDs := removedResourceIDsForSuccessfulOperations(operations, resources)
+		removedResourceIDs := removedResourceIDsForSuccessfulOperations(*plan, operations, resources)
 		for index, resource := range resources {
 			if resource.CurrentState == state.ResourceStateRemoved {
 				continue
@@ -463,9 +463,6 @@ func isRemoveRequest(request templates.ExecutionRequest) bool {
 func removedResourceIDsForPlan(plan templates.ExecutionPlan, resources []state.ManagedResource) map[string]bool {
 	removed := make(map[string]bool)
 	for _, step := range plan.Steps {
-		if !isRemoveRequest(step.Request) {
-			continue
-		}
 		for _, resource := range resources {
 			if removeStepTargetsResource(step, resource) {
 				removed[resource.ID] = true
@@ -475,31 +472,36 @@ func removedResourceIDsForPlan(plan templates.ExecutionPlan, resources []state.M
 	return removed
 }
 
-func removedResourceIDsForSuccessfulOperations(operations []state.OperationRecord, resources []state.ManagedResource) map[string]bool {
-	removed := make(map[string]bool)
+func removedResourceIDsForSuccessfulOperations(plan templates.ExecutionPlan, operations []state.OperationRecord, resources []state.ManagedResource) map[string]bool {
+	succeeded := make(map[string]bool, len(operations))
 	for _, operation := range operations {
-		if operation.Status != state.OperationStatusSucceeded {
-			continue
-		}
-		if !isRemoveRequest(operation.Request) {
-			continue
-		}
-		step := templates.PlannedStep{
-			ID:      operation.StepID,
-			Request: operation.Request,
-		}
-		for _, resource := range resources {
-			if removeStepTargetsResource(step, resource) {
-				removed[resource.ID] = true
-			}
+		if operation.Status == state.OperationStatusSucceeded {
+			succeeded[operation.StepID] = true
 		}
 	}
-	return removed
+	// Operations do not record step type, so filter the executed plan's steps.
+	succeededSteps := make([]templates.PlannedStep, 0, len(plan.Steps))
+	for _, step := range plan.Steps {
+		if succeeded[step.ID] {
+			succeededSteps = append(succeededSteps, step)
+		}
+	}
+	plan.Steps = succeededSteps
+	return removedResourceIDsForPlan(plan, resources)
 }
 
 func removeStepTargetsResource(step templates.PlannedStep, resource state.ManagedResource) bool {
-	if step.ID == resource.StepID {
+	if step.Type == templates.StepTypeGroup {
+		return false
+	}
+	if step.ID != "" && step.ID == resource.StepID {
 		return true
+	}
+	if id := stringFromAny(step.Request.Metadata["resource_id"]); id != "" && id == resource.ID {
+		return true
+	}
+	if !isRemoveRequest(step.Request) {
+		return false
 	}
 	for _, declaration := range step.Resources {
 		if declaration.ExternalID != "" && declaration.ExternalID == resource.ExternalID {
