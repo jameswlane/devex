@@ -1,16 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 )
 
 func (p *GitPlugin) resolveSetupIdentity(items []GitItem, settings GitSettings) (string, string) {
@@ -29,7 +32,7 @@ func (p *GitPlugin) resolveSetupIdentity(items []GitItem, settings GitSettings) 
 var aliasKey = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*$`)
 
 // Validate the entire block before writing even the first setting. The shared
-// configuration supplies defaults, so existing aliases and pull policy win.
+// configuration supplies defaults, so existing aliases and settings win.
 func (p *GitPlugin) setupSettings(settings GitSettings) ([]aliasPair, error) {
 	var pairs []aliasPair
 	for _, name := range slices.Sorted(maps.Keys(settings.Aliases)) {
@@ -42,14 +45,61 @@ func (p *GitPlugin) setupSettings(settings GitSettings) ([]aliasPair, error) {
 		}
 		pairs = append(pairs, aliasPair{name: "alias." + name, command: command})
 	}
-	pull := settings.Settings.Pull
-	if pull.Rebase != nil {
-		pairs = append(pairs, aliasPair{name: "pull.rebase", command: strconv.FormatBool(*pull.Rebase)})
+	values := make(map[string]string, len(settings.Settings))
+	var errs []error
+	for _, key := range slices.Sorted(maps.Keys(settings.Settings)) {
+		value, err := decodeGitSettingScalar(key, settings.Settings[key])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		values[key] = value
 	}
-	if pull.FastForward != nil {
-		pairs = append(pairs, aliasPair{name: "pull.ff", command: strconv.FormatBool(*pull.FastForward)})
+	if err := gitsettings.Check(values); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		pairs = append(pairs, aliasPair{name: key, command: values[key]})
 	}
 	return pairs, nil
+}
+
+func decodeGitSettingScalar(key string, raw json.RawMessage) (string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", fmt.Errorf("settings.%s cannot be null", key)
+	}
+	switch trimmed[0] {
+	case '{':
+		return "", fmt.Errorf("settings.%s must be a single value; write nested settings as one key, such as \"pull.rebase: true\"", key)
+	case '[':
+		return "", fmt.Errorf("settings.%s must be a single value, not a list", key)
+	case '"':
+		var value string
+		if err := json.Unmarshal(trimmed, &value); err != nil {
+			return "", fmt.Errorf("settings.%s must be a valid string", key)
+		}
+		return value, nil
+	case 't', 'f':
+		if bytes.Equal(trimmed, []byte("true")) || bytes.Equal(trimmed, []byte("false")) {
+			return string(trimmed), nil
+		}
+	default:
+		if trimmed[0] == '-' || (trimmed[0] >= '0' && trimmed[0] <= '9') {
+			dec := json.NewDecoder(bytes.NewReader(trimmed))
+			dec.UseNumber()
+			var num json.Number
+			if err := dec.Decode(&num); err == nil {
+				if err := dec.Decode(&struct{}{}); err == io.EOF {
+					return num.String(), nil
+				}
+			}
+		}
+	}
+	return "", fmt.Errorf("settings.%s must be a single value", key)
 }
 
 func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, items []GitItem, settings GitSettings) ([]sdk.Result, error) {

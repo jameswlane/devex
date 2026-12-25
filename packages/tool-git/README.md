@@ -4,11 +4,11 @@
 [![License](https://img.shields.io/github/license/jameswlane/devex)](../../LICENSE)
 [![Git](https://img.shields.io/badge/Git-Version%20Control-F05032?logo=git)](https://git-scm.com/)
 
-Git version control system configuration plugin for DevEx. Owns global Git identity, aliases, pull settings, global excludes inspection, status reporting, and optional Linux SSH key setup over DevEx plugin protocol v2.
+Git version control system configuration plugin for DevEx. Owns global Git identity, aliases, Git settings, global excludes inspection, status reporting, and optional Linux SSH key setup over DevEx plugin protocol v2.
 
 ## 🚀 Features
 
-- **⚙️ Identity & Settings**: Read and update global `user.name` and `user.email` with undo records; apply missing aliases and pull settings (`pull.rebase`, `pull.ff`) without overwriting existing values
+- **⚙️ Identity & Settings**: Read and update global `user.name` and `user.email` with undo records; apply missing aliases and `section[.subsection].key` settings without overwriting existing values
 - **🌿 Aliases & Defaults**: Install custom aliases and optionally apply missing recommended aliases and global settings with `--defaults`
 - **🔐 Explicit SSH Setup (Linux)**: Preview and generate an unencrypted Ed25519 key pair or display an existing public key without touching SSH or Git config
 - **📊 Inspection & Previews**: Check `core.excludesfile`, inspect Git status, publish `item` and `settings` JSON Schemas, and preview planned changes with `describe`
@@ -17,7 +17,7 @@ Git version control system configuration plugin for DevEx. Owns global Git ident
 
 - `identity get` / `identity set [--name=NAME] [--email=EMAIL]` — read or update global `user.name` and `user.email`; `identity get` prints `key: value` lines (`(unset)` when unset) and returns `name`, `email`, `name_set`, and `email_set` in protocol result data; `identity set` returns `{changes, undo}` in protocol result data (prints nothing under `devex plugin run` and does not add to `devex undo` history)
 - `excludes-file` — print `core.excludesfile: <path>` (or `(unset)`)
-- `setup [--name=NAME] [--email=EMAIL] [--defaults]` — set `user.name`/`user.email` when given, apply missing configured aliases and pull settings (`pull.rebase`, `pull.ff`), and optionally apply `--defaults`; its `{changes, undo}` protocol result data covers only the missing configured aliases and pull settings it created (use `identity set` for identity undo records)
+- `setup [--name=NAME] [--email=EMAIL] [--defaults]` — set `user.name`/`user.email` when given, apply missing configured aliases and flat `section[.subsection].key` settings, and optionally apply `--defaults`; its `{changes, undo}` protocol result data covers only the missing configured aliases and settings it created (use `identity set` for identity undo records)
 - `config [--name=NAME] [--email=EMAIL] [--defaults]` — configure global `user.name` and `user.email`, plus missing recommended settings when `--defaults` is set
 - `aliases [--defaults] [--alias=NAME --command=CMD]` — without `--defaults`, set configured custom aliases as given (overwriting existing values); with `--defaults`, install missing configured custom aliases first (taking precedence over matching recommended names) and then missing recommended aliases without overwriting existing values
 - `ssh --mode=generate|existing --path=/abs/path [--apply]` — preview/generate an Ed25519 key pair or display an existing public key (Linux only)
@@ -56,10 +56,10 @@ devex plugin run tool-git status
 
 `config` changes only `user.name` and `user.email` by default. `setup` sets
 `user.name` and `user.email` when provided and applies missing `aliases` and
-`settings.pull.rebase` / `settings.pull.fast_forward` from settings (keeping
-existing global values). Its `{changes, undo}` protocol result data covers only
-the missing configured aliases and pull settings it created; use `identity set`
-for identity undo records. Passing `--defaults` to `config` or `setup` opts into
+flat `section[.subsection].key` `settings` (keeping existing global values).
+Its `{changes, undo}` protocol result data covers only the missing configured
+aliases and settings it created; use `identity set` for identity undo records.
+Passing `--defaults` to `config` or `setup` opts into
 the nine recommended settings without overwriting existing values.
 Without `--defaults`, `aliases` sets configured custom aliases (from
 `--alias`/`--command` or `plugins.tool-git.aliases`) as given, overwriting
@@ -69,7 +69,7 @@ first where missing (so a custom alias wins over a recommended alias of the
 same name when unset), followed by the missing recommended aliases. A value
 that the global config pulls in through an `[include]` section counts as
 existing, so these missing-only writes never shadow it. `devex setup` uses `identity set`
-for `user.name`/`user.email` and `setup` for `system/git.yaml` aliases and pull
+for `user.name`/`user.email` and `setup` for `system/git.yaml` aliases and
 settings, and does not pass `--defaults`. For Git changes, only `devex setup`
 records an undoable operation in `devex undo` history; running `tool-git` commands via
 `devex plugin run` does not add to `devex undo` history.
@@ -90,15 +90,26 @@ aliases:
   ci: commit
   st: status
 settings:
-  pull:
-    rebase: true
-    fast_forward: false
+  init.defaultBranch: main
+  pull.rebase: true
+  fetch.prune: true
+  url.git@github.com:.insteadOf: https://github.com/
 ```
 
-`settings.pull.rebase` maps to `pull.rebase` and `settings.pull.fast_forward`
-maps to `pull.ff`. `devex setup` applies only missing aliases and pull settings
-(keeping existing global values). Alias names must match `^[a-zA-Z][a-zA-Z0-9-]*$`
-and commands cannot start with `!` or contain shell metacharacters.
+`settings` maps Git `section[.subsection].key` keys to single non-empty scalar
+values (strings, booleans, or numbers, with no lists, nested maps, `null`, or
+control characters other than tab). `section` starts with a letter or digit and
+uses letters, digits, and `-`; optional `subsection` may contain dots and any
+non-control characters; `key` starts with a letter and uses letters, digits,
+and `-`. `section` and `key` are case-insensitive while `subsection` is
+case-sensitive; duplicate keys for the same setting are rejected. Put
+`user.name`/`user.email` in top-level `name`/`email` and `alias.*` in
+`aliases`. Do not put secrets in `settings`—values are shown on the setup
+Confirmation screen and stored in undo history. `devex setup` applies only
+missing aliases and settings (keeping existing global values), and `devex undo`
+removes what setup added if still unchanged. Alias names must match
+`^[a-zA-Z][a-zA-Z0-9-]*$` and commands cannot start with `!` or contain shell
+metacharacters.
 
 ### Plugin settings (`plugins.yaml`)
 
@@ -115,9 +126,10 @@ plugins:
       co: checkout
       st: status
     settings:
-      pull:
-        rebase: true
-        fast_forward: false
+      init.defaultBranch: main
+      pull.rebase: true
+      fetch.prune: true
+      url.git@github.com:.insteadOf: https://github.com/
 ```
 
 `devex plugin schema tool-git` prints every accepted key, and a flag typed on

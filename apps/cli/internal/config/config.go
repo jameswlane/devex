@@ -648,6 +648,11 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 		if err != nil {
 			return CrossPlatformSettings{}, err
 		}
+		if tierGit, ok, err := loadTierGitConfig(configDir); err != nil {
+			return CrossPlatformSettings{}, err
+		} else if ok {
+			tier.Set("git", tierGit)
+		}
 		var tierSettings CrossPlatformSettings
 		if err := tier.Unmarshal(&tierSettings); err != nil {
 			return CrossPlatformSettings{}, fmt.Errorf("decode config directory %s: %w", configDir, err)

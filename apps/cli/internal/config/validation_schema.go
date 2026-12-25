@@ -222,6 +222,13 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 		v.checkSchemaAt(node.Alias, t, path, field, depth+1)
 		return
 	}
+	if t == reflect.TypeOf(types.GitSettings{}) {
+		var gs types.GitSettings
+		if err := node.Decode(&gs); err != nil {
+			v.addError(path, field, "Invalid Git settings", err)
+		}
+		return
+	}
 	switch t.Kind() {
 	case reflect.Struct:
 		// Git configurations accept both one object and a list.
@@ -276,6 +283,8 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 			for i, child := range node.Content {
 				v.checkSchemaAt(child, t.Elem(), path, fmt.Sprintf("%s[%d]", field, i), depth+1)
 			}
+		} else if t.Elem() == reflect.TypeOf(types.GitConfig{}) && node.Kind == yaml.MappingNode {
+			v.checkSchemaAt(node, t.Elem(), path, field, depth+1)
 		}
 	case reflect.Map:
 		if node.Kind == yaml.MappingNode {

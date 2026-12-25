@@ -3,7 +3,9 @@ package types
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"maps"
 	"os/user"
 	"reflect"
 	"runtime"
@@ -13,6 +15,8 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
+	"gopkg.in/yaml.v3"
 )
 
 // BaseConfig defines common fields shared across multiple configurations.
@@ -198,20 +202,69 @@ type DockItem struct {
 	DesktopFile string `mapstructure:"desktop_file" yaml:"desktop_file"`
 }
 
-// GitConfig represents Git configuration settings and aliases.
-type GitConfig struct {
-	Name     string            `mapstructure:"name" yaml:"name,omitempty" json:"name"`
-	Email    string            `mapstructure:"email" yaml:"email,omitempty" json:"email"`
-	Aliases  map[string]string `mapstructure:"aliases" yaml:"aliases" json:"aliases,omitempty"`
-	Settings struct {
-		Pull Pull `mapstructure:"pull" yaml:"pull" json:"pull,omitempty"`
-	} `mapstructure:"settings" yaml:"settings" json:"settings,omitempty"`
+// GitSettings maps Git configuration keys (section[.subsection].key) to their
+// single scalar values as YAML text.
+type GitSettings map[string]string
+
+// UnmarshalYAML decodes a flat mapping of Git settings, preserving scalar YAML
+// text (such as "true" and "536870912"), resolving YAML anchors and merge keys,
+// rejecting null, lists, and nested mappings, and validating every key and value
+// through gitsettings.Check.
+func (g *GitSettings) UnmarshalYAML(node *yaml.Node) error {
+	for node != nil && node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	if node == nil || (node.Kind == yaml.ScalarNode && node.ShortTag() == "!!null") {
+		*g = nil
+		return nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("settings must be a mapping of Git keys to single values")
+	}
+	var raw map[string]yaml.Node
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	parsed := make(GitSettings, len(raw))
+	var errs []error
+	for _, key := range slices.Sorted(maps.Keys(raw)) {
+		val := raw[key]
+		for val.Kind == yaml.AliasNode && val.Alias != nil {
+			val = *val.Alias
+		}
+		switch val.Kind {
+		case yaml.MappingNode:
+			errs = append(errs, fmt.Errorf("settings.%s must be a single value; write nested settings as one key, such as \"pull.rebase: true\"", key))
+		case yaml.SequenceNode:
+			errs = append(errs, fmt.Errorf("settings.%s must be a single value, not a list", key))
+		case yaml.ScalarNode:
+			if val.ShortTag() == "!!null" {
+				errs = append(errs, fmt.Errorf("settings.%s cannot be null", key))
+				continue
+			}
+			parsed[key] = val.Value
+		default:
+			errs = append(errs, fmt.Errorf("settings.%s must be a single value", key))
+		}
+	}
+	if err := gitsettings.Check(parsed); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	*g = parsed
+	return nil
 }
 
-// Pull defines Git pull settings.
-type Pull struct {
-	Rebase      *bool `mapstructure:"rebase" yaml:"rebase" json:"rebase,omitempty"`
-	FastForward *bool `mapstructure:"fast_forward" yaml:"fast_forward" json:"fast_forward,omitempty"`
+// GitConfig represents Git configuration settings and aliases.
+type GitConfig struct {
+	Name    string            `mapstructure:"name" yaml:"name,omitempty" json:"name"`
+	Email   string            `mapstructure:"email" yaml:"email,omitempty" json:"email"`
+	Aliases map[string]string `mapstructure:"aliases" yaml:"aliases" json:"aliases,omitempty"`
+	// Always sent to tool-git, even when empty: a plugins.yaml block fills in only
+	// absent keys, and setup must not apply settings Confirmation did not list.
+	Settings GitSettings `mapstructure:"settings" yaml:"settings,omitempty" json:"settings"`
 }
 
 // Repository defines data storage operations

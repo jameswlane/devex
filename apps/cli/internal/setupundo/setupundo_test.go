@@ -200,7 +200,7 @@ var _ = Describe("Setup undo", func() {
 				{Kind: setupundo.KindGitConfig, Key: "alias.review", Value: "!evil", Unset: true, Installed: "status"},
 				{Kind: setupundo.KindGitConfig, Key: "alias.bad_name", Unset: true, Installed: "status"},
 				{Kind: setupundo.KindGitConfig, Key: "alias.2fast", Unset: true, Installed: "status"},
-				{Kind: setupundo.KindGitConfig, Key: "pull.other", Unset: true, Installed: "true"},
+				{Kind: setupundo.KindGitConfig, Key: "pull.1bad", Unset: true, Installed: "true"},
 				{Kind: setupundo.KindGitConfig, Key: "alias.st", Unset: true},
 				{Kind: setupundo.KindGitConfig, Key: "alias.st", Unset: true, Installed: "a\x00b"},
 				{Kind: setupundo.KindGitConfig, Key: "pull.ff", Unset: true, Installed: "true\n"},
@@ -225,6 +225,23 @@ var _ = Describe("Setup undo", func() {
 				{Key: "user.name", Value: "-c alias.x=!evil"},
 			}))
 			Expect(runner.calls).To(BeEmpty())
+		})
+		It("accepts removal records for arbitrary valid Git settings including subsections and bang values", func() {
+			changes := []setupundo.Change{
+				{Kind: setupundo.KindGitConfig, Key: "url.git@github.com:.insteadOf", Unset: true, Installed: "https://github.com/"},
+				{Kind: setupundo.KindGitConfig, Key: "credential.helper", Unset: true, Installed: "!gh auth git-credential"},
+				{Kind: setupundo.KindGitConfig, Key: "core.editor", Value: "vim", Installed: "nano"},
+			}
+			var calls []setupundo.Change
+			_, err := setupundo.RestoreWithMessages(ctx, runner.run, home, changes, func(_ context.Context, key, value, installed string, unset bool) (string, error) {
+				calls = append(calls, setupundo.Change{Key: key, Value: value, Installed: installed, Unset: unset})
+				return "", nil
+			})
+			Expect(err).To(MatchError(ContainSubstring(`git key "core.editor" is not undoable`)))
+			Expect(calls).To(Equal([]setupundo.Change{
+				{Key: "credential.helper", Unset: true, Installed: "!gh auth git-credential"},
+				{Key: "url.git@github.com:.insteadOf", Unset: true, Installed: "https://github.com/"},
+			}))
 		})
 	})
 

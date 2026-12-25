@@ -578,7 +578,7 @@ devex config import https://github.com/company/devex-configs.git
 
 Track and undo configuration changes, as well as recorded `devex setup` runs (you can also use the top-level `devex undo [operation-id]` command).
 
-When undoing a `devex setup` run, DevEx restores global Git `user.name`/`user.email` and removes aliases and pull settings setup created from `system/git.yaml` through the installed `tool-git` plugin (`0.5.0` or newer, without downloading plugins). An alias or pull setting that now has a single different value is kept and reported; one that now has several values stops undo until you review it with `git config --global --get-all <key>`. See [setup undo](/docs/cli-reference/setup#what-changed-and-undo) for the full list of restored items.
+When undoing a `devex setup` run, DevEx restores global Git `user.name`/`user.email` and removes aliases and settings setup created from `system/git.yaml` through the installed `tool-git` plugin (`0.6.0` or newer, without downloading plugins). An alias or setting that now has a single different value is kept and reported; one that now has several values stops undo until you review it with `git config --global --get-all <key>`. See [setup undo](/docs/cli-reference/setup#what-changed-and-undo) for the full list of restored items.
 
 ```bash
 devex config undo <subcommand> [flags]

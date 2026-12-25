@@ -120,10 +120,13 @@ aliases:
   ci: commit
   st: status
 settings:
-  pull:
-    rebase: true
-    fast_forward: false # optional; maps to pull.ff
+  init.defaultBranch: main
+  pull.rebase: true
+  fetch.prune: true
+  url.git@github.com:.insteadOf: https://github.com/
 ```
+
+`settings` is a flat map of Git `section[.subsection].key` entries to single non-empty values (no lists or nested maps). Put `user.name`/`user.email` in top-level `name`/`email` and `alias.*` in `aliases`, and do not put secrets in `settings` (values appear on the setup Confirmation screen and are stored in undo history). Existing global Git values are kept, and `devex undo` removes settings setup added if they are still unchanged.
 
 ### Desktop Environment Configuration
 

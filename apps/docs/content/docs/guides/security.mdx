@@ -336,12 +336,14 @@ devex plugin run tool-git identity set --name="$GIT_NAME" --email="$GIT_EMAIL"
 
 ```yaml
 # ✅ Good: Keep only non-secret defaults in system/git.yaml
+# (settings values show on the setup Confirmation screen and are kept in undo history)
 aliases:
   co: checkout
   st: status
 settings:
-  pull:
-    rebase: true
+  init.defaultBranch: main
+  pull.rebase: true
+  fetch.prune: true
 
 # ❌ Bad: Hardcoded secrets in configuration files
 plugins:

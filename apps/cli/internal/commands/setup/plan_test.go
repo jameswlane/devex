@@ -194,6 +194,32 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 		model.selections.skipDefaultApps = true
 		Expect(model.View()).NotTo(ContainSubstring("Update package lists once"))
 	})
+
+	It("lists missing Git aliases and each configured Git setting sorted on Confirmation", func() {
+		model.settings.Dotfiles.Git = []types.GitConfig{{
+			Aliases: map[string]string{"st": "status"},
+			Settings: types.GitSettings{
+				"url.git@github.com:.insteadOf": "https://github.com/",
+				"core.editor":                   "vim",
+				"credential.helper":             "!gh auth git-credential",
+			},
+		}}
+		view := model.renderInstallPlan()
+		Expect(view).To(ContainSubstring("  • Apply missing Git aliases from system/git.yaml. Existing values are kept.\n"))
+		Expect(view).To(ContainSubstring(
+			"  • Apply missing Git settings from system/git.yaml. Existing values are kept.\n" +
+				"      core.editor = vim\n" +
+				"      credential.helper = !gh auth git-credential\n" +
+				"      url.git@github.com:.insteadOf = https://github.com/\n",
+		))
+
+		model.settings.Dotfiles.Git = []types.GitConfig{{
+			Settings: types.GitSettings{"pull.rebase": "true"},
+		}}
+		settingsOnly := model.renderInstallPlan()
+		Expect(settingsOnly).NotTo(ContainSubstring("Apply missing Git aliases"))
+		Expect(settingsOnly).To(ContainSubstring("  • Apply missing Git settings from system/git.yaml. Existing values are kept.\n      pull.rebase = true\n"))
+	})
 })
 
 var _ = Describe("Consent hook preview", func() {

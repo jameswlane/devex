@@ -261,9 +261,10 @@ aliases:
   ci: "commit"
   st: "status"
 settings:
-  pull:
-    rebase: true
-    fast_forward: false # Optional; maps to pull.ff
+  init.defaultBranch: main
+  pull.rebase: true
+  fetch.prune: true
+  url.git@github.com:.insteadOf: https://github.com/
 ```
 
 ```yaml
@@ -275,8 +276,8 @@ global_theme: "Tokyo Night"
 
 `devex setup` manages global Git configuration through the `tool-git` plugin:
 - **User identity**: Reads and writes global `user.name` and `user.email` via `tool-git identity get` / `identity set` (falling back to `name` and `email` in `system/git.yaml` only when unset)
-- **Aliases and pull settings**: Applies missing `aliases` and `settings.pull` (`pull.rebase`, `pull.ff`) from `system/git.yaml` via `tool-git setup`, keeping existing global values
-- **Guarded undo**: `devex undo` restores previous identity values and removes setup-created aliases and pull settings when their single value still matches what setup wrote, skips keys already removed, preserves a changed single value, and fails if a key now has several values
+- **Aliases and settings**: Applies missing `aliases` and flat `section[.subsection].key` `settings` (single non-empty values, no lists or secrets) from `system/git.yaml` via `tool-git setup`, keeping existing global values. Put `user.name`/`user.email` in `name`/`email` and `alias.*` in `aliases`.
+- **Guarded undo**: `devex undo` restores previous identity values and removes setup-created aliases and settings when their single value still matches what setup wrote, skips keys already removed, preserves a changed single value, and fails if a key now has several values
 
 See [System Configuration](/configuration/system#git) for full details.
 

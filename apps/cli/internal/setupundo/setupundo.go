@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	"github.com/jameswlane/devex/packages/plugin-sdk/vcshost"
 )
@@ -48,7 +49,7 @@ const kreadUnset = "__devex_unset__"
 
 var (
 	gitIdentityKeys = []string{"user.name", "user.email"}
-	gitSetupKey     = regexp.MustCompile(`^(pull\.(rebase|ff)|alias\.[a-zA-Z][a-zA-Z0-9-]*)$`)
+	gitAliasKey     = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*$`)
 	gsettingsName   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$`)
 	gsettingsKey    = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	kconfigFile     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -78,7 +79,7 @@ type Change struct {
 	Group  string `json:"group,omitempty"`
 	Value  string `json:"value,omitempty"`
 	Unset  bool   `json:"unset,omitempty"`
-	// Installed guards removal of aliases and pull settings created by setup.
+	// Installed guards removal of aliases and settings created by setup.
 	Installed string `json:"installed,omitempty"`
 }
 
@@ -199,11 +200,13 @@ func DesktopChanges(ctx context.Context, run Runner, plan [][]string) ([]Change,
 func validate(change Change) error {
 	switch change.Kind {
 	case KindGitConfig:
-		// Setup only creates missing aliases and pull settings. History must
-		// never supply a replacement command for an alias.
+		// Setup only creates missing aliases and configured settings. History
+		// must never supply a replacement value for anything except identity.
 		identity := slices.Contains(gitIdentityKeys, change.Key) && change.Installed == ""
-		removeSetting := change.Unset && change.Value == "" && gitSetupKey.MatchString(change.Key) &&
-			change.Installed != "" && !strings.ContainsAny(change.Installed, "\x00\r\n")
+		alias, isAlias := strings.CutPrefix(change.Key, "alias.")
+		validRemovalKey := (isAlias && gitAliasKey.MatchString(alias)) || (!isAlias && gitsettings.CheckKey(change.Key) == nil)
+		removeSetting := change.Unset && change.Value == "" && validRemovalKey &&
+			gitsettings.CheckValue(change.Key, change.Installed) == nil
 		if !identity && !removeSetting {
 			return fmt.Errorf("git key %q is not undoable", change.Key)
 		}

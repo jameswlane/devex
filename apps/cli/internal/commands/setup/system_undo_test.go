@@ -66,11 +66,20 @@ var _ = Describe("Setup undo record", func() {
 		Expect(os.MkdirAll(filepath.Join(configDir, "system"), 0750)).To(Succeed())
 		raw, err := os.ReadFile(filepath.Join(setupRepoRoot(), "apps/cli/config/system/git.yaml"))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(os.WriteFile(filepath.Join(configDir, "system", "git.yaml"), raw, 0600)).To(Succeed())
+		extraSettings := string(raw) + "  init.defaultBranch: main\n  url.git@github.com:.insteadOf: https://github.com/\n  credential.helper: '!gh auth git-credential'\n"
+		Expect(os.WriteFile(filepath.Join(configDir, "system", "git.yaml"), []byte(extraSettings), 0600)).To(Succeed())
 		model.settings, err = config.LoadConfigDirs(ctx, home, []string{configDir}, config.FileApplicationLoader{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(model.settings.Dotfiles.Git).To(HaveLen(1))
-		Expect(model.renderInstallPlan()).To(ContainSubstring("missing Git aliases and pull settings"))
+		plan := model.renderInstallPlan()
+		Expect(plan).To(And(
+			ContainSubstring("Apply missing Git aliases from system/git.yaml. Existing values are kept."),
+			ContainSubstring("Apply missing Git settings from system/git.yaml. Existing values are kept."),
+			ContainSubstring("credential.helper = !gh auth git-credential"),
+			ContainSubstring("init.defaultBranch = main"),
+			ContainSubstring("pull.rebase = true"),
+			ContainSubstring("url.git@github.com:.insteadOf = https://github.com/"),
+		))
 		model.beginSystemUndo()
 		_, err = managed.Apply(bashrc, []string{"export CLICOLOR=1"})
 		Expect(err).NotTo(HaveOccurred())
@@ -79,7 +88,9 @@ var _ = Describe("Setup undo record", func() {
 		configured, err := os.ReadFile(global)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(configured)).To(And(ContainSubstring("co = commit-old"), ContainSubstring("br = branch"),
-			ContainSubstring("ci = commit"), ContainSubstring("st = status"), ContainSubstring("rebase = true")))
+			ContainSubstring("ci = commit"), ContainSubstring("st = status"), ContainSubstring("rebase = true"),
+			ContainSubstring("defaultBranch = main"), ContainSubstring(`[url "git@github.com:"]`),
+			ContainSubstring("insteadOf = https://github.com/"), ContainSubstring("helper = !gh auth git-credential")))
 		model.finishSystemUndo()
 
 		var undoLine string
@@ -92,6 +103,7 @@ var _ = Describe("Setup undo record", func() {
 
 		// Later edits to both Git and DevEx configuration must survive undo.
 		Expect(exec.CommandContext(ctx, "git", "config", "--global", "alias.st", "status --short").Run()).To(Succeed())
+		Expect(exec.CommandContext(ctx, "git", "config", "--global", "init.defaultBranch", "develop").Run()).To(Succeed())
 		configFile := filepath.Join(devexpaths.ForHome(home).Config, "config", "applications.yaml")
 		Expect(os.WriteFile(configFile, []byte("later-user-edit\n"), 0o600)).To(Succeed())
 
@@ -102,8 +114,13 @@ var _ = Describe("Setup undo record", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(restored)).To(ContainSubstring("co = commit-old"))
 		Expect(string(restored)).To(ContainSubstring("st = status --short"))
-		Expect(string(restored)).NotTo(MatchRegexp(`(?m)^\s*(br|ci|rebase)\s*=`))
-		Expect(result.Message).To(Equal("Restored 7 setup changes\nPreserved global Git alias.st because it changed after setup"))
+		Expect(string(restored)).To(ContainSubstring("defaultBranch = develop"))
+		Expect(string(restored)).NotTo(MatchRegexp(`(?m)^\s*(br|ci|rebase|insteadOf|helper)\s*=`))
+		Expect(result.Message).To(And(
+			ContainSubstring("Restored 10 setup changes"),
+			ContainSubstring("Preserved global Git init.defaultBranch because it changed after setup"),
+			ContainSubstring("Preserved global Git alias.st because it changed after setup"),
+		))
 
 		data, err := os.ReadFile(bashrc)
 		Expect(err).NotTo(HaveOccurred())
@@ -126,6 +143,16 @@ var _ = Describe("Setup undo record", func() {
 		Expect(retry.handleGitConfiguration(ctx, plugins)).To(Succeed())
 		Expect(retry.systemUndo.changes).To(BeEmpty())
 		Expect(gitplugin.ReadIdentity(ctx)).To(Equal(gitplugin.Identity{Name: "Dynamic", Email: "d@example.com", NameSet: true, EmailSet: true}))
+
+		// Setup applies only the settings Confirmation listed, so a plugins.yaml
+		// block must not fill in for a git.yaml without settings.
+		plugins.SetPluginSettings(map[string]map[string]any{"tool-git": {"settings": map[string]any{"core.pager": "unlisted"}}})
+		unlisted := SetupModel{settings: config.CrossPlatformSettings{HomeDir: home}}
+		unlisted.settings.Dotfiles.Git = []types.GitConfig{{Aliases: map[string]string{"sw": "switch"}}}
+		Expect(unlisted.handleGitConfiguration(ctx, plugins)).To(Succeed())
+		configured, err = os.ReadFile(global)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(configured)).To(And(ContainSubstring("sw = switch"), Not(ContainSubstring("unlisted"))))
 	})
 
 	It("reports unavailable and outdated providers without running an old command", func(ctx SpecContext) {
@@ -140,17 +167,17 @@ var _ = Describe("Setup undo record", func() {
 		Expect(status.CheckFileIntegrity(ctx, app)).To(ContainElement(ContainSubstring("tool-git is not installed")))
 		stub := `#!/bin/sh
 if [ "$1" = "--plugin-info" ]; then
- echo '{"api_version":2,"name":"tool-git","version":"0.4.1","commands":[{"name":"setup"}]}'
+ echo '{"api_version":2,"name":"tool-git","version":"0.5.0","commands":[{"name":"setup"}]}'
 else
  exit 1
 fi
 `
 		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-tool-git"), []byte(stub), 0700)).To(Succeed())
-		Expect(status.RunHealthCheck(ctx, app)).To(ContainSubstring("older than the required 0.5.0"))
+		Expect(status.RunHealthCheck(ctx, app)).To(ContainSubstring("older than the required 0.6.0"))
 		plugins, err := bootstrap.NewPluginBootstrap(true)
 		Expect(err).NotTo(HaveOccurred())
 		model := SetupModel{git: GitConfiguration{gitFullName: "User"}}
-		Expect(model.handleGitConfiguration(ctx, plugins)).To(MatchError(ContainSubstring("older than the required 0.5.0")))
+		Expect(model.handleGitConfiguration(ctx, plugins)).To(MatchError(ContainSubstring("older than the required 0.6.0")))
 	})
 
 	It("records nothing when setup changed no system settings or files", func() {

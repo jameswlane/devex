@@ -68,7 +68,7 @@ func NewGitPlugin() *GitPlugin {
 			{
 				Name:        "setup",
 				Description: "Configure Git via setup protocol",
-				Usage:       "Apply Git identity, aliases and pull settings; --defaults also applies missing recommended settings",
+				Usage:       "Apply Git identity, aliases and settings; --defaults also applies missing recommended settings",
 				Flags: map[string]string{
 					"defaults": "Apply recommended global settings without overwriting existing values",
 				},

@@ -127,7 +127,7 @@ the npm change still succeeds and the plugin prints a warning asking you to run
 
 ## Git
 
-The `tool-git` plugin owns global Git identity, aliases, pull settings, global
+The `tool-git` plugin owns global Git identity, aliases, Git settings, global
 excludes inspection, and optional Linux SSH key setup. Inspect its `item` and
 `settings` schemas with `devex plugin schema tool-git`.
 
@@ -142,18 +142,22 @@ plugins:
       ci: commit
       st: status
     settings:
-      pull:
-        rebase: true
-        fast_forward: false
+      init.defaultBranch: main
+      pull.rebase: true
+      fetch.prune: true
+      url.git@github.com:.insteadOf: https://github.com/
 ```
 
 DevEx merges this block into operational `tool-git` requests (including
 `devex plugin run tool-git ...`), excluding `schema` requests. A top-level key
-the request already carries wins: a typed flag, or the identity and the
-`system/git.yaml` aliases and pull settings that `devex setup` sends. `devex setup`
+the request already carries wins: a typed flag, or the identity, aliases, and
+settings from `system/git.yaml` that `devex setup` sends. `devex setup`
 loads shared Git defaults from [`system/git.yaml`](/configuration/system#git)
-and applies only missing aliases and pull settings (`pull.rebase`, `pull.ff`),
-keeping existing global values.
+and applies only missing aliases and settings, keeping existing global values.
+Each `settings` key must follow `section[.subsection].key` with a single
+non-empty value (no lists); put `user.name`/`user.email` in `name`/`email`,
+`alias.*` in `aliases`, and never put secrets in `settings` (values appear on
+Confirmation and in undo history).
 
 ## Git hosts
 
