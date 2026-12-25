@@ -573,24 +573,14 @@ func importInitConfiguration(file string, settings config.CrossPlatformSettings,
 	if err := clearImportedSections(configDir, imported); err != nil {
 		return fmt.Errorf("failed to replace shipped configuration: %w", err)
 	}
-	if content, ok := imported["applications"]; ok {
-		if err := importApplications(content, configDir); err != nil {
-			return fmt.Errorf("failed to import applications: %w", err)
+	// The writer validation used, so import cannot fail on input it accepted.
+	for _, section := range []string{"applications", "environment", "system", "desktop"} {
+		content, ok := imported[section]
+		if !ok {
+			continue
 		}
-	}
-	if content, ok := imported["environment"]; ok {
-		if err := importEnvironment(content, configDir); err != nil {
-			return fmt.Errorf("failed to import environment: %w", err)
-		}
-	}
-	if content, ok := imported["system"]; ok {
-		if err := importSystem(content, configDir); err != nil {
-			return fmt.Errorf("failed to import system: %w", err)
-		}
-	}
-	if content, ok := imported["desktop"]; ok {
-		if err := importDesktop(content, configDir); err != nil {
-			return fmt.Errorf("failed to import desktop: %w", err)
+		if err := writeImportedConfiguration(configDir, section, content); err != nil {
+			return fmt.Errorf("failed to import %s: %w", section, err)
 		}
 	}
 
@@ -612,12 +602,16 @@ func clearImportedSections(configDir string, imported map[string]interface{}) er
 			"fonts":                 "fonts",
 			"shell":                 "shell",
 		} {
-			if _, exists := environment[key]; exists {
+			// A shell name is a preference, not a replacement for the shell files.
+			if _, list := environment[key].([]interface{}); list {
 				stale = append(stale, filepath.Join(configDir, "environments", directory))
 			}
 		}
 	}
 	if desktop, ok := imported["desktop"].(map[string]interface{}); ok {
+		if environments, wrapped := desktop["desktop_environments"].(map[string]interface{}); wrapped {
+			desktop = environments
+		}
 		for name := range desktop {
 			if directory := configurationPathPart(name); directory != "" {
 				stale = append(stale, filepath.Join(configDir, "desktop", directory))

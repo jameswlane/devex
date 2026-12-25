@@ -370,6 +370,55 @@ system:
 		Expect(reloaded.GetAllApps()).To(HaveLen(len(loaded.GetAllApps())))
 	})
 
+	It("imports a shell name as a preference and keeps custom shell files", func() {
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		initCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		initCmd.SetArgs([]string{"--profile", "backend", "--interactive=false"})
+		Expect(initCmd.Execute()).To(Succeed())
+
+		shellFile := filepath.Join(settings.GetConfigDir(), "environments", "shell", "my-shell.yaml")
+		Expect(os.MkdirAll(filepath.Dir(shellFile), 0750)).To(Succeed())
+		custom := []byte("name: my-shell\ndescription: Custom shell\ncategory: Shell\n" +
+			"install:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [zsh]\n")
+		Expect(os.WriteFile(shellFile, custom, 0600)).To(Succeed())
+
+		importPath := filepath.Join(homeDir, "shell.yaml")
+		Expect(os.WriteFile(importPath, []byte("environment:\n  shell: zsh\n"), 0600)).To(Succeed())
+		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		importCmd.SetArgs([]string{"--force", "--import", importPath})
+		Expect(importCmd.Execute()).To(Succeed())
+
+		Expect(os.ReadFile(shellFile)).To(Equal(custom))
+		metadata, err := os.ReadFile(filepath.Join(settings.GetConfigDir(), "devex.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		var saved struct {
+			Environment struct {
+				Shell string `yaml:"shell"`
+			} `yaml:"environment"`
+		}
+		Expect(yaml.Unmarshal(metadata, &saved)).To(Succeed())
+		Expect(saved.Environment.Shell).To(Equal("zsh"))
+	})
+
+	It("imports desktop settings wrapped in desktop_environments", func() {
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		importPath := filepath.Join(homeDir, "desktop.yaml")
+		content := `desktop:
+  desktop_environments:
+    gnome:
+      themes:
+        - name: Wrapped
+`
+		Expect(os.WriteFile(importPath, []byte(content), 0600)).To(Succeed())
+		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		importCmd.SetArgs([]string{"--import", importPath})
+		Expect(importCmd.Execute()).To(Succeed())
+
+		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loaded.DesktopEnvironments.GNOME.Themes).To(ConsistOf(HaveField("Name", "Wrapped")))
+	})
+
 	It("preserves an application override that differs from a language of the same name", func() {
 		settings := config.CrossPlatformSettings{HomeDir: homeDir}
 		initCmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
