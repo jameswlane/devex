@@ -45,8 +45,11 @@ var _ = Describe("Provider requirements of template app steps", func() {
 		planner := templates.TemplatePlanner{
 			Manager:     templates.NewTemplateManager(GinkgoT().TempDir()),
 			AppResolver: dockerTestAppResolver(),
-			AppBinary: func(name string) string {
-				return map[string]string{"Docker": "docker", "mise": "mise"}[name]
+			AppBinaries: func(name, _ string) []string {
+				if bin := (map[string]string{"Docker": "docker", "mise": "mise"})[name]; bin != "" {
+					return []string{bin}
+				}
+				return nil
 			},
 			System:   map[string]string{"os": goos},
 			LookPath: lookPath,
@@ -414,8 +417,11 @@ lifecycle:
 			planner := templates.TemplatePlanner{
 				Manager:     templates.NewTemplateManager(GinkgoT().TempDir()),
 				AppResolver: resolver,
-				AppBinary: func(name string) string {
-					return map[string]string{"Docker": "docker", "mise": "mise", "curl": "curl"}[name]
+				AppBinaries: func(name, _ string) []string {
+					if bin := (map[string]string{"Docker": "docker", "mise": "mise", "curl": "curl"})[name]; bin != "" {
+						return []string{bin}
+					}
+					return nil
 				},
 				System:   map[string]string{"os": goos},
 				LookPath: lookPath,

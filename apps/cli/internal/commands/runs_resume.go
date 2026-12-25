@@ -127,7 +127,10 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 		if err != nil {
 			return err
 		}
-		runtime := templateexec.NewExecutionRuntime(store, executor)
+		runtime, err := newTemplateRuntime(store, executor, settings)
+		if err != nil {
+			return err
+		}
 		result, err := runtime.Execute(cmd.Context(), *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), ResumeRunID: run.ID, Source: source, PluginSettings: settings.Plugins})
 		reportContinuedFailures(cmd.ErrOrStderr(), result)
 		if result != nil {

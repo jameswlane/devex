@@ -5,6 +5,8 @@ role: system-packages
 default: false
 desktop_environments:
   - all
+verify:
+  binary: bwrap
 install:
   - provider: apt
     platforms: [debian, ubuntu]

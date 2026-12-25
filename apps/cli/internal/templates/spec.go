@@ -100,6 +100,9 @@ type TemplateAppAction struct {
 	Args      []string         `yaml:"args,omitempty"`
 	App       *types.AppConfig `yaml:"definition,omitempty"`
 	Metadata  map[string]any   `yaml:"metadata,omitempty"`
+	// CatalogArgs marks args copied from the app's own install entry, not
+	// written in the template. See PlannedStep.CatalogArgs.
+	CatalogArgs bool `yaml:"-"`
 }
 
 type TemplatePluginAction struct {
@@ -624,38 +627,7 @@ func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error
 			}
 			continue
 		}
-		installCmd := opt.InstallCommand()
-		var packages, options []string
-		if opt.Provider != types.InstallMethodPlugin && len(opt.Packages()) > 0 {
-			packages = opt.Packages()
-			options = opt.Flags()
-			installCmd = ""
-		}
-		apps = append(apps, types.AppConfig{
-			BaseConfig: types.BaseConfig{
-				Name:        cross.Name,
-				Description: cross.Description,
-				Category:    cross.Category,
-			},
-			Default:            cross.Default,
-			Channel:            opt.OptionID(),
-			InstallMethod:      opt.Provider,
-			InstallCommand:     installCmd,
-			InstallScope:       opt.Scope,
-			SelfUpdating:       opt.SelfUpdating,
-			Packages:           packages,
-			Options:            options,
-			UninstallCommand:   opt.UninstallCommand(),
-			Dependencies:       opt.DependsOn,
-			PreInstall:         opt.Hooks.PreInstall,
-			PostInstall:        opt.Hooks.PostInstall,
-			ConfigFiles:        opt.ConfigFiles,
-			Themes:             opt.Themes,
-			ProviderConfig:     opt.Config,
-			CleanupFiles:       opt.CleanupFiles(),
-			Conflicts:          cross.Conflicts,
-			SystemRequirements: opt.SystemRequirements,
-		})
+		apps = append(apps, cross.ToLegacyAppConfig())
 	}
 	return apps, nil
 }
@@ -753,6 +725,9 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 				Command:   "install",
 				Args:      args,
 				App:       &appCopy,
+				// `docker run <image>` has to lose its command words before the
+				// provider sees it, as it does for a catalog ref.
+				CatalogArgs: providers.Policy(app.InstallMethod).Verb != "",
 			},
 		})
 	}

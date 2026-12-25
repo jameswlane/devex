@@ -834,6 +834,20 @@ func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig ma
 	return len(resp.MissingItems()) == 0, nil
 }
 
+// PackageInstallRequest resolves a catalog install command, or packages with
+// options, to the install request its provider receives: a manager command such
+// as `docker run` is stripped and the options are attached to each item.
+func PackageInstallRequest(method, command string, packages, options []string) (sdk.Request, error) {
+	request, err := types.ResolvePackageInstall(method, command, packages, options)
+	if err != nil {
+		return sdk.Request{}, err
+	}
+	if len(request.Packages) == 0 {
+		return sdk.Request{}, fmt.Errorf("no packages specified")
+	}
+	return buildPackageRequest(sdk.CommandInstall, request.Packages, request.Options)
+}
+
 // buildPackageRequest constructs a single v2 Request carrying one PackagesItem per package.
 func buildPackageRequest(command string, packages, options []string) (sdk.Request, error) {
 	req := sdk.NewRequest(command)
@@ -951,14 +965,7 @@ func (p *PluginBasedInstaller) InstallPackages(ctx context.Context, command stri
 	if p.pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap not initialized")
 	}
-	request, err := types.ResolvePackageInstall(p.method, command, packages, options)
-	if err != nil {
-		return err
-	}
-	if len(request.Packages) == 0 {
-		return fmt.Errorf("no packages specified")
-	}
-	req, err := buildPackageRequest(sdk.CommandInstall, request.Packages, request.Options)
+	req, err := PackageInstallRequest(p.method, command, packages, options)
 	if err != nil {
 		return err
 	}
@@ -1156,71 +1163,80 @@ func InstallCrossPlatformApp(ctx context.Context, app types.CrossPlatformApp, se
 	return InstallApp(ctx, appConfig, settings, repo)
 }
 
-// InstallApp installs a single application
-func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossPlatformSettings, repo types.Repository) (result error) {
-	ctx, finishAudit := state.BeginApplication(ctx, app.Name, "plain", app)
-	defer func() { finishAudit(result) }()
-	log.Info("Installing app", "app", app.Name)
+// AppLifecycleOptions configures the shared application installation lifecycle
+// executed by RunAppLifecycle.
+type AppLifecycleOptions struct {
+	// BeforeHooks, when non-nil, runs after system requirements pass and before
+	// pre-install hooks (for example to validate provider policy).
+	BeforeHooks func(context.Context) error
+	// RunHooks executes pre-install and post-install hook lists.
+	RunHooks func(ctx context.Context, hooks []types.InstallCommand) error
+	// Install executes the package, plugin, or script install stage after
+	// pre-install hooks and before config_files and post-install hooks.
+	Install func(ctx context.Context) error
+	// WrapPreInstallError, WrapInstallError, and WrapPostInstallError format
+	// errors returned by their respective stages. When nil, the error is
+	// returned unchanged.
+	WrapPreInstallError  func(error) error
+	WrapInstallError     func(error) error
+	WrapPostInstallError func(error) error
+}
 
-	orgPolicy, err := security.LoadOrgPolicy(settings.HomeDir)
-	if err != nil {
-		return err
+// ScriptInstallCommand returns the shell command for a provider: script app,
+// falling back to space-joined Packages when InstallCommand is empty.
+func ScriptInstallCommand(app types.AppConfig) (string, error) {
+	command := app.InstallCommand
+	if command == "" {
+		// The packages form runs its joined packages, as in the TUI.
+		command = strings.Join(app.Packages, " ")
 	}
-	if err := orgPolicy.CheckAppConfig(ctx, app); err != nil {
-		return err
+	if strings.TrimSpace(command) == "" {
+		return "", fmt.Errorf("script option for %s has no command", app.Name)
 	}
-	if err := orgPolicy.CheckApproval(ctx); err != nil {
-		return err
-	}
-	if orgPolicy != nil {
-		fmt.Fprintf(os.Stderr, "Applying organization policy %s %s (%s)\n", orgPolicy.DisplayName(), orgPolicy.Version, orgPolicy.Source)
-	}
+	return command, nil
+}
 
+// RunAppLifecycle runs the shared application installation sequence:
+// system requirements -> BeforeHooks -> pre-install hooks -> install ->
+// config_files -> post-install hooks, recording each stage with state.AuditStep.
+func RunAppLifecycle(ctx context.Context, app types.AppConfig, opts AppLifecycleOptions) error {
 	if err := system.CheckApplicationRequirements(ctx, app.Name, app.SystemRequirements, nil); err != nil {
 		return err
 	}
-
-	// Establish the provider's safety requirements before executing any hooks.
-	if app.InstallMethod != "" && !providers.Policy(app.InstallMethod).Known {
-		return providers.MissingPolicyError(app.InstallMethod)
+	if opts.BeforeHooks != nil {
+		if err := opts.BeforeHooks(ctx); err != nil {
+			return err
+		}
 	}
-	// Resolve the same configured policy used by the interactive installer.
-	validator, err := settings.GetCommandValidator()
-	if err != nil {
-		return err
-	}
-	policy := utils.InstallHookPolicy{Validator: validator, AppName: app.Name}
 
 	// Execute pre-install commands
-	if err := state.AuditStep(ctx, "pre-install", len(app.PreInstall) > 0, func() error { return runInstallCommands(ctx, app.PreInstall, policy) }); err != nil {
-		return fmt.Errorf("failed to execute pre-install commands: %w", err)
+	if err := state.AuditStep(ctx, "pre-install", len(app.PreInstall) > 0, func() error {
+		if len(app.PreInstall) == 0 {
+			return nil
+		}
+		return opts.RunHooks(ctx, app.PreInstall)
+	}); err != nil {
+		if opts.WrapPreInstallError != nil {
+			return opts.WrapPreInstallError(err)
+		}
+		return err
 	}
+	installCtx := ctx
 	if len(app.PreInstall) > 0 {
-		ctx = withPreInstallHooks(ctx)
+		installCtx = withPreInstallHooks(ctx)
 	}
 
 	// Execute the actual install command
 	if err := state.AuditStep(ctx, "install", true, func() error {
-		if PackagesInstalled(ctx, app.Name) {
-			log.Info("Packages were installed in the batch transaction", "app", app.Name)
+		if opts.Install == nil {
 			return nil
 		}
-		// A script option's command runs in the CLI's own shell, as in the
-		// TUI installer; no package-manager-script plugin exists.
-		if app.InstallMethod == "script" {
-			command := app.InstallCommand
-			if command == "" {
-				// The packages form runs its joined packages, as in the TUI.
-				command = strings.Join(app.Packages, " ")
-			}
-			if strings.TrimSpace(command) == "" {
-				return fmt.Errorf("script option for %s has no command", app.Name)
-			}
-			return runInstallCommands(ctx, []types.InstallCommand{{Shell: command}}, policy)
-		}
-		return executeInstallCommand(ctx, app, repo)
+		return opts.Install(installCtx)
 	}); err != nil {
-		return fmt.Errorf("failed to execute install command: %w", err)
+		if opts.WrapInstallError != nil {
+			return opts.WrapInstallError(err)
+		}
+		return err
 	}
 
 	// Shared lifecycle stage: package install -> config_files -> post-install hooks.
@@ -1246,8 +1262,86 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 	}
 
 	// Execute post-install commands
-	if err := state.AuditStep(ctx, "post-install", len(app.PostInstall) > 0, func() error { return runInstallCommands(ctx, app.PostInstall, policy) }); err != nil {
-		return fmt.Errorf("failed to execute post-install commands: %w", err)
+	if err := state.AuditStep(ctx, "post-install", len(app.PostInstall) > 0, func() error {
+		if len(app.PostInstall) == 0 {
+			return nil
+		}
+		return opts.RunHooks(ctx, app.PostInstall)
+	}); err != nil {
+		if opts.WrapPostInstallError != nil {
+			return opts.WrapPostInstallError(err)
+		}
+		return err
+	}
+
+	return nil
+}
+
+// InstallApp installs a single application
+func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossPlatformSettings, repo types.Repository) (result error) {
+	ctx, finishAudit := state.BeginApplication(ctx, app.Name, "plain", app)
+	defer func() { finishAudit(result) }()
+	log.Info("Installing app", "app", app.Name)
+
+	orgPolicy, err := security.LoadOrgPolicy(settings.HomeDir)
+	if err != nil {
+		return err
+	}
+	if err := orgPolicy.CheckAppConfig(ctx, app); err != nil {
+		return err
+	}
+	if err := orgPolicy.CheckApproval(ctx); err != nil {
+		return err
+	}
+	if orgPolicy != nil {
+		fmt.Fprintf(os.Stderr, "Applying organization policy %s %s (%s)\n", orgPolicy.DisplayName(), orgPolicy.Version, orgPolicy.Source)
+	}
+
+	var policy utils.InstallHookPolicy
+	if err := RunAppLifecycle(ctx, app, AppLifecycleOptions{
+		BeforeHooks: func(context.Context) error {
+			// Establish the provider's safety requirements before executing any hooks.
+			if app.InstallMethod != "" && !providers.Policy(app.InstallMethod).Known {
+				return providers.MissingPolicyError(app.InstallMethod)
+			}
+			// Resolve the same configured policy used by the interactive installer.
+			validator, err := settings.GetCommandValidator()
+			if err != nil {
+				return err
+			}
+			policy = utils.InstallHookPolicy{Validator: validator, AppName: app.Name}
+			return nil
+		},
+		RunHooks: func(hookCtx context.Context, hooks []types.InstallCommand) error {
+			return runInstallCommands(hookCtx, hooks, policy)
+		},
+		WrapPreInstallError: func(err error) error {
+			return fmt.Errorf("failed to execute pre-install commands: %w", err)
+		},
+		Install: func(installCtx context.Context) error {
+			if PackagesInstalled(installCtx, app.Name) {
+				log.Info("Packages were installed in the batch transaction", "app", app.Name)
+				return nil
+			}
+			// A script option's command runs in the CLI's own shell, as in the
+			// TUI installer; no package-manager-script plugin exists.
+			if app.InstallMethod == "script" {
+				command, cmdErr := ScriptInstallCommand(app)
+				if cmdErr != nil {
+					return cmdErr
+				}
+				return runInstallCommands(installCtx, []types.InstallCommand{{Shell: command}}, policy)
+			}
+			return executeInstallCommand(installCtx, app, repo)
+		},
+		WrapInstallError: func(err error) error {
+			return fmt.Errorf("failed to execute install command: %w", err)
+		},
+		WrapPostInstallError: func(err error) error {
+			return fmt.Errorf("failed to execute post-install commands: %w", err)
+		},
+	}); err != nil {
+		return err
 	}
 
 	log.Info("App installed successfully", "app", app.Name)

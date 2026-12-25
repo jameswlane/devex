@@ -601,6 +601,9 @@ type PluginStepExecutor struct {
 	Repository     types.Repository
 	PluginExecutor PluginExecutor
 	PluginSettings map[string]map[string]any
+	// CommandValidator checks hook and script commands with the user's
+	// security settings. When nil, the default security level applies.
+	CommandValidator *security.CommandValidator
 }
 
 // HasItemSchema gives planning and execution the same view of installed plugins.
@@ -609,30 +612,53 @@ func (e PluginStepExecutor) HasItemSchema(ctx context.Context, provider string) 
 }
 
 func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
-	if e.PluginExecutor == nil {
-		return nil, fmt.Errorf("plugin executor is required")
-	}
-	if step.Request.Plugin == "" {
-		return nil, fmt.Errorf("plugin request is missing plugin name")
+	isScript := step.App != nil && step.App.InstallMethod == "script"
+	// A plugin-method app installs with its own plugin command, such as
+	// ensure-installed; the planner accepts no other action for it.
+	installs := step.App != nil && (step.Request.Command == sdk.CommandInstall || step.App.InstallMethod == types.InstallMethodPlugin)
+	hookDriven := installs && step.App.IsHookDrivenCurlpipe()
+	skipPlugin := isScript || hookDriven
+
+	if !skipPlugin {
+		if e.PluginExecutor == nil {
+			return nil, fmt.Errorf("plugin executor is required")
+		}
+		if step.Request.Plugin == "" {
+			return nil, fmt.Errorf("plugin request is missing plugin name")
+		}
 	}
 	if step.Request.Command == "" {
 		return nil, fmt.Errorf("step %q is missing a command", step.ID)
 	}
-	structured := templates.IsStructuredCatalogStep(ctx, step, e.HasItemSchema)
-	if structured {
-		if err := templates.ValidateStructuredCatalogStepArgs(step); err != nil {
+
+	var req sdk.Request
+	structured := !skipPlugin && templates.IsStructuredCatalogStep(ctx, step, e.HasItemSchema)
+	if !isScript {
+		if structured {
+			if err := templates.ValidateStructuredCatalogStepArgs(step); err != nil {
+				return nil, err
+			}
+		}
+		var err error
+		req, err = sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
+		if err != nil {
+			return nil, err
+		}
+		// A dry run is the whole template's choice; a step that plans instead of
+		// changing anything would be recorded as done and run its hooks.
+		if req.Options.DryRun {
+			return nil, fmt.Errorf("step %q: --dry-run is not allowed in step args; dry-run the whole command instead", step.ID)
+		}
+	}
+
+	if step.CatalogArgs && step.Request.Command == sdk.CommandInstall && !skipPlugin && !structured && !providers.Policy(step.App.InstallMethod).ScriptDownload {
+		var err error
+		req, err = installers.PackageInstallRequest(step.App.InstallMethod, step.App.InstallCommand, step.App.Packages, step.App.Options)
+		if err != nil {
 			return nil, err
 		}
 	}
-	req, err := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
-	if err != nil {
-		return nil, err
-	}
-	// A dry run is the whole template's choice; a step that plans instead of
-	// changing anything would be recorded as done and run its hooks.
-	if req.Options.DryRun {
-		return nil, fmt.Errorf("step %q: --dry-run is not allowed in step args; dry-run the whole command instead", step.ID)
-	}
+
 	if step.App != nil && step.Request.Command != sdk.CommandUninstall && step.Request.Command != "remove" && step.Request.Command != sdk.CommandIsInstalled && step.Request.Command != "remove-repository" {
 		orgPolicy, policyErr := security.LoadOrgPolicy("")
 		if policyErr != nil {
@@ -642,62 +668,101 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 			return nil, stepDenialError{err}
 		}
 	}
-	if step.App != nil && step.Request.Command == sdk.CommandInstall {
-		provider := strings.TrimPrefix(step.Request.Plugin, providers.PluginPrefix)
-		if extra := installers.ListRefreshSettings(provider, len(step.App.PreInstall) > 0, false); len(extra) > 0 {
-			merged, mergeErr := mergeRequestSettings(req.Settings, extra)
-			if mergeErr != nil {
-				return nil, mergeErr
-			}
-			req.Settings = merged
-		}
-	}
-	if structured {
-		raw, buildErr := installers.BuildProviderItem(step.App.Name, step.App.ProviderConfig)
-		if buildErr != nil {
-			return nil, fmt.Errorf("build %s request item for %s: %w", step.Request.Command, step.App.Name, buildErr)
-		}
-		req.Items = []json.RawMessage{raw}
-		validReq, _, failed, valErr := installers.ValidateProviderRequest(ctx, e.PluginExecutor, step.Request.Plugin, req)
-		if valErr != nil {
-			return nil, valErr
-		}
-		if len(failed) > 0 {
-			for _, res := range failed {
-				return nil, errors.New(res.Error)
+
+	if !skipPlugin {
+		if step.App != nil && step.Request.Command == sdk.CommandInstall {
+			provider := strings.TrimPrefix(step.Request.Plugin, providers.PluginPrefix)
+			if extra := installers.ListRefreshSettings(provider, len(step.App.PreInstall) > 0, false); len(extra) > 0 {
+				merged, mergeErr := mergeRequestSettings(req.Settings, extra)
+				if mergeErr != nil {
+					return nil, mergeErr
+				}
+				req.Settings = merged
 			}
 		}
-		req = validReq
-	}
-	// A plugin-method app installs with its own plugin command, such as
-	// ensure-installed; the planner accepts no other action for it.
-	installs := step.App != nil && (step.Request.Command == sdk.CommandInstall || step.App.InstallMethod == types.InstallMethodPlugin)
-	if installs {
-		if err := executeAppHooks(ctx, step.App.Name, step.App.PreInstall); err != nil {
-			return nil, fmt.Errorf("%s pre-install hook: %w", step.App.Name, err)
+		if structured {
+			raw, buildErr := installers.BuildProviderItem(step.App.Name, step.App.ProviderConfig)
+			if buildErr != nil {
+				return nil, fmt.Errorf("build %s request item for %s: %w", step.Request.Command, step.App.Name, buildErr)
+			}
+			req.Items = []json.RawMessage{raw}
+			validReq, _, failed, valErr := installers.ValidateProviderRequest(ctx, e.PluginExecutor, step.Request.Plugin, req)
+			if valErr != nil {
+				return nil, valErr
+			}
+			if len(failed) > 0 {
+				for _, res := range failed {
+					return nil, errors.New(res.Error)
+				}
+			}
+			req = validReq
 		}
 	}
+
 	opts := PluginExecOptions{
 		Env:        maps.Clone(step.Request.Env),
 		WorkingDir: step.Request.WorkingDir,
 		MinVersion: step.Request.MinPluginVersion,
 	}
-	resp, err := e.PluginExecutor.RunPlugin(ctx, step.Request.Plugin, req, opts)
-	if err != nil {
-		return nil, err
-	}
-	// An is-installed step fails when something is missing, so dependent
-	// steps don't run.
-	if step.Request.Command == sdk.CommandIsInstalled {
-		if missing := resp.MissingItems(); len(missing) > 0 {
-			return nil, fmt.Errorf("%s is-installed: not installed: %s", step.Request.Plugin, strings.Join(missing, ", "))
+
+	switch {
+	case installs:
+		if err := installers.RunAppLifecycle(ctx, *step.App, installers.AppLifecycleOptions{
+			RunHooks: func(hookCtx context.Context, hooks []types.InstallCommand) error {
+				return e.executeAppHooks(hookCtx, step.App.Name, hooks)
+			},
+			WrapPreInstallError: func(err error) error {
+				return fmt.Errorf("%s pre-install hook: %w", step.App.Name, err)
+			},
+			WrapPostInstallError: func(err error) error {
+				return fmt.Errorf("%s post-install hook: %w", step.App.Name, err)
+			},
+			Install: func(installCtx context.Context) error {
+				if hookDriven {
+					log.Info("Executing hook-driven curlpipe installation", "app", step.App.Name)
+					return nil
+				}
+				if isScript {
+					command, cmdErr := installers.ScriptInstallCommand(*step.App)
+					if cmdErr != nil {
+						return cmdErr
+					}
+					return e.executeAppHooks(installCtx, step.App.Name, []types.InstallCommand{{Shell: command}})
+				}
+				if req.Options.Scope == "" && step.App.InstallMethod != types.InstallMethodPlugin {
+					req.Options.Scope = step.App.InstallScope
+				}
+				_, runErr := e.PluginExecutor.RunPlugin(installCtx, step.Request.Plugin, req, opts)
+				return runErr
+			},
+		}); err != nil {
+			return nil, err
+		}
+	case isScript:
+		if step.Request.Command == sdk.CommandUninstall || step.Request.Command == "remove" {
+			if strings.TrimSpace(step.App.UninstallCommand) == "" {
+				return nil, fmt.Errorf("script app %s has no uninstall_command", step.App.Name)
+			}
+			if err := e.executeAppHooks(ctx, step.App.Name, []types.InstallCommand{{Shell: step.App.UninstallCommand}}); err != nil {
+				return nil, err
+			}
+		} else {
+			return nil, fmt.Errorf("script app %s does not support command %q", step.App.Name, step.Request.Command)
+		}
+	default:
+		resp, err := e.PluginExecutor.RunPlugin(ctx, step.Request.Plugin, req, opts)
+		if err != nil {
+			return nil, err
+		}
+		// An is-installed step fails when something is missing, so dependent
+		// steps don't run.
+		if step.Request.Command == sdk.CommandIsInstalled {
+			if missing := resp.MissingItems(); len(missing) > 0 {
+				return nil, fmt.Errorf("%s is-installed: not installed: %s", step.Request.Plugin, strings.Join(missing, ", "))
+			}
 		}
 	}
-	if installs {
-		if err := executeAppHooks(ctx, step.App.Name, step.App.PostInstall); err != nil {
-			return nil, fmt.Errorf("%s post-install hook: %w", step.App.Name, err)
-		}
-	}
+
 	return map[string]any{
 		"plugin":  step.Request.Plugin,
 		"command": step.Request.Command,
@@ -716,9 +781,9 @@ func mergeRequestSettings(existing json.RawMessage, extra map[string]any) (json.
 	return sdk.MarshalSettings(merged)
 }
 
-func executeAppHooks(ctx context.Context, appName string, hooks []types.InstallCommand) error {
+func (e PluginStepExecutor) executeAppHooks(ctx context.Context, appName string, hooks []types.InstallCommand) error {
 	return utils.RunInstallHooks(ctx, hooks, utils.InstallHookRunOptions{
-		Policy: utils.InstallHookPolicy{AppName: appName},
+		Policy: utils.InstallHookPolicy{Validator: e.CommandValidator, AppName: appName},
 		OnShellOutput: func(output string) {
 			fmt.Fprint(os.Stderr, output)
 		},
