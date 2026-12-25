@@ -83,7 +83,9 @@ flag-like values such as `1` or `true` do not blank versions or policy IDs;
 labelled forms such as `token=1` are still redacted. Values identified as
 secrets in the resolved plan are removed from unlabeled error echoes whatever
 their length; in `actor`, `target`, and `tool_version`, plan values shorter than
-six bytes are not matched on their own, for the same reason. The actor follows
+six bytes are not matched on their own, for the same reason. A known secret is
+removed completely, with or without a label, even when it contains a comma,
+semicolon, or space, subject to those length limits. The actor follows
 the SDK invoking-account policy, including `SUDO_USER` when elevated.
 
 ## Failures and cancellation
