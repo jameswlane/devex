@@ -586,30 +586,31 @@ lifecycle:
 	})
 
 	Describe("User Templates", func() {
-		It("should save and load user templates", func() {
-			userTemplate := templates.Template{
-				Metadata: templates.TemplateMetadata{
-					Name:        "custom-test",
-					Version:     "1.0.0",
-					Description: "Custom test template",
-					Category:    "development",
-					Platforms:   []string{"linux"},
-					Difficulty:  "beginner",
-				},
-				Environment: templates.EnvironmentTemplate{
-					Shell:  "bash",
-					Editor: "vim",
-				},
-			}
-
-			// Save the template
-			err := templateManager.SaveTemplate(userTemplate)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Verify file was created
+		It("should load user templates", func() {
 			userTemplatesDir := filepath.Join(devexpaths.ForHome(tempDir).Config, "templates")
+			Expect(os.MkdirAll(userTemplatesDir, 0750)).To(Succeed())
+
 			templateFile := filepath.Join(userTemplatesDir, "custom-test.yaml")
-			Expect(templateFile).To(BeAnExistingFile())
+			Expect(os.WriteFile(templateFile, []byte(`
+metadata:
+  name: custom-test
+  version: 1.0.0
+  description: Custom test template
+  category: development
+  platforms: [linux]
+  difficulty: beginner
+environment:
+  shell: bash
+  editor: vim
+applications:
+  - name: custom-tool
+    description: Custom tool
+    category: development
+    install:
+      - provider: apt
+        apt:
+          packages: [custom-tool]
+`), 0600)).To(Succeed())
 
 			// Load templates and verify our custom template is included
 			templates, err := templateManager.GetAvailableTemplates()
@@ -618,6 +619,9 @@ lifecycle:
 			customTemplate := findTemplate(templates, "custom-test")
 			Expect(customTemplate).ToNot(BeNil())
 			Expect(customTemplate.Metadata.Description).To(Equal("Custom test template"))
+			Expect(customTemplate.Applications).To(HaveLen(1))
+			Expect(customTemplate.Applications[0].InstallMethod).To(Equal("apt"))
+			Expect(customTemplate.Applications[0].Packages).To(Equal([]string{"custom-tool"}))
 		})
 
 		It("should skip canonical template specs in the legacy template loader", func() {
