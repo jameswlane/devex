@@ -259,7 +259,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 
 				err := runShellCmd(plugin, "switch", map[string]any{"shell": "bash"})
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(Not(ContainSubstring("panic")))
+				Expect(err.Error()).To(ContainSubstring("failed to change shell"))
 			})
 		})
 	})
