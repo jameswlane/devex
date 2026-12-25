@@ -68,12 +68,18 @@ type ExecuteOptions struct {
 	PluginSettings map[string]map[string]any
 }
 
+type StepFailure struct {
+	StepID string `json:"step_id"`
+	Error  string `json:"error"`
+}
+
 type ExecutionResult struct {
-	RunID         string
-	DryRun        bool
-	StepsPlanned  int
-	StepsExecuted int
-	Rollback      []RollbackOutcome `json:"rollback,omitempty"`
+	RunID             string
+	DryRun            bool
+	StepsPlanned      int
+	StepsExecuted     int
+	Rollback          []RollbackOutcome `json:"rollback,omitempty"`
+	ContinuedFailures []StepFailure     `json:"continued_failures,omitempty"`
 }
 
 const DefaultLockStaleTimeout = 30 * time.Minute
@@ -226,6 +232,23 @@ func denialText(err error, appName string, sensitive []string) string {
 	return templates.RedactStringWithSensitiveValues(err.Error(), sensitive)
 }
 
+// redactedError hides sensitive answers in a step's error text, which is saved
+// and printed, and keeps the original error for errors.Is and errors.As.
+type redactedError struct {
+	error
+	text string
+}
+
+func (e redactedError) Error() string { return e.text }
+func (e redactedError) Unwrap() error { return e.error }
+
+func redactError(err error, sensitive []string) error {
+	if err == nil {
+		return nil
+	}
+	return redactedError{err, templates.RedactStringWithSensitiveValues(err.Error(), sensitive)}
+}
+
 func stepInherited(step templates.PlannedStep, completed map[string]bool) bool {
 	return step.Idempotent && completed[step.ID]
 }
@@ -353,7 +376,6 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 		recordErr := r.Store.CompleteRun(context.WithoutCancel(ctx), run.ID, status, cause.Error())
 		return errors.Join(cause, recoveryErr, recordErr)
 	}
-	runFailed := false
 	runError := ""
 	var resultMutex sync.Mutex
 	tasks := make([]scheduler.Task, len(plan.Steps))
@@ -368,7 +390,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 			IgnoreFailure: step.OnError == templates.ErrorPolicyContinue,
 			StopOnError:   step.OnError != templates.ErrorPolicyContinue,
 		}
-		tasks[index].Run = func(ctx context.Context) error {
+		runStep := func(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -389,7 +411,8 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 
 			compensation, err := r.prepareCompensation(ctx, step)
 			if err != nil {
-				return err
+				err = redactError(err, plan.SensitiveValues)
+				return errors.Join(err, r.finishStep(ctx, opID, nil, err))
 			}
 			journal := map[string]any{compensationKey: compensation}
 			if err := r.Store.CompleteOperation(ctx, opID, state.OperationStatusRunning, journal, ""); err != nil {
@@ -404,6 +427,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 				if errors.As(err, &denial) {
 					err = errors.New(denialText(denial.error, step.App.Name, plan.SensitiveValues))
 				}
+				err = redactError(err, plan.SensitiveValues)
 			}
 			if outputs == nil {
 				outputs = make(map[string]any)
@@ -420,15 +444,6 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 				if ctx.Err() != nil {
 					return errors.Join(err, ctx.Err())
 				}
-				if step.OnError == templates.ErrorPolicyContinue {
-					resultMutex.Lock()
-					runFailed = true
-					if runError == "" {
-						runError = err.Error()
-					}
-					resultMutex.Unlock()
-					return err
-				}
 				return err
 			}
 
@@ -444,6 +459,21 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 
 			return nil
 		}
+		tasks[index].Run = func(ctx context.Context) error {
+			err := runStep(ctx)
+			if err != nil && step.OnError == templates.ErrorPolicyContinue && ctx.Err() == nil {
+				resultMutex.Lock()
+				if runError == "" {
+					runError = err.Error()
+				}
+				result.ContinuedFailures = append(result.ContinuedFailures, StepFailure{
+					StepID: step.ID,
+					Error:  err.Error(),
+				})
+				resultMutex.Unlock()
+			}
+			return err
+		}
 	}
 	limit := opts.Concurrency
 	if limit == 0 {
@@ -453,14 +483,10 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 		return result, finishFailure(err)
 	}
 
-	runStatus := state.RunStatusSucceeded
-	if runFailed {
-		runStatus = state.RunStatusFailed
-	}
 	if err := ctx.Err(); err != nil {
 		return result, finishFailure(err)
 	}
-	if err := r.Store.CompleteRun(context.WithoutCancel(ctx), run.ID, runStatus, runError); err != nil {
+	if err := r.Store.CompleteRun(context.WithoutCancel(ctx), run.ID, state.RunStatusSucceeded, runError); err != nil {
 		return result, err
 	}
 	return result, nil

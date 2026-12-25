@@ -45,16 +45,21 @@ func (r *ExecutionRuntime) resumeSteps(ctx context.Context, plan templates.Execu
 	if run.Fingerprint != fingerprint {
 		return nil, fmt.Errorf("configuration/plan fingerprint differs from run %s; restore the original configuration and answers or start a new install", id)
 	}
-	if run.Status == state.RunStatusSucceeded {
+	if run.Status == state.RunStatusSucceeded && run.Error == "" {
 		return nil, fmt.Errorf("run %s already succeeded", id)
 	}
 	return CompletedSteps(ctx, r.Store, id)
 }
 
 // CompletedSteps reports, by step ID, whether run id completed that step. A
-// rolled-back step counts as not completed.
+// step that was rolled back, or whose resources were removed since the run
+// started, counts as not completed.
 func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map[string]bool, error) {
 	completed := map[string]bool{}
+	run, err := store.GetRun(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	ops, err := store.ListOperationsByRun(ctx, id)
 	if err != nil {
 		return nil, err
@@ -78,6 +83,26 @@ func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map
 	for _, op := range ops {
 		if isRollback(op) {
 			completed[op.StepID] = false
+		}
+	}
+	// A later attempt records its own copy of an inherited resource, so the
+	// removal of one of this run's resources can be recorded under another run.
+	resources, err := store.ListResourcesByTemplate(ctx, run.TemplateID)
+	if err != nil {
+		return nil, err
+	}
+	identity := func(r state.ManagedResource) [4]string {
+		return [4]string{r.StepID, r.Type, r.Name, r.ExternalID}
+	}
+	own := make(map[[4]string]bool)
+	for _, resource := range resources {
+		if resource.RunID == id {
+			own[identity(resource)] = true
+		}
+	}
+	for _, resource := range resources {
+		if own[identity(resource)] && resource.RemovedAt != nil && resource.RemovedAt.After(run.StartedAt) {
+			completed[resource.StepID] = false
 		}
 	}
 	return completed, nil

@@ -175,6 +175,8 @@ The state store records:
 - `OperationRecord`: each planned step, execution request, status, outputs, timestamps, and error
 - `ManagedResource`: resources created by a run, external IDs, installer/plugin metadata, state, timestamps, and removal metadata
 
+If a step with `on_error: continue` fails and no other step fails, the run is still recorded as `succeeded` with the error saved, so `status`, `maintain`, and `remove` accept an install run recorded this way and `devex runs resume <run-id>` can retry its failed step. Resume also repeats completed steps that don't set `idempotent: true`.
+
 Removal uses recorded resources and removal hints from the state store. If the template file changes after install, `devex remove --template <id> --run <run-id>` still targets resources recorded by the selected install run. When current remove steps are incomplete, DevEx augments or synthesizes remove operations from recorded resources where removal hints exist.
 
 ## Plugin Argument Conventions

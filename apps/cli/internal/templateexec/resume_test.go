@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -168,6 +169,81 @@ var _ = Describe("Resuming persisted runs", func() {
 		Expect(runs).To(HaveLen(1))
 		_, err = runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{ResumeRunID: "legacy"})
 		Expect(err).To(MatchError(ContainSubstring("predates")))
+	})
+	It("resumes a run that succeeded with a continued failure and refuses a cleanly succeeded run", func() {
+		plan.Steps = []templates.PlannedStep{
+			{ID: "safe", Type: templates.StepTypeGroup, Idempotent: true},
+			{ID: "failed", Type: templates.StepTypeGroup, Idempotent: true, OnError: templates.ErrorPolicyContinue},
+			{ID: "pending", Type: templates.StepTypeGroup, Idempotent: true},
+		}
+		_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		firstRun, err := store.GetRun(context.Background(), "first")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(firstRun.Status).To(Equal(state.RunStatusSucceeded))
+		Expect(firstRun.Error).To(Equal("step failed"))
+		Expect(executor.calls).To(Equal([]string{"safe", "failed", "pending"}))
+
+		executor.fail = false
+		executor.calls = nil
+		plan.ID = "second"
+		_, err = runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{ResumeRunID: "first"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.calls).To(Equal([]string{"failed"}))
+		secondRun, err := store.GetRun(context.Background(), "second")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(secondRun.Status).To(Equal(state.RunStatusSucceeded))
+		Expect(secondRun.Error).To(BeEmpty())
+
+		plan.ID = "third"
+		_, err = runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{ResumeRunID: "second"})
+		Expect(err).To(MatchError(ContainSubstring("already succeeded")))
+	})
+	It("runs a completed step again when a later attempt's copy of its resource was removed", func() {
+		ctx := context.Background()
+		plan.Steps = []templates.PlannedStep{
+			{ID: "safe", Type: templates.StepTypeGroup, Idempotent: true, Resources: []templates.ResourceDeclaration{{Type: "file", Name: "safe"}}},
+			{ID: "failed", Type: templates.StepTypeGroup, Idempotent: true, OnError: templates.ErrorPolicyContinue},
+		}
+		_, err := runtime.Execute(ctx, plan, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		executor.fail = false
+		plan.ID = "second"
+		_, err = runtime.Execute(ctx, plan, templateexec.ExecuteOptions{ResumeRunID: "first"})
+		Expect(err).NotTo(HaveOccurred())
+		resources, err := store.ListResourcesByRun(ctx, "second")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resources).To(HaveLen(1))
+		Expect(store.MarkResourceRemoved(ctx, resources[0].ID)).To(Succeed())
+
+		executor.calls = nil
+		plan.ID = "third"
+		_, err = runtime.Execute(ctx, plan, templateexec.ExecuteOptions{ResumeRunID: "first"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.calls).To(Equal([]string{"safe", "failed"}))
+	})
+	It("keeps a completed step when another install's different resource was removed", func() {
+		ctx := context.Background()
+		plan.Steps = []templates.PlannedStep{
+			{ID: "safe", Type: templates.StepTypeGroup, Idempotent: true, Resources: []templates.ResourceDeclaration{{Type: "file", Name: "safe", ExternalID: "/one"}}},
+			{ID: "failed", Type: templates.StepTypeGroup, Idempotent: true, OnError: templates.ErrorPolicyContinue},
+		}
+		_, err := runtime.Execute(ctx, plan, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		other := plan
+		other.ID = "other"
+		other.Steps = slices.Clone(plan.Steps)
+		other.Steps[0].Resources = []templates.ResourceDeclaration{{Type: "file", Name: "safe", ExternalID: "/two"}}
+		_, err = runtime.Execute(ctx, other, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		resources, err := store.ListResourcesByRun(ctx, "other")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resources).To(HaveLen(1))
+		Expect(store.MarkResourceRemoved(ctx, resources[0].ID)).To(Succeed())
+
+		completed, err := templateexec.CompletedSteps(ctx, store, "first")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(completed).To(Equal(map[string]bool{"safe": true, "failed": false}))
 	})
 })
 
