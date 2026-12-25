@@ -110,11 +110,11 @@ func (c configuredPluginSettings) PluginSettings(pluginName string) map[string]a
 }
 
 // CheckOrgPolicy loads the active organization policy and validates a template
-// execution plan, including each app step's definition and the effective plugin
-// settings for every app and plugin step. Only install and maintain plans are
-// checked. Under source rules a real run first installs or updates the plugins
-// the plan uses, so the schemas it reads are the ones the steps will use. Dry
-// runs skip that and the plan approval check.
+// execution plan: each app step's definition, each plugin step's operands and
+// the effective plugin settings for every app and plugin step. Only install and
+// maintain plans are checked. Under source rules a real run first installs or
+// updates the plugins the plan uses, so the schemas it reads are the ones the
+// steps will use. Dry runs skip that and the plan approval check.
 func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExecutor PluginExecutor, opts ExecuteOptions) error {
 	if plan.Action != templates.LifecycleInstall && plan.Action != templates.LifecycleMaintain {
 		return nil
@@ -166,6 +166,12 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 		}
 		if err != nil {
 			addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
+		}
+		// An app step's items were checked with its application above.
+		if step.App == nil {
+			if err := orgPolicy.CheckPluginItems(ctx, step.Request.Plugin, req.Items); err != nil {
+				addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
+			}
 		}
 	}
 	if len(violations) > 0 {

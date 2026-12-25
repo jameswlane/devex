@@ -456,9 +456,9 @@ knows no plugin's field names. A field the plugin doesn't mark is not a source,
 even when it holds a URL, and a `url` or `key` value without a scheme (a
 package name or local file) is not checked. URL schemes and hosts are normalized
 case-insensitively before prefix matching. Sources are checked during planning,
-for every catalog-backed app step and each step's effective plugin settings
-before a lifecycle template starts (dry runs included), and for settings again
-before each plugin request. A template resume (`devex runs resume`) makes
+for every app step, every plugin step's operands and each step's effective
+plugin settings before a lifecycle template starts (dry runs included), and for
+settings again before each plugin request. A template resume (`devex runs resume`) makes
 these checks only for the steps it will run, not for completed
 `idempotent: true` steps it skips. URLs in the
 fields DevEx owns itself (`config_files`, theme files and copy hooks) are

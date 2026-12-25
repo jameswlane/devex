@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -333,6 +334,20 @@ func (p *OrgPolicy) CheckPluginSettings(ctx context.Context, plugin string, sett
 	return p.checkSection(ctx, plugin, sectionSettings, settings)
 }
 
+// CheckPluginItems checks the items of a request sent to plugin against the
+// source rules.
+func (p *OrgPolicy) CheckPluginItems(ctx context.Context, plugin string, items []json.RawMessage) error {
+	if p == nil {
+		return nil
+	}
+	for _, item := range items {
+		if err := p.checkSection(ctx, plugin, sectionItem, item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CheckHook rejects denied shell text and privilege exceeding max_scope.
 func (p *OrgPolicy) CheckHook(shell string, scope sdk.OperationScope) error {
 	if p == nil {
@@ -363,6 +378,8 @@ func (p *OrgPolicy) CheckApp(ctx context.Context, app types.CrossPlatformApp) er
 	return forApplication(app.Name, p.checkOption(ctx, app.SelectedOption()))
 }
 
+// checkAppConfigBase checks app and returns the provider section it checked,
+// which is empty for an inline template step that only has arguments.
 func (p *OrgPolicy) checkAppConfigBase(ctx context.Context, app types.AppConfig) (map[string]any, error) {
 	cfg := app.ProviderConfig
 	if len(cfg) == 0 && app.InstallCommand != "" && app.InstallMethod == types.InstallMethodPlugin {
@@ -405,32 +422,17 @@ func (p *OrgPolicy) CheckAppConfig(ctx context.Context, app types.AppConfig) err
 }
 
 // CheckPlannedApp applies application policy to a planned template app step.
-// It performs all checks CheckAppConfig does, but for a step without a provider
-// section (and not install method "plugin") it checks the planned request
-// instead of splitting InstallCommand with strings.Fields.
+// It is CheckAppConfig, except that a step without a provider section is
+// checked as the request it will send, not one rebuilt from InstallCommand.
 func (p *OrgPolicy) CheckPlannedApp(ctx context.Context, app types.AppConfig, plugin, command string, args []string) error {
 	if p == nil {
 		return nil
 	}
 	cfg, err := p.checkAppConfigBase(ctx, app)
-	if err != nil {
+	if err != nil || len(cfg) > 0 {
 		return err
 	}
-	if len(cfg) == 0 && app.InstallMethod != types.InstallMethodPlugin {
-		if len(args) > 0 {
-			if plugin == "" {
-				plugin = types.InstallPluginName(app.InstallMethod, "")
-			}
-			if command == "" {
-				command = sdk.CommandInstall
-			}
-			return forApplication(app.Name, p.checkRequest(ctx, plugin, command, args))
-		}
-		if app.InstallCommand != "" {
-			return forApplication(app.Name, p.checkRequest(ctx, types.InstallPluginName(app.InstallMethod, ""), sdk.CommandInstall, strings.Fields(app.InstallCommand)))
-		}
-	}
-	return nil
+	return forApplication(app.Name, p.checkRequest(ctx, plugin, command, args))
 }
 
 // checkOption checks the option SelectedOption chose for this platform;
@@ -496,12 +498,7 @@ func (p *OrgPolicy) checkRequest(ctx context.Context, plugin, command string, ar
 	if err := p.checkSection(ctx, plugin, sectionSettings, req.Settings); err != nil {
 		return err
 	}
-	for _, item := range req.Items {
-		if err := p.checkSection(ctx, plugin, sectionItem, item); err != nil {
-			return err
-		}
-	}
-	return nil
+	return p.CheckPluginItems(ctx, plugin, req.Items)
 }
 
 // normalizePolicyURL lowercases the scheme and host of an http(s) URL so policy
