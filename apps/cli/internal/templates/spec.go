@@ -100,6 +100,9 @@ type TemplateAppAction struct {
 	Args      []string         `yaml:"args,omitempty"`
 	App       *types.AppConfig `yaml:"definition,omitempty"`
 	Metadata  map[string]any   `yaml:"metadata,omitempty"`
+	// CatalogArgs marks args copied from the app's own install entry, not
+	// written in the template. See PlannedStep.CatalogArgs.
+	CatalogArgs bool `yaml:"-"`
 }
 
 type TemplatePluginAction struct {
@@ -722,6 +725,9 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 				Command:   "install",
 				Args:      args,
 				App:       &appCopy,
+				// `docker run <image>` has to lose its command words before the
+				// provider sees it, as it does for a catalog ref.
+				CatalogArgs: providers.Policy(app.InstallMethod).Verb != "",
 			},
 		})
 	}

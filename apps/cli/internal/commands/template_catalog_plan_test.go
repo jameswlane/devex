@@ -20,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 // requestRecorder records the requests template steps send to plugins.
@@ -62,12 +63,8 @@ var _ = Describe("Real catalog app refs in template plans on Ubuntu 24.04 amd64 
 		settings = loaded
 	})
 
-	planTemplate := func(content string, present ...string) *templates.ExecutionPlan {
+	planTemplateID := func(idOrPath string, present ...string) *templates.ExecutionPlan {
 		GinkgoHelper()
-		dir := GinkgoT().TempDir()
-		path := filepath.Join(dir, "template.yaml")
-		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
-
 		planner := newTemplatePlanner(templates.NewTemplateManager(homeDir), settings, nil)
 		planner.System = map[string]string{"os": "linux", "arch": "amd64"}
 		planner.LookPath = func(file string) (string, error) {
@@ -76,12 +73,19 @@ var _ = Describe("Real catalog app refs in template plans on Ubuntu 24.04 amd64 
 			}
 			return "", exec.ErrNotFound
 		}
-		plan, err := planner.Plan(context.Background(), path, templates.PlanOptions{
+		plan, err := planner.Plan(context.Background(), idOrPath, templates.PlanOptions{
 			Action:       templates.LifecycleInstall,
 			InputOptions: templates.InputResolverOptions{NonInteractive: true},
 		})
 		Expect(err).NotTo(HaveOccurred())
 		return plan
+	}
+
+	planTemplate := func(content string, present ...string) *templates.ExecutionPlan {
+		GinkgoHelper()
+		path := filepath.Join(GinkgoT().TempDir(), "template.yaml")
+		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+		return planTemplateID(path, present...)
 	}
 
 	stepByID := func(plan *templates.ExecutionPlan, id string) templates.PlannedStep {
@@ -199,6 +203,35 @@ lifecycle:
 		Expect(item.Packages).To(Equal([]string{"redis:7"}))
 		Expect(item.Options).To(HaveKeyWithValue("name", "redis"))
 	})
+
+	DescribeTable("installs a directory template's Docker app with its image and run flags",
+		func(dockerSection string) {
+			dir := filepath.Join(devexpaths.ForHome(homeDir).Config, "templates", "docker-app")
+			Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(dir, "manifest.yaml"), []byte("id: docker-app\nname: Docker App\nversion: 1.0.0\n"), 0o600)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(dir, "applications.yaml"), []byte(`applications:
+  - name: cache
+    description: Cache
+    category: database
+    install:
+      - provider: docker
+        docker:
+`+dockerSection), 0o600)).To(Succeed())
+
+			plan := planTemplateID("docker-app", "docker")
+			executor := &requestRecorder{}
+			_, err := (templateexec.PluginStepExecutor{PluginExecutor: executor}).ExecuteStep(context.Background(), stepByID(plan, "cache"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(executor.requests).To(HaveLen(1))
+			Expect(executor.requests[0].Items).To(HaveLen(1))
+			var item sdk.PackagesItem
+			Expect(json.Unmarshal(executor.requests[0].Items[0], &item)).To(Succeed())
+			Expect(item.Packages).To(Equal([]string{"redis:7"}))
+			Expect(item.Options).To(HaveKeyWithValue("name", "cache"))
+		},
+		Entry("from packages and options", "          packages: [redis:7]\n          options: {flags: [-d, --name=cache]}\n"),
+		Entry("from a docker run command", "          options: {command: docker run -d --name cache redis:7}\n"),
+	)
 
 	It("plans LM Studio with the deb URL on Ubuntu 24.04 amd64", func() {
 		spec := `schema_version: devex.template/v1

@@ -91,9 +91,9 @@ type PlannedStep struct {
 	DependsOn   []string              `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
 	Metadata    map[string]any        `json:"metadata,omitempty" yaml:"metadata,omitempty"`
 	App         *types.AppConfig      `json:"app,omitempty" yaml:"app,omitempty"`
-	// CatalogArgs marks an app ref step whose args come from the catalog entry
-	// rather than the template, so it installs with the request `devex install`
-	// sends for that entry.
+	// CatalogArgs marks an app step whose args come from its catalog or
+	// directory template entry rather than from step args, so it installs with
+	// the request `devex install` sends for that entry.
 	CatalogArgs bool `json:"catalog_args,omitempty" yaml:"catalog_args,omitempty"`
 }
 
@@ -553,6 +553,7 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 	}
 	result.DisplayName = app.Name
 	result.App = app
+	result.CatalogArgs = action.CatalogArgs
 	result.Request = ExecutionRequest{
 		Plugin:   plugin,
 		Command:  command,
