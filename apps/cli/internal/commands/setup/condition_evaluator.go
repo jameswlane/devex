@@ -114,6 +114,22 @@ func (ce *ConditionEvaluator) evaluateSystemCondition(sys *types.SystemCondition
 	return true
 }
 
+// hasValue reports whether an answer was given: a missing answer, an empty
+// string and a selection with nothing picked are all no value.
+func hasValue(value interface{}) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case string:
+		return v != ""
+	case []string:
+		return len(v) > 0
+	case []interface{}:
+		return len(v) > 0
+	}
+	return true
+}
+
 // evaluateVariableCondition evaluates variable-based conditions
 func (ce *ConditionEvaluator) evaluateVariableCondition(condition *types.Condition) (bool, error) {
 	// Get variable value from state
@@ -130,10 +146,10 @@ func (ce *ConditionEvaluator) evaluateVariableCondition(condition *types.Conditi
 	// Evaluate based on operator
 	switch condition.Operator {
 	case types.OperatorExists:
-		return exists && varValue != nil && varValue != "", nil
+		return hasValue(varValue), nil
 
 	case types.OperatorNotExists:
-		return !exists || varValue == nil || varValue == "", nil
+		return !hasValue(varValue), nil
 
 	case types.OperatorEquals:
 		if !exists {

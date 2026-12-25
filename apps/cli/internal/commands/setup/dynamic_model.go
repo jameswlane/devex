@@ -129,6 +129,29 @@ func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 		return m, tea.Quit
 	}
 
+	if step.Type == types.StepTypeQuestion && step.Question != nil && step.Question.Type == types.QuestionTypeText && !m.executing {
+		switch msg.String() {
+		case "ctrl+c":
+			m.quitting = true
+			return m, tea.Quit
+		case "enter":
+			return m.handleEnter(step)
+		case "esc":
+			if step.Navigation.AllowBack {
+				if err := m.executor.PrevStep(); err != nil {
+					m.validationError = err.Error()
+				} else {
+					m.resetCursor()
+				}
+			}
+			return m, nil
+		default:
+			var cmd tea.Cmd
+			m.textInput, cmd = m.textInput.Update(msg)
+			return m, cmd
+		}
+	}
+
 	switch msg.String() {
 	case "ctrl+c", "q":
 		// Only allow quitting on info steps or if not in the middle of an action
@@ -317,6 +340,12 @@ func (m *DynamicSetupModel) resetCursor() {
 	step := m.executor.GetCurrentStep()
 	if step == nil || step.Question == nil {
 		return
+	}
+	if step.Question.Type == types.QuestionTypeText {
+		// Going back to an answered question shows the answer for editing.
+		answer, _ := m.executor.GetAnswer(step.Question.Variable)
+		text, _ := answer.(string)
+		m.textInput.SetValue(text)
 	}
 	options, err := m.executor.LoadOptions(step.Question)
 	if err != nil {
@@ -515,6 +544,8 @@ func (m *DynamicSetupModel) renderNavigationHints(step *types.SetupStep) string 
 	hintStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	var hints []string
 
+	isTextQuestion := step.Type == types.StepTypeQuestion && step.Question != nil && step.Question.Type == types.QuestionTypeText
+
 	switch step.Type {
 	case types.StepTypeQuestion:
 		switch step.Question.Type {
@@ -536,10 +567,18 @@ func (m *DynamicSetupModel) renderNavigationHints(step *types.SetupStep) string 
 	}
 
 	if step.Navigation.AllowBack && !m.executing {
-		hints = append(hints, "b: back")
+		if isTextQuestion {
+			hints = append(hints, "esc: back")
+		} else {
+			hints = append(hints, "b: back")
+		}
 	}
 
-	hints = append(hints, "q: quit")
+	if isTextQuestion {
+		hints = append(hints, "ctrl+c: quit")
+	} else {
+		hints = append(hints, "q: quit")
+	}
 
 	return hintStyle.Render(strings.Join(hints, " • "))
 }
