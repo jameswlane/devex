@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -30,7 +29,7 @@ func (p *ShellPlugin) handleSetup(_ context.Context, cc *sdk.CommandContext, ite
 
 	cc.Progress(targetShell, fmt.Sprintf("Setting up %s configuration...", targetShell), 30)
 
-	homeDir, err := os.UserHomeDir()
+	homeDir, err := userHome()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get home directory: %w", err)
 	}

@@ -710,8 +710,8 @@ func (p *ShellPlugin) handleOhMyZsh(ctx context.Context, cc *sdk.CommandContext,
 	}}, nil
 }
 
-// ohMyZshHome is the invoking user's home, resolved the way DevEx resolves
-// it, so a run under sudo still targets that user's ~/.zshrc.
+// ohMyZshHome resolves the invoking user's home, so describe and dry-run
+// under sudo still inspect that user's ~/.zshrc.
 func ohMyZshHome() (string, error) {
 	dirs, err := devexpaths.Resolve()
 	if err != nil {

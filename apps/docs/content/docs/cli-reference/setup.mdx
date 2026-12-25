@@ -298,6 +298,10 @@ Remove the assignment or point it directly to `~/.oh-my-zsh` before opting in.
 Setup never runs `chsh` or changes the
 login shell as part of this opt-in.
 
+Under `sudo`, the Oh My Zsh step runs as the invoking user (`SUDO_USER`), so
+that user owns the files it creates. Running as root without an invoking user
+sets up root's own home directory.
+
 ### Preview Mode
 
 ```bash
