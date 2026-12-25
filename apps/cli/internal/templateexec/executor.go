@@ -198,6 +198,12 @@ func preparePlugins(ctx context.Context, preparer pluginPreparer, steps []templa
 	}
 }
 
+// stepDenialError is a policy denial found when an app step runs. The step
+// doesn't know the plan's sensitive answers, so Execute redacts it.
+type stepDenialError struct{ error }
+
+func (e stepDenialError) Unwrap() error { return e.error }
+
 // denialText describes a denied app step without showing sensitive answers. A
 // violation quotes the resolved name or source after escaping or normalizing
 // it, so an answer inside it may no longer match its raw value; a plan with
@@ -388,6 +394,10 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 				outputs = map[string]any{"skipped": "already installed"}
 			} else {
 				outputs, err = r.executeStep(ctx, step)
+				var denial stepDenialError
+				if errors.As(err, &denial) {
+					err = errors.New(denialText(denial.error, step.App.Name, plan.SensitiveValues))
+				}
 			}
 			if outputs == nil {
 				outputs = make(map[string]any)
@@ -597,7 +607,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 			return nil, policyErr
 		}
 		if err := orgPolicy.CheckAppConfig(ctx, *step.App); err != nil {
-			return nil, err
+			return nil, stepDenialError{err}
 		}
 	}
 	if step.App != nil && step.Request.Command == sdk.CommandInstall {
