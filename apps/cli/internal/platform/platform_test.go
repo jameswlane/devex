@@ -299,4 +299,37 @@ var _ = Describe("Parent release detection", func() {
 			"", "",
 		),
 	)
+
+	DescribeTable("ReleaseForCodename maps Debian and Ubuntu codenames",
+		func(codename, wantDistro, wantVersion string, wantOK bool) {
+			distro, version, ok := ReleaseForCodename(codename)
+			Expect(ok).To(Equal(wantOK))
+			Expect(distro).To(Equal(wantDistro))
+			Expect(version).To(Equal(wantVersion))
+		},
+		Entry("buster", "buster", "debian", "10", true),
+		Entry("bullseye", "bullseye", "debian", "11", true),
+		Entry("bookworm", "bookworm", "debian", "12", true),
+		Entry("trixie", "trixie", "debian", "13", true),
+		Entry("forky", "forky", "debian", "14", true),
+		Entry("case-insensitive", "Trixie", "debian", "13", true),
+		Entry("jammy", "jammy", "ubuntu", "22.04", true),
+		Entry("noble", "noble", "ubuntu", "24.04", true),
+		Entry("resolute", "resolute", "ubuntu", "26.04", true),
+		Entry("unknown codename", "sid", "", "", false),
+	)
+
+	DescribeTable("IsKnownRelease checks Debian and Ubuntu release numbers",
+		func(distro, version string, want bool) {
+			Expect(IsKnownRelease(distro, version)).To(Equal(want))
+		},
+		Entry("debian 12", "debian", "12", true),
+		Entry("debian 13", "debian", "13", true),
+		Entry("debian unknown", "debian", "99", false),
+		Entry("debian point release not normalized", "debian", "13.8", false),
+		Entry("ubuntu 24.04", "ubuntu", "24.04", true),
+		Entry("ubuntu 26.04", "ubuntu", "26.04", true),
+		Entry("ubuntu unknown", "ubuntu", "99.04", false),
+		Entry("other distro", "fedora", "42", false),
+	)
 })

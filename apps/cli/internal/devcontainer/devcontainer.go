@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -126,6 +125,7 @@ func Generate(apps []types.CrossPlatformApp, options Options) (Result, error) {
 	result := Result{Included: []string{}, Skipped: []Skipped{}, AptPackages: []string{}, Features: []string{}}
 	featureSet := map[string]bool{}
 	packageSet := map[string]bool{}
+	target := ImagePlatform(options.Image)
 	for _, app := range apps {
 		key := strings.ToLower(app.Name)
 		if feature, ok := features[key]; ok {
@@ -133,14 +133,8 @@ func Generate(apps []types.CrossPlatformApp, options Options) (Result, error) {
 			result.Included = append(result.Included, app.Name)
 			continue
 		}
-		linux, _ := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
-			OS:               "linux",
-			Distribution:     "ubuntu",
-			DistributionLike: []string{"debian"},
-			Version:          "24.04",
-			Architecture:     types.CatalogArch(),
-		})
-		if reason := skipReason(app, linux); reason != "" {
+		linux, _ := selectOption(app, target)
+		if reason := skipReason(app, linux, options.Image); reason != "" {
 			result.Skipped = append(result.Skipped, Skipped{App: app.Name, Reason: reason})
 			continue
 		}
@@ -185,7 +179,7 @@ func Generate(apps []types.CrossPlatformApp, options Options) (Result, error) {
 	return result, nil
 }
 
-func skipReason(app types.CrossPlatformApp, linux types.InstallOption) string {
+func skipReason(app types.CrossPlatformApp, linux types.InstallOption, image string) string {
 	if desktopApps[strings.ToLower(app.Name)] {
 		return "desktop application"
 	}
@@ -197,6 +191,11 @@ func skipReason(app types.CrossPlatformApp, linux types.InstallOption) string {
 	method := strings.ToLower(linux.Provider)
 	switch {
 	case method == "":
+		for _, opt := range app.Install {
+			if opt.AppliesToOS("linux") {
+				return fmt.Sprintf("no install option matches base image %s; add it to the Dockerfile yourself", image)
+			}
+		}
 		return "no Linux install definition"
 	case providers.Policy(method).ContainerExclusion != "":
 		return providers.Policy(method).ContainerExclusion

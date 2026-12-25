@@ -32,6 +32,48 @@ var ubuntuCodenameReleases = map[string]string{
 	"tenacious": "27.04",
 }
 
+var debianCodenameReleases = map[string]string{
+	"buster":   "10",
+	"bullseye": "11",
+	"bookworm": "12",
+	"trixie":   "13",
+	"forky":    "14",
+}
+
+// ReleaseForCodename maps a Debian or Ubuntu release codename to its
+// distribution ("debian" or "ubuntu") and version ("13", "24.04").
+func ReleaseForCodename(codename string) (distribution, version string, ok bool) {
+	key := strings.ToLower(strings.TrimSpace(codename))
+	if v, found := debianCodenameReleases[key]; found {
+		return "debian", v, true
+	}
+	if v, found := ubuntuCodenameReleases[key]; found {
+		return "ubuntu", v, true
+	}
+	return "", "", false
+}
+
+// IsKnownRelease reports whether version is a known release number for
+// distribution ("debian" major version such as "13", or "ubuntu" YY.MM such as
+// "24.04").
+func IsKnownRelease(distribution, version string) bool {
+	var releases map[string]string
+	switch strings.ToLower(strings.TrimSpace(distribution)) {
+	case "debian":
+		releases = debianCodenameReleases
+	case "ubuntu":
+		releases = ubuntuCodenameReleases
+	default:
+		return false
+	}
+	for _, v := range releases {
+		if v == version {
+			return true
+		}
+	}
+	return false
+}
+
 func (pd *PlatformDetector) detectUbuntuRelease() string {
 	if pd.runtime.GOOS() != "linux" {
 		return ""

@@ -52,9 +52,15 @@ host (desktop apps, flatpak and snap packages, apt packages from third-party
 repositories, applications with setup hooks) are left out and listed with the
 reason, so you can add them yourself.
 
-Any base image must be Debian or Ubuntu based. The Dockerfile switches to
-root for the apt layer and creates the --remote-user (default vscode) at
-build time if the image does not already have that user.
+Any base image must be Debian or Ubuntu based. DevEx reads the distribution
+and release from the --image name (such as debian:13 or node:24-trixie) to
+pick each application's install option. When an image name does not identify
+the distribution (such as ghcr.io/acme/dev:1), DevEx only uses options that
+work on both Debian and Ubuntu; applications whose options do not match the
+image are skipped with "no install option matches base image <image>; add it
+to the Dockerfile yourself". The Dockerfile switches to root for the apt
+layer and creates the --remote-user (default vscode) at build time if the
+image does not already have that user.
 
 Nothing is mounted from the host: no SSH keys, credentials or home
 directory. Existing files are never overwritten without --force.`,
