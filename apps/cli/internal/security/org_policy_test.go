@@ -108,6 +108,20 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckPlugin("unrelated")).To(MatchError(ContainSubstring("plugins.allow")))
 		})
 
+		It("names the application whose install method, plugin or source is denied", func() {
+			app := types.CrossPlatformApp{Name: "bat", Install: []types.InstallOption{{Provider: "apt", ConfigFiles: []types.ConfigFile{{Source: "https://evil.example/batrc", Destination: "~/.batrc"}}}}}
+			for rule, policy := range map[string]*OrgPolicy{
+				`"apt" for application "bat" by install_methods.deny`:                {Version: "1", InstallMethods: PolicyRules{Deny: []string{"apt"}}},
+				`"package-manager-apt" for application "bat" by plugins.deny`:        {Version: "1", Plugins: PolicyRules{Deny: []string{"package-manager-apt"}}},
+				`"https://evil.example/batrc" for application "bat" by sources.deny`: {Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}},
+			} {
+				Expect(policy.CheckApp(ctx, app)).To(MatchError(ContainSubstring(rule)))
+			}
+
+			denied := &OrgPolicy{Version: "1", Applications: PolicyRules{Deny: []string{"bat"}}}
+			Expect(denied.CheckApp(ctx, app)).To(MatchError(And(ContainSubstring(`"bat" by applications.deny`), Not(ContainSubstring("for application")))))
+		})
+
 		It("matches names case-insensitively, like application lookup", func() {
 			policy := &OrgPolicy{Version: "1", Applications: PolicyRules{Deny: []string{"lazygit"}}}
 			Expect(policy.CheckApp(ctx, types.CrossPlatformApp{Name: "LazyGit", Install: []types.InstallOption{{Provider: "apt"}}})).To(MatchError(ContainSubstring("applications.deny")))
@@ -284,6 +298,18 @@ var _ = Describe("Organization policy", func() {
 			SetSchemaLoader(nil)
 			Expect(policy.CheckApp(ctx, aptApp("https://repo.example/apt", "https://keys.example/x.gpg"))).To(MatchError(
 				ContainSubstring("no plugin runner is available")))
+		})
+
+		It("names the application whose section cannot be checked", func() {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			SetSchemaLoader(nil)
+			Expect(policy.CheckApp(ctx, aptApp("https://repo.example/apt", "https://keys.example/x.gpg"))).To(MatchError(
+				HavePrefix("application tool: organization policy")))
+
+			// An inline template installer step is checked as a request too.
+			step := types.AppConfig{InstallMethod: "apt", InstallCommand: "bat"}
+			step.Name = "bat"
+			Expect(policy.CheckAppConfig(ctx, step)).To(MatchError(HavePrefix("application bat: organization policy")))
 		})
 
 		It("refuses a section the plugin's schema does not describe", func() {

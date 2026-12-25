@@ -207,6 +207,8 @@ func denialText(err error, appName string, sensitive []string) string {
 	if len(sensitive) > 0 && errors.As(err, &violation) {
 		safe := *violation
 		safe.Subject = templates.RedactStringWithSensitiveValues(appName, sensitive)
+		// Subject now names the app; a quoted second copy could escape an answer.
+		safe.Application = ""
 		err = &safe
 	}
 	return templates.RedactStringWithSensitiveValues(err.Error(), sensitive)

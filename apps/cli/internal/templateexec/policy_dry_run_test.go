@@ -113,6 +113,21 @@ var _ = Describe("Template dry-run organization policy", func() {
 		)))
 	})
 
+	It("redacts an app name holding an answer from an install method denial", func() {
+		writePolicy("version: '1'\ninstall_methods:\n  deny: [apt]\n")
+		const secret = `S3"cr\et`
+		plan := makePlan(templates.LifecycleInstall)
+		plan.SensitiveValues = []string{secret}
+		plan.Steps[0].App.Name = "denied-" + secret
+
+		_, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: true})
+		Expect(err).To(MatchError(And(
+			ContainSubstring(`"denied-[REDACTED]" by install_methods.deny`),
+			ContainSubstring(`"denied-two" by install_methods.deny`),
+			Not(ContainSubstring("S3")),
+		)))
+	})
+
 	It("allows dry-run Execute under an approval-only policy", func() {
 		_, public, err := security.GenerateApprovalKey()
 		Expect(err).NotTo(HaveOccurred())
