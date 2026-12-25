@@ -169,6 +169,25 @@ var _ = Describe("Plugin output streaming in the setup TUI (#770)", func() {
 		Expect(providerCalls).To(BeNumerically(">=", 1))
 	})
 
+	It("keeps logging a plugin's last lines after the user cancels", func() {
+		var persistentLog bytes.Buffer
+		log.InitDefaultLogger(&persistentLog)
+		DeferCleanup(log.InitTestLogger)
+		ctx, cancel := context.WithCancel(context.Background())
+		program := tea.NewProgram(NewModel(nil), tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+		installer := NewStreamingInstaller(program, &MockRepository{}, ctx, config.CrossPlatformSettings{})
+		defer installer.cancel()
+
+		stdout, _, finish := installer.openLogStreams()
+		cancel()
+		_, err := fmt.Fprint(stdout, "rolling back\nrollback finished")
+		Expect(err).NotTo(HaveOccurred())
+		finish()
+
+		Expect(persistentLog.String()).To(ContainSubstring("rolling back"))
+		Expect(persistentLog.String()).To(ContainSubstring("rollback finished"))
+	})
+
 	It("cleans up stream readers without hanging when executeCommandStream fails to start", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

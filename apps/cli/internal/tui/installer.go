@@ -1287,14 +1287,6 @@ func (si *StreamingInstaller) streamOutput(reader io.Reader, source string) {
 	var currentLine string // Track the current line being updated
 
 	for scanner.Scan() {
-		// Check for context cancellation
-		select {
-		case <-si.ctx.Done():
-			si.sendLog("INFO", fmt.Sprintf("%s stream cancelled", source))
-			return
-		default:
-		}
-
 		line := scanner.Text()
 
 		// Clean up ANSI escape sequences and control characters
@@ -1482,7 +1474,6 @@ func (si *StreamingInstaller) sendLog(level, message string) {
 	select {
 	case <-si.ctx.Done():
 		// Context cancelled, don't send to TUI but log was already written
-		log.Info("Context cancelled while sending to TUI", "level", level, "message", message)
 		return
 	default:
 		si.program.Send(LogMsg{
