@@ -33,6 +33,30 @@ var _ = Describe("Shipped catalog architecture values", func() {
 		Entry("arm64", "arm64", "fastfetch-linux-aarch64.deb"),
 	)
 
+	It("keeps deb as the default Fastfetch option on Ubuntu 25.04+ while enabling apt", func() {
+		app := load("fastfetch")
+		for _, arch := range []string{"amd64", "arm64"} {
+			ubuntu2504 := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "25.04", Architecture: arch}
+			opt, ok := app.SelectedOptionForPlatform("linux", ubuntu2504)
+			Expect(ok).To(BeTrue(), arch)
+			Expect(opt.Provider).To(Equal("deb"), arch)
+
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(types.PinCatalogArchForTesting(arch))
+			DeferCleanup(types.PinCatalogPlatformForTesting(ubuntu2504))
+			aptApp, err := app.WithChannel("apt")
+			Expect(err).NotTo(HaveOccurred(), arch)
+			Expect(aptApp.SelectedOption().Provider).To(Equal("apt"), arch)
+		}
+
+		ubuntu2404 := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64"}
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogArchForTesting("amd64"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(ubuntu2404))
+		_, err := app.WithChannel("apt")
+		Expect(err).To(HaveOccurred())
+	})
+
 	DescribeTable("downloads the LazyGit and Neovim release assets for the host architecture",
 		func(name, distribution, version, arch, url, sha256 string) {
 			app := load(name)

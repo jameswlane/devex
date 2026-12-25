@@ -729,6 +729,10 @@ const (
 //   - 1 + i: ID_LIKE parent at index i (nearest first)
 //   - 1000: OS-only (`linux`/`macos`/`windows`) or empty `platforms`
 //
+// A version constraint on an exact distro or OS-only entry compares against
+// detected.Version; a constraint on an ID_LIKE parent compares against
+// detected.ParentVersion(parent) and never matches when that release is empty.
+//
 // ok is false when no entry in opt.Platforms matches the host.
 func (opt InstallOption) PlatformRank(goos string, detected platform.DetectionResult) (int, bool) {
 	if strings.TrimSpace(opt.Provider) == "" {
@@ -763,18 +767,9 @@ func (opt InstallOption) PlatformRank(goos string, detected platform.DetectionRe
 		if spec.Libc != "" && hostLibc != "" && spec.Libc != hostLibc {
 			continue
 		}
-		if spec.Version != "" {
-			version, err := semver.NewVersion(detected.Version)
-			if err != nil {
-				continue
-			}
-			constraint, err := parseVersionConstraint(spec.Version)
-			if err != nil || !constraint.Check(version) {
-				continue
-			}
-		}
 
 		rank := rankNoMatch
+		version := detected.Version
 		if hostOS == "linux" {
 			switch {
 			case hostDistro != "" && spec.Target == hostDistro && spec.Target != "linux":
@@ -786,12 +781,27 @@ func (opt InstallOption) PlatformRank(goos string, detected platform.DetectionRe
 					like = strings.ToLower(strings.TrimSpace(like))
 					if like != "" && like != "linux" && spec.Target == like {
 						rank = 1 + i
+						version = detected.ParentVersion(like)
 						break
 					}
 				}
 			}
 		} else if spec.Target == hostOS {
 			rank = rankOSOnly
+		}
+		if rank == rankNoMatch {
+			continue
+		}
+
+		if spec.Version != "" {
+			parsed, err := semver.NewVersion(version)
+			if err != nil {
+				continue
+			}
+			constraint, err := parseVersionConstraint(spec.Version)
+			if err != nil || !constraint.Check(parsed) {
+				continue
+			}
 		}
 
 		if rank < best {

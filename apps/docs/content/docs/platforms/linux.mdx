@@ -152,7 +152,9 @@ separate from those command tests.
 
 An install option's `platforms` constraints are matched against the detected
 system: its `/etc/os-release` `ID`, the parents listed in `ID_LIKE` (nearest
-first), the `VERSION_ID` and the CPU architecture. A `platforms: [arch]` rule matches
+first), the `VERSION_ID` and the CPU architecture. A version constraint on an
+`ID_LIKE` parent compares with the parent release the host is based on and does
+not match when that release is unknown. A `platforms: [arch]` rule matches
 Arch, and also Manjaro and EndeavourOS (`ID_LIKE=arch`). It never matches
 Debian, Ubuntu or Fedora.
 

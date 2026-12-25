@@ -33,6 +33,10 @@ type linuxDistroProfile struct {
 	// DevEx does not know how the distribution numbers its releases.
 	numbering   func(major, minor uint64) []string
 	partialList bool // versions lists only some of the releases between its oldest and newest
+
+	// parentReleases maps a release version to its UbuntuRelease and DebianRelease
+	// when the parent uses a different numbering scheme.
+	parentReleases func(version string) (ubuntu, debian string)
 }
 
 var (
@@ -100,6 +104,26 @@ func dailySnapshots(date, _ uint64) []string {
 	return out
 }
 
+// linuxMintParentRelease returns the Ubuntu LTS a Linux Mint release is based
+// on, or the Debian release for LMDE, whose versions are below 17.
+func linuxMintParentRelease(version string) (ubuntu, debian string) {
+	v, err := semver.NewVersion(version)
+	if err != nil {
+		return "", ""
+	}
+	major := v.Major()
+	switch {
+	case major < 17:
+		return "", strconv.FormatUint(major+6, 10)
+	case major <= 22:
+		return fmt.Sprintf("%d.04", 2*major-20), ""
+	case major == 27:
+		return "26.04", ""
+	default:
+		return "", ""
+	}
+}
+
 var knownLinuxDistros = []linuxDistroProfile{
 	{id: "debian", versions: []string{"10", "11", "12", "13", ""}, numbering: wholeMajors},
 	{id: "ubuntu", like: []string{"debian"}, versions: []string{
@@ -108,14 +132,17 @@ var knownLinuxDistros = []linuxDistroProfile{
 		"22.04", "22.10", "23.04", "23.10", "24.04", "24.10", "25.04", "25.10",
 		"26.04", "26.10",
 	}, numbering: majorSuffixes(".04", ".10")},
-	{id: "linuxmint", like: []string{"ubuntu", "debian"}, versions: []string{
+	{id: "linuxmint", like: []string{"ubuntu"}, versions: []string{
+		"18", "18.1", "18.2", "18.3",
 		"19", "19.1", "19.2", "19.3",
 		"20", "20.1", "20.2", "20.3",
+	}, releases: ">=17,<21", numbering: majorSuffixes("", ".1", ".2", ".3"), parentReleases: linuxMintParentRelease},
+	{id: "linuxmint", like: []string{"ubuntu", "debian"}, versions: []string{
 		"21", "21.1", "21.2", "21.3",
 		"22", "22.1", "22.2", "22.3",
-	}, releases: ">=17,<23", numbering: majorSuffixes("", ".1", ".2", ".3")},
-	{id: "linuxmint", like: []string{"ubuntu", "debian"}, versions: []string{"27"}, releases: ">=27", numbering: wholeMajors},    // 27 followed 22.3 and ended point releases
-	{id: "linuxmint", like: []string{"debian"}, versions: []string{"4", "5", "6", "7"}, releases: "<17", numbering: wholeMajors}, // LMDE
+	}, releases: ">=21,<23", numbering: majorSuffixes("", ".1", ".2", ".3"), parentReleases: linuxMintParentRelease},
+	{id: "linuxmint", like: []string{"ubuntu", "debian"}, versions: []string{"27"}, releases: ">=27", numbering: wholeMajors, parentReleases: linuxMintParentRelease},    // 27 followed 22.3 and ended point releases
+	{id: "linuxmint", like: []string{"debian"}, versions: []string{"4", "5", "6", "7"}, releases: "<17", numbering: wholeMajors, parentReleases: linuxMintParentRelease}, // LMDE
 	{id: "pop", like: []string{"ubuntu", "debian"}, versions: []string{
 		"17.10",
 		"18.04", "18.10", "19.04", "19.10", "20.04", "20.10", "21.04", "21.10",
@@ -309,10 +336,16 @@ func representativeHosts(opts []types.InstallOption) []representativeHost {
 		for _, arch := range linuxArches {
 			for _, libc := range libcs {
 				for _, ver := range versions {
+					var ubuntuRelease, debianRelease string
+					if distro.parentReleases != nil {
+						ubuntuRelease, debianRelease = distro.parentReleases(ver)
+					}
 					add("linux", platform.DetectionResult{
 						Distribution:     distro.id,
 						DistributionLike: distro.like,
 						Version:          ver,
+						UbuntuRelease:    ubuntuRelease,
+						DebianRelease:    debianRelease,
 						Architecture:     arch,
 						Libc:             libc,
 					})
