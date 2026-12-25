@@ -204,9 +204,12 @@ func validate(change Change) error {
 		// must never supply a replacement value for anything except identity.
 		identity := slices.Contains(gitIdentityKeys, change.Key) && change.Installed == ""
 		alias, isAlias := strings.CutPrefix(change.Key, "alias.")
-		validRemovalKey := (isAlias && gitAliasKey.MatchString(alias)) || (!isAlias && gitsettings.CheckKey(change.Key) == nil)
-		removeSetting := change.Unset && change.Value == "" && validRemovalKey &&
-			gitsettings.CheckValue(change.Key, change.Installed) == nil
+		// Alias commands may hold control characters that settings reject.
+		removable := gitsettings.CheckKey(change.Key) == nil && gitsettings.CheckValue(change.Key, change.Installed) == nil
+		if isAlias {
+			removable = gitAliasKey.MatchString(alias) && change.Installed != "" && !strings.ContainsAny(change.Installed, "\x00\r\n")
+		}
+		removeSetting := change.Unset && change.Value == "" && removable
 		if !identity && !removeSetting {
 			return fmt.Errorf("git key %q is not undoable", change.Key)
 		}

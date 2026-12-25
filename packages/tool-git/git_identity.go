@@ -95,8 +95,12 @@ func identityPlan(items []GitItem, settings GitSettings) ([]identityChange, erro
 		// except user.name and user.email.
 		alias, isAlias := strings.CutPrefix(item.Key, "alias.")
 		identity := (item.Key == "user.name" || item.Key == "user.email") && item.Installed == ""
-		validRemovalKey := (isAlias && aliasKey.MatchString(alias)) || (!isAlias && gitsettings.CheckKey(item.Key) == nil)
-		removeSetting := item.Unset && item.Value == "" && validRemovalKey && gitsettings.CheckValue(item.Key, item.Installed) == nil
+		// Alias commands may hold control characters that settings reject.
+		removable := gitsettings.CheckKey(item.Key) == nil && gitsettings.CheckValue(item.Key, item.Installed) == nil
+		if isAlias {
+			removable = aliasKey.MatchString(alias) && item.Installed != "" && !strings.ContainsAny(item.Installed, "\x00\r\n")
+		}
+		removeSetting := item.Unset && item.Value == "" && removable
 		if !identity && !removeSetting {
 			return nil, fmt.Errorf("invalid Git identity key %q", item.Key)
 		}

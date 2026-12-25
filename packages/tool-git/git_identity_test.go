@@ -130,6 +130,12 @@ var _ = Describe("Global Git identity and settings", func() {
 			Expect(string(resp.Results[0].Data)).NotTo(ContainSubstring("Preserved"))
 		}
 	})
+	It("removes an unchanged alias whose command holds an escape character", func() {
+		write("[alias]\n lg = log --format=\x1b[31m%h\n")
+		_, err := run(remove("alias.lg", "log --format=\x1b[31m%h"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(contents()).NotTo(ContainSubstring("lg ="))
+	})
 	It("keeps a pull setting changed after setup and reports a missing key as a no-op", func() {
 		write("[pull]\n rebase = false\n")
 		resp, err := run(remove("pull.rebase", "true"))

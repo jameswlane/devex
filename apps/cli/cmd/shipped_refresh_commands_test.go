@@ -16,7 +16,7 @@ import (
 )
 
 var _ = Describe("Commands that inspect configuration after an upgrade", func() {
-	It("accepts an outdated unedited shipped file in config show and config validate without writing it", func(ctx SpecContext) {
+	It("accepts an outdated unedited shipped file in config show, config validate and agent init --mcp without writing it", func(ctx SpecContext) {
 		// A shape this version rejects, as an older DevEx wrote it.
 		const gitPath = "system/git.yaml"
 		stale := []byte("settings:\n  pull:\n    rebase: true\n")
@@ -37,9 +37,11 @@ var _ = Describe("Commands that inspect configuration after an upgrade", func() 
 		build.Env = goBuildEnv(env)
 		output, err := build.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
-		for _, args := range [][]string{{"config", "show", "--skip-plugin-download"}, {"config", "validate"}} {
+		project := GinkgoT().TempDir()
+		for _, args := range [][]string{{"config", "show", "--skip-plugin-download"}, {"config", "validate"}, {"agent", "init", "--mcp"}} {
 			command := exec.CommandContext(ctx, binary, args...)
 			command.Env = env
+			command.Dir = project
 			output, err := command.CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), "args=%v output=%s", args, output)
 			Expect(os.ReadFile(staleFile)).To(Equal(stale))

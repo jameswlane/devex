@@ -972,11 +972,16 @@ func loadGitConfigFromRootFile(path string) ([]types.GitConfig, bool, error) {
 	if root.Kind != yaml.MappingNode {
 		return nil, false, nil
 	}
+	// Decoding into a map applies YAML merge precedence.
+	var entries map[string]yaml.Node
+	if err := root.Decode(&entries); err != nil {
+		return nil, false, fmt.Errorf("decode Git config %s: %w", path, err)
+	}
 	var gitNode *yaml.Node
-	entries := rootMappingEntries(root)
-	for i := 0; i+1 < len(entries); i += 2 {
-		if strings.EqualFold(strings.TrimSpace(entries[i].Value), "git") {
-			gitNode = entries[i+1]
+	for _, key := range slices.Sorted(maps.Keys(entries)) {
+		if strings.EqualFold(strings.TrimSpace(key), "git") {
+			node := entries[key]
+			gitNode = &node
 		}
 	}
 	if gitNode == nil {

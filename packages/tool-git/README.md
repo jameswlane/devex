@@ -133,9 +133,9 @@ plugins:
 ```
 
 This block applies to direct runs such as `devex plugin run tool-git setup`;
-`devex setup` takes Git aliases and settings only from `system/git.yaml` and
-ignores `aliases`, `settings`, and `defaults` here even when `system/git.yaml`
-has none. `devex plugin schema tool-git` prints every accepted key, and a flag
+`devex setup` takes Git aliases and settings from `system/git.yaml`, or a `git:`
+section in a root file such as `dotfiles.yaml`, and always ignores `aliases`,
+`settings`, and `defaults` here. `devex plugin schema tool-git` prints every accepted key, and a flag
 typed on the command line overrides the configured value. See
 [USAGE.md](USAGE.md#plugin-schema-and-previews) for the provider settings and
 preview examples.

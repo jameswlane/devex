@@ -230,6 +230,7 @@ var _ = Describe("Setup undo", func() {
 			changes := []setupundo.Change{
 				{Kind: setupundo.KindGitConfig, Key: "url.git@github.com:.insteadOf", Unset: true, Installed: "https://github.com/"},
 				{Kind: setupundo.KindGitConfig, Key: "credential.helper", Unset: true, Installed: "!gh auth git-credential"},
+				{Kind: setupundo.KindGitConfig, Key: "alias.lg", Unset: true, Installed: "log --format=\x1b[31m%h"},
 				{Kind: setupundo.KindGitConfig, Key: "core.editor", Value: "vim", Installed: "nano"},
 			}
 			var calls []setupundo.Change
@@ -239,6 +240,7 @@ var _ = Describe("Setup undo", func() {
 			})
 			Expect(err).To(MatchError(ContainSubstring(`git key "core.editor" is not undoable`)))
 			Expect(calls).To(Equal([]setupundo.Change{
+				{Key: "alias.lg", Unset: true, Installed: "log --format=\x1b[31m%h"},
 				{Key: "credential.helper", Unset: true, Installed: "!gh auth git-credential"},
 				{Key: "url.git@github.com:.insteadOf", Unset: true, Installed: "https://github.com/"},
 			}))

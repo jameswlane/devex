@@ -150,11 +150,12 @@ plugins:
 
 This block applies to direct runs such as `devex plugin run tool-git setup`
 (excluding `schema`), where any typed flag overrides the matching key.
-`devex setup` takes Git aliases and settings only from
-[`system/git.yaml`](/configuration/system#git) and applies only missing values,
-keeping existing global config. It ignores `aliases`, `settings`, and
-`defaults` under `plugins.tool-git` even when `system/git.yaml` has none, so
-setup only applies what the Confirmation screen lists.
+`devex setup` takes Git aliases and settings from
+[`system/git.yaml`](/configuration/system#git), or from a `git:` section in a
+root file such as `dotfiles.yaml`, and applies only missing values, keeping
+existing global config. It always ignores `aliases`, `settings`, and `defaults`
+under `plugins.tool-git`, so setup only applies what the Confirmation screen
+lists.
 
 Each `settings` key must follow `section[.subsection].key` and hold a single
 non-empty value, not a list. Put `user.name` and `user.email` in `name` and
