@@ -8,6 +8,7 @@ import {
 } from "@/lib/error-handler";
 import { createApiError, logger } from "@/lib/logger";
 import { findPluginByNameOrShortName } from "@/lib/plugins/find-plugin";
+import { supportsError } from "@/lib/plugins/supports";
 import { prisma } from "@/lib/prisma";
 import {
 	createOptimizedResponse,
@@ -107,6 +108,13 @@ async function handleUpdatePlugin(
 	const body = await request.json().catch(() => null);
 	if (!body || typeof body !== "object") {
 		return createApiError("Request body must be a valid JSON object", 400);
+	}
+
+	if (body.supports !== undefined && body.supports !== null) {
+		const invalidSupports = supportsError(body.supports);
+		if (invalidSupports) {
+			return createApiError(invalidSupports, 400);
+		}
 	}
 
 	// Validate and sanitize input

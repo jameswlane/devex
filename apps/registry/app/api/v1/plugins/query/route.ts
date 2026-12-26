@@ -1,6 +1,7 @@
 import { and, or } from "@prisma/orm-postgres/orm-client";
 import { PLUGIN_CACHE_CONTROL, pluginCacheTags } from "@/lib/cdn-cache";
 import { createApiError, logDatabaseError } from "@/lib/logger";
+import { supportsList } from "@/lib/plugins/supports";
 import { prisma } from "@/lib/prisma";
 import {
 	arrayContains,
@@ -15,21 +16,6 @@ import {
 } from "@/lib/response-optimization";
 import { stringList } from "@/lib/string-list";
 import type { PlatformBinary } from "@/lib/types/registry";
-
-function pluginDistributions(supports: unknown): string[] {
-	if (
-		!supports ||
-		typeof supports !== "object" ||
-		Array.isArray(supports) ||
-		!("distributions" in supports)
-	) {
-		return [];
-	}
-	const distributions = supports.distributions;
-	return Array.isArray(distributions)
-		? distributions.filter((d): d is string => typeof d === "string")
-		: [];
-}
 
 /**
  * Advanced plugin query endpoint for smart plugin selection
@@ -114,7 +100,7 @@ export async function GET(request: Request) {
 			distribution && os === "linux" ? distribution.toLowerCase() : undefined;
 		const plugins = wantedDistribution
 			? matchingPlugins.filter((plugin) => {
-					const distributions = pluginDistributions(plugin.supports);
+					const distributions = supportsList(plugin.supports, "distributions");
 					return (
 						distributions.length === 0 ||
 						distributions.some(
@@ -174,13 +160,9 @@ export async function GET(request: Request) {
 						downloadCount: plugin.downloadCount || 0,
 						lastDownload: plugin.lastDownload,
 						lastUpdated: plugin.updatedAt,
-						categories:
-							(plugin.supports as { categories?: string[] } | null)
-								?.categories || [],
-						desktops:
-							(plugin.supports as { desktops?: string[] } | null)?.desktops ||
-							[],
-						distributions: pluginDistributions(plugin.supports),
+						categories: supportsList(plugin.supports, "categories"),
+						desktops: supportsList(plugin.supports, "desktops"),
+						distributions: supportsList(plugin.supports, "distributions"),
 					},
 				};
 			}),
