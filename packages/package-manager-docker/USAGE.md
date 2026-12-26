@@ -255,7 +255,7 @@ plugins:
       - REGISTRY_TOKEN=…
 ```
 
-`image` is annotated `x-devex-source: image` for organization `sources` policy checks. `env`, `build_arg`, and `build_args` are annotated `x-devex-secret`; DevEx redacts them wherever it has the plugin's schema (plans, logs, and `devex config show`).
+`image` is annotated `x-devex-source: image` for organization `sources` policy checks. `env`, `build_arg`, and `build_args` are annotated `x-devex-secret`; DevEx redacts them in plans, logs, and `devex config show` (including in setup plans before the plugin is installed).
 
 ### Docker Daemon Configuration
 

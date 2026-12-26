@@ -454,7 +454,7 @@ The CLI replaces fields marked `x-devex-secret: true` with `[redacted]` in the c
 
 - `devex config show` redacts secret fields in `plugins.<name>`. If the plugin's schema cannot be read, DevEx redacts the entire block (`RedactAll`).
 - Install logs (`RedactCommand`) redact secret inline flags (`--token=[redacted]`). If the schema cannot be read yet, logs redact every inline flag value.
-- Setup command previews (`RedactKnownSecrets`) redact known secret flags once the plugin schema is available.
+- Setup command previews (`RedactKnownSecrets`) redact secret flags from the plugin's schema; when the schema cannot be read yet, they redact flags whose names suggest a secret (`RedactLikelySecrets`) and leave ordinary flags readable.
 - Schema validation errors on a secret field report only its shape (`expected string, got [redacted]`) and never descend into secret children or echo the value.
 
 `x-devex-secret` does **not** redact arbitrary plugin stdout/stderr, `cc.Progress` messages (which the SDK mirrors to stderr), or error strings returned by handlers. In the full-screen installer, plugin stdout and stderr are also saved in the persistent log. Keep secrets out of all plugin output, progress messages, and returned errors.

@@ -395,14 +395,20 @@ var _ = Describe("Plugin-owned schemas", func() {
 
 		It("keeps a command readable on screen while hiding its secret", func() {
 			shown := pluginschema.NewChecker(store).RedactKnownSecrets(ctx,
-				plugin+" install --token=ghp_do_not_print_me --cask=true lazydocker")
+				plugin+" install --token=ghp_do_not_print_me --env=FOO=bar --registry-password=not-annotated --cask=true lazydocker")
 			Expect(shown).To(Equal(
-				plugin + " install --token=" + pluginschema.RedactedValue + " --cask=true lazydocker"))
+				plugin + " install --token=" + pluginschema.RedactedValue + " --env=FOO=bar --registry-password=not-annotated --cask=true lazydocker"))
 		})
 
-		It("shows a command whose schema cannot be read on screen", func() {
-			command := "package-manager-absent install --token=ghp_do_not_print_me"
-			Expect(pluginschema.NewChecker(store).RedactKnownSecrets(ctx, command)).To(Equal(command))
+		It("hides likely secret flags on screen when the schema cannot be read", func() {
+			command := "package-manager-absent install --env=TOKEN=s3cr3t --build-arg=NPM_TOKEN=abc --token=ghp_do_not_print_me --registry-password=hunter2 --add-user --theme=agnoster --author=alice --keyring=gnome"
+			Expect(pluginschema.NewChecker(store).RedactKnownSecrets(ctx, command)).To(Equal(
+				"package-manager-absent install" +
+					" --env=" + pluginschema.RedactedValue +
+					" --build-arg=" + pluginschema.RedactedValue +
+					" --token=" + pluginschema.RedactedValue +
+					" --registry-password=" + pluginschema.RedactedValue +
+					" --add-user --theme=agnoster --author=alice --keyring=gnome"))
 		})
 
 		It("accepts a block that leaves a required setting to a command's flags", func() {

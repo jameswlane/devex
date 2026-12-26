@@ -30,7 +30,7 @@ func (s pluginStep) key() string {
 }
 
 func (s pluginStep) String() string {
-	return displayText(s.commandLine())
+	return displayText(pluginschema.RedactLikelySecrets(s.commandLine()))
 }
 
 // commandLine is the command line the step runs.
@@ -122,9 +122,6 @@ func (m *SetupModel) previewPluginStep(ctx context.Context, step pluginStep) plu
 // asked, so the plan is drawn without a secret in it and without running
 // anything during a redraw.
 func (m *SetupModel) displayCommand(ctx context.Context, step pluginStep) string {
-	if m.pluginBootstrap == nil {
-		return step.commandLine()
-	}
 	// Reading the schema runs the plugin, which the plan must not wait on.
 	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
 	defer cancel()

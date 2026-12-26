@@ -269,12 +269,16 @@ func (c *Checker) RedactCommand(ctx context.Context, command string) string {
 }
 
 // RedactKnownSecrets returns a plugin command with the flag values the plugin
-// marked x-devex-secret replaced, and the command unchanged when its schema
-// cannot be read. It is what a plan on screen shows: the flags are what the
-// user wrote, and the plan is worth reading only if it says what will run.
+// marked x-devex-secret replaced. When the plugin's schema cannot be read,
+// flags whose names suggest a secret are replaced instead while ordinary flags
+// stay readable, because the plan is worth reading only if it says what will
+// run.
 func (c *Checker) RedactKnownSecrets(ctx context.Context, command string) string {
 	secrets, ok := c.secretFlags(ctx, command)
-	if !ok || len(secrets) == 0 {
+	if !ok {
+		return RedactLikelySecrets(command)
+	}
+	if len(secrets) == 0 {
 		return command
 	}
 	return redactFlags(command, func(key string) bool { return secrets[strings.ToLower(key)] })
@@ -299,6 +303,40 @@ func (c *Checker) secretFlags(ctx context.Context, command string) (map[string]b
 // and so cannot tell a secret value from any other.
 func RedactFlagValues(command string) string {
 	return redactFlags(command, func(string) bool { return true })
+}
+
+// RedactLikelySecrets replaces the value of inline flags whose names suggest a
+// secret, leaving ordinary flags readable. It is used when no plugin schema
+// can be read to tell which flags are marked x-devex-secret.
+func RedactLikelySecrets(command string) string {
+	return redactFlags(command, isLikelySecretFlag)
+}
+
+var likelySecretSubstrings = []string{
+	"token",
+	"password",
+	"passwd",
+	"passphrase",
+	"secret",
+	"credential",
+	"api_key",
+	"apikey",
+	"access_key",
+	"private_key",
+}
+
+func isLikelySecretFlag(key string) bool {
+	lower := strings.ToLower(key)
+	switch lower {
+	case "env", "build_arg", "build_args":
+		return true
+	}
+	for _, needle := range likelySecretSubstrings {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // redactFlags replaces the value of every `--key=value` token whose key
