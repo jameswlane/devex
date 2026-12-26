@@ -177,8 +177,8 @@ async function handleCreateApplication(
 
 	// Create the application
 	const application = await safeDatabase(
-		async () => {
-			const created = await prisma.orm.public.Application.create({
+		() =>
+			prisma.orm.public.Application.create({
 				name: body.name,
 				description: body.description,
 				category: body.category,
@@ -190,19 +190,17 @@ async function handleCreateApplication(
 				...platformSupportFlags(platforms),
 				githubUrl: body.githubUrl ?? null,
 				githubPath: body.githubPath ?? null,
-			});
-
-			// Invalidate caches after successful creation
-			await invalidateOnDataChange("create", "application", created.id);
-
-			return created;
-		},
+			}),
 		{
 			operation: "create-application",
 			resource: "application",
 			metadata: { name: body.name },
 		},
+		1, // a lost connection may hide a saved write, so never retry
 	);
+
+	// Invalidate caches after successful creation
+	await invalidateOnDataChange("create", "application", application.id);
 
 	return createOptimizedResponse(
 		{ application, success: true },

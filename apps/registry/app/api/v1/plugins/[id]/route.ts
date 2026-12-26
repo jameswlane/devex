@@ -117,28 +117,24 @@ async function handleUpdatePlugin(
 	};
 
 	const plugin = await safeDatabase(
-		async () => {
-			// Update the plugin by name
-			const updated = await prisma.orm.public.Plugin.where({
+		() =>
+			prisma.orm.public.Plugin.where({
 				name: pluginName,
-			}).updateFirst(updateData);
-			if (!updated) return null;
-
-			// Invalidate caches after successful update
-			await invalidateOnDataChange("update", "plugin", updated.id);
-
-			return updated;
-		},
+			}).updateFirst(updateData),
 		{
 			operation: "update-plugin",
 			resource: "plugin",
 			metadata: { name: pluginName },
 		},
+		1, // a lost connection may hide a saved write, so never retry
 	);
 
 	if (!plugin) {
 		return missingMutationResponse(request, "update-plugin");
 	}
+
+	// Invalidate caches after successful update
+	await invalidateOnDataChange("update", "plugin", plugin.id);
 
 	return createOptimizedResponse(plugin, {
 		type: ResponseType.REALTIME,
@@ -161,28 +157,24 @@ async function handleDeletePlugin(
 	const { id: pluginName } = await params;
 
 	const result = await safeDatabase(
-		async () => {
-			// Delete the plugin by name
-			const deleted = await prisma.orm.public.Plugin.where({
+		() =>
+			prisma.orm.public.Plugin.where({
 				name: pluginName,
-			}).deleteFirst();
-			if (!deleted) return null;
-
-			// Invalidate caches after successful deletion
-			await invalidateOnDataChange("delete", "plugin", deleted.id);
-
-			return deleted;
-		},
+			}).deleteFirst(),
 		{
 			operation: "delete-plugin",
 			resource: "plugin",
 			metadata: { name: pluginName },
 		},
+		1, // a lost connection may hide a saved write, so never retry
 	);
 
 	if (!result) {
 		return missingMutationResponse(request, "delete-plugin");
 	}
+
+	// Invalidate caches after successful deletion
+	await invalidateOnDataChange("delete", "plugin", result.id);
 
 	return createOptimizedResponse(
 		{ success: true, message: "Plugin deleted successfully" },
