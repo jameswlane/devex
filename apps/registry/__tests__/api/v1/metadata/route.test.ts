@@ -50,4 +50,53 @@ describe("GET /api/v1/metadata (Postgres)", () => {
 			body.statistics.most_downloaded.map((p: { name: string }) => p.name),
 		).toEqual(["package-manager-apt", "desktop-gnome"]);
 	});
+
+	it("ignores non-list categories and desktops and non-string entries", async () => {
+		await db.orm.public.Plugin.createAll([
+			{
+				name: "tool-bad-cat-string",
+				description: "string category",
+				type: "tool",
+				platforms: ["linux"],
+				supports: { categories: "tools" },
+			},
+			{
+				name: "tool-bad-cat-bool",
+				description: "boolean category",
+				type: "tool",
+				platforms: ["linux"],
+				supports: { categories: true },
+			},
+			{
+				name: "tool-mixed-cat",
+				description: "mixed category",
+				type: "tool",
+				platforms: ["linux"],
+				supports: { categories: ["editor", 5] },
+			},
+			{
+				name: "desktop-invalid-env",
+				description: "string desktop",
+				type: "desktop",
+				platforms: ["linux"],
+				supports: { desktops: "gnome" },
+			},
+			{
+				name: "desktop-valid-env",
+				description: "valid desktop list",
+				type: "desktop",
+				platforms: ["linux"],
+				supports: { desktops: ["xfce"] },
+			},
+		]);
+
+		const { GET } = await import("@/app/api/v1/metadata/route");
+
+		const response = await GET(new Request("http://localhost/api/v1/metadata"));
+		const body = await response.json();
+
+		expect(response.status).toBe(200);
+		expect(body.categories).toEqual({ editor: 1 });
+		expect(body.desktop_environments).toEqual(["gnome", "kde", "xfce"]);
+	});
 });

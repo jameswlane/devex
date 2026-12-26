@@ -5,6 +5,7 @@ import { listPluginTypes, matchFilterValue } from "@/lib/filter-values";
 import { createApiError, logDatabaseError } from "@/lib/logger";
 import { PLUGIN_LIST_ORDER } from "@/lib/plugin-order";
 import { attachReleaseTags } from "@/lib/plugins/release-tags";
+import { supportsError } from "@/lib/plugins/supports";
 import { prisma } from "@/lib/prisma";
 import { equals, pluginSearch } from "@/lib/query-filters";
 import {
@@ -113,6 +114,13 @@ async function handleCreatePlugin(request: Request) {
 			"Missing required fields: name, description, type",
 			400,
 		);
+	}
+
+	if (body.supports !== undefined && body.supports !== null) {
+		const invalidSupports = supportsError(body.supports);
+		if (invalidSupports) {
+			return createApiError(invalidSupports, 400);
+		}
 	}
 
 	// Create the plugin
