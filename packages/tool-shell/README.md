@@ -46,6 +46,20 @@ devex plugin run tool-shell config
 devex plugin run tool-shell backup
 ```
 
+## Backup
+
+`devex plugin run tool-shell backup` copies your shell configuration into a
+timestamped directory under `$DEVEX_DATA_DIR/backups/shell/<timestamp>`
+(defaulting to `~/.local/share/devex/backups/shell/<timestamp>` on Linux and
+macOS):
+
+- **Bash**: `~/.bashrc`, `~/.bash_profile`, `~/.profile`
+- **Zsh**: `~/.zshrc`, `~/.zprofile`, `~/.zshenv`
+- **Fish**: `~/.config/fish/config.fish` and `~/.config/fish/functions` (copied recursively)
+
+Copied files keep their original permissions. Anything that can't be copied, such
+as a broken link, is skipped with a warning.
+
 ## Oh My Zsh
 
 `devex setup` runs this command when you choose Zsh and opt in to Oh My Zsh:
@@ -69,9 +83,9 @@ lists the clone and files it created. `devex setup` records those with its rc
 snapshot, so `devex undo` can remove exactly those; running the plugin directly
 records nothing to undo.
 
-Under `sudo`, the plugin's `setup` and `oh-my-zsh` commands run as the invoking
-user (`SUDO_USER`), so that user owns the files they write. Running as root
-without an invoking user sets up root's own home directory.
+Under `sudo`, the plugin's `setup`, `backup`, and `oh-my-zsh` commands run as
+the invoking user (`SUDO_USER`), so that user owns the files they write. Running
+as root without an invoking user sets up root's own home directory.
 
 `switch` uses `sudo` to run `chsh` for the invoking user (`SUDO_USER` when run
 under `sudo`). Running as root without an invoking user changes root's own

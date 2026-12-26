@@ -1,42 +1,46 @@
 package main_test
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+
 	. "github.com/onsi/ginkgo/v2"
-	_ "github.com/onsi/gomega"
+	. "github.com/onsi/gomega"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 )
 
+type backupResultData struct {
+	Shell      string   `json:"shell"`
+	BackupPath string   `json:"backup_path"`
+	Files      []string `json:"files"`
+	Count      int      `json:"count"`
+	Skipped    []string `json:"skipped"`
+}
+
 var _ = Describe("Shell Backup", func() {
-	var _ *main.ShellPlugin
+	var plugin *main.ShellPlugin
+
+	setupBackupEnv := func(shell string) string {
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		GinkgoT().Setenv("USERPROFILE", home)
+		GinkgoT().Setenv("SHELL", shell)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", "")
+		GinkgoT().Setenv("XDG_DATA_HOME", "")
+		return home
+	}
 
 	BeforeEach(func() {
-		info := sdk.PluginInfo{
-			Name:        "tool-shell",
-			Version:     "test",
-			Description: "Test shell plugin",
-		}
-		_ = &main.ShellPlugin{
-			BasePlugin: sdk.NewBasePlugin(info),
-		}
+		plugin = main.NewShellPlugin()
 	})
 
 	Describe("handleBackup", func() {
-		Context("when shell is detected", func() {
-			It("should create backup directory", func() {
-				Skip("Integration test - requires file system operations")
-			})
-
-			It("should backup existing configuration files", func() {
-				Skip("Integration test - requires file system access")
-			})
-
-			It("should create timestamped backup", func() {
-				Skip("Integration test - requires directory creation")
-			})
-		})
-
 		Context("when shell detection fails", func() {
 			It("should return appropriate error", func() {
 				Skip("Integration test - requires controlled shell environment")
@@ -58,20 +62,168 @@ var _ = Describe("Shell Backup", func() {
 		})
 
 		Context("for fish", func() {
-			It("should include standard fish configuration files", func() {
-				Skip("Integration test - requires fish-specific file handling")
+			It("copies config.fish and functions recursively", func() {
+				home := setupBackupEnv("/usr/bin/fish")
+
+				fishDir := filepath.Join(home, ".config", "fish")
+				nestedDir := filepath.Join(fishDir, "functions", "nested")
+				Expect(os.MkdirAll(nestedDir, 0o755)).To(Succeed())
+
+				Expect(os.WriteFile(filepath.Join(fishDir, "config.fish"), []byte("# fish config\n"), 0o600)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(fishDir, "functions", "a.fish"), []byte("function a\nend\n"), 0o644)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(nestedDir, "b.fish"), []byte("function b\nend\n"), 0o600)).To(Succeed())
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(resp.Results[0].Changes).To(HaveLen(3))
+
+				var data backupResultData
+				Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
+				var raw map[string]any
+				Expect(json.Unmarshal(resp.Results[0].Data, &raw)).To(Succeed())
+
+				Expect(data.Shell).To(Equal("fish"))
+				Expect(data.Count).To(Equal(3))
+				Expect(raw).NotTo(HaveKey("skipped"))
+
+				dstConfig := filepath.Join(data.BackupPath, "config.fish")
+				dstA := filepath.Join(data.BackupPath, "functions", "a.fish")
+				dstB := filepath.Join(data.BackupPath, "functions", "nested", "b.fish")
+				Expect(data.Files).To(ConsistOf(dstConfig, dstA, dstB))
+
+				Expect(os.ReadFile(dstConfig)).To(Equal([]byte("# fish config\n")))
+				Expect(os.ReadFile(dstA)).To(Equal([]byte("function a\nend\n")))
+				Expect(os.ReadFile(dstB)).To(Equal([]byte("function b\nend\n")))
+			})
+
+			It("follows a symlinked functions directory and symlinked files while recording broken symlinks as skipped", func() {
+				if runtime.GOOS == "windows" {
+					Skip("symlinks require elevated privileges on Windows")
+				}
+
+				home := setupBackupEnv("/usr/bin/fish")
+
+				dotfilesDir := GinkgoT().TempDir()
+				realFuncsDir := filepath.Join(dotfilesDir, "fish-functions")
+				Expect(os.MkdirAll(realFuncsDir, 0o755)).To(Succeed())
+
+				Expect(os.WriteFile(filepath.Join(realFuncsDir, "real.fish"), []byte("function real\nend\n"), 0o644)).To(Succeed())
+
+				linkedTarget := filepath.Join(dotfilesDir, "linked-target.fish")
+				Expect(os.WriteFile(linkedTarget, []byte("function linked\nend\n"), 0o600)).To(Succeed())
+				Expect(os.Symlink(linkedTarget, filepath.Join(realFuncsDir, "linked.fish"))).To(Succeed())
+				Expect(os.Symlink(filepath.Join(dotfilesDir, "does-not-exist.fish"), filepath.Join(realFuncsDir, "broken.fish"))).To(Succeed())
+
+				fishDir := filepath.Join(home, ".config", "fish")
+				Expect(os.MkdirAll(fishDir, 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(fishDir, "config.fish"), []byte("# fish config\n"), 0o644)).To(Succeed())
+				Expect(os.Symlink(realFuncsDir, filepath.Join(fishDir, "functions"))).To(Succeed())
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(resp.Results[0].Changes).To(HaveLen(3))
+
+				var data backupResultData
+				Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
+
+				Expect(data.Shell).To(Equal("fish"))
+				Expect(data.Count).To(Equal(3))
+
+				dstConfig := filepath.Join(data.BackupPath, "config.fish")
+				dstReal := filepath.Join(data.BackupPath, "functions", "real.fish")
+				dstLinked := filepath.Join(data.BackupPath, "functions", "linked.fish")
+				Expect(data.Files).To(ConsistOf(dstConfig, dstReal, dstLinked))
+				Expect(data.Skipped).To(ConsistOf(filepath.Join(fishDir, "functions", "broken.fish")))
+
+				Expect(os.ReadFile(dstConfig)).To(Equal([]byte("# fish config\n")))
+				Expect(os.ReadFile(dstReal)).To(Equal([]byte("function real\nend\n")))
+				Expect(os.ReadFile(dstLinked)).To(Equal([]byte("function linked\nend\n")))
+
+				targetInfo, err := os.Stat(linkedTarget)
+				Expect(err).NotTo(HaveOccurred())
+				dstLinkedInfo, err := os.Stat(dstLinked)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dstLinkedInfo.Mode().Perm()).To(Equal(targetInfo.Mode().Perm()))
 			})
 		})
 	})
 
 	Describe("Backup Operations", func() {
 		Context("when files exist", func() {
-			It("should copy files to backup directory", func() {
-				Skip("Integration test - requires file copying operations")
-			})
+			It("preserves source permissions on a 0600 .bashrc backup", func() {
+				home := setupBackupEnv("/bin/bash")
 
-			It("should preserve file permissions", func() {
-				Skip("Integration test - requires permission preservation testing")
+				bashrc := filepath.Join(home, ".bashrc")
+				Expect(os.WriteFile(bashrc, []byte("export API_TOKEN=secret\n"), 0o600)).To(Succeed())
+				srcInfo, err := os.Stat(bashrc)
+				Expect(err).NotTo(HaveOccurred())
+
+				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(resp.Results[0].Changes).To(HaveLen(1))
+
+				var data backupResultData
+				Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
+				var raw map[string]any
+				Expect(json.Unmarshal(resp.Results[0].Data, &raw)).To(Succeed())
+
+				Expect(data.Shell).To(Equal("bash"))
+				Expect(data.Count).To(Equal(1))
+				Expect(data.Files).To(ConsistOf(filepath.Join(data.BackupPath, ".bashrc")))
+				Expect(raw).NotTo(HaveKey("skipped"))
+
+				dstInfo, err := os.Stat(data.Files[0])
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dstInfo.Mode().Perm()).To(Equal(srcInfo.Mode().Perm()))
+				Expect(os.ReadFile(data.Files[0])).To(Equal([]byte("export API_TOKEN=secret\n")))
+			})
+		})
+
+		It("keeps source permissions that the umask would remove", func() {
+			home := setupBackupEnv("/bin/bash")
+			bashrc := filepath.Join(home, ".bashrc")
+			Expect(os.WriteFile(bashrc, []byte("# rc\n"), 0o600)).To(Succeed())
+			Expect(os.Chmod(bashrc, 0o666)).To(Succeed())
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
+			Expect(err).NotTo(HaveOccurred())
+			info, err := os.Stat(resp.Results[0].Changes[0].Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o666)))
+		})
+
+		It("explains how to take over a backup directory it cannot write to", func() {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				Skip("needs directory permissions that apply to the current user")
+			}
+			home := setupBackupEnv("/bin/bash")
+			GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(home, "$data"))
+			backups := filepath.Join(home, "$data", "backups")
+			Expect(os.MkdirAll(backups, 0o755)).To(Succeed())
+			Expect(os.Chmod(backups, 0o555)).To(Succeed())
+			DeferCleanup(os.Chmod, backups, os.FileMode(0o755))
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
+			Expect(err).To(MatchError(ContainSubstring(`sudo chown -R "$USER" '` + backups + `'`)))
+		})
+
+		Context("when nothing can be copied", func() {
+			It("fails and names the source", func() {
+				if runtime.GOOS == "windows" {
+					Skip("symlinks require elevated privileges on Windows")
+				}
+				home := setupBackupEnv("/bin/bash")
+				bashrc := filepath.Join(home, ".bashrc")
+				Expect(os.Symlink(filepath.Join(home, "missing"), bashrc)).To(Succeed())
+
+				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
+				Expect(err).To(MatchError(ContainSubstring("could not copy " + bashrc)))
 			})
 		})
 
@@ -128,28 +280,6 @@ var _ = Describe("Shell Backup", func() {
 
 			It("should safely write backup files", func() {
 				Skip("Integration test - requires secure write operation testing")
-			})
-		})
-	})
-
-	Describe("Backup Results", func() {
-		Context("successful operations", func() {
-			It("should report number of files backed up", func() {
-				Skip("Integration test - requires backup completion verification")
-			})
-
-			It("should provide backup location information", func() {
-				Skip("Integration test - requires output message verification")
-			})
-		})
-
-		Context("partial failures", func() {
-			It("should report warnings for failed backups", func() {
-				Skip("Integration test - requires partial failure scenarios")
-			})
-
-			It("should continue with remaining files after failures", func() {
-				Skip("Integration test - requires resilience testing")
 			})
 		})
 	})
