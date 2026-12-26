@@ -155,6 +155,11 @@ Missing or wrong tokens get `401`. If the secret is not set, the endpoint fails
 closed with `503`. Successful authenticated writes are recorded through the audit
 logger (application log + Redis). See `.env.example`.
 
+When `POST /api/v1/plugins` or `PUT /api/v1/plugins/:id` includes `supports`
+(other than `null`), it must be a JSON object whose `categories`, `desktops`,
+and `distributions` fields, if present, are arrays of strings; other keys remain
+free-form. Invalid `supports` values are rejected with `400`.
+
 ```bash
 curl -X POST https://registry.devex.sh/api/v1/revalidate \
   -H "Authorization: Bearer $REVALIDATE_API_KEY" \

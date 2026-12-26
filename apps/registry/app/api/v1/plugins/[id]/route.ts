@@ -8,6 +8,7 @@ import {
 } from "@/lib/error-handler";
 import { createApiError, logger } from "@/lib/logger";
 import { findPluginByNameOrShortName } from "@/lib/plugins/find-plugin";
+import { supportsError } from "@/lib/plugins/supports";
 import { prisma } from "@/lib/prisma";
 import {
 	createOptimizedResponse,
@@ -105,6 +106,13 @@ async function handleUpdatePlugin(
 ): Promise<NextResponse> {
 	const { id: pluginName } = await params;
 	const body = await request.json();
+
+	if (body.supports !== undefined && body.supports !== null) {
+		const invalidSupports = supportsError(body.supports);
+		if (invalidSupports) {
+			return createApiError(invalidSupports, 400);
+		}
+	}
 
 	// Validate and sanitize input
 	const updateData = {
