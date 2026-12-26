@@ -25,20 +25,18 @@ var _ = Describe("Startup dependency checks", func() {
 // Status and undo use installed plugins only (#940), so these specs exercise
 // bootstrap through list, which still initializes the plugin system.
 var _ = Describe("Plugin bootstrap failure modes", func() {
-	It("degrades clearly without downloading when offline and no plugins are installed", func() {
+	It("works without downloading when offline and no plugins are installed", func() {
 		home := sandbox.isolatedHome()
-		// Leave the plugin location absent: this is the fresh-home offline case and
-		// lets bootstrap explain that plugin discovery is unavailable.
+		// Leave the plugin location absent: this is the fresh-home offline case,
+		// and a missing directory means that no plugins are installed (#1255).
 		output, err := sandbox.run(home, sandbox.binary, 30*time.Second, map[string]string{"DEVEX_OFFLINE": "1"}, "list", "installed", "--verbose")
 		Expect(err).NotTo(HaveOccurred(), "offline listing should degrade successfully:\n%s", output)
-		Expect(output).To(ContainSubstring("Failed to bootstrap plugins"), "offline bootstrap must explain missing plugins")
-		Expect(output).To(ContainSubstring("failed to read plugin directory"), "offline diagnostic must identify the empty plugin location")
+		Expect(output).NotTo(ContainSubstring("Failed to bootstrap plugins"), "a missing plugin directory is not a bootstrap failure")
 		Expect(output).To(ContainSubstring("No installed applications found."), "list must still describe the empty application state")
 		_, statErr := os.Stat(sandbox.paths(home, nil).Plugins())
 		Expect(os.IsNotExist(statErr)).To(BeTrue(), "offline bootstrap must not create or download plugins")
 
-		// Also exercise an existing, empty plugin directory. Discovery succeeds
-		// here and status clearly reports the empty app state without a warning.
+		// An existing, empty plugin directory behaves the same.
 		Expect(os.MkdirAll(sandbox.paths(home, nil).Plugins(), 0750)).To(Succeed())
 		output, err = sandbox.run(home, sandbox.binary, 30*time.Second, map[string]string{"DEVEX_OFFLINE": "1"}, "list", "installed", "--verbose")
 		Expect(err).NotTo(HaveOccurred(), "offline listing with an empty plugin directory must finish: %s", output)
