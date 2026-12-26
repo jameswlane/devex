@@ -260,6 +260,18 @@ func SelectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 	return apps, merged, err
 }
 
+// RejectNullApplications returns an invalid_config error when the loaded
+// configuration declares an "applications:" key with no value.
+func RejectNullApplications() error {
+	if viper.IsSet("applications") || !slices.Contains(viper.AllKeys(), "applications") {
+		return nil
+	}
+	return &Error{
+		Category: "invalid_config",
+		Message:  fmt.Sprintf("config file %q has an \"applications:\" key with no value; add a list, use \"applications: []\" to select nothing, or remove the key to use the catalog defaults", viper.ConfigFileUsed()),
+	}
+}
+
 func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest, skipUnsupportedOS bool) ([]types.CrossPlatformApp, config.CrossPlatformSettings, []string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, s, nil, err
@@ -291,11 +303,8 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 				Message:  fmt.Sprintf("config file %q has no applications list: the \"applications:\" key is missing, misspelled or has no value; add the list, or select applications by name or with --categories", cfg),
 			}
 		}
-		if slices.Contains(viper.AllKeys(), "applications") {
-			return nil, s, nil, &Error{
-				Category: "invalid_config",
-				Message:  fmt.Sprintf("config file %q has an \"applications:\" key with no value; add a list, use \"applications: []\" to select nothing, or remove the key to use the catalog defaults", viper.ConfigFileUsed()),
-			}
+		if err := RejectNullApplications(); err != nil {
+			return nil, s, nil, err
 		}
 		apps = s.GetDefaultApps()
 	}
