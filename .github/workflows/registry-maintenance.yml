@@ -35,11 +35,6 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Generate Prisma client
-        working-directory: apps/registry
-        env:
-          PRISMA_DATABASE_URL: ${{ secrets.PRISMA_DATABASE_URL }}
-        run: pnpm prisma generate
       - name: Remove legacy short-name plugin rows
         if: inputs.task == 'cleanup-legacy-plugin-rows'
         working-directory: apps/registry

@@ -369,9 +369,13 @@ jobs:
       - name: Biome check (registry)
         if: needs.detect-changes.outputs.registry == 'true'
         run: pnpm exec biome check apps/registry
-      - name: Generate Prisma client (registry)
+      - name: Verify Prisma contract (registry)
         if: needs.detect-changes.outputs.registry == 'true'
-        run: pnpm --filter @devex/registry run db:generate
+        env:
+          PRISMA_DISABLE_TELEMETRY: "1"
+        run: |
+          pnpm --filter @devex/registry db:emit
+          git diff --exit-code -- apps/registry/prisma/contract
       - name: Typecheck web
         if: needs.detect-changes.outputs.web == 'true'
         run: pnpm --filter @devex/web exec tsc --noEmit

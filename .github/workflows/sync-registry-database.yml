@@ -57,18 +57,12 @@ jobs:
             ${{ runner.os }}-pnpm-store-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Setup Prisma
-        working-directory: apps/registry
-        env:
-          PRISMA_DATABASE_URL: ${{ secrets.PRISMA_DATABASE_URL }}
-        run: |
-          pnpm prisma generate
       - name: Run database migrations
         working-directory: apps/registry
         env:
           PRISMA_DATABASE_URL: ${{ secrets.PRISMA_DATABASE_URL }}
-        run: |
-          pnpm prisma migrate deploy
+          PRISMA_DISABLE_TELEMETRY: "1"
+        run: pnpm prisma db migrate
       - name: Reseed database (if forced)
         if: ${{ github.event.inputs.force_reseed == 'true' }}
         working-directory: apps/registry
