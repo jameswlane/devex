@@ -297,10 +297,13 @@ A catalog command's flags are redacted the same way: the setup plan and the
 install log print `--env=[redacted]` rather than the value. The two differ when
 the plugin is not installed yet, so its schema cannot be read at all. The log
 then replaces every flag value in the command, because a log file outlives the
-run and is shared. The plan keeps showing the values, because a plan you cannot
-read is a plan you cannot check, and it is on your own screen; once the plugin
-is installed, which is before any step runs, its secrets are redacted there
-too.
+run and is shared. The plan hides values of flags whose names suggest a secret
+(`env`, `build-arg`, `build-args`, or names containing `token`, `password`,
+`passwd`, `passphrase`, `secret`, `credential`, `api-key`, `apikey`,
+`access-key`, or `private-key`) and keeps ordinary flags readable so you can
+check what will run. Because that fallback guesses by flag name, a secret under
+an unrelated flag name is only hidden once the plugin is installed and its
+schema is read.
 
 ## Settings DevEx reads itself
 

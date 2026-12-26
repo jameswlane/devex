@@ -186,4 +186,44 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 		Expect(details).NotTo(ContainElement(ContainSubstring("apt: docker.io")))
 		Expect(details).To(ContainElement("      Package: docker-ce (system, needs sudo)"))
 	})
+
+	It("hides likely secrets in the plan when no bootstrap is available while keeping execution values intact", func() {
+		secretStep := pluginStep{
+			plugin:  "package-manager-docker",
+			command: "ensure-installed",
+			args:    []string{"--add-user", "--env=TOKEN=s3cr3t"},
+		}
+		item := planItem{
+			app:        types.CrossPlatformApp{Name: "docker"},
+			group:      planDependency,
+			reason:     "databases: PostgreSQL",
+			pluginStep: &secretStep,
+		}
+
+		model.refreshPluginPreviews(context.Background(), []planItem{item})
+		details := model.planItemDetails(item)
+		Expect(details[0]).To(ContainSubstring("--env=[redacted]"))
+		Expect(details[0]).To(ContainSubstring("--add-user"))
+		Expect(details[0]).NotTo(ContainSubstring("s3cr3t"))
+		Expect(calls).To(Equal([]pluginStep{secretStep}))
+	})
+
+	It("hides likely secrets for a plugin step that was never previewed", func() {
+		secretStep := pluginStep{
+			plugin:  "package-manager-docker",
+			command: "ensure-installed",
+			args:    []string{"--add-user", "--env=TOKEN=s3cr3t"},
+		}
+		item := planItem{
+			app:        types.CrossPlatformApp{Name: "docker"},
+			group:      planDependency,
+			reason:     "databases: PostgreSQL",
+			pluginStep: &secretStep,
+		}
+
+		details := model.planItemDetails(item)
+		Expect(details[0]).To(ContainSubstring("--env=[redacted]"))
+		Expect(details[0]).To(ContainSubstring("--add-user"))
+		Expect(details[0]).NotTo(ContainSubstring("s3cr3t"))
+	})
 })
