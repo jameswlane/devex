@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -36,11 +37,15 @@ import (
 var (
 	version = "dev" // Default version, overridden during build
 	Exit    = os.Exit
+
+	handBackHome = homeowner.HandBack
 )
 
 // Version updated for plugin SDK integration release
 
 func main() {
+	// Deferred first so it runs last, after the database is closed.
+	defer handBack()
 	if selfupdate.RunNotificationHelper(context.Background(), os.Args[1:]) {
 		return
 	}
@@ -76,11 +81,15 @@ func main() {
 		}
 		root := commands.NewRootCmd(version, nil, settings)
 		if err := root.ExecuteContext(ctx); err != nil {
-			Exit(exitCode(err))
+			exit(exitCode(err))
 		}
 		return
 	}
 	dryRun := startupDryRun(os.Args[1:]) || readCommand(os.Args[1:])
+
+	// Plugin storage refuses directories an older version left owned by root.
+	// The pass at exit reports what this one could not repair.
+	_ = handBackHome()
 
 	// Initialize the log destination before resolving runtime verbosity.
 	if dryRun {
@@ -180,7 +189,7 @@ func main() {
 		if closeErr := log.Close(); closeErr != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "Warning: Failed to close log file: %v\n", closeErr)
 		}
-		Exit(exitCode(err))
+		exit(exitCode(err))
 	}
 
 	// Close the log file if it was opened
@@ -192,6 +201,21 @@ func main() {
 	}
 }
 
+// exit hands back first, because os.Exit skips deferred calls.
+func exit(code int) {
+	handBack()
+	Exit(code)
+}
+
+// handBack gives what a sudo run created in the invoking user's home to that
+// user, so later runs work without sudo.
+func handBack() {
+	if err := handBackHome(); err != nil {
+		reason := strings.ReplaceAll(err.Error(), "\n", "; ")
+		_, _ = fmt.Fprintf(os.Stderr, "Warning: some DevEx files may still belong to root: %s; run 'sudo chown -RH \"$USER\": <DevEx directory>' to fix them\n", reason)
+	}
+}
+
 func handleError(context string, err error) {
 	if err != nil {
 		if jsonOutputRequested(os.Args[1:]) {
@@ -200,7 +224,7 @@ func handleError(context string, err error) {
 				Error *agentapi.Error `json:"error"`
 			}{safe})
 			_, _ = fmt.Fprintln(os.Stderr, safe.Message)
-			Exit(exitCode(err))
+			exit(exitCode(err))
 			return
 		}
 		log.Error("Error occurred", err, "context", context)
@@ -212,7 +236,7 @@ func handleError(context string, err error) {
 		if closeErr != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "Warning: Failed to close log file: %v\n", closeErr)
 		}
-		Exit(exitCode(err))
+		exit(exitCode(err))
 	}
 }
 
@@ -262,7 +286,7 @@ func initializeDatabase(ctx context.Context, homeDir string, dryRun bool) (types
 			sqlite, err = datastore.NewSQLiteReadOnlyContext(ctx, dbPath)
 		}
 	} else {
-		if err := os.MkdirAll(devexDir, 0750); err != nil {
+		if err := homeowner.MkdirAll(devexDir, 0750); err != nil {
 			return nil, nil, fmt.Errorf("create datastore directory %q: %w; check directory permissions", devexDir, err)
 		}
 		sqlite, err = datastore.NewSQLiteContext(ctx, dbPath)

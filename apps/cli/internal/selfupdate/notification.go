@@ -11,6 +11,8 @@ import (
 	"time"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
 
 // NotificationPolicy contains only cheap inputs; suppression is decided before
@@ -54,7 +56,7 @@ func CheckNotification(ctx context.Context, client *Client, current, dir string,
 	if err := ctx.Err(); err != nil {
 		return ""
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := homeowner.MkdirAll(dir, 0700); err != nil {
 		return ""
 	}
 	// Hold the lock throughout networking. Exclusive creation avoids

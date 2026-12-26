@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -81,7 +82,7 @@ func (s Store) Load(ctx context.Context, bundled []types.CrossPlatformApp) Resul
 }
 
 func writeSnapshot(path string, snapshot Snapshot) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := homeowner.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	data, err := json.Marshal(snapshot)

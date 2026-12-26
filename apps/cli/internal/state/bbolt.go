@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"go.etcd.io/bbolt"
+
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
 
 const currentSchemaVersion = 1
@@ -50,7 +52,7 @@ func OpenBoltStore(path string, mode os.FileMode) (*BoltStore, error) {
 	if mode == 0 {
 		mode = 0o600
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := homeowner.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("failed to create state database directory: %w", err)
 	}
 	db, err := bbolt.Open(path, mode, &bbolt.Options{Timeout: 1 * time.Second})

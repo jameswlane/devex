@@ -43,12 +43,14 @@ devex inventory --check
     **Solutions:**
     In non-interactive Linux runs (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, or CI), DevEx never prompts for a password and checks sudo credentials without prompting before each application that needs elevation. Run `sudo -v` first so credentials are cached, then retry.
 
+    If an earlier `sudo devex` run left root-owned files, run any `sudo devex` command with the current version to repair them, or fix ownership manually below (see [Running under sudo](/docs/files-and-directories#running-under-sudo)).
+
     ```bash
     # Cache sudo credentials before non-interactive Linux installs
     sudo -v
 
-    # Fix ownership of DevEx directories
-    sudo chown -R $USER:$USER ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
+    # Fix ownership manually
+    sudo chown -R "$USER": ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
     
     # Fix ownership of shell files left owned by root by an earlier sudo devex setup
     sudo chown -R "$USER": ~/.oh-my-zsh ~/.zshrc

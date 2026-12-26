@@ -89,6 +89,14 @@ DevEx follows 12-Factor App configuration principles:
 3. **Configuration files** (`~/.config/devex/config.yaml`)
 4. **Default values** (lowest precedence)
 
+### Running under sudo
+
+Under `sudo` on Linux or macOS, DevEx uses the invoking user's (`SUDO_USER`)
+config, data, state, and cache directories, and everything it creates in them
+belongs to that user. A later `sudo devex` run also repairs root-owned DevEx
+directories left by an older version, except symlinked ones, which need
+`sudo chown -RH`.
+
 ### Automated setup shell
 
 Automated setup uses the basename of `$SHELL`, falling back to `bash` when it is unset or unsupported. Override it with `devex setup --non-interactive --shell=fish`, or set the following in `~/.config/devex/config.yaml`:

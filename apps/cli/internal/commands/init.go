@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
@@ -787,7 +788,7 @@ func saveInitConfig(config InitConfig, settings config.CrossPlatformSettings, fo
 	configDir := settings.GetConfigDir()
 
 	// Create config directory if it doesn't exist
-	if err := os.MkdirAll(configDir, 0750); err != nil {
+	if err := homeowner.MkdirAll(configDir, 0750); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 

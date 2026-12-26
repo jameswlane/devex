@@ -14,6 +14,7 @@ import (
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
 
 // ShippedManifestFile records SHA-256 digests of unmodified shipped files
@@ -63,7 +64,7 @@ func RefreshShippedConfig(configDir string) ([]string, error) {
 	for _, change := range changes {
 		target := filepath.Join(configDir, filepath.FromSlash(change.relPath))
 		if change.replacesHash == "" {
-			if err := os.MkdirAll(filepath.Dir(target), 0750); err != nil {
+			if err := homeowner.MkdirAll(filepath.Dir(target), 0750); err != nil {
 				writeErr = fmt.Errorf("create config directory %s: %w", filepath.Dir(target), err)
 				break
 			}
@@ -226,7 +227,7 @@ func writeDefaultConfig(configDir string, force bool) error {
 		}
 		target := filepath.Join(configDir, filepath.FromSlash(path))
 		if entry.IsDir() {
-			if err := os.MkdirAll(target, 0750); err != nil {
+			if err := homeowner.MkdirAll(target, 0750); err != nil {
 				return fmt.Errorf("create config directory %s: %w", target, err)
 			}
 			return nil

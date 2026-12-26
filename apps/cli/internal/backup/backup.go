@@ -16,6 +16,7 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"gopkg.in/yaml.v3"
 )
 
@@ -353,7 +354,7 @@ func (bm *BackupManager) AutoBackup(settings config.CrossPlatformSettings) (*Bac
 }
 
 func (bm *BackupManager) ensureBackupsDir() error {
-	return os.MkdirAll(bm.backupsDir, 0750)
+	return homeowner.MkdirAll(bm.backupsDir, 0750)
 }
 
 // now is the clock backup IDs are taken from; tests replace it.

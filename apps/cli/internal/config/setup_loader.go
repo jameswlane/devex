@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -458,7 +459,7 @@ func (l *SetupConfigLoader) saveToCache(url string, data []byte, isJSON bool) er
 	}
 
 	// Create cache directory if it doesn't exist
-	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+	if err := homeowner.MkdirAll(cacheDir, 0755); err != nil {
 		return fmt.Errorf("failed to create cache directory: %w", err)
 	}
 
