@@ -102,7 +102,7 @@ func packageInstalled(ctx context.Context, family, pkg string) (bool, error) {
 			return true, nil
 		}
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && pacmanReportsOnlyAbsence(string(exitErr.Stderr)) {
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && pacmanReportsOnlyAbsence(string(exitErr.Stderr), pkg) {
 			return false, nil
 		}
 		return false, packageQueryError("pacman", pkg, err)
@@ -119,16 +119,18 @@ func packageInstalled(ctx context.Context, family, pkg string) (bool, error) {
 	}
 }
 
-// pacmanReportsOnlyAbsence reports whether "was not found" is the only error
-// in pacman's stderr. pacman skips a damaged database entry with an error of
-// its own and then reports that package as not found; warnings are harmless.
-func pacmanReportsOnlyAbsence(stderr string) bool {
+// pacmanReportsOnlyAbsence reports whether the only error in pacman's stderr
+// is that pkg was not found. pacman skips a damaged database entry with an
+// error of its own and then reports that package as not found; warnings are
+// harmless.
+func pacmanReportsOnlyAbsence(stderr, pkg string) bool {
+	notFound := fmt.Sprintf("error: package '%s' was not found", pkg)
 	absent := false
 	for _, line := range strings.Split(stderr, "\n") {
 		if !strings.HasPrefix(line, "error:") {
 			continue
 		}
-		if !strings.Contains(line, "was not found") {
+		if line != notFound {
 			return false
 		}
 		absent = true

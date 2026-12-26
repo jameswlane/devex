@@ -354,7 +354,9 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			Expect(fedoraResp.Results).To(Equal([]sdk.Result{{Item: "docker-engine", Status: sdk.StatusNotInstalled}}))
 			Expect(recorder.Calls("dnf")).To(BeEmpty())
 
-			recorder.Fallback("pacman", sdktest.Response{ExitCode: 1, Stderr: "warning: directive 'Example' in section 'options' not recognized.\nerror: package 'docker' was not found\n"})
+			for _, pkg := range dockerArchPackages {
+				recorder.Script("pacman", []string{"-Q", pkg}, sdktest.Response{ExitCode: 1, Stderr: "warning: directive 'Example' in section 'options' not recognized.\nerror: package '" + pkg + "' was not found\n"})
+			}
 			var pacmanCmds []*exec.Cmd
 			origNewCommand := sdk.NewCommandContext
 			DeferCleanup(func() { sdk.NewCommandContext = origNewCommand })
