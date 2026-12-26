@@ -136,12 +136,24 @@ var _ = Describe("Plugin execution and discovery", func() {
 		Expect(manager.ListPlugins()).To(HaveKey("demo"))
 	})
 
-	It("returns plugin directory errors from discovery", func() {
-		manager = sdk.NewExecutableManager(filepath.Join(pluginDir, "missing"))
+	It("treats a missing plugin directory as no plugins without creating it", func() {
+		missingDir := filepath.Join(pluginDir, "missing")
+		manager = sdk.NewExecutableManager(missingDir)
+
+		Expect(manager.DiscoverPlugins()).To(Succeed())
+		Expect(manager.ListPlugins()).To(BeEmpty())
+		_, err := os.Stat(missingDir)
+		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
+	})
+
+	It("returns non-missing plugin directory read errors from discovery", func() {
+		notADir := filepath.Join(pluginDir, "not-a-dir")
+		Expect(os.WriteFile(notADir, []byte("file"), 0o600)).To(Succeed())
+		manager = sdk.NewExecutableManager(notADir)
 
 		err := manager.DiscoverPlugins()
 		Expect(err).To(HaveOccurred())
-		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
+		Expect(err.Error()).To(ContainSubstring("failed to read plugin directory"))
 	})
 })
 

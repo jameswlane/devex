@@ -12,7 +12,6 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -381,8 +380,7 @@ func (b *PluginBootstrap) EnsurePluginWithContext(ctx context.Context, pluginNam
 	if err := ctx.Err(); err != nil {
 		return sdk.PluginMetadata{}, err
 	}
-	// A plugin folder that does not exist yet holds no plugins.
-	if err := b.manager.DiscoverPluginsWithContext(ctx); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := b.manager.DiscoverPluginsWithContext(ctx); err != nil {
 		return sdk.PluginMetadata{}, fmt.Errorf("discover plugin %s: %w", pluginName, err)
 	}
 	if plugin, installed := b.manager.ListPluginsWithContext(ctx)[pluginName]; installed {
@@ -918,7 +916,7 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 			if err := cmd.Context().Err(); err != nil {
 				return err
 			}
-			if err := b.manager.DiscoverPluginsWithContext(cmd.Context()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := b.manager.DiscoverPluginsWithContext(cmd.Context()); err != nil {
 				return err
 			}
 			return cmd.Context().Err()

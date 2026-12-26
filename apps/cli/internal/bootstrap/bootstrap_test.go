@@ -375,5 +375,17 @@ var _ = Describe("PluginBootstrap", func() {
 			err = pluginBootstrap.Initialize(ctx)
 			Expect(err).NotTo(HaveOccurred())
 		})
+
+		It("should initialize when the plugin directory does not exist yet", func() {
+			pluginDir := sdk.PathsForHome(tempHomeDir).Plugins()
+			_, err := os.Stat(pluginDir)
+			Expect(os.IsNotExist(err)).To(BeTrue())
+
+			pluginBootstrap, err = bootstrap.NewPluginBootstrap(true)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(pluginBootstrap.Initialize(ctx)).To(Succeed())
+			Expect(pluginBootstrap.InstalledPlugins(ctx)).To(BeEmpty())
+		})
 	})
 })
