@@ -49,9 +49,11 @@ var _ = Describe("Setup plugin lifecycle", func() {
 	})
 
 	It("does not retry a failed initialization during later stages", func() {
-		blockedHome := filepath.Join(GinkgoT().TempDir(), "file")
-		Expect(os.WriteFile(blockedHome, nil, 0600)).To(Succeed())
-		testhelper.SetProfileEnv(GinkgoT(), blockedHome)
+		// A file in place of the plugin directory fails discovery on every OS. A
+		// file higher up would not: Windows reports it like a missing directory.
+		pluginDir := devexpaths.ForHome(os.Getenv("HOME")).Plugins()
+		Expect(os.MkdirAll(filepath.Dir(pluginDir), 0750)).To(Succeed())
+		Expect(os.WriteFile(pluginDir, nil, 0600)).To(Succeed())
 		model := &SetupModel{}
 		_, firstErr := model.initializePlugins(context.Background())
 		Expect(firstErr).To(HaveOccurred())
