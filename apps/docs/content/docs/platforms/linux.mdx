@@ -133,7 +133,10 @@ and Ubuntu, any unchanged, unshared DevEx-owned `docker.sources` and
 `docker.gpg` keyring) while keeping images, containers and volumes; add
 `--remove-docker-data` to delete `/var/lib/docker` as well, and
 `/var/lib/containerd` if `containerd` is no longer installed or running after
-the uninstall.
+the uninstall. If another Docker engine is still present after the uninstall (on `PATH`,
+configured in `docker.service`, or listening on the Docker socket), DevEx keeps
+the data and reports an error so you can remove that engine and delete the data
+directories yourself.
 
 ## Other distributions: experimental
 
