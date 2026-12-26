@@ -1414,7 +1414,11 @@ func (em *ExecutableManager) listPlugins(ctx context.Context, force bool) (map[s
 
 	entries, err := os.ReadDir(em.pluginDir)
 	if err != nil {
-		return make(map[string]PluginMetadata), fmt.Errorf("failed to read plugin directory: %w", err)
+		// A plugin directory that does not exist yet holds no plugins. Stat
+		// decides, because on Windows ReadDir also reports a file as not existing.
+		if _, statErr := os.Stat(em.pluginDir); !errors.Is(statErr, os.ErrNotExist) {
+			return make(map[string]PluginMetadata), fmt.Errorf("failed to read plugin directory: %w", err)
+		}
 	}
 
 	plugins := make(map[string]PluginMetadata)
