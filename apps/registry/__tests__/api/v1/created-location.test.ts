@@ -115,3 +115,22 @@ it("applies the baseline to an empty database including foreign keys", async () 
 		}),
 	).rejects.toMatchObject({ sqlState: "23503" });
 });
+
+it.each(["plugins", "applications"])(
+	"returns 422 for a value too long for its %s column",
+	async (resource) => {
+		const create = resource === "plugins" ? createPlugin : createApplication;
+		const response = await create(
+			post(`/api/v1/${resource}`, {
+				name: "x".repeat(5000),
+				description: "test",
+				type: "tool",
+				category: "dev",
+			}),
+		);
+		expect(response.status).toBe(422);
+		expect(await response.json()).toMatchObject({
+			error: { code: "VALIDATION_ERROR" },
+		});
+	},
+);
