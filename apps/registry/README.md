@@ -393,6 +393,7 @@ interface SearchRequest {
 ### Error Handling
 
 - Unknown `/api/*` paths return a `404` with the standard JSON error envelope (`{success: false, error: {code: "NOT_FOUND", message, timestamp, requestId}}`), so API clients always receive JSON rather than an HTML page.
+- Creating or updating a plugin or application (`POST /api/v1/plugins`, `PUT /api/v1/plugins/:id`, `POST /api/v1/applications`, `PUT /api/v1/applications/:id`) with malformed JSON or a JSON `null` body returns `400` with the standard JSON error envelope and the code `INVALID_REQUEST`.
 
 ## 🧪 Testing
 
