@@ -56,3 +56,294 @@ steps:
 		Entry("typo is rejected", "contniue", false, types.ErrorBehavior("")),
 	)
 })
+
+var _ = Describe("SetupConfigLoader strict loading (#1262)", func() {
+	writeSetupFile := func(name, content string) string {
+		path := filepath.Join(GinkgoT().TempDir(), name)
+		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+		return path
+	}
+
+	withStep := func(stepYAML string) string {
+		return "metadata:\n  name: \"Test Setup\"\n  version: \"1.0.0\"\nsteps:\n" + stepYAML
+	}
+
+	DescribeTable("rejects invalid setup configs", func(filename, content string, wantSubstrings []string) {
+		_, err := config.LoadSetupConfig(writeSetupFile(filename, content))
+		Expect(err).To(HaveOccurred())
+		for _, sub := range wantSubstrings {
+			Expect(err.Error()).To(ContainSubstring(sub))
+		}
+	},
+		Entry("unknown key in show_if (has_value)", "setup.yaml", withStep(`  - id: ask_more
+    title: "Ask More"
+    type: info
+    show_if:
+      has_value: never_asked
+    info:
+      message: "hi"
+`), []string{"(YAML)", "line 9", "has_value"}),
+
+		Entry("mistyped step key", "setup.yaml", withStep(`  - id: welcome
+    title: "Welcome"
+    type: info
+    skipable: true
+    info:
+      message: "hi"
+`), []string{"(YAML)", "line 8", "skipable"}),
+
+		Entry("null show_if on step", "setup.yaml", withStep(`  - id: hidden_step
+    title: "Hidden Step"
+    type: info
+    show_if:
+      # variable: foo
+    info:
+      message: "hi"
+`), []string{"hidden_step", "show_if", "line 8", "empty"}),
+
+		Entry("null or next to a system condition", "setup.yaml", withStep(`  - id: null_or
+    title: "Null Or"
+    type: info
+    show_if:
+      system:
+        os: linux
+      or:
+        # - variable: foo
+    info:
+      message: "hi"
+`), []string{"null_or", "show_if.or", "line 11", "empty"}),
+
+		Entry("empty show_if mapping", "setup.yaml", withStep(`  - id: empty_cond
+    title: "Empty Condition"
+    type: info
+    show_if: {}
+    info:
+      message: "hi"
+`), []string{"empty_cond", "show_if", "empty"}),
+
+		Entry("system mixed with or", "setup.yaml", withStep(`  - id: mixed_sys_or
+    title: "Mixed"
+    type: info
+    show_if:
+      system:
+        os: linux
+      or:
+        - variable: foo
+          operator: exists
+    info:
+      message: "hi"
+`), []string{"mixed_sys_or", "show_if", "or", "system", "and"}),
+
+		Entry("variable mixed with system", "setup.yaml", withStep(`  - id: mixed_var_sys
+    title: "Mixed"
+    type: info
+    show_if:
+      variable: foo
+      operator: exists
+      system:
+        os: linux
+    info:
+      message: "hi"
+`), []string{"mixed_var_sys", "show_if", "system", "variable", "and"}),
+
+		Entry("operator without variable", "setup.yaml", withStep(`  - id: missing_var
+    title: "Missing Var"
+    type: info
+    show_if:
+      operator: equals
+      value: "yes"
+    info:
+      message: "hi"
+`), []string{"missing_var", "show_if", "variable"}),
+
+		Entry("empty or list", "setup.yaml", withStep(`  - id: empty_or
+    title: "Empty Or"
+    type: info
+    show_if:
+      or: []
+    info:
+      message: "hi"
+`), []string{"empty_or", "show_if", "or", "empty"}),
+
+		Entry("null item in or list", "setup.yaml", withStep(`  - id: null_or_item
+    title: "Null Or Item"
+    type: info
+    show_if:
+      or:
+        - system:
+            os: linux
+        - null
+    info:
+      message: "hi"
+`), []string{"null_or_item", "show_if", "or[1]", "empty"}),
+
+		Entry("empty condition nested in and/not", "setup.yaml", withStep(`  - id: nested_empty
+    title: "Nested Empty"
+    type: info
+    show_if:
+      and:
+        - not: {}
+    info:
+      message: "hi"
+`), []string{"nested_empty", "show_if", "and[0]", "not", "empty"}),
+
+		Entry("empty system condition", "setup.yaml", withStep(`  - id: empty_sys
+    title: "Empty System"
+    type: info
+    show_if:
+      system: {}
+    info:
+      message: "hi"
+`), []string{"empty_sys", "show_if", "system", "empty"}),
+
+		Entry("bad show_if on question option", "setup.yaml", withStep(`  - id: pick_tool
+    title: "Pick Tool"
+    type: question
+    question:
+      type: select
+      variable: tool
+      prompt: "Pick:"
+      options:
+        - label: "A"
+          value: "a"
+        - label: "B"
+          value: "b"
+          show_if: {}
+`), []string{"pick_tool", "question.options[1].show_if", "empty"}),
+
+		Entry("null show_if on question option", "setup.yaml", withStep(`  - id: pick_tool_null
+    title: "Pick Tool"
+    type: question
+    question:
+      type: select
+      variable: tool
+      prompt: "Pick:"
+      options:
+        - label: "A"
+          value: "a"
+          show_if:
+`), []string{"pick_tool_null", "question.options[0].show_if", "line 15", "empty"}),
+
+		Entry("plugin action with no params", "setup.yaml", withStep(`  - id: run_plugin
+    title: "Run Plugin"
+    type: action
+    action:
+      type: plugin
+`), []string{"run_plugin", "plugin_name"}),
+
+		Entry("plugin action without plugin_name", "setup.yaml", withStep(`  - id: run_plugin
+    title: "Run Plugin"
+    type: action
+    action:
+      type: plugin
+      params:
+        command: setup
+`), []string{"run_plugin", "plugin_name"}),
+
+		Entry("plugin action with empty plugin_name", "setup.yaml", withStep(`  - id: run_plugin
+    title: "Run Plugin"
+    type: action
+    action:
+      type: plugin
+      params:
+        plugin_name: ""
+`), []string{"run_plugin", "plugin_name"}),
+
+		Entry("unknown key in json file with line", "setup.json", `{
+  "metadata": { "name": "Test Setup", "version": "1.0.0" },
+  "steps": [
+    {
+      "id": "ask_more",
+      "title": "Ask More",
+      "type": "info",
+      "show_if": {
+        "has_value": "never_asked"
+      },
+      "info": { "message": "hi" }
+    }
+  ]
+}
+`, []string{"(JSON)", "line 9", "has_value"}),
+
+		Entry("unsupported on_error in json file (#1358)", "setup.json", `{
+  "metadata": { "name": "Test Setup", "version": "1.0.0" },
+  "steps": [
+    { "id": "tools", "title": "Tools", "type": "action", "action": { "type": "install", "on_error": "retry" } }
+  ]
+}
+`, []string{"step tools", "on_error", "retry"}),
+
+		Entry("empty yaml file still reports metadata.name required", "setup.yaml", "", []string{"metadata.name is required"}),
+	)
+
+	DescribeTable("accepts valid setup configs", func(filename, content string, check func(*types.SetupConfig)) {
+		cfg, err := config.LoadSetupConfig(writeSetupFile(filename, content))
+		Expect(err).NotTo(HaveOccurred())
+		if check != nil {
+			check(cfg)
+		}
+	},
+		Entry("nested and/or/not/system/variable conditions", "setup.yaml", withStep(`  - id: complex_cond
+    title: "Complex"
+    type: info
+    show_if:
+      and:
+        - system:
+            os: linux
+        - or:
+            - variable: selected_shell
+              operator: equals
+              value: zsh
+            - not:
+                variable: skip_shell
+                operator: exists
+                value: null
+    info:
+      message: "ok"
+`), func(cfg *types.SetupConfig) {
+			Expect(cfg.Steps).To(HaveLen(1))
+			Expect(cfg.Steps[0].ShowIf).NotTo(BeNil())
+			Expect(cfg.Steps[0].ShowIf.And).To(HaveLen(2))
+		}),
+
+		Entry("plugin action with plugin_name", "setup.yaml", withStep(`  - id: configure_git
+    title: "Configure Git"
+    type: action
+    action:
+      type: plugin
+      params:
+        plugin_name: tool-git
+`), func(cfg *types.SetupConfig) {
+			Expect(cfg.Steps).To(HaveLen(1))
+			Expect(cfg.Steps[0].Action.Params["plugin_name"]).To(Equal("tool-git"))
+		}),
+
+		Entry("json flow decodes show_if and preserves json string escapes", "setup.json", `{
+  "metadata": { "name": "JSON Setup", "version": "1.0.0" },
+  "steps": [
+    {
+      "id": "welcome",
+      "title": "Welcome",
+      "type": "info",
+      "show_if": {
+        "variable": "env_ready",
+        "operator": "equals",
+        "value": "yes"
+      },
+      "info": {
+        "message": "visit https:\/\/devex.sh \ud83d\ude00"
+      }
+    }
+  ]
+}
+`, func(cfg *types.SetupConfig) {
+			Expect(cfg.Steps).To(HaveLen(1))
+			step := cfg.Steps[0]
+			Expect(step.ShowIf).NotTo(BeNil())
+			Expect(step.ShowIf.Variable).To(Equal("env_ready"))
+			Expect(step.ShowIf.Operator).To(Equal(types.OperatorEquals))
+			Expect(step.ShowIf.Value).To(Equal("yes"))
+			Expect(step.Info.Message).To(Equal("visit https://devex.sh 😀"))
+		}),
+	)
+})
