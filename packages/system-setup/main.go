@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,6 +47,10 @@ type SystemSetupPlugin struct {
 
 	// Test seams for Spotlight configuration.
 	mountPoint func(string) (string, error)
+
+	// Test seams for Linux sysctl configuration.
+	procSysRoot string
+	sysctlConf  string
 }
 
 // SystemConfig represents a system configuration item
@@ -120,7 +126,9 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 	}
 
 	plugin := &SystemSetupPlugin{
-		BasePlugin: sdk.NewBasePlugin(info),
+		BasePlugin:  sdk.NewBasePlugin(info),
+		procSysRoot: "/proc/sys",
+		sysctlConf:  "/etc/sysctl.d/99-devex.conf",
 	}
 	plugin.initProvider(info)
 	return plugin
@@ -229,7 +237,7 @@ func (p *SystemSetupPlugin) runConfigure(ctx context.Context, cc *sdk.CommandCon
 	}
 }
 
-func (p *SystemSetupPlugin) configureLinux(_ context.Context, apply bool) ([]sdk.Result, error) {
+func (p *SystemSetupPlugin) configureLinux(ctx context.Context, apply bool) ([]sdk.Result, error) {
 	fmt.Println("\nConfiguring Linux system settings...")
 
 	configs := []SystemConfig{
@@ -237,15 +245,15 @@ func (p *SystemSetupPlugin) configureLinux(_ context.Context, apply bool) ([]sdk
 			ID:          "file-watcher-limit",
 			Name:        "Increase file watcher limit",
 			Description: "Increase inotify watches for development tools",
-			Check:       p.checkFileWatcherLimit,
-			Apply:       p.applyFileWatcherLimit,
+			Check:       func() bool { return p.checkLinuxSysctl(linuxSysctlWatches) },
+			Apply:       func() error { return p.applyLinuxSysctl(ctx, linuxSysctlWatches) },
 		},
 		{
 			ID:          "swappiness",
 			Name:        "Configure swappiness",
 			Description: "Optimize swap usage for development workloads",
-			Check:       p.checkSwappiness,
-			Apply:       p.applySwappiness,
+			Check:       func() bool { return p.checkLinuxSysctl(linuxSysctlSwappiness) },
+			Apply:       func() error { return p.applyLinuxSysctl(ctx, linuxSysctlSwappiness) },
 		},
 		{
 			ID:          "dev-directories",
@@ -532,53 +540,155 @@ func (p *SystemSetupPlugin) handleBackup(_ context.Context, cc *sdk.CommandConte
 	}}, nil
 }
 
+type linuxSysctl struct {
+	key        string
+	procRel    string
+	target     string
+	acceptable func(string) bool
+}
+
+var (
+	linuxSysctlWatches = linuxSysctl{
+		key:     "fs.inotify.max_user_watches",
+		procRel: "fs/inotify/max_user_watches",
+		target:  "524288",
+		acceptable: func(val string) bool {
+			n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64)
+			return err == nil && n >= 524288
+		},
+	}
+	linuxSysctlSwappiness = linuxSysctl{
+		key:     "vm.swappiness",
+		procRel: "vm/swappiness",
+		target:  "10",
+		acceptable: func(val string) bool {
+			return strings.TrimSpace(val) == "10"
+		},
+	}
+	managedLinuxSysctls = []linuxSysctl{
+		linuxSysctlWatches,
+		linuxSysctlSwappiness,
+	}
+)
+
 // Helper functions for Linux
-func (p *SystemSetupPlugin) checkFileWatcherLimit() bool {
-	content, err := os.ReadFile("/proc/sys/fs/inotify/max_user_watches")
+func (p *SystemSetupPlugin) readLinuxSysctl(s linuxSysctl) (string, bool) {
+	content, err := os.ReadFile(filepath.Join(p.procSysRoot, filepath.FromSlash(s.procRel)))
 	if err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(string(content)), true
+}
+
+func (p *SystemSetupPlugin) checkLinuxSysctl(s linuxSysctl) bool {
+	val, ok := p.readLinuxSysctl(s)
+	if !ok {
 		return false
 	}
-	limit := strings.TrimSpace(string(content))
-	return limit == "524288" || limit == "1048576"
+	return s.acceptable(val)
 }
 
-func (p *SystemSetupPlugin) applyFileWatcherLimit() error {
-	// Apply temporarily
-	if err := os.WriteFile("/proc/sys/fs/inotify/max_user_watches", []byte("524288"), 0644); err != nil {
-		if !sdk.IsRoot() {
-			return fmt.Errorf("requires root privileges")
+func isManagedSysctlKey(key string) bool {
+	for _, s := range managedLinuxSysctls {
+		if s.key == key {
+			return true
 		}
-		return err
+	}
+	return false
+}
+
+// renderSysctlConf returns the new file content and the value to set live for
+// applyKey: the file's own value when it is acceptable, otherwise the target.
+func renderSysctlConf(existing, applyKey string, liveValues map[string]string) (content, applied string) {
+	existingValues := make(map[string]string, len(managedLinuxSysctls))
+	var kept []string
+
+	if existing != "" {
+		for _, rawLine := range strings.Split(existing, "\n") {
+			line := strings.TrimSuffix(rawLine, "\r")
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, ";") {
+				if k, v, ok := strings.Cut(line, "="); ok {
+					key := strings.TrimSpace(k)
+					if isManagedSysctlKey(key) {
+						if val := strings.TrimSpace(v); val != "" {
+							existingValues[key] = val
+						}
+						continue
+					}
+				}
+			}
+			kept = append(kept, line)
+		}
 	}
 
-	// Make permanent
-	sysctlConf := "/etc/sysctl.d/99-devex.conf"
-	content := "fs.inotify.max_user_watches=524288\n"
-	return sdk.ExecCommandWithContext(context.Background(), true, "sh", "-c", fmt.Sprintf("echo '%s' > %s", content, sysctlConf))
+	for len(kept) > 0 && strings.TrimSpace(kept[len(kept)-1]) == "" {
+		kept = kept[:len(kept)-1]
+	}
+
+	for _, s := range managedLinuxSysctls {
+		val := existingValues[s.key]
+		if !s.acceptable(val) {
+			if s.key == applyKey {
+				val = s.target
+			} else if live := liveValues[s.key]; s.acceptable(live) {
+				val = live
+			}
+		}
+		if s.key == applyKey {
+			applied = val
+		}
+		if val != "" {
+			kept = append(kept, fmt.Sprintf("%s=%s", s.key, val))
+		}
+	}
+
+	return strings.Join(kept, "\n") + "\n", applied
 }
 
-func (p *SystemSetupPlugin) checkSwappiness() bool {
-	content, err := os.ReadFile("/proc/sys/vm/swappiness")
+func (p *SystemSetupPlugin) applyLinuxSysctl(ctx context.Context, setting linuxSysctl) error {
+	confPath := p.sysctlConf
+	raw, err := os.ReadFile(confPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read %s: %w", confPath, err)
+	}
+
+	liveValues := make(map[string]string, len(managedLinuxSysctls))
+	for _, s := range managedLinuxSysctls {
+		if val, ok := p.readLinuxSysctl(s); ok {
+			liveValues[s.key] = val
+		}
+	}
+
+	content, value := renderSysctlConf(string(raw), setting.key, liveValues)
+
+	tmpFile, err := os.CreateTemp("", "devex-sysctl-*.conf")
 	if err != nil {
-		return false
+		return fmt.Errorf("create temp sysctl config: %w", err)
 	}
-	swappiness := strings.TrimSpace(string(content))
-	return swappiness == "10"
-}
+	tmpPath := tmpFile.Name()
+	defer func() {
+		_ = os.Remove(tmpPath)
+	}()
 
-func (p *SystemSetupPlugin) applySwappiness() error {
-	// Apply temporarily
-	if err := os.WriteFile("/proc/sys/vm/swappiness", []byte("10"), 0644); err != nil {
-		if !sdk.IsRoot() {
-			return fmt.Errorf("requires root privileges")
-		}
-		return err
+	if _, err := tmpFile.WriteString(content); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("write temp sysctl config: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("close temp sysctl config: %w", err)
 	}
 
-	// Make permanent
-	sysctlConf := "/etc/sysctl.d/99-devex.conf"
-	content := "vm.swappiness=10\n"
-	return sdk.ExecCommandWithContext(context.Background(), true, "sh", "-c", fmt.Sprintf("echo '%s' >> %s", content, sysctlConf))
+	if err := sdk.ExecCommandWithContext(ctx, true, "install", "-D", "-m", "0644", tmpPath, confPath); err != nil {
+		return fmt.Errorf("persist %s to %s: %w", setting.key, confPath, err)
+	}
+
+	settingArg := fmt.Sprintf("%s=%s", setting.key, value)
+	if err := sdk.ExecCommandWithContext(ctx, true, "sysctl", "-w", settingArg); err != nil {
+		return fmt.Errorf("apply live sysctl %s: %w", settingArg, err)
+	}
+
+	return nil
 }
 
 func (p *SystemSetupPlugin) checkDevDirectories() bool {

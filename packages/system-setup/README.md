@@ -42,7 +42,7 @@ Core system configuration and optimization plugin for DevEx. Provides essential 
 # Check system settings (preview only)
 devex plugin run system-setup configure
 
-# Apply missing system settings (Linux; needs root, otherwise missing settings fail with 'requires root privileges')
+# Apply missing system settings (Linux uses sudo when needed)
 devex plugin run system-setup configure --apply
 
 # Apply a macOS system setting (finder-hidden-files, developer-mode, or disable-gatekeeper)
@@ -54,6 +54,11 @@ devex plugin run system-setup validate
 # Back up system configuration
 devex plugin run system-setup backup
 ```
+
+On Linux, `configure --apply` uses `sudo` when needed to raise
+`fs.inotify.max_user_watches` (to at least `524288`) and set `vm.swappiness` to
+`10`, saving both in `/etc/sysctl.d/99-devex.conf` while keeping other lines in
+the file.
 
 ## 🔧 Configuration
 
