@@ -9,20 +9,18 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // ChangeUserShell changes the user's default shell to the specified shell
 func ChangeUserShell(shell string) error {
-	log.Info("Changing user shell", "shell", shell)
-
-	// Get current user
-	currentUser := os.Getenv("USER")
-	if currentUser == "" {
-		currentUser = os.Getenv("USERNAME") // Windows fallback
-		if currentUser == "" {
-			return fmt.Errorf("unable to determine current user")
-		}
+	targetUser, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return fmt.Errorf("resolve the user whose shell to change: %w", err)
 	}
+	currentUser := targetUser.Username
+
+	log.Info("Changing user shell", "shell", shell)
 
 	// Validate that the shell exists and is executable
 	if _, err := exec.LookPath(shell); err != nil {
