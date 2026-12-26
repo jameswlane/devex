@@ -333,9 +333,9 @@ var _ = Describe("Inventory", func() {
 		})
 
 		It("queries only the application ID of a flatpak package", func() {
-			item := build(types.CrossPlatformApp{Name: "zen", Install: []types.InstallOption{{Provider: "flatpak", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"io.github.zen_browser.zen"}}}}})
-			Expect(queried).To(Equal([]string{"io.github.zen_browser.zen"}))
-			Expect(item).To(SatisfyAll(HaveField("State", "installed"), HaveField("Packages", []string{"io.github.zen_browser.zen"})))
+			item := build(types.CrossPlatformApp{Name: "zen", Install: []types.InstallOption{{Provider: "flatpak", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"app.zen_browser.zen"}}}}})
+			Expect(queried).To(Equal([]string{"app.zen_browser.zen"}))
+			Expect(item).To(SatisfyAll(HaveField("State", "installed"), HaveField("Packages", []string{"app.zen_browser.zen"})))
 		})
 
 		It("uses structured packages and never queries snap flags", func() {

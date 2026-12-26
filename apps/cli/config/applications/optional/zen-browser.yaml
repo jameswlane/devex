@@ -7,9 +7,15 @@ desktop_environments:
 depends_on:
   - flatpak
 install:
+  # A fresh Flatpak installation has no Flathub remote configured.
   - provider: flatpak
     platforms: [linux]
+    official: true
+    hooks:
+      pre_install:
+        - scope: system
+          shell: flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     flatpak:
-      packages: [io.github.zen_browser.zen]
+      packages: [app.zen_browser.zen]
       options:
-        uninstall_command: flatpak remove io.github.zen_browser.zen
+        uninstall_command: flatpak remove app.zen_browser.zen
