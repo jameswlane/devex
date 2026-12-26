@@ -241,8 +241,10 @@ var _ = Describe("Docker application catalog", func() {
 		if runtime.GOOS != "linux" {
 			Skip("Linux Docker Engine data")
 		}
-		// CI runners have Docker on PATH; this table runs with no engine left.
-		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		// CI runners have Docker on PATH; this table runs with no engine or active containerd left.
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nexit 3\n"), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin)
 		repo := mocks.NewMockRepository()
 		dockerOpt, hasDockerOpt := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
 		Expect(hasDockerOpt).To(BeTrue())
@@ -252,11 +254,13 @@ var _ = Describe("Docker application catalog", func() {
 		}
 		useRecordingInstaller(installer)
 		calls := 0
+		var cleanedDirs []string
 		ctx, cancel := context.WithCancel(context.Background())
 		DeferCleanup(cancel)
-		DeferCleanup(commands.SetDockerDataRemovalForTest(func(actual context.Context) error {
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(actual context.Context, dirs []string) error {
 			Expect(actual).To(Equal(ctx))
 			calls++
+			cleanedDirs = append([]string(nil), dirs...)
 			if cleanupFails {
 				return fmt.Errorf("permission denied")
 			}
@@ -293,6 +297,9 @@ var _ = Describe("Docker application catalog", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 		Expect(calls).To(Equal(expectedCalls))
+		if expectedCalls > 0 {
+			Expect(cleanedDirs).To(Equal([]string{"/var/lib/docker", "/var/lib/containerd"}))
+		}
 		if !uninstallFails && len(flags) <= 1 {
 			_, err := repo.GetApp("Docker")
 			Expect(err).To(HaveOccurred())
@@ -322,7 +329,7 @@ var _ = Describe("Docker application catalog", func() {
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 		repo := mocks.NewMockRepository()
 		useRecordingInstaller(&recordingInstaller{uninstallErrors: map[string]error{}})
-		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context) error {
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context, []string) error {
 			Fail("Docker data cleanup must not run while " + binary + " is installed")
 			return nil
 		}))
@@ -343,7 +350,7 @@ var _ = Describe("Docker application catalog", func() {
 		cmd.SetArgs([]string{"--app", "Docker", "--force", "--remove-docker-data"})
 		err = cmd.ExecuteContext(context.Background())
 
-		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(filepath.Join(bin, binary)))))
+		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(filepath.Join(bin, binary)), ContainSubstring("/var/lib/containerd too if nothing else uses containerd"))))
 	}, Entry("docker.io's CLI", "docker"), Entry("a daemon without the CLI", "dockerd"))
 
 	It("reports kept Docker data when structured apt uninstall reports all-absent while another Docker engine remains", func() {
@@ -372,7 +379,7 @@ var _ = Describe("Docker application catalog", func() {
 			}
 			return nil
 		}))
-		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context) error {
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context, []string) error {
 			Fail("Docker data cleanup must not run while docker is still installed")
 			return nil
 		}))
@@ -389,11 +396,90 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(filepath.Join(bin, "docker")))))
 	})
 
+	DescribeTable("keeps /var/lib/containerd while containerd remains", func(setupBin func(bin string) string, cleanupErr error) {
+		if runtime.GOOS != "linux" {
+			Skip("Linux Docker Engine data")
+		}
+		bin := GinkgoT().TempDir()
+		expectedReason := setupBin(bin)
+		GinkgoT().Setenv("PATH", bin)
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		repo := mocks.NewMockRepository()
+		dockerOpt, hasDockerOpt := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+		Expect(hasDockerOpt).To(BeTrue())
+		useRecordingInstaller(&recordingInstaller{uninstallErrors: map[string]error{}})
+		calls := 0
+		var cleanedDirs []string
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(_ context.Context, dirs []string) error {
+			calls++
+			cleanedDirs = append([]string(nil), dirs...)
+			return cleanupErr
+		}))
+		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "apt", InstallCommand: dockerOpt.InstallCommand(), UninstallCommand: dockerOpt.UninstallCommand()}
+		Expect(repo.SaveApp(app)).To(Succeed())
+		definition, err := json.Marshal(types.CrossPlatformApp{
+			Name: "Docker",
+			Install: []types.InstallOption{{
+				Provider: app.InstallMethod,
+				Config: map[string]any{
+					"options": map[string]any{
+						"command":           app.InstallCommand,
+						"uninstall_command": app.UninstallCommand,
+					},
+				},
+			}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.Set("installed-app-definition:docker", string(definition))).To(Succeed())
+
+		var out bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"--app", "Docker", "--force", "--remove-docker-data"})
+		err = cmd.ExecuteContext(context.Background())
+		if cleanupErr == nil {
+			Expect(err).NotTo(HaveOccurred())
+		} else {
+			// The retry hint must not name the directory that was kept.
+			Expect(err).To(MatchError(And(
+				ContainSubstring("retry with sudo rm -rf -- /var/lib/docker"),
+				Not(ContainSubstring("/var/lib/containerd")),
+			)))
+		}
+
+		Expect(calls).To(Equal(1))
+		Expect(cleanedDirs).To(Equal([]string{"/var/lib/docker"}))
+		Expect(out.String()).To(ContainSubstring("/var/lib/containerd was kept"))
+		Expect(out.String()).To(ContainSubstring(expectedReason))
+		Expect(out.String()).To(ContainSubstring("sudo rm -rf -- /var/lib/containerd"))
+		_, err = repo.GetApp("Docker")
+		Expect(err).To(HaveOccurred())
+		savedDef, err := repo.Get("installed-app-definition:docker")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(savedDef).To(BeEmpty())
+	},
+		Entry("containerd binary on PATH", func(bin string) string {
+			p := filepath.Join(bin, "containerd")
+			Expect(os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+			return p + " is still installed"
+		}, nil),
+		Entry("containerd.service still active", func(bin string) string {
+			script := "#!/bin/sh\n[ \"$*\" = \"is-active --quiet containerd.service\" ]\n"
+			Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755)).To(Succeed())
+			return "containerd.service is still running"
+		}, nil),
+		Entry("cleanup of /var/lib/docker fails", func(bin string) string {
+			p := filepath.Join(bin, "containerd")
+			Expect(os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+			return p + " is still installed"
+		}, fmt.Errorf("permission denied")),
+	)
+
 	It("warns when Docker data removal does not apply to the selected application", func() {
 		repo := mocks.NewMockRepository()
 		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "example"}, InstallMethod: "apt", InstallCommand: "example"})).To(Succeed())
 		useRecordingInstaller(&recordingInstaller{})
-		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context) error {
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context, []string) error {
 			Fail("Docker data cleanup must not run for another application")
 			return nil
 		}))
@@ -427,7 +513,7 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "apt"})).To(Succeed())
 		Expect(repo.Set("installed-app-definition:docker", string(definition))).To(Succeed())
-		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context) error {
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context, []string) error {
 			Fail("Docker data cleanup must not run during a preview")
 			return nil
 		}))
@@ -438,7 +524,7 @@ var _ = Describe("Docker application catalog", func() {
 		cmd.SetOut(&out)
 		cmd.SetArgs([]string{"--app", "Docker", "--remove-docker-data"})
 		Expect(cmd.ExecuteContext(context.Background())).To(Succeed())
-		Expect(out.String()).To(ContainSubstring("Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd"))
+		Expect(out.String()).To(ContainSubstring("Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)"))
 	})
 
 })

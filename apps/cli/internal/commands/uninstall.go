@@ -122,7 +122,7 @@ Safety features:
 	cmd.Flags().BoolVar(&force, "force", false, "Skip confirmation prompts")
 	_ = viper.BindPFlag("force", cmd.Flags().Lookup("force"))
 	cmd.Flags().BoolVar(&keepConfig, "keep-config", false, "Keep configuration files")
-	cmd.Flags().BoolVar(&removeDockerData, "remove-docker-data", false, "Permanently delete /var/lib/docker and /var/lib/containerd after uninstalling Docker on Linux (data is kept by default)")
+	cmd.Flags().BoolVar(&removeDockerData, "remove-docker-data", false, "Permanently delete /var/lib/docker and /var/lib/containerd after uninstalling Docker on Linux (/var/lib/containerd is kept if containerd remains; data is kept by default)")
 	cmd.Flags().BoolVar(&keepData, "keep-data", false, "Keep user data and databases")
 	cmd.Flags().BoolVar(&removeOrphans, "remove-orphans", false, "Remove orphaned dependencies")
 	cmd.Flags().BoolVar(&cascade, "cascade", false, "Allow noncritical dependency conflicts (select dependents explicitly)")
@@ -637,7 +637,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				fmt.Fprintf(out, "  Would clean system files and refresh icon cache for %s\n", app.Name)
 			}
 			if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
-				fmt.Fprintf(out, "  Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd\n")
+				fmt.Fprintf(out, "  Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)\n")
 			}
 			fmt.Fprintf(out, "  Would clear installation records for %s (including stale records if absent)\n", app.Name)
 		}
@@ -772,10 +772,18 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 
 		if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
 			if remaining := remainingDockerEngine(); remaining != "" {
-				failures = append(failures, fmt.Errorf("%s: Docker data was kept: %s is still installed after the uninstall, so another Docker engine (such as docker.io) may own /var/lib/docker; remove it, then delete /var/lib/docker and /var/lib/containerd yourself", app.Name, remaining))
+				failures = append(failures, fmt.Errorf("%s: Docker data was kept: %s is still installed after the uninstall, so another Docker engine (such as docker.io) may own /var/lib/docker; remove it, then delete /var/lib/docker yourself, and /var/lib/containerd too if nothing else uses containerd", app.Name, remaining))
 			} else if installed {
-				if err := removeDockerDataFiles(ctx); err != nil {
-					failures = append(failures, fmt.Errorf("%s: packages removed but Docker data cleanup failed: %w; retry with sudo rm -rf -- /var/lib/docker /var/lib/containerd", app.Name, err))
+				dirs := []string{"/var/lib/docker"}
+				containerd := remainingContainerd(ctx)
+				if containerd == "" {
+					dirs = append(dirs, "/var/lib/containerd")
+				}
+				if err := removeDockerDataFiles(ctx, dirs); err != nil {
+					failures = append(failures, fmt.Errorf("%s: packages removed but Docker data cleanup failed: %w; retry with sudo rm -rf -- %s", app.Name, err, strings.Join(dirs, " ")))
+				}
+				if containerd != "" {
+					fmt.Fprintf(out, "  %s /var/lib/containerd was kept because %s, so other containers may use it; Docker images may also be stored there; if nothing else uses containerd, remove containerd and then run sudo rm -rf -- /var/lib/containerd\n", yellow("⚠️"), containerd)
 				}
 			}
 		}
@@ -1098,9 +1106,23 @@ func remainingDockerEngine() string {
 	return ""
 }
 
+// remainingContainerd says how containerd is still present after the uninstall,
+// or returns "" if it is gone. Its data in /var/lib/containerd must stay while
+// another runtime (such as nerdctl) may use it. Arch, for one, keeps the
+// containerd package when Docker is removed.
+func remainingContainerd(ctx context.Context) string {
+	if path, err := exec.LookPath("containerd"); err == nil {
+		return path + " is still installed"
+	}
+	if exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "containerd.service").Run() == nil {
+		return "containerd.service is still running"
+	}
+	return ""
+}
+
 // cleanupDockerData runs only after explicit opt-in, successful package
 // removal and no Docker engine left on PATH.
-func cleanupDockerData(ctx context.Context) error {
+func cleanupDockerData(ctx context.Context, dirs []string) error {
 	_, err := utils.ExecInstallHookWithContext(ctx, types.InstallCommand{Scope: "system", Shell: `set -eu
 if [ -d /run/systemd/system ]; then
   for unit in docker.service docker.socket; do
@@ -1109,7 +1131,7 @@ if [ -d /run/systemd/system ]; then
     fi
   done
 fi
-rm -rf -- /var/lib/docker /var/lib/containerd`})
+rm -rf -- ` + strings.Join(dirs, " ")})
 	return err
 }
 

@@ -28,7 +28,7 @@ func SetOrphanRemovalForTest(remover func(context.Context)) func() {
 	return func() { removeOrphanedPackages = previous }
 }
 
-func SetDockerDataRemovalForTest(remover func(context.Context) error) func() {
+func SetDockerDataRemovalForTest(remover func(context.Context, []string) error) func() {
 	previous := removeDockerDataFiles
 	removeDockerDataFiles = remover
 	return func() { removeDockerDataFiles = previous }
