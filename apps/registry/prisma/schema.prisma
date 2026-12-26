@@ -1,12 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-generator client {
-  provider     = "prisma-client"
-  output       = "../generated/prisma"
-  moduleFormat = "cjs"
-}
-
 datasource db {
   provider = "postgresql"
 }
@@ -74,11 +68,11 @@ model Application {
   @@index([platforms], type: Gin)
   
   // Composite indexes for query optimization
-  @@index([official(sort: Desc), default(sort: Desc), name(sort: Asc)], name: "idx_applications_official_default_name")
-  @@index([category, official(sort: Desc)], name: "idx_applications_category_official")
-  @@index([category, supportsLinux], name: "idx_applications_category_linux")
-  @@index([category, supportsMacOS], name: "idx_applications_category_macos")
-  @@index([category, supportsWindows], name: "idx_applications_category_windows")
+  @@index([official(sort: Desc), default(sort: Desc), name(sort: Asc)], map: "idx_applications_official_default_name")
+  @@index([category, official(sort: Desc)], map: "idx_applications_category_official")
+  @@index([category, supportsLinux], map: "idx_applications_category_linux")
+  @@index([category, supportsMacOS], map: "idx_applications_category_macos")
+  @@index([category, supportsWindows], map: "idx_applications_category_windows")
   
   @@map("applications")
 }
@@ -145,10 +139,10 @@ model Plugin {
   @@index([shortName])
   
   // Composite indexes for query optimization
-  @@index([type, status], name: "idx_plugins_type_status")
-  @@index([status, priority(sort: Desc), name(sort: Asc)], name: "idx_plugins_status_priority_name")
-  @@index([type, priority(sort: Desc)], name: "idx_plugins_type_priority")
-  @@index([downloadCount(sort: Desc), lastDownload(sort: Desc)], name: "idx_plugins_downloads_recent")
+  @@index([type, status], map: "idx_plugins_type_status")
+  @@index([status, priority(sort: Desc), name(sort: Asc)], map: "idx_plugins_status_priority_name")
+  @@index([type, priority(sort: Desc)], map: "idx_plugins_type_priority")
+  @@index([downloadCount(sort: Desc), lastDownload(sort: Desc)], map: "idx_plugins_downloads_recent")
   
   @@map("plugins")
 }
@@ -230,9 +224,9 @@ model Config {
   @@index([name])
   
   // Composite indexes for query optimization
-  @@index([category, type], name: "idx_configs_category_type")
-  @@index([category, downloadCount(sort: Desc)], name: "idx_configs_category_downloads")
-  @@index([downloadCount(sort: Desc), lastDownload(sort: Desc)], name: "idx_configs_downloads_recent")
+  @@index([category, type], map: "idx_configs_category_type")
+  @@index([category, downloadCount(sort: Desc)], map: "idx_configs_category_downloads")
+  @@index([downloadCount(sort: Desc), lastDownload(sort: Desc)], map: "idx_configs_downloads_recent")
   
   @@map("configs")
 }
@@ -289,8 +283,8 @@ model Stack {
   @@index([name])
   
   // Composite indexes for query optimization
-  @@index([category, downloadCount(sort: Desc)], name: "idx_stacks_category_downloads")
-  @@index([downloadCount(sort: Desc), lastDownload(sort: Desc)], name: "idx_stacks_downloads_recent")
+  @@index([category, downloadCount(sort: Desc)], map: "idx_stacks_category_downloads")
+  @@index([downloadCount(sort: Desc), lastDownload(sort: Desc)], map: "idx_stacks_downloads_recent")
   
   @@map("stacks")
 }
@@ -338,8 +332,8 @@ model SyncLog {
   @@index([success])
   
   // Composite indexes for query optimization
-  @@index([type, createdAt(sort: Desc)], name: "idx_sync_logs_type_created")
-  @@index([success, createdAt(sort: Desc)], name: "idx_sync_logs_success_created")
+  @@index([type, createdAt(sort: Desc)], map: "idx_sync_logs_type_created")
+  @@index([success, createdAt(sort: Desc)], map: "idx_sync_logs_success_created")
   
   @@map("sync_logs")
 }

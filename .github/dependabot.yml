@@ -17,10 +17,16 @@ updates:
       interval: "weekly"
     groups:
       # fumadocs-ui needs the exact same fumadocs-core version, so majors must
-      # land together. The first matching group wins: keep this one on top.
+      # land together. The first matching group wins: keep the
+      # named groups above npm-dependencies.
       fumadocs:
         patterns:
           - "fumadocs-*"
+      # Prisma 8 refuses to run when its CLI and ORM packages differ in version.
+      prisma:
+        patterns:
+          - "prisma"
+          - "@prisma/*"
       npm-dependencies:
         update-types:
           - "minor"
