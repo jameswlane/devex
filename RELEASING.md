@@ -98,6 +98,9 @@ The `release config` workflow runs the same checks on pull requests.
   directory (`apps/cli`).
 - **Plugin missing in the registry**: check the `Sync Registry Database` run for the tag. Re-run it with the
   tag as input.
+- **Tag push failed in `release components`**: failed pushes are retried automatically, and the other tags
+  still push and release. Re-run the failed run (**Actions → release components → the run → Re-run**) to
+  push the missing ones. The plan is computed again from current `main` and the tags that already exist.
 - **CGO**: every build uses `CGO_ENABLED=0`. The CLI uses pure-Go SQLite (`modernc.org/sqlite`); keep new
   dependencies CGO-free.
 
