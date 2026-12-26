@@ -43,7 +43,7 @@ jobs:
     # `[skip release]` in the head commit message is an escape hatch.
     if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip release]') }}
     permissions:
-      contents: write  # push tags
+      contents: write # push tags
     outputs:
       tags: ${{ steps.plan.outputs.tags }}
       app_token: ${{ steps.app.outputs.configured }}
@@ -62,14 +62,14 @@ jobs:
       - name: Create release app token
         if: ${{ steps.app.outputs.configured == 'true' }}
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write  # push tags only
+          permission-contents: write # push tags only
       # Check out with the token that pushes tags: checkout stores it as an auth
       # header, which git sends on push even if the remote URL carries another.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
@@ -95,11 +95,8 @@ jobs:
           args=()
           if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
           node scripts/release/release-plan.mjs "${args[@]}" --tag
-          # One push per tag: GitHub creates no push events (so goreleaser.yml
-          # never starts) for tags pushed more than three at a time.
-          jq -r '.[]' <<< "$TAGS" | while read -r tag; do
-            git push origin "refs/tags/$tag"
-          done
+          mapfile -t tags < <(jq -r '.[]' <<< "$TAGS")
+          scripts/release/push-tags.sh "${tags[@]}"
       - name: Record release mode in the summary
         if: ${{ !inputs.dry_run }}
         env:
