@@ -1,12 +1,12 @@
-import { NextResponse } from "next/server";
 import { ADMIN_API_KEY_ENV, withApiKey } from "@/lib/auth/require-api-key";
 import { PLUGIN_CACHE_CONTROL, pluginCacheTags } from "@/lib/cdn-cache";
-import { REGISTRY_CONFIG } from "@/lib/config";
+import { withErrorHandling } from "@/lib/error-handler";
 import { listPluginTypes, matchFilterValue } from "@/lib/filter-values";
 import { createApiError, logDatabaseError } from "@/lib/logger";
 import { PLUGIN_LIST_ORDER } from "@/lib/plugin-order";
 import { attachReleaseTags } from "@/lib/plugins/release-tags";
 import { prisma } from "@/lib/prisma";
+import { equals, pluginSearch } from "@/lib/query-filters";
 import {
 	createOptimizedResponse,
 	createPaginatedResponse,
@@ -17,7 +17,6 @@ import {
 	validatePaginationParams,
 	validateSearchQuery,
 } from "@/lib/validation";
-import type { Plugin, Prisma } from "../../../../generated/prisma/client";
 
 async function handleGetPlugins(request: Request) {
 	try {
@@ -51,29 +50,12 @@ async function handleGetPlugins(request: Request) {
 		const { page, limit } = paginationResult.data!;
 		const offset = (page - 1) * limit;
 
-		// Build where clause with proper validation
-		const where: Prisma.PluginWhereInput = {};
-
-		if (type) {
-			where.type = { equals: type, mode: "insensitive" };
-		}
-
-		if (search) {
-			where.OR = [
-				{ name: { contains: search, mode: "insensitive" } },
-				{ description: { contains: search, mode: "insensitive" } },
-			];
-		}
-
-		// Fetch plugins with pagination using proper Prisma types
-		const [plugins, total] = await Promise.all([
-			prisma.plugin.findMany({
-				where,
-				orderBy: PLUGIN_LIST_ORDER,
-				take: limit,
-				skip: offset,
-			}),
-			prisma.plugin.count({ where }),
+		const query = prisma.orm.public.Plugin.with(
+			(q) => type && q.where((p, { fns }) => equals(fns, p.type, type)),
+		).with((q) => search && q.where(pluginSearch(search)));
+		const [plugins, { total }] = await Promise.all([
+			query.orderBy(PLUGIN_LIST_ORDER).offset(offset).limit(limit).all(),
+			query.aggregate((a) => ({ total: a.count() })),
 		]);
 
 		// Use optimized transformation service with caching
@@ -134,18 +116,16 @@ async function handleCreatePlugin(request: Request) {
 	}
 
 	// Create the plugin
-	const plugin = await prisma.plugin.create({
-		data: {
-			name: body.name,
-			description: body.description,
-			type: body.type,
-			priority: body.priority || 50,
-			status: body.status || "active",
-			supports: body.supports || {},
-			platforms: body.platforms || ["linux", "macos", "windows"],
-			githubUrl: body.githubUrl,
-			githubPath: body.githubPath,
-		},
+	const plugin = await prisma.orm.public.Plugin.create({
+		name: body.name,
+		description: body.description,
+		type: body.type,
+		priority: body.priority || 50,
+		status: body.status || "active",
+		supports: body.supports || {},
+		platforms: body.platforms || ["linux", "macos", "windows"],
+		githubUrl: body.githubUrl ?? null,
+		githubPath: body.githubPath ?? null,
 	});
 
 	// Invalidate caches after successful creation
@@ -165,7 +145,11 @@ async function handleCreatePlugin(request: Request) {
 
 // Export handlers
 export const GET = handleGetPlugins;
-export const POST = withApiKey(ADMIN_API_KEY_ENV, handleCreatePlugin, {
-	action: "create-plugin",
-	resourceType: "plugin",
-});
+export const POST = withApiKey(
+	ADMIN_API_KEY_ENV,
+	withErrorHandling(handleCreatePlugin, "create-plugin", false),
+	{
+		action: "create-plugin",
+		resourceType: "plugin",
+	},
+);

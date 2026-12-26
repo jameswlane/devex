@@ -37,7 +37,7 @@ export async function GET(
 		// Platform keys use Go's GOOS ("darwin"); platforms are stored as "macos"
 		const [goos] = platform.split("-");
 		const os = goos === "darwin" ? "macos" : goos;
-		if (requestedVersion === null && !plugin.platforms.includes(os)) {
+		if (requestedVersion === null && !plugin.platforms?.includes(os)) {
 			return createApiError(
 				`Plugin ${plugin.name} does not support platform ${platform}`,
 				404,
@@ -60,11 +60,10 @@ export async function GET(
 				return createApiError("Plugin version not found", 404);
 			}
 
-			const pluginVersion = await prisma.pluginVersion.findUnique({
-				where: {
-					pluginId_version: { pluginId: plugin.id, version: pinnedVersion },
-				},
-			});
+			const pluginVersion = await prisma.orm.public.PluginVersion.where({
+				pluginId: plugin.id,
+				version: pinnedVersion,
+			}).first();
 			if (!pluginVersion) {
 				return createApiError("Plugin version not found", 404);
 			}
@@ -103,16 +102,13 @@ export async function GET(
 		if (!automated) {
 			// Update download count and last download time atomically
 			// By id: pluginName may be a short name ("apt") that no row is named
-			const updated = await prisma.plugin.update({
-				where: { id: plugin.id },
-				data: {
-					downloadCount: {
-						increment: 1,
-					},
-					lastDownload: new Date(),
-				},
-				select: { downloadCount: true },
-			});
+			const updated = await prisma.orm.public.Plugin.where({
+				id: plugin.id,
+			}).updateFirst((p, { fns }) => ({
+				downloadCount: fns.raw`${p.downloadCount} + 1`.returns("pg/int4@1"),
+				lastDownload: new Date(),
+			}));
+			if (!updated) return createApiError("Plugin not found", 404);
 			downloadCount = updated.downloadCount;
 			// Feeds the rolling 24-hour total in /api/v1/stats
 			await recordDownload();

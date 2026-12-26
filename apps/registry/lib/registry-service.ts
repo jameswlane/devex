@@ -1,19 +1,15 @@
-import type { Prisma } from "../generated/prisma/client";
 import { dbCircuitBreaker } from "./db-health";
 import { getDailyDownloads } from "./download-stats";
 import { logger } from "./logger";
 import { PLUGIN_LIST_ORDER } from "./plugin-order";
 import { attachReleaseTags } from "./plugins/release-tags";
 import { prisma } from "./prisma";
+import {
+	applicationSearch,
+	flagDescending,
+	pluginSearch,
+} from "./query-filters";
 import { computeRegistryStats } from "./registry-stats";
-import { transformationService } from "./transformation-service";
-import type {
-	ApplicationResponse,
-	ConfigResponse,
-	PluginResponse,
-	RegistryStats,
-	StackResponse,
-} from "./types/registry";
 
 // Registry service with optimized queries and caching
 export class RegistryService {
@@ -30,157 +26,144 @@ export class RegistryService {
 		const dailyDownloadsPromise = getDailyDownloads();
 
 		const result = await dbCircuitBreaker.execute(() =>
-			prisma.$transaction(
-				async (tx) => {
-					// Use Promise.all for parallel execution with optimized queries
-					const [counts, data, stats] = await Promise.all([
-						// Count queries with covering indexes
-						Promise.all([
+			prisma.transaction(async (tx) => {
+				// Use Promise.all for parallel execution with optimized queries
+				const [data, stats] = await Promise.all([
+					Promise.all([
+						resource === "all" || resource === "plugins"
+							? tx.orm.public.Plugin.where({ status: "active" })
+									.orderBy(PLUGIN_LIST_ORDER)
+									.offset(skip)
+									.limit(limit)
+									.select(
+										"id",
+										"name",
+										"description",
+										"type",
+										"priority",
+										"status",
+										"supports",
+										"platforms",
+										"version",
+										"latestVersion",
+										"binaries",
+										"author",
+										"license",
+										"homepage",
+										"repository",
+										"dependencies",
+										"conflicts",
+										"sdkVersion",
+										"apiVersion",
+										"provides",
+										"roles",
+										"requires",
+										"githubUrl",
+										"githubPath",
+										"downloadCount",
+										"lastDownload",
+									)
+									.all()
+							: [],
+						resource === "all" || resource === "applications"
+							? tx.orm.public.Application.orderBy([
+									flagDescending("official"),
+									flagDescending("default"),
+									(p) => p.name.asc(),
+								])
+									.offset(skip)
+									.limit(limit)
+									.select(
+										"name",
+										"description",
+										"category",
+										"official",
+										"default",
+										"tags",
+										"desktopEnvironments",
+										"githubPath",
+										"platforms",
+									)
+									.all()
+							: [],
+						resource === "all" || resource === "configs"
+							? tx.orm.public.Config.orderBy([
+									(p) => p.category.asc(),
+									(p) => p.name.asc(),
+								])
+									.offset(skip)
+									.limit(limit)
+									.select(
+										"name",
+										"description",
+										"category",
+										"type",
+										"platforms",
+										"content",
+										"schema",
+										"githubPath",
+										"downloadCount",
+										"lastDownload",
+									)
+									.all()
+							: [],
+						resource === "all" || resource === "stacks"
+							? tx.orm.public.Stack.orderBy([
+									(p) => p.category.asc(),
+									(p) => p.name.asc(),
+								])
+									.offset(skip)
+									.limit(limit)
+									.select(
+										"name",
+										"description",
+										"category",
+										"applications",
+										"configs",
+										"plugins",
+										"platforms",
+										"desktopEnvironments",
+										"prerequisites",
+										"githubPath",
+										"downloadCount",
+										"lastDownload",
+									)
+									.all()
+							: [],
+					]),
+
+					// Same definition as /api/v1/stats (#483)
+					computeRegistryStats(tx),
+				]);
+
+				const [plugins, applications, configs, stacks] = data;
+
+				return {
+					plugins,
+					applications,
+					configs,
+					stacks,
+					stats,
+					totalCounts: {
+						plugins:
 							resource === "all" || resource === "plugins"
-								? tx.plugin.count({
-										where: { status: "active" },
-									})
+								? stats.totals.plugins
 								: 0,
+						applications:
 							resource === "all" || resource === "applications"
-								? tx.application.count({})
+								? stats.totals.applications
 								: 0,
+						configs:
 							resource === "all" || resource === "configs"
-								? tx.config.count({})
+								? stats.totals.configs
 								: 0,
+						stacks:
 							resource === "all" || resource === "stacks"
-								? tx.stack.count({})
+								? stats.totals.stacks
 								: 0,
-						]),
-
-						// Data queries with optimized selects and includes
-						Promise.all([
-							resource === "all" || resource === "plugins"
-								? tx.plugin.findMany({
-										where: { status: "active" },
-										skip,
-										take: limit,
-										orderBy: PLUGIN_LIST_ORDER,
-										select: {
-											id: true,
-											name: true,
-											description: true,
-											type: true,
-											priority: true,
-											status: true,
-											supports: true,
-											platforms: true,
-											version: true,
-											latestVersion: true,
-											binaries: true,
-											author: true,
-											license: true,
-											homepage: true,
-											repository: true,
-											dependencies: true,
-											conflicts: true,
-											sdkVersion: true,
-											apiVersion: true,
-											provides: true,
-											roles: true,
-											requires: true,
-											githubUrl: true,
-											githubPath: true,
-											downloadCount: true,
-											lastDownload: true,
-										},
-									})
-								: [],
-							resource === "all" || resource === "applications"
-								? tx.application.findMany({
-										skip,
-										take: limit,
-										orderBy: [
-											{ official: "desc" },
-											{ default: "desc" },
-											{ name: "asc" },
-										],
-										select: {
-											name: true,
-											description: true,
-											category: true,
-											official: true,
-											default: true,
-											tags: true,
-											desktopEnvironments: true,
-											githubPath: true,
-											// Use optimized JSON platform support
-											platforms: true,
-										},
-									})
-								: [],
-							resource === "all" || resource === "configs"
-								? tx.config.findMany({
-										skip,
-										take: limit,
-										orderBy: [{ category: "asc" }, { name: "asc" }],
-										select: {
-											name: true,
-											description: true,
-											category: true,
-											type: true,
-											platforms: true,
-											content: true,
-											schema: true,
-											githubPath: true,
-											downloadCount: true,
-											lastDownload: true,
-										},
-									})
-								: [],
-							resource === "all" || resource === "stacks"
-								? tx.stack.findMany({
-										skip,
-										take: limit,
-										orderBy: [{ category: "asc" }, { name: "asc" }],
-										select: {
-											name: true,
-											description: true,
-											category: true,
-											applications: true,
-											configs: true,
-											plugins: true,
-											platforms: true,
-											desktopEnvironments: true,
-											prerequisites: true,
-											githubPath: true,
-											downloadCount: true,
-											lastDownload: true,
-										},
-									})
-								: [],
-						]),
-
-						// Same definition as /api/v1/stats (#483)
-						computeRegistryStats(tx as unknown as Prisma.TransactionClient),
-					]);
-
-					const [pluginCount, applicationCount, configCount, stackCount] =
-						counts;
-					const [plugins, applications, configs, stacks] = data;
-
-					return {
-						plugins,
-						applications,
-						configs,
-						stacks,
-						stats,
-						totalCounts: {
-							plugins: pluginCount,
-							applications: applicationCount,
-							configs: configCount,
-							stacks: stackCount,
-						},
-					};
-				},
-				{
-					timeout: 10000, // 10 second timeout
-				},
-			),
+					},
+				};
+			}),
 		);
 
 		return {
@@ -198,61 +181,35 @@ export class RegistryService {
 	}) {
 		const { query, resource = "all", limit = 50 } = params;
 
-		// Use PostgreSQL full-text search with caching
-		const searchVector = query.split(" ").join(" | ");
-
 		return await dbCircuitBreaker.execute(() =>
-			prisma.$transaction(async (tx) => {
+			prisma.transaction(async (tx) => {
 				const results = await Promise.all([
 					resource === "all" || resource === "plugins"
-						? tx.plugin.findMany({
-								where: {
-									OR: [
-										{
-											name: { contains: query, mode: "insensitive" },
-										},
-										{
-											description: { contains: query, mode: "insensitive" },
-										},
-									],
-									status: "active",
-								},
-								take: limit,
-								orderBy: [{ priority: "asc" }, { downloadCount: "desc" }],
-								select: {
-									name: true,
-									description: true,
-									type: true,
-									platforms: true,
-									downloadCount: true,
-								},
-							})
+						? tx.orm.public.Plugin.where({ status: "active" })
+								.where(pluginSearch(query))
+								.orderBy([
+									(p) => p.priority.asc(),
+									(p) => p.downloadCount.desc(),
+								])
+								.limit(limit)
+								.select(
+									"name",
+									"description",
+									"type",
+									"platforms",
+									"downloadCount",
+								)
+								.all()
 						: [],
 					resource === "all" || resource === "applications"
-						? tx.application.findMany({
-								where: {
-									OR: [
-										{
-											name: { contains: query, mode: "insensitive" },
-										},
-										{
-											description: { contains: query, mode: "insensitive" },
-										},
-										{
-											tags: { has: query },
-										},
-									],
-								},
-								take: limit,
-								orderBy: [{ official: "desc" }, { default: "desc" }],
-								select: {
-									name: true,
-									description: true,
-									category: true,
-									official: true,
-									tags: true,
-								},
-							})
+						? tx.orm.public.Application.where(applicationSearch(query))
+								.orderBy([
+									flagDescending("official"),
+									flagDescending("default"),
+								])
+								.limit(limit)
+								.select("name", "description", "category", "official", "tags")
+								.all()
 						: [],
 				]);
 
@@ -267,50 +224,43 @@ export class RegistryService {
 	// Get popular/trending items with caching
 	async getPopularItems(limit: number = 20) {
 		return await dbCircuitBreaker.execute(() =>
-			prisma.$transaction(async (tx) => {
+			prisma.transaction(async (tx) => {
 				const [plugins, applications, configs, stacks] = await Promise.all([
-					tx.plugin.findMany({
-						where: { status: "active" },
-						take: limit,
-						orderBy: [{ downloadCount: "desc" }, { lastDownload: "desc" }],
-						select: {
-							name: true,
-							description: true,
-							type: true,
-							downloadCount: true,
-							lastDownload: true,
-						},
-					}),
-					tx.application.findMany({
-						take: limit,
-						orderBy: [{ official: "desc" }, { name: "asc" }],
-						select: {
-							name: true,
-							description: true,
-							category: true,
-							official: true,
-						},
-					}),
-					tx.config.findMany({
-						take: limit,
-						orderBy: [{ downloadCount: "desc" }, { lastDownload: "desc" }],
-						select: {
-							name: true,
-							description: true,
-							category: true,
-							downloadCount: true,
-						},
-					}),
-					tx.stack.findMany({
-						take: limit,
-						orderBy: [{ downloadCount: "desc" }, { lastDownload: "desc" }],
-						select: {
-							name: true,
-							description: true,
-							category: true,
-							downloadCount: true,
-						},
-					}),
+					tx.orm.public.Plugin.where({ status: "active" })
+						.orderBy([
+							(p) => p.downloadCount.desc(),
+							(p) => p.lastDownload.desc(),
+						])
+						.limit(limit)
+						.select(
+							"name",
+							"description",
+							"type",
+							"downloadCount",
+							"lastDownload",
+						)
+						.all(),
+					tx.orm.public.Application.orderBy([
+						flagDescending("official"),
+						(p) => p.name.asc(),
+					])
+						.limit(limit)
+						.select("name", "description", "category", "official")
+						.all(),
+					tx.orm.public.Config.orderBy([
+						(p) => p.downloadCount.desc(),
+						(p) => p.lastDownload.desc(),
+					])
+						.limit(limit)
+						.select("name", "description", "category", "downloadCount")
+						.all(),
+					tx.orm.public.Stack.orderBy([
+						(p) => p.downloadCount.desc(),
+						(p) => p.lastDownload.desc(),
+					])
+						.limit(limit)
+						.select("name", "description", "category", "downloadCount")
+						.all(),
 				]);
 
 				return { plugins, applications, configs, stacks };
@@ -383,34 +333,46 @@ export class RegistryService {
 		try {
 			switch (resource) {
 				case "plugin":
-					await prisma.plugin.update({
-						where: { name },
-						data: {
-							downloadCount: { increment: 1 },
-							lastDownload: now,
-						},
-					});
+					if (
+						!(await prisma.orm.public.Plugin.where({ name }).updateFirst(
+							(p, { fns }) => ({
+								downloadCount: fns.raw`${p.downloadCount} + 1`.returns(
+									"pg/int4@1",
+								),
+								lastDownload: now,
+							}),
+						))
+					)
+						throw new Error("Resource disappeared");
 					break;
 				case "application":
 					// Applications don't have download tracking in the current schema
 					break;
 				case "config":
-					await prisma.config.update({
-						where: { name },
-						data: {
-							downloadCount: { increment: 1 },
-							lastDownload: now,
-						},
-					});
+					if (
+						!(await prisma.orm.public.Config.where({ name }).updateFirst(
+							(p, { fns }) => ({
+								downloadCount: fns.raw`${p.downloadCount} + 1`.returns(
+									"pg/int4@1",
+								),
+								lastDownload: now,
+							}),
+						))
+					)
+						throw new Error("Resource disappeared");
 					break;
 				case "stack":
-					await prisma.stack.update({
-						where: { name },
-						data: {
-							downloadCount: { increment: 1 },
-							lastDownload: now,
-						},
-					});
+					if (
+						!(await prisma.orm.public.Stack.where({ name }).updateFirst(
+							(p, { fns }) => ({
+								downloadCount: fns.raw`${p.downloadCount} + 1`.returns(
+									"pg/int4@1",
+								),
+								lastDownload: now,
+							}),
+						))
+					)
+						throw new Error("Resource disappeared");
 					break;
 			}
 

@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { CardSkeleton } from "@/components/loading-spinner";
 import { listPluginTypes, matchFilterValue } from "@/lib/filter-values";
+import { PLUGIN_LIST_ORDER } from "@/lib/plugin-order";
+import { contains, equals, pluginSearch } from "@/lib/query-filters";
 import { PluginsClient } from "./plugins-client";
 
 // Moved interfaces to shared types
@@ -57,7 +59,6 @@ import {
 	validatePaginationParams,
 	validateSearchQuery,
 } from "@/lib/validation";
-import type { Prisma } from "../../generated/prisma/client";
 
 // Server-side data fetching function - calls database directly instead of HTTP
 async function fetchPlugins(
@@ -77,36 +78,17 @@ async function fetchPlugins(
 	const { page, limit } = paginationResult.data!;
 	const offset = (page - 1) * limit;
 
-	// Build where clause
-	const where: Prisma.PluginWhereInput = {};
-
-	if (type) {
-		where.type = { equals: type, mode: "insensitive" };
-	} else if (rawType) {
-		// An unknown type matches nothing instead of being dropped
-		where.id = { in: [] };
-	}
-
-	if (status) {
-		where.status = { contains: status, mode: "insensitive" };
-	}
-
-	if (search) {
-		where.OR = [
-			{ name: { contains: search, mode: "insensitive" } },
-			{ description: { contains: search, mode: "insensitive" } },
-		];
-	}
-
-	// Execute database queries
-	const [plugins, totalCount] = await Promise.all([
-		prisma.plugin.findMany({
-			where,
-			orderBy: [{ priority: "asc" }, { name: "asc" }],
-			take: limit,
-			skip: offset,
-		}),
-		prisma.plugin.count({ where }),
+	const query = prisma.orm.public.Plugin.with(
+		(q) => type && q.where((p, { fns }) => equals(fns, p.type, type)),
+	)
+		.with((q) => !type && !!rawType && q.where((p) => p.id.in([])))
+		.with(
+			(q) => status && q.where((p, { fns }) => contains(fns, p.status, status)),
+		)
+		.with((q) => search && q.where(pluginSearch(search)));
+	const [plugins, { totalCount }] = await Promise.all([
+		query.orderBy(PLUGIN_LIST_ORDER).offset(offset).limit(limit).all(),
+		query.aggregate((a) => ({ totalCount: a.count() })),
 	]);
 
 	// Transform plugins using the transformation service
@@ -114,7 +96,7 @@ async function fetchPlugins(
 		plugins.map((plugin) => ({
 			...plugin,
 			downloadCount: plugin.downloadCount || 0,
-			supports: (plugin.supports as any) || {},
+			supports: (plugin.supports as Record<string, unknown>) || {},
 		})),
 	);
 

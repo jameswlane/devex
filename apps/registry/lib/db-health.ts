@@ -1,3 +1,4 @@
+import { pingDatabase } from "./database";
 import { createApiError, logger } from "./logger";
 import {
 	connectPrisma,
@@ -136,7 +137,7 @@ export class DatabaseHealthMonitor {
 			return await executeWithRetry(async () => {
 				const start = Date.now();
 				// Simple read query that should complete quickly
-				await prisma.$queryRaw`SELECT 1 as test`;
+				await pingDatabase(prisma);
 				return Date.now() - start;
 			}, "read_latency_test");
 		} catch (error) {
@@ -228,7 +229,7 @@ export class DatabaseRecovery {
 
 			// Test new connection with retry logic
 			await executeWithRetry(async () => {
-				await prisma.$queryRaw`SELECT 1`;
+				await pingDatabase(prisma);
 			}, "recovery_test");
 
 			// Clear health cache to force fresh check

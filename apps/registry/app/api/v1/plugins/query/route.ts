@@ -1,16 +1,27 @@
-import { NextResponse } from "next/server";
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import { PLUGIN_CACHE_CONTROL, pluginCacheTags } from "@/lib/cdn-cache";
 import { createApiError, logDatabaseError } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import {
+	arrayContains,
+	contains,
+	equals,
+	has,
+	hasKey,
+} from "@/lib/query-filters";
+import {
 	createOptimizedResponse,
 	ResponseType,
 } from "@/lib/response-optimization";
-import { transformationService } from "@/lib/transformation-service";
-import { Prisma } from "../../../../../generated/prisma/client";
+import type { PlatformBinary } from "@/lib/types/registry";
 
-function pluginDistributions(supports: Prisma.JsonValue): string[] {
-	if (!supports || typeof supports !== "object" || Array.isArray(supports)) {
+function pluginDistributions(supports: unknown): string[] {
+	if (
+		!supports ||
+		typeof supports !== "object" ||
+		Array.isArray(supports) ||
+		!("distributions" in supports)
+	) {
 		return [];
 	}
 	const distributions = supports.distributions;
@@ -40,113 +51,61 @@ export async function GET(request: Request) {
 			searchParams.get("search") ||
 			searchParams.get("name");
 
-		// Build complex where clause
-		const where: Prisma.PluginWhereInput = {
-			// Only include active plugins unless beta is requested
-			status: includeBeta ? undefined : "active",
-		};
-
-		// Name/shortName search - supports partial matching on both fields
-		if (searchQuery) {
-			const andArray = Array.isArray(where.AND)
-				? where.AND
-				: where.AND
-					? [where.AND]
-					: [];
-			where.AND = andArray;
-			where.AND.push({
-				OR: [
-					{ name: { contains: searchQuery, mode: "insensitive" } },
-					{ shortName: { contains: searchQuery, mode: "insensitive" } },
-				],
-			});
-		}
-
-		// Platform filtering
-		if (os) {
-			// Check if plugin supports the specified OS
-			const andArray = Array.isArray(where.AND)
-				? where.AND
-				: where.AND
-					? [where.AND]
-					: [];
-			where.AND = andArray;
-			where.AND.push({
-				OR: [
-					{ platforms: { has: os } },
-					{ platforms: { has: "all" } },
-					// Check in the supports JSON field for more complex platform matching
-					{
-						supports: {
-							path: [`${os}`],
-							not: Prisma.DbNull,
-						},
-					},
-				],
-			});
-		}
-
-		// Desktop environment filtering
-		if (desktop) {
-			const andArray = Array.isArray(where.AND)
-				? where.AND
-				: where.AND
-					? [where.AND]
-					: [];
-			where.AND = andArray;
-			where.AND.push({
-				OR: [
-					// Desktop plugins have type "desktop"; the environment is in
-					// the name (desktop-gnome).
-					{
-						type: "desktop",
-						name: { equals: `desktop-${desktop}`, mode: "insensitive" },
-					},
-					// Check supports JSON for desktop support
-					{
-						supports: {
-							path: ["desktops"],
-							array_contains: [desktop],
-						},
-					},
-				],
-			});
-		}
-
-		// Plugin type filtering
-		if (type) {
-			where.type = { contains: type, mode: "insensitive" };
-		}
-
-		// Category filtering
-		if (categories.length > 0) {
-			const andArray = Array.isArray(where.AND)
-				? where.AND
-				: where.AND
-					? [where.AND]
-					: [];
-			where.AND = andArray;
-			where.AND.push({
-				OR: categories.map((cat) => ({
-					supports: {
-						path: ["categories"],
-						array_contains: [cat],
-					},
-				})),
-			});
-		}
-
-		// Fetch plugins with priority ordering
-		const matchingPlugins = await prisma.plugin.findMany({
-			where,
-			orderBy: [
-				{ priority: "asc" }, // Lower number = preferred plugin, first
-				{ downloadCount: "desc" }, // Popular plugins next
-				{ name: "asc" }, // Alphabetical as fallback
-			],
-			// Note: binaries is a JSON field in the Plugin model, not a relation
-			// We'll process the binaries JSON field in the mapping below
-		});
+		const matchingPlugins = await prisma.orm.public.Plugin.with(
+			(q) => !includeBeta && q.where({ status: "active" }),
+		)
+			.with(
+				(q) =>
+					searchQuery &&
+					q.where((p, { fns }) =>
+						or(
+							contains(fns, p.name, searchQuery),
+							contains(fns, p.shortName, searchQuery),
+						),
+					),
+			)
+			.with(
+				(q) =>
+					os &&
+					q.where((p, { fns }) =>
+						or(
+							has(fns, p.platforms, os),
+							has(fns, p.platforms, "all"),
+							hasKey(fns, p.supports, os),
+						),
+					),
+			)
+			.with(
+				(q) =>
+					desktop &&
+					q.where((p, { fns }) =>
+						or(
+							and(
+								p.type.eq("desktop"),
+								equals(fns, p.name, `desktop-${desktop}`),
+							),
+							arrayContains(fns, p.supports, "desktops", desktop),
+						),
+					),
+			)
+			.with((q) => type && q.where((p, { fns }) => contains(fns, p.type, type)))
+			.with(
+				(q) =>
+					categories.length > 0 &&
+					q.where((p, { fns }) =>
+						or(
+							...categories.map((cat) =>
+								arrayContains(fns, p.supports, "categories", cat),
+							),
+						),
+					),
+			)
+			.orderBy([
+				(p) => p.priority.asc(),
+				(p) => p.downloadCount.desc(),
+				(p) => p.name.asc(),
+			])
+			.all();
 
 		// Distribution filtering (Linux only). Plugins with no distro list, such
 		// as mise or pip, work on any distro; the rest must list this one.
@@ -171,7 +130,7 @@ export async function GET(request: Request) {
 				let compatibilityScore = 100;
 
 				// Reduce score if plugin doesn't exactly match the platform
-				if (os && !plugin.platforms.includes(os)) {
+				if (os && !plugin.platforms?.includes(os)) {
 					compatibilityScore -= 20;
 				}
 
@@ -185,9 +144,10 @@ export async function GET(request: Request) {
 				const conflicts = plugin.conflicts || [];
 
 				// Parse binaries JSON field
-				const binariesData = (plugin.binaries as any) || {};
+				const binariesData =
+					(plugin.binaries as Record<string, Partial<PlatformBinary>>) || {};
 				const binariesArray = Object.entries(binariesData).map(
-					([platform, data]: [string, any]) => ({
+					([platform, data]) => ({
 						platform,
 						url: data.url || "",
 						checksum: data.checksum || "",
@@ -213,8 +173,12 @@ export async function GET(request: Request) {
 						downloadCount: plugin.downloadCount || 0,
 						lastDownload: plugin.lastDownload,
 						lastUpdated: plugin.updatedAt,
-						categories: (plugin.supports as any)?.categories || [],
-						desktops: (plugin.supports as any)?.desktops || [],
+						categories:
+							(plugin.supports as { categories?: string[] } | null)
+								?.categories || [],
+						desktops:
+							(plugin.supports as { desktops?: string[] } | null)?.desktops ||
+							[],
 						distributions: pluginDistributions(plugin.supports),
 					},
 				};

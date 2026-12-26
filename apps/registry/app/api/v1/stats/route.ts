@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { unstable_cache } from "next/cache";
 import type { NextRequest, NextResponse } from "next/server";
-import type { PrismaClient } from "@/generated/prisma/client";
 import { getDailyDownloads } from "@/lib/download-stats";
 import { safeDatabase, withErrorHandling } from "@/lib/error-handler";
 import { logPerformance } from "@/lib/logger";
@@ -38,22 +37,18 @@ async function handleGetStats(request: NextRequest): Promise<NextResponse> {
 					pluginTypes,
 					configCategories,
 				] = await Promise.all([
-					computeRegistryStats(prismaClient as unknown as PrismaClient),
+					computeRegistryStats(prismaClient),
 					// Rolling 24h total from hourly buckets (null when unknown)
 					getDailyDownloads(),
-					prismaClient.application.groupBy({
-						by: ["category"],
-						_count: { category: true },
-					}),
-					prismaClient.plugin.groupBy({
-						by: ["type"],
-						where: { status: "active" },
-						_count: { type: true },
-					}),
-					prismaClient.config.groupBy({
-						by: ["category"],
-						_count: { category: true },
-					}),
+					prismaClient.orm.public.Application.groupBy("category").aggregate(
+						(a) => ({ count: a.count() }),
+					),
+					prismaClient.orm.public.Plugin.where({ status: "active" })
+						.groupBy("type")
+						.aggregate((a) => ({ count: a.count() })),
+					prismaClient.orm.public.Config.groupBy("category").aggregate((a) => ({
+						count: a.count(),
+					})),
 				]);
 				const {
 					applications: applicationsCount,
@@ -84,9 +79,9 @@ async function handleGetStats(request: NextRequest): Promise<NextResponse> {
 					platforms: stats.platforms,
 					categories: {
 						applications: appCategories.reduce(
-							(acc: Record<string, number>, cat: any) => {
+							(acc: Record<string, number>, cat) => {
 								const category = cat.category;
-								const count = cat._count.category;
+								const count = cat.count;
 								if (category && typeof category === "string") {
 									acc[category] = count;
 								}
@@ -94,21 +89,18 @@ async function handleGetStats(request: NextRequest): Promise<NextResponse> {
 							},
 							{},
 						),
-						plugins: pluginTypes.reduce(
-							(acc: Record<string, number>, type: any) => {
-								const pluginType = type.type;
-								const count = type._count.type;
-								if (pluginType && typeof pluginType === "string") {
-									acc[pluginType] = count;
-								}
-								return acc;
-							},
-							{},
-						),
+						plugins: pluginTypes.reduce((acc: Record<string, number>, type) => {
+							const pluginType = type.type;
+							const count = type.count;
+							if (pluginType && typeof pluginType === "string") {
+								acc[pluginType] = count;
+							}
+							return acc;
+						}, {}),
 						configs: configCategories.reduce(
-							(acc: Record<string, number>, cat: any) => {
+							(acc: Record<string, number>, cat) => {
 								const category = cat.category;
-								const count = cat._count.category;
+								const count = cat.count;
 								if (category && typeof category === "string") {
 									acc[category] = count;
 								}

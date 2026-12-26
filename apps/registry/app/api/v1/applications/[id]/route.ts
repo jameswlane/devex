@@ -4,18 +4,14 @@ import {
 	platformSupportFlags,
 } from "@/lib/application-platforms";
 import { ADMIN_API_KEY_ENV, withApiKey } from "@/lib/auth/require-api-key";
+import { invalidateOnDataChange } from "@/lib/cache-invalidation";
 import {
-	invalidateOnDataChange,
-	withCacheInvalidation,
-} from "@/lib/cache-invalidation";
-import { safeDatabase, withErrorHandling } from "@/lib/error-handler";
+	missingMutationResponse,
+	safeDatabase,
+	withErrorHandling,
+} from "@/lib/error-handler";
 import { createApiError } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import {
-	createOptimizedResponse,
-	ResponseType,
-} from "@/lib/response-optimization";
-import type { Prisma } from "../../../../../generated/prisma/client";
 
 // GET /api/v1/applications/[id] - Get a specific application by name
 async function handleGetApplication(
@@ -26,9 +22,7 @@ async function handleGetApplication(
 
 	const application = await safeDatabase(
 		() =>
-			prisma.application.findUnique({
-				where: { name: applicationName },
-			}),
+			prisma.orm.public.Application.where({ name: applicationName }).first(),
 		{
 			operation: "fetch-application",
 			resource: "application",
@@ -71,7 +65,7 @@ async function handleUpdateApplication(
 	const body = await request.json();
 
 	// Validate and sanitize input
-	const updateData: Prisma.ApplicationUpdateInput = {
+	const updateData = {
 		...(body.description && { description: body.description }),
 		...(body.category && { category: body.category }),
 		...(body.official !== undefined && { official: body.official }),
@@ -89,10 +83,10 @@ async function handleUpdateApplication(
 	const application = await safeDatabase(
 		async () => {
 			// Update the application by name
-			const updated = await prisma.application.update({
-				where: { name: applicationName },
-				data: updateData,
-			});
+			const updated = await prisma.orm.public.Application.where({
+				name: applicationName,
+			}).updateFirst(updateData);
+			if (!updated) return null;
 
 			// Invalidate caches after successful update
 			await invalidateOnDataChange("update", "application", updated.id);
@@ -107,7 +101,7 @@ async function handleUpdateApplication(
 	);
 
 	if (!application) {
-		return createApiError("Application not found", 404);
+		return missingMutationResponse(request, "update-application");
 	}
 
 	return NextResponse.json(application);
@@ -123,9 +117,10 @@ async function handleDeleteApplication(
 	const result = await safeDatabase(
 		async () => {
 			// Delete the application by name
-			const deleted = await prisma.application.delete({
-				where: { name: applicationName },
-			});
+			const deleted = await prisma.orm.public.Application.where({
+				name: applicationName,
+			}).deleteFirst();
+			if (!deleted) return null;
 
 			// Invalidate caches after successful deletion
 			await invalidateOnDataChange("delete", "application", deleted.id);
@@ -140,7 +135,7 @@ async function handleDeleteApplication(
 	);
 
 	if (!result) {
-		return createApiError("Application not found", 404);
+		return missingMutationResponse(request, "delete-application");
 	}
 
 	return NextResponse.json({

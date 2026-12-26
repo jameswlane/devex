@@ -1,8 +1,9 @@
+import { or } from "@prisma/orm-postgres/orm-client";
+import type { Plugin } from "@/lib/database";
 import { safeDatabase } from "@/lib/error-handler";
 import { logger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { redis } from "@/lib/redis";
-import type { Plugin } from "../../generated/prisma/client";
 
 const CACHE_KEY_PREFIX = "query:plugins:lookup:";
 const CACHE_TTL_SECONDS = 300;
@@ -76,11 +77,12 @@ export async function findPluginByNameOrShortName(
 
 	const matches = await safeDatabase(
 		() =>
-			prisma.plugin.findMany({
-				// No take limit: shortName is not unique, and a limit could drop
-				// the exact name match behind two short-name rows.
-				where: { OR: [{ name: pluginName }, { shortName: pluginName }] },
-			}),
+			// A limit could hide the exact match behind non-unique short names.
+			prisma.orm.public.Plugin.where((p) =>
+				or(p.name.eq(pluginName), p.shortName.eq(pluginName)),
+			)
+				.all()
+				.toArray(),
 		{
 			operation: "fetch-plugin-by-name-or-shortname",
 			resource: "plugin",

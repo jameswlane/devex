@@ -125,7 +125,7 @@ export class StructuredLogger {
 			const cleanError: any = {
 				name: error.name,
 				message: error.message,
-				code: (error as any).code,
+				code: errorCodeOf(error),
 			};
 
 			// Only include stack traces in development
@@ -228,12 +228,23 @@ export class StructuredLogger {
 // Global logger instance
 export const logger = new StructuredLogger();
 
-// Legacy functions for backward compatibility
-export function logDatabaseError(error: any, context: string) {
+function errorCodeOf(error: unknown): string | undefined {
+	if (!error || typeof error !== "object") return undefined;
+	if ("sqlState" in error && typeof error.sqlState === "string")
+		return error.sqlState;
+	if ("code" in error && typeof error.code === "string") return error.code;
+	return undefined;
+}
+
+export function logDatabaseError(error: unknown, context: string) {
 	logger.error(
 		"Database error occurred",
-		{ context, operation: context },
-		error,
+		{
+			context,
+			operation: context,
+			errorCode: errorCodeOf(error),
+		},
+		error instanceof Error ? error : undefined,
 	);
 }
 

@@ -1,11 +1,10 @@
-import { NextResponse } from "next/server";
 import { createApiError, logDatabaseError } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { hasKey } from "@/lib/query-filters";
 import {
 	createOptimizedResponse,
 	ResponseType,
 } from "@/lib/response-optimization";
-import { Prisma } from "../../../../generated/prisma/client";
 
 /**
  * Registry metadata endpoint
@@ -15,31 +14,22 @@ export async function GET(request: Request) {
 	try {
 		// Fetch aggregate data about the registry
 		const [
-			totalPlugins,
-			activePlugins,
+			{ totalPlugins },
+			{ activePlugins },
 			pluginsByType,
 			pluginsByPlatform,
 			recentlyUpdated,
 			mostDownloaded,
 		] = await Promise.all([
-			// Total plugin count
-			prisma.plugin.count(),
-
-			// Active plugin count
-			prisma.plugin.count({
-				where: { status: "active" },
-			}),
-
-			// Plugins grouped by type
-			prisma.plugin.groupBy({
-				by: ["type"],
-				_count: true,
-				where: { status: "active" },
-			}),
-
-			// Platform support statistics
-			// COUNT(*) is a BigInt, which JSON.stringify rejects, so cast it.
-			prisma.$queryRaw<{ platform: string; count: number }[]>`
+			prisma.orm.public.Plugin.aggregate((a) => ({ totalPlugins: a.count() })),
+			prisma.orm.public.Plugin.where({ status: "active" }).aggregate((a) => ({
+				activePlugins: a.count(),
+			})),
+			prisma.orm.public.Plugin.where({ status: "active" })
+				.groupBy("type")
+				.aggregate((a) => ({ _count: a.count() })),
+			prisma.query(
+				prisma.raw.sql`
 				SELECT
 					platform,
 					COUNT(*)::int as count
@@ -50,53 +40,33 @@ export async function GET(request: Request) {
 				) as p
 				GROUP BY platform
 				ORDER BY count DESC, platform
-			`,
-
-			// Recently updated plugins
-			prisma.plugin.findMany({
-				where: { status: "active" },
-				orderBy: { updatedAt: "desc" },
-				take: 5,
-				select: {
-					name: true,
-					version: true,
-					updatedAt: true,
-				},
-			}),
-
-			// Most downloaded plugins
-			prisma.plugin.findMany({
-				where: {
-					status: "active",
-					downloadCount: { gt: 0 },
-				},
-				orderBy: { downloadCount: "desc" },
-				take: 10,
-				select: {
-					name: true,
-					downloadCount: true,
-					type: true,
-				},
-			}),
+			`
+					.returnsRow({ platform: "pg/text@1", count: "pg/int4@1" })
+					.build(),
+			),
+			prisma.orm.public.Plugin.where({ status: "active" })
+				.orderBy((p) => p.updatedAt.desc())
+				.limit(5)
+				.select("name", "version", "updatedAt")
+				.all(),
+			prisma.orm.public.Plugin.where({ status: "active" })
+				.where((p) => p.downloadCount.gt(0))
+				.orderBy((p) => p.downloadCount.desc())
+				.limit(10)
+				.select("name", "downloadCount", "type")
+				.all(),
 		]);
-
-		// Extract unique categories from supports JSON field
-		const pluginsWithCategories = await prisma.plugin.findMany({
-			where: {
-				supports: {
-					path: ["categories"],
-					not: Prisma.DbNull,
-				},
-			},
-			select: {
-				supports: true,
-			},
-		});
+		const pluginsWithCategories = await prisma.orm.public.Plugin.where(
+			(p, { fns }) => hasKey(fns, p.supports, "categories"),
+		)
+			.select("supports")
+			.all();
 
 		// Process categories
 		const categoryMap = new Map<string, number>();
 		pluginsWithCategories.forEach((plugin) => {
-			const categories = (plugin.supports as any)?.categories || [];
+			const categories =
+				(plugin.supports as { categories?: string[] } | null)?.categories || [];
 			categories.forEach((cat: string) => {
 				categoryMap.set(cat, (categoryMap.get(cat) || 0) + 1);
 			});
@@ -109,16 +79,11 @@ export async function GET(request: Request) {
 
 		// Get supported desktop environments. Desktop plugins have type
 		// "desktop"; the environment is in the name (desktop-gnome).
-		const desktopPlugins = await prisma.plugin.findMany({
-			where: {
-				type: "desktop",
-			},
-			select: {
-				name: true,
-				supports: true,
-			},
-		});
-
+		const desktopPlugins = await prisma.orm.public.Plugin.where({
+			type: "desktop",
+		})
+			.select("name", "supports")
+			.all();
 		const desktopEnvironments = new Set<string>();
 		desktopPlugins.forEach((plugin) => {
 			// Extract from plugin name
@@ -128,7 +93,8 @@ export async function GET(request: Request) {
 			}
 
 			// Also extract from supports JSON if available
-			const supportedDesktops = (plugin.supports as any)?.desktops || [];
+			const supportedDesktops =
+				(plugin.supports as { desktops?: string[] } | null)?.desktops || [];
 			supportedDesktops.forEach((desktop: string) => {
 				if (desktop !== "all") {
 					desktopEnvironments.add(desktop);

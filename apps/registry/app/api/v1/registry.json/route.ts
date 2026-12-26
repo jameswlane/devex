@@ -9,6 +9,7 @@ import {
 	pluginCacheTags,
 } from "@/lib/cdn-cache";
 import { REGISTRY_CONFIG } from "@/lib/config";
+import type { Plugin } from "@/lib/database";
 import { createApiError, logDatabaseError } from "@/lib/logger";
 import { PLUGIN_LIST_ORDER } from "@/lib/plugin-order";
 import { extractTagsFromType } from "@/lib/plugin-tags";
@@ -17,9 +18,8 @@ import { pluginReleaseTag } from "@/lib/plugins/release-tag";
 import { attachReleaseTags } from "@/lib/plugins/release-tags";
 import { prisma } from "@/lib/prisma";
 import { RATE_LIMIT_CONFIGS, withRateLimit } from "@/lib/rate-limit";
-import { transformationService } from "@/lib/transformation-service";
+import { stringList } from "@/lib/string-list";
 import { parseIntegerParams } from "@/lib/validation";
-import type { Plugin } from "../../../../generated/prisma/client";
 
 interface PluginMetadata {
 	name: string;
@@ -82,15 +82,11 @@ async function fetchPluginsInBatches(
 	while (processed < totalLimit) {
 		const batchSize = Math.min(PLUGIN_BATCH_SIZE, totalLimit - processed);
 
-		const batch = await prisma.plugin.findMany({
-			where: {
-				status: "active",
-			},
-			orderBy: PLUGIN_LIST_ORDER,
-			take: batchSize,
-			skip: currentOffset,
-		});
-
+		const batch = await prisma.orm.public.Plugin.where({ status: "active" })
+			.orderBy(PLUGIN_LIST_ORDER)
+			.limit(batchSize)
+			.offset(currentOffset)
+			.all();
 		if (batch.length === 0) break;
 
 		plugins.push(...batch);
@@ -127,10 +123,9 @@ export const GET = withRateLimit(async function handler(request: Request) {
 		const { limit, offset } = params.data;
 
 		// Get total count for metadata
-		const totalCount = await prisma.plugin.count({
-			where: { status: "active" },
-		});
-
+		const { totalCount } = await prisma.orm.public.Plugin.where({
+			status: "active",
+		}).aggregate((a) => ({ totalCount: a.count() }));
 		// Fetch active plugins with batched processing for better performance
 		const plugins = await attachReleaseTags(
 			await fetchPluginsInBatches(limit, offset),
@@ -231,7 +226,7 @@ async function transformPluginToMetadata(
 		};
 
 		// Use actual platform data from database instead of hard-coded strings
-		for (const dbPlatform of plugin.platforms) {
+		for (const dbPlatform of stringList(plugin.platforms)) {
 			const platformName = platformMap[dbPlatform] || dbPlatform;
 
 			for (const arch of supportedArchitectures) {
@@ -263,8 +258,8 @@ async function transformPluginToMetadata(
 		repository: plugin.githubUrl || "",
 		platforms: platforms,
 		// Releases write these to dedicated columns, never to supports (#491)
-		dependencies: plugin.dependencies,
-		conflicts: plugin.conflicts,
+		dependencies: stringList(plugin.dependencies),
+		conflicts: stringList(plugin.conflicts),
 		tags: extractTagsFromType(plugin.type),
 		type: plugin.type,
 		priority: plugin.priority,

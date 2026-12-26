@@ -9,7 +9,6 @@ import { prisma } from "@/lib/prisma";
 import { releasePayloadSchema } from "@/lib/releases/contract";
 import { recordPluginRelease } from "@/lib/releases/record";
 import { verifyReleaseSignature } from "@/lib/releases/verify-signature";
-import type { PrismaClient } from "../../../../../../generated/prisma/client";
 
 export const runtime = "nodejs";
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -102,14 +101,10 @@ export async function POST(
 				"Payload plugin must match the URL plugin",
 			);
 		}
-		const result = await recordPluginRelease(
-			prisma as unknown as PrismaClient,
-			payload,
-			"webhook",
-		);
+		const result = await recordPluginRelease(prisma, payload, "webhook");
 		const status = result.versionCreated ? 201 : 200;
 		try {
-			await initializeAuditLogger(prisma as unknown as PrismaClient).log(
+			await initializeAuditLogger(prisma).log(
 				AuditEventType.ADMIN_ACTION,
 				"record-plugin-release",
 				{ ...extractAuditContext(request), clientId: "release-webhook" },

@@ -1,15 +1,19 @@
+import { or } from "@prisma/orm-postgres/orm-client";
 import { type NextRequest, NextResponse } from "next/server";
 import { REGISTRY_CONFIG } from "@/lib/config";
+import type { Plugin } from "@/lib/database";
 import { createApiError, logDatabaseError } from "@/lib/logger";
 import { PLUGIN_LIST_ORDER } from "@/lib/plugin-order";
 import { extractTagsFromType } from "@/lib/plugin-tags";
 import { prisma } from "@/lib/prisma";
+import { has } from "@/lib/query-filters";
 import { RATE_LIMIT_CONFIGS, withRateLimit } from "@/lib/rate-limit";
 import {
 	streaming,
 	streamLargeArray,
 	supportsStreaming,
 } from "@/lib/streaming";
+import { stringList } from "@/lib/string-list";
 import { parseIntegerParams } from "@/lib/validation";
 
 interface StreamingRegistryOptions {
@@ -155,72 +159,67 @@ export const GET = withRateLimit(async function handler(
 	}
 }, RATE_LIMIT_CONFIGS.registry);
 
-/**
- * Get total count with filtering
- */
-async function getTotalCount(filter: any): Promise<number> {
-	const where = buildWhereClause(filter);
-	return prisma.plugin.count({ where });
+interface StreamFilter {
+	platforms?: string[];
+	type?: string;
+	status: string;
 }
 
-/**
- * Fetch plugins for streaming with filtering
- */
+function filteredPlugins({ platforms, type, status }: StreamFilter) {
+	return prisma.orm.public.Plugin.where({ status: status || "active" })
+		.with((q) => type && q.where({ type }))
+		.with(
+			(q) =>
+				platforms &&
+				(platforms.length > 0
+					? q.where((p, { fns }) =>
+							or(...platforms.map((os) => has(fns, p.platforms, os))),
+						)
+					: undefined),
+		);
+}
+
+async function getTotalCount(filter: StreamFilter) {
+	const { total } = await filteredPlugins(filter).aggregate((a) => ({
+		total: a.count(),
+	}));
+	return total;
+}
+
 async function fetchPluginsForStreaming(
 	limit: number,
 	offset: number,
-	filter: any,
-): Promise<any[]> {
-	const where = buildWhereClause(filter);
-
-	return prisma.plugin.findMany({
-		where,
-		orderBy: PLUGIN_LIST_ORDER,
-		take: limit,
-		skip: offset,
-	});
-}
-
-/**
- * Build where clause from filter options
- */
-function buildWhereClause(filter: any): any {
-	const where: any = {
-		status: filter.status || "active",
-	};
-
-	if (filter.platforms && filter.platforms.length > 0) {
-		where.platforms = {
-			hasSome: filter.platforms,
-		};
-	}
-
-	if (filter.type) {
-		where.type = filter.type;
-	}
-
-	return where;
+	filter: StreamFilter,
+) {
+	return filteredPlugins(filter)
+		.orderBy(PLUGIN_LIST_ORDER)
+		.offset(offset)
+		.limit(limit)
+		.all();
 }
 
 /**
  * Transform plugin for streaming (lightweight version)
  */
 async function transformPluginForStreaming(
-	plugin: any,
+	plugin: Plugin,
 ): Promise<PluginMetadata> {
 	// Build platform binaries - simplified for streaming
 	const platforms: Record<string, PlatformBinary> = {};
-	const existingBinaries = plugin.binaries as any;
+	const existingBinaries = plugin.binaries as Record<
+		string,
+		Partial<PlatformBinary>
+	>;
 
 	if (existingBinaries && typeof existingBinaries === "object") {
 		for (const [platformKey, binary] of Object.entries(existingBinaries)) {
 			if (binary && typeof binary === "object") {
 				platforms[platformKey] = {
 					url:
-						(binary as any).url ||
+						binary.url ||
 						`${REGISTRY_CONFIG.PLUGINS_API_URL}/${encodeURIComponent(plugin.name)}/download/${platformKey}`,
-					checksum: (binary as any).checksum || "",
-					size: (binary as any).size || 0,
+					checksum: binary.checksum || "",
+					size: binary.size || 0,
 				};
 			}
 		}
@@ -239,8 +238,8 @@ async function transformPluginForStreaming(
 		repository: plugin.githubUrl || "",
 		platforms,
 		// Releases write these to dedicated columns, never to supports (#491)
-		dependencies: plugin.dependencies ?? [],
-		conflicts: plugin.conflicts ?? [],
+		dependencies: stringList(plugin.dependencies),
+		conflicts: stringList(plugin.conflicts),
 		tags: extractTagsFromType(plugin.type),
 	};
 }
@@ -291,7 +290,7 @@ function createStreamingResponse(
 async function createRegularResponse(
 	limit: number,
 	offset: number,
-	filter: any,
+	filter: StreamFilter,
 	includeMetadata: boolean,
 ): Promise<NextResponse> {
 	const plugins = await fetchPluginsForStreaming(limit, offset, filter);

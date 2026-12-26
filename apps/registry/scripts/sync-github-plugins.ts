@@ -9,10 +9,10 @@
  */
 
 import YAML from "yaml";
-import { PrismaClient } from "../generated/prisma/client";
 import { requestPluginCdnPurge } from "../lib/cdn-cache";
+import { createDatabase, type Database } from "../lib/database";
 import { githubApi } from "../lib/github-api";
-import { prismaConnectionOptions } from "../lib/prisma-connection";
+
 import { recordRegistryStatsSnapshot } from "../lib/registry-stats";
 import {
 	buildReleasePayload,
@@ -26,7 +26,7 @@ import { recordPluginRelease } from "../lib/releases/record";
 const GITHUB_OWNER = process.env.GITHUB_OWNER || "jameswlane";
 const GITHUB_REPO = process.env.GITHUB_REPO || "devex";
 const PLUGIN_TAG_PREFIX = "packages/";
-const defaultPrisma = new PrismaClient(prismaConnectionOptions());
+const { client: defaultPrisma, close } = createDatabase();
 
 function parseArgs(args: string[]): {
 	tag?: string;
@@ -59,7 +59,7 @@ export interface SyncOptions {
 	tag?: string;
 	owner?: string;
 	repo?: string;
-	prisma?: PrismaClient;
+	prisma?: Database;
 }
 
 export interface SyncResult {
@@ -306,7 +306,7 @@ async function processPluginTag(
 	tag: GitHubTag,
 	owner: string,
 	repo: string,
-	db: PrismaClient,
+	db: Database,
 ): Promise<boolean> {
 	const pluginInfo = parsePluginTag(tag.name);
 	if (!pluginInfo) {
@@ -408,7 +408,7 @@ async function processPluginTag(
  * Log sync operation to database
  */
 async function logSyncOperation(
-	db: PrismaClient,
+	db: Database,
 	owner: string,
 	repo: string,
 	type: string,
@@ -419,18 +419,16 @@ async function logSyncOperation(
 	tag: GitHubTag,
 ) {
 	try {
-		await db.syncLog.create({
-			data: {
-				type,
-				name,
-				action,
-				success,
-				error,
-				githubUrl: `https://github.com/${owner}/${repo}/releases/tag/${tag.name}`,
-				changes: {
-					tag: tag.name,
-					commit: tag.commit?.sha,
-				},
+		await db.orm.public.SyncLog.create({
+			type,
+			name,
+			action,
+			success,
+			error,
+			githubUrl: `https://github.com/${owner}/${repo}/releases/tag/${tag.name}`,
+			changes: {
+				tag: tag.name,
+				...(tag.commit?.sha !== undefined && { commit: tag.commit.sha }),
 			},
 		});
 	} catch (logErr) {
@@ -445,7 +443,7 @@ async function logSyncOperation(
 /**
  * Update registry statistics
  */
-async function updateRegistryStats(db: PrismaClient = defaultPrisma) {
+async function updateRegistryStats(db: Database = defaultPrisma) {
 	const stats = await recordRegistryStatsSnapshot(db);
 	console.log(
 		`📊 Updated registry stats: ${stats.totals.plugins} plugins, ${stats.totals.applications} apps`,
@@ -456,12 +454,12 @@ async function updateRegistryStats(db: PrismaClient = defaultPrisma) {
 if (require.main === module) {
 	syncPlugins()
 		.then(async () => {
-			await defaultPrisma.$disconnect();
+			await close();
 			process.exit(0);
 		})
 		.catch(async (error) => {
 			console.error("❌ Plugin sync failed:", error);
-			await defaultPrisma.$disconnect();
+			await close();
 			process.exit(1);
 		});
 }

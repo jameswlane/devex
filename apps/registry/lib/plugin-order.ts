@@ -1,4 +1,7 @@
-import type { Prisma } from "../generated/prisma/client";
+import type { ModelAccessor } from "@prisma/orm-postgres/orm-client";
+import type { Contract } from "../prisma/contract/contract";
+
+type Plugin = ModelAccessor<Contract, "Plugin", "public">;
 
 /**
  * Plugin list order shared by every endpoint that lists plugins.
@@ -7,6 +10,6 @@ import type { Prisma } from "../generated/prisma/client";
  * yum 95), so priority sorts ascending, with name as a stable tiebreak.
  */
 export const PLUGIN_LIST_ORDER = [
-	{ priority: "asc" },
-	{ name: "asc" },
-] satisfies Prisma.PluginOrderByWithRelationInput[];
+	(p: Plugin) => p.priority.asc(),
+	(p: Plugin) => p.name.asc(),
+];

@@ -7,7 +7,6 @@ import {
 } from "@/lib/audit-log";
 import { logger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import type { PrismaClient } from "../../generated/prisma/client";
 
 /**
  * Shared bearer-token guard for registry write and admin endpoints.
@@ -120,9 +119,7 @@ async function recordAuditEntry(
 		const params = await (
 			routeContext as { params?: Promise<Record<string, string>> } | undefined
 		)?.params;
-		const auditLogger = initializeAuditLogger(
-			prisma as unknown as PrismaClient,
-		);
+		const auditLogger = initializeAuditLogger(prisma);
 		await auditLogger.log(
 			AuditEventType.ADMIN_ACTION,
 			audit.action,

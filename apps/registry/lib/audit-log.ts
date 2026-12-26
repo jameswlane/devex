@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import type { PrismaClient } from "../generated/prisma/client";
+import type { Database } from "@/lib/database";
 import { logger } from "./logger";
 import { redis } from "./redis";
 
@@ -71,12 +71,12 @@ export interface AuditContext {
 
 // Audit logger class
 export class AuditLogger {
-	private prisma: PrismaClient;
+	private prisma: Database;
 	private buffer: AuditLogEntry[] = [];
 	private readonly bufferSize = 100;
 	private flushInterval: NodeJS.Timeout | null = null;
 
-	constructor(prisma: PrismaClient) {
+	constructor(prisma: Database) {
 		this.prisma = prisma;
 
 		// Start periodic flush
@@ -252,7 +252,7 @@ export class AuditLogger {
 			});
 
 			// Example of how you might persist to database:
-			// await this.prisma.auditLog.createMany({
+			// await this.prisma.orm.public.AuditLog.createAll({
 			//   data: entriesToFlush.map(entry => ({
 			//     ...entry,
 			//     details: JSON.stringify(entry.details),
@@ -313,7 +313,7 @@ let auditLogger: AuditLogger | null = null;
 /**
  * Initialize audit logger
  */
-export function initializeAuditLogger(prisma: PrismaClient): AuditLogger {
+export function initializeAuditLogger(prisma: Database): AuditLogger {
 	if (!auditLogger) {
 		auditLogger = new AuditLogger(prisma);
 	}
