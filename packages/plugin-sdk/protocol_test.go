@@ -372,6 +372,13 @@ var _ = Describe("Plugin protocol v2", func() {
 			}
 		})
 
+		It("omits the --dry-run value from parse errors", func() {
+			for _, value := range []string{`S3cr3tTok`, `S3c"r3t\Tok`} {
+				_, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"--dry-run=" + value, "x"})
+				Expect(err).To(MatchError("invalid --dry-run value: use --dry-run or --dry-run=true|false"))
+			}
+		})
+
 		It("refuses --user from providers without a user setting", func() {
 			p := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "scoped"})
 			ran := false

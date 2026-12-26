@@ -434,7 +434,8 @@ func RequestFromArgs(command string, args []string) (Request, error) {
 		case string:
 			parsed, err := strconv.ParseBool(v)
 			if err != nil {
-				return Request{}, fmt.Errorf("invalid --dry-run value %q: use --dry-run or --dry-run=true|false", v)
+				// Omit the value: it may come from a template's sensitive answer.
+				return Request{}, fmt.Errorf("invalid --dry-run value: use --dry-run or --dry-run=true|false")
 			}
 			req.Options.DryRun = parsed
 		default:
