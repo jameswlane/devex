@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,14 +17,49 @@ type OpenCodeRule struct {
 	Effect   string `json:"effect"`
 }
 
-// AgentManagedState records the list entries DevEx added for one agent so
-// entries dropped from DevEx config can be removed without touching user entries.
-type AgentManagedState struct {
+// PermissionOwnership records the permission list entries DevEx added to one
+// settings file.
+type PermissionOwnership struct {
 	Allow       []string       `json:"allow,omitempty"`
 	Deny        []string       `json:"deny,omitempty"`
 	Permissions []OpenCodeRule `json:"permissions,omitempty"`
 	// PresetPermissions are the OpenCode preset defaults DevEx put first.
 	PresetPermissions []OpenCodeRule `json:"preset_permissions,omitempty"`
+}
+
+func (p PermissionOwnership) clone() PermissionOwnership {
+	return p.union(PermissionOwnership{})
+}
+
+func (p PermissionOwnership) equal(other PermissionOwnership) bool {
+	return slices.Equal(p.Allow, other.Allow) &&
+		slices.Equal(p.Deny, other.Deny) &&
+		slices.Equal(p.Permissions, other.Permissions) &&
+		slices.Equal(p.PresetPermissions, other.PresetPermissions)
+}
+
+func (p PermissionOwnership) isEmpty() bool {
+	return len(p.Allow) == 0 &&
+		len(p.Deny) == 0 &&
+		len(p.Permissions) == 0 &&
+		len(p.PresetPermissions) == 0
+}
+
+func (p PermissionOwnership) union(other PermissionOwnership) PermissionOwnership {
+	return PermissionOwnership{
+		Allow:             uniqueStrings(slices.Concat(p.Allow, other.Allow)),
+		Deny:              uniqueStrings(slices.Concat(p.Deny, other.Deny)),
+		Permissions:       uniqueOpenCodeRules(slices.Concat(p.Permissions, other.Permissions)),
+		PresetPermissions: uniqueOpenCodeRules(slices.Concat(p.PresetPermissions, other.PresetPermissions)),
+	}
+}
+
+// AgentManagedState records the list entries DevEx added for one agent so
+// entries dropped from DevEx config can be removed without touching user entries.
+type AgentManagedState struct {
+	// PermissionsOwned maps each resolved absolute settings path to the
+	// permission entries DevEx manages in that file.
+	PermissionsOwned map[string]PermissionOwnership `json:"permissions_owned,omitempty"`
 	// MCPOwned maps each resolved absolute MCP config destination path to the
 	// MCP server names DevEx manages in that file.
 	MCPOwned map[string][]string `json:"mcp_owned,omitempty"`
@@ -31,11 +67,8 @@ type AgentManagedState struct {
 
 func (a AgentManagedState) clone() AgentManagedState {
 	return AgentManagedState{
-		Allow:             slices.Clone(a.Allow),
-		Deny:              slices.Clone(a.Deny),
-		Permissions:       slices.Clone(a.Permissions),
-		PresetPermissions: slices.Clone(a.PresetPermissions),
-		MCPOwned:          cloneMCPOwned(a.MCPOwned),
+		PermissionsOwned: clonePermissionsOwned(a.PermissionsOwned),
+		MCPOwned:         cloneMCPOwned(a.MCPOwned),
 	}
 }
 
@@ -161,26 +194,51 @@ func (s ManagedState) union(other ManagedState) ManagedState {
 	for name, b := range other.Agents {
 		a := out.Agents[name]
 		out.Agents[name] = AgentManagedState{
-			Allow:             uniqueStrings(append(a.Allow, b.Allow...)),
-			Deny:              uniqueStrings(append(a.Deny, b.Deny...)),
-			Permissions:       uniqueOpenCodeRules(append(a.Permissions, b.Permissions...)),
-			PresetPermissions: uniqueOpenCodeRules(append(a.PresetPermissions, b.PresetPermissions...)),
-			MCPOwned:          unionMCPOwned(a.MCPOwned, b.MCPOwned),
+			PermissionsOwned: unionPermissionsOwned(a.PermissionsOwned, b.PermissionsOwned),
+			MCPOwned:         unionMCPOwned(a.MCPOwned, b.MCPOwned),
 		}
 	}
 	return out
 }
 
 func (a AgentManagedState) equal(b AgentManagedState) bool {
-	return slices.Equal(a.Allow, b.Allow) && slices.Equal(a.Deny, b.Deny) &&
-		slices.Equal(a.Permissions, b.Permissions) && slices.Equal(a.PresetPermissions, b.PresetPermissions) &&
+	return permissionsOwnedEqual(a.PermissionsOwned, b.PermissionsOwned) &&
 		mcpOwnedEqual(a.MCPOwned, b.MCPOwned)
 }
 
 func (a AgentManagedState) isEmpty() bool {
-	return len(a.Allow) == 0 && len(a.Deny) == 0 &&
-		len(a.Permissions) == 0 && len(a.PresetPermissions) == 0 &&
-		len(a.MCPOwned) == 0
+	return len(a.PermissionsOwned) == 0 && len(a.MCPOwned) == 0
+}
+
+// clonePermissionsOwned copies m without empty records; it never returns nil.
+func clonePermissionsOwned(m map[string]PermissionOwnership) map[string]PermissionOwnership {
+	out := make(map[string]PermissionOwnership, len(m))
+	for path, owned := range m {
+		if !owned.isEmpty() {
+			out[path] = owned.clone()
+		}
+	}
+	return out
+}
+
+func unionPermissionsOwned(a, b map[string]PermissionOwnership) map[string]PermissionOwnership {
+	out := clonePermissionsOwned(a)
+	for path, owned := range b {
+		out[path] = out[path].union(owned)
+	}
+	return out
+}
+
+func permissionsOwnedEqual(a, b map[string]PermissionOwnership) bool {
+	return maps.EqualFunc(a, b, PermissionOwnership.equal)
+}
+
+// withPermissionsOwnedForPath returns a copy of base with only resolvedPath
+// replaced by owned, so records for other settings files are kept.
+func withPermissionsOwnedForPath(base map[string]PermissionOwnership, resolvedPath string, owned PermissionOwnership) map[string]PermissionOwnership {
+	out := clonePermissionsOwned(base)
+	out[resolvedPath] = owned
+	return clonePermissionsOwned(out)
 }
 
 func cloneMCPOwned(m map[string][]string) map[string][]string {

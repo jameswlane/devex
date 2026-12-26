@@ -324,10 +324,7 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 			}
 			afterFP := cur.clone()
 			if fp.OwnsPermissions {
-				afterFP.Allow = slices.Clone(next.Allow)
-				afterFP.Deny = slices.Clone(next.Deny)
-				afterFP.Permissions = slices.Clone(next.Permissions)
-				afterFP.PresetPermissions = slices.Clone(next.PresetPermissions)
+				afterFP.PermissionsOwned = clonePermissionsOwned(next.PermissionsOwned)
 			}
 			if fp.OwnsMCP {
 				afterFP.MCPOwned = cloneMCPOwned(next.MCPOwned)

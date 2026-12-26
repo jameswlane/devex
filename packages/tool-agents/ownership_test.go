@@ -203,6 +203,47 @@ var _ = Describe("Managed entry ownership", func() {
 		Expect(err).To(MatchError(ContainSubstring("was not written by DevEx")))
 		Expect(snapshotTree(home)).To(Equal(before))
 	})
+
+	DescribeTable("keeps user rules when an agent's config directory changes",
+		func(agent, binary, envVar, relSettings, userRule, userSettings string) {
+			envFor := func(dir string) Env {
+				return newTestEnv(home, map[string]string{envVar: filepath.Join(home, dir)}, binary)
+			}
+			settingsA := filepath.Join(home, "a", relSettings)
+			settingsB := filepath.Join(home, "b", relSettings)
+			declared := Spec{Agents: []AgentSpec{{Name: agent, AllowedCommands: []string{"git status"}}}}
+			withdrawn := Spec{Agents: []AgentSpec{{Name: agent}}}
+
+			Expect(apply(envFor("a"), declared)).To(Succeed())
+			Expect(os.ReadFile(settingsA)).To(ContainSubstring(userRule))
+
+			By("keeping the identical rule the user wrote in B")
+			Expect(os.MkdirAll(filepath.Dir(settingsB), 0o700)).To(Succeed())
+			Expect(os.WriteFile(settingsB, []byte(userSettings), 0o600)).To(Succeed())
+			Expect(apply(envFor("b"), withdrawn)).To(Succeed())
+			Expect(os.ReadFile(settingsB)).To(BeEquivalentTo(userSettings))
+
+			By("still removing the DevEx rule from A after a directory without settings")
+			Expect(apply(envFor("c"), withdrawn)).To(Succeed())
+			Expect(apply(envFor("a"), withdrawn)).To(Succeed())
+			Expect(os.ReadFile(settingsA)).NotTo(ContainSubstring(userRule))
+		},
+		Entry("Claude",
+			AgentClaude, "claude", "CLAUDE_CONFIG_DIR", "settings.json",
+			`"Bash(git status *)"`,
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(git status *)\"\n    ]\n  }\n}\n",
+		),
+		Entry("Gemini",
+			AgentGemini, "gemini", "GEMINI_CLI_HOME", filepath.Join(".gemini", "settings.json"),
+			`"run_shell_command(git status)"`,
+			"{\n  \"tools\": {\n    \"allowed\": [\n      \"run_shell_command(git status)\"\n    ]\n  }\n}\n",
+		),
+		Entry("OpenCode",
+			AgentOpenCode, "opencode", "OPENCODE_CONFIG_DIR", "opencode.json",
+			`"git status *"`,
+			"{\n  \"permissions\": [\n    {\n      \"action\": \"shell\",\n      \"resource\": \"git status *\",\n      \"effect\": \"allow\"\n    }\n  ]\n}\n",
+		),
+	)
 })
 
 type failingWriter struct{}
