@@ -230,18 +230,14 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 	var deps []planItem
 	dependencies := m.newPlanDependencies()
 	prereqOrder := make([]string, 0)
-	prereqApps := make(map[string]types.CrossPlatformApp)
-	prereqErrs := make(map[string]error)
+	prereqItems := make(map[string]planItem)
 	prereqRequesters := make(map[string][]string)
 
-	type resolvedAgent struct {
-		app types.CrossPlatformApp
-		err error
-	}
-	resolvedSelected := make([]resolvedAgent, 0, len(selected))
+	resolvedSelected := make([]planItem, 0, len(selected))
 	for _, app := range selected {
-		resolved, chErr := m.resolvePlanApp(app)
-		resolvedSelected = append(resolvedSelected, resolvedAgent{app: resolved, err: chErr})
+		item := m.resolvePlanItem(app, planSelected)
+		resolvedSelected = append(resolvedSelected, item)
+		resolved := item.app
 		opt := m.platformOption(resolved)
 		dependencies.add(resolved.Name, opt)
 		appKey := strings.ToLower(strings.TrimSpace(resolved.Name))
@@ -254,14 +250,13 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 			if !ok || !isAIAgentCompatibleWithPlatform(prereqApp, m.system.detectedPlatform) {
 				continue
 			}
-			if _, seen := prereqApps[key]; !seen {
+			if _, seen := prereqItems[key]; !seen {
 				prereqOrder = append(prereqOrder, key)
-				resolvedPrereq, prereqErr := m.resolvePlanApp(prereqApp)
-				prereqApps[key] = resolvedPrereq
-				prereqErrs[key] = prereqErr
+				prereq := m.resolvePlanItem(prereqApp, planDependency)
+				prereqItems[key] = prereq
 				// A prerequisite's own declared prerequisites are planned first too.
-				if prereqErr == nil {
-					dependencies.add(resolvedPrereq.Name, m.platformOption(resolvedPrereq))
+				if prereq.channelErr == nil {
+					dependencies.add(prereq.app.Name, m.platformOption(prereq.app))
 				}
 			}
 			prereqRequesters[key] = append(prereqRequesters[key], resolved.Name)
@@ -272,7 +267,7 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 
 	// A selected agent that is also another agent's prerequisite keeps the
 	// channel chosen for it, in the prerequisite's earlier slot.
-	selectedByKey := make(map[string]resolvedAgent, len(resolvedSelected))
+	selectedByKey := make(map[string]planItem, len(resolvedSelected))
 	for _, entry := range resolvedSelected {
 		selectedByKey[strings.ToLower(strings.TrimSpace(entry.app.Name))] = entry
 	}
@@ -280,17 +275,14 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 		if existingNames[key] {
 			continue
 		}
-		app, prereqErr := prereqApps[key], prereqErrs[key]
+		item := prereqItems[key]
 		if entry, ok := selectedByKey[key]; ok {
-			app, prereqErr = entry.app, entry.err
+			item = entry
 		}
-		app = withDependsOn(app, dependencies.prerequisitesOf(app.Name))
-		deps = append(deps, planItem{
-			app:        app,
-			group:      planDependency,
-			reason:     "AI agents: " + strings.Join(prereqRequesters[key], ", "),
-			channelErr: prereqErr,
-		})
+		item.app = withDependsOn(item.app, dependencies.prerequisitesOf(item.app.Name))
+		item.group = planDependency
+		item.reason = "AI agents: " + strings.Join(prereqRequesters[key], ", ")
+		deps = append(deps, item)
 		existingNames[key] = true
 	}
 
@@ -301,8 +293,8 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 			continue
 		}
 		existingNames[key] = true
-		app := withDependsOn(entry.app, dependencies.prerequisitesOf(entry.app.Name))
-		selectedItems = append(selectedItems, planItem{app: app, group: planSelected, channelErr: entry.err})
+		entry.app = withDependsOn(entry.app, dependencies.prerequisitesOf(entry.app.Name))
+		selectedItems = append(selectedItems, entry)
 	}
 
 	return deps, selectedItems

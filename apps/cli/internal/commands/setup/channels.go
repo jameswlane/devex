@@ -9,18 +9,28 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// resolvePlanApp resolves app's install channel for setup planning and refuses
+// resolvePlanApp is resolvePlanItem for callers that need only the app.
+func (m *SetupModel) resolvePlanApp(app types.CrossPlatformApp) (types.CrossPlatformApp, error) {
+	item := m.resolvePlanItem(app, planDependency)
+	return item.app, item.channelErr
+}
+
+// resolvePlanItem resolves app's install channel for setup planning and refuses
 // switches away from a different recorded channel. The run-level --channel /
 // DEVEX_CHANNEL override applies only to apps the user chose, so auto-expanded
-// prerequisites keep their own preferences or recorded channel.
-func (m *SetupModel) resolvePlanApp(app types.CrossPlatformApp) (types.CrossPlatformApp, error) {
+// prerequisites keep their own preferences or recorded channel. The stack note
+// is taken from the preferences that decided the channel, so it cannot disagree
+// with the install.
+func (m *SetupModel) resolvePlanItem(app types.CrossPlatformApp, group planGroup) planItem {
+	item := planItem{app: app, group: group}
 	var resolved types.CrossPlatformApp
 	var err error
 	if m.selections.selectedChannels != nil {
 		if ch := strings.TrimSpace(m.selections.selectedChannels[app.Name]); ch != "" {
 			resolved, err = app.WithChannel(ch)
 			if err != nil {
-				return app, err
+				item.channelErr = err
+				return item
 			}
 		}
 	}
@@ -32,13 +42,14 @@ func (m *SetupModel) resolvePlanApp(app types.CrossPlatformApp) (types.CrossPlat
 		recorded := channels.InstalledChannelForApp(m.repo, app)
 		resolved, _, err = channels.ResolveForInstall(app, prefs, recorded)
 		if err != nil {
-			return app, err
+			item.channelErr = err
+			return item
 		}
+		item.stackNote = channels.StackNote(app, prefs)
 	}
-	if switchErr := channels.CheckRefusedChannelSwitch(m.repo, resolved); switchErr != nil {
-		return resolved, switchErr
-	}
-	return resolved, nil
+	item.app = resolved
+	item.channelErr = channels.CheckRefusedChannelSwitch(m.repo, resolved)
+	return item
 }
 
 // isChosen reports whether app is in the plan by the user's choice (a selection

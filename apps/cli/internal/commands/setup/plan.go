@@ -22,6 +22,7 @@ type planItem struct {
 	group      planGroup
 	reason     string // for dependencies: what needs it
 	channelErr error  // invalid channel selection or refused channel switch
+	stackNote  string // why stack.default placed the app, when its role's provider has no option for it
 	// pluginStep, when set, installs the app by running a plugin command; the
 	// Confirmation screen shows the plugin's own description of it.
 	pluginStep *pluginStep
@@ -38,8 +39,7 @@ func (m *SetupModel) installPlan() []planItem {
 			if m.selections.excludedDefaults[app.Name] {
 				continue
 			}
-			resolved, chErr := m.resolvePlanApp(app)
-			plan = append(plan, planItem{app: resolved, group: planDefault, channelErr: chErr})
+			plan = append(plan, m.resolvePlanItem(app, planDefault))
 		}
 	}
 
@@ -74,8 +74,7 @@ func (m *SetupModel) installPlan() []planItem {
 	if m.system.hasDesktop {
 		for _, name := range m.getSelectedDesktopApps() {
 			if app := m.getDesktopAppByName(name); app != nil {
-				resolved, chErr := m.resolvePlanApp(*app)
-				plan = append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
+				plan = append(plan, m.resolvePlanItem(*app, planSelected))
 			}
 		}
 	}
@@ -147,8 +146,7 @@ func (m *SetupModel) appendSelection(plan []planItem, existing map[string]bool, 
 		return plan
 	}
 	existing[key] = true
-	resolved, chErr := m.resolvePlanApp(withDependsOn(app, prerequisites))
-	return append(plan, planItem{app: resolved, group: planSelected, channelErr: chErr})
+	return append(plan, m.resolvePlanItem(withDependsOn(app, prerequisites), planSelected))
 }
 
 // planApps returns the apps of a plan in install order.
