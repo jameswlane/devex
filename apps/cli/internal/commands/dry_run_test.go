@@ -414,6 +414,7 @@ install:
 	BeforeEach(func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		home = GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		for _, key := range []string{"DEVEX_DRY_RUN", "DEVEX_CONFIG", "DEVEX_TEAM_CONFIG_DIR", "DEVEX_ADD_DRY_RUN"} {
