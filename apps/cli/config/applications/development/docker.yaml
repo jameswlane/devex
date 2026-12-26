@@ -34,7 +34,9 @@ install:
   # system package manager keeps them up to date (self_updating). Uninstalling
   # removes the packages (and on Debian/Ubuntu, the DevEx-owned docker.sources
   # and keyring) while keeping /var/lib/docker and /var/lib/containerd;
-  # `devex uninstall --app Docker --remove-docker-data` deletes them.
+  # `devex uninstall --app Docker --remove-docker-data` deletes /var/lib/docker
+  # and deletes /var/lib/containerd only if containerd is no longer installed or
+  # running.
   - provider: apt
     platforms: [ubuntu]
     official: true

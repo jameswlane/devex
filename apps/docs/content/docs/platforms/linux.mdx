@@ -131,8 +131,9 @@ with `sudo`.
 `devex uninstall --app Docker` removes the Docker Engine packages (and on Debian
 and Ubuntu, any unchanged, unshared DevEx-owned `docker.sources` and
 `docker.gpg` keyring) while keeping images, containers and volumes; add
-`--remove-docker-data` to delete `/var/lib/docker` and `/var/lib/containerd` as
-well.
+`--remove-docker-data` to delete `/var/lib/docker` as well, and
+`/var/lib/containerd` if `containerd` is no longer installed or running after
+the uninstall.
 
 ## Other distributions: experimental
 
