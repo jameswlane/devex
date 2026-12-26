@@ -269,6 +269,11 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 	}
 
 	settingsPath := filepath.Join(configDir, "settings.json")
+	resolvedSettingsPath, err := resolveCanonicalWriteTarget(settingsPath)
+	if err != nil {
+		return AgentPlan{}, AgentManagedState{}, err
+	}
+	prevPerms := prev.PermissionsOwned[resolvedSettingsPath]
 	before, exists, mode, err := readExistingFile(settingsPath, settingsFileMode)
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
@@ -276,7 +281,7 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 
 	hasSettingsWork := spec.Model != "" || spec.Preset != "" ||
 		len(desiredAllow) > 0 || len(desiredDeny) > 0 ||
-		len(prev.Allow) > 0 || len(prev.Deny) > 0
+		len(prevPerms.Allow) > 0 || len(prevPerms.Deny) > 0
 
 	var ownedAllow, ownedDeny []string
 	if exists || hasSettingsWork {
@@ -295,7 +300,7 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 			doc.Set("model", newJSONString(spec.Model))
 		}
 
-		needPermissions := spec.Preset != "" || len(desiredAllow) > 0 || len(desiredDeny) > 0 || len(prev.Allow) > 0 || len(prev.Deny) > 0
+		needPermissions := spec.Preset != "" || len(desiredAllow) > 0 || len(desiredDeny) > 0 || len(prevPerms.Allow) > 0 || len(prevPerms.Deny) > 0
 		if needPermissions {
 			perms, err := doc.EnsureObject("permissions")
 			if err != nil {
@@ -308,22 +313,22 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 				}
 				perms.Set("defaultMode", newJSONString(defaultMode))
 			}
-			if len(desiredAllow) > 0 || len(prev.Allow) > 0 {
+			if len(desiredAllow) > 0 || len(prevPerms.Allow) > 0 {
 				existingAllow, _, err := perms.GetStringArray("allow")
 				if err != nil {
 					return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: permissions.%w", settingsPath, err)
 				}
-				ownedAllow = OwnedEntries(existingAllow, prev.Allow, desiredAllow)
-				merged := MergeStringList(existingAllow, prev.Allow, desiredAllow)
+				ownedAllow = OwnedEntries(existingAllow, prevPerms.Allow, desiredAllow)
+				merged := MergeStringList(existingAllow, prevPerms.Allow, desiredAllow)
 				perms.SetStringArray("allow", merged)
 			}
-			if len(desiredDeny) > 0 || len(prev.Deny) > 0 {
+			if len(desiredDeny) > 0 || len(prevPerms.Deny) > 0 {
 				existingDeny, _, err := perms.GetStringArray("deny")
 				if err != nil {
 					return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: permissions.%w", settingsPath, err)
 				}
-				ownedDeny = OwnedEntries(existingDeny, prev.Deny, desiredDeny)
-				merged := MergeStringList(existingDeny, prev.Deny, desiredDeny)
+				ownedDeny = OwnedEntries(existingDeny, prevPerms.Deny, desiredDeny)
+				merged := MergeStringList(existingDeny, prevPerms.Deny, desiredDeny)
 				perms.SetStringArray("deny", merged)
 			}
 		}
@@ -346,8 +351,10 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 	plan.Warnings = append(plan.Warnings, mcpWarnings...)
 
 	nextState := AgentManagedState{
-		Allow: ownedAllow,
-		Deny:  ownedDeny,
+		PermissionsOwned: withPermissionsOwnedForPath(prev.PermissionsOwned, resolvedSettingsPath, PermissionOwnership{
+			Allow: ownedAllow,
+			Deny:  ownedDeny,
+		}),
 	}
 	if mcpSkipped {
 		nextState.MCPOwned = cloneMCPOwned(prev.MCPOwned)
@@ -513,6 +520,7 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
 	}
+	prevPerms := prev.PermissionsOwned[resolvedSettingsPath]
 	prevMCP := prevMCPServersForPath(prev, resolvedSettingsPath)
 	before, exists, mode, err := readExistingFile(settingsPath, settingsFileMode)
 	if err != nil {
@@ -521,12 +529,13 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 
 	hasSettingsWork := spec.Model != "" || spec.Preset != "" ||
 		len(desiredAllow) > 0 || len(desiredDeny) > 0 ||
-		len(prev.Allow) > 0 || len(prev.Deny) > 0 ||
+		len(prevPerms.Allow) > 0 || len(prevPerms.Deny) > 0 ||
 		len(spec.MCPServers) > 0 || len(prevMCP) > 0
 
 	if !exists && !hasSettingsWork {
 		return plan, AgentManagedState{
-			MCPOwned: cloneMCPOwned(prev.MCPOwned),
+			PermissionsOwned: clonePermissionsOwned(prev.PermissionsOwned),
+			MCPOwned:         cloneMCPOwned(prev.MCPOwned),
 		}, nil
 	}
 
@@ -562,27 +571,27 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 	}
 
 	var ownedAllow, ownedDeny []string
-	if len(desiredAllow) > 0 || len(desiredDeny) > 0 || len(prev.Allow) > 0 || len(prev.Deny) > 0 {
+	if len(desiredAllow) > 0 || len(desiredDeny) > 0 || len(prevPerms.Allow) > 0 || len(prevPerms.Deny) > 0 {
 		toolsObj, err := doc.EnsureObject("tools")
 		if err != nil {
 			return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: %w", settingsPath, err)
 		}
-		if len(desiredAllow) > 0 || len(prev.Allow) > 0 {
+		if len(desiredAllow) > 0 || len(prevPerms.Allow) > 0 {
 			existingAllow, _, err := toolsObj.GetStringArray("allowed")
 			if err != nil {
 				return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: tools.%w", settingsPath, err)
 			}
-			ownedAllow = OwnedEntries(existingAllow, prev.Allow, desiredAllow)
-			merged := MergeStringList(existingAllow, prev.Allow, desiredAllow)
+			ownedAllow = OwnedEntries(existingAllow, prevPerms.Allow, desiredAllow)
+			merged := MergeStringList(existingAllow, prevPerms.Allow, desiredAllow)
 			toolsObj.SetStringArray("allowed", merged)
 		}
-		if len(desiredDeny) > 0 || len(prev.Deny) > 0 {
+		if len(desiredDeny) > 0 || len(prevPerms.Deny) > 0 {
 			existingDeny, _, err := toolsObj.GetStringArray("exclude")
 			if err != nil {
 				return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: tools.%w", settingsPath, err)
 			}
-			ownedDeny = OwnedEntries(existingDeny, prev.Deny, desiredDeny)
-			merged := MergeStringList(existingDeny, prev.Deny, desiredDeny)
+			ownedDeny = OwnedEntries(existingDeny, prevPerms.Deny, desiredDeny)
+			merged := MergeStringList(existingDeny, prevPerms.Deny, desiredDeny)
 			toolsObj.SetStringArray("exclude", merged)
 		}
 	}
@@ -608,8 +617,10 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 	fp.OwnsMCP = true
 	plan.Files = append(plan.Files, fp)
 	return plan, AgentManagedState{
-		Allow:    ownedAllow,
-		Deny:     ownedDeny,
+		PermissionsOwned: withPermissionsOwnedForPath(prev.PermissionsOwned, resolvedSettingsPath, PermissionOwnership{
+			Allow: ownedAllow,
+			Deny:  ownedDeny,
+		}),
 		MCPOwned: withMCPOwnedForPath(prev.MCPOwned, resolvedSettingsPath, ownedMCP),
 	}, nil
 }
@@ -641,6 +652,7 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
 	}
+	prevPerms := prev.PermissionsOwned[resolvedSettingsPath]
 	prevMCP := prevMCPServersForPath(prev, resolvedSettingsPath)
 
 	presetRules, err := openCodePresetRules(spec.Preset)
@@ -675,11 +687,12 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 	}
 
 	hasSettingsWork := spec.Model != "" ||
-		len(desiredRules) > 0 || len(prev.Permissions) > 0 || len(prev.PresetPermissions) > 0 ||
+		len(desiredRules) > 0 || len(prevPerms.Permissions) > 0 || len(prevPerms.PresetPermissions) > 0 ||
 		len(spec.MCPServers) > 0 || len(prevMCP) > 0
 	if !exists && !hasSettingsWork {
 		return plan, AgentManagedState{
-			MCPOwned: cloneMCPOwned(prev.MCPOwned),
+			PermissionsOwned: clonePermissionsOwned(prev.PermissionsOwned),
+			MCPOwned:         cloneMCPOwned(prev.MCPOwned),
 		}, nil
 	}
 
@@ -710,7 +723,7 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 	}
 
 	var ownedPreset, ownedExplicit []OpenCodeRule
-	if len(desiredRules) > 0 || len(prev.Permissions) > 0 || len(prev.PresetPermissions) > 0 {
+	if len(desiredRules) > 0 || len(prevPerms.Permissions) > 0 || len(prevPerms.PresetPermissions) > 0 {
 		var existingItems []jsonValue
 		if rawPerms, ok := doc.Get("permissions"); ok {
 			arr, isArr := rawPerms.(*jsonArray)
@@ -720,7 +733,7 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 			existingItems = arr.Items
 		}
 		var merged []jsonValue
-		merged, ownedPreset, ownedExplicit = mergeOpenCodePermissions(existingItems, prev, presetRules, append(allowRules, denyRules...))
+		merged, ownedPreset, ownedExplicit = mergeOpenCodePermissions(existingItems, prevPerms, presetRules, append(allowRules, denyRules...))
 		doc.Set("permissions", &jsonArray{Items: merged})
 	}
 
@@ -752,9 +765,11 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 	fp.OwnsMCP = true
 	plan.Files = append(plan.Files, fp)
 	return plan, AgentManagedState{
-		PresetPermissions: ownedPreset,
-		Permissions:       ownedExplicit,
-		MCPOwned:          withMCPOwnedForPath(prev.MCPOwned, resolvedSettingsPath, ownedMCP),
+		PermissionsOwned: withPermissionsOwnedForPath(prev.PermissionsOwned, resolvedSettingsPath, PermissionOwnership{
+			PresetPermissions: ownedPreset,
+			Permissions:       ownedExplicit,
+		}),
+		MCPOwned: withMCPOwnedForPath(prev.MCPOwned, resolvedSettingsPath, ownedMCP),
 	}, nil
 }
 
@@ -905,7 +920,7 @@ func openCodeRuleToJSON(r OpenCodeRule) *jsonObject {
 // identical to a DevEx rule is never removed. Preset defaults then go first
 // unless the user already has the same rule, and explicit rules always go last
 // so they take effect; withdrawing one restores the user's own precedence.
-func mergeOpenCodePermissions(existing []jsonValue, prev AgentManagedState, presetRules, explicitRules []OpenCodeRule) (merged []jsonValue, ownedPreset, ownedExplicit []OpenCodeRule) {
+func mergeOpenCodePermissions(existing []jsonValue, prev PermissionOwnership, presetRules, explicitRules []OpenCodeRule) (merged []jsonValue, ownedPreset, ownedExplicit []OpenCodeRule) {
 	items := slices.Clone(existing)
 	removeAt := func(i int) { items = slices.Delete(items, i, i+1) }
 	for _, r := range prev.PresetPermissions {
