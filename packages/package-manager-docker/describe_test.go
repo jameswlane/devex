@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 
@@ -296,6 +297,87 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), removeEngineReq())
 			Expect(err).To(Succeed())
 			Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		})
+
+		DescribeTable("fails without removing anything when a package query fails",
+			func(release, queryTool, manager string, exitCode int, stderr string) {
+				recorder.Fallback(queryTool, sdktest.Response{ExitCode: exitCode, Stderr: stderr})
+
+				_, err := sdktest.RunProvider(context.Background(), newInstaller(release), removeEngineReq())
+
+				Expect(err).To(MatchError(ContainSubstring(stderr)))
+				if manager == "pacman" {
+					for _, call := range recorder.Calls("pacman") {
+						Expect(call.Args).NotTo(ContainElement("-R"))
+					}
+				} else {
+					Expect(recorder.Calls(manager)).To(BeEmpty())
+				}
+			},
+			Entry("Debian dpkg-query exit 2", "ID=debian\nVERSION_CODENAME=bookworm\n", "dpkg-query", "apt-get", 2, "dpkg-query: error: parsing file '/var/lib/dpkg/status' near line 0"),
+			Entry("Fedora rpm database failure", "ID=fedora\n", "rpm", "dnf", 1, "error: cannot open Packages database in /var/lib/rpm"),
+			Entry("openSUSE rpm database failure", "ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n", "rpm", "zypper", 1, "error: cannot open Packages database in /var/lib/rpm"),
+			Entry("Arch pacman exit 255", "ID=arch\n", "pacman", "pacman", 255, "error: failed to initialize alpm library"),
+			Entry("Arch pacman exit 1 with unexpected stderr", "ID=arch\n", "pacman", "pacman", 1, "error: could not open file /var/lib/pacman/local/ALPM_DB_VERSION: Permission denied"),
+			Entry("Arch pacman skipping a damaged entry", "ID=arch\n", "pacman", "pacman", 1, "error: invalid name for database entry 'docker'\nerror: package 'docker' was not found"),
+		)
+
+		It("fails without removing anything when a later package query fails", func() {
+			dpkgInstalled("docker-ce")
+			recorder.Script("dpkg-query", []string{"-W", "-f=${db:Status-Status}", "docker-ce-cli"}, sdktest.Response{
+				ExitCode: 2,
+				Stderr:   "dpkg-query: error: parsing file '/var/lib/dpkg/status' near line 0\n",
+			})
+
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=debian\nVERSION_CODENAME=bookworm\n"), removeEngineReq())
+
+			Expect(err).To(MatchError(ContainSubstring("dpkg-query: error: parsing file '/var/lib/dpkg/status' near line 0")))
+			Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		})
+
+		It("fails without removing anything when the query tool is missing", func() {
+			recorder = sdktest.NewRecorder(GinkgoT(), managers...)
+
+			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=fedora\n"), removeEngineReq())
+
+			Expect(err).To(MatchError(And(
+				ContainSubstring("docker-ce"),
+				ContainSubstring("rpm"),
+			)))
+			Expect(recorder.Calls("dnf")).To(BeEmpty())
+		})
+
+		It("reports not_installed when Fedora and Arch confirm nothing is installed, and queries pacman with LC_ALL=C", func() {
+			recorder.Fallback("rpm", sdktest.Response{ExitCode: 1})
+			fedoraResp, err := sdktest.RunProvider(context.Background(), newInstaller("ID=fedora\n"), removeEngineReq())
+			Expect(err).To(Succeed())
+			Expect(fedoraResp.Results).To(Equal([]sdk.Result{{Item: "docker-engine", Status: sdk.StatusNotInstalled}}))
+			Expect(recorder.Calls("dnf")).To(BeEmpty())
+
+			for _, pkg := range dockerArchPackages {
+				recorder.Script("pacman", []string{"-Q", pkg}, sdktest.Response{ExitCode: 1, Stderr: "warning: directive 'Example' in section 'options' not recognized.\nerror: package '" + pkg + "' was not found\n"})
+			}
+			var pacmanCmds []*exec.Cmd
+			origNewCommand := sdk.NewCommandContext
+			DeferCleanup(func() { sdk.NewCommandContext = origNewCommand })
+			sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				cmd := origNewCommand(ctx, name, args...)
+				if name == "pacman" && len(args) > 0 && args[0] == "-Q" {
+					pacmanCmds = append(pacmanCmds, cmd)
+				}
+				return cmd
+			}
+
+			archResp, err := sdktest.RunProvider(context.Background(), newInstaller("ID=arch\n"), removeEngineReq())
+			Expect(err).To(Succeed())
+			Expect(archResp.Results).To(Equal([]sdk.Result{{Item: "docker-engine", Status: sdk.StatusNotInstalled}}))
+			for _, call := range recorder.Calls("pacman") {
+				Expect(call.Args).NotTo(ContainElement("-R"))
+			}
+			Expect(pacmanCmds).To(HaveLen(len(dockerArchPackages)))
+			for _, cmd := range pacmanCmds {
+				Expect(cmd.Env).To(ContainElement("LC_ALL=C"))
+			}
 		})
 	})
 
