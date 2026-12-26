@@ -946,13 +946,15 @@ func formatTOMLKey(k string) string {
 
 func isBareTOMLKey(k string) bool {
 	for i := 0; i < len(k); i++ {
-		c := k[i]
-		isValid := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
-		if !isValid {
+		if !isBareTOMLKeyByte(k[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+func isBareTOMLKeyByte(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
 }
 
 func formatTOMLStringArray(items []string) string {

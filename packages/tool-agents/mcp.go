@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 var (
@@ -50,6 +52,7 @@ var (
 	diffTOMLKVRe          = regexp.MustCompile(`(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))(\s*=\s*)(?:"((?:[^"\\]|\\.)*)"|'([^']*)')`)
 	diffURLUserinfoRe     = regexp.MustCompile(`(https?://)([^/\s"'@]+)(@)`)
 	diffURLQueryParamRe   = regexp.MustCompile(`([?&])([A-Za-z0-9_.-]+)=([^&\s"']+)`)
+	diffHeaderLineRe      = regexp.MustCompile("^\\s*([!#$%&'*+\\-.^_`|~0-9A-Za-z]+):\\s*(\\S.*)$")
 	diffSecretArgFlagEqRe = regexp.MustCompile(`(?i)(--(?:token|api-key|apikey|password|secret|auth-token|access-token)=)([^\s"',}\]]+)`)
 )
 
@@ -535,21 +538,47 @@ func isAnySafeEnvRef(val string, allowBearer bool) bool {
 	return false
 }
 
+type diffFileKind int
+
+const (
+	diffKindPlain diffFileKind = iota
+	diffKindJSONC
+	diffKindTOML
+)
+
+func diffFileKindForPath(path string) diffFileKind {
+	switch {
+	case isJSONCPath(path):
+		return diffKindJSONC
+	case strings.EqualFold(filepath.Ext(path), ".toml"):
+		return diffKindTOML
+	default:
+		return diffKindPlain
+	}
+}
+
 // redactDiffContent replaces detected credentials in diff display content with
 // "***", including context lines, while leaving safe environment variable
 // references intact. It is only used for display diffs, never for written files.
 func redactDiffContent(content string) string {
-	return redactDiffContentFor(content, false)
+	return redactDiffContentFor(content, diffKindPlain)
 }
 
 // redactDiffContentFor is redactDiffContent with JSONC comment handling turned
 // on for JSONC files only, so `//` and `/*` in Markdown or TOML still scan as
-// plain text.
-func redactDiffContentFor(content string, jsonc bool) string {
+// plain text, and with TOML strings decoded for TOML files only.
+func redactDiffContentFor(content string, kind diffFileKind) string {
 	if content == "" {
 		return ""
 	}
-	content = redactDiffSecretArgArrays(content, jsonc)
+	content = redactDiffSecretArgArrays(content, kind == diffKindJSONC)
+	if kind == diffKindTOML {
+		content = redactDiffTOMLStrings(content)
+	}
+	return redactDiffLines(content)
+}
+
+func redactDiffLines(content string) string {
 	lines := splitLinesPreserve(content)
 	for i, line := range lines {
 		lines[i] = redactDiffLine(line)
@@ -602,6 +631,10 @@ func redactDiffSecretArgArrays(content string, jsonc bool) string {
 		}
 	}
 
+	return applyDiffStringEdits(content, edits)
+}
+
+func applyDiffStringEdits(content string, edits []diffStringEdit) string {
 	if len(edits) == 0 {
 		return content
 	}
@@ -670,6 +703,29 @@ func skipJSONCComment(s string, pos int, jsonc bool) (int, bool) {
 	}
 }
 
+// decodeBasicString decodes a quoted token the way the config parser does, so
+// redaction sees the same value as the secret scanner.
+func decodeBasicString(token string) (string, bool) {
+	var dst struct {
+		V string `toml:"v"`
+	}
+	if _, err := toml.Decode("v = "+token, &dst); err == nil {
+		return dst.V, true
+	}
+	unq, err := strconv.Unquote(token)
+	return unq, err == nil
+}
+
+// closingQuoteRun returns how many quotes at pos belong to the end of a TOML
+// multi-line string: up to two content quotes may touch the closing three.
+func closingQuoteRun(s string, pos int) int {
+	run := 3
+	for run < 5 && pos+run < len(s) && s[pos+run] == s[pos] {
+		run++
+	}
+	return run
+}
+
 func scanQuotedString(s string, pos int) (val string, innerStart, innerEnd, next int, ok bool) {
 	if pos >= len(s) {
 		return "", 0, 0, pos, false
@@ -682,10 +738,14 @@ func scanQuotedString(s string, pos int) (val string, innerStart, innerEnd, next
 				continue
 			}
 			if strings.HasPrefix(s[i:], `"""`) {
-				innerEnd = i
+				next = i + closingQuoteRun(s, i)
+				innerEnd = next - 3
+				if dec, ok := decodeBasicString(s[pos:next]); ok {
+					return dec, innerStart, innerEnd, next, true
+				}
 				raw := strings.TrimPrefix(s[innerStart:innerEnd], "\r\n")
 				raw = strings.TrimPrefix(raw, "\n")
-				return raw, innerStart, innerEnd, i + 3, true
+				return raw, innerStart, innerEnd, next, true
 			}
 			i++
 		}
@@ -697,10 +757,11 @@ func scanQuotedString(s string, pos int) (val string, innerStart, innerEnd, next
 		if endRel < 0 {
 			return "", 0, 0, pos, false
 		}
-		innerEnd = innerStart + endRel
+		next = innerStart + endRel + closingQuoteRun(s, innerStart+endRel)
+		innerEnd = next - 3
 		raw := strings.TrimPrefix(s[innerStart:innerEnd], "\r\n")
 		raw = strings.TrimPrefix(raw, "\n")
-		return raw, innerStart, innerEnd, innerEnd + 3, true
+		return raw, innerStart, innerEnd, next, true
 	}
 	if s[pos] == '"' {
 		innerStart = pos + 1
@@ -711,11 +772,13 @@ func scanQuotedString(s string, pos int) (val string, innerStart, innerEnd, next
 			}
 			if s[i] == '"' {
 				innerEnd = i
-				unq, err := strconv.Unquote(s[pos : i+1])
-				if err != nil {
-					unq = s[innerStart:innerEnd]
+				val = s[innerStart:innerEnd]
+				if strings.Contains(val, `\`) {
+					if dec, ok := decodeBasicString(s[pos : i+1]); ok {
+						val = dec
+					}
 				}
-				return unq, innerStart, innerEnd, i + 1, true
+				return val, innerStart, innerEnd, i + 1, true
 			}
 			i++
 		}
@@ -836,14 +899,13 @@ func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits
 			continue
 		}
 		if flagPart, _, hasEq := strings.Cut(el.val, "="); hasEq && secretArgFlags[strings.ToLower(flagPart)] {
-			if eqOffset := strings.IndexByte(s[el.innerStart:el.innerEnd], '='); eqOffset >= 0 {
-				*edits = append(*edits, diffStringEdit{
-					start: el.innerStart + eqOffset + 1,
-					end:   el.innerEnd,
-					repl:  "***",
-				})
-				continue
+			// An escaped `=` or flag has no raw prefix to keep.
+			start := el.innerStart
+			if rawFlag, _, ok := strings.Cut(s[el.innerStart:el.innerEnd], "="); ok && rawFlag == flagPart {
+				start += len(rawFlag) + 1
 			}
+			*edits = append(*edits, diffStringEdit{start: start, end: el.innerEnd, repl: "***"})
+			continue
 		}
 		if idx > 0 && elems[idx-1].isStr && secretArgFlags[strings.ToLower(elems[idx-1].val)] {
 			*edits = append(*edits, diffStringEdit{
@@ -854,6 +916,141 @@ func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits
 		}
 	}
 	return pos
+}
+
+// redactDiffTOMLStrings redacts TOML strings from their decoded value and key,
+// as scanCodexMCPServers does, for the forms redactDiffLine cannot match in raw
+// text: multi-line strings, and escapes in a key or value.
+func redactDiffTOMLStrings(content string) string {
+	var edits []diffStringEdit
+	inEnvHeaders := false
+	key := ""
+	pos := 0
+	for pos < len(content) {
+		ch := content[pos]
+		if keyPath, next, ok := scanTOMLKeyEquals(content, pos); ok {
+			key = keyPath[len(keyPath)-1]
+			pos = next
+			// Codex env-var-name-only fields hold env var names, not secret values.
+			if key == "env_http_headers" {
+				inEnvHeaders = strings.HasPrefix(content[pos:], "{")
+			} else if inEnvHeaders || key == "bearer_token_env_var" || len(keyPath) > 1 && keyPath[len(keyPath)-2] == "env_http_headers" {
+				key = ""
+			}
+			if pos >= len(content) || (content[pos] != '"' && content[pos] != '\'') {
+				key = ""
+				continue
+			}
+			ch = content[pos]
+		}
+		switch {
+		case ch == '#':
+			pos = skipToEndOfLine(content, pos)
+		case ch == '"' || ch == '\'':
+			val, innerStart, innerEnd, next, ok := scanQuotedString(content, pos)
+			if !ok {
+				pos++
+				break
+			}
+			repl := "***"
+			if !isSecretKey(key) || strings.TrimSpace(val) == "" || isAnySafeEnvRef(val, strings.EqualFold(key, "Authorization")) {
+				repl = redactTOMLStringText(content[innerStart:innerEnd], val)
+			}
+			edits = append(edits, diffStringEdit{start: innerStart, end: innerEnd, repl: repl})
+			pos = next
+		case isBareTOMLKeyByte(ch):
+			for pos < len(content) && isBareTOMLKeyByte(content[pos]) {
+				pos++
+			}
+		default:
+			if ch == '}' || ch == '\n' {
+				inEnvHeaders = false
+			}
+			pos++
+		}
+		key = ""
+	}
+	return applyDiffStringEdits(content, edits)
+}
+
+// scanTOMLKeyEquals reads a possibly dotted or quoted key and its `=` at pos,
+// returning the position of the value.
+func scanTOMLKeyEquals(s string, pos int) (path []string, next int, ok bool) {
+	skipBlanks := func() {
+		for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t') {
+			pos++
+		}
+	}
+	for pos < len(s) {
+		start := pos
+		if s[pos] == '"' || s[pos] == '\'' {
+			part, _, _, end, ok := scanQuotedString(s, pos)
+			if !ok {
+				return nil, 0, false
+			}
+			path = append(path, part)
+			pos = end
+		} else {
+			for pos < len(s) && isBareTOMLKeyByte(s[pos]) {
+				pos++
+			}
+			if pos == start {
+				return nil, 0, false
+			}
+			path = append(path, s[start:pos])
+		}
+		skipBlanks()
+		if pos >= len(s) || (s[pos] != '.' && s[pos] != '=') {
+			return nil, 0, false
+		}
+		done := s[pos] == '='
+		pos++
+		skipBlanks()
+		if done {
+			return path, pos, true
+		}
+	}
+	return nil, 0, false
+}
+
+// redactTOMLStringText redacts secrets in the raw text of a TOML string whose
+// decoded value is val. Raw text that ends with the value as written keeps
+// everything but the secret; otherwise escapes shift positions, so the whole
+// text is replaced.
+func redactTOMLStringText(raw, val string) string {
+	if !tomlTextHasSecret(val) {
+		return raw
+	}
+	redacted := redactTOMLTextLines(val)
+	if lead, ok := strings.CutSuffix(raw, val); ok && !tomlTextHasSecret(redacted) {
+		return lead + redacted
+	}
+	return "***"
+}
+
+func tomlTextHasSecret(text string) bool {
+	isSafe := func(s string) bool { return s == "***" || isAnySafeEnvRef(s, false) }
+	if redactTOMLTextLines(text) != text || looksLikeSecretValue(text, isSafe) {
+		return true
+	}
+	// The scanner also parses URLs, which finds percent-encoded parameters.
+	return len(scanURLForSecretWarnings("", "", "", strings.Replace(text, "://***@", "://", 1), "", isSafe)) > 0
+}
+
+// redactTOMLTextLines is redactDiffLines plus `Cookie: value` style headers.
+func redactTOMLTextLines(text string) string {
+	lines := splitLinesPreserve(redactDiffLines(text))
+	for i, line := range lines {
+		eol := lineEnding(line)
+		lines[i] = replaceSubmatchIndexes(strings.TrimSuffix(line, eol), diffHeaderLineRe, func(src string, idx []int) (int, int, string, bool) {
+			name, val := src[idx[2]:idx[3]], src[idx[4]:idx[5]]
+			if !isSecretKey(name) || isAnySafeEnvRef(strings.TrimSpace(val), strings.EqualFold(name, "Authorization")) {
+				return 0, 0, "", false
+			}
+			return idx[4], idx[5], "***", true
+		}) + eol
+	}
+	return strings.Join(lines, "")
 }
 
 func redactDiffLine(line string) string {

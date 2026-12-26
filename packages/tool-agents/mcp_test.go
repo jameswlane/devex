@@ -1351,17 +1351,293 @@ http_headers = { Authorization = "Bearer %s" }
 			Expect(redactedJSON).To(ContainSubstring(`"${SAFE_PASS}"`))
 
 			jsoncInput := "{\n  \"mcp\": {\"cli\": {\"command\": [\"mcp\", \"--token\", // the token\n    /* inline */ \"jsonc-comment-secret\"]}},\n}\n"
-			redactedJSONC := redactDiffContentFor(jsoncInput, true)
+			redactedJSONC := redactDiffContentFor(jsoncInput, diffKindJSONC)
 			Expect(redactedJSONC).NotTo(ContainSubstring("jsonc-comment-secret"))
 			Expect(redactedJSONC).To(ContainSubstring("// the token"))
 
 			hashComment := "{\n  \"mcp\": {\"cli\": {/* see #123 */ \"command\": [\"mcp\", \"--token\", \"jsonc-hash-secret\"]}},\n}\n"
-			Expect(redactDiffContentFor(hashComment, true)).NotTo(ContainSubstring("jsonc-hash-secret"))
+			Expect(redactDiffContentFor(hashComment, diffKindJSONC)).NotTo(ContainSubstring("jsonc-hash-secret"))
 
 			// Markdown keeps plain-text scanning: a URL's `//` or prose `/* */`
 			// must not hide a split flag value.
 			markdown := "See https://example.com/docs: `[\"--token\", \"md-split-secret\"]`\n"
-			Expect(redactDiffContentFor(markdown, false)).NotTo(ContainSubstring("md-split-secret"))
+			Expect(redactDiffContentFor(markdown, diffKindPlain)).NotTo(ContainSubstring("md-split-secret"))
+
+			bearerArg := `args = ["-H", "Authorization: Bearer json-bearer-secret"]`
+			Expect(redactDiffContentFor(bearerArg, diffKindPlain)).To(Equal(`args = ["-H", "Authorization: Bearer ***"]`))
+		})
+
+		It("redacts secret arg values when the flag is an escaped multiline TOML string", func() {
+			input := strings.Join([]string{
+				"[mcp_servers.cli]",
+				`command = "mcp"`,
+				`args = ["""--tok\u0065n""", "multiline-flag-secret", """--api-\`,
+				`key""", "line-cont-flag-secret", """--tok\x65n""", "hex-flag-secret"]`,
+				"",
+			}, "\n")
+			redacted := redactDiffContentFor(input, diffKindTOML)
+			Expect(redacted).NotTo(ContainSubstring("multiline-flag-secret"))
+			Expect(redacted).NotTo(ContainSubstring("line-cont-flag-secret"))
+			Expect(redacted).NotTo(ContainSubstring("hex-flag-secret"))
+			Expect(redacted).To(ContainSubstring(`"""--tok\u0065n""", "***"`))
+			Expect(redacted).To(ContainSubstring(`key""", "***"`))
+			Expect(redacted).To(ContainSubstring(`"""--tok\x65n""", "***"`))
+		})
+
+		It("keeps split flag redaction working for escaped single-line basic string flags", func() {
+			input := strings.Join([]string{
+				"[mcp_servers.cli]",
+				`command = "mcp"`,
+				`args = ["--tok\u0065n", "escaped-basic-flag-secret", "--tok\x65n", "hex-basic-flag-secret"]`,
+				"",
+			}, "\n")
+			redacted := redactDiffContentFor(input, diffKindTOML)
+			Expect(redacted).NotTo(ContainSubstring("escaped-basic-flag-secret"))
+			Expect(redacted).NotTo(ContainSubstring("hex-basic-flag-secret"))
+			Expect(redacted).To(ContainSubstring(`args = ["--tok\u0065n", "***", "--tok\x65n", "***"]`))
+		})
+
+		It("redacts Cookie header values in multiline basic and literal TOML strings on one line and across lines in inline and standard tables", func() {
+			input := strings.Join([]string{
+				"[mcp_servers.inline_one]",
+				`http_headers = { Cookie = """session=inline-basic-one""", X-Org = "acme" }`,
+				"",
+				"[mcp_servers.inline_lit_one]",
+				`http_headers = { Cookie = '''session=inline-lit-one''' }`,
+				"",
+				"[mcp_servers.inline_multi]",
+				`http_headers = { Cookie = """`,
+				`session=inline-basic-multi`,
+				`""", Authorization = '''`,
+				`Basic inline-lit-multi`,
+				`''' }`,
+				"",
+				"[mcp_servers.tbl_one.http_headers]",
+				`Cookie = """session=tbl-basic-one""""`,
+				`X-Token = '''tbl-lit-one'''''`,
+				"",
+				"[mcp_servers.tbl_multi.http_headers]",
+				`Cookie = """`,
+				`session=tbl-basic-multi`,
+				`"""`,
+				`Proxy-Authorization = '''`,
+				`Basic tbl-lit-multi`,
+				`'''`,
+				"",
+			}, "\n")
+			redacted := redactDiffContentFor(input, diffKindTOML)
+			for _, leaked := range []string{
+				"inline-basic-one",
+				"inline-lit-one",
+				"inline-basic-multi",
+				"inline-lit-multi",
+				"tbl-basic-one",
+				"tbl-lit-one",
+				"tbl-basic-multi",
+				"tbl-lit-multi",
+			} {
+				Expect(redacted).NotTo(ContainSubstring(leaked))
+			}
+			Expect(redacted).To(ContainSubstring(`Cookie = """***"""`))
+			Expect(redacted).To(ContainSubstring(`Cookie = '''***'''`))
+			Expect(redacted).To(ContainSubstring(`X-Org = "acme"`))
+		})
+
+		It("redacts Cookie header lines inside multiline TOML strings", func() {
+			input := strings.Join([]string{
+				"[mcp_servers.raw_headers]",
+				`command = "curl"`,
+				`headers_blob = """`,
+				`X-Org: acme`,
+				`Cookie: session=blob-cookie-secret`,
+				`"""`,
+				`lit_blob = '''`,
+				`Cookie: session=lit-blob-secret`,
+				`'''`,
+				`args = ["-H", """`,
+				`Cookie: session=arg-cookie-secret`,
+				`"""]`,
+				"",
+			}, "\n")
+			redacted := redactDiffContentFor(input, diffKindTOML)
+			Expect(redacted).NotTo(ContainSubstring("blob-cookie-secret"))
+			Expect(redacted).NotTo(ContainSubstring("lit-blob-secret"))
+			Expect(redacted).NotTo(ContainSubstring("arg-cookie-secret"))
+			Expect(redacted).To(ContainSubstring("X-Org: acme\nCookie: ***\n"))
+		})
+
+		It("redacts escaped TOML keys, escaped token-shaped values, escaped URL credentials, and escaped equals flags", func() {
+			input := strings.Join([]string{
+				`mcp_servers.env_http_headers.http_headers."Cook\u0069e" = "server-name-cookie-secret"`,
+				"[mcp_servers.escaped]",
+				`command = "mcp"`,
+				`args = ["--token\u003descaped-eq-secret", "--token\u003dleft=right-secret", "gh\u0070_argEscaped123456"]`,
+				`url = "https://user:pass\u0040api.example.com/mcp"`,
+				`backup_url = "https://api.example.com/mcp?api_key\u003descaped-query-secret"`,
+				`note_esc = "\egh\x70_ctrlHex123456"`,
+				`note_cont = """ghp_\`,
+				`contSecret123456"""`,
+				`note_bearer = """Bearer`,
+				`multiline-bearer-secret"""`,
+				`note_bearer_cont = """Bearer \`,
+				`cont-bearer-secret"""`,
+				`note_cookie_cont = """Cookie: \`,
+				`cont-cookie-secret"""`,
+				`pct_multi_url = """`,
+				`https://api.example.com/mcp?%74oken=pct-multi-secret"""`,
+				`pct_url = "https://api.example.com/mcp?%74oken=pct-query-secret with space"`,
+				`rel_url = "/mcp?%74oken=pct-relative-secret"`,
+				`mcp_servers.escaped.http_headers."Cook\x69e" = "dotted-escaped-cookie-secret"`,
+				"",
+				"[mcp_servers.escaped.http_headers]",
+				`"C\u006fokie" = "escaped-key-cookie-secret"`,
+				"",
+			}, "\n")
+			var parsed map[string]any
+			_, err := toml.Decode(input, &parsed)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(scanCodexMCPServers("config.toml", parsed)).To(ContainElements(
+				ContainSubstring(`"env_http_headers" field http_headers.Cookie`),
+				ContainSubstring(`"escaped" field http_headers.Cookie`),
+				ContainSubstring(`"escaped" field args[2]`),
+			))
+
+			redacted := redactDiffContentFor(input, diffKindTOML)
+			for _, leaked := range []string{
+				"escaped-eq-secret",
+				"left=right-secret",
+				"argEscaped123456",
+				"user:pass",
+				"escaped-query-secret",
+				"ctrlHex123456",
+				"contSecret123456",
+				"multiline-bearer-secret",
+				"cont-bearer-secret",
+				"cont-cookie-secret",
+				"pct-query-secret",
+				"pct-multi-secret",
+				"pct-relative-secret",
+				"server-name-cookie-secret",
+				"dotted-escaped-cookie-secret",
+				"escaped-key-cookie-secret",
+			} {
+				Expect(redacted).NotTo(ContainSubstring(leaked))
+			}
+			Expect(redacted).To(ContainSubstring(`args = ["***", "***", "***"]`))
+			Expect(redacted).To(ContainSubstring(`"C\u006fokie" = "***"`))
+		})
+
+		It("keeps safe env refs, Codex env_http_headers names, and ordinary multiline text visible in TOML diffs", func() {
+			input := strings.Join([]string{
+				"[mcp_servers.safe]",
+				`url = "https://api.example.com/mcp"`,
+				`bearer_token_env_var = "GITHUB_TOKEN"`,
+				`env_vars = ["GITHUB_TOKEN", "OPENAI_API_KEY"]`,
+				`env_http_headers = { Cookie = "SESSION_COOKIE_VAR", Authorization = "API_TOKEN_VAR" }`,
+				`args = ["--token", "${env:SAFE_ARG_TOKEN}"]`,
+				`description = """`,
+				`Line one of ordinary prose.`,
+				`Line two stays readable.`,
+				`"""`,
+				`prose_note = """`,
+				`Keep this opening line.`,
+				`Embedded token ghp_onlyThisToken12345 here.`,
+				`Keep this closing line.`,
+				`"""`,
+				"",
+				"[mcp_servers.safe.http_headers]",
+				`Authorization = """Bearer ${env:SAFE_BEARER_VAR}"""`,
+				`Cookie = "${env:SAFE_COOKIE_VAR}"`,
+				"",
+			}, "\n")
+			redacted := redactDiffContentFor(input, diffKindTOML)
+			Expect(redacted).To(ContainSubstring(`bearer_token_env_var = "GITHUB_TOKEN"`))
+			Expect(redacted).To(ContainSubstring(`env_vars = ["GITHUB_TOKEN", "OPENAI_API_KEY"]`))
+			Expect(redacted).To(ContainSubstring(`Cookie = "SESSION_COOKIE_VAR"`))
+			Expect(redacted).To(ContainSubstring(`Authorization = "API_TOKEN_VAR"`))
+			Expect(redacted).To(ContainSubstring(`"${env:SAFE_ARG_TOKEN}"`))
+			Expect(redacted).To(ContainSubstring(`"""Bearer ${env:SAFE_BEARER_VAR}"""`))
+			Expect(redacted).To(ContainSubstring(`Cookie = "${env:SAFE_COOKIE_VAR}"`))
+			Expect(redacted).To(ContainSubstring("Line one of ordinary prose."))
+			Expect(redacted).To(ContainSubstring("Line two stays readable."))
+			Expect(redacted).To(ContainSubstring("Keep this opening line."))
+			Expect(redacted).To(ContainSubstring("Embedded token *** here."))
+			Expect(redacted).To(ContainSubstring("Keep this closing line."))
+			Expect(redacted).NotTo(ContainSubstring("ghp_onlyThisToken12345"))
+		})
+
+		It("redacts multiline and escaped TOML secrets after comments with quotes in a CRLF file", func() {
+			input := strings.Join([]string{
+				`# Don't "break" on """triple""" or '''literal''' quotes in comments`,
+				"[mcp_servers.crlf]",
+				`args = [ # it's the token`,
+				`  """--tok\u0065n""", "crlf-arg-secret"]`,
+				"[mcp_servers.crlf.http_headers]",
+				`Cookie = """`,
+				`session=crlf-cookie-secret`,
+				`"""`,
+				"",
+			}, "\r\n")
+			redacted := redactDiffContentFor(input, diffKindTOML)
+			Expect(redacted).NotTo(ContainSubstring("crlf-cookie-secret"))
+			Expect(redacted).To(ContainSubstring(`Cookie = """***"""`))
+			Expect(redacted).To(ContainSubstring(`"""--tok\u0065n""", "***"`))
+		})
+
+		It("redacts multiline and escaped Codex config.toml secrets end-to-end in diff output while printing warnings and leaving files untouched", func() {
+			env := newTestEnv(home, nil, "codex")
+			codexConfig := filepath.Join(home, ".codex", "config.toml")
+			Expect(os.MkdirAll(filepath.Dir(codexConfig), 0o700)).To(Succeed())
+
+			cookieSecret := "session=e2e-multiline-cookie-777"
+			argSecret := "e2e-escaped-flag-secret-888"
+			Expect(os.WriteFile(codexConfig, []byte(strings.Join([]string{
+				`model = "gpt-4"`,
+				"[mcp_servers.safe]",
+				`bearer_token_env_var = "SAFE_TOKEN"`,
+				`env_http_headers = { Cookie = "SAFE_COOKIE_VAR" }`,
+				"[mcp_servers.leaky_args]",
+				`command = "mcp"`,
+				fmt.Sprintf(`args = ["""--tok\u0065n""", %q]`, argSecret),
+				"[mcp_servers.leaky_cookie.http_headers]",
+				`Cookie = """`,
+				cookieSecret,
+				`"""`,
+				"",
+			}, "\n")), 0o600)).To(Succeed())
+
+			spec := Spec{
+				Agents: []AgentSpec{{
+					Name:  AgentCodex,
+					Model: "gpt-5",
+					MCPServers: []MCPServerSpec{{
+						Name:      "devex",
+						Transport: MCPTransportStdio,
+						Command:   "devex",
+						Args:      []string{"mcp", "serve"},
+					}},
+				}},
+			}
+
+			diffOut, err := runPlugin(env, "diff", spec)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(diffOut).To(ContainSubstring(`warning: codex MCP server "leaky_cookie" field http_headers.Cookie`))
+			Expect(diffOut).To(ContainSubstring(`warning: codex MCP server "leaky_args" field args[1]`))
+			Expect(diffOut).To(ContainSubstring(`Cookie = """***"""`))
+			Expect(diffOut).To(ContainSubstring(`args = ["""--tok\u0065n""", "***"]`))
+			Expect(diffOut).NotTo(ContainSubstring(cookieSecret))
+			Expect(diffOut).NotTo(ContainSubstring(argSecret))
+			Expect(diffOut).To(ContainSubstring(`bearer_token_env_var = "SAFE_TOKEN"`))
+			Expect(diffOut).To(ContainSubstring(`Cookie = "SAFE_COOKIE_VAR"`))
+
+			// Apply must write untouched unmanaged secrets verbatim, never "***".
+			_, err = runPlugin(env, "apply", spec)
+			Expect(err).NotTo(HaveOccurred())
+			written, err := os.ReadFile(codexConfig)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(written)).To(ContainSubstring(cookieSecret))
+			Expect(string(written)).To(ContainSubstring(argSecret))
+			Expect(string(written)).NotTo(ContainSubstring("***"))
 		})
 
 		It("keys MCP ownership by resolved symlink destination so retargeting a symlinked config.toml reports conflict and does not delete unmanaged servers", func() {
