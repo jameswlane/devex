@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/hookscope"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 // HookProtectedPaths are the user files, relative to the home directory, that a
@@ -231,6 +232,31 @@ func (s *hookScopeSnapshot) verify(appName string) error {
 	}
 	sort.Strings(changed)
 	return &HookScopeError{AppName: appName, Changed: changed, Restore: errors.Join(restoreErrs...)}
+}
+
+// checkCopyDestination applies the static validation rule for copy hooks to the
+// path destination resolves to, both as written and relative to home, since
+// home may lie outside the absolute paths the rule knows.
+func checkCopyDestination(home, destination string) error {
+	resolvedHome, err := resolvePath(home)
+	if err != nil {
+		return err
+	}
+	resolved, err := resolvePath(destination)
+	if err != nil {
+		return err
+	}
+	targets := []string{resolved}
+	if rel, err := filepath.Rel(resolvedHome, resolved); err == nil {
+		targets = append(targets, "$HOME/"+filepath.ToSlash(rel))
+	}
+	for _, target := range targets {
+		command := types.InstallCommand{Copy: &types.CopyCommand{Destination: target}}
+		if err := command.Validate(); err != nil {
+			return fmt.Errorf("destination resolves to %s: %w", resolved, err)
+		}
+	}
+	return nil
 }
 
 // guardHookScope runs fn and then verifies and restores the protected files.

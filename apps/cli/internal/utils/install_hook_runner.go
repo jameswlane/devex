@@ -86,7 +86,13 @@ func RunInstallHooks(ctx context.Context, commands []types.InstallCommand, opts 
 			if opts.OnCopy != nil {
 				opts.OnCopy(source, destination)
 			}
-			if err := CopyUserFileWithContext(ctx, source, destination); err != nil {
+			err := guardHookScope(invokingUser.HomeDir, opts.Policy.AppName, func() error {
+				if err := checkCopyDestination(invokingUser.HomeDir, destination); err != nil {
+					return err
+				}
+				return CopyUserFileWithContext(ctx, source, destination)
+			})
+			if err != nil {
 				if opts.OnCopyError != nil {
 					return opts.OnCopyError(source, destination, err)
 				}

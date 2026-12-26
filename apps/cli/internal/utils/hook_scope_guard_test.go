@@ -239,4 +239,99 @@ var _ = Describe("Install hook scope guard", func() {
 		Expect(filepath.Join(home, ".local", "share", "demo", "state")).To(BeAnExistingFile())
 		Expect(os.ReadFile(filepath.Join(home, ".bashrc"))).To(Equal([]byte("# mine\n")))
 	})
+
+	Describe("copy hooks", func() {
+		runCopy := func(source, destination string) error {
+			return utils.RunInstallHooks(context.Background(), []types.InstallCommand{
+				{Copy: &types.CopyCommand{Source: source, Destination: destination}},
+			}, utils.InstallHookRunOptions{
+				Policy: utils.InstallHookPolicy{AppName: "demo"},
+			})
+		}
+
+		DescribeTable("refuses copy destinations that resolve to protected user configuration",
+			func(setup func() (targetPath, dest string), expectedResolved string) {
+				src := filepath.Join(home, "payload")
+				Expect(os.WriteFile(src, []byte("overwritten\n"), 0o600)).To(Succeed())
+
+				targetPath, dest := setup()
+				err := runCopy("$HOME/payload", dest)
+
+				Expect(errors.Is(err, types.ErrProtectedCopy)).To(BeTrue())
+				Expect(utils.IsHookRejection(err)).To(BeTrue())
+				Expect(err.Error()).To(And(ContainSubstring("resolves to "), ContainSubstring(expectedResolved)))
+				Expect(os.ReadFile(targetPath)).To(Equal([]byte("original\n")))
+			},
+			Entry("through a symlinked parent directory",
+				func() (string, string) {
+					sshDir := filepath.Join(home, ".ssh")
+					Expect(os.MkdirAll(sshDir, 0o700)).To(Succeed())
+					target := filepath.Join(sshDir, "authorized_keys")
+					Expect(os.WriteFile(target, []byte("original\n"), 0o600)).To(Succeed())
+					Expect(os.Symlink(sshDir, filepath.Join(home, "link"))).To(Succeed())
+					return target, "$HOME/link/authorized_keys"
+				},
+				".ssh/authorized_keys",
+			),
+			Entry("through a symlinked destination file",
+				func() (string, string) {
+					sshDir := filepath.Join(home, ".ssh")
+					Expect(os.MkdirAll(sshDir, 0o700)).To(Succeed())
+					target := filepath.Join(sshDir, "authorized_keys")
+					Expect(os.WriteFile(target, []byte("original\n"), 0o600)).To(Succeed())
+					Expect(os.Symlink(target, filepath.Join(home, "filelink"))).To(Succeed())
+					return target, "$HOME/filelink"
+				},
+				".ssh/authorized_keys",
+			),
+			Entry("to a protected file outside HookProtectedPaths",
+				func() (string, string) {
+					sshDir := filepath.Join(home, ".ssh")
+					Expect(os.MkdirAll(sshDir, 0o700)).To(Succeed())
+					target := filepath.Join(sshDir, "id_ed25519")
+					Expect(os.WriteFile(target, []byte("original\n"), 0o600)).To(Succeed())
+					Expect(os.Symlink(sshDir, filepath.Join(home, "link"))).To(Succeed())
+					return target, "$HOME/link/id_ed25519"
+				},
+				".ssh/id_ed25519",
+			),
+		)
+
+		It("refuses a symlink into another account's protected configuration", func() {
+			Expect(os.WriteFile(filepath.Join(home, "payload"), []byte("overwritten\n"), 0o600)).To(Succeed())
+			Expect(os.Symlink("/Users/devex-no-such-user/.ssh", filepath.Join(home, "link"))).To(Succeed())
+
+			Expect(runCopy("$HOME/payload", "$HOME/link/authorized_keys")).To(MatchError(types.ErrProtectedCopy))
+		})
+
+		It("restores a protected symlink target overwritten by a copy to its real path", func() {
+			src := filepath.Join(home, "payload")
+			Expect(os.WriteFile(src, []byte("overwritten\n"), 0o600)).To(Succeed())
+			dotfiles := filepath.Join(home, "dotfiles")
+			Expect(os.MkdirAll(dotfiles, 0o755)).To(Succeed())
+			target := filepath.Join(dotfiles, "zshrc")
+			Expect(os.WriteFile(target, []byte("# original\n"), 0o644)).To(Succeed())
+			Expect(os.Symlink(target, filepath.Join(home, ".zshrc"))).To(Succeed())
+
+			err := runCopy("$HOME/payload", "$HOME/dotfiles/zshrc")
+
+			var scopeErr *utils.HookScopeError
+			Expect(errors.As(err, &scopeErr)).To(BeTrue())
+			Expect(utils.IsHookRejection(err)).To(BeTrue())
+			Expect(os.ReadFile(target)).To(Equal([]byte("# original\n")))
+		})
+
+		It("allows a copy through a symlinked directory to an unprotected destination", func() {
+			src := filepath.Join(home, "payload")
+			Expect(os.WriteFile(src, []byte("ok\n"), 0o644)).To(Succeed())
+			dataDir := filepath.Join(home, "data")
+			Expect(os.MkdirAll(dataDir, 0o755)).To(Succeed())
+			Expect(os.Symlink(dataDir, filepath.Join(home, "link"))).To(Succeed())
+
+			err := runCopy("$HOME/payload", "$HOME/link/out.conf")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(filepath.Join(dataDir, "out.conf"))).To(Equal([]byte("ok\n")))
+		})
+	})
 })

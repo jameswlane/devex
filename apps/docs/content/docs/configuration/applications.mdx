@@ -373,7 +373,7 @@ Applications and install options support `hooks.pre_install` and `hooks.post_ins
 
 - `shell`: script passed intact as one argument to `bash -c`
 - `scope`: `user` (default) or `system`
-- `copy`: mapping with `source` and `destination` (use `$HOME`, not `~`; copied under the invoking user; cannot overwrite protected user configuration directories — use `config_files` instead)
+- `copy`: mapping with `source` and `destination` (use `$HOME`, not `~`; copied under the invoking user; cannot overwrite protected user configuration, including when the destination reaches it through a symlink, which fails the application's install — use `config_files` instead)
 - `shell_init`: mapping of `bash`, `zsh`, or `fish` to a single startup line
 - `path`: list of directories added to `PATH` through managed shell rc edits
 - `sleep`: integer number of seconds to wait
