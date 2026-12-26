@@ -57,12 +57,11 @@ Run 'devex setup' to begin the guided installation process.`,
   # Setup with verbose logging
   devex setup --verbose
 
-  # Use a custom setup configuration
-  devex setup --config=~/documents/my-setup.yaml
+  # Use a custom setup workflow
+  devex setup --setup-config=~/documents/my-setup.yaml
 
-  # Use a predefined setup template
-  devex setup --config=minimal
-  devex setup --config=full-stack`,
+  # Install the applications listed in a config file
+  devex setup --non-interactive --config=./devex.yaml`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			if ctx == nil {
@@ -77,7 +76,7 @@ Run 'devex setup' to begin the guided installation process.`,
 			}
 
 			verbose := viper.GetBool("verbose")
-			configPath := viper.GetString("config")
+			configPath := viper.GetString("setup-config")
 
 			if verbose {
 				log.Info("Starting DevEx setup in verbose mode")
@@ -118,7 +117,7 @@ Run 'devex setup' to begin the guided installation process.`,
 			if err := setup.ValidateAIAgentSelection(settings, detectedPlatform); err != nil {
 				return err
 			}
-			// Every path but an interactive --config flow follows the default
+			// Every path but an interactive --setup-config flow follows the default
 			// setup flow, so a broken user setup.yaml stops setup here.
 			if setupConfig == nil || !setup.IsInteractiveMode() {
 				if err := setup.ValidateSetupFlow(); err != nil {
@@ -128,7 +127,7 @@ Run 'devex setup' to begin the guided installation process.`,
 			// Custom setup flows have no AI agents step, so reject selections
 			// they would silently ignore before any change.
 			if setupConfig != nil && setup.IsInteractiveMode() && len(viper.GetStringSlice("setup.ai_agents.apps")) > 0 {
-				return fmt.Errorf("setup.ai_agents.apps/--ai-agents cannot be combined with a custom --config setup flow; run 'devex install <agent>' and 'devex agent apply --init' instead")
+				return fmt.Errorf("setup.ai_agents.apps/--ai-agents cannot be combined with a custom --setup-config flow; run 'devex install <agent>' and 'devex agent apply --init' instead")
 			}
 			// Explicit application lists install through a path without the AI
 			// agents step, so reject the combination before any change.
@@ -254,7 +253,7 @@ Run 'devex setup' to begin the guided installation process.`,
 	cmd.Flags().StringSlice("ai-agents", nil, "Optional AI coding agents to install (repeatable or comma-separated); config key: setup.ai_agents.apps")
 	cmd.Flags().String("ai-agents-preset", "", "Permission preset for selected AI coding agents (balanced or strict); config key: setup.ai_agents.preset")
 	cmd.Flags().String("channel", "", "Install channel to use for applications (for example official, mise, brew); env: DEVEX_CHANNEL")
-	cmd.Flags().StringP("config", "c", "", "Path to custom setup configuration file (YAML)")
+	cmd.Flags().String("setup-config", "", "Path or URL of a custom setup workflow file (YAML or JSON)")
 	cmd.Flags().StringSlice("windows-prerequisites", nil, "On Windows, fix these prerequisites without asking: developer-mode, long-paths, powershell, windows-terminal or all; config key: setup.windows.prerequisites")
 
 	_ = viper.BindPFlag("verbose", cmd.Flags().Lookup("verbose"))
@@ -267,7 +266,7 @@ Run 'devex setup' to begin the guided installation process.`,
 	_ = viper.BindPFlag("setup.ai_agents.apps", cmd.Flags().Lookup("ai-agents"))
 	_ = viper.BindPFlag("setup.ai_agents.preset", cmd.Flags().Lookup("ai-agents-preset"))
 	_ = viper.BindPFlag("channel", cmd.Flags().Lookup("channel"))
-	_ = viper.BindPFlag("config", cmd.Flags().Lookup("config"))
+	_ = viper.BindPFlag("setup-config", cmd.Flags().Lookup("setup-config"))
 	_ = viper.BindPFlag("setup.windows.prerequisites", cmd.Flags().Lookup("windows-prerequisites"))
 
 	return cmd

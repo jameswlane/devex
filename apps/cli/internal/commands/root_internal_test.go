@@ -349,7 +349,7 @@ var _ = Describe("Standard config.yaml self-referencing config key", func() {
 		Entry("via DEVEX_CONFIG env", true),
 	)
 
-	It("preserves a config key naming a different file for setup", func() {
+	It("preserves a config key naming a different file", func() {
 		otherPath := filepath.Join(GinkgoT().TempDir(), "setup.yaml")
 		Expect(os.WriteFile(cfgPath, []byte(fmt.Sprintf("config: %q\n", otherPath)), 0o600)).To(Succeed())
 

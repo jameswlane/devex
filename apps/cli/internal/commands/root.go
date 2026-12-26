@@ -336,7 +336,7 @@ func initializeConfig(cmd *cobra.Command) error {
 	}
 	// Clear a self-referencing config key in the config-file layer so a
 	// standard config.yaml is not mistaken for an explicit --config or
-	// DEVEX_CONFIG selection, without overriding subcommand --config flags.
+	// DEVEX_CONFIG selection, without overriding a --config flag.
 	if cfgFile == "" && viper.GetString("config") != "" && viper.GetString("config") == viper.ConfigFileUsed() {
 		if err := viper.MergeConfigMap(map[string]any{"config": ""}); err != nil {
 			return err

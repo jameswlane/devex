@@ -447,6 +447,8 @@ after individual failures, prints a final count, and exits unsuccessfully if any
 apps failed. Successful applications appear in `devex list installed` and can be
 uninstalled using `devex remove jq --force`.
 
-`devex setup --non-interactive` uses the same list when configured. Setup's own
-`-c/--config` still selects a setup step file. For lifecycle templates,
-`--non-interactive` retains its meaning of failing for missing input answers.
+`devex setup --non-interactive` uses the same list when configured, including
+from a file passed with `--config` (without an `applications` key, setup keeps
+its default selections). To run a custom interactive setup workflow file, pass
+`--setup-config`. For lifecycle templates, `--non-interactive` retains its
+meaning of failing for missing input answers.

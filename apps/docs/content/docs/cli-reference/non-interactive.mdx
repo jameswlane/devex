@@ -39,7 +39,13 @@ Inline definitions use the same platform-specific schema as the [applications co
 devex remove jq --force --config ./devex.yaml
 ```
 
-`devex setup --non-interactive` uses this application list as well when the configuration contains one. Without an `applications` key, setup retains its default behavior.
+`devex setup --non-interactive` uses this application list as well when the configuration contains one:
+
+```bash
+devex setup --non-interactive --config ./devex.yaml
+```
+
+Without an `applications` key, setup keeps its default selections instead of failing.
 
 ## Enabling non-interactive mode
 
