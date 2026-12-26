@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -269,6 +270,78 @@ non-interactive: true
 		viper.Set("applications", []any{"ripgrep"})
 		Expect(run(NewSetupCmd(repo, settings), "--non-interactive")).To(Succeed())
 		Expect(installed).To(Equal([]string{"ripgrep"}))
+	})
+	DescribeTable("rejects a null applications key during automated setup", func(filename string, explicitConfig, dryRun bool) {
+		path := filepath.Join(GinkgoT().TempDir(), filename)
+		Expect(os.WriteFile(path, []byte("applications:\n"), 0o600)).To(Succeed())
+		if explicitConfig {
+			viper.Set("config", path)
+		}
+		if dryRun {
+			viper.Set("dry-run", true)
+		}
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		err := run(NewSetupCmd(repo, settings), "--non-interactive")
+		Expect(err).To(MatchError(And(
+			ContainSubstring(filepath.Base(path)),
+			ContainSubstring("no value"),
+			ContainSubstring("applications: []"),
+		)))
+		Expect(installed).To(BeEmpty())
+		Expect(prepared).To(BeZero())
+	},
+		Entry("standard config", "config.yaml", false, false),
+		Entry("standard config with dry-run", "config.yaml", false, true),
+		Entry("--config file", "null.yaml", true, false),
+		Entry("--config file with dry-run", "null.yaml", true, true),
+	)
+	DescribeTable("keeps default selections during automated setup when the applications key is missing", func(filename string, explicitConfig bool) {
+		path := filepath.Join(GinkgoT().TempDir(), filename)
+		Expect(os.WriteFile(path, []byte("verbose: false\n"), 0o600)).To(Succeed())
+		if explicitConfig {
+			viper.Set("config", path)
+		}
+		viper.Set("dry-run", true)
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+
+		orig := os.Stdout
+		r, w, err := os.Pipe()
+		Expect(err).NotTo(HaveOccurred())
+		os.Stdout = w
+		defer func() { os.Stdout = orig }()
+		done := make(chan string, 1)
+		go func() {
+			var buf bytes.Buffer
+			_, _ = io.Copy(&buf, r)
+			done <- buf.String()
+		}()
+
+		runErr := run(NewSetupCmd(repo, settings), "--non-interactive")
+		Expect(w.Close()).To(Succeed())
+		stdout := <-done
+		_ = r.Close()
+
+		Expect(runErr).NotTo(HaveOccurred())
+		Expect(stdout).To(And(
+			ContainSubstring("Starting automated DevEx setup"),
+			ContainSubstring("git [apt]"),
+		))
+		Expect(installed).To(BeEmpty())
+		Expect(prepared).To(BeZero())
+	},
+		Entry("standard config", "config.yaml", false),
+		Entry("--config file", "no-apps.yaml", true),
+	)
+	It("installs nothing during automated setup when applications is empty", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		Expect(os.WriteFile(path, []byte("applications: []\n"), 0o600)).To(Succeed())
+		viper.SetConfigFile(path)
+		Expect(viper.ReadInConfig()).To(Succeed())
+		Expect(run(NewSetupCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(installed).To(BeEmpty())
+		Expect(out.String()).To(ContainSubstring("installed 0 of 0 applications"))
 	})
 	It("removes inline applications through the installer without prompting", func() {
 		viper.Set("applications", []any{map[string]any{"name": "jq", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"jq"}, "options": map[string]any{"uninstall_command": "jq"}}}}}})

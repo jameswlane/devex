@@ -129,6 +129,11 @@ Run 'devex setup' to begin the guided installation process.`,
 			if setupConfig != nil && setup.IsInteractiveMode() && len(viper.GetStringSlice("setup.ai_agents.apps")) > 0 {
 				return fmt.Errorf("setup.ai_agents.apps/--ai-agents cannot be combined with a custom --setup-config flow; run 'devex install <agent>' and 'devex agent apply --init' instead")
 			}
+			if !setup.IsInteractiveMode() {
+				if err := agentapi.RejectNullApplications(); err != nil {
+					return err
+				}
+			}
 			// Explicit application lists install through a path without the AI
 			// agents step, so reject the combination before any change.
 			if !setup.IsInteractiveMode() && viper.IsSet("applications") && len(viper.GetStringSlice("setup.ai_agents.apps")) > 0 {
