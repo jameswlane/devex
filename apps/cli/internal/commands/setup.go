@@ -67,9 +67,12 @@ Run 'devex setup' to begin the guided installation process.`,
 			if ctx == nil {
 				ctx = context.Background()
 			}
+			dryRun := viper.GetBool("dry-run")
+			// A dry run previews the automated plan and never opens the wizard.
+			interactive := setup.IsInteractiveMode() && !dryRun
 			// Setup installs without a confirmed plan, so a policy that
 			// requires approved plans refuses it before any change.
-			if !viper.GetBool("dry-run") {
+			if !dryRun {
 				if err := refuseUnapprovedInstall(ctx, settings.HomeDir); err != nil {
 					return err
 				}
@@ -119,7 +122,7 @@ Run 'devex setup' to begin the guided installation process.`,
 			}
 			// Every path but an interactive --setup-config flow follows the default
 			// setup flow, so a broken user setup.yaml stops setup here.
-			if setupConfig == nil || !setup.IsInteractiveMode() {
+			if setupConfig == nil || !interactive {
 				if err := setup.ValidateSetupFlow(); err != nil {
 					return err
 				}
@@ -129,14 +132,14 @@ Run 'devex setup' to begin the guided installation process.`,
 			if setupConfig != nil && setup.IsInteractiveMode() && len(viper.GetStringSlice("setup.ai_agents.apps")) > 0 {
 				return fmt.Errorf("setup.ai_agents.apps/--ai-agents cannot be combined with a custom --setup-config flow; run 'devex install <agent>' and 'devex agent apply --init' instead")
 			}
-			if !setup.IsInteractiveMode() {
+			if !interactive {
 				if err := agentapi.RejectNullApplications(); err != nil {
 					return err
 				}
 			}
 			// Explicit application lists install through a path without the AI
 			// agents step, so reject the combination before any change.
-			if !setup.IsInteractiveMode() && viper.IsSet("applications") && len(viper.GetStringSlice("setup.ai_agents.apps")) > 0 {
+			if !interactive && viper.IsSet("applications") && len(viper.GetStringSlice("setup.ai_agents.apps")) > 0 {
 				return fmt.Errorf("setup.ai_agents.apps/--ai-agents cannot be combined with an applications list; add the agents to applications and run 'devex agent apply --init --agents <ids>'")
 			}
 
@@ -149,7 +152,7 @@ Run 'devex setup' to begin the guided installation process.`,
 				preflight := setup.WindowsPreflight{
 					Probe:       winprereq.SystemProbe(),
 					Elevated:    sdk.NewPrivilegeResolver().Elevated,
-					DryRun:      viper.GetBool("dry-run"),
+					DryRun:      dryRun,
 					Interactive: setup.IsInteractiveMode(),
 					Selected:    prerequisites,
 					In:          cmd.InOrStdin(),
@@ -170,15 +173,10 @@ Run 'devex setup' to begin the guided installation process.`,
 				}
 			}
 
-			if viper.GetBool("dry-run") && !viper.IsSet("applications") {
-				return setup.RunAutomatedSetup(ctx, repo, settings)
-			}
-
-			// Check if running in non-interactive mode
-			if !setup.IsInteractiveMode() {
+			// Check if running in non-interactive or dry-run mode
+			if !interactive {
 				log.Info("Running in non-interactive automated mode")
 				if viper.IsSet("applications") {
-					dryRun := viper.GetBool("dry-run")
 					var hostApps []types.CrossPlatformApp
 					if dryRun {
 						hostApps, err = setup.PendingGitHostApps(ctx, repo, settings)

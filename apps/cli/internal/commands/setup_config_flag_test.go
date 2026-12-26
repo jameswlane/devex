@@ -53,17 +53,28 @@ var _ = Describe("Setup config flags", func() {
 	}
 
 	runRootSetup := func(args ...string) (string, error) {
+		viper.Reset()
 		root := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
 		var buf bytes.Buffer
+		root.SetIn(strings.NewReader("q"))
 		root.SetOut(&buf)
 		root.SetErr(&buf)
-		root.SetArgs(append([]string{"setup", "--non-interactive", "--dry-run"}, args...))
+		root.SetArgs(append([]string{"setup", "--dry-run"}, args...))
 		stdout, err := captureCmdStdout(root.Execute)
 		return stdout + buf.String(), err
 	}
 
+	ripgrepPreview := func(out string) string {
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "Would install ripgrep") {
+				return strings.TrimSpace(line)
+			}
+		}
+		return ""
+	}
+
 	It("previews the applications list of the --config file, not the default selections", func() {
-		out, err := runRootSetup("--config", writeFile("applications: [ripgrep]\n"))
+		out, err := runRootSetup("--non-interactive", "--config", writeFile("applications: [ripgrep]\n"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(out).To(ContainSubstring("Would install ripgrep"))
 		Expect(strings.Count(out, "Would install")).To(Equal(1))
@@ -71,7 +82,41 @@ var _ = Describe("Setup config flags", func() {
 	})
 
 	It("reads the setup workflow from --setup-config", func() {
-		_, err := runRootSetup("--setup-config", writeFile("applications: [ripgrep]\n"))
+		_, err := runRootSetup("--non-interactive", "--setup-config", writeFile("applications: [ripgrep]\n"))
 		Expect(err).To(MatchError(ContainSubstring("metadata.name is required")))
+	})
+
+	Context("in a simulated terminal", func() {
+		BeforeEach(func() {
+			for _, key := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "DEVEX_NONINTERACTIVE", "DEVEX_NON_INTERACTIVE"} {
+				GinkgoT().Setenv(key, "")
+			}
+			GinkgoT().Setenv("TERM", "xterm-256color")
+		})
+
+		It("previews the applications list without opening the wizard", func() {
+			cfg := writeFile("applications: [ripgrep]\n")
+
+			out, err := runRootSetup("--config", cfg)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.Count(out, "Would install ripgrep")).To(Equal(1))
+			Expect(out).NotTo(ContainSubstring("Welcome to DevEx Setup"))
+
+			nonInteractiveOut, err := runRootSetup("--non-interactive", "--config", cfg)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ripgrepPreview(out)).To(Equal(ripgrepPreview(nonInteractiveOut)))
+		})
+
+		It("rejects an applications key with no value", func() {
+			_, err := runRootSetup("--config", writeFile("applications:\n"))
+			Expect(err).To(MatchError(ContainSubstring(`"applications:" key with no value`)))
+		})
+
+		It("rejects --ai-agents combined with an applications list", func() {
+			cfg := writeFile("applications: [ripgrep]\n")
+
+			_, err := runRootSetup("--config", cfg, "--ai-agents", "Claude Code")
+			Expect(err).To(MatchError(ContainSubstring("cannot be combined with an applications list")))
+		})
 	})
 })
