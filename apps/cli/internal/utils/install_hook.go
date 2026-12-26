@@ -96,12 +96,12 @@ func ExecInstallHookWithContext(ctx context.Context, command types.InstallComman
 	return output, err
 }
 
-// IsHookRejection reports whether err is a policy or scope rejection, which
-// must fail the app even when the hook is optional.
+// IsHookRejection reports whether err is a policy, scope, or protected-copy
+// rejection, which must fail the app even when the hook is optional.
 func IsHookRejection(err error) bool {
 	var policyErr *HookPolicyError
 	var scopeErr *HookScopeError
-	return errors.As(err, &policyErr) || errors.As(err, &scopeErr)
+	return errors.As(err, &policyErr) || errors.As(err, &scopeErr) || errors.Is(err, types.ErrProtectedCopy)
 }
 
 // NonInteractiveSudoShell prevents catalog shell hooks and pipelines from prompting

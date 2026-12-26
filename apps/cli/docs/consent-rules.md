@@ -51,8 +51,9 @@ for initialization. OS validation recurses into alternatives on all platforms;
 the directory loader and `devex config validate` apply it to shipped and custom YAML.
 
 Static validation is a review guard, not a shell sandbox. At run time every raw
-shell hook (user and system scope) and legacy `command` hook also runs inside a
-scope guard: DevEx
+shell hook (user and system scope), legacy `command` hook, and copy hook also
+runs inside a scope guard (and copy hooks resolve symlinks in their destination
+before writing): DevEx
 snapshots the invoking user's protected files (bash, zsh and fish rc and profile
 files, `~/.gitconfig`, `~/.config/git/config`, `~/.git-credentials`,
 `~/.ssh/config` and `~/.ssh/authorized_keys`) before the hook and compares them
