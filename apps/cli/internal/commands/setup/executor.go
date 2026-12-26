@@ -36,7 +36,7 @@ func NewSetupExecutor(
 		Answers:      make(map[string]interface{}),
 		SystemInfo:   buildSystemInfo(detectedPlatform),
 		InstallState: make(map[string]interface{}),
-		Errors:       []string{},
+		Errors:       []types.StepError{},
 	}
 
 	executor := &SetupExecutor{
@@ -180,6 +180,28 @@ func (e *SetupExecutor) GetAnswer(variable string) (interface{}, bool) {
 	return value, ok
 }
 
+// RecordStepError records a step's failure once, in the order steps first failed.
+func (e *SetupExecutor) RecordStepError(step *types.SetupStep, err error) {
+	err = fmt.Errorf("step %q failed: %w", step.Title, err)
+	for i := range e.state.Errors {
+		if e.state.Errors[i].StepID == step.ID {
+			e.state.Errors[i].Err = err
+			return
+		}
+	}
+	e.state.Errors = append(e.state.Errors, types.StepError{StepID: step.ID, Err: err})
+}
+
+// ClearStepError drops any recorded failure for stepID.
+func (e *SetupExecutor) ClearStepError(stepID string) {
+	for i := range e.state.Errors {
+		if e.state.Errors[i].StepID == stepID {
+			e.state.Errors = append(e.state.Errors[:i], e.state.Errors[i+1:]...)
+			return
+		}
+	}
+}
+
 // LoadOptions loads options for a question
 func (e *SetupExecutor) LoadOptions(question *types.Question) ([]types.QuestionOption, error) {
 	// If static options are provided, use them
@@ -263,6 +285,12 @@ func (e *SetupExecutor) InterpolateString(text string) (string, error) {
 	for k, v := range e.state.SystemInfo {
 		data[k] = v
 	}
+	errMessages := make([]string, 0, len(e.state.Errors))
+	for _, stepErr := range e.state.Errors {
+		errMessages = append(errMessages, stepErr.Err.Error())
+	}
+	data["has_errors"] = len(errMessages) > 0
+	data["errors"] = errMessages
 
 	// Execute template
 	var buf bytes.Buffer

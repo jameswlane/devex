@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -81,12 +82,19 @@ func (m *DynamicSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case ActionCompleteMsg:
 		m.executing = false
+		step := m.executor.GetCurrentStep()
 		if msg.err != nil {
-			m.err = msg.err
-			m.quitting = true
-			return m, tea.Quit
+			if !errors.Is(msg.err, context.Canceled) && step != nil && step.Action != nil && step.Action.OnError == types.ErrorBehaviorContinue {
+				m.executor.RecordStepError(step, msg.err)
+			} else {
+				m.err = msg.err
+				m.quitting = true
+				return m, tea.Quit
+			}
+		} else if step != nil {
+			m.executor.ClearStepError(step.ID)
 		}
-		// Action completed successfully, move to next step
+		// Action completed (or continued on error), move to next step
 		if err := m.executor.NextStep(); err != nil {
 			m.err = err
 			return m, nil
@@ -309,7 +317,20 @@ func (m *DynamicSetupModel) handleQuestionSubmit(step *types.SetupStep) (tea.Mod
 func (m *DynamicSetupModel) SetContext(ctx context.Context) { m.ctx = ctx }
 
 // CompletionError reports action failures to the setup command.
-func (m *DynamicSetupModel) CompletionError() error { return m.err }
+func (m *DynamicSetupModel) CompletionError() error {
+	stateErrors := m.executor.GetState().Errors
+	if len(stateErrors) == 0 {
+		return m.err
+	}
+	errs := make([]error, 0, len(stateErrors)+1)
+	for _, stepErr := range stateErrors {
+		errs = append(errs, stepErr.Err)
+	}
+	if m.err != nil {
+		errs = append(errs, m.err)
+	}
+	return errors.Join(errs...)
+}
 
 // executeAction executes an action asynchronously
 func (m *DynamicSetupModel) executeAction(step *types.SetupStep) tea.Cmd {
@@ -585,5 +606,5 @@ func (m *DynamicSetupModel) renderNavigationHints(step *types.SetupStep) string 
 
 // HasErrors returns true if there were errors during setup
 func (m *DynamicSetupModel) HasErrors() bool {
-	return m.err != nil
+	return m.CompletionError() != nil
 }

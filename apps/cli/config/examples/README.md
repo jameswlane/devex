@@ -151,7 +151,7 @@ Execute installation or configuration:
     type: install
     progress_message: "Installing..."
     success_message: "Done!"
-    on_error: continue  # stop, continue, retry, skip
+    on_error: continue  # stop, continue
     params:
       tools: "{{.selected_tools}}"
 ```
