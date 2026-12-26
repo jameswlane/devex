@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/fatih/color"
@@ -182,6 +184,7 @@ var (
 	getUninstallInstaller  = installers.GetInstaller
 	removeOrphanedPackages = handleOrphanRemoval
 	removeDockerDataFiles  = cleanupDockerData
+	procNetUnixPath        = "/proc/net/unix"
 )
 
 // missingPackagesReporter is implemented by installers that can name which of
@@ -771,8 +774,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		}
 
 		if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
-			if remaining := remainingDockerEngine(); remaining != "" {
-				failures = append(failures, fmt.Errorf("%s: Docker data was kept: %s is still installed after the uninstall, so another Docker engine (such as docker.io) may own /var/lib/docker; remove it, then delete /var/lib/docker yourself, and /var/lib/containerd too if nothing else uses containerd", app.Name, remaining))
+			if remaining := remainingDockerEngine(ctx); remaining != "" {
+				failures = append(failures, fmt.Errorf("%s: Docker data was kept: %s after the uninstall, so another Docker engine (such as docker.io or a manual install) may own /var/lib/docker; remove it, then delete /var/lib/docker yourself, and /var/lib/containerd too if nothing else uses containerd", app.Name, remaining))
 			} else if installed {
 				dirs := []string{"/var/lib/docker"}
 				containerd := remainingContainerd(ctx)
@@ -1093,14 +1096,87 @@ func handleOrphanRemoval(ctx context.Context) {
 	fmt.Printf("Removed orphaned packages with %s\n", manager)
 }
 
-// remainingDockerEngine returns the path of a Docker CLI or daemon still on
-// PATH after the uninstall. Its data in /var/lib/docker must stay: the removal
-// may have left another engine, such as docker.io, or removed nothing at all
+// remainingDockerEngine returns a phrase describing a Docker CLI, daemon,
+// systemd unit binary, or listening socket still present after the uninstall.
+// Its data in /var/lib/docker must stay: the removal may have left another
+// engine, such as docker.io or a manual install, or removed nothing at all
 // (an older saved uninstall command removes packages that were never there).
-func remainingDockerEngine() string {
+func remainingDockerEngine(ctx context.Context) string {
 	for _, binary := range []string{"docker", "dockerd"} {
 		if path, err := exec.LookPath(binary); err == nil {
-			return path
+			return path + " is still installed"
+		}
+	}
+
+	unitRunning := false
+	if _, err := exec.LookPath("systemctl"); err == nil {
+		out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=ActiveState,ExecStart", "docker.service", "docker.socket").CombinedOutput()
+		if err != nil {
+			if _, statErr := os.Stat("/run/systemd/system"); statErr == nil {
+				return fmt.Sprintf("docker.service could not be checked (%v)", err)
+			}
+		} else {
+			for line := range strings.SplitSeq(string(out), "\n") {
+				line = strings.TrimSpace(line)
+				if state, ok := strings.CutPrefix(line, "ActiveState="); ok {
+					if state != "" && state != "inactive" && state != "failed" {
+						unitRunning = true
+					}
+					continue
+				}
+				if execPath := systemdExecStartPath(line); execPath != "" {
+					// An active unit alone proves nothing: on Arch, a removed
+					// engine's daemon keeps running after its binary is gone.
+					if _, statErr := os.Stat(execPath); !filepath.IsAbs(execPath) || !errors.Is(statErr, fs.ErrNotExist) {
+						return "docker.service still points to " + execPath
+					}
+				}
+			}
+		}
+	}
+
+	if !unitRunning {
+		if sock := listeningDockerSocket(); sock != "" {
+			return fmt.Sprintf("a Docker daemon is still listening on %s", sock)
+		}
+	}
+
+	return ""
+}
+
+func systemdExecStartPath(line string) string {
+	val, ok := strings.CutPrefix(line, "ExecStart=")
+	if !ok {
+		return ""
+	}
+	_, after, ok := strings.Cut(val, "path=")
+	if !ok {
+		return ""
+	}
+	if before, _, found := strings.Cut(after, " ;"); found {
+		after = before
+	} else if before, _, found := strings.Cut(after, "}"); found {
+		after = before
+	}
+	return strings.TrimSpace(after)
+}
+
+func listeningDockerSocket() string {
+	data, err := os.ReadFile(procNetUnixPath)
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 8 {
+			continue
+		}
+		if fields[7] != "/run/docker.sock" && fields[7] != "/var/run/docker.sock" {
+			continue
+		}
+		flags, err := strconv.ParseUint(fields[3], 16, 64)
+		if err == nil && flags&0x10000 != 0 {
+			return fields[7]
 		}
 	}
 	return ""
@@ -1121,7 +1197,7 @@ func remainingContainerd(ctx context.Context) string {
 }
 
 // cleanupDockerData runs only after explicit opt-in, successful package
-// removal and no Docker engine left on PATH.
+// removal and no remaining Docker engine detected.
 func cleanupDockerData(ctx context.Context, dirs []string) error {
 	_, err := utils.ExecInstallHookWithContext(ctx, types.InstallCommand{Scope: "system", Shell: `set -eu
 if [ -d /run/systemd/system ]; then

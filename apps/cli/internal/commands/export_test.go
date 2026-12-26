@@ -33,3 +33,9 @@ func SetDockerDataRemovalForTest(remover func(context.Context, []string) error) 
 	removeDockerDataFiles = remover
 	return func() { removeDockerDataFiles = previous }
 }
+
+func SetProcNetUnixPathForTest(path string) func() {
+	previous := procNetUnixPath
+	procNetUnixPath = path
+	return func() { procNetUnixPath = previous }
+}

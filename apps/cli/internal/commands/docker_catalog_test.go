@@ -241,10 +241,13 @@ var _ = Describe("Docker application catalog", func() {
 		if runtime.GOOS != "linux" {
 			Skip("Linux Docker Engine data")
 		}
-		// CI runners have Docker on PATH; this table runs with no engine or active containerd left.
+		// CI runners have Docker on PATH and a live Docker socket; this table runs with no engine or active containerd left.
 		bin := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nexit 3\n"), 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\n[ \"$1\" = show ] || exit 3\n"), 0o755)).To(Succeed())
 		GinkgoT().Setenv("PATH", bin)
+		emptyUnixTable := filepath.Join(GinkgoT().TempDir(), "unix")
+		Expect(os.WriteFile(emptyUnixTable, nil, 0o600)).To(Succeed())
+		DeferCleanup(commands.SetProcNetUnixPathForTest(emptyUnixTable))
 		repo := mocks.NewMockRepository()
 		dockerOpt, hasDockerOpt := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
 		Expect(hasDockerOpt).To(BeTrue())
@@ -319,18 +322,47 @@ var _ = Describe("Docker application catalog", func() {
 		Entry("keep-data conflicts with removal", []string{"--remove-docker-data", "--keep-data"}, false, false, 0),
 	)
 
-	DescribeTable("keeps Docker data while a Docker engine is still on PATH", func(binary string) {
+	type dockerEngineCheckCase struct {
+		pathBinary      string
+		unitBinaryExist bool
+		systemctlLines  []string
+		unixTable       string
+		wantDeleted     bool
+		wantErrContains string
+	}
+	const procNetUnixHeader = "Num       RefCount Protocol Flags    Type St Inode Path\n"
+
+	DescribeTable("keeps Docker data while a Docker engine remains after uninstall", func(tc dockerEngineCheckCase) {
 		if runtime.GOOS != "linux" {
 			Skip("Linux Docker Engine data")
 		}
 		bin := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		outsideBin := filepath.Join(GinkgoT().TempDir(), "dockerd")
+		if tc.pathBinary != "" {
+			Expect(os.WriteFile(filepath.Join(bin, tc.pathBinary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		}
+		if tc.unitBinaryExist {
+			Expect(os.WriteFile(outsideBin, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		}
+		if tc.systemctlLines != nil {
+			var script strings.Builder
+			script.WriteString("#!/bin/sh\n")
+			for _, line := range tc.systemctlLines {
+				resolved := strings.ReplaceAll(line, "{bin}", outsideBin)
+				script.WriteString("printf '%s\\n' '" + resolved + "'\n")
+			}
+			Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script.String()), 0o755)).To(Succeed())
+		}
 		GinkgoT().Setenv("PATH", bin)
+		unixTablePath := filepath.Join(GinkgoT().TempDir(), "unix")
+		Expect(os.WriteFile(unixTablePath, []byte(tc.unixTable), 0o600)).To(Succeed())
+		DeferCleanup(commands.SetProcNetUnixPathForTest(unixTablePath))
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 		repo := mocks.NewMockRepository()
 		useRecordingInstaller(&recordingInstaller{uninstallErrors: map[string]error{}})
+		cleanupCalls := 0
 		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context, []string) error {
-			Fail("Docker data cleanup must not run while " + binary + " is installed")
+			cleanupCalls++
 			return nil
 		}))
 		// A definition saved by an older DevEx keeps its older uninstall command.
@@ -350,8 +382,82 @@ var _ = Describe("Docker application catalog", func() {
 		cmd.SetArgs([]string{"--app", "Docker", "--force", "--remove-docker-data"})
 		err = cmd.ExecuteContext(context.Background())
 
-		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(filepath.Join(bin, binary)), ContainSubstring("/var/lib/containerd too if nothing else uses containerd"))))
-	}, Entry("docker.io's CLI", "docker"), Entry("a daemon without the CLI", "dockerd"))
+		if tc.wantDeleted {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cleanupCalls).To(Equal(1))
+			return
+		}
+		Expect(cleanupCalls).To(Equal(0))
+		expectedTarget := tc.wantErrContains
+		if tc.pathBinary != "" {
+			expectedTarget = strings.ReplaceAll(expectedTarget, "{bin}", filepath.Join(bin, tc.pathBinary))
+		} else {
+			expectedTarget = strings.ReplaceAll(expectedTarget, "{bin}", outsideBin)
+		}
+		Expect(err).To(MatchError(And(ContainSubstring("Docker data was kept"), ContainSubstring(expectedTarget), ContainSubstring("/var/lib/containerd too if nothing else uses containerd"))))
+	},
+		Entry("docker.io's CLI on PATH", dockerEngineCheckCase{
+			pathBinary:      "docker",
+			wantErrContains: "{bin}",
+		}),
+		Entry("a daemon without the CLI on PATH", dockerEngineCheckCase{
+			pathBinary:      "dockerd",
+			wantErrContains: "{bin}",
+		}),
+		Entry("active docker.service with binary outside PATH", dockerEngineCheckCase{
+			unitBinaryExist: true,
+			systemctlLines: []string{
+				"ActiveState=active",
+				"ExecStart={ path={bin} ; argv[]={bin} -H fd:// ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }",
+				"",
+				"ActiveState=active",
+			},
+			wantErrContains: "{bin}",
+		}),
+		Entry("inactive docker.service with binary outside PATH", dockerEngineCheckCase{
+			unitBinaryExist: true,
+			systemctlLines: []string{
+				"ActiveState=inactive",
+				"ExecStart={ path={bin} ; argv[]={bin} -H fd:// ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }",
+				"",
+				"ActiveState=inactive",
+			},
+			wantErrContains: "{bin}",
+		}),
+		Entry("active docker.service with deleted binary and listening socket (Arch leftover)", dockerEngineCheckCase{
+			unitBinaryExist: false,
+			systemctlLines: []string{
+				"ActiveState=active",
+				"ExecStart={ path={bin} ; argv[]={bin} -H fd:// ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }",
+				"",
+				"ActiveState=active",
+			},
+			unixTable:   procNetUnixHeader + "0000000000000000: 00000002 00000000 00010000 0001 01 12345 /run/docker.sock\n",
+			wantDeleted: true,
+		}),
+		Entry("inactive units with listener on /run/docker.sock", dockerEngineCheckCase{
+			systemctlLines: []string{
+				"ActiveState=inactive",
+				"",
+				"ActiveState=inactive",
+			},
+			unixTable:       procNetUnixHeader + "0000000000000000: 00000002 00000000 00010000 0001 01 12345 /run/docker.sock\n",
+			wantErrContains: "/run/docker.sock",
+		}),
+		Entry("inactive units with non-listening /run/docker.sock", dockerEngineCheckCase{
+			systemctlLines: []string{
+				"ActiveState=inactive",
+				"",
+				"ActiveState=inactive",
+			},
+			unixTable:   procNetUnixHeader + "0000000000000000: 00000003 00000000 00000000 0001 03 12345 /run/docker.sock\n",
+			wantDeleted: true,
+		}),
+		Entry("no systemctl on PATH with listener on /var/run/docker.sock", dockerEngineCheckCase{
+			unixTable:       procNetUnixHeader + "0000000000000000: 00000002 00000000 00010000 0001 01 12345 /var/run/docker.sock\n",
+			wantErrContains: "/var/run/docker.sock",
+		}),
+	)
 
 	It("reports kept Docker data when structured apt uninstall reports all-absent while another Docker engine remains", func() {
 		if runtime.GOOS != "linux" {
@@ -402,6 +508,8 @@ var _ = Describe("Docker application catalog", func() {
 		}
 		bin := GinkgoT().TempDir()
 		expectedReason := setupBin(bin)
+		// CI runners have a live Docker socket.
+		DeferCleanup(commands.SetProcNetUnixPathForTest(filepath.Join(bin, "no-sockets")))
 		GinkgoT().Setenv("PATH", bin)
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 		repo := mocks.NewMockRepository()
@@ -464,7 +572,7 @@ var _ = Describe("Docker application catalog", func() {
 			return p + " is still installed"
 		}, nil),
 		Entry("containerd.service still active", func(bin string) string {
-			script := "#!/bin/sh\n[ \"$*\" = \"is-active --quiet containerd.service\" ]\n"
+			script := "#!/bin/sh\n[ \"$1\" = show ] || [ \"$*\" = \"is-active --quiet containerd.service\" ]\n"
 			Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755)).To(Succeed())
 			return "containerd.service is still running"
 		}, nil),
