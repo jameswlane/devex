@@ -12,13 +12,15 @@ type Text =
 	| Plugin["name" | "description" | "shortName" | "status" | "type"]
 	| Application["category"];
 
-// Preserve Postgres LIKE wildcards. Only the operator and delimiters are SQL;
-// every value, including each JSON path component, is a bound parameter.
+// Match values literally and case-insensitively. Only the operator and
+// delimiters are SQL; every value, including each JSON path component, is a
+// bound parameter.
 export function contains(fns: Functions, field: Text, value: string) {
-	return fns.raw`${field} ILIKE '%' || ${value} || '%'`.returns("pg/bool@1");
+	const escaped = value.replace(/[\\%_]/g, "\\$&");
+	return fns.raw`${field} ILIKE '%' || ${escaped} || '%'`.returns("pg/bool@1");
 }
 export function equals(fns: Functions, field: Text, value: string) {
-	return fns.raw`${field} ILIKE ${value}`.returns("pg/bool@1");
+	return fns.raw`LOWER(${field}) = LOWER(${value})`.returns("pg/bool@1");
 }
 export function has(
 	fns: Functions,

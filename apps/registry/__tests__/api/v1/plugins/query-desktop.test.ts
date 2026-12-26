@@ -59,4 +59,28 @@ describe("GET /api/v1/plugins/query?desktop= (Postgres)", () => {
 	it("returns nothing for an unknown desktop", async () => {
 		expect(await names("desktop=sway")).toEqual([]);
 	});
+
+	it.each(["gno_e", "%"])("matches desktop=%s literally", async (desktop) => {
+		expect(await names(`desktop=${encodeURIComponent(desktop)}`)).toEqual([]);
+	});
+
+	it.each(["tool_shell", "%"])(
+		"matches q=%s literally without LIKE wildcards",
+		async (q) => {
+			expect(await names(`q=${encodeURIComponent(q)}`)).toEqual([]);
+		},
+	);
+
+	it("finds a literal underscore and backslash in q case-insensitively", async () => {
+		const name = "tool_literal\\";
+		await db.orm.public.Plugin.create({
+			name,
+			type: "tool",
+			description: "literal",
+			platforms: ["linux"],
+		});
+		expect(await names(`q=${encodeURIComponent("L_LITERAL\\")}`)).toEqual([
+			name,
+		]);
+	});
 });
