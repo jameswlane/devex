@@ -235,7 +235,7 @@ func (p *AgentsPlugin) printDiff(plan PlanResult) ([]sdk.Result, error) {
 			}
 			if fp.Action != actionUnchanged {
 				hasChanges = true
-				if diff := UnifiedDiff(fp.Path, redactDiffContentFor(fp.Before, isJSONCPath(fp.Path)), redactDiffContentFor(fp.After, isJSONCPath(fp.Path))); diff != "" {
+				if diff := UnifiedDiff(fp.Path, redactDiffContentFor(fp.Before, diffFileKindForPath(fp.Path)), redactDiffContentFor(fp.After, diffFileKindForPath(fp.Path))); diff != "" {
 					if _, err := io.WriteString(p.out, diff); err != nil {
 						return results, err
 					}
@@ -255,7 +255,7 @@ func (p *AgentsPlugin) printDiff(plan PlanResult) ([]sdk.Result, error) {
 			}
 			if md.Action != actionUnchanged {
 				hasChanges = true
-				if diff := UnifiedDiff(target, redactDiffContentFor(md.Before, isJSONCPath(md.Path)), redactDiffContentFor(md.After, isJSONCPath(md.Path))); diff != "" {
+				if diff := UnifiedDiff(target, redactDiffContentFor(md.Before, diffFileKindForPath(md.Path)), redactDiffContentFor(md.After, diffFileKindForPath(md.Path))); diff != "" {
 					if _, err := io.WriteString(p.out, diff); err != nil {
 						return results, err
 					}
