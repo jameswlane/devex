@@ -115,7 +115,7 @@ devex install --config /etc/devex/config.yaml --dry-run
 
 ## Environment Variables
 
-Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable, with dashes replaced by underscores. Not every command reads `DEVEX_DRY_RUN`; pass `--dry-run` when you need a preview. See [Global Flags & Completion](/docs/cli-reference/global-flags#environment-variables) and [Files and directories](/docs/files-and-directories) for the full list and platform defaults.
+Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable, with dashes replaced by underscores. Every command that supports `--dry-run` honors `DEVEX_DRY_RUN` and `dry-run` in the config file; an explicit `--dry-run=false` wins. See [Global Flags & Completion](/docs/cli-reference/global-flags#environment-variables) and [Files and directories](/docs/files-and-directories) for the full list and platform defaults.
 
 | Variable | Description | Default |
 |----------|-------------|---------|

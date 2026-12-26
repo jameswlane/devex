@@ -40,6 +40,7 @@ Examples:
 			interactive, _ := cmd.Flags().GetBool("interactive")
 			execute, _ := cmd.Flags().GetString("execute")
 			format, _ := cmd.Flags().GetString("format")
+			dryRun, _ := cmd.Flags().GetBool("dry-run")
 
 			baseDir := devexpaths.ForHome(settings.HomeDir).Config
 			recoveryManager := recovery.NewRecoveryManager(baseDir)
@@ -57,7 +58,7 @@ Examples:
 			}
 
 			if execute != "" {
-				return executeRecoveryOption(recoveryManager, execute, errorMsg, operation)
+				return executeRecoveryOption(recoveryManager, execute, errorMsg, operation, dryRun)
 			}
 
 			if errorMsg == "" && operation == "" {
@@ -240,7 +241,7 @@ func getPriorityIcon(priority recovery.RecoveryPriority) string {
 }
 
 // executeRecoveryOption executes a specific recovery option
-func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID, errorMsg, operation string) error {
+func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID, errorMsg, operation string, dryRun bool) error {
 	ctx := recovery.RecoveryContext{
 		Operation: operation,
 		Error:     errorMsg,
@@ -262,6 +263,14 @@ func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID, 
 
 	if selectedOption == nil {
 		return fmt.Errorf("recovery option '%s' not found", optionID)
+	}
+
+	if dryRun {
+		fmt.Printf("Would execute recovery option: %s\n", selectedOption.Title)
+		for _, step := range selectedOption.Steps {
+			fmt.Printf("  - %s: %s\n", step.Title, step.Description)
+		}
+		return nil
 	}
 
 	fmt.Printf("🚀 Executing recovery option: %s\n", selectedOption.Title)
