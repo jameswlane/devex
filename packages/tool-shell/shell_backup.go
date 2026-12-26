@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -57,12 +60,12 @@ func (p *ShellPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, it
 		return nil, err
 	}
 
-	backedUpFiles, err := p.backupFiles(filesToBackup, backupPath)
-	if err != nil {
-		return nil, err
+	backedUpFiles, skipped := p.backupFiles(filesToBackup, backupPath)
+	if len(backedUpFiles) == 0 && len(skipped) > 0 {
+		return nil, fmt.Errorf("no files were backed up; could not copy %s", strings.Join(skipped, ", "))
 	}
 
-	p.reportBackupResults(len(backedUpFiles), backupPath)
+	p.reportBackupResults(len(backedUpFiles), len(skipped), backupPath)
 
 	changes := make([]sdk.Change, 0, len(backedUpFiles))
 	for _, dst := range backedUpFiles {
@@ -72,12 +75,16 @@ func (p *ShellPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, it
 			Name:   dst,
 		})
 	}
-	data, _ := json.Marshal(map[string]any{
+	resultData := map[string]any{
 		"shell":       currentShell,
 		"backup_path": backupPath,
 		"files":       backedUpFiles,
 		"count":       len(backedUpFiles),
-	})
+	}
+	if len(skipped) > 0 {
+		resultData["skipped"] = skipped
+	}
+	data, _ := json.Marshal(resultData)
 	return []sdk.Result{{
 		Item:    currentShell,
 		Status:  sdk.StatusInstalled,
@@ -118,58 +125,98 @@ func (p *ShellPlugin) createBackupDirectory(homeDir string) (string, error) {
 	backupPath := filepath.Join(backupDir, timestamp)
 
 	if err := os.MkdirAll(backupPath, 0755); err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return "", fmt.Errorf("failed to create backup directory: %w; if an earlier sudo run owns it, run: sudo chown -R \"$USER\" %s",
+				err, shellSingleQuote(sdk.PathsForHome(homeDir).Backups()))
+		}
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
 	return backupPath, nil
 }
 
-// backupFiles backs up each file to the backup directory and returns backup file paths.
-func (p *ShellPlugin) backupFiles(filesToBackup []string, backupPath string) ([]string, error) {
-	var backedUp []string
-
-	for _, file := range filesToBackup {
-		dst, ok, err := p.backupSingleFile(file, backupPath)
-		if err != nil {
-			fmt.Printf("Warning: %v\n", err)
+// backupFiles copies each path that exists into backupPath. It returns the files
+// it wrote and the source paths it could not copy.
+func (p *ShellPlugin) backupFiles(filesToBackup []string, backupPath string) (copied, skipped []string) {
+	for _, src := range filesToBackup {
+		if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if ok {
-			backedUp = append(backedUp, dst)
-		}
+		c, s := backupTree(src, filepath.Join(backupPath, filepath.Base(src)))
+		copied = append(copied, c...)
+		skipped = append(skipped, s...)
 	}
-
-	return backedUp, nil
+	return copied, skipped
 }
 
-// backupSingleFile backs up a single file if it exists.
-func (p *ShellPlugin) backupSingleFile(file, backupPath string) (string, bool, error) {
-	if _, err := os.Stat(file); os.IsNotExist(err) {
-		return "", false, nil
+// backupTree copies a file, or a directory and everything below it, to dst. An
+// entry that cannot be copied is reported and skipped. src may be a symlink, but
+// symlinked directories below it are skipped, because they can form cycles.
+func backupTree(src, dst string) (copied, skipped []string) {
+	skip := func(path string, err error) {
+		fmt.Printf("Warning: could not back up %s: %v\n", path, err)
+		skipped = append(skipped, path)
 	}
 
-	content, err := os.ReadFile(file)
+	root, err := filepath.EvalSymlinks(src)
 	if err != nil {
-		return "", false, fmt.Errorf("failed to read %s: %w", file, err)
+		skip(src, err)
+		return copied, skipped
 	}
 
-	backupFile := filepath.Join(backupPath, filepath.Base(file))
-	if err := os.WriteFile(backupFile, content, 0644); err != nil {
-		return "", false, fmt.Errorf("failed to backup %s: %w", file, err)
-	}
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		rel := strings.TrimPrefix(path, root)
+		if err == nil {
+			err = copyEntry(path, filepath.Join(dst, rel), entry.IsDir())
+		}
+		switch {
+		case err != nil:
+			skip(filepath.Join(src, rel), err)
+		case !entry.IsDir():
+			fmt.Printf("✅ Backed up %s\n", filepath.Join(src, rel))
+			copied = append(copied, filepath.Join(dst, rel))
+		}
+		return nil
+	})
+	return copied, skipped
+}
 
-	fmt.Printf("✅ Backed up %s\n", file)
-	return backupFile, true, nil
+// copyEntry copies one file, or creates one directory, with the source's
+// permissions, so a private shell file stays private in the backup.
+func copyEntry(src, dst string, isDir bool) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if isDir {
+		return os.MkdirAll(dst, info.Mode().Perm()|0o700)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
+	content, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(dst, content, info.Mode().Perm()); err != nil {
+		return err
+	}
+	// WriteFile applies the umask and keeps the mode of an existing file.
+	return os.Chmod(dst, info.Mode().Perm())
 }
 
 // reportBackupResults reports the backup operation results.
-func (p *ShellPlugin) reportBackupResults(backedUpCount int, backupPath string) {
-	if backedUpCount > 0 {
-		fmt.Printf("\n🎉 Backup completed successfully!\n")
-		fmt.Printf("📁 %d files backed up to: %s\n", backedUpCount, backupPath)
-		fmt.Println("💡 You can restore these files manually if needed")
-	} else {
+func (p *ShellPlugin) reportBackupResults(backedUpCount, skippedCount int, backupPath string) {
+	if backedUpCount == 0 {
 		fmt.Println("\n⚠️  No configuration files found to backup")
 		fmt.Println("💡 Run 'shell setup' to create configuration files first")
+		return
 	}
+	if skippedCount > 0 {
+		fmt.Printf("\n⚠️  Backup incomplete: %d skipped (see the warnings above)\n", skippedCount)
+	} else {
+		fmt.Printf("\n🎉 Backup completed successfully!\n")
+	}
+	fmt.Printf("📁 %d files backed up to: %s\n", backedUpCount, backupPath)
+	fmt.Println("💡 You can restore these files manually if needed")
 }
