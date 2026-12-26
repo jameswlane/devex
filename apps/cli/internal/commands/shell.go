@@ -14,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 func init() {
@@ -29,6 +30,7 @@ func NewShellCmd(repo types.Repository, settings config.CrossPlatformSettings) *
 
 This command changes your system's default shell using the 'chsh' command.
 You'll be prompted for your password for security verification.
+When run under sudo, it changes the login shell of the user who ran sudo; running as root directly changes root's own.
 
 Supported shells:
   • bash - Bourne Again Shell
@@ -95,11 +97,11 @@ func validateShell(targetShell string, supportedShells []string) error {
 
 // performShellSwitch executes the actual shell change
 func performShellSwitch(ctx context.Context, targetShell, shellPath string, verbose bool) error {
-	// Get current user
-	currentUser := os.Getenv("USER")
-	if currentUser == "" {
-		return fmt.Errorf("cannot determine current user - USER environment variable not set")
+	targetUser, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return fmt.Errorf("resolve the user whose shell to change: %w", err)
 	}
+	currentUser := targetUser.Username
 
 	// Check current shell
 	currentShell, err := utils.GetUserShell(currentUser)
@@ -119,7 +121,7 @@ func performShellSwitch(ctx context.Context, targetShell, shellPath string, verb
 	log.Info("Switching shell", "from", currentShell, "to", shellPath)
 
 	// Use chsh interactively so user can enter password
-	chshCmd := exec.CommandContext(ctx, "chsh", "-s", shellPath)
+	chshCmd := exec.CommandContext(ctx, "chsh", "-s", shellPath, currentUser)
 
 	// Connect stdin/stdout/stderr so user can interact with password prompt
 	chshCmd.Stdin = os.Stdin
