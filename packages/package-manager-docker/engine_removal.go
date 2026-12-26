@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -36,7 +39,11 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.Comman
 
 	var installed []string
 	for _, pkg := range packages {
-		if packageInstalled(ctx, family, pkg) {
+		present, err := packageInstalled(ctx, family, pkg)
+		if err != nil {
+			return nil, err
+		}
+		if present {
 			installed = append(installed, pkg)
 		}
 	}
@@ -73,17 +80,51 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.Comman
 
 // packageInstalled reports whether the system package manager has pkg
 // installed. Each query runs without elevation and only reads the package
-// database.
-func packageInstalled(ctx context.Context, family, pkg string) bool {
+// database. rpm exits 1 both when a package is absent and when the RPM
+// database cannot be opened, so rpm distinguishes absence by empty stderr.
+func packageInstalled(ctx context.Context, family, pkg string) (bool, error) {
 	switch family {
 	case "apt":
 		status, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-W", "-f=${db:Status-Status}", pkg)
-		return err == nil && strings.TrimSpace(status) == "installed"
+		if err == nil {
+			return strings.TrimSpace(status) == "installed", nil
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return false, nil
+		}
+		return false, packageQueryError("dpkg-query", pkg, err)
 	case "pacman":
-		_, err := sdk.ExecCommandOutputWithContext(ctx, "pacman", "-Q", pkg)
-		return err == nil
+		cmd := sdk.NewCommandContext(ctx, "pacman", "-Q", pkg)
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		_, err := cmd.Output()
+		if err == nil {
+			return true, nil
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.Contains(string(exitErr.Stderr), "was not found") {
+			return false, nil
+		}
+		return false, packageQueryError("pacman", pkg, err)
 	default:
 		_, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-q", "--quiet", pkg)
-		return err == nil
+		if err == nil {
+			return true, nil
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(exitErr.Stderr) == 0 {
+			return false, nil
+		}
+		return false, packageQueryError("rpm", pkg, err)
 	}
+}
+
+func packageQueryError(tool, pkg string, err error) error {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
+			return fmt.Errorf("could not check whether %s is installed: %s: %s: %w", pkg, tool, stderr, err)
+		}
+	}
+	return fmt.Errorf("could not check whether %s is installed: %s: %w", pkg, tool, err)
 }

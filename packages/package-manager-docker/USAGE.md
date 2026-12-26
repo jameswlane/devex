@@ -89,7 +89,8 @@ devex plugin run package-manager-docker describe ensure-installed --add-user
 # Remove the Docker Engine packages, keeping images, containers and volumes.
 # Repository sources on Debian/Ubuntu are owned by package-manager-apt, not this
 # plugin. If the engine package is missing but another Docker daemon is
-# installed (such as docker.io or moby-engine), it fails.
+# installed (such as docker.io or moby-engine), it fails. It also fails,
+# without removing anything, when it cannot read the system's package database.
 devex plugin run package-manager-docker remove-engine
 ```
 
