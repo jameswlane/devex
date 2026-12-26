@@ -104,7 +104,10 @@ async function handleUpdatePlugin(
 	{ params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
 	const { id: pluginName } = await params;
-	const body = await request.json();
+	const body = await request.json().catch(() => null);
+	if (!body || typeof body !== "object") {
+		return createApiError("Request body must be a valid JSON object", 400);
+	}
 
 	// Validate and sanitize input
 	const updateData = {

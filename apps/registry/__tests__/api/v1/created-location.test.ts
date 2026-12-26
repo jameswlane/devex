@@ -134,3 +134,35 @@ it.each(["plugins", "applications"])(
 		});
 	},
 );
+
+it.each(["plugins", "applications"])(
+	"returns 400 for malformed or non-object JSON in %s create and update",
+	async (resource) => {
+		const create = resource === "plugins" ? createPlugin : createApplication;
+		const { PUT: update } =
+			resource === "plugins"
+				? await import("@/app/api/v1/plugins/[id]/route")
+				: await import("@/app/api/v1/applications/[id]/route");
+		const ctx = { params: Promise.resolve({ id: "missing" }) };
+
+		for (const rawBody of ["{bad", "null"]) {
+			const makeRequest = (method: "POST" | "PUT", path: string) =>
+				new NextRequest(`http://localhost${path}`, {
+					method,
+					headers: { "content-type": "application/json" },
+					body: rawBody,
+				});
+
+			for (const response of [
+				await create(makeRequest("POST", `/api/v1/${resource}`)),
+				await update(makeRequest("PUT", `/api/v1/${resource}/missing`), ctx),
+			]) {
+				expect(response.status).toBe(400);
+				expect((await response.json()).error).toMatchObject({
+					code: "INVALID_REQUEST",
+					message: "Request body must be a valid JSON object",
+				});
+			}
+		}
+	},
+);

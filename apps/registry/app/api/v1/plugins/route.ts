@@ -105,7 +105,10 @@ async function handleGetPlugins(request: Request) {
 // POST /api/v1/plugins - Create a new plugin
 async function handleCreatePlugin(request: Request) {
 	const { invalidateOnDataChange } = await import("@/lib/cache-invalidation");
-	const body = await request.json();
+	const body = await request.json().catch(() => null);
+	if (!body || typeof body !== "object") {
+		return createApiError("Request body must be a valid JSON object", 400);
+	}
 
 	// Validate required fields
 	if (!body.name || !body.description || !body.type) {
