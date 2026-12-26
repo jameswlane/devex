@@ -136,7 +136,7 @@ var _ = Describe("validate and backup", func() {
 				Expect(name).To(Equal("defaults"))
 				Expect(args).To(HaveLen(3))
 				if args[1] == "com.apple.dock" {
-					return nil, errors.New("domain not found")
+					return nil, errors.New("permission denied")
 				}
 				return []byte("<plist>" + args[1] + "</plist>"), nil
 			}
@@ -187,7 +187,6 @@ var _ = Describe("validate and backup", func() {
 			if runtime.GOOS == "windows" {
 				Skip("Linux cp backup spec runs on Unix")
 			}
-			_ = isolateHome()
 
 			srcDir := GinkgoT().TempDir()
 			backupDir := GinkgoT().TempDir()

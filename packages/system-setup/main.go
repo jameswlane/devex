@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -919,8 +920,11 @@ func (p *SystemSetupPlugin) backupWindowsConfigs(ctx context.Context, backupPath
 
 	var failed []string
 	for _, key := range keys {
-		if _, err := sdk.RunCommand("reg", "query", key); err != nil {
-			fmt.Printf("Skipping missing registry key %s\n", key)
+		// reg query exits non-zero for a missing key. If reg cannot start at
+		// all, the export below fails and is reported.
+		var exitErr *exec.ExitError
+		if output, err := sdk.RunCommand("reg", "query", key); errors.As(err, &exitErr) {
+			fmt.Printf("Skipping registry key %s: %s\n", key, strings.TrimSpace(output))
 			continue
 		}
 		name := strings.ReplaceAll(key, "\\", "_") + ".reg"
