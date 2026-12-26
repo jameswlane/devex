@@ -5,8 +5,8 @@ go 1.26.7
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/jameswlane/devex/packages/plugin-sdk v0.0.1
-	github.com/onsi/ginkgo/v2 v2.40.1
-	github.com/onsi/gomega v1.47.2
+	github.com/onsi/ginkgo/v2 v2.40.2
+	github.com/onsi/gomega v1.47.4
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
 )
 

@@ -4,8 +4,8 @@ go 1.26.7
 
 require (
 	github.com/jameswlane/devex/packages/plugin-sdk v0.0.1
-	github.com/onsi/ginkgo/v2 v2.40.1
-	github.com/onsi/gomega v1.47.2
+	github.com/onsi/ginkgo/v2 v2.40.2
+	github.com/onsi/gomega v1.47.4
 	go.yaml.in/yaml/v3 v3.0.6
 	howett.net/plist v1.0.1
 )
