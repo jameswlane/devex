@@ -403,7 +403,7 @@ Each `shell` script is passed intact as one argument to `bash -c`. Quotes, pipes
 
 Hooks default to `scope: user`, using the original invoking account (including when DevEx was launched with sudo). The SDK passes the target username separately from the script and supplies that account's environment when switching users. `scope: system` must be explicit and contain only a `shell` script; it runs elevated, retaining shell variables and exposing the invoking username through `DEVEX_INVOKING_USER`. Quote it as `"$DEVEX_INVOKING_USER"`. Embedded `sudo` calls run noninteractively and require prior authorization.
 
-Use `shell_init` and `path` for shell startup configuration. They do not evaluate shell text during installation.
+Use `shell_init` and `path` for shell startup configuration. They do not evaluate shell text during installation. Under `sudo`, they go into the startup file of the invoking user's login shell, and DevEx writes that file as the user.
 
 For APT applications (and any provider declaring `refresh_lists`), an app with `pre_install` hooks gets its own `apt-get update` after its hooks and before its install, even if the run already refreshed the package lists or they are younger than `lists_max_age`, because a hook may add a repository. `pre_install` hooks do not need to run `apt-get update` themselves.
 

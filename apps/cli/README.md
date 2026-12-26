@@ -93,9 +93,10 @@ DevEx follows 12-Factor App configuration principles:
 
 Under `sudo` on Linux or macOS, DevEx uses the invoking user's (`SUDO_USER`)
 config, data, state, and cache directories, and everything it creates in them
-belongs to that user. A later `sudo devex` run also repairs root-owned DevEx
-directories left by an older version, except symlinked ones, which need
-`sudo chown -RH`.
+belongs to that user. Install hooks' `shell_init` and `path` entries go into the
+startup file of that user's login shell. A later `sudo devex` run also repairs
+root-owned DevEx directories left by an older version, except symlinked ones,
+which need `sudo chown -RH`.
 
 ### Automated setup shell
 
