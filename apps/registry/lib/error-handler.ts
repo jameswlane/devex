@@ -91,8 +91,6 @@ const RETRYABLE_CODES = new Set([
 	"57P03",
 	"57014",
 	"DRIVER.CONNECTION_FAILED",
-	"DRIVER.NOT_CONNECTED",
-	"RUNTIME.TIMEOUT",
 ]);
 const UNAVAILABLE_CODES = new Set([
 	"42P01",
@@ -100,6 +98,8 @@ const UNAVAILABLE_CODES = new Set([
 	"28P01",
 	"28000",
 	"3D000",
+	"DRIVER.NOT_CONNECTED",
+	"RUNTIME.TRANSACTION_TIMEOUT",
 ]);
 export interface ErrorClassification {
 	status: number;

@@ -101,7 +101,7 @@ type ConfigWithExtras = {
 	description: string;
 	category: string;
 	type: string;
-	platforms: string[];
+	platforms: readonly (string | null)[] | null;
 	content: ConfigContent;
 	schema: ConfigJsonSchema | null;
 	githubPath: string | null;
@@ -133,11 +133,11 @@ type StackWithExtras = {
 	name: string;
 	description: string;
 	category: string;
-	applications: string[];
-	configs: string[];
-	plugins: string[];
-	platforms: string[];
-	desktopEnvironments: string[];
+	applications: readonly (string | null)[] | null;
+	configs: readonly (string | null)[] | null;
+	plugins: readonly (string | null)[] | null;
+	platforms: readonly (string | null)[] | null;
+	desktopEnvironments: readonly (string | null)[] | null;
 	prerequisites: StackPrerequisites;
 	githubPath: string | null;
 	downloadCount: number;
@@ -529,7 +529,7 @@ export class RegistryTransformationService {
 			description: config.description,
 			category: config.category,
 			type: config.type,
-			platforms: config.platforms,
+			platforms: stringList(config.platforms),
 			content: config.content,
 			schema: config.schema,
 			githubPath: config.githubPath,
@@ -581,11 +581,11 @@ export class RegistryTransformationService {
 			name: stack.name,
 			description: stack.description,
 			category: stack.category,
-			applications: stack.applications,
-			configs: stack.configs,
-			plugins: stack.plugins,
-			platforms: stack.platforms,
-			desktopEnvironments: stack.desktopEnvironments,
+			applications: stringList(stack.applications),
+			configs: stringList(stack.configs),
+			plugins: stringList(stack.plugins),
+			platforms: stringList(stack.platforms),
+			desktopEnvironments: stringList(stack.desktopEnvironments),
 			prerequisites: stack.prerequisites,
 			githubPath: stack.githubPath,
 			downloadCount: stack.downloadCount,

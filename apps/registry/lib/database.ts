@@ -7,6 +7,10 @@ import contractJson from "../prisma/contract/contract.json";
 import { logger } from "./logger";
 import { createDatabasePool } from "./prisma-connection";
 
+// Pooled connections have no statement_timeout, so this is the only limit on
+// how long a transaction can hold its locks there.
+const TRANSACTION_TIMEOUT_MS = 5000;
+
 const contract = contractFromJson<Contract>(contractJson);
 
 export type Plugin = Scalars<Models.public_Plugin>;
@@ -23,7 +27,12 @@ export function createDatabase(
 	pool.on("error", (error) =>
 		logger.error("Idle database connection failed", {}, error),
 	);
-	const client = postgres({ contract, pg: pool, middleware });
+	const client = postgres({
+		contract,
+		pg: pool,
+		middleware,
+		transactionOptions: { timeout: TRANSACTION_TIMEOUT_MS },
+	});
 	let closing: Promise<void> | undefined;
 	return {
 		client,

@@ -13,6 +13,7 @@ import {
 	createOptimizedResponse,
 	ResponseType,
 } from "@/lib/response-optimization";
+import { stringList } from "@/lib/string-list";
 import type { PlatformBinary } from "@/lib/types/registry";
 
 function pluginDistributions(supports: unknown): string[] {
@@ -164,7 +165,7 @@ export async function GET(request: Request) {
 					version: plugin.version,
 					priority: plugin.priority,
 					status: plugin.status,
-					platforms: plugin.platforms,
+					platforms: stringList(plugin.platforms),
 					binaries: binariesArray,
 					dependencies,
 					conflicts: includeConflicts ? conflicts : undefined,

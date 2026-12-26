@@ -1,11 +1,6 @@
 import { pingDatabase } from "./database";
 import { createApiError, logger } from "./logger";
-import {
-	connectPrisma,
-	disconnectPrisma,
-	executeWithRetry,
-	prisma,
-} from "./prisma";
+import { disconnectPrisma, executeWithRetry, prisma } from "./prisma";
 import { checkRedisHealth, type RedisBackend } from "./redis";
 
 // Database health monitoring and connection management
@@ -221,13 +216,8 @@ export class DatabaseRecovery {
 	// Attempt to recover from connection issues using enhanced connection management
 	static async attemptRecovery(): Promise<boolean> {
 		try {
-			// Disconnect using enhanced connection management
-			await disconnectPrisma();
-
-			// Reconnect using enhanced connection management with retry logic
-			await connectPrisma();
-
-			// Test new connection with retry logic
+			// The pool replaces broken connections on its own, so recovery only
+			// has to wait for a query to succeed.
 			await executeWithRetry(async () => {
 				await pingDatabase(prisma);
 			}, "recovery_test");

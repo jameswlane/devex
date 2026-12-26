@@ -110,9 +110,9 @@ describe("PostgreSQL pool options", () => {
 		);
 	});
 
-	it("keeps pool and schema settings when using PostgreSQL", () => {
+	it("keeps pool settings when using PostgreSQL", () => {
 		const url =
-			"postgresql://localhost/registry?connection_limit=12&pool_timeout=7&statement_timeout=1500&schema=custom";
+			"postgresql://localhost/registry?connection_limit=12&pool_timeout=7&statement_timeout=1500";
 		const options = createDatabasePool(url);
 		expect(options.options.connectionString).toBe(url);
 		expect(Pool).toHaveBeenCalledWith({

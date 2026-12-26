@@ -55,7 +55,8 @@ describe("GET /api/v1/plugins/[id]/versions/latest with plugin_versions missing"
 		setNodeEnv("production");
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await pg.exec("ALTER TABLE missing_versions RENAME TO plugin_versions");
 		vi.restoreAllMocks();
 		setNodeEnv(originalNodeEnv ?? "test");
 	});

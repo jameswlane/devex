@@ -125,6 +125,7 @@ describe("error classification and responses", () => {
 			["57P02", 503, "SERVICE_UNAVAILABLE"],
 			["08006", 503, "SERVICE_UNAVAILABLE"],
 			["DRIVER.NOT_CONNECTED", 503, "SERVICE_UNAVAILABLE"],
+			["RUNTIME.TRANSACTION_TIMEOUT", 503, "SERVICE_UNAVAILABLE"],
 			["08000", 503, "SERVICE_UNAVAILABLE"],
 			["42601", 500, "INTERNAL_ERROR"],
 			["XX000", 500, "INTERNAL_ERROR"],
@@ -223,7 +224,6 @@ describe("error classification and responses", () => {
 			"40P01",
 			"57P03",
 			"08003",
-			"DRIVER.NOT_CONNECTED",
 		])("retries transient code %s", (code) => {
 			expect(isRetryableDatabaseError(knownError(code))).toBe(true);
 		});

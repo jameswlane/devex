@@ -9,23 +9,21 @@ import {
 	vi,
 } from "vitest";
 import { connectionError, url } from "@/__tests__/database";
-import { pingDatabase } from "@/lib/database";
+import { createDatabase, pingDatabase } from "@/lib/database";
 import { createMonitoredPrismaClient } from "@/lib/database-monitoring";
 
-const real =
-	await vi.importActual<typeof import("@/lib/prisma")>("@/lib/prisma");
-const { checkDatabaseHealth, poolManager } = real;
+let real: typeof import("@/lib/prisma");
 beforeAll(async () => {
+	// The client reads its URL on import.
 	process.env.DATABASE_URL = url;
-	await real.disconnectPrisma();
-	await real.connectPrisma();
+	real = await vi.importActual("@/lib/prisma");
 });
 afterAll(() => real.disconnectPrisma());
 
 describe("checkDatabaseHealth", () => {
 	beforeEach(() => {
 		vi.restoreAllMocks();
-		poolManager.stop();
+		real.poolManager.stop();
 	});
 
 	it("only retries transient SQL failures, even from another runtime bundle", async () => {
@@ -45,15 +43,13 @@ describe("checkDatabaseHealth", () => {
 		});
 		expect(operation).toHaveBeenCalledTimes(2);
 	});
-	it("ends the supplied pool once and reconnects with a working client", async () => {
+	it("ends the supplied pool once when closed twice", async () => {
 		const end = vi.spyOn(Pool.prototype, "end");
-		const initial = real.prisma;
-		await real.disconnectPrisma();
-		await real.disconnectPrisma();
+		const { client, close } = createDatabase(url);
+		await pingDatabase(client);
+		await close();
+		await close();
 		expect(end).toHaveBeenCalledTimes(1);
-		await real.connectPrisma();
-		expect(real.prisma).not.toBe(initial);
-		expect((await checkDatabaseHealth()).status).toBe("healthy");
 	});
 	it("records SQL statement activity on a monitored client", async () => {
 		const monitored = createMonitoredPrismaClient(url);
@@ -68,7 +64,7 @@ describe("checkDatabaseHealth", () => {
 		}
 	});
 	it("reports only measured values, with no placeholder pool metrics", async () => {
-		const health = await checkDatabaseHealth();
+		const health = await real.checkDatabaseHealth();
 
 		expect(Object.keys(health).sort()).toEqual(["latency", "status"]);
 		expect(health.status).toBe("healthy");
@@ -80,7 +76,7 @@ describe("checkDatabaseHealth", () => {
 			throw connectionError();
 		});
 
-		await expect(checkDatabaseHealth()).resolves.toEqual({
+		await expect(real.checkDatabaseHealth()).resolves.toEqual({
 			status: "unhealthy",
 			error: "connection refused",
 		});

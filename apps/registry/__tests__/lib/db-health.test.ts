@@ -9,7 +9,7 @@ const redisHealth = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/redis", () => ({ checkRedisHealth: redisHealth }));
 
-import { DatabaseHealthMonitor } from "@/lib/db-health";
+import { DatabaseHealthMonitor, DatabaseRecovery } from "@/lib/db-health";
 
 describe("DatabaseHealthMonitor", () => {
 	beforeEach(() => {
@@ -53,5 +53,12 @@ describe("DatabaseHealthMonitor", () => {
 
 		expect(health.status).toBe("degraded");
 		expect(health.redis?.backend).toBe("memory");
+	});
+});
+
+describe("DatabaseRecovery", () => {
+	it("recovers without closing the client other server bundles use", async () => {
+		// The mocked module has no disconnectPrisma, so closing it would fail here.
+		await expect(DatabaseRecovery.attemptRecovery()).resolves.toBe(true);
 	});
 });

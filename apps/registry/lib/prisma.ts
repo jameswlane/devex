@@ -111,16 +111,6 @@ function enhanceDatabaseUrlWithPooling(originalUrl: string): string {
 			params.set("statement_timeout", "10000"); // 10 seconds
 		}
 
-		// Enable connection pooling mode for better performance
-		if (!params.has("pgbouncer") && url.hostname.includes("pooler")) {
-			params.set("pgbouncer", "true");
-		}
-
-		// Set schema for multi-tenant environments
-		if (!params.has("schema")) {
-			params.set("schema", "public");
-		}
-
 		return url.toString();
 	} catch (error) {
 		logger.warn("Failed to enhance database URL with pooling parameters", {
@@ -200,7 +190,7 @@ const shared = globalThis as typeof globalThis & {
 	registryDatabase?: ReturnType<typeof openDatabase>;
 };
 shared.registryDatabase ??= openDatabase();
-export let prisma = shared.registryDatabase.client;
+export const prisma = shared.registryDatabase.client;
 
 // Export additional utilities
 export {
@@ -226,9 +216,6 @@ export async function connectPrisma(): Promise<void> {
 			logger.info("Attempting to connect to database", {
 				attempt: connectionAttempts,
 			});
-			// A closed client cannot reconnect.
-			shared.registryDatabase ??= openDatabase();
-			prisma = shared.registryDatabase.client;
 			await pingDatabase(prisma);
 			logger.info("Database connected successfully");
 			isConnected = true;
@@ -259,14 +246,12 @@ export async function warmupPrisma(): Promise<void> {
 	}
 }
 
-// Disconnect gracefully
+// Close the client for good. Only for process shutdown: a closed client cannot
+// reconnect, and every server bundle holds a reference to this one.
 export async function disconnectPrisma(): Promise<void> {
-	const database = shared.registryDatabase;
-	if (!database) return;
-	shared.registryDatabase = undefined;
 	isConnected = false;
 	try {
-		await database.close();
+		await shared.registryDatabase?.close();
 		logger.info("Database disconnected successfully");
 	} catch (error) {
 		logger.error(
