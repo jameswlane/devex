@@ -569,7 +569,7 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 - `DEVEX_LOG_LEVEL` - Set log level (`debug`, `info`, `warn`, `error`)
 - `DEVEX_VERBOSE` - Enable debug logging unless a log level is configured (`DEVEX_DEBUG` and `DEBUG` are lower-priority aliases)
 - `DEVEX_QUIET` - Suppress routine logs and notifications
-- `DEVEX_DRY_RUN` - Show what would be done without executing. Not every command reads it; pass `--dry-run` when you need a preview
+- `DEVEX_DRY_RUN` - Show what would be done without executing in commands that support `--dry-run`
 - `DEVEX_NONINTERACTIVE` - Run without interactive prompts (`DEVEX_NON_INTERACTIVE` also accepted)
 - `DEVEX_OFFLINE` - Use installed plugins and cached pinned installation artifacts only
 - `DEVEX_NO_CACHE` - Bypass installation artifact and validation caches

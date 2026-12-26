@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
@@ -387,4 +389,211 @@ var _ = Describe("Mutation-free command previews", func() {
 		Expect(record).NotTo(BeAnExistingFile())
 		Expect(out.String()).NotTo(ContainSubstring("Would reinstall"))
 	})
+})
+
+func captureStdout(fn func() error) (string, error) {
+	orig := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		return "", err
+	}
+	os.Stdout = w
+	runErr := fn()
+	_ = w.Close()
+	os.Stdout = orig
+	data, readErr := io.ReadAll(r)
+	_ = r.Close()
+	if runErr != nil {
+		return string(data), runErr
+	}
+	return string(data), readErr
+}
+
+var _ = Describe("DEVEX_DRY_RUN and config dry-run propagation", func() {
+	var (
+		home     string
+		settings config.CrossPlatformSettings
+		out      bytes.Buffer
+		errOut   bytes.Buffer
+	)
+
+	const existingAppYAML = `name: existing-app
+description: Existing test app
+category: development
+install:
+  - provider: apt
+    platforms:
+      - linux
+    apt:
+      packages:
+        - existing-app
+`
+
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		for _, key := range []string{"DEVEX_DRY_RUN", "DEVEX_CONFIG", "DEVEX_TEAM_CONFIG_DIR", "DEVEX_ADD_DRY_RUN"} {
+			GinkgoT().Setenv(key, "")
+			Expect(os.Unsetenv(key)).To(Succeed())
+		}
+		settings = config.CrossPlatformSettings{
+			HomeDir: home,
+			ApplicationOverrides: []types.CrossPlatformApp{{
+				Name:        "sample-app",
+				Description: "Sample test app",
+				Category:    "development",
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"packages": []string{"sample-app"}},
+				}},
+			}},
+		}
+		existingPath := filepath.Join(settings.GetConfigDir(), "applications", "development", "existing-app.yaml")
+		Expect(os.MkdirAll(filepath.Dir(existingPath), 0o700)).To(Succeed())
+		Expect(os.WriteFile(existingPath, []byte(existingAppYAML), 0o600)).To(Succeed())
+		out.Reset()
+		errOut.Reset()
+	})
+
+	execute := func(args ...string) error {
+		out.Reset()
+		errOut.Reset()
+		cmd := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+
+	It("previews add without modifying config files when DEVEX_DRY_RUN=true", func() {
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+		before := snapshotPreviewHome(settings.GetConfigDir())
+
+		Expect(execute("add", "sample-app", "--yes")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Would add: sample-app"))
+		Expect(errOut.String()).To(ContainSubstring("Configuration preview: add sample-app"))
+		Expect(snapshotPreviewHome(settings.GetConfigDir())).To(Equal(before))
+	})
+
+	It("previews remove without modifying config files when DEVEX_DRY_RUN=true", func() {
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+		before := snapshotPreviewHome(settings.GetConfigDir())
+
+		stdout, err := captureStdout(func() error {
+			return execute("remove", "existing-app")
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stdout).To(ContainSubstring("Would remove application 'existing-app'"))
+		Expect(snapshotPreviewHome(settings.GetConfigDir())).To(Equal(before))
+	})
+
+	It("previews add and remove when dry-run: true is set in config.yaml", func() {
+		cfgPath := filepath.Join(devexpaths.ForHome(home).Config, "config.yaml")
+		Expect(os.MkdirAll(filepath.Dir(cfgPath), 0o700)).To(Succeed())
+		Expect(os.WriteFile(cfgPath, []byte("dry-run: true\n"), 0o600)).To(Succeed())
+		before := snapshotPreviewHome(settings.GetConfigDir())
+
+		Expect(execute("add", "sample-app", "--yes")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Would add: sample-app"))
+		Expect(snapshotPreviewHome(settings.GetConfigDir())).To(Equal(before))
+
+		stdout, err := captureStdout(func() error {
+			return execute("remove", "existing-app")
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stdout).To(ContainSubstring("Would remove application 'existing-app'"))
+		Expect(snapshotPreviewHome(settings.GetConfigDir())).To(Equal(before))
+	})
+
+	It("applies add and remove when --dry-run=false overrides DEVEX_DRY_RUN=true", func() {
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+
+		Expect(execute("add", "sample-app", "--yes", "--dry-run=false")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Added: sample-app"))
+		addedPath := filepath.Join(settings.GetConfigDir(), "applications", "development", "sample-app.yaml")
+		Expect(addedPath).To(BeAnExistingFile())
+
+		stdout, err := captureStdout(func() error {
+			return execute("remove", "existing-app", "--no-backup", "--offline", "--dry-run=false")
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stdout).To(ContainSubstring("Successfully removed 'existing-app'"))
+		existingPath := filepath.Join(settings.GetConfigDir(), "applications", "development", "existing-app.yaml")
+		Expect(existingPath).NotTo(BeAnExistingFile())
+	})
+
+	It("writes nothing on devcontainer generate when DEVEX_DRY_RUN=true", func() {
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+		projectDir := GinkgoT().TempDir()
+		before := snapshotPreviewHome(projectDir)
+
+		Expect(execute("devcontainer", "generate", "--dir", projectDir, "--apps", "sample-app")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Would write"))
+		Expect(snapshotPreviewHome(projectDir)).To(Equal(before))
+	})
+
+	DescribeTable("propagates DEVEX_DRY_RUN=true to every affected command's dry-run flag without marking it Changed",
+		func(cmdPath []string, extraArgs []string) {
+			GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+
+			root := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
+			target, _, err := root.Find(cmdPath)
+			Expect(err).NotTo(HaveOccurred())
+
+			var gotValue string
+			var gotChanged bool
+			target.Args = cobra.ArbitraryArgs
+			target.RunE = func(cmd *cobra.Command, _ []string) error {
+				flag := cmd.Flags().Lookup("dry-run")
+				Expect(flag).NotTo(BeNil())
+				gotValue = flag.Value.String()
+				gotChanged = flag.Changed
+				return nil
+			}
+			root.SetOut(&out)
+			root.SetErr(&errOut)
+			root.SetArgs(append(append([]string{}, cmdPath...), extraArgs...))
+			Expect(root.Execute()).To(Succeed())
+			Expect(gotValue).To(Equal("true"))
+			Expect(gotChanged).To(BeFalse())
+
+			// Explicit --dry-run=false must still override DEVEX_DRY_RUN=true.
+			viper.Reset()
+			rootOverride := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
+			targetOverride, _, err := rootOverride.Find(cmdPath)
+			Expect(err).NotTo(HaveOccurred())
+			targetOverride.Args = cobra.ArbitraryArgs
+			targetOverride.RunE = func(cmd *cobra.Command, _ []string) error {
+				flag := cmd.Flags().Lookup("dry-run")
+				Expect(flag).NotTo(BeNil())
+				gotValue = flag.Value.String()
+				gotChanged = flag.Changed
+				return nil
+			}
+			rootOverride.SetOut(&out)
+			rootOverride.SetErr(&errOut)
+			overrideArgs := append(append([]string{}, cmdPath...), extraArgs...)
+			overrideArgs = append(overrideArgs, "--offline", "--dry-run=false")
+			rootOverride.SetArgs(overrideArgs)
+			Expect(rootOverride.Execute()).To(Succeed())
+			Expect(gotValue).To(Equal("false"))
+			Expect(gotChanged).To(BeTrue())
+		},
+		Entry("add", []string{"add"}, nil),
+		Entry("add --custom", []string{"add"}, []string{"--custom"}),
+		Entry("remove", []string{"remove"}, nil),
+		Entry("remove --template", []string{"remove"}, []string{"--template", "demo"}),
+		Entry("cache cleanup", []string{"cache", "cleanup"}, nil),
+		Entry("detect apply", []string{"detect", "apply"}, nil),
+		Entry("devcontainer generate", []string{"devcontainer", "generate"}, nil),
+		Entry("dotfiles sync", []string{"dotfiles", "sync"}, nil),
+		Entry("dotfiles rollback", []string{"dotfiles", "rollback"}, nil),
+		Entry("agent install-skill", []string{"agent", "install-skill"}, nil),
+		Entry("agent skills add", []string{"agent", "skills", "add"}, nil),
+		Entry("agent skills update", []string{"agent", "skills", "update"}, nil),
+		Entry("agent skills remove", []string{"agent", "skills", "remove"}, nil),
+	)
 })
