@@ -1,6 +1,12 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { CardSkeleton } from "@/components/loading-spinner";
+import {
+	applicationPlatform,
+	applicationSearch,
+	equals,
+	flagDescending,
+} from "@/lib/query-filters";
 import { ApplicationsClient } from "./applications-client";
 
 // Moved interfaces to shared types file for reuse
@@ -53,7 +59,6 @@ import {
 	matchFilterValue,
 } from "@/lib/filter-values";
 import { prisma } from "@/lib/prisma";
-import { createPaginatedResponse } from "@/lib/response-optimization";
 import { transformationService } from "@/lib/transformation-service";
 import type { ApplicationResponse } from "@/lib/types/registry";
 import {
@@ -61,7 +66,6 @@ import {
 	validatePlatform,
 	validateSearchQuery,
 } from "@/lib/validation";
-import type { Prisma } from "../../generated/prisma/client";
 
 // Server-side data fetching function - calls database directly instead of HTTP
 async function fetchApplications(
@@ -81,47 +85,24 @@ async function fetchApplications(
 	const { page, limit } = paginationResult.data!;
 	const offset = (page - 1) * limit;
 
-	// Build where clause
-	const where: Prisma.ApplicationWhereInput = {};
-
-	if (category) {
-		where.category = { equals: category, mode: "insensitive" };
-	} else if (rawCategory) {
-		// An unknown category matches nothing instead of being dropped
-		where.id = { in: [] };
-	}
-
-	if (platform) {
-		switch (platform) {
-			case "linux":
-				where.supportsLinux = true;
-				break;
-			case "macos":
-				where.supportsMacOS = true;
-				break;
-			case "windows":
-				where.supportsWindows = true;
-				break;
-		}
-	}
-
-	if (search) {
-		where.OR = [
-			{ name: { contains: search, mode: "insensitive" } },
-			{ description: { contains: search, mode: "insensitive" } },
-			{ tags: { has: search } },
-		];
-	}
-
-	// Execute database queries
-	const [applications, totalCount] = await Promise.all([
-		prisma.application.findMany({
-			where,
-			orderBy: [{ default: "desc" }, { official: "desc" }, { name: "asc" }],
-			take: limit,
-			skip: offset,
-		}),
-		prisma.application.count({ where }),
+	const query = prisma.orm.public.Application.with(
+		(q) =>
+			category && q.where((p, { fns }) => equals(fns, p.category, category)),
+	)
+		.with((q) => !category && !!rawCategory && q.where((p) => p.id.in([])))
+		.with((q) => platform && q.where(applicationPlatform(platform)))
+		.with((q) => search && q.where(applicationSearch(search)));
+	const [applications, { totalCount }] = await Promise.all([
+		query
+			.orderBy([
+				flagDescending("default"),
+				flagDescending("official"),
+				(a) => a.name.asc(),
+			])
+			.offset(offset)
+			.limit(limit)
+			.all(),
+		query.aggregate((a) => ({ totalCount: a.count() })),
 	]);
 
 	// Transform applications to match the expected format for transformation service

@@ -1,7 +1,11 @@
 import type { NextRequest, NextResponse } from "next/server";
 import { ADMIN_API_KEY_ENV, withApiKey } from "@/lib/auth/require-api-key";
 import { invalidateOnDataChange } from "@/lib/cache-invalidation";
-import { safeDatabase, withErrorHandling } from "@/lib/error-handler";
+import {
+	missingMutationResponse,
+	safeDatabase,
+	withErrorHandling,
+} from "@/lib/error-handler";
 import { createApiError, logger } from "@/lib/logger";
 import { findPluginByNameOrShortName } from "@/lib/plugins/find-plugin";
 import { prisma } from "@/lib/prisma";
@@ -10,7 +14,6 @@ import {
 	ResponseType,
 } from "@/lib/response-optimization";
 import { compareVersions } from "@/lib/version-compare";
-import type { Prisma } from "../../../../../generated/prisma/client";
 
 // GET /api/v1/plugins/[id] - Get a specific plugin by name
 async function handleGetPlugin(
@@ -56,10 +59,13 @@ async function handleGetPlugin(
 	try {
 		versions = await safeDatabase(
 			() =>
-				prisma.pluginVersion.findMany({
-					where: { pluginId: plugin.id, prerelease: false },
-					select: { version: true, prerelease: true, publishedAt: true },
-				}),
+				prisma.orm.public.PluginVersion.where({
+					pluginId: plugin.id,
+					prerelease: false,
+				})
+					.select("version", "prerelease", "publishedAt")
+					.all()
+					.toArray(),
 			{
 				operation: "fetch-plugin-version-summary",
 				resource: "pluginVersion",
@@ -101,7 +107,7 @@ async function handleUpdatePlugin(
 	const body = await request.json();
 
 	// Validate and sanitize input
-	const updateData: Prisma.PluginUpdateInput = {
+	const updateData = {
 		...(body.description && { description: body.description }),
 		...(body.type && { type: body.type }),
 		...(body.priority !== undefined && { priority: body.priority }),
@@ -113,10 +119,10 @@ async function handleUpdatePlugin(
 	const plugin = await safeDatabase(
 		async () => {
 			// Update the plugin by name
-			const updated = await prisma.plugin.update({
-				where: { name: pluginName },
-				data: updateData,
-			});
+			const updated = await prisma.orm.public.Plugin.where({
+				name: pluginName,
+			}).updateFirst(updateData);
+			if (!updated) return null;
 
 			// Invalidate caches after successful update
 			await invalidateOnDataChange("update", "plugin", updated.id);
@@ -131,7 +137,7 @@ async function handleUpdatePlugin(
 	);
 
 	if (!plugin) {
-		return createApiError("Plugin not found", 404);
+		return missingMutationResponse(request, "update-plugin");
 	}
 
 	return createOptimizedResponse(plugin, {
@@ -157,9 +163,10 @@ async function handleDeletePlugin(
 	const result = await safeDatabase(
 		async () => {
 			// Delete the plugin by name
-			const deleted = await prisma.plugin.delete({
-				where: { name: pluginName },
-			});
+			const deleted = await prisma.orm.public.Plugin.where({
+				name: pluginName,
+			}).deleteFirst();
+			if (!deleted) return null;
 
 			// Invalidate caches after successful deletion
 			await invalidateOnDataChange("delete", "plugin", deleted.id);
@@ -174,7 +181,7 @@ async function handleDeletePlugin(
 	);
 
 	if (!result) {
-		return createApiError("Plugin not found", 404);
+		return missingMutationResponse(request, "delete-plugin");
 	}
 
 	return createOptimizedResponse(

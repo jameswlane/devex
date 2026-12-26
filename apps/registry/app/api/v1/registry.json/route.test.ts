@@ -1,3 +1,10 @@
+import {
+	beforeStatement,
+	connectionError,
+	db,
+	pg,
+	statements,
+} from "@/__tests__/database";
 /**
  * @vitest-environment node
  */
@@ -5,27 +12,22 @@
 import { NextRequest } from "next/server";
 import {
 	afterEach,
+	beforeAll,
 	beforeEach,
 	describe,
 	expect,
 	it,
-	type Mock,
 	vi,
 } from "vitest";
 import { GET } from "./route";
 
-// Mock Prisma
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		plugin: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-		},
-		pluginVersion: {
-			findMany: vi.fn().mockResolvedValue([]),
-		},
-	},
-}));
+// Legacy rows may have neither a version nor binary metadata. Reproduce
+// those rows only in this file's database, which has no other consumers.
+beforeAll(async () => {
+	await pg.exec(`ALTER TABLE plugins
+ ALTER COLUMN version DROP NOT NULL, ALTER COLUMN version DROP DEFAULT,
+ ALTER COLUMN binaries DROP NOT NULL, ALTER COLUMN binaries DROP DEFAULT`);
+});
 
 // Mock logger to suppress console output during tests
 vi.mock("@/lib/logger", () => ({
@@ -57,9 +59,6 @@ vi.mock("@/lib/config", async (importOriginal) => ({
 	},
 }));
 
-// Get the mocked prisma instance
-const { prisma } = (await import("@/lib/prisma")) as any;
-
 describe("/api/v1/registry.json", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -80,12 +79,10 @@ describe("/api/v1/registry.json", () => {
 				status: "active",
 				priority: 10,
 				supports: {},
-				binaries: null,
 			},
 		];
 
-		(prisma.plugin.findMany as Mock).mockResolvedValue(mockPlugins);
-		(prisma.plugin.count as Mock).mockResolvedValue(mockPlugins.length);
+		await db.orm.public.Plugin.createAll(mockPlugins);
 
 		const request = new NextRequest(
 			"https://registry.devex.sh/api/v1/registry.json",
@@ -101,7 +98,7 @@ describe("/api/v1/registry.json", () => {
 	});
 
 	it("restores the registry version and per-plugin fields (#512)", async () => {
-		(prisma.plugin.findMany as Mock).mockResolvedValue([
+		await db.orm.public.Plugin.createAll([
 			{
 				id: "test-plugin-1",
 				name: "tool-shell",
@@ -114,7 +111,6 @@ describe("/api/v1/registry.json", () => {
 				status: "active",
 				priority: 7,
 				supports: { setup: true, switch: true },
-				binaries: null,
 				dependencies: [],
 				conflicts: [],
 			},
@@ -124,18 +120,15 @@ describe("/api/v1/registry.json", () => {
 				type: "tool",
 				description: "Git plugin",
 				platforms: ["linux"],
-				version: null,
 				githubPath: "packages/tool-git",
 				githubUrl: "https://github.com/jameswlane/devex",
 				status: "active",
 				priority: 5,
 				supports: {},
-				binaries: null,
 				dependencies: [],
 				conflicts: [],
 			},
 		]);
-		(prisma.plugin.count as Mock).mockResolvedValue(2);
 
 		const response = await GET(
 			new NextRequest("https://registry.devex.sh/api/v1/registry.json"),
@@ -154,7 +147,7 @@ describe("/api/v1/registry.json", () => {
 	});
 
 	it("reports the recorded release tag over the fallback (#512)", async () => {
-		(prisma.plugin.findMany as Mock).mockResolvedValue([
+		await db.orm.public.Plugin.createAll([
 			{
 				id: "test-plugin-1",
 				name: "tool-shell",
@@ -166,13 +159,12 @@ describe("/api/v1/registry.json", () => {
 				status: "active",
 				priority: 7,
 				supports: {},
-				binaries: null,
 				dependencies: [],
 				conflicts: [],
 			},
 		]);
-		(prisma.plugin.count as Mock).mockResolvedValue(1);
-		(prisma.pluginVersion.findMany as Mock).mockResolvedValueOnce([
+
+		await db.orm.public.PluginVersion.createAll([
 			{ pluginId: "test-plugin-1", version: "0.2.4", tag: "recorded-tag" },
 		]);
 
@@ -185,13 +177,9 @@ describe("/api/v1/registry.json", () => {
 	});
 
 	it("should handle database errors gracefully", async () => {
-		(prisma.plugin.findMany as Mock).mockRejectedValue(
-			new Error("Database error"),
-		);
-		(prisma.plugin.count as Mock).mockRejectedValue(
-			new Error("Database error"),
-		);
-
+		beforeStatement.mockImplementation(() => {
+			throw connectionError();
+		});
 		const request = new NextRequest(
 			"https://registry.devex.sh/api/v1/registry.json",
 		);
@@ -213,7 +201,6 @@ describe("/api/v1/registry.json", () => {
 				status: "active",
 				priority: 10,
 				supports: {},
-				binaries: null,
 			},
 			{
 				id: "test-plugin-2",
@@ -226,12 +213,10 @@ describe("/api/v1/registry.json", () => {
 				status: "active",
 				priority: 10,
 				supports: {},
-				binaries: null,
 			},
 		];
 
-		(prisma.plugin.findMany as Mock).mockResolvedValue(mockPlugins);
-		(prisma.plugin.count as Mock).mockResolvedValue(mockPlugins.length);
+		await db.orm.public.Plugin.createAll(mockPlugins);
 
 		const request = new NextRequest(
 			"https://registry.devex.sh/api/v1/registry.json",
@@ -248,9 +233,6 @@ describe("/api/v1/registry.json", () => {
 	});
 
 	it("should include proper cache headers", async () => {
-		(prisma.plugin.findMany as Mock).mockResolvedValue([]);
-		(prisma.plugin.count as Mock).mockResolvedValue(0);
-
 		const request = new NextRequest(
 			"https://registry.devex.sh/api/v1/registry.json",
 		);
@@ -276,7 +258,7 @@ describe("extractPluginNameFromPath", () => {
 
 	it("should handle null githubPath and fall back to plugin name", async () => {
 		// Test that null githubPath uses the short name as fallback
-		(prisma.plugin.findMany as Mock).mockResolvedValue([
+		await db.orm.public.Plugin.createAll([
 			{
 				id: "test-plugin-1",
 				name: "apt",
@@ -288,10 +270,8 @@ describe("extractPluginNameFromPath", () => {
 				status: "active",
 				priority: 10,
 				supports: {},
-				binaries: null,
 			},
 		]);
-		(prisma.plugin.count as Mock).mockResolvedValue(1);
 
 		const request = new NextRequest(
 			"https://registry.devex.sh/api/v1/registry.json",
@@ -306,7 +286,7 @@ describe("extractPluginNameFromPath", () => {
 	});
 
 	it("should extract name from valid githubPath", async () => {
-		(prisma.plugin.findMany as Mock).mockResolvedValue([
+		await db.orm.public.Plugin.createAll([
 			{
 				id: "extract-path-test-plugin",
 				name: "test",
@@ -319,10 +299,8 @@ describe("extractPluginNameFromPath", () => {
 				status: "active",
 				priority: 10,
 				supports: {},
-				binaries: null,
 			},
 		]);
-		(prisma.plugin.count as Mock).mockResolvedValue(1);
 
 		const request = new NextRequest(
 			`https://registry.devex.sh/api/v1/registry.json?test=extract-path&t=${Date.now()}`,
@@ -359,12 +337,10 @@ describe("version handling", () => {
 				status: "active",
 				priority: 10,
 				supports: {},
-				binaries: null,
 			},
 		];
 
-		(prisma.plugin.findMany as Mock).mockResolvedValue(mockPlugins);
-		(prisma.plugin.count as Mock).mockResolvedValue(mockPlugins.length);
+		await db.orm.public.Plugin.createAll(mockPlugins);
 
 		const request = new NextRequest(
 			`https://registry.devex.sh/api/v1/registry.json?test=version-extract&t=${Date.now()}`,
@@ -386,19 +362,19 @@ describe("version handling", () => {
 				type: "package-manager",
 				description: "APT package manager",
 				platforms: ["linux"],
-				version: null,
 				githubPath: "packages/package-manager-apt",
 				githubUrl: "https://github.com/jameswlane/devex",
 				status: "active",
 				priority: 10,
 				supports: {},
-				binaries: null,
 			},
 		];
 
-		(prisma.plugin.findMany as Mock).mockResolvedValue(mockPlugins);
-		(prisma.plugin.count as Mock).mockResolvedValue(mockPlugins.length);
+		await db.orm.public.Plugin.createAll(mockPlugins);
 
+		expect(
+			await db.orm.public.Plugin.where({ id: "latest-test-plugin-1" }).first(),
+		).toMatchObject({ version: null, binaries: null });
 		const request = new NextRequest(
 			`https://registry.devex.sh/api/v1/registry.json?test=latest-version&t=${Date.now()}`,
 		);
@@ -433,7 +409,6 @@ describe("version handling", () => {
 			expect.objectContaining({ issues: expect.any(Array) }),
 			"/api/v1/registry.json",
 		);
-		expect(prisma.plugin.count).not.toHaveBeenCalled();
-		expect(prisma.plugin.findMany).not.toHaveBeenCalled();
+		expect(statements).toEqual([]);
 	});
 });

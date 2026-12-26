@@ -150,17 +150,17 @@ test("real web build depends on generation; catalog and generator edits invalida
 	}
 });
 
-test("registry build, dev and typecheck depend on same-package Prisma generation", () => {
+test("registry consumers use the committed contract without generating a client", () => {
 	const root = fixture();
 	for (const name of ["build", "dev", "typecheck", "test", "db:seed"]) {
 		const entry = task(root, name, "registry");
-		assert.ok(entry.dependencies.includes("@devex/registry#db:generate"), name);
+		assert.ok(!entry.dependencies.some((dep) => dep.includes("#db:")), name);
 		assert.notEqual(entry.command, "<NONEXISTENT>");
 	}
 	for (const name of ["build", "dev"]) {
 		assert.ok(
 			!task(root, name, "web").dependencies.some((dependency) =>
-				dependency.endsWith("#db:generate"),
+				dependency.includes("#db:"),
 			),
 		);
 	}
@@ -278,26 +278,21 @@ test("a generation cache hit restores the catalog without rerunning its script",
 	);
 });
 
-test("Prisma generation failures prevent registry client consumers", () => {
+test("registry consumers run independently of contract emission", () => {
 	const root = fixture();
 	script(root, "apps/registry", {
-		"db:generate": 'node -e "process.exit(9)"',
+		"db:emit": 'node -e "process.exit(9)"',
+		test: "node -e \"require('fs').writeFileSync('test-ran','yes')\"",
 		"db:seed": "node -e \"require('fs').writeFileSync('db:seed-ran','yes')\"",
 		build: "node -e \"require('fs').writeFileSync('build-ran','yes')\"",
 		dev: "node -e \"require('fs').writeFileSync('dev-ran','yes')\"",
 		typecheck: "node -e \"require('fs').writeFileSync('typecheck-ran','yes')\"",
 	});
 	for (const name of ["build", "dev", "typecheck", "test", "db:seed"]) {
-		const result = spawnSync(
-			turbo,
-			["run", name, "--filter=@devex/registry", "--daemon=false"],
-			{ cwd: root, encoding: "utf8" },
-		);
-		assert.notEqual(result.status, 0);
-		assert.match(result.stdout + result.stderr, /db:generate/);
+		run(root, [name, "--filter=@devex/registry"]);
 		assert.equal(
 			fs.existsSync(path.join(root, `apps/registry/${name}-ran`)),
-			false,
+			true,
 		);
 	}
 });
@@ -388,7 +383,6 @@ test("strict environment passes registry runtime settings and web test/dev setti
 	script(root, "apps/registry", {
 		test: check,
 		dev: check,
-		"db:generate": 'node -e ""',
 	});
 	for (const name of ["test", "dev"])
 		run(root, [name, "--filter=@devex/registry"], variables);
@@ -716,13 +710,22 @@ test("shared configuration changes route to relevant existing CI jobs", () => {
 		);
 });
 
-test("registry seeding waits for the generated client before executing", () => {
+test("registry database tasks match package scripts and seeding reads the committed contract", () => {
 	const root = fixture();
+	const read = (name) =>
+		JSON.parse(fs.readFileSync(path.join(root, "apps/registry", name)));
+	const dbTasks = (obj) =>
+		Object.keys(obj)
+			.filter((name) => name.startsWith("db:"))
+			.sort();
+	assert.deepEqual(
+		dbTasks(read("turbo.json").tasks),
+		dbTasks(read("package.json").scripts),
+	);
+	write(root, "apps/registry/prisma/contract/contract.json", "yes");
 	script(root, "apps/registry", {
-		"db:generate":
-			"node -e \"require('fs').writeFileSync('client-ready','yes')\"",
 		"db:seed":
-			"node -e \"require('assert/strict').equal(require('fs').readFileSync('client-ready','utf8'),'yes');require('fs').writeFileSync('seed-ran','yes')\"",
+			"node -e \"require('assert/strict').equal(require('fs').readFileSync('prisma/contract/contract.json','utf8'),'yes');require('fs').writeFileSync('seed-ran','yes')\"",
 	});
 	run(root, ["db:seed", "--filter=@devex/registry"]);
 	assert.equal(

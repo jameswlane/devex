@@ -1,15 +1,11 @@
 import type { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-
-// Setup all mocks before imports
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		application: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-		},
-	},
-}));
+import {
+	application,
+	clearDatabase,
+	db,
+	statements,
+} from "@/__tests__/database";
 
 vi.mock("@/lib/transformation-service", () => ({
 	transformationService: {
@@ -49,7 +45,6 @@ vi.mock("@/lib/error-handler", () => ({
 import { GET } from "@/app/api/v1/applications/route";
 
 // Get references to the mocked modules
-const { prisma: mockPrisma } = (await import("@/lib/prisma")) as unknown as any;
 const { transformationService: mockTransformationService } = (await import(
 	"@/lib/transformation-service"
 )) as unknown as any;
@@ -69,7 +64,10 @@ const createMockRequest = (params: Record<string, string> = {}) => {
 	} as NextRequest;
 };
 
-const mockApplication = {
+import type { CreateInput } from "@prisma/orm-postgres/orm-client";
+import type { Contract } from "@/prisma/contract/contract";
+
+const mockApplication: CreateInput<Contract, "Application"> = {
 	id: "app-1",
 	name: "test-app",
 	description: "Test application",
@@ -129,13 +127,27 @@ const mockFormattedApplication = {
 	githubUrl: "https://github.com/test/app",
 };
 
+const transformedNames = () =>
+	mockTransformationService.transformApplications.mock.calls[0][0].map(
+		(row: { name: string }) => row.name,
+	);
+async function seedPage(size: number) {
+	await clearDatabase();
+	await db.orm.public.Application.createAll(
+		Array.from({ length: size }, (_, i) =>
+			application(`item-${String(i).padStart(4, "0")}`),
+		),
+	);
+	mockTransformationService.transformApplications.mockImplementationOnce(
+		(rows: unknown[]) => rows,
+	);
+}
 describe("/api/v1/applications", () => {
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks();
 
-		// Setup default mock responses
-		mockPrisma.application.findMany.mockResolvedValue([mockApplication]);
-		mockPrisma.application.count.mockResolvedValue(1);
+		await db.orm.public.Application.create(mockApplication);
+		statements.length = 0;
 		mockTransformationService.transformApplications.mockResolvedValue([
 			mockFormattedApplication,
 		]);
@@ -180,7 +192,7 @@ describe("/api/v1/applications", () => {
 				success: true,
 				data: { page: 2, limit: 25 },
 			});
-			mockPrisma.application.count.mockResolvedValue(100);
+			await seedPage(100);
 
 			const req = createMockRequest({ page: "2", limit: "25" });
 			const response = await GET(req);
@@ -188,7 +200,7 @@ describe("/api/v1/applications", () => {
 
 			expect(data.pagination).toEqual({
 				total: 100,
-				count: 1,
+				count: 25,
 				limit: 25,
 				offset: 25,
 				page: 2,
@@ -197,40 +209,33 @@ describe("/api/v1/applications", () => {
 				hasPrevious: true,
 			});
 
-			// Verify correct offset calculation was used in findMany call
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					take: 25,
-					skip: 25,
-				}),
+			expect(transformedNames()).toEqual(
+				Array.from(
+					{ length: 25 },
+					(_, i) => `item-${String(i + 25).padStart(4, "0")}`,
+				),
 			);
 		});
 
 		it("should filter by category correctly", async () => {
+			await db.orm.public.Application.createAll([
+				{ ...application("other"), category: "other" },
+			]);
 			const req = createMockRequest({ category: "development" });
 			await GET(req);
 
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						category: { equals: "development", mode: "insensitive" },
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["test-app"]);
 		});
 
 		it("should match a category case-insensitively to its stored value", async () => {
+			await db.orm.public.Application.createAll([
+				{ ...application("mysql"), category: "DATABASES" },
+			]);
 			const req = createMockRequest({ category: "databases" });
 			const response = await GET(req);
 
 			expect(response.status).toBe(200);
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						category: { equals: "Databases", mode: "insensitive" },
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["mysql"]);
 		});
 
 		it("should reject an unsupported category with 400", async () => {
@@ -249,7 +254,7 @@ describe("/api/v1/applications", () => {
 				},
 				"/api/v1/applications",
 			);
-			expect(mockPrisma.application.findMany).not.toHaveBeenCalled();
+			expect(statements).toEqual([]);
 		});
 
 		it("should reject an unsupported platform with 400", async () => {
@@ -261,66 +266,71 @@ describe("/api/v1/applications", () => {
 			const response = await GET(req);
 
 			expect(response.status).toBe(400);
-			expect(mockPrisma.application.findMany).not.toHaveBeenCalled();
+			expect(statements).toEqual([]);
 		});
 
 		it("should filter by platform correctly", async () => {
+			await db.orm.public.Application.createAll([
+				{ ...application("supported"), supportsLinux: true },
+			]);
 			const req = createMockRequest({ platform: "linux" });
 			await GET(req);
 
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						supportsLinux: true,
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["supported"]);
 		});
 
 		it("should filter by macOS platform correctly", async () => {
+			await db.orm.public.Application.createAll([
+				{ ...application("supported"), supportsMacOS: true },
+			]);
 			const req = createMockRequest({ platform: "macos" });
 			await GET(req);
 
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						supportsMacOS: true,
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["supported"]);
 		});
 
 		it("should filter by Windows platform correctly", async () => {
+			await db.orm.public.Application.createAll([
+				{ ...application("supported"), supportsWindows: true },
+			]);
 			const req = createMockRequest({ platform: "windows" });
 			await GET(req);
 
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						supportsWindows: true,
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["supported"]);
 		});
 
 		it("should handle search queries correctly", async () => {
+			await db.orm.public.Application.createAll([
+				application("Test Search Name"),
+				{ ...application("tagged"), tags: ["test search"] },
+				{ ...application("description"), description: "TEST SEARCH" },
+			]);
 			const req = createMockRequest({ search: "test search" });
 			await GET(req);
 
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						OR: [
-							{ name: { contains: "test search", mode: "insensitive" } },
-							{ description: { contains: "test search", mode: "insensitive" } },
-							{ tags: { has: "test search" } },
-						],
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual([
+				"Test Search Name",
+				"description",
+				"tagged",
+			]);
 		});
 
 		it("should combine multiple filters correctly", async () => {
+			await db.orm.public.Application.createAll([
+				{ ...application("editor"), supportsLinux: true },
+				{ ...application("tagged"), tags: ["editor"], supportsLinux: true },
+				{
+					...application("another"),
+					description: "EDITOR",
+					supportsLinux: true,
+				},
+				application("editor-unsupported"),
+				{
+					...application("editor-system"),
+					category: "system",
+					supportsLinux: true,
+				},
+			]);
 			const req = createMockRequest({
 				category: "development",
 				platform: "linux",
@@ -328,19 +338,7 @@ describe("/api/v1/applications", () => {
 			});
 			await GET(req);
 
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						category: { equals: "development", mode: "insensitive" },
-						supportsLinux: true,
-						OR: [
-							{ name: { contains: "editor", mode: "insensitive" } },
-							{ description: { contains: "editor", mode: "insensitive" } },
-							{ tags: { has: "editor" } },
-						],
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["another", "editor", "tagged"]);
 		});
 
 		it("should include platform support information in response", async () => {
@@ -355,14 +353,22 @@ describe("/api/v1/applications", () => {
 		});
 
 		it("should order results correctly", async () => {
+			await db.orm.public.Application.createAll([
+				{ ...application("z-default"), default: true },
+				{ ...application("b"), official: true },
+				application("a"),
+				{ ...application("z-both"), official: true, default: true },
+			]);
 			const req = createMockRequest();
 			await GET(req);
 
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					orderBy: [{ default: "desc" }, { official: "desc" }, { name: "asc" }],
-				}),
-			);
+			expect(transformedNames()).toEqual([
+				"z-both",
+				"z-default",
+				"b",
+				"test-app",
+				"a",
+			]);
 		});
 
 		it("should include proper headers", async () => {
@@ -453,8 +459,7 @@ describe("/api/v1/applications", () => {
 		});
 
 		it("should handle empty results correctly", async () => {
-			mockPrisma.application.findMany.mockResolvedValue([]);
-			mockPrisma.application.count.mockResolvedValue(0);
+			await clearDatabase();
 			mockTransformationService.transformApplications.mockResolvedValue([]);
 
 			const req = createMockRequest();
@@ -468,7 +473,7 @@ describe("/api/v1/applications", () => {
 		});
 
 		it("should handle large result sets with proper pagination", async () => {
-			mockPrisma.application.count.mockResolvedValue(1000);
+			await seedPage(1000);
 			validatePaginationParams.mockReturnValue({
 				success: true,
 				data: { page: 5, limit: 20 },
@@ -480,7 +485,7 @@ describe("/api/v1/applications", () => {
 
 			expect(data.pagination).toEqual({
 				total: 1000,
-				count: 1,
+				count: 20,
 				limit: 20,
 				offset: 80, // (5-1) * 20
 				page: 5,
@@ -488,6 +493,12 @@ describe("/api/v1/applications", () => {
 				hasNext: true,
 				hasPrevious: true,
 			});
+			expect(transformedNames()).toEqual(
+				Array.from(
+					{ length: 20 },
+					(_, i) => `item-${String(i + 80).padStart(4, "0")}`,
+				),
+			);
 		});
 	});
 });

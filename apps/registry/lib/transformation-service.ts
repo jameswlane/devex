@@ -1,11 +1,5 @@
 import { createHash } from "node:crypto";
-import type {
-	Application,
-	Config,
-	Plugin,
-	RegistryStats,
-	Stack,
-} from "../generated/prisma/client";
+import { stringList } from "@/lib/string-list";
 import { platformDocuments } from "./application-platforms";
 import { REGISTRY_CONFIG } from "./config";
 import { logger } from "./logger";
@@ -50,7 +44,7 @@ type PluginWithExtras = {
 	priority: number;
 	status: string;
 	supports: PluginCapabilities;
-	platforms: string[];
+	platforms: readonly (string | null)[] | null;
 	version: string;
 	latestVersion: string | null;
 	binaries: any; // JSON field containing Record<string, PlatformBinary>
@@ -58,13 +52,13 @@ type PluginWithExtras = {
 	license: string | null;
 	homepage: string | null;
 	repository: string | null;
-	dependencies: string[];
-	conflicts: string[];
+	dependencies: readonly (string | null)[] | null;
+	conflicts: readonly (string | null)[] | null;
 	sdkVersion: string | null;
 	apiVersion: string | null;
-	provides: string[];
-	roles: string[];
-	requires: string[];
+	provides: readonly (string | null)[] | null;
+	roles: readonly (string | null)[] | null;
+	requires: readonly (string | null)[] | null;
 	githubUrl: string | null;
 	githubPath: string | null;
 	downloadCount: number;
@@ -81,8 +75,8 @@ type ApplicationWithSupport = {
 	category: string;
 	official: boolean;
 	default: boolean;
-	tags: string[];
-	desktopEnvironments: string[];
+	tags: readonly (string | null)[] | null;
+	desktopEnvironments: readonly (string | null)[] | null;
 	githubUrl?: string | null;
 	githubPath: string | null;
 	platforms: unknown;
@@ -107,7 +101,7 @@ type ConfigWithExtras = {
 	description: string;
 	category: string;
 	type: string;
-	platforms: string[];
+	platforms: readonly (string | null)[] | null;
 	content: ConfigContent;
 	schema: ConfigJsonSchema | null;
 	githubPath: string | null;
@@ -139,11 +133,11 @@ type StackWithExtras = {
 	name: string;
 	description: string;
 	category: string;
-	applications: string[];
-	configs: string[];
-	plugins: string[];
-	platforms: string[];
-	desktopEnvironments: string[];
+	applications: readonly (string | null)[] | null;
+	configs: readonly (string | null)[] | null;
+	plugins: readonly (string | null)[] | null;
+	platforms: readonly (string | null)[] | null;
+	desktopEnvironments: readonly (string | null)[] | null;
 	prerequisites: StackPrerequisites;
 	githubPath: string | null;
 	downloadCount: number;
@@ -386,7 +380,7 @@ export class RegistryTransformationService {
 					priority: plugin.priority,
 					status: plugin.status,
 					supports: plugin.supports as Record<string, unknown>,
-					platforms: plugin.platforms,
+					platforms: stringList(plugin.platforms),
 					tags: [],
 					version: plugin.version,
 					latestVersion: plugin.latestVersion,
@@ -394,8 +388,8 @@ export class RegistryTransformationService {
 					license: plugin.license,
 					homepage: plugin.homepage,
 					repository: plugin.repository || plugin.githubUrl,
-					dependencies: plugin.dependencies,
-					conflicts: plugin.conflicts,
+					dependencies: stringList(plugin.dependencies),
+					conflicts: stringList(plugin.conflicts),
 					binaries: plugin.binaries as Record<
 						string,
 						{ url: string; checksum: string; size: number }
@@ -478,8 +472,8 @@ export class RegistryTransformationService {
 					official: app.official,
 					default: app.default,
 					platforms: platformDocuments(app.platforms),
-					tags: app.tags,
-					desktopEnvironments: app.desktopEnvironments,
+					tags: stringList(app.tags),
+					desktopEnvironments: stringList(app.desktopEnvironments),
 					githubUrl: app.githubUrl,
 					githubPath: app.githubPath,
 				};
@@ -535,7 +529,7 @@ export class RegistryTransformationService {
 			description: config.description,
 			category: config.category,
 			type: config.type,
-			platforms: config.platforms,
+			platforms: stringList(config.platforms),
 			content: config.content,
 			schema: config.schema,
 			githubPath: config.githubPath,
@@ -587,11 +581,11 @@ export class RegistryTransformationService {
 			name: stack.name,
 			description: stack.description,
 			category: stack.category,
-			applications: stack.applications,
-			configs: stack.configs,
-			plugins: stack.plugins,
-			platforms: stack.platforms,
-			desktopEnvironments: stack.desktopEnvironments,
+			applications: stringList(stack.applications),
+			configs: stringList(stack.configs),
+			plugins: stringList(stack.plugins),
+			platforms: stringList(stack.platforms),
+			desktopEnvironments: stringList(stack.desktopEnvironments),
 			prerequisites: stack.prerequisites,
 			githubPath: stack.githubPath,
 			downloadCount: stack.downloadCount,

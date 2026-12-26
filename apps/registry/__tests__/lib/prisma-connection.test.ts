@@ -1,17 +1,11 @@
-import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-	prismaConnectionOptions,
+	createDatabasePool,
 	resolveDatabaseUrl,
 } from "../../lib/prisma-connection";
 
-vi.mock("@prisma/adapter-pg", () => ({
-	PrismaPg: vi.fn(
-		class {
-			provider = "postgres";
-		},
-	),
-}));
+vi.mock("pg", { spy: true });
 
 const URL_VARS = [
 	"DATABASE_URL_POOLED",
@@ -21,7 +15,7 @@ const URL_VARS = [
 const original = Object.fromEntries(URL_VARS.map((k) => [k, process.env[k]]));
 beforeEach(() => {
 	for (const key of URL_VARS) delete process.env[key];
-	vi.mocked(PrismaPg).mockClear();
+	vi.mocked(Pool).mockClear();
 });
 afterAll(() => {
 	for (const key of URL_VARS) {
@@ -62,18 +56,17 @@ describe("resolveDatabaseUrl", () => {
 	});
 });
 
-describe("Prisma 7 connection options", () => {
+describe("PostgreSQL pool options", () => {
 	it("never hands an Accelerate URL to Prisma", () => {
 		process.env.PRISMA_DATABASE_URL =
 			"prisma+postgres://accelerate.example/?api_key=test";
 		process.env.DATABASE_URL = "postgresql://localhost/registry";
-		const options = prismaConnectionOptions();
+		const options = createDatabasePool();
 		expect(options).not.toHaveProperty("accelerateUrl");
-		expect(PrismaPg).toHaveBeenCalledWith(
+		expect(Pool).toHaveBeenCalledWith(
 			expect.objectContaining({
 				connectionString: "postgresql://localhost/registry",
 			}),
-			{ schema: "public" },
 		);
 	});
 
@@ -85,22 +78,21 @@ describe("Prisma 7 connection options", () => {
 		"refuses to fall back to PG* defaults when only %s holds an Accelerate URL",
 		(key) => {
 			process.env[key] = "prisma+postgres://accelerate.example/?api_key=test";
-			expect(() => prismaConnectionOptions()).toThrow(/Accelerate URLs/);
-			expect(PrismaPg).not.toHaveBeenCalled();
+			expect(() => createDatabasePool()).toThrow(/Accelerate URLs/);
+			expect(Pool).not.toHaveBeenCalled();
 		},
 	);
 
 	it("drops statement_timeout for pooled hosts, which reject it at startup", () => {
 		const url =
 			"postgres://u:p@pooled.db.prisma.io:5432/postgres?sslmode=require&statement_timeout=10000";
-		prismaConnectionOptions(url);
-		expect(PrismaPg).toHaveBeenCalledWith(
+		createDatabasePool(url);
+		expect(Pool).toHaveBeenCalledWith(
 			expect.objectContaining({
 				connectionString:
 					"postgres://u:p@pooled.db.prisma.io:5432/postgres?sslmode=require",
 				statement_timeout: undefined,
 			}),
-			{ schema: "public" },
 		);
 	});
 
@@ -112,41 +104,34 @@ describe("Prisma 7 connection options", () => {
 		["the DATABASE_URL_POOLED host", "postgres://u:p@pgb.internal/postgres"],
 	])("treats %s as pooled", (_name, url) => {
 		process.env.DATABASE_URL_POOLED = "postgres://u:p@pgb.internal/postgres";
-		prismaConnectionOptions(url);
-		expect(PrismaPg).toHaveBeenCalledWith(
+		createDatabasePool(url);
+		expect(Pool).toHaveBeenCalledWith(
 			expect.objectContaining({ statement_timeout: undefined }),
-			{ schema: "public" },
 		);
 	});
 
-	it("keeps pool and schema settings when using PostgreSQL", () => {
+	it("keeps pool settings when using PostgreSQL", () => {
 		const url =
-			"postgresql://localhost/registry?connection_limit=12&pool_timeout=7&statement_timeout=1500&schema=custom";
-		const options = prismaConnectionOptions(url);
-		expect(options.adapter).toBeDefined();
-		expect(PrismaPg).toHaveBeenCalledWith(
-			{
-				connectionString: url,
-				max: 12,
-				connectionTimeoutMillis: 7000,
-				idleTimeoutMillis: 10000,
-				statement_timeout: 1500,
-			},
-			{ schema: "custom" },
-		);
+			"postgresql://localhost/registry?connection_limit=12&pool_timeout=7&statement_timeout=1500";
+		const options = createDatabasePool(url);
+		expect(options.options.connectionString).toBe(url);
+		expect(Pool).toHaveBeenCalledWith({
+			connectionString: url,
+			max: 12,
+			connectionTimeoutMillis: 7000,
+			idleTimeoutMillis: 10000,
+			statement_timeout: 1500,
+		});
 	});
 
-	it("can construct a lazy adapter without secrets for generation and builds", () => {
-		expect(prismaConnectionOptions().adapter).toBeDefined();
-		expect(PrismaPg).toHaveBeenCalledWith(
-			{
-				connectionString: undefined,
-				max: 5,
-				connectionTimeoutMillis: 5000,
-				idleTimeoutMillis: 10000,
-				statement_timeout: 10000,
-			},
-			{ schema: "public" },
-		);
+	it("can construct a lazy pool without secrets for contract emission and builds", () => {
+		expect(createDatabasePool().totalCount).toBe(0);
+		expect(Pool).toHaveBeenCalledWith({
+			connectionString: undefined,
+			max: 5,
+			connectionTimeoutMillis: 5000,
+			idleTimeoutMillis: 10000,
+			statement_timeout: 10000,
+		});
 	});
 });

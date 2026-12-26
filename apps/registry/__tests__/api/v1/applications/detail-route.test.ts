@@ -1,9 +1,6 @@
 import type { NextRequest } from "next/server";
 import { describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/prisma", () => ({
-	prisma: { application: { findUnique: vi.fn() } },
-}));
+import { application, db } from "@/__tests__/database";
 
 vi.mock("@/lib/error-handler", () => ({
 	withErrorHandling: vi.fn((handler) => handler),
@@ -22,13 +19,10 @@ vi.mock("@/lib/logger", () => ({
 
 import { GET } from "@/app/api/v1/applications/[id]/route";
 
-const { prisma } = (await import("@/lib/prisma")) as unknown as {
-	prisma: { application: { findUnique: ReturnType<typeof vi.fn> } };
-};
-
 describe("GET /api/v1/applications/[id]", () => {
 	it("serves catalog v2 install options unchanged, like the list response (#479, #857)", async () => {
-		prisma.application.findUnique.mockResolvedValue({
+		await db.orm.public.Application.create({
+			...application("test"),
 			id: "app_mysql",
 			name: "MySQL",
 			platforms: {
@@ -71,7 +65,8 @@ describe("GET /api/v1/applications/[id]", () => {
 	});
 
 	it("builds an ASCII cache tag from application.id for non-ASCII or comma names", async () => {
-		prisma.application.findUnique.mockResolvedValue({
+		await db.orm.public.Application.create({
+			...application("test"),
 			id: "clx123abc",
 			name: "東京,app",
 			platforms: {},

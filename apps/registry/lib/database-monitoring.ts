@@ -1,6 +1,6 @@
-import { PrismaClient } from "../generated/prisma/client";
+import { createDatabase, type Database, pingDatabase } from "./database";
 import { logger, logPerformance } from "./logger";
-import { prismaConnectionOptions } from "./prisma-connection";
+
 import { redis } from "./redis";
 
 // Performance metrics interface
@@ -8,7 +8,7 @@ interface QueryMetrics {
 	query: string;
 	duration: number;
 	timestamp: Date;
-	params?: any;
+	params?: unknown;
 	error?: string;
 }
 
@@ -29,77 +29,50 @@ const PERFORMANCE_THRESHOLDS = {
 	CRITICAL: 5000, // Over 5 s it is critical
 };
 
-// Extended Prisma client with monitoring
-export class MonitoredPrismaClient extends PrismaClient {
+export class MonitoredPrismaClient {
 	private metrics: QueryMetrics[] = [];
 	private readonly maxMetricsSize = 1000;
+	readonly database: ReturnType<typeof createDatabase>;
 
-	constructor(options?: ConstructorParameters<typeof PrismaClient>[0]) {
-		super({
-			...(options ?? prismaConnectionOptions()),
-			log: [
-				{
-					emit: "event",
-					level: "query",
+	constructor(connectionString?: string) {
+		const statementSql = Symbol("statement");
+		this.database = createDatabase(connectionString, [
+			{
+				name: "registry-monitor",
+				familyId: "sql",
+				async beforeEncode(plan, ctx) {
+					ctx.state(statementSql).sql = plan.sql;
 				},
-				{
-					emit: "event",
-					level: "error",
+				activityEnded: async (_, result, ctx) => {
+					if (result.kind !== "statement") return;
+					const duration = result.latencyMs;
+					const query = String(ctx.state(statementSql).sql ?? "");
+					if (result.outcome === "failed")
+						logger.error("Database statement failed", { duration });
+					// Log query performance
+					this.recordQueryMetrics({
+						query,
+						duration,
+						timestamp: new Date(),
+					});
+
+					// Alert on slow queries
+					if (duration > PERFORMANCE_THRESHOLDS.SLOW) {
+						logger.warn("Slow database query detected", {
+							query: query.substring(0, 200), // Truncate long queries
+							duration,
+							threshold: PERFORMANCE_THRESHOLDS.SLOW,
+						});
+					}
+
+					// Log performance metrics
+					logPerformance("db:query", duration, {
+						queryType: this.extractQueryType(query),
+						isSlow: duration > PERFORMANCE_THRESHOLDS.SLOW,
+					});
 				},
-				{
-					emit: "event",
-					level: "warn",
-				},
-			],
-		});
-
-		// Monitor query performance
-		this.$on("query" as never, (e: any) => {
-			const duration = e.duration;
-			const query = e.query;
-			const params = e.params;
-
-			// Log query performance
-			this.recordQueryMetrics({
-				query,
-				duration,
-				timestamp: new Date(),
-				params,
-			});
-
-			// Alert on slow queries
-			if (duration > PERFORMANCE_THRESHOLDS.SLOW) {
-				logger.warn("Slow database query detected", {
-					query: query.substring(0, 200), // Truncate long queries
-					duration,
-					threshold: PERFORMANCE_THRESHOLDS.SLOW,
-					params: params ? "[REDACTED]" : undefined,
-				});
-			}
-
-			// Log performance metrics
-			logPerformance("db:query", duration, {
-				queryType: this.extractQueryType(query),
-				isSlow: duration > PERFORMANCE_THRESHOLDS.SLOW,
-			});
-		});
-
-		// Monitor errors
-		this.$on("error" as never, (e: any) => {
-			logger.error("Database error occurred", {
-				message: e.message,
-				target: e.target,
-				timestamp: new Date().toISOString(),
-			});
-		});
-
-		// Monitor warnings
-		this.$on("warn" as never, (e: any) => {
-			logger.warn("Database warning", {
-				message: e.message,
-				timestamp: new Date().toISOString(),
-			});
-		});
+			},
+		]);
 	}
 
 	/**
@@ -225,13 +198,13 @@ export class MonitoredPrismaClient extends PrismaClient {
  * Database health check with connection pooling info
  */
 export async function checkDatabaseHealth(
-	prisma: PrismaClient,
+	prisma: Database,
 ): Promise<DatabaseHealth> {
 	const startTime = Date.now();
 
 	try {
 		// Simple health check query
-		await prisma.$queryRaw`SELECT 1`;
+		await pingDatabase(prisma);
 
 		const latency = Date.now() - startTime;
 
@@ -273,30 +246,30 @@ export async function checkDatabaseHealth(
 /**
  * Monitor the database connection pool
  */
-export async function monitorConnectionPool(prisma: PrismaClient): Promise<{
+export async function monitorConnectionPool(prisma: Database): Promise<{
 	activeConnections: number;
 	totalConnections: number;
 	waitingRequests: number;
 }> {
 	try {
-		// Get pool metrics (this is a simplified version)
-		// In production, you'd want to use Prisma metrics API
-		const result = await prisma.$queryRaw<any[]>`
-      SELECT
-        count(*) as total_connections,
-        sum(case when state = 'active' then 1 else 0 end) as active_connections,
-        sum(case when state = 'idle' then 1 else 0 end) as idle_connections
-      FROM pg_stat_activity
-      WHERE datname = current_database()
-    `;
-
-		if (result && result[0]) {
+		const [result] = await prisma.query(
+			prisma.raw.sql`
+ SELECT count(*)::int AS total_connections,
+ (count(*) FILTER (WHERE state='active'))::int AS active_connections
+ FROM pg_stat_activity WHERE datname = current_database()
+ `
+				.returnsRow({
+					total_connections: "pg/int4@1",
+					active_connections: "pg/int4@1",
+				})
+				.build(),
+		);
+		if (result)
 			return {
-				activeConnections: parseInt(result[0].active_connections, 10) || 0,
-				totalConnections: parseInt(result[0].total_connections, 10) || 0,
-				waitingRequests: 0, // Would need application-level tracking
+				activeConnections: result.active_connections,
+				totalConnections: result.total_connections,
+				waitingRequests: 0,
 			};
-		}
 
 		return {
 			activeConnections: 0,
@@ -349,7 +322,7 @@ export function withDatabaseMonitoring<T>(
  * Create a monitored Prisma instance
  */
 export function createMonitoredPrismaClient(
-	options?: ConstructorParameters<typeof PrismaClient>[0],
+	options?: string,
 ): MonitoredPrismaClient {
 	return new MonitoredPrismaClient(options);
 }
@@ -358,7 +331,7 @@ export function createMonitoredPrismaClient(
  * Scheduled health check for a database
  */
 export async function scheduledHealthCheck(
-	prisma: PrismaClient,
+	prisma: Database,
 	intervalMs: number = 60000, // Check every minute
 ): Promise<NodeJS.Timeout> {
 	const runCheck = async () => {

@@ -1,12 +1,6 @@
-import type { PrismaClient } from "../generated/prisma/client";
+import type { Database } from "@/lib/database";
 
-// Only the delegates used here, so plain and transaction clients both fit.
-type StatsClient = Pick<
-	PrismaClient,
-	"application" | "plugin" | "config" | "stack"
->;
-type SnapshotClient = StatsClient & Pick<PrismaClient, "registryStats">;
-
+type StatsClient = Pick<Database, "orm">;
 /**
  * The single definition of registry stats (#483). Both /api/v1/registry and
  * /api/v1/stats report these numbers, and every writer of the RegistryStats
@@ -35,36 +29,50 @@ export async function computeRegistryStats(
 	db: StatsClient,
 ): Promise<RegistryStatsSnapshot> {
 	const [
-		applications,
-		plugins,
-		configs,
-		stacks,
-		linux,
-		macos,
-		windows,
+		{ count: applications },
+		{ count: plugins },
+		{ count: configs },
+		{ count: stacks },
+		{ count: linux },
+		{ count: macos },
+		{ count: windows },
 		pluginDownloads,
 		configDownloads,
 		stackDownloads,
 	] = await Promise.all([
-		db.application.count(),
-		db.plugin.count({ where: { status: "active" } }),
-		db.config.count(),
-		db.stack.count(),
-		db.application.count({ where: { supportsLinux: true } }),
-		db.application.count({ where: { supportsMacOS: true } }),
-		db.application.count({ where: { supportsWindows: true } }),
-		db.plugin.aggregate({ _sum: { downloadCount: true } }),
-		db.config.aggregate({ _sum: { downloadCount: true } }),
-		db.stack.aggregate({ _sum: { downloadCount: true } }),
+		db.orm.public.Application.aggregate((a) => ({ count: a.count() })),
+		db.orm.public.Plugin.where({ status: "active" }).aggregate((a) => ({
+			count: a.count(),
+		})),
+		db.orm.public.Config.aggregate((a) => ({ count: a.count() })),
+		db.orm.public.Stack.aggregate((a) => ({ count: a.count() })),
+		db.orm.public.Application.where({ supportsLinux: true }).aggregate((a) => ({
+			count: a.count(),
+		})),
+		db.orm.public.Application.where({ supportsMacOS: true }).aggregate((a) => ({
+			count: a.count(),
+		})),
+		db.orm.public.Application.where({ supportsWindows: true }).aggregate(
+			(a) => ({ count: a.count() }),
+		),
+		db.orm.public.Plugin.aggregate((a) => ({
+			downloadCount: a.sum("downloadCount"),
+		})),
+		db.orm.public.Config.aggregate((a) => ({
+			downloadCount: a.sum("downloadCount"),
+		})),
+		db.orm.public.Stack.aggregate((a) => ({
+			downloadCount: a.sum("downloadCount"),
+		})),
 	]);
 
 	return {
 		totals: { applications, plugins, configs, stacks },
 		platforms: { linux, macos, windows },
 		totalDownloads:
-			(pluginDownloads._sum.downloadCount ?? 0) +
-			(configDownloads._sum.downloadCount ?? 0) +
-			(stackDownloads._sum.downloadCount ?? 0),
+			(pluginDownloads.downloadCount ?? 0) +
+			(configDownloads.downloadCount ?? 0) +
+			(stackDownloads.downloadCount ?? 0),
 	};
 }
 
@@ -73,7 +81,7 @@ export async function computeRegistryStats(
  * writes dailyDownloads, so a sync cannot zero it.
  */
 export async function recordRegistryStatsSnapshot(
-	db: SnapshotClient,
+	db: StatsClient,
 ): Promise<RegistryStatsSnapshot> {
 	const stats = await computeRegistryStats(db);
 	const today = new Date();
@@ -90,8 +98,8 @@ export async function recordRegistryStatsSnapshot(
 		totalDownloads: stats.totalDownloads,
 	};
 
-	await db.registryStats.upsert({
-		where: { date: today },
+	await db.orm.public.RegistryStats.upsert({
+		conflictOn: ["date"],
 		update: values,
 		create: { date: today, ...values },
 	});

@@ -701,24 +701,29 @@ When the registry goes to production, all database changes MUST be migration-saf
 #### Migration Safety Rules
 
 **❌ NEVER DO IN PRODUCTION:**
-- `prisma migrate reset` (wipes all data)
-- `prisma db push --accept-data-loss` (can lose data)
+- `prisma db update --delete <subject>` or `prisma migration plan --delete <subject>` without an explicit data-loss plan
+- Running migrations over `DATABASE_URL_POOLED` (use the direct connection)
 - Dropping columns without migration strategy
 - Changing column types without data conversion
 
 **✅ ALWAYS DO FOR PRODUCTION:**
 ```bash
-# 1. Create migration (never reset)
-pnpm prisma migrate dev --name descriptive_name
+# 1. Edit prisma/schema.prisma (use map: for index names, not name:) and emit the contract
+pnpm db:emit
 
-# 2. Review migration SQL before applying
-cat prisma/migrations/[timestamp]_descriptive_name/migration.sql
+# 2. Plan the migration offline from prisma/migrations/app/refs/db.json
+pnpm db:plan --name descriptive_name
 
-# 3. Test migration on staging database first
-pnpm prisma migrate deploy --preview-feature
+# 3. Review the planned migration before applying
+cat prisma/migrations/app/[timestamp]_descriptive_name/migration.ts
+cat prisma/migrations/app/[timestamp]_descriptive_name/ops.json
 
-# 4. Apply to production only after staging validation
-pnpm prisma migrate deploy
+# 4. Test migration on a staging database over the direct connection
+pnpm db:deploy
+pnpm db:verify
+
+# 5. Commit prisma/contract/, the migration folder, its snapshot, and prisma/migrations/app/refs/db.json.
+# Production migrations run only via .github/workflows/sync-registry-database.yml (pnpm prisma db migrate).
 ```
 
 #### Safe Schema Change Patterns

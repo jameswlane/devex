@@ -3,13 +3,17 @@
 import { existsSync, readFileSync } from "fs";
 import fs from "fs/promises";
 import path from "path";
-import { type Prisma, PrismaClient } from "../generated/prisma/client";
 import {
 	type PlatformDocuments,
 	platformDocuments,
 	platformSupportFlags,
 } from "../lib/application-platforms";
-import { prismaConnectionOptions } from "../lib/prisma-connection";
+import {
+	type Application,
+	createDatabase,
+	pingDatabase,
+} from "../lib/database";
+
 import { recordRegistryStatsSnapshot } from "../lib/registry-stats";
 
 // Path traversal protection utilities
@@ -48,7 +52,7 @@ function isValidDirectoryName(dirName: string): boolean {
 	);
 }
 
-const prisma = new PrismaClient(prismaConnectionOptions());
+const { client: prisma, close } = createDatabase();
 
 interface WebTool {
 	name: string;
@@ -175,8 +179,8 @@ async function seedApplications() {
 			const supportFlags = platformSupportFlags(platforms);
 			const githubPath = await getGitHubPath("application", app.name);
 
-			await prisma.application.upsert({
-				where: { name: app.name },
+			await prisma.orm.public.Application.upsert({
+				conflictOn: ["name"],
 				update: {
 					description: app.description,
 					category: app.category,
@@ -184,7 +188,7 @@ async function seedApplications() {
 					default: app.default,
 					tags: app.tags,
 					desktopEnvironments: app.desktopEnvironments || [],
-					platforms: platforms as Prisma.InputJsonObject,
+					platforms: platforms as Application["platforms"],
 					...supportFlags,
 					githubUrl: GITHUB_BASE_URL,
 					githubPath: githubPath,
@@ -198,7 +202,7 @@ async function seedApplications() {
 					default: app.default,
 					tags: app.tags,
 					desktopEnvironments: app.desktopEnvironments || [],
-					platforms: platforms as Prisma.InputJsonObject,
+					platforms: platforms as Application["platforms"],
 					...supportFlags,
 					githubUrl: GITHUB_BASE_URL,
 					githubPath: githubPath,
@@ -422,15 +426,15 @@ async function seedPlugins() {
 				}
 
 				// Add timeout to database operations
-				const upsertPromise = prisma.plugin.upsert({
-					where: { name: plugin.name },
+				const upsertPromise = prisma.orm.public.Plugin.upsert({
+					conflictOn: ["name"],
 					update: {
 						description: plugin.description,
 						type: plugin.type,
 						priority: plugin.priority,
 						status: plugin.status,
 						supports: plugin.supports,
-						platforms: platforms,
+						platforms,
 						githubUrl: plugin.repository,
 						githubPath: githubPath,
 						// binaries are owned by recordPluginRelease (sync-github-plugins
@@ -444,7 +448,7 @@ async function seedPlugins() {
 						priority: plugin.priority,
 						status: plugin.status,
 						supports: plugin.supports,
-						platforms: platforms,
+						platforms,
 						githubUrl: plugin.repository,
 						githubPath: githubPath,
 						binaries: {},
@@ -504,7 +508,15 @@ async function seedConfigs() {
 
 	try {
 		// For now, we'll create some example configs from the CLI config files
-		const sampleConfigs = [
+		const sampleConfigs: {
+			name: string;
+			description: string;
+			category: string;
+			type: string;
+			platforms: string[];
+			content: Application["platforms"];
+			githubPath: string;
+		}[] = [
 			{
 				name: "git-config",
 				description: "Git configuration and aliases",
@@ -547,8 +559,8 @@ async function seedConfigs() {
 		for (const config of sampleConfigs) {
 			console.log(`  Seeding config: ${config.name}`);
 
-			await prisma.config.upsert({
-				where: { name: config.name },
+			await prisma.orm.public.Config.upsert({
+				conflictOn: ["name"],
 				update: {
 					description: config.description,
 					category: config.category,
@@ -615,8 +627,8 @@ async function seedStacks() {
 		for (const stack of sampleStacks) {
 			console.log(`  Seeding stack: ${stack.name}`);
 
-			await prisma.stack.upsert({
-				where: { name: stack.name },
+			await prisma.orm.public.Stack.upsert({
+				conflictOn: ["name"],
 				update: {
 					description: stack.description,
 					category: stack.category,
@@ -685,7 +697,7 @@ async function main() {
 	for (let attempt = 1; attempt <= maxConnectionRetries; attempt++) {
 		try {
 			// Test database connection
-			await prisma.$connect();
+			await pingDatabase(prisma);
 			console.log("✅ Database connection established");
 			break;
 		} catch (error) {
@@ -759,7 +771,7 @@ async function main() {
 		process.exit(1);
 	} finally {
 		try {
-			await prisma.$disconnect();
+			await close();
 			console.log("✅ Database connection closed cleanly");
 		} catch (disconnectError) {
 			console.warn(

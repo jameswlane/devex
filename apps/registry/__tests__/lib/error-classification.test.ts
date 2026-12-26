@@ -1,10 +1,3 @@
-import {
-	PrismaClientInitializationError,
-	PrismaClientKnownRequestError,
-	PrismaClientRustPanicError,
-	PrismaClientUnknownRequestError,
-	PrismaClientValidationError,
-} from "@prisma/client/runtime/client";
 import { NextRequest, type NextResponse } from "next/server";
 import {
 	afterEach,
@@ -26,32 +19,35 @@ import {
 } from "@/lib/error-handler";
 import { createApiError, logger } from "@/lib/logger";
 
-const CLIENT_VERSION = "6.16.2";
-
-// The message Prisma produced in production when plugin_versions was missing.
 const MISSING_TABLE_MESSAGE =
-	"\nInvalid `prisma.pluginVersion.findUnique()` invocation:\n\n\nThe table `public.plugin_versions` does not exist in the current database.";
-
+	'relation "public.plugin_versions" does not exist';
+class SqlQueryError extends Error {
+	readonly name = "SqlQueryError";
+	constructor(
+		message: string,
+		readonly sqlState: string,
+	) {
+		super(message);
+	}
+}
 function knownError(code: string, message = `Prisma failure ${code}`) {
-	return new PrismaClientKnownRequestError(message, {
-		code,
-		clientVersion: CLIENT_VERSION,
-		meta: { modelName: "PluginVersion", table: "public.plugin_versions" },
+	return code.includes(".")
+		? Object.assign(new Error(message), { name: "RuntimeError", code })
+		: new SqlQueryError(message, code);
+}
+function connectionError(message: string) {
+	return Object.assign(new Error(message), {
+		name: "SqlConnectionError",
+		kind: "sql_connection",
 	});
 }
-
-/**
- * Stand-in for a Prisma error thrown by a different copy of the runtime
- * (edge/wasm bundle): same name and shape, but not instanceof the class
- * imported from runtime/library.
- */
-class ForeignPrismaClientKnownRequestError extends Error {
-	readonly code: string;
-	readonly clientVersion = CLIENT_VERSION;
-	constructor(message: string, code: string) {
+class ForeignSqlQueryError extends Error {
+	readonly name = "SqlQueryError";
+	constructor(
+		message: string,
+		readonly sqlState: string,
+	) {
 		super(message);
-		this.name = "PrismaClientKnownRequestError";
-		this.code = code;
 	}
 }
 
@@ -110,22 +106,29 @@ describe("error classification and responses", () => {
 
 	describe("classifyError", () => {
 		it.each([
-			["P2025", 404, "NOT_FOUND"],
-			["P2001", 404, "NOT_FOUND"],
-			["P2002", 409, "CONFLICT"],
-			["P2003", 409, "CONFLICT"],
-			["P2000", 422, "VALIDATION_ERROR"],
-			["P2011", 422, "VALIDATION_ERROR"],
-			["P2021", 503, "SERVICE_UNAVAILABLE"],
-			["P2022", 503, "SERVICE_UNAVAILABLE"],
-			["P2024", 503, "SERVICE_UNAVAILABLE"],
-			["P1001", 503, "SERVICE_UNAVAILABLE"],
-			["P1002", 503, "SERVICE_UNAVAILABLE"],
-			["P1008", 503, "SERVICE_UNAVAILABLE"],
-			["P1017", 503, "SERVICE_UNAVAILABLE"],
-			["P6004", 503, "SERVICE_UNAVAILABLE"],
-			["P2010", 500, "INTERNAL_ERROR"],
-			["P2023", 500, "INTERNAL_ERROR"],
+			["RUNTIME.NO_ROWS", 404, "NOT_FOUND"],
+			["02000", 404, "NOT_FOUND"],
+			["23505", 409, "CONFLICT"],
+			["23503", 409, "CONFLICT"],
+			["ORM.ARGUMENT_INVALID", 500, "INTERNAL_ERROR"],
+			["22001", 422, "VALIDATION_ERROR"],
+			["23502", 422, "VALIDATION_ERROR"],
+			["42P01", 503, "SERVICE_UNAVAILABLE"],
+			["42703", 503, "SERVICE_UNAVAILABLE"],
+			["53300", 503, "SERVICE_UNAVAILABLE"],
+			["DRIVER.CONNECTION_FAILED", 503, "SERVICE_UNAVAILABLE"],
+			["08001", 503, "SERVICE_UNAVAILABLE"],
+			["57014", 503, "SERVICE_UNAVAILABLE"],
+			["57P01", 503, "SERVICE_UNAVAILABLE"],
+			["40001", 503, "SERVICE_UNAVAILABLE"],
+			["40P01", 503, "SERVICE_UNAVAILABLE"],
+			["57P02", 503, "SERVICE_UNAVAILABLE"],
+			["08006", 503, "SERVICE_UNAVAILABLE"],
+			["DRIVER.NOT_CONNECTED", 503, "SERVICE_UNAVAILABLE"],
+			["RUNTIME.TRANSACTION_TIMEOUT", 503, "SERVICE_UNAVAILABLE"],
+			["08000", 503, "SERVICE_UNAVAILABLE"],
+			["42601", 500, "INTERNAL_ERROR"],
+			["XX000", 500, "INTERNAL_ERROR"],
 		])("maps known request error %s to %i %s", (code, status, errorCode) => {
 			const result = classifyError(knownError(code));
 			expect(result.status).toBe(status);
@@ -136,34 +139,31 @@ describe("error classification and responses", () => {
 
 		it.each([
 			[
-				"PrismaClientInitializationError",
-				new PrismaClientInitializationError(
+				"DRIVER.CONNECTION_FAILED",
+				knownError(
+					"DRIVER.CONNECTION_FAILED",
 					"Can't reach database server at db.internal:5432",
-					CLIENT_VERSION,
-					"P1001",
 				),
 				503,
 				"SERVICE_UNAVAILABLE",
 			],
 			[
-				"PrismaClientUnknownRequestError",
-				new PrismaClientUnknownRequestError("driver exploded", {
-					clientVersion: CLIENT_VERSION,
-				}),
+				"SqlConnectionError",
+				connectionError("driver exploded"),
 				503,
 				"SERVICE_UNAVAILABLE",
 			],
 			[
-				"PrismaClientRustPanicError",
-				new PrismaClientRustPanicError("engine panicked", CLIENT_VERSION),
+				"RUNTIME.INTERNAL",
+				knownError("RUNTIME.INTERNAL", "engine panicked"),
 				500,
 				"INTERNAL_ERROR",
 			],
 			[
-				"PrismaClientValidationError",
-				new PrismaClientValidationError(
-					"Invalid `prisma.plugin.findMany()` invocation: Unknown argument `bogus`",
-					{ clientVersion: CLIENT_VERSION },
+				"ORM.FIELD_UNKNOWN",
+				knownError(
+					"ORM.FIELD_UNKNOWN",
+					"Invalid `prisma.orm.public.Plugin.all()` invocation: Unknown argument `bogus`",
 				),
 				500,
 				"INTERNAL_ERROR",
@@ -176,15 +176,12 @@ describe("error classification and responses", () => {
 		});
 
 		it("classifies Prisma errors from another runtime copy by name", () => {
-			const foreign = new ForeignPrismaClientKnownRequestError(
-				MISSING_TABLE_MESSAGE,
-				"P2021",
-			);
-			expect(foreign).not.toBeInstanceOf(PrismaClientKnownRequestError);
+			const foreign = new ForeignSqlQueryError(MISSING_TABLE_MESSAGE, "42P01");
+			expect(foreign).not.toBeInstanceOf(SqlQueryError);
 			expect(classifyError(foreign)).toMatchObject({
 				status: 503,
 				code: "SERVICE_UNAVAILABLE",
-				prismaCode: "P2021",
+				prismaCode: "42P01",
 			});
 		});
 
@@ -208,23 +205,30 @@ describe("error classification and responses", () => {
 
 		it("uses the resource name in client-facing messages", () => {
 			expect(
-				classifyError(knownError("P2025"), { resource: "Plugin" }),
+				classifyError(knownError("RUNTIME.NO_ROWS"), { resource: "Plugin" }),
 			).toMatchObject({ message: "Plugin not found" });
 			expect(
-				classifyError(knownError("P2002"), { resource: "Plugin" }),
+				classifyError(knownError("23505"), { resource: "Plugin" }),
 			).toMatchObject({ message: "Plugin already exists" });
 		});
 	});
 
 	describe("isRetryableDatabaseError", () => {
-		it.each(["P1001", "P1002", "P1008", "P1017", "P2024", "P2034"])(
-			"retries transient code %s",
-			(code) => {
-				expect(isRetryableDatabaseError(knownError(code))).toBe(true);
-			},
-		);
+		it.each([
+			"DRIVER.CONNECTION_FAILED",
+			"08001",
+			"57014",
+			"57P01",
+			"53300",
+			"40001",
+			"40P01",
+			"57P03",
+			"08003",
+		])("retries transient code %s", (code) => {
+			expect(isRetryableDatabaseError(knownError(code))).toBe(true);
+		});
 
-		it.each(["P2002", "P2003", "P2025", "P2021", "P2022", "P2010"])(
+		it.each(["23505", "23503", "RUNTIME.NO_ROWS", "42P01", "42703", "42601"])(
 			"does not retry %s",
 			(code) => {
 				expect(isRetryableDatabaseError(knownError(code))).toBe(false);
@@ -233,23 +237,17 @@ describe("error classification and responses", () => {
 
 		it("does not retry query validation errors or panics", () => {
 			expect(
-				isRetryableDatabaseError(
-					new PrismaClientValidationError("bad query", {
-						clientVersion: CLIENT_VERSION,
-					}),
-				),
+				isRetryableDatabaseError(knownError("ORM.FIELD_UNKNOWN", "bad query")),
 			).toBe(false);
 			expect(
-				isRetryableDatabaseError(
-					new PrismaClientRustPanicError("panic", CLIENT_VERSION),
-				),
+				isRetryableDatabaseError(knownError("RUNTIME.INTERNAL", "panic")),
 			).toBe(false);
 		});
 	});
 
 	describe("safeDatabase", () => {
 		it("fails fast on a missing table instead of retrying", async () => {
-			const error = knownError("P2021", MISSING_TABLE_MESSAGE);
+			const error = knownError("42P01", MISSING_TABLE_MESSAGE);
 			const operation = vi.fn<() => Promise<never>>().mockRejectedValue(error);
 
 			await expect(
@@ -263,10 +261,7 @@ describe("error classification and responses", () => {
 		beforeEach(() => setNodeEnv("production"));
 
 		it("answers the missing-table case with a generic 503", async () => {
-			const error = new ForeignPrismaClientKnownRequestError(
-				MISSING_TABLE_MESSAGE,
-				"P2021",
-			);
+			const error = new ForeignSqlQueryError(MISSING_TABLE_MESSAGE, "42P01");
 			const response = RegistryErrorHandler.handleError(error, {
 				operation: "fetch-plugin-version",
 				requestId: "req-prod-1",
@@ -291,21 +286,18 @@ describe("error classification and responses", () => {
 		});
 
 		it.each([
-			knownError("P2021", MISSING_TABLE_MESSAGE),
-			knownError("P2022", "The column `plugins.sdk_version` does not exist"),
-			knownError("P2010", "Raw query failed: SELECT * FROM plugins"),
-			new PrismaClientInitializationError(
+			knownError("42P01", MISSING_TABLE_MESSAGE),
+			knownError("42703", "The column `plugins.sdk_version` does not exist"),
+			knownError("42601", "Raw query failed: SELECT * FROM plugins"),
+			knownError(
+				"DRIVER.CONNECTION_FAILED",
 				"Can't reach database server at db.internal:5432",
-				CLIENT_VERSION,
-				"P1001",
 			),
-			new PrismaClientUnknownRequestError("driver exploded", {
-				clientVersion: CLIENT_VERSION,
-			}),
-			new PrismaClientRustPanicError("engine panicked", CLIENT_VERSION),
-			new PrismaClientValidationError(
-				"Invalid `prisma.plugin.findMany()` invocation",
-				{ clientVersion: CLIENT_VERSION },
+			connectionError("driver exploded"),
+			knownError("RUNTIME.INTERNAL", "engine panicked"),
+			knownError(
+				"ORM.FIELD_UNKNOWN",
+				"Invalid `prisma.orm.public.Plugin.all()` invocation",
 			),
 			new Error("Validation failed: invalid input at prisma.plugin"),
 			new TypeError("Cannot read properties of undefined (reading 'stack')"),
@@ -324,7 +316,10 @@ describe("error classification and responses", () => {
 
 		it("keeps client-error responses free of Prisma details", async () => {
 			const response = RegistryErrorHandler.handleError(
-				knownError("P2025", "No PluginVersion found in table plugin_versions"),
+				knownError(
+					"RUNTIME.NO_ROWS",
+					"No PluginVersion found in table plugin_versions",
+				),
 				{ operation: "fetch-plugin-version", resource: "Plugin version" },
 			);
 			const body = await readBody(response);
@@ -364,7 +359,7 @@ describe("error classification and responses", () => {
 
 		it("includes the underlying error to help debugging", async () => {
 			const response = RegistryErrorHandler.handleError(
-				knownError("P2021", MISSING_TABLE_MESSAGE),
+				knownError("42P01", MISSING_TABLE_MESSAGE),
 				{ operation: "fetch-plugin-version" },
 			);
 			const body = await readBody(response);
@@ -374,9 +369,9 @@ describe("error classification and responses", () => {
 				"Service temporarily unavailable, please retry later",
 			);
 			expect(body.error.details).toMatchObject({
-				errorName: "PrismaClientKnownRequestError",
+				errorName: "SqlQueryError",
 				errorMessage: MISSING_TABLE_MESSAGE,
-				prismaCode: "P2021",
+				prismaCode: "42P01",
 			});
 		});
 	});
@@ -385,7 +380,7 @@ describe("error classification and responses", () => {
 		it("logs the internal error under the same requestId the client sees", async () => {
 			setNodeEnv("production");
 			const response = RegistryErrorHandler.handleError(
-				knownError("P2021", MISSING_TABLE_MESSAGE),
+				knownError("42P01", MISSING_TABLE_MESSAGE),
 				{ operation: "fetch-plugin-version" },
 			);
 			const body = await readBody(response);
@@ -397,18 +392,18 @@ describe("error classification and responses", () => {
 				"Prisma database error",
 				expect.objectContaining({
 					requestId,
-					errorCode: "P2021",
+					errorCode: "42P01",
 					errorMessage: MISSING_TABLE_MESSAGE,
 					operation: "fetch-plugin-version",
 				}),
-				expect.any(PrismaClientKnownRequestError),
+				expect.any(SqlQueryError),
 			);
 		});
 
 		it("propagates a well-formed x-request-id through withErrorHandling", async () => {
 			const handler = withErrorHandling(
 				async () => {
-					throw knownError("P2021", MISSING_TABLE_MESSAGE);
+					throw knownError("42P01", MISSING_TABLE_MESSAGE);
 				},
 				"fetch-plugin-version",
 				false,

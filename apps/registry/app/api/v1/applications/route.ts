@@ -12,6 +12,12 @@ import {
 import { createApiError } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import {
+	applicationPlatform,
+	applicationSearch,
+	equals,
+	flagDescending,
+} from "@/lib/query-filters";
+import {
 	createOptimizedResponse,
 	createPaginatedResponse,
 	ResponseType,
@@ -22,10 +28,6 @@ import {
 	validatePlatform,
 	validateSearchQuery,
 } from "@/lib/validation";
-import type { Application } from "../../../../generated/prisma/client";
-import { Prisma } from "../../../../generated/prisma/client";
-
-type ApplicationWithPlatforms = Application;
 
 async function handleGetApplications(
 	request: NextRequest,
@@ -80,61 +82,32 @@ async function handleGetApplications(
 	const { page, limit } = paginationResult.data;
 	const offset = (page - 1) * limit;
 
-	// Build where clause with proper validation
-	const where: Prisma.ApplicationWhereInput = {};
-
-	if (category) {
-		where.category = { equals: category, mode: "insensitive" };
-	}
-
-	if (platform) {
-		// Using validated platform - safe from injection
-		// Use optimized boolean columns for high-performance platform filtering
-		switch (platform) {
-			case "linux":
-				where.supportsLinux = true;
-				break;
-			case "macos":
-				where.supportsMacOS = true;
-				break;
-			case "windows":
-				where.supportsWindows = true;
-				break;
-			default:
-				// Fallback to JSON path query for non-standard platforms
-				where.platforms = {
-					path: [platform],
-					not: Prisma.JsonNull,
-				};
-		}
-	}
-
-	if (search) {
-		where.OR = [
-			{ name: { contains: search, mode: "insensitive" } },
-			{ description: { contains: search, mode: "insensitive" } },
-			{ tags: { has: search } },
-		];
-	}
-
-	// Fetch applications with pagination using optimized JSON-based platform support
-	const [applications, total] = (await safeDatabase(
+	const query = prisma.orm.public.Application.with(
+		(q) =>
+			category && q.where((p, { fns }) => equals(fns, p.category, category)),
+	)
+		.with((q) => platform && q.where(applicationPlatform(platform)))
+		.with((q) => search && q.where(applicationSearch(search)));
+	const [applications, { total }] = await safeDatabase(
 		() =>
 			Promise.all([
-				prisma.application.findMany({
-					where,
-					orderBy: [{ default: "desc" }, { official: "desc" }, { name: "asc" }],
-					take: limit,
-					skip: offset,
-				}),
-				prisma.application.count({ where }),
+				query
+					.orderBy([
+						flagDescending("default"),
+						flagDescending("official"),
+						(a) => a.name.asc(),
+					])
+					.offset(offset)
+					.limit(limit)
+					.all(),
+				query.aggregate((a) => ({ total: a.count() })),
 			]),
 		{
 			operation: "fetch-applications",
 			resource: "applications",
 			metadata: { page, limit, category, search, platform },
 		},
-	)) as [ApplicationWithPlatforms[], number];
+	);
 
 	// Transform applications with optimized JSON platform support
 	const applicationsWithSupport = applications.map((app) => {
@@ -205,20 +178,18 @@ async function handleCreateApplication(
 	// Create the application
 	const application = await safeDatabase(
 		async () => {
-			const created = await prisma.application.create({
-				data: {
-					name: body.name,
-					description: body.description,
-					category: body.category,
-					official: body.official || false,
-					default: body.default || false,
-					tags: body.tags || [],
-					desktopEnvironments: body.desktopEnvironments || [],
-					platforms,
-					...platformSupportFlags(platforms),
-					githubUrl: body.githubUrl,
-					githubPath: body.githubPath,
-				},
+			const created = await prisma.orm.public.Application.create({
+				name: body.name,
+				description: body.description,
+				category: body.category,
+				official: body.official || false,
+				default: body.default || false,
+				tags: body.tags || [],
+				desktopEnvironments: body.desktopEnvironments || [],
+				platforms,
+				...platformSupportFlags(platforms),
+				githubUrl: body.githubUrl ?? null,
+				githubPath: body.githubPath ?? null,
 			});
 
 			// Invalidate caches after successful creation

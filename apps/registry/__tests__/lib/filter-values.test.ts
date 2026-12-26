@@ -1,25 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		application: {
-			findMany: vi.fn(async () => [
-				{ category: "dependency" },
-				{ category: "Databases" },
-				{ category: "Dependency" },
-				{ category: "Development Tools" },
-				{ category: " " },
-			]),
-		},
-		plugin: {
-			findMany: vi.fn(async () => [
-				{ type: "package-manager" },
-				{ type: "system" },
-				{ type: "desktop" },
-			]),
-		},
-	},
-}));
+import { describe, expect, it } from "vitest";
+import { application, db, plugin, statements } from "@/__tests__/database";
 
 import {
 	distinctFilterValues,
@@ -27,22 +7,36 @@ import {
 	listPluginTypes,
 	matchFilterValue,
 } from "@/lib/filter-values";
-import { prisma } from "@/lib/prisma";
 
 describe("filter values", () => {
 	it("lists stored categories once each, ignoring case", async () => {
+		await db.orm.public.Application.createAll(
+			[
+				"dependency",
+				"Databases",
+				"Dependency",
+				"Development Tools",
+				" ",
+				"Dependency",
+			].map((category, i) => ({ ...application(String(i)), category })),
+		);
 		await expect(listApplicationCategories()).resolves.toEqual([
 			"Databases",
 			"Dependency",
 			"Development Tools",
 		]);
-		expect(prisma.application.findMany).toHaveBeenCalledWith({
-			distinct: ["category"],
-			select: { category: true },
-		});
+		expect(statements.at(-1)).toMatch(
+			/SELECT "applications"."category" AS "category" FROM .*PARTITION BY "applications"."category"/i,
+		);
 	});
 
 	it("lists stored plugin types", async () => {
+		await db.orm.public.Plugin.createAll(
+			["package-manager", "desktop", "system"].map((type) => ({
+				...plugin(type),
+				type,
+			})),
+		);
 		await expect(listPluginTypes()).resolves.toEqual([
 			"desktop",
 			"package-manager",

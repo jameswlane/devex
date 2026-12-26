@@ -34,24 +34,23 @@ async function handleGetPluginVersion(
 
 	const pluginVersion = await safeDatabase(
 		() =>
-			prisma.pluginVersion.findUnique({
-				where: { pluginId_version: { pluginId: plugin.id, version } },
-				select: {
-					version: true,
-					tag: true,
-					prerelease: true,
-					publishedAt: true,
-					releaseUrl: true,
-					checksumsUrl: true,
-					commitSha: true,
-					sdkVersion: true,
-					apiVersion: true,
-					provides: true,
-					roles: true,
-					requires: true,
-					binaries: true,
-				},
-			}),
+			prisma.orm.public.PluginVersion.where({ pluginId: plugin.id, version })
+				.select(
+					"version",
+					"tag",
+					"prerelease",
+					"publishedAt",
+					"releaseUrl",
+					"checksumsUrl",
+					"commitSha",
+					"sdkVersion",
+					"apiVersion",
+					"provides",
+					"roles",
+					"requires",
+					"binaries",
+				)
+				.first(),
 		{
 			operation: "fetch-plugin-version",
 			resource: "pluginVersion",

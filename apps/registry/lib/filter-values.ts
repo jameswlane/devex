@@ -29,17 +29,15 @@ export function matchFilterValue(
 }
 
 export async function listApplicationCategories(): Promise<string[]> {
-	const rows = await prisma.application.findMany({
-		distinct: ["category"],
-		select: { category: true },
-	});
+	const rows = await prisma.orm.public.Application.select("category")
+		.distinct("category")
+		.all();
 	return distinctFilterValues(rows.map((row) => row.category));
 }
 
 export async function listPluginTypes(): Promise<string[]> {
-	const rows = await prisma.plugin.findMany({
-		distinct: ["type"],
-		select: { type: true },
-	});
+	const rows = await prisma.orm.public.Plugin.select("type")
+		.distinct("type")
+		.all();
 	return distinctFilterValues(rows.map((row) => row.type));
 }

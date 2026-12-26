@@ -5,5 +5,8 @@
 		"parser": {
 			"tailwindDirectives": true
 		}
+	},
+	"files": {
+		"includes": ["**", "!prisma/contract", "!prisma/migrations"]
 	}
 }

@@ -1,5 +1,5 @@
-import { PrismaPg } from "@prisma/adapter-pg";
 import { config } from "dotenv";
+import { Pool } from "pg";
 
 // Next.js loads its env files first; standalone tsx scripts also need .env.
 config({ quiet: true });
@@ -28,7 +28,8 @@ export function resolveDatabaseUrl(
 }
 
 /**
- * PostgreSQL driver adapter options. The pool connects lazily.
+ * PostgreSQL pool for the Prisma client. It connects lazily, and its creator
+ * must end it: Prisma does not close a pool it was given.
  *
  * pg sends statement_timeout as a startup parameter, which the transaction-mode
  * PgBouncer behind Prisma Postgres pooled URLs (pooled.db.prisma.io) rejects, so
@@ -37,9 +38,9 @@ export function resolveDatabaseUrl(
  * limit (Accelerate never sent one either). A client-side query_timeout is not
  * used: it can report a timeout for a write that still commits.
  */
-export function prismaConnectionOptions(
+export function createDatabasePool(
 	connectionString = resolveDatabaseUrl(),
-) {
+): Pool {
 	if (
 		!connectionString &&
 		[
@@ -61,19 +62,13 @@ export function prismaConnectionOptions(
 		? undefined
 		: Number(params?.get("statement_timeout") ?? 10000);
 	if (pooled) params?.delete("statement_timeout");
-	return {
-		adapter: new PrismaPg(
-			{
-				connectionString: url?.toString(),
-				max: Number(params?.get("connection_limit") ?? 5),
-				connectionTimeoutMillis:
-					Number(params?.get("pool_timeout") ?? 5) * 1000,
-				idleTimeoutMillis: 10000,
-				statement_timeout: statementTimeout,
-			},
-			{ schema: params?.get("schema") ?? "public" },
-		),
-	};
+	return new Pool({
+		connectionString: url?.toString(),
+		max: Number(params?.get("connection_limit") ?? 5),
+		connectionTimeoutMillis: Number(params?.get("pool_timeout") ?? 5) * 1000,
+		idleTimeoutMillis: 10000,
+		statement_timeout: statementTimeout,
+	});
 }
 
 /** Pooled when it is DATABASE_URL_POOLED's host or looks like a pooler host. */

@@ -1,11 +1,11 @@
-import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeEach, vi } from "vitest";
 
 // Mock environment variables for testing
 Object.assign(process.env, {
 	NODE_ENV: "test",
-	DATABASE_URL: "file:./test.db",
+	DATABASE_URL: "postgres://postgres@127.0.0.1:1/test",
+	DATABASE_URL_POOLED: "",
+	PRISMA_DATABASE_URL: "",
 	NEXTAUTH_SECRET: "test-secret",
 	NEXTAUTH_URL: "http://localhost:3000",
 	// Empty, not deleted: dotenv never overrides a set variable, so a local
@@ -28,32 +28,6 @@ global.console = {
 	error: originalConsole.error, // Keep errors visible
 };
 
-// Mock Prisma client for tests
-vi.mock("./lib/prisma", () => ({
-	prisma: {
-		$transaction: vi.fn(),
-		plugin: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-		},
-		application: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-		},
-		config: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-		},
-		stack: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-		},
-		registryStats: {
-			findFirst: vi.fn(),
-		},
-	},
-}));
-
 // Reset all mocks before each test
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -61,9 +35,11 @@ beforeEach(() => {
 
 // Unmount React trees between tests (Testing Library only does this on its own
 // when test globals are enabled)
-afterEach(() => {
-	cleanup();
-});
+if (typeof document !== "undefined") {
+	await import("@testing-library/jest-dom/vitest");
+	const { cleanup } = await import("@testing-library/react");
+	afterEach(cleanup);
+}
 
 // Clean up any open handles after all tests
 afterAll(() => {

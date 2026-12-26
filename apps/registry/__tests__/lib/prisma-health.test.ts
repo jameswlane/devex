@@ -1,28 +1,70 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Pool } from "pg";
+import {
+	afterAll,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
+import { connectionError, url } from "@/__tests__/database";
+import { createDatabase, pingDatabase } from "@/lib/database";
+import { createMonitoredPrismaClient } from "@/lib/database-monitoring";
 
-const queryRaw = vi.hoisted(() => vi.fn());
-
-vi.mock("@/generated/prisma/client", () => ({
-	PrismaClient: class {
-		$queryRaw = queryRaw;
-	},
-}));
-
-// vitest.setup.ts mocks lib/prisma globally; this suite tests the real module.
-vi.unmock("@/lib/prisma");
-
-import { checkDatabaseHealth, poolManager } from "@/lib/prisma";
+let real: typeof import("@/lib/prisma");
+beforeAll(async () => {
+	// The client reads its URL on import.
+	process.env.DATABASE_URL = url;
+	real = await vi.importActual("@/lib/prisma");
+});
+afterAll(() => real.disconnectPrisma());
 
 describe("checkDatabaseHealth", () => {
 	beforeEach(() => {
-		queryRaw.mockReset();
-		poolManager.stop();
+		vi.restoreAllMocks();
+		real.poolManager.stop();
 	});
 
+	it("only retries transient SQL failures, even from another runtime bundle", async () => {
+		const retry = {
+			initialDelay: 0,
+			maxDelay: 0,
+			backoffFactor: 1,
+			maxAttempts: 3,
+		};
+		const operation = vi
+			.fn()
+			.mockRejectedValueOnce({ name: "SqlQueryError", sqlState: "40001" })
+			.mockRejectedValueOnce({ name: "SqlQueryError", sqlState: "23505" })
+			.mockResolvedValue("unexpected");
+		await expect(real.withRetry(operation, retry)).rejects.toMatchObject({
+			sqlState: "23505",
+		});
+		expect(operation).toHaveBeenCalledTimes(2);
+	});
+	it("ends the supplied pool once when closed twice", async () => {
+		const end = vi.spyOn(Pool.prototype, "end");
+		const { client, close } = createDatabase(url);
+		await pingDatabase(client);
+		await close();
+		await close();
+		expect(end).toHaveBeenCalledTimes(1);
+	});
+	it("records SQL statement activity on a monitored client", async () => {
+		const monitored = createMonitoredPrismaClient(url);
+		try {
+			await pingDatabase(monitored.database.client);
+			expect(monitored.getPerformanceStats()).toMatchObject({
+				totalQueries: 1,
+				queryDistribution: { SELECT: 1 },
+			});
+		} finally {
+			await monitored.database.close();
+		}
+	});
 	it("reports only measured values, with no placeholder pool metrics", async () => {
-		queryRaw.mockResolvedValue([{ "?column?": 1 }]);
-
-		const health = await checkDatabaseHealth();
+		const health = await real.checkDatabaseHealth();
 
 		expect(Object.keys(health).sort()).toEqual(["latency", "status"]);
 		expect(health.status).toBe("healthy");
@@ -30,15 +72,20 @@ describe("checkDatabaseHealth", () => {
 	});
 
 	it("reports the error when the query fails", async () => {
-		queryRaw.mockRejectedValue(new Error("connection refused"));
+		vi.spyOn(real.prisma, "query").mockImplementationOnce(() => {
+			throw connectionError();
+		});
 
-		await expect(checkDatabaseHealth()).resolves.toEqual({
+		await expect(real.checkDatabaseHealth()).resolves.toEqual({
 			status: "unhealthy",
 			error: "connection refused",
 		});
 	});
 
 	it("does not start background health polling unless explicitly opted in", async () => {
+		const queryRaw = vi.spyOn(real.prisma, "query").mockImplementation(() => {
+			throw connectionError();
+		});
 		const originalEnv = process.env;
 		vi.useFakeTimers();
 		let freshPoolManager: { stop: () => void } | undefined;
@@ -49,15 +96,17 @@ describe("checkDatabaseHealth", () => {
 			delete process.env.ENABLE_DB_HEALTH_POLLING;
 
 			vi.resetModules();
-			({ poolManager: freshPoolManager } = await import("@/lib/prisma"));
+			({ poolManager: freshPoolManager } =
+				await vi.importActual<typeof real>("@/lib/prisma"));
 			await vi.advanceTimersByTimeAsync(60_000);
 			expect(queryRaw).not.toHaveBeenCalled();
 			freshPoolManager.stop();
 
 			process.env.ENABLE_DB_HEALTH_POLLING = "true";
 			vi.resetModules();
-			({ poolManager: freshPoolManager } = await import("@/lib/prisma"));
-			queryRaw.mockResolvedValue([{ "?column?": 1 }]);
+			({ poolManager: freshPoolManager } =
+				await vi.importActual<typeof real>("@/lib/prisma"));
+
 			await vi.advanceTimersByTimeAsync(30_000);
 			expect(queryRaw).toHaveBeenCalledTimes(1);
 		} finally {

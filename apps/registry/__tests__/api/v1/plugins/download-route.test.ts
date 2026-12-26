@@ -1,16 +1,6 @@
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-import type {
-	Plugin,
-	PluginVersion,
-} from "../../../../generated/prisma/client";
-
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		plugin: { findMany: vi.fn(), update: vi.fn() },
-		pluginVersion: { findUnique: vi.fn() },
-	},
-}));
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { db, statements } from "@/__tests__/database";
 
 vi.mock("@/lib/download-stats", () => ({
 	recordDownload: vi.fn(),
@@ -19,32 +9,6 @@ vi.mock("@/lib/download-stats", () => ({
 import { GET } from "@/app/api/v1/plugins/[id]/download/[platform]/route";
 import { recordDownload } from "@/lib/download-stats";
 import { redis } from "@/lib/redis";
-
-type MockPrisma = {
-	plugin: {
-		findMany: Mock<(args: unknown) => Promise<Plugin[]>>;
-		update: Mock<
-			(args: {
-				where: { id: string };
-				data: {
-					downloadCount: { increment: number };
-					lastDownload: Date;
-				};
-			}) => Promise<Plugin>
-		>;
-	};
-	pluginVersion: {
-		findUnique: Mock<
-			(args: {
-				where: { pluginId_version: { pluginId: string; version: string } };
-			}) => Promise<PluginVersion | null>
-		>;
-	};
-};
-
-const { prisma: mockPrisma } = (await import("@/lib/prisma")) as unknown as {
-	prisma: MockPrisma;
-};
 
 const now = new Date("2026-10-27T00:00:00.000Z");
 const latestUrl = "https://example.com/latest.tar.gz";
@@ -87,7 +51,7 @@ const plugin = {
 	repository: null,
 	createdAt: now,
 	updatedAt: now,
-} satisfies Plugin;
+};
 const pinnedVersion = {
 	id: "version-1",
 	pluginId: plugin.id,
@@ -114,7 +78,7 @@ const pinnedVersion = {
 	publishedAt: now,
 	createdAt: now,
 	updatedAt: now,
-} satisfies PluginVersion;
+};
 
 function request(
 	version?: string,
@@ -138,17 +102,23 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
 		await redis.disconnect();
-		mockPrisma.plugin.findMany.mockResolvedValue([plugin]);
-		mockPrisma.plugin.update.mockResolvedValue({
-			...plugin,
-			downloadCount: plugin.downloadCount + 1,
-		});
-		mockPrisma.pluginVersion.findUnique.mockResolvedValue(pinnedVersion);
+		await db.orm.public.Plugin.create(plugin);
+		await db.orm.public.PluginVersion.create(pinnedVersion);
+		statements.length = 0;
 	});
 
+	it("counts concurrent downloads without losing increments", async () => {
+		const responses = await Promise.all(
+			Array.from({ length: 8 }, () => GET(request(), params)),
+		);
+		expect(
+			responses
+				.map((r) => Number(r.headers.get("X-Download-Count")))
+				.sort((a, b) => a - b),
+		).toEqual([11, 12, 13, 14, 15, 16, 17, 18]);
+		expect((await db.orm.public.Plugin.firstOrThrow()).downloadCount).toBe(18);
+	});
 	it("downloads by short name", async () => {
-		mockPrisma.plugin.findMany.mockResolvedValue([plugin]);
-
 		const response = await GET(request(), {
 			params: Promise.resolve({ id: "apt", platform: "linux-amd64" }),
 		});
@@ -156,23 +126,19 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 		expect(response.status).toBe(302);
 		expect(response.headers.get("location")).toBe(latestUrl);
 		// The counter is updated on the resolved plugin, not the requested name
-		expect(mockPrisma.plugin.update).toHaveBeenCalledWith(
-			expect.objectContaining({ where: { id: plugin.id } }),
-		);
+		expect(
+			await db.orm.public.Plugin.where({ id: plugin.id }).first(),
+		).toMatchObject({ downloadCount: 11, lastDownload: expect.any(Date) });
 	});
 
 	it("prefers the real plugin over a legacy row named after its short name", async () => {
-		mockPrisma.plugin.findMany.mockResolvedValue([
-			{
-				...plugin,
-				id: "legacy",
-				name: "apt",
-				latestVersion: null,
-				binaries: {},
-			},
-			plugin,
-		]);
-
+		await db.orm.public.Plugin.create({
+			...plugin,
+			id: "legacy",
+			name: "apt",
+			latestVersion: null,
+			binaries: {},
+		});
 		const response = await GET(request(), {
 			params: Promise.resolve({ id: "apt", platform: "linux-amd64" }),
 		});
@@ -182,15 +148,15 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 	});
 
 	it("reports the updated count when the plugin lookup is cached", async () => {
-		mockPrisma.plugin.update
-			.mockResolvedValueOnce({ ...plugin, downloadCount: 11 })
-			.mockResolvedValueOnce({ ...plugin, downloadCount: 12 });
-
 		const first = await GET(request(), params);
 		const second = await GET(request(), params);
 
 		// The second lookup is served from the cache, with a stale count of 10
-		expect(mockPrisma.plugin.findMany).toHaveBeenCalledTimes(1);
+		expect(
+			statements.filter(
+				(sql) => sql.startsWith("SELECT") && sql.includes('"plugins"'),
+			),
+		).toHaveLength(1);
 		expect(first.headers.get("X-Download-Count")).toBe("11");
 		expect(second.headers.get("X-Download-Count")).toBe("12");
 	});
@@ -205,8 +171,12 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 		expect(response.headers.get("location")).toBe(latestUrl);
 		expect(response.headers.get("X-Plugin-Version")).toBe("1.10.0");
 		expect(response.headers.get("X-Download-Count")).toBe("11");
-		expect(mockPrisma.pluginVersion.findUnique).not.toHaveBeenCalled();
-		expect(mockPrisma.plugin.update).toHaveBeenCalledTimes(1);
+		expect(statements.some((sql) => sql.includes("plugin_versions"))).toBe(
+			false,
+		);
+		expect(statements.filter((sql) => sql.startsWith("UPDATE"))).toHaveLength(
+			1,
+		);
 		// Counted toward the rolling 24-hour total too
 		expect(recordDownload).toHaveBeenCalledTimes(1);
 	});
@@ -222,7 +192,7 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 			expect(response.status).toBe(302);
 			expect(response.headers.get("location")).toBe(latestUrl);
 			expect(response.headers.get("X-Download-Count")).toBe("10");
-			expect(mockPrisma.plugin.update).not.toHaveBeenCalled();
+			expect(statements.some((sql) => sql.startsWith("UPDATE"))).toBe(false);
 			expect(recordDownload).not.toHaveBeenCalled();
 		},
 	);
@@ -234,7 +204,9 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 		);
 
 		expect(response.status).toBe(302);
-		expect(mockPrisma.plugin.update).toHaveBeenCalledTimes(1);
+		expect(statements.filter((sql) => sql.startsWith("UPDATE"))).toHaveLength(
+			1,
+		);
 	});
 
 	it("uses a pinned PluginVersion binary and preserves counters", async () => {
@@ -244,21 +216,20 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 		expect(response.headers.get("location")).toBe(pinnedUrl);
 		expect(response.headers.get("X-Plugin-Version")).toBe("1.9.0");
 		expect(response.headers.get("X-Download-Count")).toBe("11");
-		expect(mockPrisma.pluginVersion.findUnique).toHaveBeenCalledWith({
-			where: {
-				pluginId_version: { pluginId: plugin.id, version: "1.9.0" },
-			},
-		});
-		expect(mockPrisma.plugin.update).toHaveBeenCalledTimes(1);
+		expect(response.headers.get("X-Plugin-Version")).toBe("1.9.0");
+		expect(
+			statements.filter((sql) => sql.includes("plugin_versions")),
+		).toHaveLength(1);
+		expect(statements.filter((sql) => sql.startsWith("UPDATE"))).toHaveLength(
+			1,
+		);
 	});
 
 	it("serves a pinned release for a platform the current release dropped", async () => {
-		mockPrisma.plugin.findMany.mockResolvedValue([
-			{
-				...plugin,
-				platforms: ["macos"],
-			},
-		]);
+		await db.orm.public.Plugin.where({ id: plugin.id }).updateFirst({
+			platforms: ["macos"],
+		});
+		statements.length = 0;
 
 		const response = await GET(request("1.9.0"), params);
 
@@ -267,50 +238,49 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 	});
 
 	it("still rejects an unsupported platform without a pinned version", async () => {
-		mockPrisma.plugin.findMany.mockResolvedValue([
-			{
-				...plugin,
-				platforms: ["macos"],
-			},
-		]);
+		await db.orm.public.Plugin.where({ id: plugin.id }).updateFirst({
+			platforms: ["macos"],
+		});
+		statements.length = 0;
 
 		const response = await GET(request(), params);
 
 		expect(response.status).toBe(404);
-		expect(mockPrisma.plugin.update).not.toHaveBeenCalled();
+		expect(statements.some((sql) => sql.startsWith("UPDATE"))).toBe(false);
 	});
 
 	it("supports latest as an explicit download version", async () => {
-		mockPrisma.pluginVersion.findUnique.mockResolvedValue({
-			...pinnedVersion,
+		await db.orm.public.PluginVersion.where({
+			id: pinnedVersion.id,
+		}).updateFirst({
 			version: "1.10.0",
 		});
+		statements.length = 0;
 
 		const response = await GET(request("latest"), params);
 
 		expect(response.status).toBe(302);
-		expect(mockPrisma.pluginVersion.findUnique).toHaveBeenCalledWith({
-			where: {
-				pluginId_version: { pluginId: plugin.id, version: "1.10.0" },
-			},
-		});
+		expect(response.headers.get("X-Plugin-Version")).toBe("1.10.0");
+		expect(
+			statements.filter((sql) => sql.includes("plugin_versions")),
+		).toHaveLength(1);
 	});
 
 	it("returns 404 and does not count an unknown pinned version", async () => {
-		mockPrisma.pluginVersion.findUnique.mockResolvedValue(null);
-
 		const response = await GET(request("2.0.0"), params);
 
 		expect(response.status).toBe(404);
-		expect(mockPrisma.plugin.update).not.toHaveBeenCalled();
+		expect(statements.some((sql) => sql.startsWith("UPDATE"))).toBe(false);
 	});
 
 	it("returns 400 and does not count an invalid pinned version", async () => {
 		const response = await GET(request("not-semver"), params);
 
 		expect(response.status).toBe(400);
-		expect(mockPrisma.pluginVersion.findUnique).not.toHaveBeenCalled();
-		expect(mockPrisma.plugin.update).not.toHaveBeenCalled();
+		expect(statements.some((sql) => sql.includes("plugin_versions"))).toBe(
+			false,
+		);
+		expect(statements.some((sql) => sql.startsWith("UPDATE"))).toBe(false);
 	});
 
 	describe("on macOS", () => {
@@ -326,19 +296,19 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 			format: "tar.gz",
 		});
 
-		beforeEach(() => {
+		beforeEach(async () => {
 			// Platforms are stored as "macos"; the route key says "darwin"
-			mockPrisma.plugin.findMany.mockResolvedValue([
-				{
-					...plugin,
-					platforms: ["macos", "linux"],
-					binaries: { "darwin-arm64": darwinBinary(darwinUrl) },
-				},
-			]);
-			mockPrisma.pluginVersion.findUnique.mockResolvedValue({
-				...pinnedVersion,
+			await db.orm.public.Plugin.where({ id: plugin.id }).updateFirst({
+				platforms: ["macos", "linux"],
+				binaries: { "darwin-arm64": darwinBinary(darwinUrl) },
+			});
+			statements.length = 0;
+			await db.orm.public.PluginVersion.where({
+				id: pinnedVersion.id,
+			}).updateFirst({
 				binaries: { "darwin-arm64": darwinBinary(pinnedDarwinUrl) },
 			});
+			statements.length = 0;
 		});
 
 		it("downloads the latest darwin binary without a pinned version", async () => {
@@ -346,7 +316,9 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 
 			expect(response.status).toBe(302);
 			expect(response.headers.get("location")).toBe(darwinUrl);
-			expect(mockPrisma.plugin.update).toHaveBeenCalledTimes(1);
+			expect(statements.filter((sql) => sql.startsWith("UPDATE"))).toHaveLength(
+				1,
+			);
 		});
 
 		it("downloads a pinned darwin binary", async () => {
@@ -361,18 +333,16 @@ describe("GET /api/v1/plugins/[id]/download/[platform]", () => {
 		"https://registry.devex.sh/api/v1/plugins/package-manager-apt/download/linux-amd64",
 		"http://localhost/api/v1/plugins/apt/download/linux-amd64?version=1.0.0",
 	])("refuses to redirect back into the download route (%s)", async (url) => {
-		mockPrisma.plugin.findMany.mockResolvedValue([
-			{
-				...plugin,
-				binaries: { "linux-amd64": { url, checksum: "", size: 1 } },
-			},
-		]);
+		await db.orm.public.Plugin.where({ id: plugin.id }).updateFirst({
+			binaries: { "linux-amd64": { url, checksum: "", size: 1 } },
+		});
+		statements.length = 0;
 
 		const response = await GET(request(), params);
 
 		expect(response.status).toBe(502);
 		expect(response.headers.get("location")).toBeNull();
-		expect(mockPrisma.plugin.update).not.toHaveBeenCalled();
+		expect(statements.some((sql) => sql.startsWith("UPDATE"))).toBe(false);
 		expect(recordDownload).not.toHaveBeenCalled();
 	});
 });

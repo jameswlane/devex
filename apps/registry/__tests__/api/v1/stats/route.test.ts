@@ -1,12 +1,13 @@
 import type { NextRequest } from "next/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-	beforeEach,
-	describe,
-	expect,
-	it,
-	type MockedFunction,
-	vi,
-} from "vitest";
+	application,
+	clearDatabase,
+	db,
+	pg,
+	plugin,
+	statements,
+} from "@/__tests__/database";
 
 // Mock Next.js cache
 const mockUnstableCache = vi.hoisted(() => vi.fn((fn) => fn));
@@ -14,11 +15,6 @@ vi.mock("next/cache", () => ({
 	unstable_cache: mockUnstableCache,
 	revalidateTag: vi.fn(),
 	revalidatePath: vi.fn(),
-}));
-
-// Setup Prisma mock before imports
-vi.mock("@/lib/prisma", () => ({
-	ensurePrisma: vi.fn(),
 }));
 
 // Mock logger
@@ -92,78 +88,53 @@ const createMockRequest = (params: Record<string, string> = {}) => {
 	} as unknown as NextRequest;
 };
 
-const { ensurePrisma } = (await import("@/lib/prisma")) as any;
-
 describe("/api/v1/stats", () => {
-	let mockPrismaClient: any;
-
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks();
-
 		// Reset unstable_cache to default behavior
 		mockUnstableCache.mockImplementation((fn) => fn);
 		mockGetDailyDownloads.mockResolvedValue(42);
 
-		mockPrismaClient = {
-			// Mock individual Prisma queries (new implementation)
-			application: {
-				count: vi
-					.fn<() => Promise<number>>()
-					.mockResolvedValueOnce(50) // Total apps
-					.mockResolvedValueOnce(30) // Linux apps
-					.mockResolvedValueOnce(25) // macOS apps
-					.mockResolvedValueOnce(20), // Windows apps
-				groupBy: vi
-					.fn<
-						() => Promise<{ category: string; _count: { category: number } }[]>
-					>()
-					.mockResolvedValue([
-						{ category: "Development Tools", _count: { category: 30 } },
-						{ category: "Utilities", _count: { category: 20 } },
-					]),
-			},
-			plugin: {
-				count: vi.fn<() => Promise<number>>().mockResolvedValue(25),
-				aggregate: vi
-					.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-					.mockResolvedValue({
-						_sum: { downloadCount: 1000 },
-					}),
-				groupBy: vi
-					.fn<() => Promise<{ type: string; _count: { type: number } }[]>>()
-					.mockResolvedValue([
-						{ type: "package-manager", _count: { type: 15 } },
-						{ type: "tool", _count: { type: 10 } },
-					]),
-			},
-			config: {
-				count: vi.fn<() => Promise<number>>().mockResolvedValue(15),
-				aggregate: vi
-					.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-					.mockResolvedValue({
-						_sum: { downloadCount: 500 },
-					}),
-				groupBy: vi
-					.fn<
-						() => Promise<{ category: string; _count: { category: number } }[]>
-					>()
-					.mockResolvedValue([
-						{ category: "system", _count: { category: 8 } },
-						{ category: "development", _count: { category: 7 } },
-					]),
-			},
-			stack: {
-				count: vi.fn<() => Promise<number>>().mockResolvedValue(10),
-				aggregate: vi
-					.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-					.mockResolvedValue({
-						_sum: { downloadCount: 300 },
-					}),
-			},
-		};
-
-		(ensurePrisma as MockedFunction<typeof ensurePrisma>).mockReturnValue(
-			mockPrismaClient,
+		await db.orm.public.Application.createAll(
+			Array.from({ length: 50 }, (_, i) => ({
+				...application(`a${i}`),
+				category: i < 30 ? "Development Tools" : "Utilities",
+				supportsLinux: i < 30,
+				supportsMacOS: i < 25,
+				supportsWindows: i < 20,
+			})),
+		);
+		await db.orm.public.Plugin.createAll(
+			Array.from({ length: 26 }, (_, i) => ({
+				...plugin(`p${i}`),
+				status: i === 25 ? "deprecated" : "active",
+				type: i < 15 ? "package-manager" : "tool",
+				downloadCount: i === 0 ? 1000 : 0,
+			})),
+		);
+		await db.orm.public.Config.createAll(
+			Array.from({ length: 15 }, (_, i) => ({
+				name: `c${i}`,
+				description: "test",
+				category: i < 8 ? "system" : "development",
+				type: "yaml",
+				platforms: [],
+				content: {},
+				downloadCount: i === 0 ? 500 : 0,
+			})),
+		);
+		await db.orm.public.Stack.createAll(
+			Array.from({ length: 10 }, (_, i) => ({
+				name: `s${i}`,
+				description: "test",
+				category: "web",
+				applications: [],
+				plugins: [],
+				configs: [],
+				platforms: [],
+				desktopEnvironments: [],
+				downloadCount: 30,
+			})),
 		);
 	});
 
@@ -222,26 +193,27 @@ describe("/api/v1/stats", () => {
 
 		it("computes totals with the shared registry stats definition", async () => {
 			const req = createMockRequest();
-			await GET(req);
-
-			// Totals, platforms and downloads come from computeRegistryStats,
-			// the same function /api/v1/registry uses (#483).
-			expect(mockPrismaClient.application.count).toHaveBeenCalledTimes(4);
-			expect(mockPrismaClient.application.count).toHaveBeenCalledWith({
-				where: { supportsLinux: true },
+			const data = await (await GET(req)).json();
+			expect(data.totals.plugins).toBe(25);
+			expect(data.platforms.linux).toBe(30);
+			expect(data.activity.totalDownloads).toBe(1800);
+			expect(data.categories.applications).toEqual({
+				"Development Tools": 30,
+				Utilities: 20,
 			});
-			expect(mockPrismaClient.plugin.count).toHaveBeenCalledWith({
-				where: { status: "active" },
-			});
-			expect(mockPrismaClient.plugin.aggregate).toHaveBeenCalledWith({
-				_sum: { downloadCount: true },
-			});
-
-			// Accelerate is retired: breakdowns are plain queries (no cacheStrategy)
-			expect(mockPrismaClient.application.groupBy).toHaveBeenCalledWith({
-				by: ["category"],
-				_count: { category: true },
-			});
+			expect(
+				statements.filter(
+					(sql) =>
+						sql.includes('"applications"') &&
+						sql.includes("COUNT") &&
+						!sql.includes("GROUP BY"),
+				),
+			).toHaveLength(4);
+			expect(
+				statements.some(
+					(sql) => sql.includes('"applications"') && sql.includes("GROUP BY"),
+				),
+			).toBe(true);
 		});
 
 		it("should return category breakdown for each resource type", async () => {
@@ -390,68 +362,9 @@ describe("/api/v1/stats", () => {
 		});
 
 		it("should handle zero download counts gracefully", async () => {
-			// Reset and set up specific mock behavior for this test
-			mockPrismaClient = {
-				application: {
-					count: vi
-						.fn<() => Promise<number>>()
-						.mockResolvedValueOnce(50)
-						.mockResolvedValueOnce(30)
-						.mockResolvedValueOnce(25)
-						.mockResolvedValueOnce(20),
-					groupBy: vi
-						.fn<
-							() => Promise<
-								{ category: string; _count: { category: number } }[]
-							>
-						>()
-						.mockResolvedValue([
-							{ category: "Development Tools", _count: { category: 30 } },
-						]),
-				},
-				plugin: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(25),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: 0 },
-						}),
-					groupBy: vi
-						.fn<() => Promise<{ type: string; _count: { type: number } }[]>>()
-						.mockResolvedValue([
-							{ type: "package-manager", _count: { type: 15 } },
-						]),
-				},
-				config: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(15),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: 0 },
-						}),
-					groupBy: vi
-						.fn<
-							() => Promise<
-								{ category: string; _count: { category: number } }[]
-							>
-						>()
-						.mockResolvedValue([
-							{ category: "system", _count: { category: 8 } },
-						]),
-				},
-				stack: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(10),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: 0 },
-						}),
-				},
-			};
-			(ensurePrisma as MockedFunction<typeof ensurePrisma>).mockReturnValue(
-				mockPrismaClient,
+			await pg.exec(
+				'UPDATE plugins SET "downloadCount"=0; UPDATE stacks SET "downloadCount"=0;UPDATE configs SET "downloadCount"=0',
 			);
-
 			const req = createMockRequest();
 			const response = await GET(req);
 			const data = await response.json();
@@ -461,67 +374,7 @@ describe("/api/v1/stats", () => {
 
 		it("should handle null download counts gracefully", async () => {
 			// Reset and set up specific mock behavior for null downloads
-			mockPrismaClient = {
-				application: {
-					count: vi
-						.fn<() => Promise<number>>()
-						.mockResolvedValueOnce(50)
-						.mockResolvedValueOnce(30)
-						.mockResolvedValueOnce(25)
-						.mockResolvedValueOnce(20),
-					groupBy: vi
-						.fn<
-							() => Promise<
-								{ category: string; _count: { category: number } }[]
-							>
-						>()
-						.mockResolvedValue([
-							{ category: "Development Tools", _count: { category: 30 } },
-						]),
-				},
-				plugin: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(25),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: null } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: null },
-						}),
-					groupBy: vi
-						.fn<() => Promise<{ type: string; _count: { type: number } }[]>>()
-						.mockResolvedValue([
-							{ type: "package-manager", _count: { type: 15 } },
-						]),
-				},
-				config: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(15),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: null } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: null },
-						}),
-					groupBy: vi
-						.fn<
-							() => Promise<
-								{ category: string; _count: { category: number } }[]
-							>
-						>()
-						.mockResolvedValue([
-							{ category: "system", _count: { category: 8 } },
-						]),
-				},
-				stack: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(10),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: null } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: null },
-						}),
-				},
-			};
-			(ensurePrisma as MockedFunction<typeof ensurePrisma>).mockReturnValue(
-				mockPrismaClient,
-			);
-
+			await clearDatabase();
 			const req = createMockRequest();
 			const response = await GET(req);
 			const data = await response.json();
@@ -546,47 +399,7 @@ describe("/api/v1/stats", () => {
 
 		it("should handle empty category results", async () => {
 			// Reset and set up specific mock behavior for empty categories
-			mockPrismaClient = {
-				application: {
-					count: vi
-						.fn<() => Promise<number>>()
-						.mockResolvedValueOnce(50)
-						.mockResolvedValueOnce(30)
-						.mockResolvedValueOnce(25)
-						.mockResolvedValueOnce(20),
-					groupBy: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-				},
-				plugin: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(25),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: 1000 },
-						}),
-					groupBy: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-				},
-				config: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(15),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: 500 },
-						}),
-					groupBy: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-				},
-				stack: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(10),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: 300 },
-						}),
-				},
-			};
-			(ensurePrisma as MockedFunction<typeof ensurePrisma>).mockReturnValue(
-				mockPrismaClient,
-			);
-
+			await clearDatabase();
 			const req = createMockRequest();
 			const response = await GET(req);
 			const data = await response.json();
@@ -598,72 +411,19 @@ describe("/api/v1/stats", () => {
 
 		it("should skip null or invalid categories", async () => {
 			// Reset and set up specific mock behavior with null and invalid categories
-			mockPrismaClient = {
-				application: {
-					count: vi
-						.fn<() => Promise<number>>()
-						.mockResolvedValueOnce(50)
-						.mockResolvedValueOnce(30)
-						.mockResolvedValueOnce(25)
-						.mockResolvedValueOnce(20),
-					groupBy: vi
-						.fn<
-							() => Promise<
-								(
-									| { category: string; _count: { category: number } }
-									| { category: null; _count: { category: number } }
-								)[]
-							>
-						>()
-						.mockResolvedValue([
-							{ category: "valid", _count: { category: 10 } },
-							{ category: null, _count: { category: 5 } },
-							{ category: "", _count: { category: 3 } },
-						]),
-				},
-				plugin: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(25),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: 1000 },
-						}),
-					groupBy: vi
-						.fn<() => Promise<{ type: string; _count: { type: number } }[]>>()
-						.mockResolvedValue([
-							{ type: "package-manager", _count: { type: 15 } },
-						]),
-				},
-				config: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(15),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: 500 },
-						}),
-					groupBy: vi
-						.fn<
-							() => Promise<
-								{ category: string; _count: { category: number } }[]
-							>
-						>()
-						.mockResolvedValue([
-							{ category: "system", _count: { category: 8 } },
-						]),
-				},
-				stack: {
-					count: vi.fn<() => Promise<number>>().mockResolvedValue(10),
-					aggregate: vi
-						.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-						.mockResolvedValue({
-							_sum: { downloadCount: 300 },
-						}),
-				},
-			};
-			(ensurePrisma as MockedFunction<typeof ensurePrisma>).mockReturnValue(
-				mockPrismaClient,
+			await clearDatabase();
+			await pg.exec(
+				`ALTER TABLE applications ALTER COLUMN category DROP NOT NULL`,
 			);
-
+			await db.orm.public.Application.createAll(
+				Array.from({ length: 18 }, (_, i) => ({
+					...application(`a${i}`),
+					category: i < 10 ? "valid" : "",
+				})),
+			);
+			await pg.exec(
+				`UPDATE applications SET category=NULL WHERE name IN ('a10','a11','a12','a13','a14')`,
+			);
 			const req = createMockRequest();
 			const response = await GET(req);
 			const data = await response.json();

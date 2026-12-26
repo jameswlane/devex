@@ -1,43 +1,12 @@
 import type { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { application, db, plugin, statements } from "@/__tests__/database";
 
 // Mock Next.js cache
 vi.mock("next/cache", () => ({
 	unstable_cache: vi.fn((fn) => fn),
 	revalidateTag: vi.fn(),
 	revalidatePath: vi.fn(),
-}));
-
-// Mock all dependencies for integration testing
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		application: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-			groupBy: vi.fn(),
-			aggregate: vi.fn(),
-		},
-		plugin: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-			groupBy: vi.fn(),
-			aggregate: vi.fn(),
-		},
-		config: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-			groupBy: vi.fn(),
-			aggregate: vi.fn(),
-		},
-		stack: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-			aggregate: vi.fn(),
-		},
-		$transaction: vi.fn(),
-	},
-	ensurePrisma: vi.fn(),
-	executeWithRetry: vi.fn((operation: () => Promise<unknown>) => operation()),
 }));
 
 // The registry and transformation services run for real, so cross-endpoint
@@ -311,110 +280,55 @@ const mockData = {
 	},
 };
 
-const { prisma: mockPrisma, ensurePrisma } = (await import(
-	"@/lib/prisma"
-)) as any;
-
-// A transaction client for the real registry service. Each delegate
-// returns `rows[delegate]`, so a test can change what the "database" holds.
-let rows: Record<string, unknown[]> = {};
-const delegate = (name: string) => ({
-	findMany: vi.fn(async () => rows[name] ?? []),
-	count: vi.fn(async () => (rows[name] ?? []).length),
-	aggregate: vi.fn(async () => ({ _sum: { downloadCount: 0 } })),
-});
-const registryTx = () => ({
-	plugin: delegate("plugin"),
-	application: delegate("application"),
-	config: delegate("config"),
-	stack: delegate("stack"),
-});
-
 describe("API Integration Flow", () => {
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks();
-		rows = {
-			plugin: [mockData.plugin],
-			application: [mockData.application],
-			config: [mockData.config],
-			stack: [mockData.stack],
-		};
-
-		// Setup stats endpoint mock (uses ensurePrisma)
-		const statsClient = {
-			application: {
-				count: vi
-					.fn<() => Promise<number>>()
-					.mockResolvedValueOnce(100) // Total apps
-					.mockResolvedValueOnce(80) // Linux apps
-					.mockResolvedValueOnce(60) // macOS apps
-					.mockResolvedValueOnce(40), // Windows apps
-				groupBy: vi
-					.fn<
-						() => Promise<{ category: string; _count: { category: number } }[]>
-					>()
-					.mockResolvedValue([
-						{ category: "development", _count: { category: 60 } },
-						{ category: "productivity", _count: { category: 40 } },
-					]),
-			},
-			plugin: {
-				count: vi.fn<() => Promise<number>>().mockResolvedValue(50),
-				aggregate: vi
-					.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-					.mockResolvedValue({
-						_sum: { downloadCount: 3000 },
-					}),
-				groupBy: vi
-					.fn<() => Promise<{ type: string; _count: { type: number } }[]>>()
-					.mockResolvedValue([
-						{ type: "package-manager", _count: { type: 30 } },
-						{ type: "tool", _count: { type: 20 } },
-					]),
-			},
-			config: {
-				count: vi.fn<() => Promise<number>>().mockResolvedValue(25),
-				aggregate: vi
-					.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-					.mockResolvedValue({
-						_sum: { downloadCount: 1000 },
-					}),
-				groupBy: vi
-					.fn<
-						() => Promise<{ category: string; _count: { category: number } }[]>
-					>()
-					.mockResolvedValue([
-						{ category: "system", _count: { category: 15 } },
-						{ category: "development", _count: { category: 10 } },
-					]),
-			},
-			stack: {
-				count: vi.fn<() => Promise<number>>().mockResolvedValue(15),
-				aggregate: vi
-					.fn<() => Promise<{ _sum: { downloadCount: number } }>>()
-					.mockResolvedValue({
-						_sum: { downloadCount: 500 },
-					}),
-			},
-		};
-
-		ensurePrisma.mockReturnValue(statsClient);
-
-		// Registry endpoint mocks (uses prisma directly)
-		mockPrisma.$transaction.mockImplementation(async (callback: any) =>
-			callback(registryTx()),
-		);
-
-		// Individual endpoint mocks
-		mockPrisma.application.findMany.mockResolvedValue([mockData.application]);
-		mockPrisma.application.count.mockResolvedValue(1);
-		mockPrisma.plugin.findMany.mockResolvedValue([mockData.plugin]);
-		mockPrisma.plugin.count.mockResolvedValue(1);
+		mockValidatePaginationParams.mockReturnValue({
+			success: true,
+			data: { page: 1, limit: 50 },
+		});
+		await db.orm.public.Application.create(mockData.application);
+		await db.orm.public.Plugin.create(mockData.plugin);
+		await db.orm.public.Config.create(mockData.config);
+		await db.orm.public.Stack.create({
+			...mockData.stack,
+			desktopEnvironments: [],
+		});
 	});
 
 	describe("Complete API Flow", () => {
 		it("should provide consistent data across all endpoints", async () => {
-			// Test stats endpoint
+			// Match the four resource totals and request one item per list.
+			await db.orm.public.Application.createAll(
+				Array.from({ length: 99 }, (_, i) => application(`z${i}`)),
+			);
+			await db.orm.public.Plugin.createAll(
+				Array.from({ length: 49 }, (_, i) => ({
+					...plugin(`z${i}`),
+					downloadCount: i === 0 ? 500 : 0,
+				})),
+			);
+			await db.orm.public.Config.createAll(
+				Array.from({ length: 24 }, (_, i) => ({
+					...mockData.config,
+					id: `c${i}`,
+					name: `z${i}`,
+					downloadCount: i === 0 ? 850 : 0,
+				})),
+			);
+			await db.orm.public.Stack.createAll(
+				Array.from({ length: 14 }, (_, i) => ({
+					...mockData.stack,
+					id: `s${i}`,
+					name: `z${i}`,
+					desktopEnvironments: [],
+					downloadCount: i === 0 ? 425 : 0,
+				})),
+			);
+			mockValidatePaginationParams.mockReturnValue({
+				success: true,
+				data: { page: 1, limit: 1 },
+			});
 			const statsReq = createMockRequest("/api/v1/stats");
 			const statsResponse = await statsGet(statsReq);
 			const statsData = await statsResponse.json();
@@ -485,6 +399,12 @@ describe("API Integration Flow", () => {
 				githubPath: "metadata/applications/zed.yaml",
 			};
 
+			await db.orm.public.Plugin.create({ ...otherPlugin, priority: 11 });
+			await db.orm.public.Application.create(otherApp);
+			mockValidatePaginationParams.mockReturnValue({
+				success: true,
+				data: { page: 1, limit: 1 },
+			});
 			const first = await Promise.all([
 				pluginsGet(createMockRequest("/api/v1/plugins", { page: "1" })),
 				applicationsGet(
@@ -494,10 +414,10 @@ describe("API Integration Flow", () => {
 			]).then((responses) => Promise.all(responses.map((r) => r.json())));
 
 			// Page 2 holds the same number of different items.
-			mockPrisma.plugin.findMany.mockResolvedValue([otherPlugin]);
-			mockPrisma.application.findMany.mockResolvedValue([otherApp]);
-			rows = { ...rows, plugin: [otherPlugin], application: [otherApp] };
-
+			mockValidatePaginationParams.mockReturnValue({
+				success: true,
+				data: { page: 2, limit: 1 },
+			});
 			const second = await Promise.all([
 				pluginsGet(createMockRequest("/api/v1/plugins", { page: "2" })),
 				applicationsGet(
@@ -581,17 +501,17 @@ describe("API Integration Flow", () => {
 			const pluginsResponse = await pluginsGet(pluginsSearch);
 			expect(pluginsResponse.status).toBe(200);
 
-			// Verify search parameters were passed
-			expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						OR: expect.arrayContaining([
-							{ name: { contains: searchTerm, mode: "insensitive" } },
-							{ description: { contains: searchTerm, mode: "insensitive" } },
-						]),
-					}),
-				}),
-			);
+			expect(
+				(await appsResponse.json()).items.map((a: { name: string }) => a.name),
+			).toEqual(["vscode"]);
+			expect((await pluginsResponse.json()).items).toEqual([]);
+			expect(
+				statements.some(
+					(sql) =>
+						sql.includes('"applications"') &&
+						sql.match(/WHERE .*name.*ILIKE.*description.*ILIKE/i),
+				),
+			).toBe(true);
 		});
 
 		it("should provide consistent metadata across endpoints", async () => {
@@ -623,25 +543,9 @@ describe("API Integration Flow", () => {
 				const response = await applicationsGet(req);
 				expect(response.status).toBe(200);
 
-				// Verify the correct platform filter was applied
-				const expectedWhere: any = {};
-				switch (platform) {
-					case "linux":
-						expectedWhere.supportsLinux = true;
-						break;
-					case "macos":
-						expectedWhere.supportsMacOS = true;
-						break;
-					case "windows":
-						expectedWhere.supportsWindows = true;
-						break;
-				}
-
-				expect(mockPrisma.application.findMany).toHaveBeenCalledWith(
-					expect.objectContaining({
-						where: expect.objectContaining(expectedWhere),
-					}),
-				);
+				expect(
+					(await response.json()).items.map((a: { name: string }) => a.name),
+				).toEqual(platform === "linux" ? ["vscode"] : []);
 			}
 		});
 
@@ -692,14 +596,14 @@ describe("API Integration Flow", () => {
 			const req = createMockRequest("/api/v1/stats");
 			await statsGet(req);
 
-			const statsClient = ensurePrisma();
-
-			// Accelerate is retired, so no cacheStrategy; totals come from the
-			// shared computeRegistryStats behind unstable_cache (#483).
-			expect(statsClient.application.groupBy).toHaveBeenCalledWith({
-				by: ["category"],
-				_count: { category: true },
-			});
+			expect(
+				statements.filter(
+					(sql) =>
+						sql.includes('"applications"') &&
+						sql.includes("GROUP BY") &&
+						sql.includes('"category"'),
+				),
+			).toHaveLength(1);
 		});
 	});
 });

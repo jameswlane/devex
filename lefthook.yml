@@ -16,7 +16,7 @@ pre-commit:
       run: yamllint {staged_files}
     biome:
       glob: '*.{json}'
-      run: pnpm exec biome check --write {staged_files}
+      run: pnpm exec biome check --write --no-errors-on-unmatched {staged_files}
       stage_fixed: true
     go-fmt:
       root: 'apps/cli/'
@@ -93,12 +93,12 @@ pre-commit:
     biome-web:
       root: 'apps/web/'
       glob: '*.{js,ts,jsx,tsx}'
-      run: pnpm exec biome check --write {staged_files}
+      run: pnpm exec biome check --write --no-errors-on-unmatched {staged_files}
       stage_fixed: true
     biome-docs:
       root: 'apps/docs/'
       glob: '*.{js,ts,jsx,tsx}'
-      run: pnpm exec biome check --write {staged_files}
+      run: pnpm exec biome check --write --no-errors-on-unmatched {staged_files}
       stage_fixed: true
 commit-msg:
   commands:

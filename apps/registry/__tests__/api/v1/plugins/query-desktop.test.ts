@@ -1,52 +1,12 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
-import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { PrismaClient } from "../../../../generated/prisma/client";
+import { beforeEach, describe, expect, it } from "vitest";
+import { db } from "@/__tests__/database";
 
-// Run the desktop filter against real Postgres (PGlite), so the Prisma where
-// clause is checked against the real plugin rows, not a mocked findMany.
-const db = vi.hoisted(() => ({}) as { prisma?: PrismaClient });
-
-vi.mock("@/lib/prisma", () => ({
-	get prisma() {
-		return db.prisma;
-	},
-}));
-vi.mock("@/lib/transformation-service", () => ({
-	transformationService: {},
-}));
-
-const migrationsDir = join(__dirname, "../../../../prisma/migrations");
-
-let pg: PGlite;
-let server: PGLiteSocketServer;
-
-beforeAll(async () => {
-	pg = await PGlite.create();
-	for (const dir of readdirSync(migrationsDir, { withFileTypes: true })
-		.filter((entry) => entry.isDirectory())
-		.map((entry) => entry.name)
-		.sort()) {
-		await pg.exec(
-			readFileSync(join(migrationsDir, dir, "migration.sql"), "utf8"),
-		);
-	}
-
-	server = new PGLiteSocketServer({ db: pg, port: 0, host: "127.0.0.1" });
-	await server.start();
-	const port = Number(server.getServerConn().split(":").pop());
-
-	db.prisma = new PrismaClient({
-		adapter: new PrismaPg({
-			connectionString: `postgresql://postgres@127.0.0.1:${port}/postgres`,
-			max: 1,
-		}),
-	});
-
-	const plugin = (name: string, type: string, supports?: object) => ({
+beforeEach(async () => {
+	const plugin = (
+		name: string,
+		type: string,
+		supports?: { desktops: string[] },
+	) => ({
 		name,
 		description: name,
 		type,
@@ -55,21 +15,13 @@ beforeAll(async () => {
 		...(supports ? { supports } : {}),
 	});
 
-	await db.prisma.plugin.createMany({
-		data: [
-			plugin("desktop-gnome", "desktop"),
-			plugin("desktop-kde", "desktop"),
-			plugin("tool-shell", "tool"),
-			plugin("tool-gnome-extras", "tool", { desktops: ["gnome"] }),
-		],
-	});
+	await db.orm.public.Plugin.createAll([
+		plugin("desktop-gnome", "desktop"),
+		plugin("desktop-kde", "desktop"),
+		plugin("tool-shell", "tool"),
+		plugin("tool-gnome-extras", "tool", { desktops: ["gnome"] }),
+	]);
 }, 60_000);
-
-afterAll(async () => {
-	await db.prisma?.$disconnect();
-	await server?.stop();
-	await pg?.close();
-});
 
 describe("GET /api/v1/plugins/query?desktop= (Postgres)", () => {
 	const names = async (params: string) => {
@@ -82,6 +34,17 @@ describe("GET /api/v1/plugins/query?desktop= (Postgres)", () => {
 		return body.plugins.map((p: { name: string }) => p.name).sort();
 	};
 
+	it("binds an OS with a closing brace and comma as one JSON key", async () => {
+		const os = "linux},macos";
+		await db.orm.public.Plugin.create({
+			name: "odd-key",
+			type: "tool",
+			description: "odd",
+			platforms: [],
+			supports: { [os]: null },
+		});
+		expect(await names(`os=${encodeURIComponent(os)}`)).toEqual(["odd-key"]);
+	});
 	it("matches the desktop plugin by name and plugins that list the desktop", async () => {
 		expect(await names("desktop=gnome")).toEqual([
 			"desktop-gnome",

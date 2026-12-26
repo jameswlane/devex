@@ -8,6 +8,7 @@ import {
 	type Mock,
 	vi,
 } from "vitest";
+import { application, db, plugin, statements } from "@/__tests__/database";
 import type { invalidateCdnTags } from "@/lib/cdn-cache";
 
 vi.mock("@/lib/cdn-cache", async () => ({
@@ -18,21 +19,6 @@ vi.mock("@/lib/cdn-cache", async () => ({
 }));
 
 // Setup all mocks before imports
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		application: {
-			create: vi.fn(),
-			update: vi.fn(),
-			delete: vi.fn(),
-		},
-		plugin: {
-			create: vi.fn(),
-			update: vi.fn(),
-			delete: vi.fn(),
-		},
-	},
-}));
-
 vi.mock("@/lib/error-handler", () => ({
 	withErrorHandling: vi.fn((handler) => handler),
 	safeDatabase: vi.fn((fn: () => unknown) => fn()),
@@ -135,9 +121,6 @@ interface ErrorBody {
 	error: { code: string };
 }
 
-const { prisma: mockPrisma } = (await import("@/lib/prisma")) as unknown as {
-	prisma: Record<"application" | "plugin", CrudMocks>;
-};
 const {
 	cacheInvalidation: mockCacheInvalidation,
 	invalidateRegistryCache: mockInvalidateRegistryCache,
@@ -222,13 +205,12 @@ const routeCases: RouteCase[] = [
 					category: "development",
 				},
 			}),
-		arrange: () =>
-			mockPrisma.application.create.mockResolvedValue({
-				id: "app-1",
-				name: "git",
-			}),
 		verify: () =>
-			expect(mockPrisma.application.create).toHaveBeenCalledTimes(1),
+			expect(
+				statements.filter(
+					(sql) => sql.includes("INSERT") && sql.includes('"applications"'),
+				),
+			).toHaveLength(1),
 	},
 	{
 		name: "PUT /api/v1/applications/[id]",
@@ -242,13 +224,13 @@ const routeCases: RouteCase[] = [
 				body: { description: "Updated" },
 			}),
 		context: () => routeParams("git"),
-		arrange: () =>
-			mockPrisma.application.update.mockResolvedValue({
-				id: "app-1",
-				name: "git",
-			}),
+		arrange: () => db.orm.public.Application.create(application("git")),
 		verify: () =>
-			expect(mockPrisma.application.update).toHaveBeenCalledTimes(1),
+			expect(
+				statements.filter(
+					(sql) => sql.includes("UPDATE") && sql.includes('"applications"'),
+				),
+			).toHaveLength(1),
 	},
 	{
 		name: "DELETE /api/v1/applications/[id]",
@@ -258,13 +240,13 @@ const routeCases: RouteCase[] = [
 		request: (token) =>
 			makeRequest("/api/v1/applications/git", { method: "DELETE", token }),
 		context: () => routeParams("git"),
-		arrange: () =>
-			mockPrisma.application.delete.mockResolvedValue({
-				id: "app-1",
-				name: "git",
-			}),
+		arrange: () => db.orm.public.Application.create(application("git")),
 		verify: () =>
-			expect(mockPrisma.application.delete).toHaveBeenCalledTimes(1),
+			expect(
+				statements.filter(
+					(sql) => sql.includes("DELETE") && sql.includes('"applications"'),
+				),
+			).toHaveLength(1),
 	},
 	{
 		name: "POST /api/v1/plugins",
@@ -280,12 +262,12 @@ const routeCases: RouteCase[] = [
 					type: "package-manager",
 				},
 			}),
-		arrange: () =>
-			mockPrisma.plugin.create.mockResolvedValue({
-				id: "plugin-1",
-				name: "package-manager-apt",
-			}),
-		verify: () => expect(mockPrisma.plugin.create).toHaveBeenCalledTimes(1),
+		verify: () =>
+			expect(
+				statements.filter(
+					(sql) => sql.includes("INSERT") && sql.includes('"plugins"'),
+				),
+			).toHaveLength(1),
 	},
 	{
 		name: "PUT /api/v1/plugins/[id]",
@@ -299,12 +281,13 @@ const routeCases: RouteCase[] = [
 				body: { priority: 10 },
 			}),
 		context: () => routeParams("package-manager-apt"),
-		arrange: () =>
-			mockPrisma.plugin.update.mockResolvedValue({
-				id: "plugin-1",
-				name: "package-manager-apt",
-			}),
-		verify: () => expect(mockPrisma.plugin.update).toHaveBeenCalledTimes(1),
+		arrange: () => db.orm.public.Plugin.create(plugin("package-manager-apt")),
+		verify: () =>
+			expect(
+				statements.filter(
+					(sql) => sql.includes("UPDATE") && sql.includes('"plugins"'),
+				),
+			).toHaveLength(1),
 	},
 	{
 		name: "DELETE /api/v1/plugins/[id]",
@@ -317,12 +300,13 @@ const routeCases: RouteCase[] = [
 				token,
 			}),
 		context: () => routeParams("package-manager-apt"),
-		arrange: () =>
-			mockPrisma.plugin.delete.mockResolvedValue({
-				id: "plugin-1",
-				name: "package-manager-apt",
-			}),
-		verify: () => expect(mockPrisma.plugin.delete).toHaveBeenCalledTimes(1),
+		arrange: () => db.orm.public.Plugin.create(plugin("package-manager-apt")),
+		verify: () =>
+			expect(
+				statements.filter(
+					(sql) => sql.includes("DELETE") && sql.includes('"plugins"'),
+				),
+			).toHaveLength(1),
 	},
 	{
 		name: "POST /api/v1/cache",
@@ -398,7 +382,7 @@ describe("API key guard on write and admin endpoints", () => {
 		});
 
 		it("returns 401 with the wrong bearer token", async () => {
-			route.arrange?.();
+			await route.arrange?.();
 			const response = await call("wrong-token");
 
 			expect(response.status).toBe(401);
@@ -429,7 +413,7 @@ describe("API key guard on write and admin endpoints", () => {
 		});
 
 		it("runs the handler and writes an audit entry with the right token", async () => {
-			route.arrange?.();
+			await route.arrange?.();
 			const response = await call(route.key);
 
 			expect(response.status).toBe(200);

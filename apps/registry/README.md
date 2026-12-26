@@ -52,7 +52,7 @@ apps/registry/
 - **Next.js 15**: React framework with App Router
 - **TypeScript**: Type-safe development
 - **Tailwind CSS**: Utility-first styling
-- **Prisma**: Database ORM for plugin data
+- **Prisma 8**: Database ORM using a committed contract in `prisma/contract/`
 - **PostgreSQL**: Production database
 - **Vercel**: Hosting and deployment
 
@@ -119,8 +119,8 @@ interface PluginVersion {
 # Install dependencies
 pnpm install
 
-# Set up database
-pnpm db:setup
+# Apply pending database migrations
+pnpm db:deploy
 
 # Start development server
 pnpm dev
@@ -396,10 +396,9 @@ interface SearchRequest {
 
 ## 🧪 Testing
 
-Tests use [Vitest](https://vitest.dev). The default environment is Node; component tests opt into jsdom. Configuration lives in `vitest.config.mts`, and `vitest.setup.ts` mocks Prisma and quiets console output for every test.
+Tests use [Vitest](https://vitest.dev). The default environment is Node; component tests opt into jsdom. Configuration lives in `vitest.config.mts`, and `vitest.setup.ts` sets test environment variables and quiets console output. Database tests import `__tests__/database.ts`, which gives each test file its own in-process PostgreSQL (PGlite) instance built from the committed migrations. No generation step is needed before tests or type checks.
 
 ```bash
-pnpm db:generate     # once, so the Prisma client types exist
 pnpm test            # run once and exit (CI uses this)
 pnpm test:watch      # re-run on change
 pnpm test:coverage   # run with v8 coverage (text, lcov and html in coverage/)
@@ -440,17 +439,37 @@ The web and registry apps share these rules:
 }
 ```
 
-### Database Migration
+### Database Migrations and Schema Changes
+
+The registry uses Prisma 8 with a committed data contract in `prisma/contract/` (`contract.json` and `contract.d.ts`). Commands that connect to PostgreSQL use the direct connection (`DIRECT_DATABASE_URL`, `DATABASE_URL`, or a direct `PRISMA_DATABASE_URL`), never `DATABASE_URL_POOLED`.
+
+To change the schema:
+
+1. Edit `prisma/schema.prisma`. Index names must use `map:`, not `name:`.
+2. Run `pnpm db:emit` to update `prisma/contract/`. CI fails if the contract is out of date.
+3. Run `pnpm db:plan --name <name>` to write `prisma/migrations/app/<timestamp>_<name>/` and a snapshot. Planning needs no database connection and starts from `prisma/migrations/app/refs/db.json`.
+4. Review `migration.ts` and `ops.json` in the new migration directory.
+5. Run `pnpm db:deploy` against a local database to apply pending migrations. This updates `prisma/migrations/app/refs/db.json` locally, but not in CI.
+6. Run `pnpm db:verify` to check the database against the contract.
+7. Commit `prisma/contract/`, the migration directory, its snapshot under `prisma/migrations/snapshots/`, and `prisma/migrations/app/refs/db.json`.
+
+Production migrations run only through `.github/workflows/sync-registry-database.yml`, which executes `pnpm prisma db migrate` over the direct connection.
 
 ```bash
-# Run database migrations
-pnpm db:migrate
+# Emit the contract after editing prisma/schema.prisma
+pnpm db:emit
+
+# Plan a migration from contract changes (offline)
+pnpm db:plan --name <name>
+
+# Apply pending migrations
+pnpm db:deploy
+
+# Verify the database against the contract
+pnpm db:verify
 
 # Seed initial plugin data
 pnpm db:seed
-
-# Generate Prisma client
-pnpm db:generate
 ```
 
 ## 📱 Mobile Experience

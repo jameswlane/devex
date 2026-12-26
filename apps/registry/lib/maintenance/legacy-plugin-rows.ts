@@ -1,4 +1,4 @@
-import type { PrismaClient } from "../../generated/prisma/client";
+import type { Database } from "@/lib/database";
 
 export interface LegacyPluginRow {
 	legacyId: string;
@@ -19,25 +19,24 @@ export interface LegacyCleanupResult {
  * recorded a release (no latestVersion and no version rows).
  */
 export async function findLegacyPluginRows(
-	db: PrismaClient,
+	db: Database,
 ): Promise<LegacyPluginRow[]> {
-	const aliased = await db.plugin.findMany({
-		where: { shortName: { not: null } },
-		select: { id: true, name: true, shortName: true },
-	});
+	const aliased = await db.orm.public.Plugin.where((p) =>
+		p.shortName.isNotNull(),
+	)
+		.select("id", "name", "shortName")
+		.all();
 	const byShortName = new Map(
 		aliased.map((plugin) => [plugin.shortName as string, plugin]),
 	);
 
-	const candidates = await db.plugin.findMany({
-		where: {
-			name: { in: [...byShortName.keys()] },
-			latestVersion: null,
-			versions: { none: {} },
-		},
-		select: { id: true, name: true, downloadCount: true },
-	});
-
+	const candidates = await db.orm.public.Plugin.where((p) =>
+		p.name.in([...byShortName.keys()]),
+	)
+		.where({ latestVersion: null })
+		.where((p) => p.versions.none())
+		.select("id", "name", "downloadCount")
+		.all();
 	return candidates.flatMap((legacy) => {
 		const plugin = byShortName.get(legacy.name);
 		if (!plugin || plugin.id === legacy.id) return [];
@@ -58,21 +57,29 @@ export async function findLegacyPluginRows(
  * plugin they duplicate. Without `apply`, only report what would change.
  */
 export async function removeLegacyPluginRows(
-	db: PrismaClient,
+	db: Database,
 	{ apply }: { apply: boolean },
 ): Promise<LegacyCleanupResult> {
 	const rows = await findLegacyPluginRows(db);
 	if (!apply || rows.length === 0) return { rows, applied: false };
 
-	await db.$transaction(async (tx) => {
+	await db.transaction(async (tx) => {
 		for (const row of rows) {
 			if (row.downloadCount > 0) {
-				await tx.plugin.update({
-					where: { id: row.pluginId },
-					data: { downloadCount: { increment: row.downloadCount } },
-				});
+				const updated = await tx.orm.public.Plugin.where({
+					id: row.pluginId,
+				}).updateFirst((p, { fns }) => ({
+					downloadCount:
+						fns.raw`${p.downloadCount} + ${row.downloadCount}`.returns(
+							"pg/int4@1",
+						),
+				}));
+				if (!updated) throw new Error("Canonical plugin disappeared");
 			}
-			await tx.plugin.delete({ where: { id: row.legacyId } });
+			const deleted = await tx.orm.public.Plugin.where({
+				id: row.legacyId,
+			}).deleteFirst();
+			if (!deleted) throw new Error("Legacy plugin disappeared");
 		}
 	});
 	return { rows, applied: true };

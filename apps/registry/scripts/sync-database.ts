@@ -3,23 +3,24 @@
 import * as fs from "fs/promises";
 import * as path from "path";
 import * as yaml from "yaml";
-import { type Prisma, PrismaClient } from "../generated/prisma/client";
 import {
 	type ApplicationYaml,
 	applicationPlatformData,
 } from "../lib/application-platforms";
 import { requestRegistryCdnPurge } from "../lib/cdn-cache";
 import {
-	prismaConnectionOptions,
-	resolveDatabaseUrl,
-} from "../lib/prisma-connection";
+	type Application,
+	createDatabase,
+	type Database,
+} from "../lib/database";
+import { resolveDatabaseUrl } from "../lib/prisma-connection";
 import { recordRegistryStatsSnapshot } from "../lib/registry-stats";
 
 // Get GitHub URL from environment variable
 const GITHUB_BASE_URL =
 	process.env.GITHUB_BASE_URL || "https://github.com/jameswlane/devex";
 
-const defaultPrisma = new PrismaClient(prismaConnectionOptions());
+const { client: defaultPrisma, close } = createDatabase();
 
 /** Throws when any record failed, so the caller can exit non-zero. */
 function assertNoFailures(kind: string, failed: string[], total: number) {
@@ -117,7 +118,7 @@ async function loadYamlFile<T>(filePath: string): Promise<T> {
 	}
 }
 
-async function syncApplications(prisma: PrismaClient = defaultPrisma) {
+async function syncApplications(prisma: Database = defaultPrisma) {
 	console.log("📦 Syncing applications...");
 	const failed: string[] = [];
 	let total = 0;
@@ -158,15 +159,15 @@ async function syncApplications(prisma: PrismaClient = defaultPrisma) {
 					desktopEnvironments,
 				} = applicationPlatformData(app);
 
-				await prisma.application.upsert({
-					where: { name: app.name },
+				await prisma.orm.public.Application.upsert({
+					conflictOn: ["name"],
 					update: {
 						description: app.description,
 						category: app.category,
 						official: app.official ?? false,
 						default: app.default ?? false,
 						tags: app.tags ?? [],
-						platforms: platforms as Prisma.InputJsonObject,
+						platforms: platforms as Application["platforms"],
 						supportsLinux,
 						supportsMacOS,
 						supportsWindows,
@@ -182,7 +183,7 @@ async function syncApplications(prisma: PrismaClient = defaultPrisma) {
 						official: app.official ?? false,
 						default: app.default ?? false,
 						tags: app.tags ?? [],
-						platforms: platforms as Prisma.InputJsonObject,
+						platforms: platforms as Application["platforms"],
 						supportsLinux,
 						supportsMacOS,
 						supportsWindows,
@@ -209,15 +210,15 @@ async function syncApplications(prisma: PrismaClient = defaultPrisma) {
 	// Sync only upserts, so a deleted YAML file would stay in the catalog.
 	// Remove retired applications by name; rows created through the API have
 	// no YAML file and must survive.
-	const { count } = await prisma.application.deleteMany({
-		where: { name: { in: RETIRED_APPLICATIONS } },
-	});
+	const count = await prisma.orm.public.Application.where((a) =>
+		a.name.in(RETIRED_APPLICATIONS),
+	).deleteAndCount();
 	if (count > 0) {
 		console.log(`  🗑️ Removed ${count} retired application(s)`);
 	}
 }
 
-async function syncConfigs(prisma: PrismaClient = defaultPrisma) {
+async function syncConfigs(prisma: Database = defaultPrisma) {
 	console.log("⚙️ Syncing configs...");
 	const failed: string[] = [];
 
@@ -249,8 +250,8 @@ async function syncConfigs(prisma: PrismaClient = defaultPrisma) {
 
 			const configName = configFile.file.replace(".yaml", "");
 
-			await prisma.config.upsert({
-				where: { name: configName },
+			await prisma.orm.public.Config.upsert({
+				conflictOn: ["name"],
 				update: {
 					description: `${configName.charAt(0).toUpperCase() + configName.slice(1)} configuration`,
 					category: configFile.category,
@@ -286,7 +287,7 @@ async function syncConfigs(prisma: PrismaClient = defaultPrisma) {
 	assertNoFailures("configs", failed, configFiles.length);
 }
 
-async function syncStacks(prisma: PrismaClient = defaultPrisma) {
+async function syncStacks(prisma: Database = defaultPrisma) {
 	console.log("📚 Syncing stacks...");
 	const failed: string[] = [];
 
@@ -314,8 +315,8 @@ async function syncStacks(prisma: PrismaClient = defaultPrisma) {
 
 	for (const stack of stacks) {
 		try {
-			await prisma.stack.upsert({
-				where: { name: stack.name },
+			await prisma.orm.public.Stack.upsert({
+				conflictOn: ["name"],
 				update: {
 					description: stack.description,
 					category: stack.category,
@@ -355,7 +356,7 @@ async function syncStacks(prisma: PrismaClient = defaultPrisma) {
 	assertNoFailures("stacks", failed, stacks.length);
 }
 
-async function updateRegistryStats(prisma: PrismaClient = defaultPrisma) {
+async function updateRegistryStats(prisma: Database = defaultPrisma) {
 	console.log("📊 Updating registry statistics...");
 
 	try {
@@ -404,7 +405,7 @@ async function main() {
 	}
 
 	const failures = await runDatabaseSync();
-	await defaultPrisma.$disconnect();
+	await close();
 
 	if (failures.length > 0) {
 		console.error("❌ Database sync failed:");

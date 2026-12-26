@@ -12,6 +12,9 @@ export default defineConfig({
 	},
 	test: {
 		environment: "node",
+		// Share the compiled PGlite module and migrated snapshot with isolated workers.
+		pool: "threads",
+		globalSetup: ["./__tests__/database-setup.ts"],
 		setupFiles: ["./vitest.setup.ts"],
 		include: ["**/*.{test,spec}.{ts,tsx,js,jsx}"],
 		exclude: ["node_modules/**", ".next/**", "generated/**"],

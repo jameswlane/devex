@@ -21,19 +21,13 @@ async function handleGetPluginVersions(
 		new URL(request.url).searchParams.get("include") === "prerelease";
 	const versions = await safeDatabase(
 		() =>
-			prisma.pluginVersion.findMany({
-				where: {
-					pluginId: plugin.id,
-					...(includePrerelease ? {} : { prerelease: false }),
-				},
-				select: {
-					version: true,
-					tag: true,
-					prerelease: true,
-					publishedAt: true,
-					binaries: true,
-				},
-			}),
+			prisma.orm.public.PluginVersion.where({
+				pluginId: plugin.id,
+				...(includePrerelease ? {} : { prerelease: false }),
+			})
+				.select("version", "tag", "prerelease", "publishedAt", "binaries")
+				.all()
+				.toArray(),
 		{
 			operation: "fetch-plugin-versions",
 			resource: "pluginVersion",

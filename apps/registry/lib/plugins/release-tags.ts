@@ -1,3 +1,4 @@
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import { logger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 
@@ -13,12 +14,15 @@ export async function attachReleaseTags<
 	const tags = new Map<string, string>();
 	if (plugins.length > 0) {
 		try {
-			const rows = await prisma.pluginVersion.findMany({
-				where: {
-					OR: plugins.map((p) => ({ pluginId: p.id, version: p.version })),
-				},
-				select: { pluginId: true, version: true, tag: true },
-			});
+			const rows = await prisma.orm.public.PluginVersion.where((v) =>
+				or(
+					...plugins.map((p) =>
+						and(v.pluginId.eq(p.id), v.version.eq(p.version)),
+					),
+				),
+			)
+				.select("pluginId", "version", "tag")
+				.all();
 			for (const row of rows) {
 				tags.set(`${row.pluginId}\0${row.version}`, row.tag);
 			}

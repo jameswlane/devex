@@ -1,14 +1,15 @@
 packages:
   - apps/*
   - packages/*
-
 catalogs:
   prisma:
-    prisma: 7.10.1
-
+    '@prisma/orm-family-sql': 8.0.1
+    '@prisma/orm-framework': 8.0.1
+    '@prisma/orm-postgres': 8.0.1
+    '@prisma/orm-target-postgres': 8.0.1
+    '@prisma/orm-toolchain': 8.0.1
+    prisma: 8.0.1
 onlyBuiltDependencies:
-  - '@prisma/client'
-  - '@prisma/engines'
   - '@swc/core'
   - '@tailwindcss/oxide'
   - bcrypt

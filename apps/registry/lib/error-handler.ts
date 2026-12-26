@@ -57,81 +57,50 @@ export const SERVICE_UNAVAILABLE_MESSAGE =
 	"Service temporarily unavailable, please retry later";
 export const INTERNAL_ERROR_MESSAGE = "An unexpected error occurred";
 
-/**
- * Prisma error classes, matched by name rather than instanceof: the bundled
- * route code and the generated client can load different copies of the Prisma
- * runtime (library, edge, wasm), so instanceof against one copy misses errors
- * thrown by another. That miss is what turned a missing table into a 422.
- */
-const PRISMA_ERROR_NAMES = [
-	"PrismaClientKnownRequestError",
-	"PrismaClientUnknownRequestError",
-	"PrismaClientInitializationError",
-	"PrismaClientRustPanicError",
-	"PrismaClientValidationError",
-] as const;
-
-export type PrismaErrorName = (typeof PRISMA_ERROR_NAMES)[number];
-
-export interface PrismaLikeError extends Error {
-	name: PrismaErrorName;
+// Bundled routes may load different copies of the SQL runtime. Match the
+// error envelope across bundles instead of relying on constructor identity.
+export interface PrismaLikeError {
+	name?: string;
 	code?: string;
-	errorCode?: string;
+	sqlState?: string;
+	constraint?: string;
 	meta?: Record<string, unknown>;
 }
-
 export function isPrismaError(error: unknown): error is PrismaLikeError {
+	if (!error || typeof error !== "object") return false;
+	const { name, code, sqlState } = error as PrismaLikeError;
 	return (
-		error instanceof Error &&
-		(PRISMA_ERROR_NAMES as readonly string[]).includes(error.name)
+		name === "SqlQueryError" ||
+		name === "SqlConnectionError" ||
+		(typeof sqlState === "string" && /^[A-Z0-9]{5}$/.test(sqlState)) ||
+		(typeof code === "string" &&
+			/^(DRIVER|ORM|RUNTIME|CONTRACT|PLAN)\./.test(code))
 	);
 }
-
-/** Prisma error code from a known request error (code) or init error (errorCode). */
 export function getPrismaErrorCode(error: unknown): string | undefined {
 	if (!isPrismaError(error)) return undefined;
-	const code = error.code ?? error.errorCode;
+	const code = error.sqlState ?? error.code;
 	return typeof code === "string" ? code : undefined;
 }
-
-// Codes that describe something wrong with the client's request.
-const NOT_FOUND_CODES = new Set(["P2001", "P2015", "P2018", "P2025"]);
-const CONFLICT_CODES = new Set(["P2002", "P2003", "P2014"]);
-const INVALID_INPUT_CODES = new Set([
-	"P2000", // value too long for column
-	"P2005", // invalid value for field type
-	"P2006", // invalid value
-	"P2007", // data validation error
-	"P2011", // null constraint violation
-	"P2012", // missing required value
-	"P2013", // missing required argument
-	"P2019", // input error
-	"P2020", // value out of range
-]);
-
-// Codes where the database is unreachable, overloaded, or not yet migrated.
-// Retrying later (or after a deploy finishes migrating) can succeed.
-const TRANSIENT_CODES = new Set([
-	"P1001", // can't reach database server
-	"P1002", // database server timed out
-	"P1008", // operations timed out
-	"P1017", // server closed the connection
-	"P2021", // table does not exist
-	"P2022", // column does not exist
-	"P2024", // connection pool timeout
-	"P2034", // transaction conflict / deadlock
-]);
-
-// Of the transient codes, the ones worth retrying within the same request.
 const RETRYABLE_CODES = new Set([
-	"P1001",
-	"P1002",
-	"P1008",
-	"P1017",
-	"P2024",
-	"P2034",
+	"40001",
+	"40P01",
+	"53300",
+	"57P01",
+	"57P02",
+	"57P03",
+	"57014",
+	"DRIVER.CONNECTION_FAILED",
 ]);
-
+const UNAVAILABLE_CODES = new Set([
+	"42P01",
+	"42703",
+	"28P01",
+	"28000",
+	"3D000",
+	"DRIVER.NOT_CONNECTED",
+	"RUNTIME.TRANSACTION_TIMEOUT",
+]);
 export interface ErrorClassification {
 	status: number;
 	code: string;
@@ -140,11 +109,6 @@ export interface ErrorClassification {
 	/** True when the client caused the error (4xx). */
 	clientError: boolean;
 	prismaCode?: string;
-}
-
-function isTransientPrismaCode(code: string): boolean {
-	// P1xxx: connection/engine, P5xxx: data proxy, P6xxx: Accelerate.
-	return TRANSIENT_CODES.has(code) || /^P[156]\d{3}$/.test(code);
 }
 
 /**
@@ -169,8 +133,8 @@ export function classifyError(
 	if (isPrismaError(error)) {
 		const prismaCode = getPrismaErrorCode(error);
 
-		if (error.name === "PrismaClientKnownRequestError" && prismaCode) {
-			if (NOT_FOUND_CODES.has(prismaCode)) {
+		if (prismaCode) {
+			if (prismaCode === "RUNTIME.NO_ROWS" || prismaCode === "02000")
 				return {
 					status: 404,
 					code: ERROR_CODES.NOT_FOUND,
@@ -178,20 +142,22 @@ export function classifyError(
 					clientError: true,
 					prismaCode,
 				};
-			}
-			if (CONFLICT_CODES.has(prismaCode)) {
+			if (prismaCode === "23505" || prismaCode === "23503")
 				return {
 					status: 409,
 					code: ERROR_CODES.CONFLICT,
 					message:
-						prismaCode === "P2002"
+						prismaCode === "23505"
 							? `${resource} already exists`
 							: `${resource} conflicts with related records`,
 					clientError: true,
 					prismaCode,
 				};
-			}
-			if (INVALID_INPUT_CODES.has(prismaCode)) {
+			if (
+				prismaCode.startsWith("22") ||
+				prismaCode === "23502" ||
+				prismaCode === "23514"
+			)
 				return {
 					status: 422,
 					code: ERROR_CODES.VALIDATION_ERROR,
@@ -199,18 +165,10 @@ export function classifyError(
 					clientError: true,
 					prismaCode,
 				};
-			}
 		}
-
-		// Initialization and unknown request errors come from the engine or
-		// driver (connectivity, Accelerate, protocol) and are worth retrying.
 		const transient =
-			error.name === "PrismaClientInitializationError" ||
-			error.name === "PrismaClientUnknownRequestError" ||
-			(prismaCode !== undefined && isTransientPrismaCode(prismaCode));
-
-		// Validation errors (malformed query), Rust panics and the remaining
-		// known codes are bugs on our side, not the client's.
+			isRetryableDatabaseError(error) ||
+			(prismaCode !== undefined && UNAVAILABLE_CODES.has(prismaCode));
 		return transient
 			? {
 					status: 503,
@@ -239,14 +197,12 @@ export function classifyError(
 /** Whether safeDatabase should retry this error within the same request. */
 export function isRetryableDatabaseError(error: unknown): boolean {
 	if (isPrismaError(error)) {
-		if (
-			error.name === "PrismaClientInitializationError" ||
-			error.name === "PrismaClientUnknownRequestError"
-		) {
-			return true;
-		}
 		const code = getPrismaErrorCode(error);
-		return code !== undefined && RETRYABLE_CODES.has(code);
+		return (
+			error.name === "SqlConnectionError" ||
+			(code !== undefined &&
+				(code.startsWith("08") || RETRYABLE_CODES.has(code)))
+		);
 	}
 	// Non-Prisma errors (network blips in the driver/adapter) keep the
 	// historical retry behaviour.
@@ -260,6 +216,18 @@ export function resolveRequestId(candidate?: string | null): string {
 	return candidate && REQUEST_ID_PATTERN.test(candidate)
 		? candidate
 		: crypto.randomUUID();
+}
+
+// Preserve the error envelope when an update or delete returns no row.
+export function missingMutationResponse(request: Request, operation: string) {
+	return createApiError(
+		"Resource not found",
+		404,
+		ERROR_CODES.NOT_FOUND,
+		undefined,
+		operation,
+		{ requestId: resolveRequestId(request.headers.get("x-request-id")) },
+	);
 }
 
 function withRequestId(context: ErrorContext): ErrorContext & {
@@ -312,10 +280,13 @@ export class RegistryErrorHandler {
 			);
 		}
 
-		const meta = isPrismaError(error) ? error.meta : undefined;
+		const target = isPrismaError(error)
+			? (error.meta?.target ??
+				(error.constraint?.endsWith("_name_key") ? ["name"] : undefined))
+			: undefined;
 		const details: Record<string, any> = {
-			...(classification.prismaCode === "P2002" && meta?.target !== undefined
-				? { field: meta.target }
+			...(classification.prismaCode === "23505" && target !== undefined
+				? { field: target }
 				: {}),
 			...debugDetails(error),
 		};

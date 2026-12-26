@@ -1,3 +1,4 @@
+import type { Database } from "./database";
 /**
  * Platform utilities for maintaining synchronized platform support data
  * Ensures boolean columns stay in sync with catalog v2 JSON platform data
@@ -99,22 +100,20 @@ export function calculatePlatformStats(
  * Use this to backfill platform support columns from JSON data
  */
 export async function syncPlatformColumns(
-	prisma: any,
+	prisma: Database,
 ): Promise<{ updated: number; errors: number }> {
 	let updated = 0;
 	let errors = 0;
 
 	try {
 		// Get all applications with their platform data
-		const applications = await prisma.application.findMany({
-			select: {
-				id: true,
-				platforms: true,
-				supportsLinux: true,
-				supportsMacOS: true,
-				supportsWindows: true,
-			},
-		});
+		const applications = await prisma.orm.public.Application.select(
+			"id",
+			"platforms",
+			"supportsLinux",
+			"supportsMacOS",
+			"supportsWindows",
+		).all();
 
 		// Update each application with correct platform support flags
 		for (const app of applications) {
@@ -127,10 +126,12 @@ export async function syncPlatformColumns(
 					app.supportsMacOS !== platformSupport.supportsMacOS ||
 					app.supportsWindows !== platformSupport.supportsWindows
 				) {
-					await prisma.application.update({
-						where: { id: app.id },
-						data: platformSupport,
-					});
+					if (
+						!(await prisma.orm.public.Application.where({
+							id: app.id,
+						}).updateFirst(platformSupport))
+					)
+						throw new Error("Application disappeared");
 					updated++;
 				}
 			} catch (error) {

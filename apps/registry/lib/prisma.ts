@@ -1,9 +1,7 @@
-import { PrismaClient } from "../generated/prisma/client";
+import { createDatabase, pingDatabase, type Transaction } from "./database";
+import { isPrismaError, isRetryableDatabaseError } from "./error-handler";
 import { logger } from "./logger";
-import {
-	prismaConnectionOptions,
-	resolveDatabaseUrl,
-} from "./prisma-connection";
+import { resolveDatabaseUrl } from "./prisma-connection";
 
 // Retry configuration for database operations
 interface RetryConfig {
@@ -61,6 +59,7 @@ async function withRetry<T>(
 
 // Check if error should not be retried
 function isNonRetryableError(error: unknown): boolean {
+	if (isPrismaError(error)) return !isRetryableDatabaseError(error);
 	if (!(error instanceof Error)) return false;
 
 	// Don't retry authentication, authorization, or validation errors
@@ -84,19 +83,10 @@ interface DatabasePoolConfig {
 	poolTimeout?: number;
 }
 
-// Create Prisma client over pooled TCP with the PostgreSQL driver adapter
-const createPrismaClient = () => {
+function openDatabase() {
 	const url = resolveDatabaseUrl();
-	const connectionString = url ? enhanceDatabaseUrlWithPooling(url) : undefined;
-	return new PrismaClient({
-		...prismaConnectionOptions(connectionString),
-		log:
-			process.env.NODE_ENV === "development"
-				? ["query", "info", "warn", "error"]
-				: ["error"],
-		errorFormat: "pretty",
-	});
-};
+	return createDatabase(url ? enhanceDatabaseUrlWithPooling(url) : undefined);
+}
 
 // Helper function to enhance database URL with connection pooling parameters
 function enhanceDatabaseUrlWithPooling(originalUrl: string): string {
@@ -119,16 +109,6 @@ function enhanceDatabaseUrlWithPooling(originalUrl: string): string {
 		// Set statement timeout (reduced for faster failure detection)
 		if (!params.has("statement_timeout")) {
 			params.set("statement_timeout", "10000"); // 10 seconds
-		}
-
-		// Enable connection pooling mode for better performance
-		if (!params.has("pgbouncer") && url.hostname.includes("pooler")) {
-			params.set("pgbouncer", "true");
-		}
-
-		// Set schema for multi-tenant environments
-		if (!params.has("schema")) {
-			params.set("schema", "public");
 		}
 
 		return url.toString();
@@ -205,22 +185,12 @@ class ConnectionPoolManager {
 // Initialize connection pool manager
 const poolManager = new ConnectionPoolManager();
 
-// Type the client properly to avoid union type issues
-type RegistryPrismaClient = ReturnType<typeof createPrismaClient>;
-
-const globalForPrisma = globalThis as unknown as {
-	prisma: RegistryPrismaClient | undefined;
+// Keep the pool and the client together across hot reloads.
+const shared = globalThis as typeof globalThis & {
+	registryDatabase?: ReturnType<typeof openDatabase>;
 };
-
-// Create the client instance
-const prismaInstance = globalForPrisma.prisma ?? createPrismaClient();
-
-// Reuse the Prisma instance across hot reloads and warm serverless invocations
-// to prevent creating multiple database connections
-globalForPrisma.prisma = prismaInstance;
-
-// Export the client with proper typing
-export const prisma = prismaInstance;
+shared.registryDatabase ??= openDatabase();
+export const prisma = shared.registryDatabase.client;
 
 // Export additional utilities
 export {
@@ -246,7 +216,7 @@ export async function connectPrisma(): Promise<void> {
 			logger.info("Attempting to connect to database", {
 				attempt: connectionAttempts,
 			});
-			await prismaInstance.$connect();
+			await pingDatabase(prisma);
 			logger.info("Database connected successfully");
 			isConnected = true;
 			connectionAttempts = 0; // Reset on success
@@ -266,7 +236,7 @@ export async function warmupPrisma(): Promise<void> {
 	try {
 		logger.info("Pre-warming database connection");
 		// Execute a lightweight query to establish connection
-		await prismaInstance.$queryRaw`SELECT 1 as health_check`;
+		await pingDatabase(prisma);
 		logger.info("Database connection pre-warmed successfully");
 	} catch (error) {
 		logger.warn("Database pre-warming failed", {
@@ -276,13 +246,12 @@ export async function warmupPrisma(): Promise<void> {
 	}
 }
 
-// Disconnect gracefully
+// Close the client for good. Only for process shutdown: a closed client cannot
+// reconnect, and every server bundle holds a reference to this one.
 export async function disconnectPrisma(): Promise<void> {
-	if (!isConnected) return;
-
+	isConnected = false;
 	try {
-		await prismaInstance.$disconnect();
-		isConnected = false;
+		await shared.registryDatabase?.close();
 		logger.info("Database disconnected successfully");
 	} catch (error) {
 		logger.error(
@@ -294,7 +263,6 @@ export async function disconnectPrisma(): Promise<void> {
 }
 
 // Health check: reports only measured values (status and query latency).
-// Real pool metrics would need the Prisma metrics preview feature.
 export async function checkDatabaseHealth(): Promise<{
 	status: "healthy" | "unhealthy";
 	latency?: number;
@@ -304,7 +272,7 @@ export async function checkDatabaseHealth(): Promise<{
 		const start = Date.now();
 
 		// Simple health check query
-		await prismaInstance.$queryRaw`SELECT 1`;
+		await pingDatabase(prisma);
 
 		const latency = Date.now() - start;
 
@@ -375,29 +343,10 @@ export async function executeWithRetry<T>(
 
 // Transaction wrapper with retry logic
 export async function executeTransactionWithRetry<T>(
-	transaction: (prisma: typeof prismaInstance) => Promise<T>,
-	options?: { timeout?: number },
+	transaction: (tx: Transaction) => Promise<T>,
 ): Promise<T> {
 	return withRetry(async () => {
-		if (!isConnected) {
-			await connectPrisma();
-		}
-
-		return await prismaInstance.$transaction(
-			async (tx) => {
-				return await transaction(tx as typeof prismaInstance);
-			},
-			{
-				timeout: options?.timeout || 10000,
-			},
-		);
+		if (!isConnected) await connectPrisma();
+		return prisma.transaction(transaction);
 	});
 }
-
-// Export connection pool metrics helper
-// Note: Metrics need to be enabled in the Prisma schema first
-// by adding: previewFeatures = ["metrics"]
-// export async function getConnectionPoolMetrics() {
-// 	const metrics = await prisma.$metrics.json();
-// 	return metrics;
-// }

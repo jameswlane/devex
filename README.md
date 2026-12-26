@@ -370,9 +370,12 @@ and generator script and restores the output on cache hits. The web Turbo build
 runs generation first; direct package builds (`pnpm --filter @devex/web build`)
 bypass that orchestration, so run `pnpm generate` first when using them.
 
-Registry Turbo `build`, `test`, `dev`, and `typecheck` run the registry's own
-`db:generate` first. Prisma generation does not require a database connection;
-commands that access the database still need their usual environment settings.
+The registry reads its committed Prisma contract from
+`apps/registry/prisma/contract/`, so its Turbo `build`, `test`, `dev`,
+`typecheck`, and `db:seed` tasks need no generation step. After editing
+`apps/registry/prisma/schema.prisma`, run `pnpm --filter @devex/registry db:emit`
+and commit the result; CI fails when the contract is out of date. Commands that
+access the database still need their usual environment settings.
 
 Go packages extend `@devex/turbo-go`; Next.js apps extend `@devex/turbo-next`.
 These configuration-only workspaces hold shared settings, while package configs
@@ -382,12 +385,13 @@ extending named workspace configurations after `"//"` (the installed schema's
 verify named inheritance).
 
 Go and Vitest tests compile from source and do not depend on application builds.
-Registry tests retain Prisma generation because they import generated runtime
-values. Go test/lint/build inputs include SDK sources, manifests and fixtures,
-module defaults (including YAML and test data), shared task scripts, and root mise
-pins. SDK changes therefore invalidate consumers without a build prerequisite.
-The root Biome config affects JavaScript linting. Plugin build caches retain the
-existing executable paths and exclude matching `.go` source files.
+Registry tests run against an in-process PGlite database built from the
+committed migrations and need no generation step. Go test/lint/build
+inputs include SDK sources, manifests and fixtures, module defaults (including
+YAML and test data), shared task scripts, and root mise pins. SDK changes
+therefore invalidate consumers without a build prerequisite. The root Biome config
+affects JavaScript linting. Plugin build caches retain the existing executable
+paths and exclude matching `.go` source files.
 
 Root Turbo commands use `scripts/turbo/run.mjs` to measure the active tools before
 hashing. It queries effective `go env` settings in executable Go modules in the

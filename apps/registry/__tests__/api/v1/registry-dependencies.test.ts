@@ -1,43 +1,16 @@
+import { db } from "@/__tests__/database";
 /**
  * @vitest-environment node
  */
 
 import { NextRequest } from "next/server";
-import { beforeAll, describe, expect, it, vi } from "vitest";
-import type { Prisma } from "@/generated/prisma/client";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
 import { recordPluginRelease } from "@/lib/releases/record";
 import { payload } from "../../lib/releases/fixture";
 
 // #491: releases write dependencies and conflicts to dedicated columns, and
 // every registry response shape must serve them from there.
-
-const pluginFindMany = vi.fn();
-
-vi.mock("@/lib/prisma", () => {
-	const model = () => ({
-		findMany: vi.fn().mockResolvedValue([]),
-		count: vi.fn().mockResolvedValue(0),
-		aggregate: vi.fn().mockResolvedValue({ _sum: { downloadCount: 0 } }),
-	});
-	const client = {
-		plugin: {
-			findMany: (...args: unknown[]) => pluginFindMany(...args),
-			count: vi.fn().mockResolvedValue(1),
-			aggregate: vi.fn().mockResolvedValue({ _sum: { downloadCount: 0 } }),
-		},
-		application: model(),
-		config: model(),
-		stack: model(),
-	};
-	return {
-		prisma: {
-			...client,
-			$transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) =>
-				callback(client),
-			),
-		},
-	};
-});
 
 vi.mock("@/lib/redis", () => ({
 	redis: { get: vi.fn(), set: vi.fn(), del: vi.fn() },
@@ -79,36 +52,9 @@ const CONFLICTS = ["package-manager-snap"];
 const NAME = payload.plugin;
 
 // Record the release through the real writer and keep the row it stores.
-async function recordedPluginRow(): Promise<Record<string, unknown>> {
-	let row: Record<string, unknown> = {};
-	const tx = {
-		$queryRaw: vi.fn().mockResolvedValue([]),
-		plugin: {
-			upsert: vi.fn(async ({ create }: { create: Record<string, unknown> }) => {
-				row = {
-					id: "plugin-id",
-					status: "active",
-					version: "latest",
-					latestVersion: null,
-					githubPath: `packages/${NAME}`,
-					githubUrl: null,
-					downloadCount: 0,
-					...create,
-				};
-				return row;
-			}),
-			update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-				row = { ...row, ...data };
-				return row;
-			}),
-		},
-		pluginVersion: {
-			findUnique: vi.fn().mockResolvedValue(null),
-			upsert: vi.fn().mockResolvedValue({}),
-		},
-	};
+async function recordedPluginRow() {
 	await recordPluginRelease(
-		tx as unknown as Prisma.TransactionClient,
+		db,
 		{
 			...payload,
 			metadata: {
@@ -120,7 +66,7 @@ async function recordedPluginRow(): Promise<Record<string, unknown>> {
 		},
 		"webhook",
 	);
-	return row;
+	return db.orm.public.Plugin.firstOrThrow();
 }
 
 async function ndjsonLines(response: Response) {
@@ -131,13 +77,12 @@ async function ndjsonLines(response: Response) {
 }
 
 describe("registry dependencies and conflicts (#491)", () => {
-	beforeAll(async () => {
+	beforeEach(async () => {
 		const row = await recordedPluginRow();
 		// The release stores them in columns; supports holds only booleans.
 		expect(row.dependencies).toEqual(DEPENDENCIES);
 		expect(row.conflicts).toEqual(CONFLICTS);
 		expect(row.supports).not.toHaveProperty("dependencies");
-		pluginFindMany.mockResolvedValue([row]);
 	});
 
 	it("/api/v1/registry.json serves them", async () => {
@@ -212,8 +157,8 @@ describe("registry dependencies and conflicts (#491)", () => {
 describe("registry tags (#520)", () => {
 	const TAGS = ["package-manager", "installer"];
 
-	beforeAll(async () => {
-		pluginFindMany.mockResolvedValue([await recordedPluginRow()]);
+	beforeEach(async () => {
+		await recordedPluginRow();
 	});
 
 	it("/api/v1/registry.json serves each tag once", async () => {

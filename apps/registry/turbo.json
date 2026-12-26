@@ -61,7 +61,7 @@
 				"VERCEL"
 			],
 			"passThroughEnv": ["KV_REST_API_READ_ONLY_TOKEN", "POSTGRES_URL"],
-			"dependsOn": ["^build", "db:generate"]
+			"dependsOn": ["^build"]
 		},
 		"test": {
 			"env": [
@@ -121,8 +121,7 @@
 				"UPSTASH_REDIS_REST_TOKEN",
 				"UPSTASH_REDIS_REST_URL",
 				"VERCEL"
-			],
-			"dependsOn": ["db:generate"]
+			]
 		},
 		"dev": {
 			"env": [
@@ -183,8 +182,7 @@
 				"UPSTASH_REDIS_REST_TOKEN",
 				"UPSTASH_REDIS_REST_URL",
 				"VERCEL"
-			],
-			"dependsOn": ["db:generate"]
+			]
 		},
 		"start": {
 			"env": [
@@ -248,41 +246,7 @@
 			]
 		},
 		"typecheck": {
-			"dependsOn": ["^typecheck", "db:generate"]
-		},
-		"db:generate": {
-			"cache": false,
-			"inputs": ["prisma/**", "prisma.config.ts", ".env*"],
-			"env": [
-				"DATABASE_URL",
-				"DATABASE_URL_POOLED",
-				"DIRECT_DATABASE_URL",
-				"PRISMA_DATABASE_URL",
-				"!NEXT_PUBLIC_VERCEL_URL"
-			],
-			"passThroughEnv": ["POSTGRES_URL"],
-			"outputs": ["generated/**"]
-		},
-		"db:push": {
-			"cache": false,
-			"env": [
-				"DATABASE_URL",
-				"DATABASE_URL_POOLED",
-				"DIRECT_DATABASE_URL",
-				"PRISMA_DATABASE_URL",
-				"POSTGRES_URL"
-			]
-		},
-		"db:migrate": {
-			"cache": false,
-			"env": [
-				"DATABASE_URL",
-				"DATABASE_URL_POOLED",
-				"DIRECT_DATABASE_URL",
-				"PRISMA_DATABASE_URL",
-				"POSTGRES_URL"
-			],
-			"persistent": true
+			"dependsOn": ["^typecheck"]
 		},
 		"db:deploy": {
 			"cache": false,
@@ -291,11 +255,11 @@
 				"DATABASE_URL_POOLED",
 				"DIRECT_DATABASE_URL",
 				"PRISMA_DATABASE_URL",
-				"POSTGRES_URL"
+				"POSTGRES_URL",
+				"PRISMA_DISABLE_TELEMETRY"
 			]
 		},
 		"db:seed": {
-			"dependsOn": ["db:generate"],
 			"cache": false,
 			"env": [
 				"DATABASE_URL",
@@ -314,9 +278,50 @@
 				"DATABASE_URL_POOLED",
 				"DIRECT_DATABASE_URL",
 				"PRISMA_DATABASE_URL",
-				"POSTGRES_URL"
+				"POSTGRES_URL",
+				"PRISMA_DISABLE_TELEMETRY"
 			],
 			"persistent": true
+		},
+		"db:emit": {
+			"cache": false,
+			"inputs": [
+				"prisma/schema.prisma",
+				"prisma.config.ts",
+				"lib/prisma-connection.ts"
+			],
+			"env": [
+				"DATABASE_URL",
+				"DATABASE_URL_POOLED",
+				"DIRECT_DATABASE_URL",
+				"PRISMA_DATABASE_URL",
+				"!NEXT_PUBLIC_VERCEL_URL",
+				"PRISMA_DISABLE_TELEMETRY"
+			],
+			"passThroughEnv": ["POSTGRES_URL"],
+			"outputs": ["prisma/contract/**"]
+		},
+		"db:plan": {
+			"cache": false,
+			"env": [
+				"DATABASE_URL",
+				"DATABASE_URL_POOLED",
+				"DIRECT_DATABASE_URL",
+				"PRISMA_DATABASE_URL",
+				"POSTGRES_URL",
+				"PRISMA_DISABLE_TELEMETRY"
+			]
+		},
+		"db:verify": {
+			"cache": false,
+			"env": [
+				"DATABASE_URL",
+				"DATABASE_URL_POOLED",
+				"DIRECT_DATABASE_URL",
+				"PRISMA_DATABASE_URL",
+				"POSTGRES_URL",
+				"PRISMA_DISABLE_TELEMETRY"
+			]
 		}
 	}
 }

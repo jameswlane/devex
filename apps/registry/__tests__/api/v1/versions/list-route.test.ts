@@ -1,16 +1,6 @@
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-import type {
-	Plugin,
-	PluginVersion,
-} from "../../../../generated/prisma/client";
-
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		plugin: { findMany: vi.fn() },
-		pluginVersion: { findMany: vi.fn() },
-	},
-}));
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { db, statements } from "@/__tests__/database";
 
 vi.mock("@/lib/error-handler", () => ({
 	safeDatabase: vi.fn((operation: () => Promise<unknown>) => operation()),
@@ -20,35 +10,14 @@ vi.mock("@/lib/error-handler", () => ({
 import { GET } from "@/app/api/v1/plugins/[id]/versions/route";
 import { redis } from "@/lib/redis";
 
-type VersionListItem = Pick<
-	PluginVersion,
-	"version" | "tag" | "prerelease" | "publishedAt" | "binaries"
->;
-
-type MockPrisma = {
-	plugin: {
-		findMany: Mock<(args: unknown) => Promise<Plugin[]>>;
-	};
-	pluginVersion: {
-		findMany: Mock<
-			(args: {
-				where: { pluginId: string; prerelease?: boolean };
-				select: Record<string, boolean>;
-			}) => Promise<VersionListItem[]>
-		>;
-	};
-};
-
-const { prisma: mockPrisma } = (await import("@/lib/prisma")) as unknown as {
-	prisma: MockPrisma;
-};
-
 const plugin = {
 	id: "plugin-1",
 	name: "package-manager-apt",
 	shortName: "apt",
 	latestVersion: "1.10.0",
-} as Plugin;
+	description: "apt",
+	type: "package-manager",
+};
 
 const publishedAt = new Date("2026-10-27T00:00:00.000Z");
 const binaries = {
@@ -59,7 +28,7 @@ const binaries = {
 		format: "tar.gz",
 	},
 };
-const releases: VersionListItem[] = [
+const releases = [
 	{
 		version: "1.9.0",
 		tag: "v1.9.0",
@@ -98,10 +67,19 @@ describe("GET /api/v1/plugins/[id]/versions", () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
 		await redis.disconnect();
-		mockPrisma.plugin.findMany.mockResolvedValue([plugin]);
-		mockPrisma.pluginVersion.findMany.mockResolvedValue(
-			releases.map((release) => ({ ...release })),
+		await db.orm.public.Plugin.create(plugin);
+		await db.orm.public.PluginVersion.createAll(
+			[
+				...releases,
+				{
+					...releases[0],
+					version: "1.0.0-rc.1",
+					tag: "v1.0.0-rc.1",
+					prerelease: true,
+				},
+			].map((row) => ({ ...row, pluginId: plugin.id })),
 		);
+		statements.length = 0;
 	});
 
 	it("lists stable versions newest first with their platforms", async () => {
@@ -125,60 +103,44 @@ describe("GET /api/v1/plugins/[id]/versions", () => {
 			publishedAt: publishedAt.toISOString(),
 			platforms: ["linux-amd64", "darwin-arm64"],
 		});
-		expect(mockPrisma.pluginVersion.findMany).toHaveBeenCalledWith(
-			expect.objectContaining({
-				where: { pluginId: plugin.id, prerelease: false },
-			}),
-		);
+		expect(statements.at(-1)?.split("WHERE")[1]).toContain("prerelease");
 	});
 
 	it("includes prereleases only when requested and sorts them by semver", async () => {
-		mockPrisma.pluginVersion.findMany.mockResolvedValue([
-			{
-				version: "1.0.0-rc.1",
-				tag: "v1.0.0-rc.1",
-				prerelease: true,
-				publishedAt,
-				binaries,
-			},
-			...releases.map((release) => ({ ...release })),
-			{
-				version: "1.0.0",
-				tag: "v1.0.0",
-				prerelease: false,
-				publishedAt,
-				binaries,
-			},
-		]);
-
+		await db.orm.public.PluginVersion.create({
+			pluginId: plugin.id,
+			version: "1.0.0",
+			tag: "v1.0.0",
+			prerelease: false,
+			publishedAt,
+			binaries,
+		});
 		const response = await GET(request("prerelease"), params());
 		const body = await response.json();
 
 		expect(
 			body.versions.map((item: { version: string }) => item.version),
 		).toEqual(["1.10.0", "1.9.0", "1.0.0", "1.0.0-rc.1"]);
-		expect(mockPrisma.pluginVersion.findMany).toHaveBeenCalledWith(
-			expect.objectContaining({ where: { pluginId: plugin.id } }),
-		);
+		expect(statements.at(-1)?.split("WHERE")[1]).not.toContain("prerelease");
 	});
 
 	it("resolves a plugin by shortName after a name miss", async () => {
-		mockPrisma.plugin.findMany.mockResolvedValue([plugin]);
-
 		const response = await GET(request(), params("apt"));
 
 		expect(response.status).toBe(200);
-		expect(mockPrisma.plugin.findMany).toHaveBeenCalledWith({
-			where: { OR: [{ name: "apt" }, { shortName: "apt" }] },
-		});
+		expect(
+			(await response.json()).versions.map(
+				(v: { version: string }) => v.version,
+			),
+		).toEqual(["1.10.0", "1.9.0"]);
 	});
 
 	it("returns 404 for an unknown plugin without querying versions", async () => {
-		mockPrisma.plugin.findMany.mockResolvedValue([]);
-
 		const response = await GET(request(), params("unknown"));
 
 		expect(response.status).toBe(404);
-		expect(mockPrisma.pluginVersion.findMany).not.toHaveBeenCalled();
+		expect(statements.some((sql) => sql.includes("plugin_versions"))).toBe(
+			false,
+		);
 	});
 });
