@@ -83,7 +83,7 @@ var _ = Describe("Setup config flags", func() {
 
 	It("reads the setup workflow from --setup-config", func() {
 		_, err := runRootSetup("--non-interactive", "--setup-config", writeFile("applications: [ripgrep]\n"))
-		Expect(err).To(MatchError(ContainSubstring("metadata.name is required")))
+		Expect(err).To(MatchError(ContainSubstring("field applications not found in type types.SetupConfig")))
 	})
 
 	Context("in a simulated terminal", func() {

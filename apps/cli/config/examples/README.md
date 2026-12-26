@@ -158,7 +158,7 @@ Execute installation or configuration:
 
 ### Conditional Steps
 
-Show steps based on conditions:
+Show steps based on conditions. Setup checks the whole file on load and rejects unknown keys (with line number), empty `show_if` conditions, conditions that mix forms (`variable`, `system`, `and`, `or`, `not`) in one block, and `type: plugin` actions without `params.plugin_name`. Combine multiple tests by nesting them under `and` or `or`:
 
 ```yaml
 # Platform-based

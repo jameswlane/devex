@@ -383,6 +383,17 @@ steps:
 
 A step's `show_if` can test an earlier answer with `variable` and `operator: exists`, which is false when the question wasn't asked or nothing was picked. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits.
 
+Setup checks the whole file when it loads it and rejects unknown keys (with line number), a `show_if` that is empty or mixes forms (`variable`, `system`, `and`, `or`, `not`) in one condition, and a `type: plugin` action without `params.plugin_name`. To combine two tests, nest them under `and`:
+
+```yaml
+show_if:
+  and:
+    - system:
+        os: linux
+    - variable: selected_shell
+      operator: exists
+```
+
 An `action` step's `on_error` field controls what happens when the action fails: `stop` (the default) ends the wizard immediately, and `continue` records the failure and moves to the next step. Canceling an installation with `Ctrl+C` always ends the wizard. Any other `on_error` value is rejected when loading the file. Later `info` steps can display recorded failures using `.has_errors` (boolean) and `.errors` (the list of failure messages):
 
 ```yaml

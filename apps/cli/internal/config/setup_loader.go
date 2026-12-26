@@ -1,14 +1,17 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -68,21 +71,50 @@ func (l *SetupConfigLoader) Load() (*types.SetupConfig, error) {
 	return l.parse(data, isJSON)
 }
 
+// jsonStringLiteral matches a JSON string literal so escapes yaml.v3 rejects
+// (\/ and UTF-16 surrogate pairs like \ud83d\ude00) can be rewritten in place
+// via json.Unmarshal/json.Marshal. JSON strings cannot contain raw newlines,
+// so line numbers in YAML decode errors stay accurate.
+var jsonStringLiteral = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+func normalizeJSONForYAML(data []byte) []byte {
+	return jsonStringLiteral.ReplaceAllFunc(data, func(match []byte) []byte {
+		var s string
+		if err := json.Unmarshal(match, &s); err != nil {
+			return match
+		}
+		out, err := json.Marshal(s)
+		if err != nil {
+			return match
+		}
+		return out
+	})
+}
+
 // parse decodes, validates and completes a setup configuration.
 func (l *SetupConfigLoader) parse(data []byte, isJSON bool) (*types.SetupConfig, error) {
-	var config types.SetupConfig
+	format := "YAML"
 	if isJSON {
-		if err := json.Unmarshal(data, &config); err != nil {
+		format = "JSON"
+		var raw any
+		if err := json.Unmarshal(data, &raw); err != nil {
 			return nil, fmt.Errorf("failed to parse setup config (JSON): %w", err)
 		}
-	} else {
-		if err := yaml.Unmarshal(data, &config); err != nil {
-			return nil, fmt.Errorf("failed to parse setup config (YAML): %w", err)
-		}
+		data = normalizeJSONForYAML(data)
+	}
+
+	var config types.SetupConfig
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&config); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("failed to parse setup config (%s): %w", format, err)
 	}
 
 	// Validate configuration
 	if err := l.Validate(&config); err != nil {
+		return nil, fmt.Errorf("invalid setup config: %w", err)
+	}
+	if err := checkNullShowIf(data); err != nil {
 		return nil, fmt.Errorf("invalid setup config: %w", err)
 	}
 
@@ -90,6 +122,61 @@ func (l *SetupConfigLoader) parse(data []byte, isJSON bool) (*types.SetupConfig,
 	l.setDefaults(&config)
 
 	return &config, nil
+}
+
+// checkNullShowIf rejects a show_if, or a key inside one, with nothing under
+// it. Both decode as if the key weren't there, so Validate can't see them.
+func checkNullShowIf(data []byte) error {
+	var raw struct {
+		Steps []struct {
+			ID       string    `yaml:"id"`
+			ShowIf   yaml.Node `yaml:"show_if"`
+			Question struct {
+				Options []struct {
+					ShowIf yaml.Node `yaml:"show_if"`
+				} `yaml:"options"`
+			} `yaml:"question"`
+		} `yaml:"steps"`
+	}
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for _, step := range raw.Steps {
+		if err := rejectNull("show_if", &step.ShowIf); err != nil {
+			return fmt.Errorf("step %s: %w", step.ID, err)
+		}
+		for i, opt := range step.Question.Options {
+			if err := rejectNull(fmt.Sprintf("question.options[%d].show_if", i), &opt.ShowIf); err != nil {
+				return fmt.Errorf("step %s: %w", step.ID, err)
+			}
+		}
+	}
+	return nil
+}
+
+func rejectNull(path string, node *yaml.Node) error {
+	if node.Tag == "!!null" {
+		return fmt.Errorf("%s (line %d) is empty", path, node.Line)
+	}
+	switch node.Kind {
+	case yaml.SequenceNode:
+		for i, item := range node.Content {
+			if err := rejectNull(fmt.Sprintf("%s[%d]", path, i), item); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i].Value
+			if key == "value" { // compared with an answer, so anything goes
+				continue
+			}
+			if err := rejectNull(path+"."+key, node.Content[i+1]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // loadFromFile loads configuration from a file path
@@ -189,6 +276,12 @@ func (l *SetupConfigLoader) Validate(config *types.SetupConfig) error {
 			return fmt.Errorf("step %s: title is required", step.ID)
 		}
 
+		if step.ShowIf != nil {
+			if err := validateCondition(step.ShowIf); err != nil {
+				return fmt.Errorf("step %s: show_if: %w", step.ID, err)
+			}
+		}
+
 		// Validate step type
 		if err := l.validateStepType(&step); err != nil {
 			return fmt.Errorf("step %s: %w", step.ID, err)
@@ -255,6 +348,79 @@ func (l *SetupConfigLoader) validateQuestion(q *types.Question) error {
 		return fmt.Errorf("invalid question type: %s", q.Type)
 	}
 
+	for i, opt := range q.Options {
+		if opt.ShowIf != nil {
+			if err := validateCondition(opt.ShowIf); err != nil {
+				return fmt.Errorf("question.options[%d].show_if: %w", i, err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// validateCondition rejects conditions the evaluator would treat as always
+// true (empty ones) or only partly check (several forms in one condition).
+func validateCondition(cond *types.Condition) error {
+	if cond == nil {
+		return fmt.Errorf("condition is empty")
+	}
+
+	var forms []string
+	if cond.And != nil {
+		forms = append(forms, "and")
+	}
+	if cond.Or != nil {
+		forms = append(forms, "or")
+	}
+	if cond.Not != nil {
+		forms = append(forms, "not")
+	}
+	if cond.System != nil {
+		forms = append(forms, "system")
+	}
+	if cond.Variable != "" || cond.Operator != "" || cond.Value != nil {
+		forms = append(forms, "variable")
+	}
+
+	if len(forms) == 0 {
+		return fmt.Errorf("condition is empty")
+	}
+	if len(forms) > 1 {
+		return fmt.Errorf("condition combines multiple forms (%s); nest them under 'and'", strings.Join(forms, ", "))
+	}
+
+	switch {
+	case cond.And != nil:
+		if len(cond.And) == 0 {
+			return fmt.Errorf("and: condition is empty")
+		}
+		for i, child := range cond.And {
+			if err := validateCondition(child); err != nil {
+				return fmt.Errorf("and[%d]: %w", i, err)
+			}
+		}
+	case cond.Or != nil:
+		if len(cond.Or) == 0 {
+			return fmt.Errorf("or: condition is empty")
+		}
+		for i, child := range cond.Or {
+			if err := validateCondition(child); err != nil {
+				return fmt.Errorf("or[%d]: %w", i, err)
+			}
+		}
+	case cond.Not != nil:
+		if err := validateCondition(cond.Not); err != nil {
+			return fmt.Errorf("not: %w", err)
+		}
+	case cond.System != nil:
+		if *cond.System == (types.SystemCondition{}) {
+			return fmt.Errorf("system: condition is empty")
+		}
+	case cond.Variable == "":
+		return fmt.Errorf("variable is required")
+	}
+
 	return nil
 }
 
@@ -281,6 +447,12 @@ func (l *SetupConfigLoader) validateAction(action *types.StepAction) error {
 		// Valid error behaviors
 	default:
 		return fmt.Errorf("unsupported on_error %q: supported values are %q and %q", action.OnError, types.ErrorBehaviorStop, types.ErrorBehaviorContinue)
+	}
+
+	if action.Type == types.ActionTypePlugin {
+		if name, _ := action.Params["plugin_name"].(string); name == "" {
+			return fmt.Errorf("plugin action requires params.plugin_name")
+		}
 	}
 
 	return nil
