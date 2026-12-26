@@ -16,15 +16,15 @@
 	"dependencies": {
 		"@vercel/analytics": "^2.0.1",
 		"@vercel/speed-insights": "^2.1.1",
-		"fumadocs-core": "17.0.1",
-		"fumadocs-mdx": "16.1.4",
-		"fumadocs-ui": "17.0.1",
+		"fumadocs-core": "17.0.4",
+		"fumadocs-mdx": "16.1.6",
+		"fumadocs-ui": "17.0.4",
 		"next": "16.5.3",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.11",
+		"@biomejs/biome": "2.6.12",
 		"@tailwindcss/postcss": "^4.3.5",
 		"@types/mdx": "^2.0.14",
 		"@types/node": "26.6.12",
