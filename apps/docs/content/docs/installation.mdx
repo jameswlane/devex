@@ -290,11 +290,11 @@ For comprehensive troubleshooting guidance, see our [Troubleshooting Guide](/doc
 
 ### Permission Issues
 
-If you encounter permission errors:
+If an older `sudo devex` run left root-owned files, run any `sudo devex` command with the current version to repair them, or fix ownership manually below. See [Running under sudo](/docs/files-and-directories#running-under-sudo) for details.
 
 ```bash
-# Ensure proper ownership
-sudo chown -R $USER:$USER ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
+# Fix ownership manually
+sudo chown -R "$USER": ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
 
 # Fix binary permissions
 chmod +x ~/.local/bin/devex

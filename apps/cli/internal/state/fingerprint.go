@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
 
 const fingerprintKeyName = "resume.key"
@@ -32,7 +34,7 @@ func fingerprintKey() ([]byte, error) {
 		return nil, fmt.Errorf("resolve resume key directory: %w", err)
 	}
 	path := filepath.Join(dirs.State, fingerprintKeyName)
-	if err := os.MkdirAll(dirs.State, 0o700); err != nil {
+	if err := homeowner.MkdirAll(dirs.State, 0o700); err != nil {
 		return nil, fmt.Errorf("create resume key directory: %w", err)
 	}
 	if err := os.Chmod(dirs.State, 0o700); err != nil {

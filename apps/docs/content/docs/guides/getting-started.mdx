@@ -413,9 +413,11 @@ devex theme create my-theme
 
 ### Permission Errors
 
+If an older `sudo devex` run left root-owned files, run any `sudo devex` command with the current version to repair them, or fix ownership manually below. See [Running under sudo](/docs/files-and-directories#running-under-sudo) for details.
+
 ```bash
-# Fix ownership of DevEx directories
-sudo chown -R $USER:$USER ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
+# Fix ownership manually
+sudo chown -R "$USER": ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
 
 # Ensure binary is executable
 chmod +x ~/.local/share/devex/bin/devex

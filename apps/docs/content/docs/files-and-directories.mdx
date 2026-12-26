@@ -27,6 +27,20 @@ devex paths
 
 On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default to `%LOCALAPPDATA%\DevEx`; the installer places the executable in `%LOCALAPPDATA%\Programs\DevEx\bin`. The same `DEVEX_*_DIR` overrides apply on Windows. Windows does not use `XDG_*` variables.
 
+## Running under sudo
+
+Under `sudo` on Linux or macOS, DevEx uses the invoking user's (`SUDO_USER`) config, data, state, and cache directories. Everything it creates in them belongs to that user.
+
+The next `sudo devex` command repairs root-owned DevEx directories left by an older version. It fixes the parent directories (`~/.local`, `~/.local/share`, `~/.local/state`, `~/.config`, and `~/.cache`) too, without touching anything else inside them. This only applies inside your home directory: directories moved outside it with a `DEVEX_*_DIR` or `XDG_*_HOME` override keep their existing owner, so files created there under `sudo` belong to root.
+
+DevEx does not change ownership through a symlink. If a DevEx directory is a symlink, fix it manually (`-H` follows symlinks named on the command line):
+
+```bash
+sudo chown -RH "$USER": ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
+```
+
+List only the affected directories and check that any symlink points to a directory used only by DevEx, because the command changes everything inside it.
+
 ## What to back up
 
 Back up config and state to preserve your custom settings and installation history. Back up `data/backups` if you need copies of shell, desktop, or application configuration. Bundled defaults and plugins can be reinstalled. Cache is safe to delete; DevEx downloads or recreates it when needed. `devex cache clear` removes the CLI's cached downloads, metadata, installation and performance entries, and the verified artifacts in `artifacts/`. It keeps the artifact pins in state that `devex upgrade` compares against.

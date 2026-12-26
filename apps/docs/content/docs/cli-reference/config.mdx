@@ -770,9 +770,11 @@ devex config inheritance debug
   </Tab>
   
   <Tab value="Permission Issues">
+    If an older `sudo devex` run left root-owned files, run any `sudo devex` command with the current version to repair them, or fix ownership manually below. See [Running under sudo](/docs/files-and-directories#running-under-sudo) for details.
+
     ```bash
-    # Fix permission issues
-    sudo chown -R $USER:$USER ~/.local/share/devex
+    # Fix ownership manually
+    sudo chown -R "$USER": ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
     chmod 755 ~/.local/share/devex/config
     
     # Reset to default permissions

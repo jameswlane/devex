@@ -12,6 +12,7 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/charmbracelet/log"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
 
 // Logger wraps the charmbracelet logger with additional context support.
@@ -128,7 +129,7 @@ func InitFileLogger(debugMode bool) error {
 		return err
 	}
 	logsDir := dirs.Logs()
-	if err := os.MkdirAll(logsDir, 0750); err != nil { // #nosec G703 -- fixed path under the user home directory
+	if err := homeowner.MkdirAll(logsDir, 0750); err != nil { // #nosec G703 -- fixed path under the user home directory
 		return fmt.Errorf("failed to create logs directory: %w", err)
 	}
 

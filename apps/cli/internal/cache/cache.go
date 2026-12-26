@@ -17,6 +17,7 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
 
 // CacheManager handles all caching operations for DevEx
@@ -132,7 +133,7 @@ func NewCacheManager(settings config.CrossPlatformSettings) (*CacheManager, erro
 	}
 
 	for _, dir := range dirs {
-		if err := os.MkdirAll(dir, 0750); err != nil {
+		if err := homeowner.MkdirAll(dir, 0750); err != nil {
 			return nil, fmt.Errorf("failed to create cache directory %s: %w", dir, err)
 		}
 	}
@@ -319,7 +320,7 @@ func (cm *CacheManager) ClearCache() error {
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("failed to remove cache directory %s: %w", dir, err)
 		}
-		if err := os.MkdirAll(dir, 0750); err != nil {
+		if err := homeowner.MkdirAll(dir, 0750); err != nil {
 			return fmt.Errorf("failed to recreate cache directory %s: %w", dir, err)
 		}
 	}
@@ -582,7 +583,7 @@ func (cm *CacheManager) copyToCache(sourcePath, cachePath string) error {
 	defer sourceFile.Close()
 
 	// Ensure cache directory exists
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0750); err != nil {
+	if err := homeowner.MkdirAll(filepath.Dir(cachePath), 0750); err != nil {
 		return err
 	}
 

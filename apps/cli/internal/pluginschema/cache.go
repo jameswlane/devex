@@ -13,6 +13,8 @@ import (
 	"time"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
 
 // cacheEntry is one plugin's cached schema, keyed by plugin name, version and
@@ -173,7 +175,7 @@ func (s *Store) writeCache(doc *Doc, binary *binaryFingerprint, schema json.RawM
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(s.dir, 0o750); err != nil {
+	if err := homeowner.MkdirAll(s.dir, 0o750); err != nil {
 		return
 	}
 	_ = os.WriteFile(s.cachePath(doc.Plugin), data, 0o600)

@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -346,7 +347,7 @@ func applyTemplate(template templates.Template, settings config.CrossPlatformSet
 	configDir := settings.GetConfigDir()
 
 	// Create config directory if it doesn't exist
-	if err := os.MkdirAll(configDir, 0750); err != nil {
+	if err := homeowner.MkdirAll(configDir, 0750); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
@@ -564,7 +565,7 @@ func writeYAMLConfig(config interface{}, path, header string) error {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+	if err := homeowner.MkdirAll(filepath.Dir(path), 0750); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 	content := header + string(data)
