@@ -1,15 +1,14 @@
 import type { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-
-// Setup all mocks before imports
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		plugin: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-		},
-	},
-}));
+import {
+	beforeStatement,
+	clearDatabase,
+	connectionError,
+	db,
+	pg,
+	plugin,
+	statements,
+} from "@/__tests__/database";
 
 vi.mock("@/lib/transformation-service", () => ({
 	transformationService: {
@@ -54,7 +53,6 @@ vi.mock("@/lib/config", () => ({
 import { GET } from "@/app/api/v1/plugins/route";
 
 // Get references to the mocked modules
-const { prisma: mockPrisma } = (await import("@/lib/prisma")) as unknown as any;
 const { transformationService: mockTransformationService } = (await import(
 	"@/lib/transformation-service"
 )) as unknown as any;
@@ -112,13 +110,27 @@ const mockFormattedPlugin = {
 	lastDownload: "2024-01-15T00:00:00.000Z",
 };
 
+const transformedNames = () =>
+	mockTransformationService.transformPlugins.mock.calls[0][0].map(
+		(row: { name: string }) => row.name,
+	);
+async function seedPage(size: number) {
+	await clearDatabase();
+	await db.orm.public.Plugin.createAll(
+		Array.from({ length: size }, (_, i) =>
+			plugin(`item-${String(i).padStart(4, "0")}`),
+		),
+	);
+	mockTransformationService.transformPlugins.mockImplementationOnce(
+		(rows: unknown[]) => rows,
+	);
+}
 describe("/api/v1/plugins", () => {
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks();
 
-		// Setup default mock responses
-		mockPrisma.plugin.findMany.mockResolvedValue([mockPlugin]);
-		mockPrisma.plugin.count.mockResolvedValue(1);
+		await db.orm.public.Plugin.create(mockPlugin);
+		statements.length = 0;
 		mockTransformationService.transformPlugins.mockResolvedValue([
 			mockFormattedPlugin,
 		]);
@@ -167,7 +179,7 @@ describe("/api/v1/plugins", () => {
 				success: true,
 				data: { page: 3, limit: 20 },
 			});
-			mockPrisma.plugin.count.mockResolvedValue(150);
+			await seedPage(150);
 
 			const req = createMockRequest({ page: "3", limit: "20" });
 			const response = await GET(req);
@@ -175,7 +187,7 @@ describe("/api/v1/plugins", () => {
 
 			expect(data.pagination).toEqual({
 				total: 150,
-				count: 1,
+				count: 20,
 				limit: 20,
 				offset: 40, // (3-1) * 20
 				page: 3,
@@ -184,39 +196,30 @@ describe("/api/v1/plugins", () => {
 				hasPrevious: true,
 			});
 
-			// Verify correct offset calculation was used in findMany call
-			expect(mockPrisma.plugin.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					take: 20,
-					skip: 40,
-				}),
+			expect(transformedNames()).toEqual(
+				Array.from(
+					{ length: 20 },
+					(_, i) => `item-${String(i + 40).padStart(4, "0")}`,
+				),
 			);
 		});
 
 		it("should filter by plugin type correctly", async () => {
+			await db.orm.public.Plugin.createAll([plugin("wrong")]);
 			const req = createMockRequest({ type: "package-manager" });
 			await GET(req);
 
-			expect(mockPrisma.plugin.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						type: { equals: "package-manager", mode: "insensitive" },
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["test-plugin"]);
 		});
 
 		it("should match a type case-insensitively to its stored value", async () => {
+			await db.orm.public.Plugin.createAll([
+				{ ...plugin("system"), type: "SYSTEM" },
+			]);
 			const req = createMockRequest({ type: "System" });
 			await GET(req);
 
-			expect(mockPrisma.plugin.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						type: { equals: "system", mode: "insensitive" },
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["system"]);
 		});
 
 		it("should reject an unsupported type with 400", async () => {
@@ -240,72 +243,59 @@ describe("/api/v1/plugins", () => {
 				},
 				"/api/v1/plugins",
 			);
-			expect(mockPrisma.plugin.findMany).not.toHaveBeenCalled();
+			expect(statements).toEqual([]);
 		});
 
 		it("should filter by installer type correctly", async () => {
+			await db.orm.public.Plugin.createAll([
+				{ ...plugin("installer"), type: "installer" },
+			]);
 			const req = createMockRequest({ type: "installer" });
 			await GET(req);
 
-			expect(mockPrisma.plugin.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						type: { equals: "installer", mode: "insensitive" },
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["installer"]);
 		});
 
 		it("should handle search queries correctly", async () => {
+			await db.orm.public.Plugin.createAll([
+				plugin("Package Manager Name"),
+				{ ...plugin("description"), description: "PACKAGE MANAGER" },
+			]);
 			const req = createMockRequest({ search: "package manager" });
 			await GET(req);
 
-			expect(mockPrisma.plugin.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						OR: [
-							{ name: { contains: "package manager", mode: "insensitive" } },
-							{
-								description: {
-									contains: "package manager",
-									mode: "insensitive",
-								},
-							},
-						],
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual([
+				"Package Manager Name",
+				"description",
+			]);
 		});
 
 		it("should combine type and search filters correctly", async () => {
+			await db.orm.public.Plugin.createAll([
+				{ ...plugin("docker"), type: "installer" },
+				{ ...plugin("description"), description: "DOCKER", type: "installer" },
+				{ ...plugin("wrong"), type: "installer" },
+				plugin("docker-wrong"),
+			]);
 			const req = createMockRequest({
 				type: "installer",
 				search: "docker",
 			});
 			await GET(req);
 
-			expect(mockPrisma.plugin.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						type: { equals: "installer", mode: "insensitive" },
-						OR: [
-							{ name: { contains: "docker", mode: "insensitive" } },
-							{ description: { contains: "docker", mode: "insensitive" } },
-						],
-					}),
-				}),
-			);
+			expect(transformedNames()).toEqual(["description", "docker"]);
 		});
 
 		it("should order results by priority and name", async () => {
+			await db.orm.public.Plugin.createAll([
+				{ ...plugin("z"), priority: 1 },
+				plugin("a"),
+				{ ...plugin("b"), priority: 100 },
+			]);
 			const req = createMockRequest();
 			await GET(req);
 
-			expect(mockPrisma.plugin.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					orderBy: [{ priority: "asc" }, { name: "asc" }],
-				}),
-			);
+			expect(transformedNames()).toEqual(["z", "a", "test-plugin", "b"]);
 		});
 
 		it("should include proper headers", async () => {
@@ -368,7 +358,9 @@ describe("/api/v1/plugins", () => {
 				downloadCount: null,
 				lastDownload: null,
 			};
-			mockPrisma.plugin.findMany.mockResolvedValue([pluginWithNullDownloads]);
+			await pg.exec(
+				`ALTER TABLE plugins ALTER COLUMN "downloadCount" DROP NOT NULL; UPDATE plugins SET "downloadCount"=NULL, "lastDownload"=NULL`,
+			);
 
 			const req = createMockRequest();
 			await GET(req);
@@ -383,8 +375,7 @@ describe("/api/v1/plugins", () => {
 		});
 
 		it("should handle empty results correctly", async () => {
-			mockPrisma.plugin.findMany.mockResolvedValue([]);
-			mockPrisma.plugin.count.mockResolvedValue(0);
+			await clearDatabase();
 			mockTransformationService.transformPlugins.mockResolvedValue([]);
 
 			const req = createMockRequest();
@@ -398,8 +389,10 @@ describe("/api/v1/plugins", () => {
 		});
 
 		it("should handle database errors gracefully", async () => {
-			const dbError = new Error("Database connection failed");
-			mockPrisma.plugin.findMany.mockRejectedValue(dbError);
+			const dbError = connectionError("Database connection failed");
+			beforeStatement.mockImplementation(() => {
+				throw dbError;
+			});
 
 			const { createApiError, logDatabaseError } = (await import(
 				"@/lib/logger"
@@ -427,14 +420,7 @@ describe("/api/v1/plugins", () => {
 		});
 
 		it("should handle large result sets with proper pagination", async () => {
-			const plugins = Array.from({ length: 25 }, (_, i) => ({
-				...mockPlugin,
-				id: `plugin-${i}`,
-				name: `plugin-${i}`,
-			}));
-
-			mockPrisma.plugin.findMany.mockResolvedValue(plugins);
-			mockPrisma.plugin.count.mockResolvedValue(500);
+			await seedPage(500);
 			validatePaginationParams.mockReturnValue({
 				success: true,
 				data: { page: 2, limit: 25 },
@@ -446,7 +432,7 @@ describe("/api/v1/plugins", () => {
 
 			expect(data.pagination).toEqual({
 				total: 500,
-				count: 1, // The test mocks only 1 item returned
+				count: 25,
 				limit: 25,
 				offset: 25, // (2-1) * 25
 				page: 2,
@@ -454,9 +440,24 @@ describe("/api/v1/plugins", () => {
 				hasNext: true,
 				hasPrevious: true,
 			});
+			expect(transformedNames()).toEqual(
+				Array.from(
+					{ length: 25 },
+					(_, i) => `item-${String(i + 25).padStart(4, "0")}`,
+				),
+			);
 		});
 
 		it("should filter plugins by multiple criteria simultaneously", async () => {
+			await db.orm.public.Plugin.createAll([
+				...Array.from({ length: 22 }, (_, i) => ({
+					...plugin(`system-${String(i).padStart(2, "0")}`),
+					type: "utility",
+					priority: i === 21 ? 1 : 10,
+				})),
+				plugin("system-other"),
+				{ ...plugin("wrong"), type: "utility" },
+			]);
 			const req = createMockRequest({
 				type: "utility",
 				search: "system",
@@ -471,20 +472,18 @@ describe("/api/v1/plugins", () => {
 
 			await GET(req);
 
-			expect(mockPrisma.plugin.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						type: { equals: "utility", mode: "insensitive" },
-						OR: [
-							{ name: { contains: "system", mode: "insensitive" } },
-							{ description: { contains: "system", mode: "insensitive" } },
-						],
-					}),
-					orderBy: [{ priority: "asc" }, { name: "asc" }],
-					take: 10,
-					skip: 10, // (2-1) * 10
-				}),
-			);
+			expect(transformedNames()).toEqual([
+				"system-09",
+				"system-10",
+				"system-11",
+				"system-12",
+				"system-13",
+				"system-14",
+				"system-15",
+				"system-16",
+				"system-17",
+				"system-18",
+			]);
 		});
 
 		it("should preserve plugin metadata in transformation", async () => {

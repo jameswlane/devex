@@ -1,20 +1,6 @@
 import type { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-// Setup all mocks before imports
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		$transaction: vi.fn(),
-		$disconnect: vi.fn(),
-		$connect: vi.fn(),
-		$queryRaw: vi.fn(),
-		$executeRaw: vi.fn(),
-		plugin: { findMany: vi.fn(), count: vi.fn() },
-		application: { findMany: vi.fn(), count: vi.fn() },
-		config: { findMany: vi.fn(), count: vi.fn() },
-		stack: { findMany: vi.fn(), count: vi.fn() },
-	},
-}));
+import { application, db, plugin, statements } from "@/__tests__/database";
 
 // Mock Redis to avoid connection warnings
 vi.mock("@/lib/redis", () => ({
@@ -79,9 +65,6 @@ vi.mock("@/lib/logger", () => ({
 // Import route handler after all mocks are set up
 import { GET } from "@/app/api/v1/registry/route";
 
-// Get references to the mocked modules
-const { prisma: mockPrisma } = (await import("@/lib/prisma")) as unknown as any;
-
 const createMockRequest = (params: Record<string, string> = {}) => {
 	const url = new URL("http://localhost/api/v1/registry");
 	Object.entries(params).forEach(([key, value]) => {
@@ -96,93 +79,16 @@ const createMockRequest = (params: Record<string, string> = {}) => {
 describe("/api/v1/registry", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-
-		// Setup default mock responses
-		mockPrisma.$transaction.mockImplementation(
-			async (callback: (tx: unknown) => Promise<unknown>) => {
-				return await callback({
-					plugin: {
-						findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-						count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-						aggregate: vi
-							.fn()
-							.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-					},
-					application: {
-						findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-						count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-						aggregate: vi
-							.fn()
-							.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-					},
-					config: {
-						findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-						count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-						aggregate: vi
-							.fn()
-							.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-					},
-					stack: {
-						findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-						count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-						aggregate: vi
-							.fn()
-							.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-					},
-				});
-			},
-		);
 	});
 
 	describe("GET", () => {
 		it("should return paginated registry data with default parameters", async () => {
 			const req = createMockRequest();
 
-			// Mock transaction callback
-			mockPrisma.$transaction.mockImplementation(
-				async (callback: (tx: unknown) => Promise<unknown>) => {
-					const tx = {
-						plugin: {
-							findMany: vi
-								.fn<() => Promise<(typeof mockPlugin)[]>>()
-								.mockResolvedValue([mockPlugin]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 1 } }),
-						},
-						application: {
-							findMany: vi
-								.fn<() => Promise<(typeof mockApplication)[]>>()
-								.mockResolvedValue([mockApplication]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 1 } }),
-						},
-						config: {
-							findMany: vi
-								.fn<() => Promise<(typeof mockConfig)[]>>()
-								.mockResolvedValue([mockConfig]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 1 } }),
-						},
-						stack: {
-							findMany: vi
-								.fn<() => Promise<(typeof mockStack)[]>>()
-								.mockResolvedValue([mockStack]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 1 } }),
-						},
-					};
-					return await callback(tx);
-				},
-			);
-
+			await db.orm.public.Plugin.create(mockPlugin);
+			await db.orm.public.Application.create(mockApplication);
+			await db.orm.public.Config.create(mockConfig);
+			await db.orm.public.Stack.create(mockStack);
 			const response = await GET(req);
 			const data = await response.json();
 
@@ -203,45 +109,31 @@ describe("/api/v1/registry", () => {
 		});
 
 		it("reports live stats with the same definition as /api/v1/stats (#483)", async () => {
-			const countWhere =
-				(values: Record<string, number>, fallback: number) =>
-				(args?: { where?: Record<string, unknown> }) =>
-					Promise.resolve(
-						args?.where ? (values[Object.keys(args.where)[0]] ?? 0) : fallback,
-					);
-			const sum = (n: number) =>
-				vi.fn().mockResolvedValue({ _sum: { downloadCount: n } });
-			mockPrisma.$transaction.mockImplementation(
-				async (callback: (tx: unknown) => Promise<unknown>) =>
-					callback({
-						plugin: {
-							findMany: vi.fn().mockResolvedValue([]),
-							count: vi.fn(countWhere({ status: 20 }, 25)),
-							aggregate: sum(38000),
-						},
-						application: {
-							findMany: vi.fn().mockResolvedValue([]),
-							count: vi.fn(
-								countWhere(
-									{ supportsLinux: 36, supportsMacOS: 17, supportsWindows: 14 },
-									40,
-								),
-							),
-							aggregate: sum(0),
-						},
-						config: {
-							findMany: vi.fn().mockResolvedValue([]),
-							count: vi.fn().mockResolvedValue(3),
-							aggregate: sum(100),
-						},
-						stack: {
-							findMany: vi.fn().mockResolvedValue([]),
-							count: vi.fn().mockResolvedValue(2),
-							aggregate: sum(58),
-						},
-					}),
+			await db.orm.public.Plugin.createAll(
+				Array.from({ length: 25 }, (_, i) => ({
+					...plugin(`p${i}`),
+					status: i < 20 ? "active" : "deprecated",
+					downloadCount: 1520,
+				})),
 			);
-
+			await db.orm.public.Application.createAll(
+				Array.from({ length: 40 }, (_, i) => ({
+					...application(`a${i}`),
+					supportsLinux: i < 36,
+					supportsMacOS: i < 17,
+					supportsWindows: i < 14,
+				})),
+			);
+			await db.orm.public.Config.createAll(
+				[0, 1, 2].map((i) => ({
+					...mockConfig,
+					name: `c${i}`,
+					downloadCount: i === 0 ? 100 : 0,
+				})),
+			);
+			await db.orm.public.Stack.createAll(
+				[0, 1].map((i) => ({ ...mockStack, name: `s${i}`, downloadCount: 29 })),
+			);
 			const response = await GET(createMockRequest({ resource: "plugins" }));
 			const data = await response.json();
 
@@ -266,44 +158,9 @@ describe("/api/v1/registry", () => {
 		it("should handle custom pagination parameters", async () => {
 			const req = createMockRequest({ page: "2", limit: "25" });
 
-			mockPrisma.$transaction.mockImplementation(
-				async (callback: (tx: unknown) => Promise<unknown>) => {
-					const tx = {
-						plugin: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-						application: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-						config: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-						stack: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-					};
-
-					// Call the callback and return its result
-					return await callback(tx);
-				},
+			await db.orm.public.Plugin.createAll(
+				Array.from({ length: 26 }, (_, i) => plugin(`p${i}`)),
 			);
-
 			const response = await GET(req);
 			const data = await response.json();
 
@@ -314,90 +171,15 @@ describe("/api/v1/registry", () => {
 		it("should filter by resource type", async () => {
 			const req = createMockRequest({ resource: "plugins" });
 
-			mockPrisma.$transaction.mockImplementation(
-				async (callback: (tx: unknown) => Promise<unknown>) => {
-					const tx = {
-						plugin: {
-							findMany: vi
-								.fn<() => Promise<(typeof mockPlugin)[]>>()
-								.mockResolvedValue([mockPlugin]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 1 } }),
-						},
-						application: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-						config: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-						stack: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-					};
-
-					// Call the callback and return its result
-					return await callback(tx);
-				},
-			);
-
+			await db.orm.public.Plugin.create(mockPlugin);
+			await db.orm.public.Application.create(mockApplication);
 			const response = await GET(req);
+			expect((await response.clone().json()).data.applications).toEqual([]);
 			expect(response.status).toBe(200);
 		});
 
 		it("should enforce pagination limits", async () => {
 			const req = createMockRequest({ limit: "200" });
-
-			mockPrisma.$transaction.mockImplementation(
-				async (callback: (tx: unknown) => Promise<unknown>) => {
-					const tx = {
-						plugin: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-						application: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-						config: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-						stack: {
-							findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
-							count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-							aggregate: vi
-								.fn()
-								.mockResolvedValue({ _sum: { downloadCount: 0 } }),
-						},
-					};
-
-					// Call the callback and return its result
-					return await callback(tx);
-				},
-			);
 
 			const response = await GET(req);
 			const data = await response.json();
@@ -406,19 +188,6 @@ describe("/api/v1/registry", () => {
 
 		it("should include proper headers", async () => {
 			const req = createMockRequest();
-
-			mockPrisma.$transaction.mockResolvedValue({
-				plugins: [],
-				applications: [],
-				configs: [],
-				stacks: [],
-				stats: {
-					totals: { applications: 0, plugins: 0, configs: 0, stacks: 0 },
-					platforms: { linux: 0, macos: 0, windows: 0 },
-					totalDownloads: 0,
-				},
-				totalCounts: { plugins: 0, applications: 0, configs: 0, stacks: 0 },
-			});
 
 			const response = await GET(req);
 
@@ -453,7 +222,7 @@ describe("/api/v1/registry", () => {
 				expect.objectContaining({ issues: expect.any(Array) }),
 				"/api/v1/registry",
 			);
-			expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+			expect(statements).toEqual([]);
 		});
 	});
 });
@@ -482,14 +251,7 @@ const mockApplication = {
 	tags: ["test"],
 	desktopEnvironments: ["gnome"],
 	githubPath: "/path/to/app",
-	linuxSupport: {
-		installMethod: "apt",
-		installCommand: "apt install test-app",
-		officialSupport: true,
-		alternatives: [],
-	},
-	macosSupport: null,
-	windowsSupport: null,
+	platforms: { install: [{ provider: "apt" }] },
 };
 
 const mockConfig = {

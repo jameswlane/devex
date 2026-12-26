@@ -59,28 +59,23 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 // Mock Prisma client errors
-class PrismaClientKnownRequestError extends Error {
+class SqlQueryError extends Error {
 	constructor(
 		message: string,
-		public code: string,
+		public sqlState: string,
 		public meta?: any,
 	) {
 		super(message);
-		this.name = "PrismaClientKnownRequestError";
+		this.name = "SqlQueryError";
 	}
 }
 
-class PrismaClientUnknownRequestError extends Error {
+class SqlConnectionError extends Error {
 	constructor(message: string) {
 		super(message);
-		this.name = "PrismaClientUnknownRequestError";
+		this.name = "SqlConnectionError";
 	}
 }
-
-vi.mock("@prisma/client/runtime/client", () => ({
-	PrismaClientKnownRequestError,
-	PrismaClientUnknownRequestError,
-}));
 
 // Import modules after mocks
 import {
@@ -108,12 +103,10 @@ describe("Error Handler Module", () => {
 	});
 
 	describe("RegistryErrorHandler.handleDatabaseError", () => {
-		it("should handle Prisma unique constraint violations (P2002)", () => {
-			const error = new PrismaClientKnownRequestError(
-				"Unique constraint failed",
-				"P2002",
-				{ target: ["email"] },
-			);
+		it("should handle Prisma unique constraint violations (23505)", () => {
+			const error = new SqlQueryError("Unique constraint failed", "23505", {
+				target: ["email"],
+			});
 
 			const response = RegistryErrorHandler.handleDatabaseError(
 				error,
@@ -125,18 +118,15 @@ describe("Error Handler Module", () => {
 				"Prisma database error",
 				expect.objectContaining({
 					...mockContext,
-					errorCode: "P2002",
+					errorCode: "23505",
 					errorMessage: "Unique constraint failed",
 				}),
 				error,
 			);
 		});
 
-		it("should handle Prisma record not found errors (P2025)", () => {
-			const error = new PrismaClientKnownRequestError(
-				"Record not found",
-				"P2025",
-			);
+		it("should handle Prisma record not found errors (RUNTIME.NO_ROWS)", () => {
+			const error = new SqlQueryError("Record not found", "RUNTIME.NO_ROWS");
 
 			const response = RegistryErrorHandler.handleDatabaseError(
 				error,
@@ -147,11 +137,8 @@ describe("Error Handler Module", () => {
 			expect(mockLogger.error).toHaveBeenCalled();
 		});
 
-		it("should handle Prisma foreign key constraint violations (P2003)", () => {
-			const error = new PrismaClientKnownRequestError(
-				"Foreign key constraint failed",
-				"P2003",
-			);
+		it("should handle Prisma foreign key constraint violations (23503)", () => {
+			const error = new SqlQueryError("Foreign key constraint failed", "23503");
 
 			const response = RegistryErrorHandler.handleDatabaseError(
 				error,
@@ -162,9 +149,7 @@ describe("Error Handler Module", () => {
 		});
 
 		it("should handle unknown Prisma errors", () => {
-			const error = new PrismaClientUnknownRequestError(
-				"Unknown database error",
-			);
+			const error = new SqlConnectionError("Unknown database error");
 
 			const response = RegistryErrorHandler.handleDatabaseError(
 				error,
@@ -380,7 +365,7 @@ describe("Error Handler Module", () => {
 
 	describe("RegistryErrorHandler.handleError (smart handler)", () => {
 		it("should categorize Prisma errors correctly", () => {
-			const error = new PrismaClientKnownRequestError("Test error", "P2002");
+			const error = new SqlQueryError("Test error", "23505");
 
 			const response = RegistryErrorHandler.handleError(error, mockContext);
 
@@ -625,10 +610,7 @@ describe("Error Handler Module", () => {
 		});
 
 		it("should not retry non-retryable Prisma errors", async () => {
-			const error = new PrismaClientKnownRequestError(
-				"Unique constraint",
-				"P2002",
-			);
+			const error = new SqlQueryError("Unique constraint", "23505");
 			const operation = vi.fn<() => Promise<never>>().mockRejectedValue(error);
 
 			await expect(safeDatabase(operation, mockContext, 3)).rejects.toThrow(
@@ -641,7 +623,7 @@ describe("Error Handler Module", () => {
 				"Non-retryable database error",
 				expect.objectContaining({
 					...mockContext,
-					errorCode: "P2002",
+					errorCode: "23505",
 					errorMessage: "Unique constraint",
 				}),
 			);

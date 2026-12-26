@@ -1,17 +1,6 @@
-import {
-	afterEach,
-	beforeEach,
-	describe,
-	expect,
-	it,
-	type Mock,
-	vi,
-} from "vitest";
-import type { Plugin } from "../../../generated/prisma/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { db, statements } from "@/__tests__/database";
 
-vi.mock("@/lib/prisma", () => ({
-	prisma: { plugin: { findMany: vi.fn() } },
-}));
 vi.mock("@/lib/error-handler", () => ({
 	safeDatabase: (operation: () => Promise<unknown>) => operation(),
 }));
@@ -20,24 +9,29 @@ import { logger } from "@/lib/logger";
 import { findPluginByNameOrShortName } from "@/lib/plugins/find-plugin";
 import { redis } from "@/lib/redis";
 
-type FindMany = Mock<(args: unknown) => Promise<Plugin[]>>;
-const { prisma } = (await import("@/lib/prisma")) as unknown as {
-	prisma: { plugin: { findMany: FindMany } };
-};
-
-const plugin = (fields: Partial<Plugin>) =>
-	({
+const plugin = (fields: {
+	id?: string;
+	name?: string;
+	shortName?: string;
+	latestVersion?: string | null;
+	createdAt?: Date;
+	updatedAt?: Date;
+	lastSynced?: Date;
+	lastDownload?: Date | null;
+}) =>
+	db.orm.public.Plugin.create({
 		id: "p",
 		name: "package-manager-apt",
+		description: "apt",
+		type: "package-manager",
 		latestVersion: "0.0.2",
 		...fields,
-	}) as Plugin;
-
+	});
 describe("findPluginByNameOrShortName", () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
 		await redis.disconnect();
-		prisma.plugin.findMany.mockResolvedValue([]);
+		statements.length = 0;
 	});
 
 	afterEach(() => {
@@ -45,57 +39,53 @@ describe("findPluginByNameOrShortName", () => {
 	});
 
 	it("returns the exact name match", async () => {
-		const real = plugin({});
-		prisma.plugin.findMany.mockResolvedValue([real]);
+		const real = await plugin({});
+		statements.length = 0;
 		await expect(
 			findPluginByNameOrShortName("package-manager-apt"),
-		).resolves.toBe(real);
-		expect(prisma.plugin.findMany).toHaveBeenCalledTimes(1);
-		expect(prisma.plugin.findMany).toHaveBeenCalledWith({
-			where: {
-				OR: [
-					{ name: "package-manager-apt" },
-					{ shortName: "package-manager-apt" },
-				],
-			},
-		});
+		).resolves.toEqual(real);
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toMatch(/WHERE .*"name".* OR .*"shortName"/i);
 	});
 
 	it("keeps the exact name match when two other plugins share it as a short name", async () => {
-		const real = plugin({ latestVersion: "1.2.0" });
-		const otherA = plugin({
+		await plugin({
 			id: "a",
 			name: "a",
 			shortName: "package-manager-apt",
 		});
-		const otherB = plugin({
+		await plugin({
 			id: "b",
 			name: "b",
 			shortName: "package-manager-apt",
 		});
-		prisma.plugin.findMany.mockResolvedValue([otherA, otherB, real]);
+		const real = await plugin({ latestVersion: "1.2.0" });
+		statements.length = 0;
 		await expect(
 			findPluginByNameOrShortName("package-manager-apt"),
-		).resolves.toBe(real);
+		).resolves.toEqual(real);
 	});
 
 	it("falls back to the short name", async () => {
-		const real = plugin({ shortName: "apt" });
-		prisma.plugin.findMany.mockResolvedValue([real]);
-		await expect(findPluginByNameOrShortName("apt")).resolves.toBe(real);
+		const real = await plugin({ shortName: "apt" });
+		statements.length = 0;
+		await expect(findPluginByNameOrShortName("apt")).resolves.toEqual(real);
 	});
 
 	it("skips a legacy row that never recorded a release when a real plugin has that short name", async () => {
-		const legacy = plugin({ id: "legacy", name: "apt", latestVersion: null });
-		const real = plugin({ shortName: "apt" });
-		prisma.plugin.findMany.mockResolvedValue([legacy, real]);
-		await expect(findPluginByNameOrShortName("apt")).resolves.toBe(real);
+		await plugin({ id: "legacy", name: "apt", latestVersion: null });
+		const real = await plugin({ shortName: "apt" });
+		statements.length = 0;
+		await expect(findPluginByNameOrShortName("apt")).resolves.toEqual(real);
 	});
 
 	it("keeps an unreleased plugin when no other plugin uses its name as a short name", async () => {
-		const unreleased = plugin({ name: "new-plugin", latestVersion: null });
-		prisma.plugin.findMany.mockResolvedValue([unreleased]);
-		await expect(findPluginByNameOrShortName("new-plugin")).resolves.toBe(
+		const unreleased = await plugin({
+			name: "new-plugin",
+			latestVersion: null,
+		});
+		statements.length = 0;
+		await expect(findPluginByNameOrShortName("new-plugin")).resolves.toEqual(
 			unreleased,
 		);
 	});
@@ -106,15 +96,15 @@ describe("findPluginByNameOrShortName", () => {
 
 	it("serves a second lookup from cache without calling Prisma", async () => {
 		const setSpy = vi.spyOn(redis, "set");
-		const real = plugin({ shortName: "apt" });
-		prisma.plugin.findMany.mockResolvedValue([real]);
+		const real = await plugin({ shortName: "apt" });
+		statements.length = 0;
 
 		const first = await findPluginByNameOrShortName("apt");
 		const second = await findPluginByNameOrShortName("apt");
 
 		expect(first).toEqual(real);
 		expect(second).toEqual(real);
-		expect(prisma.plugin.findMany).toHaveBeenCalledTimes(1);
+		expect(statements).toHaveLength(1);
 		expect(setSpy).toHaveBeenCalledWith(
 			"query:plugins:lookup:apt",
 			expect.any(String),
@@ -124,12 +114,12 @@ describe("findPluginByNameOrShortName", () => {
 
 	it("caches a null result with a 60s TTL and avoids hitting Prisma again", async () => {
 		const setSpy = vi.spyOn(redis, "set");
-		prisma.plugin.findMany.mockResolvedValue([]);
+		statements.length = 0;
 
 		await expect(findPluginByNameOrShortName("missing")).resolves.toBeNull();
 		await expect(findPluginByNameOrShortName("missing")).resolves.toBeNull();
 
-		expect(prisma.plugin.findMany).toHaveBeenCalledTimes(1);
+		expect(statements).toHaveLength(1);
 		expect(setSpy).toHaveBeenCalledWith(
 			"query:plugins:lookup:missing",
 			expect.any(String),
@@ -142,18 +132,18 @@ describe("findPluginByNameOrShortName", () => {
 		const updatedAt = new Date("2026-06-15T12:30:00.000Z");
 		const lastSynced = new Date("2026-10-20T08:00:00.000Z");
 		const lastDownload = new Date("2026-10-27T18:45:00.000Z");
-		const full = plugin({
+		await plugin({
 			createdAt,
 			updatedAt,
 			lastSynced,
 			lastDownload,
 		});
-		prisma.plugin.findMany.mockResolvedValue([full]);
+		statements.length = 0;
 
 		await findPluginByNameOrShortName("package-manager-apt");
 		const cached = await findPluginByNameOrShortName("package-manager-apt");
 
-		expect(prisma.plugin.findMany).toHaveBeenCalledTimes(1);
+		expect(statements).toHaveLength(1);
 		expect(cached).not.toBeNull();
 		expect(cached?.createdAt).toBeInstanceOf(Date);
 		expect(cached?.updatedAt).toBeInstanceOf(Date);
@@ -169,18 +159,18 @@ describe("findPluginByNameOrShortName", () => {
 
 	it("preserves null lastDownload on a cache hit", async () => {
 		const now = new Date("2026-10-27T00:00:00.000Z");
-		const full = plugin({
+		await plugin({
 			createdAt: now,
 			updatedAt: now,
 			lastSynced: now,
 			lastDownload: null,
 		});
-		prisma.plugin.findMany.mockResolvedValue([full]);
+		statements.length = 0;
 
 		await findPluginByNameOrShortName("package-manager-apt");
 		const cached = await findPluginByNameOrShortName("package-manager-apt");
 
-		expect(prisma.plugin.findMany).toHaveBeenCalledTimes(1);
+		expect(statements).toHaveLength(1);
 		expect(cached?.lastDownload).toBeNull();
 		expect(cached?.createdAt).toBeInstanceOf(Date);
 	});
@@ -188,38 +178,38 @@ describe("findPluginByNameOrShortName", () => {
 	it("falls back to the database and logs a warning when Redis get fails", async () => {
 		const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
 		vi.spyOn(redis, "get").mockRejectedValueOnce(new Error("redis down"));
-		const real = plugin({});
-		prisma.plugin.findMany.mockResolvedValue([real]);
+		const real = await plugin({});
+		statements.length = 0;
 
 		await expect(
 			findPluginByNameOrShortName("package-manager-apt"),
-		).resolves.toBe(real);
-		expect(prisma.plugin.findMany).toHaveBeenCalledTimes(1);
+		).resolves.toEqual(real);
+		expect(statements).toHaveLength(1);
 		expect(warnSpy).toHaveBeenCalled();
 	});
 
 	it("falls back to the database and logs a warning on malformed cached JSON", async () => {
 		const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
 		await redis.set("query:plugins:lookup:package-manager-apt", "{not-json");
-		const real = plugin({});
-		prisma.plugin.findMany.mockResolvedValue([real]);
+		const real = await plugin({});
+		statements.length = 0;
 
 		await expect(
 			findPluginByNameOrShortName("package-manager-apt"),
-		).resolves.toBe(real);
-		expect(prisma.plugin.findMany).toHaveBeenCalledTimes(1);
+		).resolves.toEqual(real);
+		expect(statements).toHaveLength(1);
 		expect(warnSpy).toHaveBeenCalled();
 	});
 
 	it("still returns the plugin and logs a warning when Redis set fails", async () => {
 		const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
 		vi.spyOn(redis, "set").mockRejectedValueOnce(new Error("redis write fail"));
-		const real = plugin({});
-		prisma.plugin.findMany.mockResolvedValue([real]);
+		const real = await plugin({});
+		statements.length = 0;
 
 		await expect(
 			findPluginByNameOrShortName("package-manager-apt"),
-		).resolves.toBe(real);
+		).resolves.toEqual(real);
 		expect(warnSpy).toHaveBeenCalled();
 	});
 });

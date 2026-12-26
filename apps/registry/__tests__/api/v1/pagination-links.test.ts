@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { application, db, plugin } from "@/__tests__/database";
 
 type Row = { name: string; type: string; category: string };
 
@@ -9,38 +10,14 @@ const rows: Row[] = Array.from({ length: 7 }, (_, i) => ({
 	category: i % 2 === 0 ? "Development" : "System",
 }));
 
-type Where = {
-	type?: { equals: string };
-	category?: { equals: string };
-};
-
-function matching(where: Where = {}) {
-	return rows.filter(
-		(row) =>
-			(!where.type || row.type === where.type.equals) &&
-			(!where.category || row.category === where.category.equals),
+beforeEach(async () => {
+	await db.orm.public.Plugin.createAll(
+		rows.map(({ name, type }) => ({ ...plugin(name), type })),
 	);
-}
-
-function model() {
-	return {
-		findMany: vi.fn(
-			async (args: { where?: Where; take?: number; skip?: number }) =>
-				matching(args.where).slice(
-					args.skip ?? 0,
-					(args.skip ?? 0) + (args.take ?? rows.length),
-				),
-		),
-		count: vi.fn(
-			async (args: { where?: Where }) => matching(args.where).length,
-		),
-	};
-}
-
-vi.mock("@/lib/prisma", () => ({
-	prisma: { plugin: model(), application: model() },
-}));
-
+	await db.orm.public.Application.createAll(
+		rows.map(({ name, category }) => ({ ...application(name), category })),
+	);
+});
 vi.mock("@/lib/transformation-service", () => ({
 	transformationService: {
 		transformPlugins: vi.fn(async (items: unknown[]) => items),

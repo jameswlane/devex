@@ -1,16 +1,10 @@
+import { db } from "@/__tests__/database";
 /**
  * @vitest-environment node
  */
 
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		plugin: { create: vi.fn() },
-		application: { create: vi.fn() },
-	},
-}));
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth/require-api-key", () => ({
 	ADMIN_API_KEY_ENV: "REGISTRY_ADMIN_API_KEY",
@@ -21,13 +15,6 @@ vi.mock("@/lib/cache-invalidation", () => ({
 	invalidateOnDataChange: vi.fn(),
 }));
 
-vi.mock("@/lib/logger", () => ({
-	logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-	createApiError: vi.fn(() => new Response("Error", { status: 500 })),
-	logDatabaseError: vi.fn(),
-}));
-
-const { prisma } = (await import("@/lib/prisma")) as any;
 const { POST: createPlugin } = await import("@/app/api/v1/plugins/route");
 const { POST: createApplication } = await import(
 	"@/app/api/v1/applications/route"
@@ -36,7 +23,10 @@ const { POST: createApplication } = await import(
 const post = (path: string, body: unknown) =>
 	new NextRequest(`http://localhost${path}`, {
 		method: "POST",
-		headers: { "content-type": "application/json" },
+		headers: {
+			"content-type": "application/json",
+			"x-request-id": "missing-test",
+		},
 		body: JSON.stringify(body),
 	});
 
@@ -45,10 +35,6 @@ describe("Location headers on create", () => {
 	beforeEach(() => vi.clearAllMocks());
 
 	it("points a created plugin at its name", async () => {
-		(prisma.plugin.create as Mock).mockResolvedValue({
-			id: "clx0abcplugincuid",
-			name: "tool shell/x",
-		});
 		const response = await createPlugin(
 			post("/api/v1/plugins", {
 				name: "tool shell/x",
@@ -63,10 +49,6 @@ describe("Location headers on create", () => {
 	});
 
 	it("points a created application at its name", async () => {
-		(prisma.application.create as Mock).mockResolvedValue({
-			id: "clx0abcappcuid",
-			name: "git",
-		});
 		const response = await createApplication(
 			post("/api/v1/applications", {
 				name: "git",
@@ -77,4 +59,59 @@ describe("Location headers on create", () => {
 
 		expect(response.headers.get("Location")).toBe("/api/v1/applications/git");
 	});
+});
+
+it.each(["plugins", "applications"])(
+	"returns 409 for a duplicate %s name",
+	async (resource) => {
+		const create = resource === "plugins" ? createPlugin : createApplication;
+		const request = () =>
+			post(`/api/v1/${resource}`, {
+				name: "dupe",
+				description: "test",
+				type: "tool",
+				category: "dev",
+			});
+		expect((await create(request())).ok).toBe(true);
+		const response = await create(request());
+		expect(response.status).toBe(409);
+		expect((await response.json()).error.code).toBe("CONFLICT");
+	},
+);
+it.each(["plugins", "applications"])(
+	"returns 404 when updating or deleting a missing row in %s",
+	async (resource) => {
+		const { PUT, DELETE } =
+			resource === "plugins"
+				? await import("@/app/api/v1/plugins/[id]/route")
+				: await import("@/app/api/v1/applications/[id]/route");
+		const ctx = { params: Promise.resolve({ id: "missing" }) };
+		for (const [op, handler] of [
+			["update", PUT],
+			["delete", DELETE],
+		] as const) {
+			const response = await handler(
+				post(`/api/v1/${resource}/missing`, { description: "new" }),
+				ctx,
+			);
+			expect(response.status).toBe(404);
+			expect(response.headers.get("x-request-id")).toBe("missing-test");
+			expect((await response.json()).error).toMatchObject({
+				message: "Resource not found",
+				code: "NOT_FOUND",
+				requestId: "missing-test",
+				path: `${op}-${resource.slice(0, -1)}`,
+			});
+		}
+	},
+);
+it("applies the baseline to an empty database including foreign keys", async () => {
+	expect(await db.orm.public.Plugin.all()).toEqual([]);
+	await expect(
+		db.orm.public.PluginVersion.create({
+			pluginId: "unknown",
+			version: "1",
+			tag: "v1",
+		}),
+	).rejects.toMatchObject({ sqlState: "23503" });
 });

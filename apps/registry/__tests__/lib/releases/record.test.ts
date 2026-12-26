@@ -1,142 +1,74 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import {
+	beforeStatement,
+	connectionError,
+	db,
+	statements,
+} from "@/__tests__/database";
 import { invalidateOnDataChange } from "@/lib/cache-invalidation";
 import { recordPluginRelease } from "@/lib/releases/record";
-import {
-	type Plugin,
-	type PluginVersion,
-	PrismaClient,
-} from "../../../generated/prisma/client";
-import { prismaConnectionOptions } from "../../../lib/prisma-connection";
 import { payload } from "./fixture";
 
 vi.mock("@/lib/cache-invalidation", () => ({
 	invalidateOnDataChange: vi.fn<typeof invalidateOnDataChange>(),
 }));
-const db = new PrismaClient(prismaConnectionOptions());
-const date = new Date("2026-10-27T00:00:00Z");
-const plugin: Plugin = {
+const plugin = {
 	id: "plugin-id",
 	name: payload.plugin,
-	shortName: null,
 	description: "old description",
 	type: "package-manager",
-	priority: 50,
-	status: "active",
 	version: "1.0.0",
 	latestVersion: "1.0.0",
-	supports: {},
-	platforms: ["linux"],
-	githubUrl: null,
-	githubPath: null,
-	lastSynced: date,
-	downloadCount: 0,
-	lastDownload: null,
-	binaries: {},
-	sdkVersion: null,
-	apiVersion: null,
-	provides: [],
-	roles: [],
-	requires: [],
-	dependencies: [],
-	conflicts: [],
-	author: null,
-	license: null,
-	homepage: null,
-	repository: null,
-	createdAt: date,
-	updatedAt: date,
 };
-const version: PluginVersion = {
-	id: "version-id",
-	pluginId: plugin.id,
-	version: payload.version,
-	tag: payload.tag,
-	prerelease: false,
-	binaries: {},
-	checksumsUrl: null,
-	releaseUrl: null,
-	commitSha: null,
-	sdkVersion: null,
-	apiVersion: null,
-	provides: [],
-	roles: [],
-	requires: [],
-	source: "webhook",
-	publishedAt: date,
-	createdAt: date,
-	updatedAt: date,
-};
-const upsertPlugin = vi.spyOn(db.plugin, "upsert");
-const updatePlugin = vi.spyOn(db.plugin, "update");
-const findVersion = vi.spyOn(db.pluginVersion, "findUnique");
-const upsertVersion = vi.spyOn(db.pluginVersion, "upsert");
-const lock = vi.spyOn(db, "$queryRaw");
-const transaction = vi.spyOn(db, "$transaction");
-
-beforeEach(() => {
-	upsertPlugin.mockResolvedValue(plugin);
-	updatePlugin.mockResolvedValue(plugin);
-	findVersion.mockResolvedValue(null);
-	upsertVersion.mockResolvedValue(version);
-	lock.mockResolvedValue([]);
-	transaction.mockImplementation(async (operation) => {
-		if (typeof operation !== "function")
-			throw new Error("Expected interactive transaction");
-		return operation(db);
-	});
-	vi.mocked(invalidateOnDataChange).mockResolvedValue(undefined);
-});
+const current = () =>
+	db.orm.public.Plugin.where({ name: payload.plugin }).firstOrThrow();
+const release = () =>
+	db.orm.public.PluginVersion.where({
+		version: payload.version,
+	}).firstOrThrow();
 
 describe("recordPluginRelease", () => {
 	it("creates a missing plugin from metadata and records its first stable version", async () => {
-		upsertPlugin.mockResolvedValue({
-			...plugin,
-			version: "latest",
-			latestVersion: null,
-		});
-		await expect(recordPluginRelease(db, payload, "webhook")).resolves.toEqual({
-			pluginId: plugin.id,
+		const result = await recordPluginRelease(db, payload, "webhook");
+		const stored = await current();
+		expect(result).toEqual({
+			pluginId: stored.id,
 			versionCreated: true,
 			latestChanged: true,
 		});
-		expect(upsertPlugin).toHaveBeenCalledWith(
-			expect.objectContaining({
-				create: expect.objectContaining({
-					name: payload.plugin,
-					description: payload.metadata.description,
-					platforms: ["linux"],
-					provides: ["apt"],
-					roles: ["system-packages"],
-					requires: [],
-				}),
-				update: {},
-			}),
-		);
-		expect(upsertVersion).toHaveBeenCalledWith(
-			expect.objectContaining({
-				create: expect.objectContaining({
-					pluginId: plugin.id,
-					version: payload.version,
-					binaries: payload.binaries,
-					provides: ["apt"],
-					roles: ["system-packages"],
-					requires: [],
-					source: "webhook",
-				}),
-			}),
-		);
+		expect(stored).toMatchObject({
+			name: payload.plugin,
+			description: payload.metadata.description,
+			platforms: ["linux"],
+			provides: ["apt"],
+			roles: ["system-packages"],
+			requires: [],
+		});
+		expect(await release()).toMatchObject({
+			pluginId: stored.id,
+			version: payload.version,
+			binaries: payload.binaries,
+			provides: ["apt"],
+			roles: ["system-packages"],
+			requires: [],
+			source: "webhook",
+		});
 	});
 	it("moves latest for a newer stable release", async () => {
-		await recordPluginRelease(db, payload, "webhook");
-		expect(updatePlugin).toHaveBeenCalledWith({
-			where: { id: plugin.id },
-			data: expect.objectContaining({
-				version: payload.version,
-				latestVersion: payload.version,
-				binaries: payload.binaries,
-				description: payload.metadata.description,
-			}),
+		const old = await db.orm.public.Plugin.create({
+			...plugin,
+			updatedAt: new Date(0),
 		});
+		await recordPluginRelease(db, payload, "webhook");
+		const stored = await current();
+		expect(stored).toMatchObject({
+			id: plugin.id,
+			version: payload.version,
+			latestVersion: payload.version,
+			binaries: payload.binaries,
+			description: payload.metadata.description,
+		});
+		expect(stored.updatedAt.getTime()).toBeGreaterThan(old.updatedAt.getTime());
 	});
 	it("stores distros in supports, where the query endpoint filters", async () => {
 		await recordPluginRelease(
@@ -151,7 +83,7 @@ describe("recordPluginRelease", () => {
 			},
 			"webhook",
 		);
-		const { data } = updatePlugin.mock.calls[0][0];
+		const data = await current();
 		expect(data.supports).toEqual({
 			install: true,
 			distributions: ["debian", "ubuntu"],
@@ -171,7 +103,7 @@ describe("recordPluginRelease", () => {
 			},
 			"webhook",
 		);
-		const { data } = updatePlugin.mock.calls[0][0];
+		const data = await current();
 		expect(data.supports).toEqual({ install: true, detect: ["xbps-install"] });
 		expect(data).not.toHaveProperty("detect");
 	});
@@ -193,7 +125,7 @@ describe("recordPluginRelease", () => {
 			},
 			"webhook",
 		);
-		const { data } = updatePlugin.mock.calls[0][0];
+		const data = await current();
 		expect(data.supports).toEqual({
 			install: true,
 			catalog: { resource: "shared", maintenance: ["upgrade"] },
@@ -203,43 +135,56 @@ describe("recordPluginRelease", () => {
 		expect(data).not.toHaveProperty("catalog");
 	});
 	it("retains an older release without changing latest or metadata", async () => {
-		upsertPlugin.mockResolvedValue({ ...plugin, latestVersion: "9.0.0" });
-		await expect(
-			recordPluginRelease(db, payload, "sync"),
-		).resolves.toMatchObject({ versionCreated: true, latestChanged: false });
-		expect(updatePlugin).not.toHaveBeenCalled();
-		expect(upsertVersion).toHaveBeenCalledWith(
-			expect.objectContaining({
-				update: expect.objectContaining({ source: "sync" }),
-			}),
-		);
+		const old = await db.orm.public.Plugin.create({
+			...plugin,
+			latestVersion: "9.0.0",
+			updatedAt: new Date(0),
+		});
+		await expect(recordPluginRelease(db, payload, "sync")).resolves.toEqual({
+			pluginId: old.id,
+			versionCreated: true,
+			latestChanged: false,
+		});
+		expect(await current()).toEqual(old);
+		expect(await release()).toMatchObject({ source: "sync" });
 	});
 	it("refreshes an equal version idempotently including latest binaries", async () => {
-		upsertPlugin.mockResolvedValue({
+		await db.orm.public.Plugin.create({
 			...plugin,
 			latestVersion: payload.version,
 		});
-		findVersion.mockResolvedValue(version);
+		await db.orm.public.PluginVersion.create({
+			pluginId: plugin.id,
+			version: payload.version,
+			tag: payload.tag,
+		});
 		for (let i = 0; i < 2; i++) {
 			await expect(
 				recordPluginRelease(db, payload, "webhook"),
-			).resolves.toMatchObject({ versionCreated: false, latestChanged: true });
-		}
-		expect(upsertVersion).toHaveBeenCalledTimes(2);
-		expect(updatePlugin).toHaveBeenCalledTimes(2);
-		expect(upsertVersion).toHaveBeenLastCalledWith(
-			expect.objectContaining({
-				where: {
-					pluginId_version: { pluginId: plugin.id, version: payload.version },
+			).resolves.toEqual({
+				pluginId: plugin.id,
+				versionCreated: false,
+				latestChanged: true,
+			});
+			expect((await current()).binaries).toEqual(payload.binaries);
+			expect(await db.orm.public.PluginVersion.all()).toMatchObject([
+				{
+					pluginId: plugin.id,
+					version: payload.version,
+					binaries: payload.binaries,
 				},
-				update: expect.objectContaining({ binaries: payload.binaries }),
-			}),
-		);
+			]);
+		}
+		expect(
+			statements.filter(
+				(sql) => sql.startsWith("UPDATE") && sql.includes('"plugins"'),
+			),
+		).toHaveLength(2);
 	});
 	it.each(["1.0.0", "latest"])(
 		"never makes prereleases latest even with current %s",
 		async (current) => {
-			upsertPlugin.mockResolvedValue({
+			const old = await db.orm.public.Plugin.create({
 				...plugin,
 				version: current,
 				latestVersion: current === "latest" ? null : current,
@@ -251,46 +196,44 @@ describe("recordPluginRelease", () => {
 					"webhook",
 				),
 			).resolves.toMatchObject({ latestChanged: false });
-			expect(updatePlugin).not.toHaveBeenCalled();
+			expect(await db.orm.public.Plugin.first()).toEqual(old);
 		},
 	);
 	it("invalidates only after the transaction commits", async () => {
-		transaction.mockImplementation(async (operation) => {
-			if (typeof operation !== "function")
-				throw new Error("Expected interactive transaction");
-			const result = await operation(db);
-			expect(invalidateOnDataChange).not.toHaveBeenCalled();
-			return result;
+		const committed = vi.fn();
+		vi.mocked(invalidateOnDataChange).mockImplementationOnce(async () => {
+			committed(await release());
 		});
-		await recordPluginRelease(db, payload, "webhook");
-		expect(lock).toHaveBeenCalled();
+		const result = await recordPluginRelease(db, payload, "webhook");
+		expect(
+			statements.some((sql) => sql.includes("pg_advisory_xact_lock")),
+		).toBe(true);
+		expect(committed).toHaveBeenCalledWith(
+			expect.objectContaining({ pluginId: result.pluginId }),
+		);
 		expect(invalidateOnDataChange).toHaveBeenCalledWith(
 			"update",
 			"plugin",
-			plugin.id,
+			result.pluginId,
 		);
 	});
 	it("does not invalidate a failed transaction", async () => {
-		transaction.mockRejectedValue(new Error("rollback"));
+		beforeStatement.mockImplementation((sql) => {
+			if (sql.includes("plugin_versions")) throw connectionError("rollback");
+		});
 		await expect(recordPluginRelease(db, payload, "webhook")).rejects.toThrow(
 			"rollback",
 		);
 		expect(invalidateOnDataChange).not.toHaveBeenCalled();
+		expect(await db.orm.public.Plugin.first()).toBeNull();
 	});
 	it("leaves outer transaction commit and invalidation to its caller", async () => {
-		const { $transaction: _transaction, ...tx } = db;
-		// Prisma delegates are exposed through its client proxy, not enumeration.
-		await recordPluginRelease(
-			{
-				...tx,
-				plugin: db.plugin,
-				pluginVersion: db.pluginVersion,
-				$queryRaw: db.$queryRaw,
-			} as unknown as Parameters<typeof recordPluginRelease>[0],
-			payload,
-			"sync",
-		);
-		expect(transaction).not.toHaveBeenCalled();
+		const transaction = vi.spyOn(db, "transaction");
+		await db.transaction(async (tx) => {
+			await recordPluginRelease(tx, payload, "sync");
+		});
+		expect(transaction).toHaveBeenCalledTimes(1);
 		expect(invalidateOnDataChange).not.toHaveBeenCalled();
+		expect((await release()).source).toBe("sync");
 	});
 });

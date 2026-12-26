@@ -1,22 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { db } from "@/__tests__/database";
 import { GET } from "@/app/api/v1/plugins/query/route";
-import { prisma } from "@/lib/prisma";
-import type { Plugin } from "../../../../generated/prisma/client";
+import type { Plugin } from "@/lib/database";
 
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		plugin: {
-			findMany: vi.fn<() => Promise<Plugin[]>>().mockResolvedValue([]),
-		},
-	},
-}));
-vi.mock("@/lib/transformation-service", () => ({
-	transformationService: {},
-}));
-
-const findMany = vi.mocked(prisma.plugin.findMany);
-
-function plugin(name: string, supports: Plugin["supports"]): Plugin {
+function plugin(name: string, supports: Plugin["supports"]) {
 	const date = new Date("2026-11-01T00:00:00Z");
 	return {
 		id: name,
@@ -55,11 +42,6 @@ function plugin(name: string, supports: Plugin["supports"]): Plugin {
 const query = (params: string) =>
 	GET(new Request(`https://registry.devex.sh/api/v1/plugins/query?${params}`));
 
-beforeEach(() => {
-	findMany.mockReset();
-	findMany.mockResolvedValue([]);
-});
-
 it("bounds query response caching and tags filtered collections", async () => {
 	const response = await query("os=linux");
 	expect(response.status).toBe(200);
@@ -72,8 +54,8 @@ it("bounds query response caching and tags filtered collections", async () => {
 });
 
 describe("distribution filter", () => {
-	beforeEach(() => {
-		findMany.mockResolvedValue([
+	beforeEach(async () => {
+		await db.orm.public.Plugin.createAll([
 			plugin("package-manager-apt", {
 				install: true,
 				distributions: ["debian", "Ubuntu"],

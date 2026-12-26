@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "../../generated/prisma/client";
+import { db as mockPrisma } from "@/__tests__/database";
 import { githubApi } from "../../lib/github-api";
 import { recordPluginRelease } from "../../lib/releases/record";
 import { syncPlugins } from "../../scripts/sync-github-plugins";
@@ -26,32 +26,6 @@ describe("sync-github-plugins", () => {
 		else process.env.REGISTRY_URL = originalUrl;
 	});
 	const validChecksum = "c".repeat(64);
-
-	const mockPrisma = {
-		plugin: {
-			count: vi.fn<() => Promise<number>>().mockResolvedValue(5),
-		},
-		application: {
-			count: vi.fn<() => Promise<number>>().mockResolvedValue(2),
-		},
-		config: {
-			count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
-		},
-		stack: {
-			count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
-		},
-		registryStats: {
-			upsert: vi
-				.fn<() => Promise<Record<string, never>>>()
-				.mockResolvedValue({}),
-		},
-		syncLog: {
-			create: vi
-				.fn<() => Promise<Record<string, never>>>()
-				.mockResolvedValue({}),
-		},
-		$disconnect: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-	} as unknown as PrismaClient;
 
 	beforeEach(() => {
 		vi.clearAllMocks();

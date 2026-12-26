@@ -1,28 +1,41 @@
-import { describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "../../generated/prisma/client";
+import { describe, expect, it } from "vitest";
+import { db, plugin, statements } from "@/__tests__/database";
 import { recordRegistryStatsSnapshot } from "../../lib/registry-stats";
 
 describe("recordRegistryStatsSnapshot", () => {
 	it("stores real download totals and never writes dailyDownloads", async () => {
-		const sum = (n: number | null) =>
-			vi.fn().mockResolvedValue({ _sum: { downloadCount: n } });
-		const upsert = vi.fn().mockResolvedValue({});
-		const db = {
-			application: { count: vi.fn().mockResolvedValue(5) },
-			plugin: { count: vi.fn().mockResolvedValue(4), aggregate: sum(30) },
-			config: { count: vi.fn().mockResolvedValue(3), aggregate: sum(null) },
-			stack: { count: vi.fn().mockResolvedValue(2), aggregate: sum(7) },
-			registryStats: { upsert },
-		} as unknown as PrismaClient;
-
-		await recordRegistryStatsSnapshot(db);
-
-		const { update, create } = upsert.mock.calls[0][0];
-		expect(update.totalDownloads).toBe(37);
-		expect(update).not.toHaveProperty("dailyDownloads");
-		expect(create).not.toHaveProperty("dailyDownloads");
-		expect(db.plugin.count).toHaveBeenCalledWith({
-			where: { status: "active" },
+		await db.orm.public.Plugin.createAll([
+			{ ...plugin("active"), downloadCount: 20 },
+			{ ...plugin("inactive"), downloadCount: 10, status: "deprecated" },
+		]);
+		await db.orm.public.Stack.create({
+			name: "stack",
+			description: "stack",
+			category: "tools",
+			platforms: [],
+			applications: [],
+			configs: [],
+			plugins: [],
+			desktopEnvironments: [],
+			downloadCount: 7,
 		});
+		await recordRegistryStatsSnapshot(db);
+		const first = await db.orm.public.RegistryStats.firstOrThrow();
+		expect(first).toMatchObject({
+			dailyDownloads: 0,
+			totalDownloads: 37,
+			totalPlugins: 1,
+		});
+		await db.orm.public.RegistryStats.where({ id: first.id }).updateFirst({
+			dailyDownloads: 8,
+		});
+		await recordRegistryStatsSnapshot(db);
+		expect(await db.orm.public.RegistryStats.all()).toEqual([
+			{ ...first, dailyDownloads: 8 },
+		]);
+		for (const sql of statements.filter(
+			(sql) => sql.startsWith("INSERT") && sql.includes("registry_stats"),
+		))
+			expect(sql.split("RETURNING")[0]).not.toContain("dailyDownloads");
 	});
 });

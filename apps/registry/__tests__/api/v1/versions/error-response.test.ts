@@ -1,4 +1,3 @@
-import { PrismaClientKnownRequestError } from "@prisma/client/runtime/client";
 import { NextRequest, type NextResponse } from "next/server";
 import {
 	afterEach,
@@ -6,19 +5,10 @@ import {
 	describe,
 	expect,
 	it,
-	type Mock,
 	type MockInstance,
 	vi,
 } from "vitest";
-import type { Plugin } from "../../../../generated/prisma/client";
-
-// Real error-handler and logger; only the database and rate limiter are faked.
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		plugin: { findMany: vi.fn() },
-		pluginVersion: { findUnique: vi.fn() },
-	},
-}));
+import { db, pg, statements } from "@/__tests__/database";
 
 vi.mock("@/lib/rate-limit-redis", () => ({
 	REDIS_RATE_LIMIT_CONFIGS: { default: {}, sync: {}, search: {}, registry: {} },
@@ -31,29 +21,17 @@ import { GET } from "@/app/api/v1/plugins/[id]/versions/[version]/route";
 import { logger } from "@/lib/logger";
 import { redis } from "@/lib/redis";
 
-type MockPrisma = {
-	plugin: {
-		findMany: Mock<(args: unknown) => Promise<Plugin[]>>;
-	};
-	pluginVersion: {
-		findUnique: Mock<(args: unknown) => Promise<never>>;
-	};
-};
-
-const { prisma: mockPrisma } = (await import("@/lib/prisma")) as unknown as {
-	prisma: MockPrisma;
-};
-
 const plugin = {
 	id: "plugin-1",
 	name: "package-manager-apt",
 	shortName: "apt",
 	latestVersion: "1.10.0",
-} as Plugin;
+	description: "apt",
+	type: "package-manager",
+};
 
 const MISSING_TABLE_MESSAGE =
-	"\nInvalid `prisma.pluginVersion.findUnique()` invocation:\n\n\nThe table `public.plugin_versions` does not exist in the current database.";
-
+	'relation "public.plugin_versions" does not exist';
 function setNodeEnv(value: string) {
 	Object.defineProperty(process.env, "NODE_ENV", {
 		value,
@@ -72,14 +50,8 @@ describe("GET /api/v1/plugins/[id]/versions/latest with plugin_versions missing"
 		errorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
 		vi.spyOn(logger, "warn").mockImplementation(() => {});
 		vi.spyOn(logger, "info").mockImplementation(() => {});
-		mockPrisma.plugin.findMany.mockResolvedValue([plugin]);
-		mockPrisma.pluginVersion.findUnique.mockRejectedValue(
-			new PrismaClientKnownRequestError(MISSING_TABLE_MESSAGE, {
-				code: "P2021",
-				clientVersion: "6.16.2",
-				meta: { modelName: "PluginVersion", table: "public.plugin_versions" },
-			}),
-		);
+		await db.orm.public.Plugin.create(plugin);
+		await pg.exec("ALTER TABLE plugin_versions RENAME TO missing_versions");
 		setNodeEnv("production");
 	});
 
@@ -117,12 +89,14 @@ describe("GET /api/v1/plugins/[id]/versions/latest with plugin_versions missing"
 		expect(raw).not.toContain("VALIDATION_ERROR");
 
 		// Not retried: a missing table fails the same way every time.
-		expect(mockPrisma.pluginVersion.findUnique).toHaveBeenCalledTimes(1);
+		expect(
+			statements.filter((sql) => sql.includes("plugin_versions")),
+		).toHaveLength(1);
 		expect(errorSpy).toHaveBeenCalledWith(
 			"Prisma database error",
 			expect.objectContaining({
 				requestId: body.error.requestId,
-				errorCode: "P2021",
+				errorCode: "42P01",
 				errorMessage: MISSING_TABLE_MESSAGE,
 			}),
 			expect.any(Error),

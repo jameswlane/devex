@@ -1,18 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-const prismaMock = vi.hoisted(() => ({
-	$queryRaw: vi.fn(),
-	$executeRaw: vi.fn(),
-}));
+import {
+	beforeStatement,
+	connectionError,
+	statements,
+} from "@/__tests__/database";
 
 const redisHealth = vi.hoisted(() => vi.fn());
-
-vi.mock("@/lib/prisma", () => ({
-	prisma: prismaMock,
-	connectPrisma: vi.fn(),
-	disconnectPrisma: vi.fn(),
-	executeWithRetry: (operation: () => Promise<unknown>) => operation(),
-}));
 
 vi.mock("@/lib/redis", () => ({ checkRedisHealth: redisHealth }));
 
@@ -29,8 +22,6 @@ describe("DatabaseHealthMonitor", () => {
 	});
 
 	it("reports measured values only, with no write probe or pool numbers", async () => {
-		prismaMock.$queryRaw.mockResolvedValue([{ test: 1 }]);
-
 		const health = await new DatabaseHealthMonitor().checkHealth(true);
 
 		expect(health.status).toBe("healthy");
@@ -41,11 +32,13 @@ describe("DatabaseHealthMonitor", () => {
 			backend: "upstash",
 			latency: 2,
 		});
-		expect(prismaMock.$executeRaw).not.toHaveBeenCalled();
+		expect(statements).toEqual(["SELECT 1 AS ok"]);
 	});
 
 	it("is unhealthy when the database read fails", async () => {
-		prismaMock.$queryRaw.mockRejectedValue(new Error("connection refused"));
+		beforeStatement.mockImplementation(() => {
+			throw connectionError();
+		});
 
 		const health = await new DatabaseHealthMonitor().checkHealth(true);
 
@@ -54,7 +47,6 @@ describe("DatabaseHealthMonitor", () => {
 	});
 
 	it("is degraded when only Redis is the in-memory fallback", async () => {
-		prismaMock.$queryRaw.mockResolvedValue([{ test: 1 }]);
 		redisHealth.mockResolvedValue({ status: "unhealthy", backend: "memory" });
 
 		const health = await new DatabaseHealthMonitor().checkHealth(true);

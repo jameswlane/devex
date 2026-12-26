@@ -1,18 +1,10 @@
+import { clearDatabase, db } from "@/__tests__/database";
 /**
  * @vitest-environment node
  */
 
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-
-vi.mock("@/lib/prisma", () => ({
-	prisma: {
-		plugin: {
-			findMany: vi.fn(),
-			count: vi.fn(),
-		},
-	},
-}));
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/logger", () => ({
 	createApiError: vi.fn(() => new Response("Error", { status: 500 })),
@@ -24,14 +16,13 @@ vi.mock("@/lib/rate-limit", () => ({
 	RATE_LIMIT_CONFIGS: { registry: {} },
 }));
 
-const { prisma } = (await import("@/lib/prisma")) as any;
 const { GET } = await import("@/app/api/v1/registry-stream/route");
 
 describe("/api/v1/registry-stream", () => {
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks();
-		(prisma.plugin.count as Mock).mockResolvedValue(1);
-		(prisma.plugin.findMany as Mock).mockResolvedValue([
+
+		await db.orm.public.Plugin.createAll([
 			{
 				id: "clx0abcplugincuid",
 				name: "package-manager-apt",
@@ -107,8 +98,7 @@ describe("/api/v1/registry-stream", () => {
 	});
 
 	it("emits a parseable json-stream body when no plugin matches (#490)", async () => {
-		(prisma.plugin.count as Mock).mockResolvedValue(0);
-		(prisma.plugin.findMany as Mock).mockResolvedValue([]);
+		await clearDatabase();
 		const response = await GET(
 			new NextRequest(
 				"https://registry.devex.sh/api/v1/registry-stream?format=json-stream",

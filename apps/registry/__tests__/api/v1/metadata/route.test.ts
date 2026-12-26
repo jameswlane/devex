@@ -1,48 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
-import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { PrismaClient } from "../../../../generated/prisma/client";
+import { beforeEach, describe, expect, it } from "vitest";
+import { db } from "@/__tests__/database";
 
-// Run the route against real Postgres (PGlite over the wire protocol), not a
-// mocked $queryRaw, so table names and result types match production.
-const db = vi.hoisted(() => ({}) as { prisma?: PrismaClient });
-
-vi.mock("@/lib/prisma", () => ({
-	get prisma() {
-		return db.prisma;
-	},
-}));
-
-const migrationsDir = join(__dirname, "../../../../prisma/migrations");
-
-let pg: PGlite;
-let server: PGLiteSocketServer;
-
-beforeAll(async () => {
-	pg = await PGlite.create();
-	for (const dir of readdirSync(migrationsDir, { withFileTypes: true })
-		.filter((entry) => entry.isDirectory())
-		.map((entry) => entry.name)
-		.sort()) {
-		await pg.exec(
-			readFileSync(join(migrationsDir, dir, "migration.sql"), "utf8"),
-		);
-	}
-
-	server = new PGLiteSocketServer({ db: pg, port: 0, host: "127.0.0.1" });
-	await server.start();
-	const port = Number(server.getServerConn().split(":").pop());
-
-	db.prisma = new PrismaClient({
-		adapter: new PrismaPg({
-			connectionString: `postgresql://postgres@127.0.0.1:${port}/postgres`,
-			max: 1,
-		}),
-	});
-
+beforeEach(async () => {
 	const plugin = (
 		name: string,
 		type: string,
@@ -57,21 +16,13 @@ beforeAll(async () => {
 		githubPath: `packages/${name}`,
 	});
 
-	await db.prisma.plugin.createMany({
-		data: [
-			plugin("desktop-gnome", "desktop", ["linux"], 5),
-			plugin("desktop-kde", "desktop", ["linux"]),
-			plugin("package-manager-apt", "package-manager", ["linux"], 9),
-			plugin("tool-git", "tool", ["linux", "macos", "windows"]),
-		],
-	});
+	await db.orm.public.Plugin.createAll([
+		plugin("desktop-gnome", "desktop", ["linux"], 5),
+		plugin("desktop-kde", "desktop", ["linux"]),
+		plugin("package-manager-apt", "package-manager", ["linux"], 9),
+		plugin("tool-git", "tool", ["linux", "macos", "windows"]),
+	]);
 }, 60_000);
-
-afterAll(async () => {
-	await db.prisma?.$disconnect();
-	await server?.stop();
-	await pg?.close();
-});
 
 describe("GET /api/v1/metadata (Postgres)", () => {
 	it("returns registry metadata derived from the plugins table", async () => {
