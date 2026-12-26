@@ -48,7 +48,7 @@ devex plugin run system-setup configure --apply
 # Apply a macOS system setting (finder-hidden-files, developer-mode, or disable-gatekeeper)
 devex plugin run system-setup configure finder-hidden-files --apply
 
-# Show OS, architecture and user (does not check settings)
+# Check which settings managed by configure are set
 devex plugin run system-setup validate
 
 # Back up system configuration
@@ -59,6 +59,12 @@ On Linux, `configure --apply` uses `sudo` when needed to raise
 `fs.inotify.max_user_watches` (to at least `524288`) and set `vm.swappiness` to
 `10`, saving both in `/etc/sysctl.d/99-devex.conf` while keeping other lines in
 the file.
+
+`validate` checks the same platform settings that `configure` manages and
+reports each one as already configured or not configured, exiting `0` even when
+settings are not configured. `backup` saves every configuration file, preference
+domain, or registry key it can, and if any item fails to export or write, it
+exits non-zero and lists the items that were not saved.
 
 ## 🔧 Configuration
 

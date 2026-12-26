@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -92,8 +93,8 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 			},
 			{
 				Name:        "validate",
-				Description: "Validate system configuration",
-				Usage:       "Check system configuration for issues",
+				Description: "Check system settings managed by configure",
+				Usage:       "Report which system settings managed by configure are set",
 			},
 			{
 				Name:        "dock",
@@ -237,10 +238,8 @@ func (p *SystemSetupPlugin) runConfigure(ctx context.Context, cc *sdk.CommandCon
 	}
 }
 
-func (p *SystemSetupPlugin) configureLinux(ctx context.Context, apply bool) ([]sdk.Result, error) {
-	fmt.Println("\nConfiguring Linux system settings...")
-
-	configs := []SystemConfig{
+func (p *SystemSetupPlugin) linuxConfigs(ctx context.Context) []SystemConfig {
+	return []SystemConfig{
 		{
 			ID:          "file-watcher-limit",
 			Name:        "Increase file watcher limit",
@@ -263,6 +262,12 @@ func (p *SystemSetupPlugin) configureLinux(ctx context.Context, apply bool) ([]s
 			Apply:       p.applyDevDirectories,
 		},
 	}
+}
+
+func (p *SystemSetupPlugin) configureLinux(ctx context.Context, apply bool) ([]sdk.Result, error) {
+	fmt.Println("\nConfiguring Linux system settings...")
+
+	configs := p.linuxConfigs(ctx)
 
 	results := make([]sdk.Result, 0, len(configs))
 	for _, config := range configs {
@@ -299,17 +304,8 @@ func (p *SystemSetupPlugin) configureLinux(ctx context.Context, apply bool) ([]s
 	return results, nil
 }
 
-func (p *SystemSetupPlugin) configureMacOS(ctx context.Context, items []SystemItem, settings SystemSettings, forceApply, dryRun bool) ([]sdk.Result, error) {
-	selected, apply, err := selectMacOSOperations(items, settings, forceApply)
-	if err != nil {
-		return nil, err
-	}
-	if dryRun || settings.DryRun {
-		apply = false
-	}
-	fmt.Println("\nConfiguring macOS system settings...")
-
-	configs := []SystemConfig{
+func (p *SystemSetupPlugin) macOSConfigs(ctx context.Context) []SystemConfig {
+	return []SystemConfig{
 		{
 			ID:          "finder-hidden-files",
 			Name:        "Show hidden files in Finder",
@@ -332,6 +328,19 @@ func (p *SystemSetupPlugin) configureMacOS(ctx context.Context, items []SystemIt
 			Apply:       func() error { return p.applyGatekeeper(ctx) },
 		},
 	}
+}
+
+func (p *SystemSetupPlugin) configureMacOS(ctx context.Context, items []SystemItem, settings SystemSettings, forceApply, dryRun bool) ([]sdk.Result, error) {
+	selected, apply, err := selectMacOSOperations(items, settings, forceApply)
+	if err != nil {
+		return nil, err
+	}
+	if dryRun || settings.DryRun {
+		apply = false
+	}
+	fmt.Println("\nConfiguring macOS system settings...")
+
+	configs := p.macOSConfigs(ctx)
 
 	results := make([]sdk.Result, 0, len(configs))
 	for _, config := range configs {
@@ -404,10 +413,8 @@ func selectMacOSOperations(items []SystemItem, settings SystemSettings, forceApp
 	return selected, apply, nil
 }
 
-func (p *SystemSetupPlugin) configureWindows(_ context.Context, apply bool) ([]sdk.Result, error) {
-	fmt.Println("\nConfiguring Windows system settings...")
-
-	configs := []SystemConfig{
+func (p *SystemSetupPlugin) windowsConfigs() []SystemConfig {
+	return []SystemConfig{
 		{
 			ID:          "windows-developer-mode",
 			Name:        "Enable developer mode",
@@ -430,6 +437,12 @@ func (p *SystemSetupPlugin) configureWindows(_ context.Context, apply bool) ([]s
 			Apply:       p.applyWSL,
 		},
 	}
+}
+
+func (p *SystemSetupPlugin) configureWindows(_ context.Context, apply bool) ([]sdk.Result, error) {
+	fmt.Println("\nConfiguring Windows system settings...")
+
+	configs := p.windowsConfigs()
 
 	results := make([]sdk.Result, 0, len(configs))
 	for _, config := range configs {
@@ -471,26 +484,39 @@ func (p *SystemSetupPlugin) handleApply(ctx context.Context, cc *sdk.CommandCont
 	return p.runConfigure(ctx, cc, items, settings, true)
 }
 
-func (p *SystemSetupPlugin) handleValidate(_ context.Context, _ *sdk.CommandContext, _ []SystemItem, _ SystemSettings) ([]sdk.Result, error) {
-	fmt.Println("Validating system configuration...")
-
-	fmt.Println("System Validation Report:")
-	fmt.Printf("✓ Operating System: %s\n", runtime.GOOS)
-	fmt.Printf("✓ Architecture: %s\n", runtime.GOARCH)
-
-	if runtime.GOOS != "windows" {
-		uid := os.Getuid()
-		if uid == 0 {
-			fmt.Println("⚠ Running as root user")
-		} else {
-			fmt.Printf("✓ Running as user ID: %d\n", uid)
-		}
+func (p *SystemSetupPlugin) handleValidate(ctx context.Context, _ *sdk.CommandContext, _ []SystemItem, _ SystemSettings) ([]sdk.Result, error) {
+	targetOS := p.platform()
+	var configs []SystemConfig
+	switch targetOS {
+	case "linux":
+		configs = p.linuxConfigs(ctx)
+	case "darwin":
+		configs = p.macOSConfigs(ctx)
+	case "windows":
+		configs = p.windowsConfigs()
+	default:
+		return nil, fmt.Errorf("unsupported operating system: %s", targetOS)
 	}
 
-	return []sdk.Result{{Item: "validate", Status: sdk.StatusInstalled}}, nil
+	fmt.Println("Validating system configuration...")
+	results := make([]sdk.Result, 0, len(configs))
+	configured := 0
+	for _, config := range configs {
+		if config.Check() {
+			configured++
+			fmt.Printf("✓ %s (%s)\n", config.Name, config.ID)
+			results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusAlreadyInstalled})
+		} else {
+			fmt.Printf("✗ %s (%s): not configured\n", config.Name, config.ID)
+			results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusNotInstalled})
+		}
+	}
+	fmt.Printf("%d of %d settings configured\n", configured, len(configs))
+
+	return results, nil
 }
 
-func (p *SystemSetupPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, _ []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
+func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, _ []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
 	fmt.Println("Backing up system configuration...")
 
 	if (cc != nil && cc.Options.DryRun) || settings.DryRun {
@@ -510,33 +536,46 @@ func (p *SystemSetupPlugin) handleBackup(_ context.Context, cc *sdk.CommandConte
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
+	targetOS := p.platform()
 	sysInfo := fmt.Sprintf("OS: %s\nArch: %s\nHostname: %s\nBackup Time: %s\n",
-		runtime.GOOS, runtime.GOARCH, getHostname(), timestamp)
+		targetOS, runtime.GOARCH, getHostname(), timestamp)
 
 	infoFile := filepath.Join(backupPath, "system-info.txt")
 	if err := os.WriteFile(infoFile, []byte(sysInfo), 0644); err != nil {
 		return nil, fmt.Errorf("failed to write system info: %w", err)
 	}
 
-	switch runtime.GOOS {
+	var failed []string
+	switch targetOS {
 	case "linux":
-		p.backupLinuxConfigs(backupPath)
+		failed = p.backupLinuxConfigs(ctx, backupPath, defaultLinuxBackupSources)
 	case "darwin":
-		p.backupMacOSConfigs(backupPath)
+		failed = p.backupMacOSConfigs(ctx, backupPath)
 	case "windows":
-		p.backupWindowsConfigs(backupPath)
+		failed = p.backupWindowsConfigs(ctx, backupPath)
+	}
+
+	changes := []sdk.Change{{
+		Kind:   "file",
+		Action: "create",
+		Name:   infoFile,
+		Detail: map[string]any{"backup_dir": backupPath},
+	}}
+	if len(failed) > 0 {
+		fmt.Printf("\nBackup incomplete: %s\n", backupPath)
+		return []sdk.Result{{
+			Item:    "backup",
+			Status:  sdk.StatusFailed,
+			Error:   fmt.Sprintf("backup incomplete, not saved: %s", strings.Join(failed, "; ")),
+			Changes: changes,
+		}}, nil
 	}
 
 	fmt.Printf("\nBackup completed: %s\n", backupPath)
 	return []sdk.Result{{
-		Item:   "backup",
-		Status: sdk.StatusInstalled,
-		Changes: []sdk.Change{{
-			Kind:   "file",
-			Action: "create",
-			Name:   infoFile,
-			Detail: map[string]any{"backup_dir": backupPath},
-		}},
+		Item:    "backup",
+		Status:  sdk.StatusInstalled,
+		Changes: changes,
 	}}, nil
 }
 
@@ -824,25 +863,32 @@ func (p *SystemSetupPlugin) applyWSL() error {
 	return sdk.ExecCommandWithContext(context.Background(), true, "wsl", "--install")
 }
 
-// Backup helper functions
-func (p *SystemSetupPlugin) backupLinuxConfigs(backupPath string) {
-	configs := []string{
-		"/etc/sysctl.conf",
-		"/etc/sysctl.d/",
-		"/etc/security/limits.conf",
-	}
-
-	for _, config := range configs {
-		if _, err := os.Stat(config); err == nil {
-			name := strings.ReplaceAll(config, "/", "_")
-			if err := sdk.ExecCommandWithContext(context.Background(), false, "cp", "-r", config, filepath.Join(backupPath, name)); err != nil {
-				fmt.Printf("Warning: Failed to backup %s: %v\n", config, err)
-			}
-		}
-	}
+var defaultLinuxBackupSources = []string{
+	"/etc/sysctl.conf",
+	"/etc/sysctl.d/",
+	"/etc/security/limits.conf",
 }
 
-func (p *SystemSetupPlugin) backupMacOSConfigs(backupPath string) {
+// Backup helper functions
+func (p *SystemSetupPlugin) backupLinuxConfigs(ctx context.Context, backupPath string, sources []string) []string {
+	var failed []string
+	for _, config := range sources {
+		if _, err := os.Stat(config); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			failed = append(failed, fmt.Sprintf("%s: %v", config, err))
+			continue
+		}
+		name := strings.ReplaceAll(config, "/", "_")
+		if err := sdk.ExecCommandWithContext(ctx, false, "cp", "-r", config, filepath.Join(backupPath, name)); err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", config, err))
+		}
+	}
+	return failed
+}
+
+func (p *SystemSetupPlugin) backupMacOSConfigs(ctx context.Context, backupPath string) []string {
 	// Backup macOS preferences
 	prefs := []string{
 		"com.apple.finder",
@@ -850,30 +896,43 @@ func (p *SystemSetupPlugin) backupMacOSConfigs(backupPath string) {
 		"com.apple.Terminal",
 	}
 
+	var failed []string
 	// defaults export writes a real plist that defaults import can restore.
 	for _, pref := range prefs {
-		output, err := p.dockOutput(context.Background(), "defaults", "export", pref, "-")
-		if err == nil {
-			prefFile := filepath.Join(backupPath, pref+".plist")
-			if err := os.WriteFile(prefFile, output, 0644); err != nil {
-				fmt.Printf("Warning: Failed to write preference file %s: %v\n", prefFile, err)
-			}
+		output, err := p.dockOutput(ctx, "defaults", "export", pref, "-")
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", pref, err))
+			continue
+		}
+		prefFile := filepath.Join(backupPath, pref+".plist")
+		if err := os.WriteFile(prefFile, output, 0644); err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", pref, err))
 		}
 	}
+	return failed
 }
 
-func (p *SystemSetupPlugin) backupWindowsConfigs(backupPath string) {
+func (p *SystemSetupPlugin) backupWindowsConfigs(ctx context.Context, backupPath string) []string {
 	// Backup Windows registry keys
 	keys := []string{
 		"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock",
 	}
 
+	var failed []string
 	for _, key := range keys {
+		// reg query exits non-zero for a missing key. If reg cannot start at
+		// all, the export below fails and is reported.
+		var exitErr *exec.ExitError
+		if output, err := sdk.RunCommand("reg", "query", key); errors.As(err, &exitErr) {
+			fmt.Printf("Skipping registry key %s: %s\n", key, strings.TrimSpace(output))
+			continue
+		}
 		name := strings.ReplaceAll(key, "\\", "_") + ".reg"
-		if err := sdk.ExecCommandWithContext(context.Background(), false, "reg", "export", key, filepath.Join(backupPath, name)); err != nil {
-			fmt.Printf("Warning: Failed to export registry key %s: %v\n", key, err)
+		if err := sdk.ExecCommandWithContext(ctx, false, "reg", "export", key, filepath.Join(backupPath, name)); err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", key, err))
 		}
 	}
+	return failed
 }
 
 func getHostname() string {
