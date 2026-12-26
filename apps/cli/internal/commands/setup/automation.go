@@ -212,8 +212,14 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	apps := planApps(plan)
 
 	log.Info("Automated setup will install apps:", "appCount", len(apps), "shell", model.getSelectedShell(), "languages", model.getSelectedLanguages(), "databases", model.getSelectedDatabases())
+	restorePlugins := func() {}
+	if !viper.GetBool("dry-run") {
+		// Asking a plugin can write its schema cache, which a preview must not do.
+		restorePlugins = useInstalledPlugins(ctx)
+	}
 	// Apps whose DevEx lifecycle is unfinished run it again, so failed hooks are retried.
 	model.selections.alreadyInstalled = tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
+	restorePlugins()
 	if viper.GetBool("dry-run") {
 		if err := checkDryRunOrgPolicy(ctx, apps, model.selections.alreadyInstalled, settings); err != nil {
 			return err
@@ -228,7 +234,7 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	}
 
 	ctx = shellrc.WithShell(ctx, model.getSelectedShell())
-	if err := tui.AuthorizeInstallation(ctx, apps, false); err != nil {
+	if err := tui.AuthorizeInstallation(ctx, pendingApps(apps, model.selections.alreadyInstalled), false); err != nil {
 		return err
 	}
 

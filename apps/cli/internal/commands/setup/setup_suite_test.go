@@ -23,6 +23,9 @@ var _ = BeforeEach(func() {
 	previous := security.SystemOrgPolicyPath
 	security.SystemOrgPolicyPath = filepath.Join(home, "system-policy.yaml")
 	DeferCleanup(func() { security.SystemOrgPolicyPath = previous })
+	// Automated setup registers the plugins on disk; keep the host's out.
+	GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(home, "data"))
+	DeferCleanup(installers.SetPluginBootstrapForTesting(nil))
 })
 
 // Providers come from plugin manifests; specs read the repository's own

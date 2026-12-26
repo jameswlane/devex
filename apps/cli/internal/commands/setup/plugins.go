@@ -143,6 +143,21 @@ func (m *SetupModel) initializePlugins(ctx context.Context, callbacks ...bootstr
 	return m.pluginBootstrap, m.pluginError
 }
 
+// useInstalledPlugins lets the installed check ask the provider plugins already
+// on disk until restore is called. It downloads nothing, so it is safe before
+// the plan is shown; initializePlugins registers the full set later.
+func useInstalledPlugins(ctx context.Context) (restore func()) {
+	plugins, err := bootstrap.NewPluginBootstrap(true)
+	if err == nil {
+		err = plugins.Initialize(ctx)
+	}
+	if err != nil {
+		log.Debug("Installed plugins unavailable for the installed check", "error", err)
+		return func() {}
+	}
+	return installers.UsePluginBootstrap(plugins)
+}
+
 // runPluginInstallation captures input on the update loop. Its command reports
 // events only; plugin status changes belong to Update.
 func (m *SetupModel) runPluginInstallation(parent context.Context, events chan<- tea.Msg) tea.Cmd {

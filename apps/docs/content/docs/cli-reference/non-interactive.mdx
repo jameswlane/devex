@@ -82,4 +82,6 @@ If credentials are not cached, that application fails before any of its own inst
 sudo authorization failed or cancelled: sudo authorization expired; run `sudo -v` and retry
 ```
 
+Before installing anything, non-interactive `devex setup` checks sudo credentials only if an application it still has to install needs elevation. Applications already installed don't count, so a rerun with nothing left that needs elevation works without sudo credentials (an application whose earlier DevEx install steps didn't finish still runs again, so it counts). DevEx asks the provider plugins already on the machine what is installed; on a first run before those plugins are downloaded, it can't tell for most packages, so those applications count as still to install. If credentials are needed and missing, the whole run stops with the same message before anything is installed.
+
 In non-interactive runs, run `sudo -v` first so credentials are cached, or configure passwordless `sudo` in CI and automated environments. Running as root skips the check.

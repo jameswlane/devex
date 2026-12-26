@@ -33,11 +33,17 @@ func InitializeWithPluginBootstrap(pb *bootstrap.PluginBootstrap) {
 	log.Debug("Installer system initialized with plugin bootstrap")
 }
 
-// SetPluginBootstrapForTesting restores the previous bootstrap on cleanup.
-func SetPluginBootstrapForTesting(pb *bootstrap.PluginBootstrap) func() {
+// UsePluginBootstrap registers pb until the returned function restores the
+// previous bootstrap.
+func UsePluginBootstrap(pb *bootstrap.PluginBootstrap) (restore func()) {
 	previous := pluginBootstrap
 	InitializeWithPluginBootstrap(pb)
 	return func() { InitializeWithPluginBootstrap(previous) }
+}
+
+// SetPluginBootstrapForTesting restores the previous bootstrap on cleanup.
+func SetPluginBootstrapForTesting(pb *bootstrap.PluginBootstrap) func() {
+	return UsePluginBootstrap(pb)
 }
 
 // EnableTestMode enables test mode with mock installers
