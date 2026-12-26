@@ -81,28 +81,24 @@ async function handleUpdateApplication(
 	};
 
 	const application = await safeDatabase(
-		async () => {
-			// Update the application by name
-			const updated = await prisma.orm.public.Application.where({
+		() =>
+			prisma.orm.public.Application.where({
 				name: applicationName,
-			}).updateFirst(updateData);
-			if (!updated) return null;
-
-			// Invalidate caches after successful update
-			await invalidateOnDataChange("update", "application", updated.id);
-
-			return updated;
-		},
+			}).updateFirst(updateData),
 		{
 			operation: "update-application",
 			resource: "application",
 			metadata: { name: applicationName },
 		},
+		1, // a lost connection may hide a saved write, so never retry
 	);
 
 	if (!application) {
 		return missingMutationResponse(request, "update-application");
 	}
+
+	// Invalidate caches after successful update
+	await invalidateOnDataChange("update", "application", application.id);
 
 	return NextResponse.json(application);
 }
@@ -115,28 +111,24 @@ async function handleDeleteApplication(
 	const { id: applicationName } = await params;
 
 	const result = await safeDatabase(
-		async () => {
-			// Delete the application by name
-			const deleted = await prisma.orm.public.Application.where({
+		() =>
+			prisma.orm.public.Application.where({
 				name: applicationName,
-			}).deleteFirst();
-			if (!deleted) return null;
-
-			// Invalidate caches after successful deletion
-			await invalidateOnDataChange("delete", "application", deleted.id);
-
-			return deleted;
-		},
+			}).deleteFirst(),
 		{
 			operation: "delete-application",
 			resource: "application",
 			metadata: { name: applicationName },
 		},
+		1, // a lost connection may hide a saved write, so never retry
 	);
 
 	if (!result) {
 		return missingMutationResponse(request, "delete-application");
 	}
+
+	// Invalidate caches after successful deletion
+	await invalidateOnDataChange("delete", "application", result.id);
 
 	return NextResponse.json({
 		success: true,

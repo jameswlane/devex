@@ -155,6 +155,10 @@ Missing or wrong tokens get `401`. If the secret is not set, the endpoint fails
 closed with `503`. Successful authenticated writes are recorded through the audit
 logger (application log + Redis). See `.env.example`.
 
+The registry attempts each create, update, and delete once without retrying. After
+a `5xx` response, the change may or may not have been saved, so check the row in the
+database before sending the request again. The public API can still return cached data.
+
 ```bash
 curl -X POST https://registry.devex.sh/api/v1/revalidate \
   -H "Authorization: Bearer $REVALIDATE_API_KEY" \
