@@ -1,4 +1,5 @@
 import { createApiError, logDatabaseError } from "@/lib/logger";
+import { supportsList } from "@/lib/plugins/supports";
 import { prisma } from "@/lib/prisma";
 import { hasKey } from "@/lib/query-filters";
 import {
@@ -65,11 +66,9 @@ export async function GET(request: Request) {
 		// Process categories
 		const categoryMap = new Map<string, number>();
 		pluginsWithCategories.forEach((plugin) => {
-			const categories =
-				(plugin.supports as { categories?: string[] } | null)?.categories || [];
-			categories.forEach((cat: string) => {
+			for (const cat of supportsList(plugin.supports, "categories")) {
 				categoryMap.set(cat, (categoryMap.get(cat) || 0) + 1);
-			});
+			}
 		});
 
 		const categories: Record<string, number> = {};
@@ -93,13 +92,11 @@ export async function GET(request: Request) {
 			}
 
 			// Also extract from supports JSON if available
-			const supportedDesktops =
-				(plugin.supports as { desktops?: string[] } | null)?.desktops || [];
-			supportedDesktops.forEach((desktop: string) => {
+			for (const desktop of supportsList(plugin.supports, "desktops")) {
 				if (desktop !== "all") {
 					desktopEnvironments.add(desktop);
 				}
-			});
+			}
 		});
 
 		// Build metadata response

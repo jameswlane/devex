@@ -88,3 +88,20 @@ describe("distribution filter", () => {
 		expect(body.total).toBe(4);
 	});
 });
+
+it("returns empty lists when supports.categories or supports.desktops are strings", async () => {
+	await db.orm.public.Plugin.create(
+		plugin("tool-string-supports", {
+			categories: "tools",
+			desktops: "gnome",
+		}),
+	);
+
+	const response = await query("name=tool-string-supports");
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.plugins).toHaveLength(1);
+	expect(body.plugins[0].metadata.categories).toEqual([]);
+	expect(body.plugins[0].metadata.desktops).toEqual([]);
+});

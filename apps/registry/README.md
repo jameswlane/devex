@@ -159,6 +159,11 @@ The registry attempts each create, update, and delete once without retrying. Aft
 a `5xx` response, the change may or may not have been saved, so check the row in the
 database before sending the request again. The public API can still return cached data.
 
+When `POST /api/v1/plugins` or `PUT /api/v1/plugins/:id` includes `supports`
+(other than `null`), it must be a JSON object whose `categories`, `desktops`,
+and `distributions` fields, if present, are arrays of strings; other keys remain
+free-form. Invalid `supports` values are rejected with `400`.
+
 ```bash
 curl -X POST https://registry.devex.sh/api/v1/revalidate \
   -H "Authorization: Bearer $REVALIDATE_API_KEY" \
