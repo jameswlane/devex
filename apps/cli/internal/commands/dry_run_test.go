@@ -535,6 +535,23 @@ install:
 		Expect(snapshotPreviewHome(projectDir)).To(Equal(before))
 	})
 
+	DescribeTable("previews recover --execute without resetting the configuration",
+		func(env string, extraArgs ...string) {
+			GinkgoT().Setenv("DEVEX_DRY_RUN", env)
+			before := snapshotPreviewHome(home)
+
+			args := []string{"recover", "--execute", "reset-config-defaults", "--error", "invalid yaml: failed to parse config", "--operation", "config"}
+			stdout, err := captureStdout(func() error {
+				return execute(append(args, extraArgs...)...)
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stdout).To(ContainSubstring("Would execute recovery option: Reset to Default Configuration"))
+			Expect(snapshotPreviewHome(home)).To(Equal(before))
+		},
+		Entry("with --dry-run", "", "--dry-run"),
+		Entry("with DEVEX_DRY_RUN=true", "true"),
+	)
+
 	DescribeTable("propagates DEVEX_DRY_RUN=true to every affected command's dry-run flag without marking it Changed",
 		func(cmdPath []string, extraArgs []string) {
 			GinkgoT().Setenv("DEVEX_DRY_RUN", "true")

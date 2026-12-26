@@ -52,6 +52,7 @@ type RemoveModel struct {
 	choice   string
 	quitting bool
 	settings config.CrossPlatformSettings
+	dryRun   bool
 	width    int
 	height   int
 }
@@ -211,10 +212,13 @@ func (m RemoveModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			item, ok := m.list.SelectedItem().(RemoveAppItem)
 			if ok {
-				if !item.canRemove {
+				switch {
+				case !item.canRemove:
 					m.choice = fmt.Sprintf("Cannot remove '%s': required by %s",
 						item.app.Name, strings.Join(item.dependentApps, ", "))
-				} else {
+				case m.dryRun:
+					m.choice = fmt.Sprintf("Would remove application '%s'", item.app.Name)
+				default:
 					// Remove the application from user config
 					if err := m.removeAppFromConfig(item.app, true); err != nil {
 						m.choice = fmt.Sprintf("Error removing %s: %v", item.app.Name, err)
@@ -464,6 +468,7 @@ Examples:
 
 			// Interactive mode
 			model := NewRemoveModel(settings)
+			model.dryRun = dryRun
 
 			p := tea.NewProgram(model, tea.WithAltScreen())
 			finalModel, err := p.Run()

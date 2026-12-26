@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	tea "github.com/charmbracelet/bubbletea"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
@@ -65,6 +66,16 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(ok).To(BeTrue())
 		Expect(linuxGit.Packages()).To(Equal([]string{"git"}))
 		Expect(filepath.Join(settings.GetConfigDir(), "applications.yaml")).NotTo(BeAnExistingFile())
+	})
+	It("previews a selection in the interactive remove list during a dry run", func() {
+		path := filepath.Join(settings.GetConfigDir(), "applications", "development", "demo.yaml")
+		Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
+		Expect(os.WriteFile(path, []byte("name: demo\ndescription: Demo\ncategory: development\n"), 0o600)).To(Succeed())
+		model := NewRemoveModel(settings)
+		model.dryRun = true
+		updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		Expect(updated.(RemoveModel).choice).To(Equal("Would remove application 'demo'"))
+		Expect(path).To(BeAnExistingFile())
 	})
 	It("preserves cross-platform definitions when adding an application", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{{
