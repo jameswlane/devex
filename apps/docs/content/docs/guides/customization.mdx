@@ -70,6 +70,11 @@ default: false
 install:
   - provider: flatpak
     platforms: [linux]
+    depends_on: [flatpak]
+    hooks:
+      pre_install:
+        - scope: system
+          shell: flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     flatpak:
       packages: [com.google.AndroidStudio]
   - provider: brew
@@ -757,6 +762,7 @@ install:
   - id: secure-ide
     provider: flatpak
     platforms: [linux]
+    depends_on: [flatpak]
     flatpak:
       packages: [com.company.SecureIDE]
 ```

@@ -220,6 +220,23 @@ var _ = Describe("Provider requirements (#862)", func() {
 		Entry("Windows: Docker Desktop through winget", "windows", windows, "winget"),
 	)
 
+	It("plans Flatpak before Zen Browser on Ubuntu with Flathub pre_install hook", func() {
+		pin("linux", ubuntu)
+		Expect(selection("Zen Browser")).To(Equal([]string{"Flatpak", "Zen Browser"}))
+
+		opt := catalogApp("Zen Browser").SelectedOption()
+		request, err := opt.ResolvePackages()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(request.Packages).To(Equal([]string{"app.zen_browser.zen"}))
+		Expect(opt.Hooks.PreInstall).To(ContainElement(SatisfyAll(
+			HaveField("Scope", "system"),
+			HaveField("Shell", And(
+				ContainSubstring("flatpak remote-add"),
+				ContainSubstring("flathub"),
+			)),
+		)))
+	})
+
 	It("rejects a catalog entry that lists its provider's own tool", func() {
 		pin("linux", ubuntu)
 		dir := filepath.Join(settings.GetConfigDir(), "applications", "custom")

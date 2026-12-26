@@ -240,7 +240,7 @@ var _ = Describe("Application graph validation", func() {
 
 	It("doesn't treat a manager named in an app's own install command as a self-dependency", func() {
 		apps := []types.CrossPlatformApp{
-			linuxApp("Zen Browser", "flatpak", "io.github.zen_browser.zen", "flatpak"),
+			linuxApp("Zen Browser", "flatpak", "app.zen_browser.zen", "flatpak"),
 			linuxApp("flatpak", "apt", "flatpak"),
 		}
 		Expect(config.ValidateApplicationGraph(apps)).To(BeEmpty())
