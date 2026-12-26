@@ -16,8 +16,8 @@ require (
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/muesli/reflow v0.3.0
-	github.com/onsi/ginkgo/v2 v2.40.1
-	github.com/onsi/gomega v1.47.2
+	github.com/onsi/ginkgo/v2 v2.40.2
+	github.com/onsi/gomega v1.47.4
 	github.com/shirou/gopsutil v3.21.11+incompatible
 	github.com/spf13/afero v1.16.1
 	github.com/spf13/cobra v1.10.2
