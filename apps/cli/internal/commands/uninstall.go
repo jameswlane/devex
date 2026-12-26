@@ -1136,8 +1136,12 @@ func remainingDockerEngine(ctx context.Context) string {
 	}
 
 	if !unitRunning {
-		if sock := listeningDockerSocket(); sock != "" {
-			return fmt.Sprintf("a Docker daemon is still listening on %s", sock)
+		sock, err := listeningDockerSocket()
+		if err != nil {
+			return fmt.Sprintf("the Docker socket could not be checked (%v)", err)
+		}
+		if sock != "" {
+			return "a Docker daemon is still listening on " + sock
 		}
 	}
 
@@ -1161,10 +1165,10 @@ func systemdExecStartPath(line string) string {
 	return strings.TrimSpace(after)
 }
 
-func listeningDockerSocket() string {
+func listeningDockerSocket() (string, error) {
 	data, err := os.ReadFile(procNetUnixPath)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		fields := strings.Fields(line)
@@ -1176,10 +1180,10 @@ func listeningDockerSocket() string {
 		}
 		flags, err := strconv.ParseUint(fields[3], 16, 64)
 		if err == nil && flags&0x10000 != 0 {
-			return fields[7]
+			return fields[7], nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // remainingContainerd says how containerd is still present after the uninstall,

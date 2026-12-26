@@ -327,6 +327,7 @@ var _ = Describe("Docker application catalog", func() {
 		unitBinaryExist bool
 		systemctlLines  []string
 		unixTable       string
+		noUnixTable     bool
 		wantDeleted     bool
 		wantErrContains string
 	}
@@ -355,7 +356,9 @@ var _ = Describe("Docker application catalog", func() {
 		}
 		GinkgoT().Setenv("PATH", bin)
 		unixTablePath := filepath.Join(GinkgoT().TempDir(), "unix")
-		Expect(os.WriteFile(unixTablePath, []byte(tc.unixTable), 0o600)).To(Succeed())
+		if !tc.noUnixTable {
+			Expect(os.WriteFile(unixTablePath, []byte(tc.unixTable), 0o600)).To(Succeed())
+		}
 		DeferCleanup(commands.SetProcNetUnixPathForTest(unixTablePath))
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 		repo := mocks.NewMockRepository()
@@ -457,6 +460,10 @@ var _ = Describe("Docker application catalog", func() {
 			unixTable:       procNetUnixHeader + "0000000000000000: 00000002 00000000 00010000 0001 01 12345 /var/run/docker.sock\n",
 			wantErrContains: "/var/run/docker.sock",
 		}),
+		Entry("unreadable socket table", dockerEngineCheckCase{
+			noUnixTable:     true,
+			wantErrContains: "the Docker socket could not be checked",
+		}),
 	)
 
 	It("reports kept Docker data when structured apt uninstall reports all-absent while another Docker engine remains", func() {
@@ -509,7 +516,9 @@ var _ = Describe("Docker application catalog", func() {
 		bin := GinkgoT().TempDir()
 		expectedReason := setupBin(bin)
 		// CI runners have a live Docker socket.
-		DeferCleanup(commands.SetProcNetUnixPathForTest(filepath.Join(bin, "no-sockets")))
+		emptyUnixTable := filepath.Join(GinkgoT().TempDir(), "unix")
+		Expect(os.WriteFile(emptyUnixTable, nil, 0o600)).To(Succeed())
+		DeferCleanup(commands.SetProcNetUnixPathForTest(emptyUnixTable))
 		GinkgoT().Setenv("PATH", bin)
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 		repo := mocks.NewMockRepository()
