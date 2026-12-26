@@ -319,6 +319,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			Entry("openSUSE rpm database failure", "ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n", "rpm", "zypper", 1, "error: cannot open Packages database in /var/lib/rpm"),
 			Entry("Arch pacman exit 255", "ID=arch\n", "pacman", "pacman", 255, "error: failed to initialize alpm library"),
 			Entry("Arch pacman exit 1 with unexpected stderr", "ID=arch\n", "pacman", "pacman", 1, "error: could not open file /var/lib/pacman/local/ALPM_DB_VERSION: Permission denied"),
+			Entry("Arch pacman skipping a damaged entry", "ID=arch\n", "pacman", "pacman", 1, "error: invalid name for database entry 'docker'\nerror: package 'docker' was not found"),
 		)
 
 		It("fails without removing anything when a later package query fails", func() {
@@ -353,7 +354,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			Expect(fedoraResp.Results).To(Equal([]sdk.Result{{Item: "docker-engine", Status: sdk.StatusNotInstalled}}))
 			Expect(recorder.Calls("dnf")).To(BeEmpty())
 
-			recorder.Fallback("pacman", sdktest.Response{ExitCode: 1, Stderr: "error: package 'docker' was not found\n"})
+			recorder.Fallback("pacman", sdktest.Response{ExitCode: 1, Stderr: "warning: directive 'Example' in section 'options' not recognized.\nerror: package 'docker' was not found\n"})
 			var pacmanCmds []*exec.Cmd
 			origNewCommand := sdk.NewCommandContext
 			DeferCleanup(func() { sdk.NewCommandContext = origNewCommand })
