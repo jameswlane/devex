@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -26,6 +25,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 var (
@@ -391,24 +391,6 @@ var _ = Describe("Mutation-free command previews", func() {
 	})
 })
 
-func captureStdout(fn func() error) (string, error) {
-	orig := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		return "", err
-	}
-	os.Stdout = w
-	runErr := fn()
-	_ = w.Close()
-	os.Stdout = orig
-	data, readErr := io.ReadAll(r)
-	_ = r.Close()
-	if runErr != nil {
-		return string(data), runErr
-	}
-	return string(data), readErr
-}
-
 var _ = Describe("DEVEX_DRY_RUN and config dry-run propagation", func() {
 	var (
 		home     string
@@ -470,6 +452,8 @@ install:
 
 	It("previews add without modifying config files when DEVEX_DRY_RUN=true", func() {
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+		// The flag is the only add-specific setting that can turn a preview off.
+		GinkgoT().Setenv("DEVEX_ADD_DRY_RUN", "false")
 		before := snapshotPreviewHome(settings.GetConfigDir())
 
 		Expect(execute("add", "sample-app", "--yes")).To(Succeed())
@@ -482,8 +466,9 @@ install:
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
 		before := snapshotPreviewHome(settings.GetConfigDir())
 
-		stdout, err := captureStdout(func() error {
-			return execute("remove", "existing-app")
+		var err error
+		stdout := sdktest.CaptureStdout(GinkgoT(), func() {
+			err = execute("remove", "existing-app")
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stdout).To(ContainSubstring("Would remove application 'existing-app'"))
@@ -500,8 +485,9 @@ install:
 		Expect(out.String()).To(ContainSubstring("Would add: sample-app"))
 		Expect(snapshotPreviewHome(settings.GetConfigDir())).To(Equal(before))
 
-		stdout, err := captureStdout(func() error {
-			return execute("remove", "existing-app")
+		var err error
+		stdout := sdktest.CaptureStdout(GinkgoT(), func() {
+			err = execute("remove", "existing-app")
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stdout).To(ContainSubstring("Would remove application 'existing-app'"))
@@ -516,8 +502,9 @@ install:
 		addedPath := filepath.Join(settings.GetConfigDir(), "applications", "development", "sample-app.yaml")
 		Expect(addedPath).To(BeAnExistingFile())
 
-		stdout, err := captureStdout(func() error {
-			return execute("remove", "existing-app", "--no-backup", "--offline", "--dry-run=false")
+		var err error
+		stdout := sdktest.CaptureStdout(GinkgoT(), func() {
+			err = execute("remove", "existing-app", "--no-backup", "--offline", "--dry-run=false")
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stdout).To(ContainSubstring("Successfully removed 'existing-app'"))
@@ -541,8 +528,9 @@ install:
 			before := snapshotPreviewHome(home)
 
 			args := []string{"recover", "--execute", "reset-config-defaults", "--error", "invalid yaml: failed to parse config", "--operation", "config"}
-			stdout, err := captureStdout(func() error {
-				return execute(append(args, extraArgs...)...)
+			var err error
+			stdout := sdktest.CaptureStdout(GinkgoT(), func() {
+				err = execute(append(args, extraArgs...)...)
 			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stdout).To(ContainSubstring("Would execute recovery option: Reset to Default Configuration"))

@@ -338,7 +338,7 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if custom, _ := cmd.Flags().GetBool("custom"); custom {
 				return runAddCustom(cmd, args, settings, customAddOptions{
-					DryRun: viper.GetBool("add.dry-run"),
+					DryRun: dryRun,
 					Yes:    viper.GetBool("add.yes"),
 					Force:  viper.GetBool("add.force"),
 					Format: viper.GetString("add.format"),
@@ -349,7 +349,7 @@ Examples:
 			}
 			// If specific app name provided, add it directly
 			if len(args) > 0 {
-				return runAdd(cmd, args[0], settings, viper.GetBool("add.dry-run"), viper.GetBool("add.yes"), viper.GetString("add.format"))
+				return runAdd(cmd, args[0], settings, dryRun, viper.GetBool("add.yes"), viper.GetString("add.format"))
 			}
 
 			if !interaction.IsInteractiveMode() || viper.GetString("add.format") == "json" {
@@ -374,7 +374,7 @@ Examples:
 
 			// Handle the result
 			if addModel, ok := finalModel.(AddModel); ok && addModel.choice != "" {
-				return runAdd(cmd, addModel.choice, settings, viper.GetBool("add.dry-run"), viper.GetBool("add.yes"), viper.GetString("add.format"))
+				return runAdd(cmd, addModel.choice, settings, dryRun, viper.GetBool("add.yes"), viper.GetString("add.format"))
 			}
 
 			return nil
@@ -387,7 +387,6 @@ Examples:
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Accept the preview and add dependencies")
 	cmd.Flags().StringVar(&format, "format", "table", "Output format (table, json)")
 	registerCustomFlags(cmd)
-	_ = viper.BindPFlag("add.dry-run", cmd.Flags().Lookup("dry-run"))
 	_ = viper.BindPFlag("add.yes", cmd.Flags().Lookup("yes"))
 	_ = viper.BindPFlag("add.format", cmd.Flags().Lookup("format"))
 	_ = viper.BindPFlag("add.category", cmd.Flags().Lookup("category"))

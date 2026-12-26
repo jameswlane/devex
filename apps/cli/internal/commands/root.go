@@ -349,8 +349,8 @@ func initializeConfig(cmd *cobra.Command) error {
 	}
 
 	// Propagate dry-run from env or config into commands that bind a local
-	// --dry-run flag to a Go variable or namespaced Viper key, without marking
-	// the flag Changed so explicit flags still outrank env and config.
+	// --dry-run flag to a Go variable. The flag isn't marked Changed, so
+	// explicit flags still outrank env and config.
 	if flag := cmd.Flags().Lookup("dry-run"); flag != nil && !flag.Changed && viper.GetBool("dry-run") {
 		if err := flag.Value.Set("true"); err != nil {
 			return err
