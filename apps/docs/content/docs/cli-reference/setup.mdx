@@ -383,6 +383,26 @@ steps:
 
 A step's `show_if` can test an earlier answer with `variable` and `operator: exists`, which is false when the question wasn't asked or nothing was picked. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits.
 
+An `action` step's `on_error` field controls what happens when the action fails: `stop` (the default) ends the wizard immediately, and `continue` records the failure and moves to the next step. Canceling an installation with `Ctrl+C` always ends the wizard. Any other `on_error` value is rejected when loading the file. Later `info` steps can display recorded failures using `.has_errors` (boolean) and `.errors` (the list of failure messages):
+
+```yaml
+  - id: complete
+    title: Setup Complete
+    type: info
+    info:
+      message: |
+        {{if .has_errors -}}
+        Setup finished with errors:
+        {{- range .errors}}
+        • {{.}}
+        {{- end}}
+        {{else -}}
+        All steps completed successfully.
+        {{end}}
+```
+
+`devex setup` exits non-zero if any action failed, including steps with `on_error: continue`, unless you went back and the step succeeded on a later try.
+
 ## Error Handling
 
 <Callout type="warn">

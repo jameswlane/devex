@@ -121,13 +121,19 @@ steps:
     type: info
     info:
       message: |
+        {{if .has_errors -}}
+        ⚠️  Setup finished with errors:
+        {{- range .errors}}
+        • {{.}}
+        {{- end}}
+        {{else -}}
         ✅ Your minimal development environment is ready!
 
         Installed:
         • {{.primary_language}}
         • Git (configured)
         • Platform plugins
-
+        {{end}}
         Next steps:
         • Restart your terminal
         • Run 'devex doctor' to verify

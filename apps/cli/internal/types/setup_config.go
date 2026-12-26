@@ -238,8 +238,6 @@ type ErrorBehavior string
 const (
 	ErrorBehaviorStop     ErrorBehavior = "stop"
 	ErrorBehaviorContinue ErrorBehavior = "continue"
-	ErrorBehaviorRetry    ErrorBehavior = "retry"
-	ErrorBehaviorSkip     ErrorBehavior = "skip"
 )
 
 // Condition represents a conditional expression
@@ -329,6 +327,12 @@ type SetupAction struct {
 	Params map[string]interface{} `yaml:"params,omitempty"`
 }
 
+// StepError records a failure from a setup step.
+type StepError struct {
+	StepID string
+	Err    error
+}
+
 // SetupState holds the runtime state of the setup process
 type SetupState struct {
 	// Current step index
@@ -344,5 +348,5 @@ type SetupState struct {
 	InstallState map[string]interface{}
 
 	// Errors encountered
-	Errors []string
+	Errors []StepError
 }

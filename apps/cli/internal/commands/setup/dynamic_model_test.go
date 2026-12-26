@@ -1,7 +1,11 @@
 package setup
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	. "github.com/onsi/ginkgo/v2"
@@ -148,5 +152,155 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'!'}})
 		model.Update(enter)
 		Expect(model.executor.GetState().Answers["git_full_name"]).To(Equal("Bob Jakq!"))
+	})
+})
+
+var _ = Describe("Action step on_error handling (#1261)", func() {
+	newModel := func(steps ...types.SetupStep) *DynamicSetupModel {
+		return NewDynamicSetupModel(&types.SetupConfig{Steps: steps}, nil, config.CrossPlatformSettings{}, platform.DetectionResult{OS: "linux"}, nil)
+	}
+	actionStep := func(id, title string, onError types.ErrorBehavior, allowBack bool) types.SetupStep {
+		return types.SetupStep{
+			ID:         id,
+			Title:      title,
+			Type:       types.StepTypeAction,
+			Navigation: types.StepNavigation{AllowBack: allowBack},
+			Action: &types.StepAction{
+				Type:    types.ActionTypeInstall,
+				OnError: onError,
+			},
+		}
+	}
+	summaryStep := func(allowBack bool) types.SetupStep {
+		return types.SetupStep{
+			ID:         "complete",
+			Title:      "Setup Complete",
+			Type:       types.StepTypeInfo,
+			Navigation: types.StepNavigation{AllowBack: allowBack},
+			Info: &types.InfoContent{
+				Message: "{{if .has_errors}}Errors:\n{{range .errors}}- {{.}}\n{{end}}{{else}}All good{{end}}",
+			},
+		}
+	}
+
+	It("continues past a failing action with on_error: continue, renders failures, and reports CompletionError", func() {
+		model := newModel(
+			actionStep("install_databases", "Installing Databases", types.ErrorBehaviorContinue, false),
+			actionStep("configure_git", "Configuring Git", types.ErrorBehaviorContinue, false),
+			summaryStep(false),
+		)
+		// Answers with the same keys must not mask template error fields.
+		model.executor.SetAnswer("has_errors", false)
+		model.executor.SetAnswer("errors", []string{"masked"})
+
+		dbErr := errors.New("docker not running")
+		_, cmd := model.Update(ActionCompleteMsg{err: dbErr})
+		Expect(cmd).To(BeNil())
+		Expect(model.quitting).To(BeFalse())
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("configure_git"))
+
+		_, cmd = model.Update(ActionCompleteMsg{})
+		Expect(cmd).To(BeNil())
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("complete"))
+
+		view := model.View()
+		Expect(view).To(ContainSubstring(`step "Installing Databases" failed: docker not running`))
+		Expect(view).NotTo(ContainSubstring("All good"))
+		Expect(view).NotTo(ContainSubstring("masked"))
+
+		// Quitting from the final screen still preserves the continued failure.
+		_, cmd = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+		Expect(cmd).NotTo(BeNil())
+		Expect(model.quitting).To(BeTrue())
+		Expect(model.HasErrors()).To(BeTrue())
+		Expect(errors.Is(model.CompletionError(), dbErr)).To(BeTrue())
+		Expect(model.CompletionError().Error()).To(ContainSubstring(`step "Installing Databases" failed: docker not running`))
+	})
+
+	DescribeTable("stops immediately on error when on_error is stop or empty", func(behavior types.ErrorBehavior) {
+		model := newModel(
+			actionStep("install_databases", "Installing Databases", behavior, false),
+			summaryStep(false),
+		)
+		origErr := errors.New("package install failed")
+
+		_, cmd := model.Update(ActionCompleteMsg{err: origErr})
+		Expect(cmd).NotTo(BeNil())
+		Expect(cmd()).To(BeAssignableToTypeOf(tea.QuitMsg{}))
+		Expect(model.quitting).To(BeTrue())
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("install_databases"))
+		Expect(model.HasErrors()).To(BeTrue())
+		Expect(errors.Is(model.CompletionError(), origErr)).To(BeTrue())
+		Expect(model.CompletionError().Error()).To(Equal(origErr.Error()))
+	},
+		Entry("stop", types.ErrorBehaviorStop),
+		Entry("empty", types.ErrorBehavior("")),
+	)
+
+	It("stops on context.Canceled even when on_error is continue", func() {
+		model := newModel(
+			actionStep("install_databases", "Installing Databases", types.ErrorBehaviorContinue, false),
+			summaryStep(false),
+		)
+		cancelErr := fmt.Errorf("installer interrupted: %w", context.Canceled)
+
+		_, cmd := model.Update(ActionCompleteMsg{err: cancelErr})
+		Expect(cmd).NotTo(BeNil())
+		Expect(cmd()).To(BeAssignableToTypeOf(tea.QuitMsg{}))
+		Expect(model.quitting).To(BeTrue())
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("install_databases"))
+		Expect(model.HasErrors()).To(BeTrue())
+		Expect(errors.Is(model.CompletionError(), context.Canceled)).To(BeTrue())
+	})
+
+	It("deduplicates repeated step failures in order and clears a step error when a rerun succeeds", func() {
+		model := newModel(
+			actionStep("step_a", "Step A", types.ErrorBehaviorContinue, false),
+			actionStep("step_b", "Step B", types.ErrorBehaviorContinue, true),
+			summaryStep(true),
+		)
+
+		errA1 := errors.New("first attempt failed")
+		errA2 := errors.New("second attempt failed")
+		errB := errors.New("step b failed")
+
+		// Step A fails once, advances to Step B.
+		model.Update(ActionCompleteMsg{err: errA1})
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_b"))
+
+		// Go back to Step A and fail again: should replace errA1, not duplicate.
+		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_a"))
+		model.Update(ActionCompleteMsg{err: errA2})
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_b"))
+		Expect(errors.Is(model.CompletionError(), errA1)).To(BeFalse())
+		Expect(errors.Is(model.CompletionError(), errA2)).To(BeTrue())
+
+		// Step B fails too: both failures are recorded in step order.
+		model.Update(ActionCompleteMsg{err: errB})
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("complete"))
+		view := model.View()
+		idxA := strings.Index(view, `step "Step A" failed: second attempt failed`)
+		idxB := strings.Index(view, `step "Step B" failed: step b failed`)
+		Expect(idxA).To(BeNumerically(">=", 0))
+		Expect(idxB).To(BeNumerically(">", idxA))
+		Expect(strings.Count(view, `step "Step A" failed:`)).To(Equal(1))
+
+		// Go back to Step A and succeed: Step A's failure is dropped, Step B's stays.
+		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_a"))
+		model.Update(ActionCompleteMsg{})
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_b"))
+		Expect(errors.Is(model.CompletionError(), errA2)).To(BeFalse())
+		Expect(errors.Is(model.CompletionError(), errB)).To(BeTrue())
+		Expect(model.HasErrors()).To(BeTrue())
+
+		// Re-run Step B and succeed: all recorded errors are now cleared.
+		model.Update(ActionCompleteMsg{})
+		Expect(model.executor.GetCurrentStep().ID).To(Equal("complete"))
+		Expect(model.CompletionError()).NotTo(HaveOccurred())
+		Expect(model.HasErrors()).To(BeFalse())
+		Expect(model.View()).To(ContainSubstring("All good"))
 	})
 })

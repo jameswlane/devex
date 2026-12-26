@@ -416,4 +416,51 @@ steps:
 			Expect(cmd).To(ContainSubstring(" -p 127.0.0.1:"), "expected localhost port binding for %s", name)
 		}
 	})
+
+	It("renders the shipped setup.yaml complete step with and without failures (#1261)", func() {
+		setupCfg, err := config.LoadSetupConfig(filepath.Join("..", "..", "..", "config", "setup.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+
+		completeIndex := -1
+		installDBIndex := -1
+		for i, step := range setupCfg.Steps {
+			switch step.ID {
+			case "complete":
+				completeIndex = i
+			case "install_databases":
+				installDBIndex = i
+			}
+		}
+		Expect(completeIndex).To(BeNumerically(">=", 0))
+		Expect(installDBIndex).To(BeNumerically(">=", 0))
+
+		// Without failures, the completion screen keeps its success text.
+		okModel := NewDynamicSetupModel(setupCfg, mocks.NewMockRepository(), shippedSettings(), ubuntu, nil)
+		okModel.executor.GetState().CurrentStep = completeIndex
+		okView := okModel.View()
+		Expect(okView).To(ContainSubstring("Congratulations! Your development environment is ready."))
+		Expect(okView).To(ContainSubstring("All installations completed successfully."))
+		Expect(okView).NotTo(ContainSubstring("Check the logs above"))
+		Expect(okModel.CompletionError()).NotTo(HaveOccurred())
+		Expect(okModel.HasErrors()).To(BeFalse())
+
+		// With a continued action failure, the completion screen lists the failure
+		// instead of claiming success or referring to logs above the alt screen.
+		failModel := NewDynamicSetupModel(setupCfg, mocks.NewMockRepository(), shippedSettings(), ubuntu, nil)
+		failModel.executor.GetState().CurrentStep = installDBIndex
+		dbErr := errors.New("docker daemon unavailable")
+		failModel.Update(ActionCompleteMsg{err: dbErr})
+
+		Expect(failModel.quitting).To(BeFalse())
+		Expect(failModel.executor.GetCurrentStep().ID).To(Equal("complete"))
+
+		failView := failModel.View()
+		Expect(failView).To(ContainSubstring("Installing Databases"))
+		Expect(failView).To(ContainSubstring("docker daemon unavailable"))
+		Expect(failView).NotTo(ContainSubstring("Congratulations! Your development environment is ready."))
+		Expect(failView).NotTo(ContainSubstring("All installations completed successfully."))
+		Expect(failView).NotTo(ContainSubstring("Check the logs above"))
+		Expect(failModel.HasErrors()).To(BeTrue())
+		Expect(errors.Is(failModel.CompletionError(), dbErr)).To(BeTrue())
+	})
 })

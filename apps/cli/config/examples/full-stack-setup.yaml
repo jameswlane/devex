@@ -268,14 +268,16 @@ steps:
     type: info
     info:
       message: |
+        {{if .has_errors -}}
+        ⚠️  Setup finished with errors:
+        {{- range .errors}}
+        • {{.}}
+        {{- end}}
+        {{else -}}
         🎉 Your full-stack environment is ready!
 
-        {{if .has_errors}}
-        ⚠️  Some installations had errors. Check logs above.
-        {{else}}
         ✅ All installations successful!
         {{end}}
-
         Next steps:
         • Restart your shell
         • Run 'devex doctor'

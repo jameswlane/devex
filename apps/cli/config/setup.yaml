@@ -312,14 +312,16 @@ steps:
     type: info
     info:
       message: |
+        {{if .has_errors -}}
+        ⚠️  Setup finished with errors:
+        {{- range .errors}}
+        • {{.}}
+        {{- end}}
+        {{else -}}
         🎉 Congratulations! Your development environment is ready.
 
-        {{if .has_errors}}
-        ⚠️  Some installations encountered errors. Check the logs above for details.
-        {{else}}
         ✅ All installations completed successfully.
         {{end}}
-
         Next steps:
         • Restart your shell to apply changes
         • Run 'devex doctor' to verify your installation

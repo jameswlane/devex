@@ -276,6 +276,13 @@ func (l *SetupConfigLoader) validateAction(action *types.StepAction) error {
 		return fmt.Errorf("invalid action type: %s", action.Type)
 	}
 
+	switch action.OnError {
+	case "", types.ErrorBehaviorStop, types.ErrorBehaviorContinue:
+		// Valid error behaviors
+	default:
+		return fmt.Errorf("unsupported on_error %q: supported values are %q and %q", action.OnError, types.ErrorBehaviorStop, types.ErrorBehaviorContinue)
+	}
+
 	return nil
 }
 
