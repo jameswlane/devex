@@ -180,6 +180,7 @@ Examples:
   
   # Import configuration from file
   devex init --import team-config.yaml`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if validate {
 				return validateConfigurationFiles(cmd.Context(), cmd.OutOrStdout(), settings, false, "table")

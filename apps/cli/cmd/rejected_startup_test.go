@@ -22,6 +22,7 @@ var _ = Describe("Rejected command classification", func() {
 		Entry("unknown subcommand flag", []string{"install", "--bogus"}, true),
 		Entry("missing flag value", []string{"--log-level"}, true),
 		Entry("unexpected positional arg on paths", []string{"paths", "extra"}, true),
+		Entry("unexpected positional arg on init", []string{"init", "--force", "extra"}, true),
 		Entry("unknown flag on plugin run", []string{"plugin", "run", "--bogus", "x", "y"}, true),
 		Entry("missing args on plugin run", []string{"plugin", "run"}, true),
 		Entry("conflicting flags on self-update", []string{"self-update", "--rollback", "--check"}, true),
@@ -48,6 +49,7 @@ var _ = Describe("Rejected command classification", func() {
 		Entry("conflicting flags on self-update with help", []string{"self-update", "--rollback", "--check", "--help"}, false),
 		Entry("template custom update with required version", []string{"template", "custom", "update", "foo", "--version", "1.0.1"}, false),
 		Entry("single flag on self-update", []string{"self-update", "--rollback"}, false),
+		Entry("init with a profile", []string{"init", "--profile", "backend"}, false),
 	)
 })
 
@@ -68,6 +70,7 @@ var _ = Describe("Rejected command startup", func() {
 			{args: []string{"install", "--bogus"}, wantErr: "unknown flag: --bogus"},
 			{args: []string{"--log-level"}, wantErr: "flag needs an argument"},
 			{args: []string{"paths", "extra"}, wantErr: `unknown command "extra" for "devex paths"`},
+			{args: []string{"init", "--force", "extra"}, wantErr: `unknown command "extra" for "devex init"`},
 			{args: []string{"plugin", "run", "--bogus", "x", "y"}, wantErr: "unknown flag: --bogus"},
 			{args: []string{"plugin", "run"}, wantErr: "requires at least 2 arg(s)"},
 			{args: []string{"self-update", "--rollback", "--check"}, wantErr: "if any flags in the group [rollback check] are set none of the others can be"},
