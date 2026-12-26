@@ -2,16 +2,28 @@ package shellrc_test
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	rc "github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+type fakePrivilegeAdapter struct {
+	run func(context.Context, sdk.ExecutionPlan, sdk.OperationIO) error
+}
+
+func (f fakePrivilegeAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+	return f.run(ctx, plan, streams)
+}
 
 func TestShellActions(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -21,6 +33,13 @@ func TestShellActions(t *testing.T) {
 var _ = Describe("Declarative shell actions", func() {
 	var home string
 	BeforeEach(func() {
+		originalResolver := sdk.NewPrivilegeResolver
+		DeferCleanup(func() {
+			sdk.NewPrivilegeResolver = originalResolver
+		})
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			return sdk.PrivilegeResolver{Elevated: false}
+		}
 		home = GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		GinkgoT().Setenv("SHELL", "/bin/bash")
@@ -81,5 +100,136 @@ var _ = Describe("Declarative shell actions", func() {
 		Expect(string(data)).To(ContainSubstring("if not contains --"))
 		Expect(string(data)).NotTo(ContainSubstring("export PATH="))
 		Expect(filepath.Join(home, ".bashrc")).NotTo(BeAnExistingFile())
+	})
+
+	Context("when elevated", func() {
+		var (
+			aliceHome string
+			adapter   *fakePrivilegeAdapter
+			called    bool
+		)
+
+		BeforeEach(func() {
+			if runtime.GOOS == "windows" {
+				Skip("elevated sudo user switching is unix-only")
+			}
+			aliceHome = GinkgoT().TempDir()
+			called = false
+			originalResolver, originalAdapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
+			DeferCleanup(func() {
+				sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = originalResolver, originalAdapter
+			})
+			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+				return sdk.PrivilegeResolver{
+					Elevated: true,
+					CurrentUser: func() (*user.User, error) {
+						return &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: home}, nil
+					},
+					LookupUser: func(name string) (*user.User, error) {
+						Expect(name).To(Equal("alice"))
+						return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: aliceHome}, nil
+					},
+					Getenv: func(key string) string {
+						if key == "SUDO_USER" {
+							return "alice"
+						}
+						return ""
+					},
+				}
+			}
+			adapter = &fakePrivilegeAdapter{
+				run: func(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+					called = true
+					Expect(plan.SwitchUser).To(BeTrue())
+					Expect(plan.IntendedUser).NotTo(BeNil())
+					Expect(plan.IntendedUser.Username).To(Equal("alice"))
+
+					prevHome := os.Getenv("HOME")
+					prevShell := os.Getenv("SHELL")
+					defer func() {
+						_ = os.Setenv("HOME", prevHome)
+						_ = os.Setenv("SHELL", prevShell)
+					}()
+					Expect(os.Setenv("HOME", aliceHome)).To(Succeed())
+					Expect(os.Setenv("SHELL", "/bin/zsh")).To(Succeed())
+
+					handled, err := rc.RunActionsHelper(ctx, plan.Args, streams.Stdin, streams.Stdout, streams.Stderr)
+					Expect(handled).To(BeTrue())
+					return err
+				},
+			}
+			sdk.DefaultPrivilegeAdapter = adapter
+		})
+
+		It("applies shell_init and path to the invoking user's login shell rc and leaves root's home untouched", func() {
+			init := map[string]string{
+				"bash": `eval "$(zoxide init bash)"`,
+				"zsh":  `eval "$(zoxide init zsh)"`,
+			}
+			changed, err := rc.ApplyActions(context.Background(), init, []string{"/opt/nvim/bin"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(changed).To(BeTrue())
+			Expect(called).To(BeTrue())
+
+			data, err := os.ReadFile(filepath.Join(aliceHome, ".zshrc"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).To(ContainSubstring("zoxide init zsh"))
+			Expect(string(data)).To(ContainSubstring("/opt/nvim/bin"))
+			Expect(filepath.Join(aliceHome, ".bashrc")).NotTo(BeAnExistingFile())
+			Expect(filepath.Join(home, ".bashrc")).NotTo(BeAnExistingFile())
+			Expect(filepath.Join(home, ".zshrc")).NotTo(BeAnExistingFile())
+		})
+
+		It("honors an explicit WithShell choice over the invoking user's login shell", func() {
+			init := map[string]string{
+				"bash": `eval "$(zoxide init bash)"`,
+				"zsh":  `eval "$(zoxide init zsh)"`,
+				"fish": "zoxide init fish | source",
+			}
+			changed, err := rc.ApplyActions(rc.WithShell(context.Background(), "fish"), init, []string{"/opt/nvim/bin"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(changed).To(BeTrue())
+			Expect(called).To(BeTrue())
+
+			data, err := os.ReadFile(filepath.Join(aliceHome, ".config", "fish", "config.fish"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).To(ContainSubstring("zoxide init fish | source"))
+			Expect(string(data)).To(ContainSubstring("if not contains --"))
+			Expect(filepath.Join(aliceHome, ".zshrc")).NotTo(BeAnExistingFile())
+			Expect(filepath.Join(home, ".bashrc")).NotTo(BeAnExistingFile())
+			Expect(filepath.Join(home, ".config", "fish", "config.fish")).NotTo(BeAnExistingFile())
+		})
+
+		It("returns child failures with the child's stderr message", func() {
+			childErr := errors.New("exit status 1")
+			adapter.run = func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+				Expect(plan.SwitchUser).To(BeTrue())
+				_, _ = streams.Stderr.Write([]byte("cannot write rc file: permission denied\n"))
+				return childErr
+			}
+
+			changed, err := rc.ApplyActions(context.Background(), map[string]string{"zsh": "eval init"}, nil)
+			Expect(changed).To(BeFalse())
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("cannot write rc file: permission denied"))
+			Expect(errors.Is(err, childErr)).To(BeTrue())
+		})
+
+		It("edits root's own home in process when plain root has no SUDO_USER", func() {
+			resolver := sdk.NewPrivilegeResolver()
+			resolver.Getenv = func(string) string { return "" }
+			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver { return resolver }
+
+			changed, err := rc.ApplyActions(context.Background(), map[string]string{"bash": `eval "$(zoxide init bash)"`}, []string{"/opt/nvim/bin"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(changed).To(BeTrue())
+			Expect(called).To(BeFalse())
+
+			data, err := os.ReadFile(filepath.Join(home, ".bashrc"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).To(ContainSubstring("zoxide init bash"))
+			Expect(string(data)).To(ContainSubstring("/opt/nvim/bin"))
+			Expect(filepath.Join(aliceHome, ".zshrc")).NotTo(BeAnExistingFile())
+		})
 	})
 })

@@ -2,17 +2,31 @@
 package shellrc
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/hookscope"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 )
 
+const actionsHelperArg = "__devex-shell-actions"
+
 type shellKey struct{}
+
+type actionsRequest struct {
+	Init  map[string]string `json:"init,omitempty"`
+	Dirs  []string          `json:"dirs,omitempty"`
+	Shell string            `json:"shell,omitempty"`
+}
 
 // WithShell carries setup's explicit shell choice through installer calls.
 func WithShell(ctx context.Context, shell string) context.Context {
@@ -39,6 +53,91 @@ func ApplyActions(ctx context.Context, init map[string]string, dirs []string) (b
 		return false, err
 	}
 	defer hookscope.Write()()
+	if runtime.GOOS != "windows" {
+		resolver := sdk.NewPrivilegeResolver()
+		if resolver.Elevated {
+			user, err := resolver.ResolveUser(nil)
+			if err != nil {
+				return false, err
+			}
+			if user.UID != "0" {
+				return applyActionsAsUser(ctx, init, dirs)
+			}
+		}
+	}
+	return applyActionsInProcess(ctx, init, dirs)
+}
+
+func applyActionsAsUser(ctx context.Context, init map[string]string, dirs []string) (bool, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return false, fmt.Errorf("locate devex executable for user shell actions: %w", err)
+	}
+	req := actionsRequest{Init: init, Dirs: dirs}
+	// Forward only an explicit WithShell selection; otherwise let sudo -H -u
+	// supply the invoking user's login $SHELL in the child process.
+	if shell, ok := ctx.Value(shellKey{}).(string); ok {
+		req.Shell = shell
+	}
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return false, fmt.Errorf("encode shell actions request: %w", err)
+	}
+	var stdout, stderr bytes.Buffer
+	err = sdk.RunOperation(ctx, sdk.ExecutionRequest{
+		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+		Name:      executable,
+		Args:      []string{actionsHelperArg},
+	}, sdk.OperationIO{
+		Stdin:  bytes.NewReader(payload),
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return false, fmt.Errorf("apply shell actions as user: %s: %w", msg, err)
+		}
+		return false, fmt.Errorf("apply shell actions as user: %w", err)
+	}
+	changed, err := strconv.ParseBool(strings.TrimSpace(stdout.String()))
+	if err != nil {
+		return false, fmt.Errorf("parse shell actions helper result %q: %w", strings.TrimSpace(stdout.String()), err)
+	}
+	return changed, nil
+}
+
+// RunActionsHelper handles the private subprocess entry point for applying
+// shell actions as the invoking user before normal CLI initialization.
+func RunActionsHelper(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+	if len(args) == 0 || args[0] != actionsHelperArg {
+		return false, nil
+	}
+	if len(args) != 1 {
+		err := fmt.Errorf("unexpected arguments for %s", actionsHelperArg)
+		_, _ = fmt.Fprintln(stderr, err)
+		return true, err
+	}
+	var req actionsRequest
+	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return true, err
+	}
+	if req.Shell != "" {
+		ctx = WithShell(ctx, req.Shell)
+	}
+	changed, err := applyActionsInProcess(ctx, req.Init, req.Dirs)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return true, err
+	}
+	if _, err := fmt.Fprintf(stdout, "%t\n", changed); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return true, err
+	}
+	return true, nil
+}
+
+func applyActionsInProcess(ctx context.Context, init map[string]string, dirs []string) (bool, error) {
 	shell := SelectedShell(ctx)
 	home, err := os.UserHomeDir()
 	if err != nil {

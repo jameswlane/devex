@@ -29,6 +29,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/selfupdate"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"github.com/spf13/viper"
@@ -47,6 +48,12 @@ func main() {
 	// Deferred first so it runs last, after the database is closed.
 	defer handBack()
 	if selfupdate.RunNotificationHelper(context.Background(), os.Args[1:]) {
+		return
+	}
+	if handled, err := shellrc.RunActionsHelper(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+		if err != nil {
+			Exit(1)
+		}
 		return
 	}
 

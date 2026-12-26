@@ -29,7 +29,7 @@ On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default
 
 ## Running under sudo
 
-Under `sudo` on Linux or macOS, DevEx uses the invoking user's (`SUDO_USER`) config, data, state, and cache directories. Everything it creates in them belongs to that user.
+Under `sudo` on Linux or macOS, DevEx uses the invoking user's (`SUDO_USER`) config, data, state, and cache directories. Everything it creates in them belongs to that user. Install hooks' `shell_init` and `path` entries go into the startup file of that user's login shell, and DevEx writes that file as the user. Running as root without an invoking user edits root's own shell file.
 
 The next `sudo devex` command repairs root-owned DevEx directories left by an older version. It fixes the parent directories (`~/.local`, `~/.local/share`, `~/.local/state`, `~/.config`, and `~/.cache`) too, without touching anything else inside them. This only applies inside your home directory: directories moved outside it with a `DEVEX_*_DIR` or `XDG_*_HOME` override keep their existing owner, so files created there under `sudo` belong to root.
 
