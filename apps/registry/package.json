@@ -26,7 +26,7 @@
 		"@tailwindcss/postcss": "^4.3.5",
 		"@upstash/redis": "^1.41.1",
 		"@vercel/analytics": "^2.0.1",
-		"@vercel/functions": "4.0.4",
+		"@vercel/functions": "4.0.7",
 		"@vercel/speed-insights": "^2.1.1",
 		"bcrypt": "^6.0.0",
 		"dotenv": "^18.0.10",
@@ -39,9 +39,9 @@
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.11",
-		"@electric-sql/pglite": "0.6.3",
-		"@electric-sql/pglite-socket": "0.3.4",
+		"@biomejs/biome": "2.6.12",
+		"@electric-sql/pglite": "0.6.4",
+		"@electric-sql/pglite-socket": "0.3.5",
 		"@testing-library/dom": "^10.4.2",
 		"@testing-library/jest-dom": "^8.0.0",
 		"@testing-library/react": "^16.3.3",
