@@ -207,14 +207,96 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 
 	It("blocks Confirmation when the plugin cannot be installed or updated", func() {
 		ensurePreviewPlugin = func(context.Context, *bootstrap.PluginBootstrap, pluginStep) error {
-			return errors.New("plugin tool-shell 0.2.4 is older than the required 0.2.5")
+			return errors.New("plugin tool-shell 0.3.7 is older than the required 0.3.8")
 		}
 		model := newOhMyZshTestModel(home, "zsh", true)
 		model.refreshPluginPreviews(context.Background(), nil)
 
 		Expect(model.ohMyZshPreviewFailed()).To(BeTrue())
 		Expect(described).To(BeEmpty())
-		Expect(model.renderOhMyZshPreview()).To(ContainSubstring("older than the required 0.2.5"))
+		Expect(model.renderOhMyZshPreview()).To(ContainSubstring("older than the required 0.3.8"))
+	})
+
+	It("stops before writing files and names the update command when tool-shell is older than 0.3.8 and cannot download (#1299)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX plugin fixture")
+		}
+		// Install a fake tool-shell plugin reporting version 0.3.7.
+		pluginDir := devexpaths.ForHome(home).Plugins()
+		Expect(os.MkdirAll(pluginDir, 0o700)).To(Succeed())
+		pluginBin := filepath.Join(pluginDir, "devex-plugin-tool-shell")
+		fixture := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n  echo '{\"name\":\"tool-shell\",\"api_version\":2,\"version\":\"0.3.7\",\"commands\":[{\"name\":\"oh-my-zsh\"}]}'\n  exit 0\nfi\nexit 1\n"
+		Expect(os.WriteFile(pluginBin, []byte(fixture), 0o700)).To(Succeed())
+
+		// Restore the real ensurePreviewPlugin so EnsurePluginVersionWithContext runs.
+		ensurePreviewPlugin = func(ctx context.Context, plugins *bootstrap.PluginBootstrap, step pluginStep) error {
+			if plugins == nil {
+				return errPluginsNotReady
+			}
+			_, err := plugins.EnsurePluginVersionWithContext(ctx, step.plugin, step.minVersion)
+			return err
+		}
+
+		for _, tc := range []struct {
+			flag      string
+			extraText string
+		}{
+			{flag: "offline", extraText: "while online"},
+			{flag: "skip-plugin-download", extraText: "then retry"},
+		} {
+			viper.Reset()
+			DeferCleanup(viper.Reset)
+			viper.Set(tc.flag, true)
+
+			boot, err := bootstrap.NewPluginBootstrap(true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(boot.Initialize(context.Background())).To(Succeed())
+
+			// Interactive: Confirmation preview fails and Enter does not install.
+			model := newOhMyZshTestModel(home, "zsh", true)
+			model.pluginBootstrap = boot
+			model.step = StepConfirmation
+			model.refreshPluginPreviews(context.Background(), nil)
+			Expect(model.ohMyZshPreviewFailed()).To(BeTrue())
+			view := model.renderOhMyZshPreview()
+			Expect(view).To(ContainSubstring("0.3.8"))
+			Expect(view).To(ContainSubstring("devex plugin update tool-shell"))
+			Expect(view).To(ContainSubstring(tc.extraText))
+			updated, cmd := model.handleEnter()
+			Expect(updated.step).To(Equal(StepConfirmation))
+			Expect(cmd).To(BeNil())
+
+			// Automated: fails in preflight before installing any apps or writing files.
+			origInit := initializeAutomatedPlugins
+			initializeAutomatedPlugins = func(_ context.Context, m *SetupModel) error {
+				m.pluginBootstrap = boot
+				return nil
+			}
+			DeferCleanup(func() { initializeAutomatedPlugins = origInit })
+			var installed []string
+			origInstall := installAutomatedApp
+			installAutomatedApp = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+				installed = append(installed, app.Name)
+				return nil
+			}
+			DeferCleanup(func() { installAutomatedApp = origInstall })
+
+			viper.Set("setup.shell", "zsh")
+			viper.Set("setup.oh_my_zsh.enabled", true)
+			viper.Set("no-defaults", true)
+			var autoErr error
+			sdktest.CaptureStdout(GinkgoT(), func() {
+				autoErr = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+			})
+			Expect(autoErr).To(HaveOccurred())
+			Expect(autoErr.Error()).To(ContainSubstring("0.3.8"))
+			Expect(autoErr.Error()).To(ContainSubstring("devex plugin update tool-shell"))
+			Expect(autoErr.Error()).To(ContainSubstring(tc.extraText))
+			Expect(installed).To(BeEmpty())
+			Expect(ran).To(BeEmpty())
+			Expect(filepath.Join(home, ".oh-my-zsh")).NotTo(BeADirectory())
+			Expect(filepath.Join(home, ".zshrc")).NotTo(BeAnExistingFile())
+		}
 	})
 
 	It("asks the plugin again before installing, so changed state stops setup", func() {

@@ -1,12 +1,16 @@
 package homeowner_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -409,6 +413,185 @@ var _ = Describe("Homeowner", func() {
 			Expect(homeowner.MkdirAll(filepath.Join(dirs.Cache, "sub"), 0o750)).To(Succeed())
 			Expect(homeowner.HandBack()).To(Succeed())
 			Expect(recorded).To(BeEmpty())
+		})
+	})
+
+	Describe("InvokingUser", func() {
+		It("returns the non-root user behind sudo", func() {
+			user, err := homeowner.InvokingUser()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(user).NotTo(BeNil())
+			Expect(user.Username).To(Equal("alice"))
+			Expect(user.HomeDir).To(Equal(tempHome))
+		})
+
+		It("returns nil when not elevated", func() {
+			originalResolver := sdk.NewPrivilegeResolver
+			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+				return sdk.PrivilegeResolver{Elevated: false}
+			}
+			DeferCleanup(func() { sdk.NewPrivilegeResolver = originalResolver })
+
+			user, err := homeowner.InvokingUser()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(user).To(BeNil())
+		})
+	})
+
+	Describe("Own", func() {
+		It("fchowns an open file to the invoking user", func() {
+			root, err := os.OpenRoot(tempHome)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(root.Close)
+
+			f, err := root.OpenFile("created.conf", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(f.Close)
+
+			Expect(homeowner.Own(f)).To(Succeed())
+			Expect(recorded).To(HaveLen(1))
+			Expect(recorded[0].uid).To(Equal(targetUID))
+			Expect(recorded[0].gid).To(Equal(targetGID))
+			Expect(recorded[0].path).To(Equal(filepath.Join(tempHome, "created.conf")))
+		})
+	})
+
+	Describe("MkdirAllIn", func() {
+		It("hands over only directories it creates and leaves pre-existing root-owned directories untouched", func() {
+			preexisting := filepath.Join(tempHome, ".config")
+			Expect(os.Mkdir(preexisting, 0o700)).To(Succeed())
+
+			root, err := os.OpenRoot(tempHome)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(root.Close)
+
+			Expect(homeowner.MkdirAllIn(root, filepath.Join(".config", "app", "sub"), 0o700)).To(Succeed())
+			Expect(filepath.Join(tempHome, ".config", "app", "sub")).To(BeADirectory())
+			Expect(recordedPaths()).To(Equal([]string{
+				filepath.Join(tempHome, ".config", "app"),
+				filepath.Join(tempHome, ".config", "app", "sub"),
+			}))
+			Expect(recordedPaths()).NotTo(ContainElement(preexisting))
+			for _, call := range recorded {
+				Expect(call.uid).To(Equal(targetUID))
+				Expect(call.gid).To(Equal(targetGID))
+			}
+		})
+
+		It("creates directories through a symlink that stays inside the home without changing the symlink's owner", func() {
+			Expect(os.MkdirAll(filepath.Join(tempHome, "dotfiles", "config"), 0o700)).To(Succeed())
+			Expect(os.Symlink(filepath.Join("dotfiles", "config"), filepath.Join(tempHome, ".config"))).To(Succeed())
+
+			root, err := os.OpenRoot(tempHome)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(root.Close)
+
+			Expect(homeowner.MkdirAllIn(root, filepath.Join(".config", "app"), 0o700)).To(Succeed())
+			Expect(filepath.Join(tempHome, "dotfiles", "config", "app")).To(BeADirectory())
+			Expect(recordedPaths()).To(Equal([]string{filepath.Join(tempHome, ".config", "app")}))
+		})
+
+		It("does not follow a symlinked directory out of the home", func() {
+			outside := GinkgoT().TempDir()
+			Expect(os.Symlink(outside, filepath.Join(tempHome, "linked"))).To(Succeed())
+
+			root, err := os.OpenRoot(tempHome)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(root.Close)
+
+			err = homeowner.MkdirAllIn(root, filepath.Join("linked", "nested"), 0o700)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("linked"))
+			Expect(filepath.Join(outside, "nested")).NotTo(BeADirectory())
+			Expect(recorded).To(BeEmpty())
+		})
+	})
+
+	Describe("GiveTree", func() {
+		It("hands over the staged tree but not the directories leading to it", func() {
+			tree := filepath.Join(tempHome, ".claude", "skills", ".stage")
+			nested := filepath.Join(tree, "sub", "file.txt")
+			Expect(os.MkdirAll(filepath.Dir(nested), 0o755)).To(Succeed())
+			Expect(os.WriteFile(nested, []byte("ok\n"), 0o644)).To(Succeed())
+
+			root, err := os.OpenRoot(tempHome)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(root.Close)
+
+			Expect(homeowner.GiveTree(root, filepath.Join(".claude", "skills", ".stage"))).To(Succeed())
+			Expect(recordedPaths()).To(ConsistOf(tree, filepath.Join(tree, "sub"), nested))
+		})
+	})
+
+	Describe("Run and RunSelf", func() {
+		It("switches to the invoking user and sets XDG_RUNTIME_DIR when /run/user/<uid> exists", func() {
+			runtimeBase := GinkgoT().TempDir()
+			expectedRuntimeDir := filepath.Join(runtimeBase, strconv.Itoa(targetUID))
+			Expect(os.Mkdir(expectedRuntimeDir, 0o700)).To(Succeed())
+			DeferCleanup(homeowner.SetRuntimeDirBaseForTest(runtimeBase))
+
+			var gotPlan sdk.ExecutionPlan
+			DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+				gotPlan = plan
+				_, _ = streams.Stdout.Write([]byte("ok\n"))
+				return nil
+			}))
+
+			var stdout bytes.Buffer
+			err := homeowner.Run(context.Background(), homeowner.Command{
+				Name: "gsettings",
+				Args: []string{"get", "org.gnome.desktop.interface", "color-scheme"},
+			}, sdk.OperationIO{Stdout: &stdout})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stdout.String()).To(Equal("ok\n"))
+			Expect(gotPlan.SwitchUser).To(BeTrue())
+			Expect(gotPlan.IntendedUser).NotTo(BeNil())
+			Expect(gotPlan.IntendedUser.Username).To(Equal("alice"))
+			Expect(gotPlan.Env).To(ContainElement("XDG_RUNTIME_DIR=" + expectedRuntimeDir))
+		})
+
+		It("omits XDG_RUNTIME_DIR when the runtime directory does not exist", func() {
+			DeferCleanup(homeowner.SetRuntimeDirBaseForTest(GinkgoT().TempDir()))
+
+			var gotPlan sdk.ExecutionPlan
+			DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, _ sdk.OperationIO) error {
+				gotPlan = plan
+				return nil
+			}))
+
+			Expect(homeowner.Run(context.Background(), homeowner.Command{
+				Name: "printenv",
+				Args: []string{"SHELL"},
+			}, sdk.OperationIO{})).To(Succeed())
+			Expect(gotPlan.Env).NotTo(ContainElement(HavePrefix("XDG_RUNTIME_DIR=")))
+		})
+
+		It("passes JSON on stdin in RunSelf and includes child stderr on failure", func() {
+			DeferCleanup(homeowner.SetRuntimeDirBaseForTest(GinkgoT().TempDir()))
+
+			var received map[string]string
+			DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+				Expect(plan.SwitchUser).To(BeTrue())
+				Expect(plan.Args).To(Equal([]string{"__devex-test-helper"}))
+				Expect(json.NewDecoder(streams.Stdin).Decode(&received)).To(Succeed())
+				_, _ = streams.Stdout.Write([]byte(`{"ok":true}`))
+				return nil
+			}))
+
+			out, err := homeowner.RunSelf(context.Background(), "__devex-test-helper", map[string]string{"k": "v"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(received).To(Equal(map[string]string{"k": "v"}))
+			Expect(string(out)).To(Equal(`{"ok":true}`))
+
+			childErr := errors.New("exit status 1")
+			DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, _ sdk.ExecutionPlan, streams sdk.OperationIO) error {
+				_, _ = streams.Stderr.Write([]byte("child exploded\n"))
+				return childErr
+			}))
+			_, err = homeowner.RunSelf(context.Background(), "__devex-test-helper", map[string]string{"k": "v"})
+			Expect(err).To(HaveOccurred())
+			Expect(strings.Contains(err.Error(), "child exploded")).To(BeTrue())
+			Expect(errors.Is(err, childErr)).To(BeTrue())
 		})
 	})
 })

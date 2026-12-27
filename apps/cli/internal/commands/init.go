@@ -23,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
 
@@ -331,7 +332,7 @@ func runInteractiveInit(settings config.CrossPlatformSettings, repo types.Reposi
 
 	// Shell configuration
 	fmt.Println(cyan("\n🐚 Shell Configuration"))
-	currentShell := os.Getenv("SHELL")
+	currentShell := utils.GetLoginShell()
 	if currentShell == "" {
 		currentShell = "/bin/bash"
 	}
@@ -444,7 +445,7 @@ func initWithProfile(profileName string, settings config.CrossPlatformSettings, 
 		},
 		Environment: EnvironmentConfig{
 			Languages: selectedProfile.Languages,
-			Shell:     filepath.Base(os.Getenv("SHELL")),
+			Shell:     filepath.Base(utils.GetLoginShell()),
 			Editor:    "vim",
 		},
 		System: SystemConfig{

@@ -22,6 +22,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
@@ -882,7 +883,7 @@ var protectedCleanupPaths = []string{
 }
 
 func removeFileIfExists(path string) error {
-	homeDir, err := os.UserHomeDir()
+	homeDir, err := utils.GetHomeDir()
 	if err != nil {
 		return err
 	}
@@ -895,6 +896,33 @@ func removeFileIfExists(path string) error {
 	path, err = validateCleanupPath(path, homeDir)
 	if err != nil {
 		return err
+	}
+
+	// Root must not follow the invoking user's symlinks out of their home.
+	if user, err := homeowner.InvokingUser(); err != nil {
+		return err
+	} else if rel, relErr := filepath.Rel(homeDir, path); user != nil && relErr == nil && filepath.IsLocal(rel) {
+		root, err := os.OpenRoot(homeDir)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		// os.Root refuses absolute symlinks, even ones that stay in the home.
+		home, err := filepath.EvalSymlinks(homeDir)
+		if err != nil {
+			return err
+		}
+		parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		rel, err = filepath.Rel(home, filepath.Join(parent, filepath.Base(path)))
+		if err != nil {
+			return err
+		}
+		return root.RemoveAll(rel)
 	}
 
 	// Check if file exists before trying to remove
@@ -1001,11 +1029,15 @@ func cleanupSystemFiles(ctx context.Context, app *types.AppConfig) error {
 		}
 	}
 
+	homeDir, _ := utils.GetHomeDir()
+
 	// Clean up desktop files
 	desktopPaths := []string{
 		"/usr/share/applications/",
 		"/usr/local/share/applications/",
-		filepath.Join(os.Getenv("HOME"), ".local/share/applications/"),
+	}
+	if homeDir != "" {
+		desktopPaths = append(desktopPaths, filepath.Join(homeDir, ".local/share/applications/"))
 	}
 
 	for _, path := range desktopPaths {
@@ -1019,7 +1051,9 @@ func cleanupSystemFiles(ctx context.Context, app *types.AppConfig) error {
 	iconPaths := []string{
 		"/usr/share/icons/hicolor/",
 		"/usr/share/pixmaps/",
-		filepath.Join(os.Getenv("HOME"), ".local/share/icons/"),
+	}
+	if homeDir != "" {
+		iconPaths = append(iconPaths, filepath.Join(homeDir, ".local/share/icons/"))
 	}
 
 	for _, path := range iconPaths {

@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 )
 
@@ -316,6 +319,35 @@ var _ = Describe("Setup undo", func() {
 			Expect(setupundo.Decode(encoded)).To(Equal(changes))
 			_, err = setupundo.Decode(map[string]any{})
 			Expect(err).To(HaveOccurred())
+		})
+
+		It("runs ExecRunner commands as the invoking user under sudo so desktop values are read from that user's session", func() {
+			if runtime.GOOS == "windows" {
+				Skip("Unix sudo elevation does not apply on Windows")
+			}
+			rootHome := GinkgoT().TempDir()
+			aliceHome := GinkgoT().TempDir()
+			testhelper.SetProfileEnv(GinkgoT(), rootHome)
+			DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
+
+			var captured sdk.ExecutionPlan
+			DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+				captured = plan
+				_, _ = streams.Stdout.Write([]byte("'prefer-dark'\n"))
+				return nil
+			}))
+
+			changes, err := setupundo.DesktopChanges(context.Background(), setupundo.ExecRunner, [][]string{
+				{"gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "'default'"},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(captured.SwitchUser).To(BeTrue())
+			Expect(captured.IntendedUser).NotTo(BeNil())
+			Expect(captured.IntendedUser.Username).To(Equal("alice"))
+			Expect(captured.Name).To(Equal("gsettings"))
+			Expect(captured.Args).To(Equal([]string{"get", "org.gnome.desktop.interface", "color-scheme"}))
+			Expect(changes).To(HaveLen(1))
+			Expect(changes[0].Value).To(Equal("'prefer-dark'"))
 		})
 	})
 })

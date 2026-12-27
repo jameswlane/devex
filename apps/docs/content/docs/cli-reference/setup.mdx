@@ -43,7 +43,7 @@ The setup command includes:
 | `--no-defaults` | | `bool` | `false` | Skip the default tools; install only what you select |
 | `--non-interactive` | | `bool` | `false` | Run automated setup without user interaction |
 | `--setup-config` | | `string` | | Path or URL of a custom setup workflow file (YAML or JSON) (env `DEVEX_SETUP_CONFIG`) |
-| `--shell` | | `string` | current shell | Shell for automated setup (`bash`, `zsh`, `fish`); config key `setup.shell` |
+| `--shell` | | `string` | current login shell | Shell for automated setup (`bash`, `zsh`, `fish`); config key `setup.shell`. Under `sudo`, defaults to the invoking user's login shell (see [Running under sudo](/docs/files-and-directories#running-under-sudo)) |
 | `--skip-default` | | `strings` | | Skip a default tool by name (repeatable or comma-separated; config key `setup.skip_defaults`) |
 | `--verbose` | `-v` | `bool` | `false` | Enable verbose output |
 | `--windows-prerequisites` | | `strings` | | On Windows, fix these prerequisites without asking: `developer-mode`, `long-paths`, `powershell`, `windows-terminal`, or `all` (config key `setup.windows.prerequisites`) |
@@ -250,7 +250,10 @@ The `tool-shell` plugin does the work (`oh-my-zsh install`). Setup installs or
 updates the plugin, asks it to describe the change, and shows that description on
 the Confirmation screen and in the unattended plan. Under `--dry-run`, setup
 doesn't install or update plugins, so the Oh My Zsh step reads "not
-previewed" unless `tool-shell` 0.2.5 or later is already installed.
+previewed" unless a `tool-shell` that can describe the change is already
+installed. When plugin downloads are disabled (`--offline` or
+`--skip-plugin-download`) and the installed `tool-shell` is older than 0.3.8,
+setup stops before writing files and tells you to run `devex plugin update tool-shell`.
 
 Both paths print the planned effects before execution. If `~/.oh-my-zsh` already
 contains Oh My Zsh, DevEx reuses it without modifying it. Otherwise it fetches
@@ -536,6 +539,8 @@ Undo restores:
   when it is older than 0.6.0. `devex status --app git` gives the same hint.
 - each GNOME (`gsettings`) or KDE (`kwriteconfig5`) setting setup changed, put
   back to its previous value. A KDE key that had no value is deleted.
+
+Under `sudo`, undo restores these user files and desktop settings as the invoking user (see [Running under sudo](/docs/files-and-directories#running-under-sudo)).
 
 For Git hosting, undo restores previous helper entries if they still match
 the setup result. It removes a remote SSH key only when setup added it and

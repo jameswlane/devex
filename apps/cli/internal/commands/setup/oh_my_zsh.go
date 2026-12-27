@@ -22,9 +22,9 @@ import (
 const (
 	ohMyZshPlugin  = "tool-shell"
 	ohMyZshCommand = "oh-my-zsh"
-	// ohMyZshPluginMinVersion is the first tool-shell release with
-	// `oh-my-zsh install`.
-	ohMyZshPluginMinVersion = "0.2.5"
+	// ohMyZshPluginMinVersion is the first release whose oh-my-zsh install runs
+	// as the invoking user under sudo.
+	ohMyZshPluginMinVersion = "0.3.8"
 	defaultOhMyZshTheme     = "robbyrussell"
 )
 

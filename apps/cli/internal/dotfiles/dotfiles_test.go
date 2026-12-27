@@ -1,18 +1,86 @@
 package dotfiles_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Dotfiles", func() {
+	It("keeps Git's warnings out of its output", func() {
+		if runtime.GOOS == "windows" {
+			Skip("the fake Git is a shell script")
+		}
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho 'warning: core.fsync' >&2\necho abc123\n"), 0o700)).To(Succeed()) //nolint:gosec // the fake Git must be executable
+		GinkgoT().Setenv("PATH", bin)
+		Expect(dotfiles.Git(context.Background(), bin, "rev-parse", "HEAD")).To(Equal("abc123"))
+	})
+
+	It("fetches in a child process of the invoking user under sudo and reads a private copy", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix sudo elevation does not apply on Windows")
+		}
+		originalResolver, originalGit := sdk.NewPrivilegeResolver, dotfiles.Git
+		restoreSudo := testhelper.FakeSudo(GinkgoT().TempDir(), GinkgoT().TempDir(), "alice", 4242, 4242)
+		elevated := sdk.NewPrivilegeResolver
+		DeferCleanup(restoreSudo)
+		DeferCleanup(func() { dotfiles.Git = originalGit })
+
+		inChild := false
+		var userDir string
+		dotfiles.Git = func(_ context.Context, dir string, args ...string) (string, error) {
+			Expect(inChild).To(BeTrue(), "root must not run Git")
+			userDir = dir
+			switch args[0] {
+			case "init":
+				Expect(os.MkdirAll(filepath.Join(dir, ".git", "objects"), 0o700)).To(Succeed())
+			case "fetch":
+				if slices.Contains(args, "broken") {
+					return "", errors.New("no such ref")
+				}
+				Expect(os.MkdirAll(filepath.Join(dir, "zsh"), 0o700)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(dir, "zsh", "zshrc"), []byte("mine"), 0o600)).To(Succeed())
+				Expect(os.Symlink("/etc/shadow", filepath.Join(dir, "link"))).To(Succeed())
+			}
+			return "abc123", nil
+		}
+		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+			Expect(plan.SwitchUser).To(BeTrue())
+			Expect(plan.IntendedUser.Username).To(Equal("alice"))
+			sdk.NewPrivilegeResolver, inChild = originalResolver, true
+			defer func() { sdk.NewPrivilegeResolver, inChild = elevated, false }()
+			handled, err := dotfiles.RunFetchHelper(ctx, plan.Args, streams.Stdin, streams.Stdout, streams.Stderr)
+			Expect(handled).To(BeTrue())
+			return err
+		}))
+
+		checkout, err := dotfiles.Fetch(context.Background(), "git@example.com:alice/dotfiles.git", "")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(checkout.Remove)
+		Expect(checkout.Commit).To(Equal("abc123"))
+		Expect(checkout.Dir).NotTo(Equal(userDir))
+		Expect(userDir).NotTo(BeADirectory())
+		Expect(os.ReadFile(filepath.Join(checkout.Dir, "zsh", "zshrc"))).To(BeEquivalentTo("mine"))
+		// Still a symlink, which the manifest refuses.
+		Expect(os.Readlink(filepath.Join(checkout.Dir, "link"))).To(Equal("/etc/shadow"))
+		Expect(filepath.Join(checkout.Dir, ".git")).NotTo(BeADirectory())
+
+		_, err = dotfiles.Fetch(context.Background(), "git@example.com:alice/dotfiles.git", "broken")
+		Expect(err).To(MatchError(ContainSubstring("no such ref")))
+		Expect(userDir).NotTo(BeADirectory())
+	})
+
 	DescribeTable("validates repositories",
 		func(repository string, valid bool) {
 			err := dotfiles.ValidateRepository(repository)

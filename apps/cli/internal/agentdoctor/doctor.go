@@ -1,6 +1,7 @@
 package agentdoctor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,8 +17,11 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/localmodels"
 	"github.com/jameswlane/devex/apps/cli/internal/skillpacks"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 const (
@@ -58,13 +62,23 @@ type Probe struct {
 func DefaultProbe() Probe {
 	lmProbe := localmodels.DefaultProbe()
 	return Probe{
-		Getenv: os.Getenv,
+		Getenv: getenv,
 		Stat:   os.Stat,
 		// ReadFile is only ever invoked on MCP config files and skill pack lock files, never credential files.
 		ReadFile: os.ReadFile,
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			cmdCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 			defer cancel()
+			if user, err := homeowner.InvokingUser(); err != nil {
+				return nil, err
+			} else if user != nil {
+				var stdout bytes.Buffer
+				err := homeowner.Run(cmdCtx, homeowner.Command{Name: name, Args: args}, sdk.OperationIO{
+					Stdout: &stdout,
+					Stderr: io.Discard,
+				})
+				return stdout.Bytes(), err
+			}
 			cmd := exec.CommandContext(cmdCtx, name, args...)
 			// Stop waiting for output pipes held open by grandchildren after kill.
 			cmd.WaitDelay = time.Second
@@ -72,13 +86,23 @@ func DefaultProbe() Probe {
 			return cmd.Output()
 		},
 		EvalSymlinks:     filepath.EvalSymlinks,
-		UserHomeDir:      os.UserHomeDir,
+		UserHomeDir:      utils.GetHomeDir,
 		Getwd:            os.Getwd,
 		GOOS:             runtime.GOOS,
 		Now:              time.Now,
 		SandboxProbe:     agentsandbox.DefaultProbe(),
 		LocalModelsProbe: &lmProbe,
 	}
+}
+
+// getenv is os.Getenv with the invoking user's HOME under sudo.
+func getenv(key string) string {
+	if key == "HOME" {
+		if user, err := homeowner.InvokingUser(); err == nil && user != nil {
+			return user.HomeDir
+		}
+	}
+	return os.Getenv(key)
 }
 
 func (p Probe) withDefaults() Probe {
@@ -129,14 +153,15 @@ func (p Probe) homeDir() string {
 type LoginRunner func(ctx context.Context, binaryPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) error
 
 // DefaultLoginRunner hands off execution directly to the agent binary,
-// inheriting the current environment and attaching stdin/stdout/stderr.
+// switching to the invoking user when elevated under sudo, and attaching
+// stdin/stdout/stderr.
 func DefaultLoginRunner() LoginRunner {
 	return func(ctx context.Context, binaryPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-		cmd := exec.CommandContext(ctx, binaryPath, args...)
-		cmd.Stdin = stdin
-		cmd.Stdout = stdout
-		cmd.Stderr = stderr
-		return cmd.Run()
+		return homeowner.Run(ctx, homeowner.Command{Name: binaryPath, Args: args}, sdk.OperationIO{
+			Stdin:  stdin,
+			Stdout: stdout,
+			Stderr: stderr,
+		})
 	}
 }
 

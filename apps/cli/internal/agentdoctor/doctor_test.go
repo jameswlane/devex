@@ -14,6 +14,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentdoctor"
 	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
 	"github.com/jameswlane/devex/apps/cli/internal/skillpacks"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -842,5 +844,69 @@ fi`)
 		filtered := agentdoctor.Check(context.Background(), probe, claudeOnly)
 		Expect(filtered.SkillPacks).To(HaveLen(1))
 		Expect(filtered.SkillPacks[0].Agent).To(Equal("claude"))
+	})
+
+	It("inspects the invoking user's home and runs agent CLIs as that user under sudo", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix sudo elevation does not apply on Windows")
+		}
+		rootHome := GinkgoT().TempDir()
+		aliceHome := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), rootHome)
+		for _, name := range []string{"CODEX_HOME", "GEMINI_CLI_HOME", "CLAUDE_CONFIG_DIR", "OPENAI_API_KEY", "GEMINI_API_KEY"} {
+			GinkgoT().Setenv(name, "")
+		}
+
+		binDir := GinkgoT().TempDir()
+		writeFakeBinary(binDir, "gemini", `echo "0.5.0"`)
+		GinkgoT().Setenv("PATH", binDir)
+
+		// Put credentials and MCP config in aliceHome only (not rootHome).
+		Expect(os.MkdirAll(filepath.Join(aliceHome, ".gemini"), 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(aliceHome, ".gemini", "oauth_creds.json"), []byte("{}"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(aliceHome, ".gemini", "settings.json"), []byte(`{"mcpServers":{}}`), 0o600)).To(Succeed())
+
+		DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
+
+		var plans []sdk.ExecutionPlan
+		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+			plans = append(plans, plan)
+			if streams.Stdout != nil {
+				_, _ = streams.Stdout.Write([]byte("0.5.0\n"))
+			}
+			return nil
+		}))
+
+		probe := agentdoctor.DefaultProbe()
+		probe.SandboxProbe = okSandboxProbe(nil)
+		specs, err := agentdoctor.FilterAgents([]string{"gemini"})
+		Expect(err).NotTo(HaveOccurred())
+
+		report := agentdoctor.Check(context.Background(), probe, specs)
+		gemini := findAgentReport(report, "gemini")
+		Expect(gemini.Installed).To(BeTrue())
+		Expect(gemini.Version).To(Equal("0.5.0"))
+		Expect(gemini.LoginState).To(Equal(agentdoctor.LoginStateLoggedIn))
+		Expect(gemini.LoginDetail).To(ContainSubstring(filepath.Join(aliceHome, ".gemini", "oauth_creds.json")))
+		Expect(gemini.MCPConfigs).To(HaveLen(1))
+		Expect(gemini.MCPConfigs[0].Path).To(Equal(filepath.Join(aliceHome, ".gemini", "settings.json")))
+		Expect(gemini.MCPConfigs[0].Status).To(Equal(agentdoctor.MCPStatusOK))
+
+		Expect(plans).NotTo(BeEmpty())
+		for _, p := range plans {
+			Expect(p.SwitchUser).To(BeTrue())
+			Expect(p.IntendedUser).NotTo(BeNil())
+			Expect(p.IntendedUser.Username).To(Equal("alice"))
+		}
+
+		// DefaultLoginRunner also switches to the invoking user.
+		plans = nil
+		loginRunner := agentdoctor.DefaultLoginRunner()
+		Expect(loginRunner(context.Background(), filepath.Join(binDir, "gemini"), []string{"auth", "login"}, nil, nil, nil)).To(Succeed())
+		Expect(plans).To(HaveLen(1))
+		Expect(plans[0].SwitchUser).To(BeTrue())
+		Expect(plans[0].IntendedUser.Username).To(Equal("alice"))
+		Expect(plans[0].Args).To(Equal([]string{"auth", "login"}))
+		Expect(os.ReadDir(rootHome)).To(BeEmpty())
 	})
 })

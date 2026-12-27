@@ -14,12 +14,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/execinputs"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/hookscope"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type File struct {
@@ -46,7 +50,15 @@ func Expand(path string) (string, error) {
 		return "", errors.New("empty path")
 	}
 	var missing string
+	var homeErr error
+	resolver := sdk.NewPrivilegeResolver()
 	lookup := func(key string) string {
+		if key == "HOME" && runtime.GOOS != "windows" && resolver.Elevated {
+			// As root, ~ is the account's home, whatever $HOME says.
+			home, err := utils.GetHomeDir()
+			homeErr = err
+			return home
+		}
 		value, ok := os.LookupEnv(key)
 		if !ok || value == "" {
 			missing = key
@@ -55,11 +67,14 @@ func Expand(path string) (string, error) {
 	}
 	path = os.Expand(path, lookup)
 	path = windowsEnv.ReplaceAllStringFunc(path, func(match string) string { return lookup(match[1 : len(match)-1]) })
+	if homeErr != nil {
+		return "", homeErr
+	}
 	if missing != "" {
 		return "", fmt.Errorf("unset environment variable %s", missing)
 	}
 	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
-		home, err := os.UserHomeDir()
+		home, err := utils.GetHomeDir()
 		if err != nil {
 			return "", err
 		}
@@ -286,7 +301,7 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 	if len(mappings) == 0 {
 		return result
 	}
-	home, err := os.UserHomeDir()
+	home, err := utils.GetHomeDir()
 	if err != nil {
 		for _, m := range mappings {
 			warn(m, err)
@@ -359,7 +374,7 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 
 func save(root *os.Root, app string, result Result) error {
 	path := manifest(app)
-	if err := root.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := homeowner.MkdirAllIn(root, filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(result, "", "  ")
@@ -374,8 +389,12 @@ func save(root *os.Root, app string, result Result) error {
 	}
 	defer func() { _ = root.Remove(tmp) }()
 	_, writeErr := f.Write(data)
+	var ownErr error
+	if writeErr == nil {
+		ownErr = homeowner.Own(f)
+	}
 	closeErr := f.Close()
-	if err := errors.Join(writeErr, closeErr); err != nil {
+	if err := errors.Join(writeErr, ownErr, closeErr); err != nil {
 		return err
 	}
 	return root.Rename(tmp, path)
@@ -488,7 +507,7 @@ func applyOne(ctx context.Context, root *os.Root, home string, m types.ConfigFil
 	if dryRun {
 		return file, nil
 	}
-	if err := root.MkdirAll(filepath.Dir(rel), 0700); err != nil {
+	if err := homeowner.MkdirAllIn(root, filepath.Dir(rel), 0700); err != nil {
 		return File{}, fmt.Errorf("create destination parent: %w", err)
 	}
 	// Write a sibling first; a failed write never displaces the user's file.
@@ -499,8 +518,12 @@ func applyOne(ctx context.Context, root *os.Root, home string, m types.ConfigFil
 	}
 	defer func() { _ = root.Remove(tmp) }()
 	_, writeErr := f.Write(data)
+	var ownErr error
+	if writeErr == nil {
+		ownErr = homeowner.Own(f)
+	}
 	closeErr := f.Close()
-	if err := errors.Join(writeErr, closeErr); err != nil {
+	if err := errors.Join(writeErr, ownErr, closeErr); err != nil {
 		return File{}, err
 	}
 	if file.Backup != "" {
@@ -527,8 +550,12 @@ func replaceFile(root *os.Root, rel string, data []byte) error {
 	}
 	defer func() { _ = root.Remove(tmp) }()
 	_, writeErr := f.Write(data)
+	var ownErr error
+	if writeErr == nil {
+		ownErr = homeowner.Own(f)
+	}
 	closeErr := f.Close()
-	if err := errors.Join(writeErr, closeErr); err != nil {
+	if err := errors.Join(writeErr, ownErr, closeErr); err != nil {
 		return err
 	}
 	return root.Rename(tmp, rel)
@@ -536,7 +563,7 @@ func replaceFile(root *os.Root, rel string, data []byte) error {
 
 // ReadResult returns persisted copies and warnings for an application's last stage.
 func ReadResult(app string) (Result, error) {
-	home, err := os.UserHomeDir()
+	home, err := utils.GetHomeDir()
 	if err != nil {
 		return Result{}, err
 	}
@@ -578,7 +605,7 @@ func sameFiles(a, b []File) bool {
 }
 
 func cleanup(app string, approved *[]File) error {
-	home, err := os.UserHomeDir()
+	home, err := utils.GetHomeDir()
 	if err != nil {
 		return err
 	}
@@ -640,7 +667,7 @@ func cleanup(app string, approved *[]File) error {
 // dryRun nothing changes. Only reverted copies leave the record, which is
 // removed once none remain.
 func Revert(app string, dryRun bool, emit func(string)) error {
-	home, err := os.UserHomeDir()
+	home, err := utils.GetHomeDir()
 	if err != nil {
 		return err
 	}
@@ -747,7 +774,7 @@ func Revert(app string, dryRun bool, emit func(string)) error {
 
 // CopyState reports whether a recorded copy is "unchanged", "modified" or "missing".
 func CopyState(file File) (string, error) {
-	home, err := os.UserHomeDir()
+	home, err := utils.GetHomeDir()
 	if err != nil {
 		return "", err
 	}

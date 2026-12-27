@@ -23,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 // initializeMCPPlugins discovers and initializes package-manager plugins; it is
@@ -194,7 +195,7 @@ func (e *mcpExecutor) resolveTrackedUninstall(settings config.CrossPlatformSetti
 		}
 	}
 	if options.RemoveData && len(app.CleanupFiles) > 0 {
-		home, err := os.UserHomeDir()
+		home, err := utils.GetHomeDir()
 		if err != nil {
 			return uninstallResolution{}, err
 		}

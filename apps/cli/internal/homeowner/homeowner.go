@@ -7,9 +7,13 @@
 package homeowner
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -21,9 +25,193 @@ import (
 )
 
 var (
-	chownFile = func(file *os.File, _ string, uid, gid int) error { return file.Chown(uid, gid) }
-	geteuid   = os.Geteuid
+	chownFile      = func(file *os.File, _ string, uid, gid int) error { return file.Chown(uid, gid) }
+	geteuid        = os.Geteuid
+	runtimeDirBase = "/run/user"
 )
+
+// SetChownForTest replaces the handle chown call for unprivileged specs and
+// returns a restore function.
+func SetChownForTest(fn func(file *os.File, path string, uid, gid int) error) func() {
+	previous := chownFile
+	chownFile = fn
+	return func() { chownFile = previous }
+}
+
+// SetEffectiveUIDForTest overrides the effective UID check for specs and
+// returns a restore function.
+func SetEffectiveUIDForTest(fn func() int) func() {
+	previous := geteuid
+	geteuid = fn
+	return func() { geteuid = previous }
+}
+
+// Command describes a command to run as the invoking user when elevated.
+type Command struct {
+	Name string
+	Args []string
+	Env  []string
+}
+
+// InvokingUser returns the non-root user behind sudo when running elevated on
+// Unix, or nil when not running elevated for another account.
+func InvokingUser() (*sdk.UserIdentity, error) {
+	if runtime.GOOS == "windows" {
+		return nil, nil
+	}
+	resolver := sdk.NewPrivilegeResolver()
+	if !resolver.Elevated {
+		return nil, nil
+	}
+	identity, err := resolver.ResolveUser(nil)
+	if err != nil {
+		return nil, err
+	}
+	if identity.UID == "0" {
+		return nil, nil
+	}
+	return identity, nil
+}
+
+// Run executes cmd as the invoking user through sdk.RunOperation with ScopeUser
+// when running under sudo, or directly otherwise. When switching users, it sets
+// XDG_RUNTIME_DIR=/run/user/<uid> if that directory exists so session-bus tools
+// such as gsettings reach the user's session.
+func Run(ctx context.Context, cmd Command, streams sdk.OperationIO) error {
+	user, err := InvokingUser()
+	if err != nil {
+		return err
+	}
+	if user != nil {
+		env := append([]string(nil), cmd.Env...)
+		if !hasEnvKey(env, "XDG_RUNTIME_DIR") && runtimeDirBase != "" {
+			runtimeDir := filepath.Join(runtimeDirBase, user.UID)
+			if info, statErr := os.Stat(runtimeDir); statErr == nil && info.IsDir() {
+				env = append(env, "XDG_RUNTIME_DIR="+runtimeDir)
+			}
+		}
+		return sdk.RunOperation(ctx, sdk.ExecutionRequest{
+			Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+			Name:      cmd.Name,
+			Args:      cmd.Args,
+			Env:       env,
+		}, streams)
+	}
+	c := exec.CommandContext(ctx, cmd.Name, cmd.Args...) //nolint:gosec // callers construct argv directly without a shell
+	if len(cmd.Env) > 0 {
+		c.Env = append(os.Environ(), cmd.Env...)
+	}
+	c.Stdin, c.Stdout, c.Stderr = streams.Stdin, streams.Stdout, streams.Stderr
+	return c.Run()
+}
+
+func hasEnvKey(env []string, key string) bool {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// RunSelf re-invokes the current executable as the invoking user with helperArg
+// and request encoded as JSON on stdin, returning its stdout. When the child
+// fails and writes to stderr, the stderr text is included in the returned error.
+func RunSelf(ctx context.Context, helperArg string, request any) ([]byte, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("locate devex executable for %s: %w", helperArg, err)
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("encode %s request: %w", helperArg, err)
+	}
+	var stdout, stderr bytes.Buffer
+	err = Run(ctx, Command{
+		Name: executable,
+		Args: []string{helperArg},
+	}, sdk.OperationIO{
+		Stdin:  bytes.NewReader(payload),
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("%s: %w", msg, err)
+		}
+		return nil, err
+	}
+	return stdout.Bytes(), nil
+}
+
+// Own transfers an open file DevEx just created to the invoking user when
+// running under sudo. It is a no-op otherwise.
+func Own(f *os.File) error {
+	h, err := invokingOwner()
+	if err != nil || h == nil {
+		return err
+	}
+	return chownFile(f, f.Name(), h.uid, h.gid)
+}
+
+// MkdirAllIn is root.MkdirAll that, under sudo, gives each directory it creates
+// to the invoking user. Existing directories keep their owner. Like root.MkdirAll
+// it passes through symlinks that stay inside root, but never through one in
+// place of a directory it hands over.
+func MkdirAllIn(root *os.Root, rel string, perm os.FileMode) error {
+	h, err := invokingOwner()
+	if err != nil {
+		return err
+	}
+	if h == nil {
+		return root.MkdirAll(rel, perm)
+	}
+	dir := "."
+	for _, name := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+		if err := h.mkdirIn(root, dir, name, perm); err != nil {
+			return err
+		}
+		dir = filepath.Join(dir, name)
+	}
+	// An existing last element may be a file.
+	last, err := root.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	return last.Close()
+}
+
+func (h *home) mkdirIn(root *os.Root, dir, name string, perm os.FileMode) error {
+	parent, err := root.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	if err := parent.Mkdir(name, perm); errors.Is(err, os.ErrExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return h.giveDir(parent, filepath.Join(root.Name(), dir, name), func(*os.Root) error { return nil })
+}
+
+// GiveTree hands over the directory DevEx created at rel in root, with
+// everything root owns in it, to the user who ran sudo. The directories leading
+// to it keep their owner. It is a no-op without sudo.
+func GiveTree(root *os.Root, rel string) error {
+	h, err := invokingOwner()
+	if err != nil || h == nil {
+		return err
+	}
+	parent, err := root.OpenRoot(filepath.Dir(rel))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	path := filepath.Join(root.Name(), rel)
+	return h.giveDir(parent, path, func(child *os.Root) error { return h.giveEntries(child, path) })
+}
 
 // MkdirAll is os.MkdirAll for directories in the user's home: under sudo, the
 // ones root owns on the way to path go to the invoking user. Only creation can
@@ -58,31 +246,33 @@ type home struct {
 	uid, gid int
 }
 
-// invokingHome opens the home of the user behind sudo. It returns nil when
-// DevEx isn't running as root for another user.
-func invokingHome() (*home, error) {
-	resolver := sdk.NewPrivilegeResolver()
-	if !resolver.Elevated || runtime.GOOS == "windows" {
-		return nil, nil
-	}
-	identity, err := resolver.ResolveUser(nil)
-	if err != nil {
+// invokingOwner returns the home and IDs of the user behind sudo without opening
+// the home, or nil when DevEx isn't running as root for another user.
+func invokingOwner() (*home, error) {
+	identity, err := InvokingUser()
+	if err != nil || identity == nil {
 		return nil, err
-	}
-	if identity.UID == "0" {
-		return nil, nil
 	}
 	uid, uidErr := strconv.Atoi(identity.UID)
 	gid, gidErr := strconv.Atoi(identity.GID)
 	if err := errors.Join(uidErr, gidErr); err != nil {
 		return nil, fmt.Errorf("resolve owner of %s: %w", identity.HomeDir, err)
 	}
+	return &home{dir: filepath.Clean(identity.HomeDir), uid: uid, gid: gid}, nil
+}
+
+// invokingHome is invokingOwner with the home open.
+func invokingHome() (*home, error) {
+	h, err := invokingOwner()
+	if err != nil || h == nil {
+		return nil, err
+	}
 	// The home itself may be behind a symlink; nothing below it may be.
-	root, err := os.OpenRoot(identity.HomeDir)
+	h.root, err = os.OpenRoot(h.dir)
 	if err != nil {
 		return nil, err
 	}
-	return &home{root: root, dir: filepath.Clean(identity.HomeDir), uid: uid, gid: gid}, nil
+	return h, nil
 }
 
 func (h *home) close() { _ = h.root.Close() }

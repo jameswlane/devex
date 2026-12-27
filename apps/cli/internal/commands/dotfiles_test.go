@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -16,8 +17,11 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
@@ -261,5 +265,63 @@ var _ = Describe("Dotfiles commands", func() {
 		Expect(output.String()).To(ContainSubstring("No dotfiles have been synced"))
 		Expect(execute("rollback", "--yes")).To(Succeed())
 		Expect(output.String()).To(ContainSubstring("No deployed dotfiles"))
+	})
+
+	It("syncs, reports status, and rolls back ~/ destinations in the invoking user's home under sudo (#1355)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix sudo elevation does not apply on Windows")
+		}
+		rootHome := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), rootHome)
+
+		targetUID := os.Geteuid() + 100
+		targetGID := os.Getegid() + 100
+		unelevated := sdk.NewPrivilegeResolver
+		DeferCleanup(testhelper.FakeSudo(rootHome, home, "alice", targetUID, targetGID))
+		elevated := sdk.NewPrivilegeResolver
+
+		// Stand in for the child process that fetches as alice.
+		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+			Expect(plan.SwitchUser).To(BeTrue())
+			sdk.NewPrivilegeResolver = unelevated
+			defer func() { sdk.NewPrivilegeResolver = elevated }()
+			handled, err := dotfiles.RunFetchHelper(ctx, plan.Args, streams.Stdin, streams.Stdout, streams.Stderr)
+			Expect(handled).To(BeTrue())
+			return err
+		}))
+
+		var chowned []string
+		DeferCleanup(homeowner.SetChownForTest(func(file *os.File, path string, uid, gid int) error {
+			Expect(file).NotTo(BeNil())
+			Expect(uid).To(Equal(targetUID))
+			Expect(gid).To(Equal(targetGID))
+			chowned = append(chowned, path)
+			return nil
+		}))
+
+		Expect(execute("sync", "--repo", repo, "--yes")).To(Succeed())
+		Expect(output.String()).To(ContainSubstring("Deployed 2 file(s)"))
+		Expect(read(filepath.Join(home, ".zshrc"))).To(Equal("export EDITOR=vim\n"))
+		Expect(read(filepath.Join(home, ".config", "git", "config"))).To(Equal("[user]\n\tname = Me\n"))
+		Expect(os.ReadDir(rootHome)).To(BeEmpty())
+
+		Expect(chowned).To(ContainElements(
+			filepath.Join(home, ".config"),
+			filepath.Join(home, ".config", "git"),
+		))
+		Expect(chowned).To(ContainElement(HavePrefix(filepath.Join(home, ".zshrc."))))
+		Expect(chowned).To(ContainElement(HavePrefix(filepath.Join(home, ".config", "git", "config."))))
+
+		Expect(execute("status", "--format", "json")).To(Succeed())
+		var status struct {
+			Files []DotfileStatus `json:"files"`
+		}
+		Expect(json.Unmarshal(output.Bytes(), &status)).To(Succeed())
+		Expect(status.Files).To(HaveLen(2))
+
+		Expect(execute("rollback", "--yes")).To(Succeed())
+		Expect(read(filepath.Join(home, ".zshrc"))).To(Equal("my own zshrc\n"))
+		Expect(filepath.Join(home, ".config", "git", "config")).NotTo(BeAnExistingFile())
+		Expect(os.ReadDir(rootHome)).To(BeEmpty())
 	})
 })

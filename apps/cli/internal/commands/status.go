@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,11 +20,14 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // NewStatusCmd creates a new status command
@@ -1181,21 +1185,20 @@ func checkAppPermissions(ctx context.Context, app *types.AppConfig) []string {
 
 	switch strings.ToLower(app.Name) {
 	case "docker":
-		// Check if user is in docker group
-		cmd := exec.CommandContext(ctx, "groups")
-		output, err := cmd.Output()
-		if err != nil {
+		// Check if user is in docker group; under sudo, that's the invoking user
+		var output bytes.Buffer
+		if err := homeowner.Run(ctx, homeowner.Command{Name: "groups"}, sdk.OperationIO{Stdout: &output}); err != nil {
 			issues = append(issues, "Failed to check user groups")
 			return issues
 		}
 
-		if !strings.Contains(string(output), "docker") {
+		if !strings.Contains(output.String(), "docker") {
 			issues = append(issues, "User not in docker group - requires 'sudo usermod -aG docker $USER'")
 		}
 
 	case "git":
 		// Check SSH key permissions if they exist
-		homeDir, _ := os.UserHomeDir()
+		homeDir, _ := utils.GetHomeDir()
 		sshDir := filepath.Join(homeDir, ".ssh")
 		if stat, err := os.Stat(sshDir); err == nil {
 			if stat.Mode().Perm() != 0700 {
@@ -1252,14 +1255,22 @@ func attemptFixes(ctx context.Context, app *types.AppConfig, appStatus *status.A
 			}
 		case strings.Contains(issue, "User not in docker group"):
 			fmt.Printf("  Attempting to add user to docker group...\n")
-			cmd := exec.CommandContext(ctx, "sudo", "usermod", "-aG", "docker", os.Getenv("USER")) // #nosec G702 -- fixed command; $USER is one argv element, no shell
-			if err := cmd.Run(); err == nil {
+			if err := addUserToDockerGroup(ctx); err == nil {
 				fmt.Printf("  ✓ Added user to docker group (logout and login to apply)\n")
 			} else {
 				fmt.Printf("  ❌ Failed to add user to docker group\n")
 			}
 		}
 	}
+}
+
+// addUserToDockerGroup adds the user running DevEx, or the one behind sudo.
+func addUserToDockerGroup(ctx context.Context) error {
+	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return err
+	}
+	return exec.CommandContext(ctx, "sudo", "usermod", "-aG", "docker", identity.Username).Run() //nolint:gosec // fixed command; the account name is one argv element, no shell
 }
 
 func extractServiceName(issue string) string {

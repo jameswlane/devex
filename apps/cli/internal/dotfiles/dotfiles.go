@@ -8,6 +8,7 @@
 package dotfiles
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -122,9 +124,14 @@ var Git = func(ctx context.Context, dir string, args ...string) (string, error) 
 	// Never wait for a password prompt; private repositories use SSH keys or
 	// credential helpers.
 	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
-	output, err := command.CombinedOutput()
+	// Stop waiting for output pipes held open by ssh after Git is killed.
+	command.WaitDelay = time.Second
+	// Git can warn on stderr and still succeed.
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	output, err := command.Output()
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(string(output)), nil
 }
@@ -139,7 +146,8 @@ type Checkout struct {
 func (c Checkout) Remove() error { return os.RemoveAll(c.Dir) }
 
 // Fetch fetches repository at ref (the default branch when empty) into a new
-// temporary directory, with history depth 1 and without submodules.
+// temporary directory, with history depth 1 and without submodules. Under sudo,
+// Git runs as the invoking user, with their SSH keys and Git configuration.
 func Fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 	if err := ValidateRepository(repository); err != nil {
 		return Checkout{}, err
@@ -147,6 +155,17 @@ func Fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 	if err := ValidateRef(ref); err != nil {
 		return Checkout{}, err
 	}
+	user, err := homeowner.InvokingUser()
+	if err != nil {
+		return Checkout{}, err
+	}
+	if user != nil {
+		return fetchAsUser(ctx, repository, ref)
+	}
+	return fetch(ctx, repository, ref)
+}
+
+func fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 	dir, err := os.MkdirTemp("", "devex-dotfiles-*")
 	if err != nil {
 		return Checkout{}, err

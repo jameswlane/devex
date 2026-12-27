@@ -137,9 +137,6 @@ func TeamConfigDir(homeDir string) string {
 	if teamDir := os.Getenv("DEVEX_TEAM_CONFIG_DIR"); teamDir != "" {
 		return teamDir
 	}
-	if homeDir == "" {
-		homeDir, _ = os.UserHomeDir()
-	}
 	return filepath.Join(devexpaths.ForHome(homeDir).Config, "team")
 }
 
