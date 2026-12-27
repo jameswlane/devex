@@ -120,7 +120,9 @@ var _ = Describe("Template policy check for plugin step operands (#1254)", func(
 	)
 
 	DescribeTable("exempts removals and checks the rest, whatever the plan's action", func(action templates.LifecycleAction) {
-		policytest.Use(policytest.Schemas{"package-manager-flatpak": &pluginschema.Doc{
+		policytest.Use(policytest.Schemas{"package-manager-thirdparty": &pluginschema.Doc{
+			Item: policytest.Object(map[string]any{"packages": policytest.List(policytest.Source("url"))}),
+		}, "package-manager-flatpak": &pluginschema.Doc{
 			Settings: policytest.Object(map[string]any{"name": map[string]any{"type": "string"}, "url": policytest.Source("url")}),
 		}})
 		writeTestOrgPolicy("version: '1'\napplications:\n  deny: [PostgreSQL]\nsources:\n  deny: ['https://denied.example/']\n")
@@ -132,14 +134,15 @@ var _ = Describe("Template policy check for plugin step operands (#1254)", func(
 			return err
 		}
 		Expect(run(templates.PlannedStep{Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
+			Plugin: "package-manager-thirdparty", Command: "status", Args: []string{"https://denied.example/api"},
+		}})).To(MatchError(ContainSubstring("sources.deny")), "a status command can still name a source")
+		Expect(run(templates.PlannedStep{Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
 			Plugin: "package-manager-flatpak", Command: "remote-add", Args: []string{"--name=team", "--url=https://denied.example/team.flatpakrepo"},
 		}})).To(MatchError(ContainSubstring("sources.deny")))
 
 		app := &types.AppConfig{InstallMethod: "apt"}
 		app.Name = "PostgreSQL"
 		step := templates.PlannedStep{Type: templates.StepTypeApp, App: app, Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "uninstall", Args: []string{"postgresql"}}}
-		Expect(run(step)).To(Succeed())
-		step.Request.Command = "status"
 		Expect(run(step)).To(Succeed())
 		step.Request.Command = "install"
 		Expect(run(step)).To(MatchError(ContainSubstring("applications.deny")))

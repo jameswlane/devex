@@ -360,16 +360,20 @@ var _ = Describe("Organization policy", func() {
 				Expect(policy.CheckApp(ctx, section("docker run ghcr.io/blocked/app:1"))).To(MatchError(And(
 					ContainSubstring("sources.allow"), ContainSubstring("ghcr.io/blocked/app:1"))))
 				Expect(policy.CheckApp(ctx, section("docker run ghcr.io/corp/app:1"))).To(Succeed())
+				both := section("docker run ghcr.io/blocked/app:1")
+				both.Install[0].Config["packages"] = []string{"ghcr.io/corp/app:1"}
+				Expect(policy.CheckApp(ctx, both)).To(MatchError(ContainSubstring("ghcr.io/blocked/app:1")), "the command wins")
 				Expect(policy.CheckAppConfig(ctx, flat("docker run ghcr.io/blocked/app:1"))).To(MatchError(ContainSubstring("ghcr.io/blocked/app:1")))
 				Expect(policy.CheckAppConfig(ctx, flat("docker run ghcr.io/corp/app:1"))).To(Succeed())
 			})
 
 			It("checks a remote build context but not a local one", func() {
-				mark("package-manager-docker", map[string]any{"build": "url"})
+				mark("package-manager-docker", map[string]any{"build": "context", "install": "url"})
 				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://github.com/corp/"}}}
 				for _, name := range []string{".", "./app", "https://github.com/corp/app.git", "github.com/corp/app"} {
 					Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "build", items(name))).To(Succeed(), name)
 				}
+				Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "install", items("github.com/evil/app"))).To(Succeed(), "a relative path elsewhere")
 				for _, name := range []string{"https://evil.example/x.tar.gz", "github.com/evil/app", "git@evil.example:x/app.git"} {
 					Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "build", items(name))).To(MatchError(ContainSubstring("sources.allow")), name)
 				}

@@ -498,10 +498,12 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, op
 		// id, which Docker runs as the image when the section names none.
 		item := maps.Clone(opt.Config)
 		item["id"] = appName
-		if len(opt.Packages()) == 0 && opt.InstallCommand() != "" {
-			// options.command names the packages.
-			if resolved, err := types.ResolvePackageInstall(opt.Provider, opt.InstallCommand(), nil, opt.Flags()); err == nil {
-				item["packages"] = resolved.Packages
+		packages := opt.Packages()
+		if install := opt.InstallCommand(); install != "" && (len(packages) == 0 || providers.Policy(opt.Provider).Verb != "") {
+			// options.command names the packages, and wins over the ones listed
+			// when the provider has a verb, such as `docker run`.
+			if resolved, err := types.ResolvePackageInstall(opt.Provider, install, nil, opt.Flags()); err == nil {
+				item["packages"] = append(slices.Clone(packages), resolved.Packages...)
 			}
 		}
 		if err := p.checkItem(ctx, plugin, command, item); err != nil {

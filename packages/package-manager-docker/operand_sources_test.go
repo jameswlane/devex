@@ -21,13 +21,12 @@ var _ = Describe("Schema of the sources an operand names (#1256)", func() {
 			"ensure-installed": "image",
 			"pull":             "image",
 			"upgrade":          "image",
-			"build":            "url",
+			"build":            "context",
 		})))
 		// Docker builds from a remote context or Dockerfile as well as a local one.
 		for _, section := range []map[string]any{doc.Properties.Item, doc.Properties.Settings} {
-			for _, name := range []string{"context", "file"} {
-				Expect(section["properties"]).To(HaveKeyWithValue(name, HaveKeyWithValue(sdk.AnnotationSource, "url")), name)
-			}
+			Expect(section["properties"]).To(HaveKeyWithValue("context", HaveKeyWithValue(sdk.AnnotationSource, "context")))
+			Expect(section["properties"]).To(HaveKeyWithValue("file", HaveKeyWithValue(sdk.AnnotationSource, "url")))
 		}
 	})
 

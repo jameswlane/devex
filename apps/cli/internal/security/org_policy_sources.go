@@ -63,10 +63,21 @@ var operandProviders = map[string]bool{
 // which policy never prevents.
 func RemovesOrQueries(command string) bool {
 	switch command {
-	case sdk.CommandUninstall, "remove", sdk.CommandIsInstalled, "remove-repository", "remote-remove", "rmi", "status":
+	case sdk.CommandUninstall, "remove", sdk.CommandIsInstalled, "remove-repository":
 		return true
 	default:
 		return false
+	}
+}
+
+// fetchesNothing reports whether an operand provider's command can't fetch
+// what it names, so a plugin too old to mark its operands can still run it.
+func fetchesNothing(command string) bool {
+	switch command {
+	case "remote-remove", "rmi", "status":
+		return true
+	default:
+		return RemovesOrQueries(command)
 	}
 }
 
@@ -121,7 +132,7 @@ func (p *OrgPolicy) checkSources(ctx context.Context, plugin, section, command s
 	if schema == nil {
 		return p.unreadableSection(plugin, section, fmt.Errorf("%w: plugin %s publishes no %s schema", pluginschema.ErrUnavailable, plugin, section))
 	}
-	if section == sectionItem && operandProviders[plugin] && !RemovesOrQueries(command) && schema[sdk.AnnotationOperandSources] == nil {
+	if section == sectionItem && operandProviders[plugin] && !fetchesNothing(command) && schema[sdk.AnnotationOperandSources] == nil {
 		return fmt.Errorf("organization policy %s %s refuses to run %s %s: the installed plugin is too old to say which operands are sources; run 'devex plugin update %s' while online, then retry",
 			p.DisplayName(), p.Version, plugin, command, plugin)
 	}
@@ -238,7 +249,7 @@ func sourceNames(source, kind string) []string {
 	switch kind {
 	case "image":
 		return imageNames(source)
-	case "url":
+	case "context":
 		if strings.HasPrefix(source, githubContext) {
 			return []string{"https://" + source}
 		}
@@ -324,11 +335,20 @@ func imageNames(image string) []string {
 
 // local reports whether a url or key source names nothing remote: a value
 // without a scheme, such as a package name or a local file, that a download
-// provider reads in place of a URL. Docker also builds from the Git contexts
-// github.com/owner/repo and git@host:owner/repo.
+// provider reads in place of a URL. A Docker build context can also be a Git
+// repository written github.com/owner/repo or git@host:owner/repo.
 func local(source pluginschema.Source) bool {
-	return (source.Kind == "url" || source.Kind == "key") && !strings.Contains(source.Value, "://") &&
-		!strings.HasPrefix(source.Value, githubContext) && !strings.HasPrefix(source.Value, "git@")
+	if strings.Contains(source.Value, "://") {
+		return false
+	}
+	switch source.Kind {
+	case "url", "key":
+		return true
+	case "context":
+		return !strings.HasPrefix(source.Value, githubContext) && !strings.HasPrefix(source.Value, "git@")
+	default:
+		return false
+	}
 }
 
 const githubContext = "github.com/"

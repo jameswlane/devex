@@ -445,7 +445,7 @@ names, and source prefixes. A source is any value a plugin's config schema marks
 `apt.sources[*].uri` and `key_url` or a Homebrew `tap.name`. A plugin's item
 schema can also declare `x-devex-operand-sources`, mapping specific commands to
 a source kind (for example Docker's `install`, `ensure-installed`, `pull`, and
-`upgrade` to `image`, and `build` to `url`). For those commands, the item's
+`upgrade` to `image`, and `build` to `context`). For those commands, the item's
 operands (`packages`, or `id` when `packages` is empty) are checked against
 `sources` rules; operands of other commands (such as Docker
 `restart <container>`) are not checked. Under source rules, DevEx refuses to run

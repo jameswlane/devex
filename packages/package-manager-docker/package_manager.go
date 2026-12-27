@@ -13,7 +13,7 @@ import (
 
 // DockerItem is the per-item payload accepted by the Docker plugin.
 type DockerItem struct {
-	sdk.PackagesItem `devex:"operands=install:image|ensure-installed:image|pull:image|upgrade:image|build:url"`
+	sdk.PackagesItem `devex:"operands=install:image|ensure-installed:image|pull:image|upgrade:image|build:context"`
 
 	Image       string   `json:"image,omitempty" devex:"source=image,description=Image reference that is pulled and run"`
 	Container   string   `json:"container,omitempty"`
@@ -30,7 +30,7 @@ type DockerItem struct {
 	WithVolumes bool     `json:"with_volumes,omitempty"`
 	Tag         string   `json:"tag,omitempty"`
 	File        string   `json:"file,omitempty" devex:"source=url"`
-	Context     string   `json:"context,omitempty" devex:"source=url"`
+	Context     string   `json:"context,omitempty" devex:"source=context"`
 	BuildArgs   []string `json:"build_args,omitempty" devex:"secret,description=Values passed into the image build"`
 	Target      string   `json:"target,omitempty"`
 	NoCache     bool     `json:"no_cache,omitempty"`
@@ -131,7 +131,7 @@ type DockerSettings struct {
 	TTY         bool           `json:"tty,omitempty"`
 	Tag         string         `json:"tag,omitempty"`
 	File        string         `json:"file,omitempty" devex:"source=url"`
-	Context     string         `json:"context,omitempty" devex:"source=url"`
+	Context     string         `json:"context,omitempty" devex:"source=context"`
 	BuildArg    sdk.StringList `json:"build_arg,omitempty" devex:"secret,description=Value passed into the image build"`
 	BuildArgs   sdk.StringList `json:"build_args,omitempty" devex:"secret,description=Values passed into the image build"`
 	Target      string         `json:"target,omitempty"`
