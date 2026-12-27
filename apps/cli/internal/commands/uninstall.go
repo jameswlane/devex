@@ -1198,7 +1198,8 @@ func (target removalTarget) removedDockerEngine(resp sdk.Response) bool {
 	policy := providers.Policy(target.app.InstallMethod)
 	system := policy.Dependents || policy.Resource != ""
 	if target.app.InstallMethod == types.InstallMethodPlugin {
-		system = strings.HasPrefix(target.command, "package-manager-docker")
+		plugin, _, _ := types.ParsePluginCommand(target.command)
+		system = plugin == "package-manager-docker"
 	}
 	if !system {
 		return false
