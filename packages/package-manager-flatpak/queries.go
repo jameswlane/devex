@@ -9,7 +9,15 @@ import (
 func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
 	var issues []string
 
-	outputStr, err := outputAsInvokingUser(ctx, "info", packageName)
+	var outputStr string
+	var err error
+	target, installed, _ := newInstallationChooser(nil, FlatpakSettings{}).chooseForApp(ctx, nil, packageName)
+	if installed {
+		outputStr, err = target.output(ctx, "info", string(target), packageName)
+	} else {
+		// A runtime is not in the app list, so look in both installations.
+		outputStr, err = outputAsInvokingUser(ctx, "info", packageName)
+	}
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check Flatpak repository status for %s", packageName))
 		return issues, nil

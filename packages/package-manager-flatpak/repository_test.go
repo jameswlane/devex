@@ -153,7 +153,10 @@ var _ = Describe("Flatpak protocol v2", func() {
 		resp, err := sdktest.RunProvider(context.Background(), plugin, typed)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(ConsistOf(HaveField("Item", "repo-1")))
-		Expect(recorder.Calls("flatpak")).To(HaveLen(1))
+		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
+			{Args: []string{"remote-list", "--user", "--columns=name"}},
+			{Args: []string{"remote-add", "--if-not-exists", "--user", "example", "https://example.com/repo.flatpakrepo"}},
+		}))
 	})
 
 	It("exposes v2 manifest metadata and runs as the invoking user", func() {

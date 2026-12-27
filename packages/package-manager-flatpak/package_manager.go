@@ -584,9 +584,15 @@ func (f *FlatpakInstaller) handleInfo(ctx context.Context, cc *sdk.CommandContex
 		return nil, err
 	}
 
+	chooser := newInstallationChooser(cc, settings)
 	for i, app := range apps {
 		f.logger.Printf("Information for: %s\n", app)
-		if err := newInstallationChooser(cc, settings).show(ctx, "info", app); err != nil {
+		show := chooser.show
+		// Only apps are looked up, so a runtime is still found in either installation.
+		if target, installed, _ := chooser.chooseForApp(ctx, nil, app); installed {
+			show = func(ctx context.Context, args ...string) error { return chooser.showIn(ctx, target, args...) }
+		}
+		if err := show(ctx, "info", app); err != nil {
 			f.logger.ErrorMsg("Failed to get info for %s: %v", app, err)
 		}
 		if i < len(apps)-1 {

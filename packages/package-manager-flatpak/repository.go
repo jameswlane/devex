@@ -131,7 +131,7 @@ func (f *FlatpakInstaller) handleRemoteAdd(ctx context.Context, cc *sdk.CommandC
 
 	f.logger.Printf("Adding remote: %s (%s)\n", remoteName, remoteURL)
 
-	target, _, _ := newInstallationChooser(cc, settings).choose(ctx, remoteOptions(items), nil)
+	target, _, _ := newInstallationChooser(cc, settings).chooseForRemote(ctx, remoteOptions(items), remoteName)
 	if err := target.change(ctx, "remote-add", "--if-not-exists", string(target), remoteName, remoteURL); err != nil {
 		return nil, fmt.Errorf("failed to add remote %s: %w", remoteName, err)
 	}
@@ -176,9 +176,7 @@ func (f *FlatpakInstaller) handleRemoteRemove(ctx context.Context, cc *sdk.Comma
 
 	f.logger.Printf("Removing remote: %s\n", remoteName)
 
-	target, exists, err := newInstallationChooser(cc, settings).choose(ctx, remoteOptions(items), func(i installation) (bool, error) {
-		return i.hasRemote(ctx, remoteName)
-	})
+	target, exists, err := newInstallationChooser(cc, settings).chooseForRemote(ctx, remoteOptions(items), remoteName)
 	if err != nil {
 		f.logger.Warning("Failed to check if remote exists: %v", err)
 	} else if !exists {

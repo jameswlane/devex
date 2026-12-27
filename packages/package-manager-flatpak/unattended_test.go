@@ -52,6 +52,8 @@ var _ = Describe("Unattended Flatpak execution", func() {
 			{Args: []string{"update", "--noninteractive", "--system", "-y"}, ElevationRequested: true},
 			{Args: []string{"remote-list", "--system", "--columns=name"}},
 			{Args: []string{"remote-list", "--user", "--columns=name"}},
+			{Args: []string{"remote-list", "--system", "--columns=name"}},
+			{Args: []string{"remote-list", "--user", "--columns=name"}},
 			{Args: []string{"remote-add", "--if-not-exists", "--system", "example", "https://example.com/repo.flatpakrepo"}, ElevationRequested: true},
 			{Args: []string{"remote-list", "--system", "--columns=name"}},
 			{Args: []string{"remote-list", "--user", "--columns=name"}},

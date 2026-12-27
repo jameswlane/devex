@@ -30,6 +30,7 @@ var _ = Describe("Provider package queries", func() {
 		result, ok := resp.ResultFor("git")
 		Expect(ok).To(BeTrue())
 		Expect(string(result.Data)).To(ContainSubstring("not from official Flathub"))
-		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{{Args: args}}))
+		Expect(recorder.Calls("sudo")).To(BeEmpty())
+		Expect(recorder.Calls("flatpak")).To(ContainElement(sdktest.Call{Args: args}))
 	})
 })

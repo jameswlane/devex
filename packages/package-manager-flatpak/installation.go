@@ -111,6 +111,13 @@ func (c *installationChooser) chooseForApp(ctx context.Context, options map[stri
 	})
 }
 
+// chooseForRemote is choose for a remote, matched by its exact name.
+func (c *installationChooser) chooseForRemote(ctx context.Context, options map[string]any, name string) (installation, bool, error) {
+	return c.choose(ctx, options, func(i installation) (bool, error) {
+		return i.hasRemote(ctx, name)
+	})
+}
+
 // requested returns the installation the request names, if it names one.
 func (c *installationChooser) requested(options map[string]any) (installation, bool) {
 	user, _ := options["user"].(bool)
@@ -202,6 +209,7 @@ func (c *installationChooser) show(ctx context.Context, args ...string) error {
 	return c.showIn(ctx, i, args...)
 }
 
+// showIn is show limited to one installation.
 func (c *installationChooser) showIn(ctx context.Context, i installation, args ...string) error {
 	args = append([]string{args[0], string(i)}, args[1:]...)
 	if i == systemInstallation {
