@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/spf13/viper"
+
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
@@ -158,6 +160,10 @@ func (c *CachedStore) Load(_ context.Context, plugin string) (*Doc, error) {
 // writeCache stores a schema for the next run. A cache that cannot be written
 // is not an error: the schema is simply fetched again next time.
 func (s *Store) writeCache(doc *Doc, binary *binaryFingerprint, schema json.RawMessage) {
+	// A dry run writes nothing.
+	if viper.GetBool("dry-run") {
+		return
+	}
 	checksum := binary.checksumOf()
 	if checksum == "" {
 		return

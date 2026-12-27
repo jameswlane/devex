@@ -64,6 +64,8 @@ var _ = Describe("Organization policy interactive installation", func() {
 	}
 
 	It("refuses a denied app before execution and runs an allowed app", func() {
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
 		settings := config.CrossPlatformSettings{HomeDir: home}
 		installer := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
 

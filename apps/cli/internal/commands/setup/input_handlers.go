@@ -26,6 +26,9 @@ func (m *SetupModel) handleEnter() (*SetupModel, tea.Cmd) {
 		// Theme step: Enter should not continue, only 'n' continues
 		return m, nil
 	case StepGitConfig:
+		if !m.scroll.showCursor() {
+			return m, nil
+		}
 		if m.cursor == 2 {
 			if m.system.detectedPlatform.OS != "linux" {
 				return m, nil

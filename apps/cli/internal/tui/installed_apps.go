@@ -2,13 +2,19 @@ package tui
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os/exec"
+	"slices"
 	"sync"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -16,12 +22,50 @@ import (
 // plugin; tests replace it.
 var runProviderRequest = installers.RunProviderRequest
 
+type unansweredPluginWarning struct {
+	key     string
+	message string
+}
+
+type installedCheckResult struct {
+	paths     map[installers.BatchPath][]string
+	installed map[string]bool
+	warnings  []unansweredPluginWarning
+}
+
+// resolveAndCheckInstalled resolves provider plugins (installing any missing
+// one so its item schema is visible) and runs the installed-state check once.
+func resolveAndCheckInstalled(ctx context.Context, apps []types.CrossPlatformApp) installedCheckResult {
+	paths := batchProviders(ctx, apps)
+	var (
+		warnings []unansweredPluginWarning
+		mu       sync.Mutex
+		seen     = make(map[string]bool)
+	)
+	installed := installedApps(ctx, apps, func(key, msg string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		warnings = append(warnings, unansweredPluginWarning{key: key, message: msg})
+	})
+	return installedCheckResult{
+		paths:     paths,
+		installed: installed,
+		warnings:  warnings,
+	}
+}
+
 // installedProviderApps checks installed state for all apps targeting provider
-// in a single plugin is-installed request. Failed or unavailable probes are
+// with one plugin is-installed request per install scope, so a copy at another
+// scope does not count. Failed or unavailable probes are
 // conservatively left out of the returned map.
-func installedProviderApps(ctx context.Context, provider string, apps []types.CrossPlatformApp) map[string]bool {
+func installedProviderApps(ctx context.Context, provider string, apps []types.CrossPlatformApp, warn func(key, msg string)) map[string]bool {
 	result := make(map[string]bool)
-	var targets []types.CrossPlatformApp
+	var scopes []string
+	targets := make(map[string][]types.CrossPlatformApp)
 	for _, app := range apps {
 		opt := app.SelectedOption()
 		if opt.Provider != provider || opt.Verify.Binary != "" || installers.IsLinuxDockerOption(opt) || app.Validate() != nil {
@@ -30,16 +74,41 @@ func installedProviderApps(ctx context.Context, provider string, apps []types.Cr
 		if len(opt.Config) == 0 {
 			continue
 		}
-		targets = append(targets, app)
+		if _, ok := targets[opt.Scope]; !ok {
+			scopes = append(scopes, opt.Scope)
+		}
+		targets[opt.Scope] = append(targets[opt.Scope], app)
 	}
-	if len(targets) == 0 {
-		return result
+	for _, scope := range scopes {
+		for name := range installedAtScope(ctx, provider, scope, targets[scope], warn) {
+			result[name] = true
+		}
 	}
+	return result
+}
+
+func installedAtScope(ctx context.Context, provider, scope string, targets []types.CrossPlatformApp, warn func(key, msg string)) map[string]bool {
+	result := make(map[string]bool)
 	req, err := installers.BuildProviderRequest(sdk.CommandIsInstalled, targets)
 	if err != nil {
 		return result
 	}
-	resp, err := runProviderRequest(ctx, provider, req)
+	req.Options.Scope = scope
+	pluginName := providers.PluginPrefix + provider
+	var resp sdk.Response
+	err = installers.RunInstalledCheck(ctx, pluginName, len(targets), func(queryCtx context.Context) error {
+		var runErr error
+		resp, runErr = runProviderRequest(queryCtx, provider, req)
+		return runErr
+	})
+	if errors.Is(err, installers.ErrInstalledCheckTimeout) {
+		msg := fmt.Sprintf("Warning: %v; continuing as if its applications are not installed", err)
+		log.Warn(msg, "plugin", pluginName)
+		if warn != nil {
+			warn(pluginName, msg)
+		}
+		return result
+	}
 	if err != nil && len(resp.Results) == 0 {
 		return result
 	}
@@ -56,9 +125,13 @@ func installedProviderApps(ctx context.Context, provider string, apps []types.Cr
 // use at most four concurrent probes. Unknown managers and failed probes are
 // conservatively left in the install plan.
 func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[string]bool {
+	return installedApps(ctx, apps, nil)
+}
+
+func installedApps(ctx context.Context, apps []types.CrossPlatformApp, warn func(key, msg string)) map[string]bool {
 	result := make(map[string]bool)
 	for _, provider := range structuredProviders(ctx, apps) {
-		for name := range installedProviderApps(ctx, provider, apps) {
+		for name := range installedProviderApps(ctx, provider, apps, warn) {
 			result[name] = true
 		}
 	}
@@ -109,10 +182,27 @@ func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[strin
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
+			args := []string{"info"}
+			if opt.Scope != "" {
+				args = append(args, "--"+opt.Scope)
+			}
 			for _, pkg := range request.Packages {
-				if exec.CommandContext(ctx, "flatpak", "info", pkg).Run() != nil {
+				err := installers.RunInstalledCheck(ctx, "", 1, func(queryCtx context.Context) error {
+					cmd := exec.CommandContext(queryCtx, "flatpak", append(slices.Clone(args), pkg)...) //nolint:gosec // fixed manager names and argv, no shell
+					cmd.WaitDelay = time.Second
+					return cmd.Run()
+				})
+				if errors.Is(err, installers.ErrInstalledCheckTimeout) {
+					msg := fmt.Sprintf("Warning: flatpak info for %s did not answer within %s; continuing as if %s is not installed", pkg, installers.InstalledCheckTimeout(1), app.Name)
+					log.Warn(msg, "app", app.Name, "package", pkg)
+					if warn != nil {
+						warn("flatpak", msg)
+					}
 					return
-				} //nolint:gosec // fixed manager names and argv, no shell
+				}
+				if err != nil {
+					return
+				}
 			}
 			mu.Lock()
 			result[app.Name] = true

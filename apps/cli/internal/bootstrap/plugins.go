@@ -690,6 +690,14 @@ func redactDescription(desc *sdk.Description, r *redact.Redactor) {
 	}
 }
 
+// CheckEnabled refuses a plugin the configuration disabled.
+func (b *PluginBootstrap) CheckEnabled(pluginName string) error {
+	if pluginschema.Disabled(b.pluginSettings[pluginName]) {
+		return fmt.Errorf("plugin %s is disabled: remove `enabled: false` from plugins.%s in your configuration to use it", pluginName, pluginName)
+	}
+	return nil
+}
+
 // applyPluginSettings merges the user's `plugins.<name>` block into a request
 // and refuses a plugin the configuration disabled. Settings already on the
 // request win, so a flag typed on a command line overrides a configured value.
@@ -699,11 +707,10 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 		// that disabled it can be validated.
 		return nil
 	}
-	block := b.pluginSettings[pluginName]
-	if pluginschema.Disabled(block) {
-		return fmt.Errorf("plugin %s is disabled: remove `enabled: false` from plugins.%s in your configuration to use it", pluginName, pluginName)
+	if err := b.CheckEnabled(pluginName); err != nil {
+		return err
 	}
-	configured := pluginschema.ProviderSettings(block)
+	configured := pluginschema.ProviderSettings(b.pluginSettings[pluginName])
 	if len(configured) == 0 {
 		// A flag may still name a setting the CLI consumes; no provider
 		// receives one, so it is dropped here too.

@@ -55,6 +55,8 @@ var _ = Describe("Plugin output streaming in the setup TUI (#770)", func() {
 	}
 
 	It("routes plugin stdout and stderr to the TUI and persistent log with nil stdin, including a trailing line without a newline", func() {
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
 		var persistentLog bytes.Buffer
 		log.InitDefaultLogger(&persistentLog)
 		DeferCleanup(log.InitTestLogger)
@@ -132,6 +134,8 @@ var _ = Describe("Plugin output streaming in the setup TUI (#770)", func() {
 	})
 
 	It("does not attach plugin streams when running without a TUI program", func() {
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
 		origPluginCmd := runPluginCommand
 		DeferCleanup(func() { runPluginCommand = origPluginCmd })
 		origProviderReq := runProviderRequest
@@ -222,6 +226,8 @@ var _ = Describe("Plugin output streaming in the setup TUI (#770)", func() {
 	})
 
 	It("marks plugin contexts unattended in the TUI on Linux and not elsewhere", func() {
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
 		GinkgoT().Setenv("CI", "")
 

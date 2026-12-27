@@ -157,6 +157,15 @@ var _ = Describe("Plugin installation progress", func() {
 		Eventually(finished).Should(BeClosed())
 	})
 
+	It("continues when there is no plugin to install", func() {
+		model.step = StepPluginInstall
+		model.plugins.requiredPlugins, model.plugins.pluginStatuses = nil, nil
+		model.Update(PluginInstallCompleteMsg{})
+		Expect(model.View()).To(ContainSubstring("Press Enter to continue"))
+		model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		Expect(model.step).NotTo(Equal(StepPluginInstall))
+	})
+
 	It("keeps failure reasons visible when registry errors allow setup to continue", func() {
 		model.Update(PluginInstallMsg{PluginName: "tool-shell", Status: "error", Error: errors.New("registry unavailable: connection refused")})
 		model.Update(PluginInstallCompleteMsg{Errors: []error{errors.New("registry unavailable")}, TotalCount: 2})

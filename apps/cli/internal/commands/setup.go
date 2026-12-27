@@ -227,11 +227,11 @@ Run 'devex setup' to begin the guided installation process.`,
 				return fmt.Errorf("setup failed: %w", err)
 			}
 
-			// The wizard's alternate screen is gone; repeat the agent doctor
-			// results and login steps on the normal terminal.
-			if m, ok := finalModel.(interface{ AIAgentsSummary() string }); ok {
-				if summary := m.AIAgentsSummary(); summary != "" {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s", summary)
+			// The wizard's alternate screen is gone; repeat the completion
+			// report on the normal terminal, where it stays readable.
+			if m, ok := finalModel.(interface{ CompletionReport() string }); ok {
+				if report := m.CompletionReport(); report != "" {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s", report)
 				}
 			}
 

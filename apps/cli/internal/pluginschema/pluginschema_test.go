@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/spf13/viper"
+
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -230,6 +232,26 @@ var _ = Describe("Plugin-owned schemas", func() {
 			Expect(err).To(MatchError(pluginschema.ErrUnavailable))
 			_, err = cached.Load(ctx, "package-manager-absent")
 			Expect(err).To(MatchError(ContainSubstring("not installed")))
+		})
+
+		It("reads the cache but writes nothing in a dry run", func() {
+			viper.Set("dry-run", true)
+			DeferCleanup(viper.Set, "dry-run", false)
+			_, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			entries, err := os.ReadDir(home)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+
+			viper.Set("dry-run", false)
+			_, err = pluginschema.NewStore(home, source).Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(source.fetches).To(Equal(2))
+
+			viper.Set("dry-run", true)
+			_, err = pluginschema.NewStore(home, source).Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(source.fetches).To(Equal(2))
 		})
 
 		It("reports a plugin that cannot be run as unavailable", func() {

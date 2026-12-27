@@ -55,10 +55,11 @@ var _ = Describe("Noninteractive hook policy", func() {
 		settings := config.CrossPlatformSettings{Security: config.SecurityConfigField{Level: 1, AppSpecificOverrides: map[string][]config.SecurityOverrideField{
 			"example": {{Pattern: `^curl https://example\.test/install \| bash$`, Reason: "reviewed hook"}},
 		}}}
-		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "unsupported-test-method", CatalogKnown: true}))
-		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "example"}, InstallMethod: "unsupported-test-method", PreInstall: []types.InstallCommand{{Shell: script}}}
-		err := InstallApp(context.Background(), app, settings, nil)
-		Expect(err).To(MatchError(ContainSubstring("not supported")))
+		EnableTestMode()
+		DeferCleanup(DisableTestMode)
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", CatalogKnown: true}))
+		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "example"}, InstallMethod: "apt", PreInstall: []types.InstallCommand{{Shell: script}}}
+		Expect(InstallApp(context.Background(), app, settings, nil)).To(Succeed())
 		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{"-c", script}}}))
 	})
 

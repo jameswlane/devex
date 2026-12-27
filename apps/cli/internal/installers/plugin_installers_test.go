@@ -115,6 +115,18 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(itemIDs(executor.req)).To(Equal([]string{"tldr"}))
 	})
 
+	It("asks for an installed app at the option's scope", func() {
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "flatpak", pluginBootstrap: executor, ctx: WithItemScope(context.Background(), "user")}
+		_, err := installer.IsInstalledItem("Zen", map[string]any{"packages": []string{"app.zen_browser.zen"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.req.Options.Scope).To(Equal("user"))
+		executor.req = sdk.Request{}
+		_, err = installer.IsInstalled("app.zen_browser.zen")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.req.Options.Scope).To(Equal("user"))
+	})
+
 	It("sends a batch install of several packages in a single plugin call", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
@@ -127,7 +139,8 @@ var _ = Describe("Plugin installation discovery", func() {
 	})
 
 	DescribeTable("checks requested packages and forwards the caller context", func(method string) {
-		ctx, cancel := context.WithCancel(context.Background())
+		type ctxKey struct{}
+		ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "caller"))
 		defer cancel()
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: method, pluginBootstrap: executor, ctx: ctx}
@@ -138,7 +151,9 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(executor.name).To(Equal("package-manager-" + method))
 		Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
 		Expect(itemIDs(executor.req)).To(Equal([]string{"git", "curl"}))
-		Expect(executor.ctx.Done()).To(Equal(ctx.Done()))
+		Expect(executor.ctx.Value(ctxKey{})).To(Equal("caller"))
+		_, hasDeadline := executor.ctx.Deadline()
+		Expect(hasDeadline).To(BeTrue())
 	}, Entry("APT", "apt"), Entry("DNF", "dnf"), Entry("YUM", "yum"))
 
 	DescribeTable("preserves plugin discovery errors for package-specific probes",
@@ -797,6 +812,8 @@ var _ = Describe("List refresh settings on the plain InstallApp path (#841)", fu
 			return &PluginBasedInstaller{method: method, ctx: ctx, pluginBootstrap: executor}
 		}
 		DeferCleanup(func() { installerForMethod = origFactory })
+		EnableTestMode()
+		DeferCleanup(DisableTestMode)
 	})
 
 	It("sends update: true and skip_update: false for a hooked apt app under WithProviderListsRefreshed", func() {

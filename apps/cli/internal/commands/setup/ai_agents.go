@@ -547,12 +547,6 @@ func (m *SetupModel) renderAIAgentsPreview() string {
 	return b.String()
 }
 
-// AIAgentsSummary returns the AI coding agent warnings, doctor results and
-// login steps, so they can be printed after the interactive wizard closes.
-func (m *SetupModel) AIAgentsSummary() string {
-	return m.renderAIAgentsSummary()
-}
-
 func (m *SetupModel) renderAIAgentsSummary() string {
 	warnings := m.installation.getAIAgentWarnings()
 	summary := m.installation.getAIAgentSummary()

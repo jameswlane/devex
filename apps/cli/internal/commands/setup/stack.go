@@ -152,7 +152,7 @@ func (m *SetupModel) renderStack() string {
 	for i, row := range m.system.stackRows {
 		cursor := " "
 		if m.cursor == i {
-			cursor = cursorStyle.Render(">")
+			cursor = cursorMark + cursorStyle.Render(">")
 		}
 		choice := stackChoiceLabel(m.selections.stack.Roles[row.role])
 		if row.role == "vcs-host" && m.selections.stack.Roles[row.role] == "" {

@@ -223,6 +223,7 @@ type SetupModel struct {
 	height            int
 	desktopAppsOffset int
 	aiAgentsOffset    int
+	scroll            scrollState
 
 	// Grouped states for better organization
 	system       SystemInfo

@@ -82,7 +82,7 @@ func (m *SetupModel) renderAIAgents() string {
 		app := apps[row.appIndex]
 		cursor := " "
 		if m.cursor == row.appIndex {
-			cursor = cursorStyle.Render(">")
+			cursor = cursorMark + cursorStyle.Render(">")
 		}
 		selected := " "
 		if m.selections.selectedAIAgents[app.Name] {
@@ -143,7 +143,7 @@ func (m *SetupModel) renderAIAgentPreset() string {
 	for i, opt := range aiAgentPresetOptions {
 		cursor := " "
 		if m.cursor == i {
-			cursor = cursorStyle.Render(">")
+			cursor = cursorMark + cursorStyle.Render(">")
 		}
 		selected := " "
 		if m.selections.aiAgentPreset == opt.Value {

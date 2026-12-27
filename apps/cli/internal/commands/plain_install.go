@@ -56,7 +56,7 @@ var nativeApplicationInstalled = func(ctx context.Context, app types.CrossPlatfo
 	if !providers.Policy(opt.Provider).ProbeTracked {
 		return false, nil
 	}
-	installer := nativeInstaller(ctx, opt.Provider)
+	installer := nativeInstaller(installers.WithItemScope(ctx, opt.Scope), opt.Provider)
 	if installer == nil {
 		return false, fmt.Errorf("no installer for %s", opt.Provider)
 	}
@@ -191,6 +191,14 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			// An unfinished DevEx lifecycle is retried even though the app is tracked.
 			if existing, lookupErr := repo.GetApp(app.Name); lookupErr == nil && existing != nil && !tui.LifecycleUnfinished(repo, app.Name) {
 				present, queryErr := nativeApplicationInstalled(appCtx, app)
+				if errors.Is(queryErr, installers.ErrInstalledCheckTimeout) {
+					pluginName := providers.PluginPrefix + app.SelectedOption().Provider
+					msg := fmt.Sprintf("Warning: %v; continuing as if %s is not installed", queryErr, app.Name)
+					log.Warn(msg, "app", app.Name, "plugin", pluginName)
+					installers.WarnUnansweredPluginOnce(plainInstallErrWriter, pluginName, msg)
+					present = false
+					queryErr = nil
+				}
 				if queryErr != nil {
 					finishAudit(queryErr)
 					printLine("failed %s: %v\n", app.Name, queryErr)

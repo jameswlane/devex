@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/devcontainer"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/installretry"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -64,11 +65,14 @@ var _ = Describe("Third-party catalog policy", func() {
 		pin(sdk.CatalogPolicy{ProbeTracked: true, QueryUninstall: true})
 		original := nativeInstaller
 		DeferCleanup(func() { nativeInstaller = original })
-		nativeInstaller = func(_ context.Context, name string) types.BaseInstaller {
+		nativeInstaller = func(ctx context.Context, name string) types.BaseInstaller {
 			Expect(name).To(Equal("other"))
+			Expect(installers.ItemScopeForTesting(ctx)).To(Equal("user"))
 			return &mcpRecordingInstaller{}
 		}
-		Expect(nativeApplicationInstalled(context.Background(), app(map[string]any{"packages": []string{"tool"}}))).To(BeTrue())
+		tool := app(map[string]any{"packages": []string{"tool"}})
+		tool.Install[0].Scope = "user"
+		Expect(nativeApplicationInstalled(context.Background(), tool)).To(BeTrue())
 		cfg := types.AppConfig{InstallMethod: "other", InstallCommand: "pkg.file", UninstallCommand: "tool"}
 		Expect(cfg.PackageQueryCommand()).To(Equal("tool"))
 	})

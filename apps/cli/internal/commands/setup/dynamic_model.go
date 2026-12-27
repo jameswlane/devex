@@ -32,6 +32,9 @@ type DynamicSetupModel struct {
 	executing       bool
 	err             error
 	quitting        bool
+	width           int
+	height          int
+	scroll          scrollState
 }
 
 // ActionCompleteMsg is sent when an action completes
@@ -78,6 +81,11 @@ func (m *DynamicSetupModel) Init() tea.Cmd {
 // Update handles messages
 func (m *DynamicSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		return m, nil
+
 	case tea.KeyMsg:
 		return m.handleKeyPress(msg)
 
@@ -154,6 +162,9 @@ func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 				}
 			}
 			return m, nil
+		case "pgup", "pgdown":
+			m.scroll.handleKey(msg.String())
+			return m, nil
 		default:
 			var cmd tea.Cmd
 			m.textInput, cmd = m.textInput.Update(msg)
@@ -183,26 +194,27 @@ func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 		return m.handleEnter(step)
 
 	case "up", "k":
-		if step.Type == types.StepTypeQuestion && !m.executing {
+		if step.Type == types.StepTypeQuestion && !m.executing && m.cursor > 0 && m.scroll.cursorVisible() {
 			m.cursor--
-			if m.cursor < 0 {
-				m.cursor = 0
-			}
+			m.scroll.showCursor()
+		} else {
+			m.scroll.scroll(-1)
 		}
 
 	case "down", "j":
-		if step.Type == types.StepTypeQuestion && !m.executing {
-			if step.Question != nil {
-				maxOptions := len(m.options)
-				if step.Question.Type == types.QuestionTypeBool {
-					maxOptions = 2
-				}
-				m.cursor++
-				if m.cursor >= maxOptions {
-					m.cursor = maxOptions - 1
-				}
-			}
+		last := len(m.options) - 1
+		if step.Question != nil && step.Question.Type == types.QuestionTypeBool {
+			last = 1
 		}
+		if step.Type == types.StepTypeQuestion && !m.executing && m.cursor < last && m.scroll.cursorVisible() {
+			m.cursor++
+			m.scroll.showCursor()
+		} else {
+			m.scroll.scroll(1)
+		}
+
+	case "pgup", "pgdown", "home", "end":
+		m.scroll.handleKey(msg.String())
 
 	case "left", "h":
 		if step.Type == types.StepTypeQuestion && step.Question != nil && step.Question.Type == types.QuestionTypeBool && !m.executing {
@@ -215,6 +227,9 @@ func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 		}
 
 	case " ", "space":
+		if !m.scroll.showCursor() {
+			return m, nil
+		}
 		// Toggle selection for multiselect
 		if step.Type == types.StepTypeQuestion && step.Question != nil {
 			if step.Question.Type == types.QuestionTypeMultiSelect {
@@ -248,6 +263,10 @@ func (m *DynamicSetupModel) handleEnter(step *types.SetupStep) (tea.Model, tea.C
 		return m, nil
 
 	case types.StepTypeQuestion:
+		// Enter picks the highlighted option, so it must be on screen.
+		if step.Question != nil && step.Question.Type == types.QuestionTypeSelect && !m.scroll.showCursor() {
+			return m, nil
+		}
 		return m.handleQuestionSubmit(step)
 
 	case types.StepTypeAction:
@@ -458,7 +477,7 @@ func (m *DynamicSetupModel) View() string {
 	progressStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	s.WriteString("\n" + progressStyle.Render(fmt.Sprintf("Progress: %.0f%%", progress)))
 
-	return s.String()
+	return m.scroll.fit(step.ID, s.String(), "", m.width, m.height)
 }
 
 // renderInfoStep renders an info step
@@ -512,7 +531,7 @@ func (m *DynamicSetupModel) renderQuestionStep(step *types.SetupStep) string {
 		for i, opt := range options {
 			cursor := " "
 			if m.cursor == i {
-				cursor = ">"
+				cursor = cursorMark + ">"
 			}
 			fmt.Fprintf(&s, "%s %s\n", cursor, opt.Label)
 			if opt.Description != "" {
@@ -525,7 +544,7 @@ func (m *DynamicSetupModel) renderQuestionStep(step *types.SetupStep) string {
 		for i, opt := range options {
 			cursor := " "
 			if m.cursor == i {
-				cursor = ">"
+				cursor = cursorMark + ">"
 			}
 			checkbox := "☐"
 			if m.selected[i] {

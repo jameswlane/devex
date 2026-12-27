@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -32,6 +33,8 @@ var _ = Describe("Interactive hook policy", func() {
 			return sdk.Response{}, nil
 		}
 		DeferCleanup(func() { runProviderRequest = origProvider })
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
 	})
 
 	It("blocks unmet requirements before pre-install hooks or packages", func() {

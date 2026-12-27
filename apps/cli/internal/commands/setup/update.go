@@ -35,14 +35,33 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleEnter()
 
 		case "up", "k":
-			if m.cursor > 0 {
+			// While the highlighted item is off screen, the arrows scroll
+			// instead of jumping back to it.
+			if m.cursor > 0 && m.scroll.cursorVisible() {
 				m.cursor--
+				m.scroll.showCursor()
+			} else {
+				m.scroll.scroll(-1)
 			}
 
 		case "down", "j":
-			return m.handleDown()
+			previous := m.cursor
+			if m.scroll.cursorVisible() {
+				m.handleDown()
+			}
+			if m.cursor != previous {
+				m.scroll.showCursor()
+			} else {
+				m.scroll.scroll(1)
+			}
+
+		case "pgup", "pgdown", "home", "end":
+			m.scroll.handleKey(msg.String())
 
 		case " ":
+			if !m.scroll.showCursor() {
+				return m, nil
+			}
 			return m.handleSpace()
 
 		case "n":
@@ -60,6 +79,9 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 
 		case "c":
+			if !m.scroll.showCursor() {
+				return m, nil
+			}
 			switch m.step {
 			case StepDesktopApps:
 				apps := m.desktopAppEntries()
@@ -136,7 +158,8 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				atomic.StoreInt32(&m.plugins.pluginsInstalled, 1)
 				log.Info("Plugin system initialized (registry unavailable)")
 			}
-		case msg.SuccessCount > 0:
+		// With no plugin to install there is nothing to wait for either.
+		case msg.SuccessCount > 0 || msg.TotalCount == 0:
 			atomic.StoreInt32(&m.plugins.pluginsInstalled, 1) // Mark installation successful
 			log.Info("All plugins installed successfully", "successCount", msg.SuccessCount, "totalCount", msg.TotalCount)
 		default:
