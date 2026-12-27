@@ -267,6 +267,29 @@ var _ = Describe("YUM command contracts", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
 
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, yumReq("search", "web", "server"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "web", Status: sdk.StatusInstalled},
+			{Item: "server", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("yum")).To(Equal([]sdktest.Call{{Args: []string{"search", "web", "server"}}}))
+	})
+
+	It("rejects offline update without invoking a backend, while dry-run still plans", func() {
+		dryResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{DryRun: true, Offline: true}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dryResp.Results).To(Equal([]sdk.Result{{Item: "yum", Status: sdk.StatusPlanned}}))
+		Expect(recorder.Calls("yum")).To(BeEmpty())
+		Expect(recorder.Calls("dnf")).To(BeEmpty())
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{Offline: true}).Build())
+		Expect(err).To(MatchError("update needs the network; run it without --offline"))
+		Expect(recorder.Calls("yum")).To(BeEmpty())
+		Expect(recorder.Calls("dnf")).To(BeEmpty())
+	})
+
 	DescribeTable("rejects invalid input without invoking a backend",
 		func(command string, args []string, message string) {
 			_, err := sdktest.RunProvider(context.Background(), plugin, yumReq(command, args...))

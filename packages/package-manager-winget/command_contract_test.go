@@ -370,5 +370,26 @@ var _ = Describe("winget command contracts", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("search", "", pkgItems("nothing")...))
 			Expect(err).To(MatchError(ContainSubstring(`no winget package matches "nothing"`)))
 		})
+
+		It("returns one result per item for search with multiple operands without changing native argv", func() {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq("search", "", pkgItems("visual", "studio")...))
+			Expect(err).To(Succeed())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "visual", Status: sdk.StatusInstalled},
+				{Item: "studio", Status: sdk.StatusInstalled},
+			}))
+			Expect(recorder.Calls("winget")).To(Equal([]sdktest.Call{{Args: argv([]string{"search", "--query", "visual studio"}, agree)}}))
+		})
+
+		It("rejects offline update without invoking winget, while dry-run still plans", func() {
+			dryResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{DryRun: true, Offline: true}).Build())
+			Expect(err).To(Succeed())
+			Expect(dryResp.Results).To(Equal([]sdk.Result{{Item: "winget", Status: sdk.StatusPlanned}}))
+			Expect(recorder.Calls("winget")).To(BeEmpty())
+
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{Offline: true}).Build())
+			Expect(err).To(MatchError("update needs the network; run it without --offline"))
+			Expect(recorder.Calls("winget")).To(BeEmpty())
+		})
 	})
 })

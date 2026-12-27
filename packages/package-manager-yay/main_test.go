@@ -109,6 +109,31 @@ var _ = Describe("Native yay operations", func() {
 		nativeEntries(),
 	)
 
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq("search", pkgItems("development tools", "editor")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "development tools", Status: sdk.StatusInstalled},
+			{Item: "editor", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("yay")).To(Equal([]sdktest.Call{{Args: []string{"-Ss", "development tools", "editor"}}}))
+	})
+
+	DescribeTable("uses -Su without refreshing sync databases when running offline",
+		func(command string) {
+			GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
+			req := sdktest.NewRequest(command).Options(sdk.RequestOptions{Offline: true}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(Succeed())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "yay", Status: sdk.StatusUpgraded}}))
+			Expect(recorder.Calls("yay")).To(Equal([]sdktest.Call{
+				{Args: []string{"-Su", "--noconfirm", "--sudoflags=-n", "--sudoloop=false"}},
+			}))
+		},
+		Entry("upgrade", sdk.CommandUpgrade),
+		Entry("update", "update"),
+	)
+
 	It("covers every advertised command in the native argv contracts", func() {
 		covered := []string{sdk.CommandEnsureInstalled}
 		for _, contract := range nativeContracts {

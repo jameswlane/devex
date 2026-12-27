@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -35,9 +37,23 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 	var issues []string
 
 	cmd := sdk.NewCommandContext(ctx, "zypper", "list-patches", "--category", "security")
+	var stderr bytes.Buffer
+	if cmd.Stderr == nil {
+		cmd.Stderr = &stderr
+	} else {
+		cmd.Stderr = io.MultiWriter(cmd.Stderr, &stderr)
+	}
 	output, err := cmd.Output()
-	if err == nil && strings.Contains(string(output), packageName) {
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
+		return issues, nil
+	}
+	if strings.Contains(string(output), packageName) {
 		issues = append(issues, fmt.Sprintf("Security patches available for %s", packageName))
+		return issues, nil
+	}
+	if strings.Contains(stderr.String(), "Problem loading data from") {
+		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
 	}
 	return issues, nil
 }

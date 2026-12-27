@@ -41,7 +41,7 @@ Void Linux XBPS tools. Mutating operations run with system privileges; queries r
 | `install` | `xbps-install --yes <packages>` | system |
 | `uninstall` | `xbps-remove --yes <packages>` | system |
 | `is-installed` | `xbps-query --list-pkgs`, matched against requested package names | user |
-| `update` | `xbps-install --sync` (synchronizes repository indexes only) | system |
+| `update` | `xbps-install --sync` (synchronizes repository indexes only; fails with `--offline`, dry runs still plan) | system |
 | `upgrade` | `xbps-install --yes --update [packages]` | system |
 | `search` | `xbps-query -R --search <phrase>` | user |
 | `list` | `xbps-query --list-pkgs` | user |

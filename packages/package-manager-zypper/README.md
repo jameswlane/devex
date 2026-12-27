@@ -47,7 +47,7 @@ openSUSE commands. Mutating operations pass the global `--non-interactive` optio
 | `install` | `zypper --non-interactive install --type <type> <names>` | system |
 | `uninstall` | `zypper --non-interactive remove --type <type> <names>` | system |
 | `is-installed` | `zypper --non-interactive --quiet --no-refresh --disable-repositories search --installed-only --match-exact --type <type> -- <name>`, once per name | user |
-| `update` | `zypper --non-interactive refresh` (refreshes repositories without upgrading) | system |
+| `update` | `zypper --non-interactive refresh` (refreshes repositories without upgrading; fails with `--offline`, dry runs still plan) | system |
 | `upgrade` | `zypper --non-interactive update [packages]` | system |
 | `search` | `zypper search --search-descriptions <phrase>` | user |
 | `list` | `zypper search --installed-only` | user |

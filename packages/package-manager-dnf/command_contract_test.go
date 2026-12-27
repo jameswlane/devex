@@ -340,6 +340,27 @@ var _ = Describe("DNF command contracts", func() {
 		Entry("an empty listing", ""),
 	)
 
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, dnfReq("search", "web", "server"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "web", Status: sdk.StatusInstalled},
+			{Item: "server", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{Args: []string{"search", "web", "server"}}}))
+	})
+
+	It("rejects offline update without invoking DNF, while dry-run still plans", func() {
+		dryResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{DryRun: true, Offline: true}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dryResp.Results).To(Equal([]sdk.Result{{Item: "dnf", Status: sdk.StatusPlanned}}))
+		Expect(recorder.Calls("dnf")).To(BeEmpty())
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{Offline: true}).Build())
+		Expect(err).To(MatchError("update needs the network; run it without --offline"))
+		Expect(recorder.Calls("dnf")).To(BeEmpty())
+	})
+
 	for _, command := range []string{sdk.CommandEnsureInstalled, sdk.CommandInstall, sdk.CommandUninstall, "search"} {
 		command := command
 		It(fmt.Sprintf("rejects missing arguments for %s without invoking DNF", command), func() {

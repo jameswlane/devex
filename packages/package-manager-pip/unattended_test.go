@@ -238,4 +238,28 @@ var _ = Describe("Pip protocol v2", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal("requests==2.32.0\n"))
 	})
+
+	It("returns one result per item for search with multiple operands and looks up each name", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+		resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq("search", "web", "server"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "web", Status: sdk.StatusInstalled},
+			{Item: "server", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+			{Args: []string{"index", "versions", "web"}},
+			{Args: []string{"index", "versions", "server"}},
+		}))
+	})
+
+	It("fails a search when pip finds no matching package", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+		recorder.Script("pip", []string{"index", "versions", "nosuchpkg"}, sdktest.Response{
+			ExitCode: 1, Stderr: "ERROR: No matching distribution found for nosuchpkg\n",
+		})
+		_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq("search", "nosuchpkg", "web"))
+		Expect(err).To(MatchError(ContainSubstring("failed to look up nosuchpkg")))
+		Expect(recorder.Calls("pip")).To(HaveLen(2))
+	})
 })

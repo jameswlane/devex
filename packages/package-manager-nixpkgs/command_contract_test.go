@@ -204,6 +204,26 @@ var _ = Describe("NIXPKGS command contracts", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
 
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq("search", pkgItems("firefox", "vim")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "firefox", Status: sdk.StatusInstalled},
+			{Item: "vim", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("nix-env")).To(Equal([]sdktest.Call{{Args: []string{"--query", "--available", "firefox", "vim"}}}))
+	})
+
+	It("rejects offline update without running nix-channel, while dry-run still plans", func() {
+		dryResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{DryRun: true, Offline: true}).Build())
+		Expect(err).To(Succeed())
+		Expect(dryResp.Results).To(Equal([]sdk.Result{{Item: "nixpkgs", Status: sdk.StatusPlanned}}))
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{Offline: true}).Build())
+		Expect(err).To(MatchError("update needs the network; run it without --offline"))
+		expectNoNativeCalls()
+	})
+
 	It("rejects an unknown command", func() {
 		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("unknown"))
 		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))

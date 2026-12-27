@@ -349,8 +349,12 @@ func (p *PacmanPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "pacman", Status: sdk.StatusPlanned}}, nil
 	}
-	fmt.Println("Refreshing repositories and upgrading the entire system...")
-	if err := p.run(ctx, cc.Request, "-Syu", "--noconfirm"); err != nil {
+	flag, message := "-Syu", "Refreshing repositories and upgrading the entire system..."
+	if cc.Options.Offline {
+		flag, message = "-Su", "Upgrading the entire system without refreshing repositories..."
+	}
+	fmt.Println(message)
+	if err := p.run(ctx, cc.Request, flag, "--noconfirm"); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "pacman", Status: sdk.StatusUpgraded}}, nil
@@ -366,8 +370,12 @@ func (p *PacmanPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext,
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "pacman", Status: sdk.StatusPlanned}}, nil
 	}
-	fmt.Println("Refreshing repositories and upgrading the entire system...")
-	if err := p.run(ctx, cc.Request, "-Syu", "--noconfirm"); err != nil {
+	flag, message := "-Syu", "Refreshing repositories and upgrading the entire system..."
+	if cc.Options.Offline {
+		flag, message = "-Su", "Upgrading the entire system without refreshing repositories..."
+	}
+	fmt.Println(message)
+	if err := p.run(ctx, cc.Request, flag, "--noconfirm"); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "pacman", Status: sdk.StatusUpgraded}}, nil
@@ -405,7 +413,7 @@ func (p *PacmanPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext,
 	if err := p.run(ctx, cc.Request, "-Ss", searchTerm); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *PacmanPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, _ PacmanSettings) ([]sdk.Result, error) {

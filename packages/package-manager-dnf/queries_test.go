@@ -34,6 +34,9 @@ var _ = Describe("Provider package queries", func() {
 	})
 	DescribeTable("reports native package details", func(command, binary string, args []string, output, expected string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), binary)
+		if command == sdk.CommandSecurityUpdates {
+			recorder.Script("dnf", []string{"--version"}, sdktest.Response{Stdout: "4.19.2\n"})
+		}
 		recorder.Script(binary, args, sdktest.Response{Stdout: output})
 		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
@@ -60,5 +63,65 @@ var _ = Describe("Provider package queries", func() {
 		_, err = sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("dnf")).To(ContainElement(sdktest.Call{Args: []string{"autoremove", "-y"}, ElevationRequested: true}))
+	})
+
+	Describe("security-updates", func() {
+		It("uses advisory list --security --contains-pkgs on DNF 5 and reports empty stdout as no updates", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+			recorder.Script("dnf", []string{"--version"}, sdktest.Response{Stdout: "dnf5 version 5.2.12.0\n"})
+			recorder.Script("dnf", []string{"--cacheonly", "advisory", "list", "--security", "--contains-pkgs=git"}, sdktest.Response{
+				Stdout: "Name               Type     Severity Package\nFEDORA-2026-12345  security Moderate git-2.49.0-1.fc44.x86_64\n",
+				Stderr: "Updating and loading repositories:\nRepositories loaded.\n",
+			})
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			result, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(string(result.Data)).To(Equal(`["Security updates available for git"]`))
+			Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{
+				{Args: []string{"--version"}},
+				{Args: []string{"--cacheonly", "advisory", "list", "--security", "--contains-pkgs=git"}},
+			}))
+
+			recorder = sdktest.NewRecorder(GinkgoT(), "dnf")
+			recorder.Script("dnf", []string{"--version"}, sdktest.Response{Stdout: "dnf5 version 5.2.12.0\n"})
+			recorder.Script("dnf", []string{"--cacheonly", "advisory", "list", "--security", "--contains-pkgs=git"}, sdktest.Response{
+				Stdout: "",
+				Stderr: "Updating and loading repositories:\nRepositories loaded.\n",
+			})
+			resp, err = sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			result, ok = resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(string(result.Data)).To(Equal(`[]`))
+		})
+
+		It("reports a failure issue when DNF version detection fails", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+			recorder.Script("dnf", []string{"--version"}, sdktest.Response{ExitCode: 1, Stderr: "dnf broken\n"})
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			result, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(string(result.Data)).To(Equal(`["Failed to check DNF security updates for git"]`))
+			Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{Args: []string{"--version"}}}))
+		})
+
+		It("reports a failure issue when the security query exits nonzero", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+			recorder.Script("dnf", []string{"--version"}, sdktest.Response{Stdout: "dnf5 version 5.2.12.0\n"})
+			recorder.Script("dnf", []string{"--cacheonly", "advisory", "list", "--security", "--contains-pkgs=git"}, sdktest.Response{
+				ExitCode: 1,
+				Stderr:   "Cache-only enabled but no cache for repository \"fedora\"\n",
+			})
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			result, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(string(result.Data)).To(Equal(`["Failed to check DNF security updates for git"]`))
+		})
 	})
 })

@@ -22,7 +22,7 @@ systems and runs nothing. Other distributions are not supported; use
 | --- | --- | --- |
 | `install <pkg>...` | `<backend> install --assumeyes <pkg>...` | yes |
 | `uninstall <pkg>...` | per package: a glob is matched against installed names, `name.arch` and NEVRAs from `rpm -qa`; otherwise `rpm -q`, then `rpm -q --whatprovides`, then `<backend> remove --assumeyes <pkg>...` | removal only |
-| `update` | `<backend> makecache --assumeyes` | yes |
+| `update` | `<backend> makecache --assumeyes` (fails with `--offline`; dry runs still plan) | yes |
 | `upgrade [pkg]...` | `<backend> upgrade --assumeyes [pkg]...` | yes |
 | `search <keyword>...` | `<backend> search <keyword>...` | no |
 | `list` | `<backend> list installed` on YUM 3, `<backend> list --installed` on DNF | no |

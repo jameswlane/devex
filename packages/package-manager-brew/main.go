@@ -682,6 +682,9 @@ func (p *BrewPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, i
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "brew", Status: sdk.StatusPlanned}}, nil
 	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
+	}
 	if err := p.ensureBrew(); err != nil {
 		return nil, err
 	}
@@ -858,7 +861,7 @@ func (p *BrewPlugin) listed(ctx context.Context, settings BrewSettings, selector
 	return false, fmt.Errorf("homebrew query failed for %q: %w", pkg, err)
 }
 
-func (p *BrewPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
+func (p *BrewPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -901,7 +904,7 @@ func (p *BrewPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, it
 	}, sdk.OperationIO{Stdout: os.Stdout, Stderr: os.Stderr}); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *BrewPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []BrewItem, settings BrewSettings) ([]sdk.Result, error) {

@@ -29,7 +29,7 @@ DNF package manager plugin for DevEx. Provides comprehensive package management 
   (reported with DNF's stderr), returns an error before any removal starts;
   native DNF failures are returned unchanged. Specifications starting with `-`
   are rejected.
-- **Update**: Refresh repository metadata with `dnf makecache --assumeyes`
+- **Update**: Refresh repository metadata with `dnf makecache --assumeyes` (fails with `--offline`; dry runs still plan)
 - **Upgrade**: Upgrade installed packages with `dnf upgrade --assumeyes`
 - **Search**: Advanced package search with filters
 - **List**: Show installed packages without elevation
@@ -121,4 +121,4 @@ Fedora container end-to-end install/remove coverage is deferred to #121.
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. `repository-status` and `security-updates` run DNF with `--cacheonly`, so `devex status` reads the system metadata cache and never downloads repository metadata. `devex update` (or `sudo dnf makecache`) refreshes what they read. The separate `autoremove` command runs system orphan cleanup only when requested.
+Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. `repository-status` and `security-updates` run DNF with `--cacheonly`, so `devex status` reads the system metadata cache and never downloads repository metadata. On DNF 5, `security-updates` runs `dnf --cacheonly advisory list --security --contains-pkgs=<pkg>` (DNF 4 uses `updateinfo list security <pkg>`); failed version checks or queries report a failure issue rather than no updates. `devex update` (or `sudo dnf makecache`) refreshes what they read. The separate `autoremove` command runs system orphan cleanup only when requested.

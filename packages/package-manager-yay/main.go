@@ -318,8 +318,12 @@ func (p *YayPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "yay", Status: sdk.StatusPlanned}}, nil
 	}
+	flag := "-Syu"
+	if cc.Options.Offline {
+		flag = "-Su"
+	}
 	// Arch does not support partial upgrades: never refresh with -Sy alone.
-	if err := p.runYay(ctx, true, yayMutationArgs(ctx, "-Syu", "--noconfirm")...); err != nil {
+	if err := p.runYay(ctx, true, yayMutationArgs(ctx, flag, "--noconfirm")...); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "yay", Status: sdk.StatusUpgraded}}, nil
@@ -335,14 +339,18 @@ func (p *YayPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, it
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "yay", Status: sdk.StatusPlanned}}, nil
 	}
+	flag := "-Syu"
+	if cc.Options.Offline {
+		flag = "-Su"
+	}
 	// Arch does not support partial upgrades: never refresh with -Sy alone.
-	if err := p.runYay(ctx, true, yayMutationArgs(ctx, "-Syu", "--noconfirm")...); err != nil {
+	if err := p.runYay(ctx, true, yayMutationArgs(ctx, flag, "--noconfirm")...); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "yay", Status: sdk.StatusUpgraded}}, nil
 }
 
-func (p *YayPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []YayItem, settings YaySettings) ([]sdk.Result, error) {
+func (p *YayPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []YayItem, settings YaySettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -375,7 +383,7 @@ func (p *YayPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 	if err := p.runYay(ctx, false, append([]string{"-Ss"}, operands...)...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: strings.Join(operands, " "), Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(strings.Join(operands, " "), sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *YayPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []YayItem, _ YaySettings) ([]sdk.Result, error) {

@@ -465,6 +465,9 @@ func (p *DnfPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ 
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "dnf", Status: sdk.StatusPlanned}}, nil
 	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
+	}
 	if err := p.checkAvailable(); err != nil {
 		return nil, err
 	}
@@ -476,7 +479,7 @@ func (p *DnfPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ 
 }
 
 // handleSearch searches repositories with each term passed as a separate keyword.
-func (p *DnfPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []DnfItem, settings DnfSettings) ([]sdk.Result, error) {
+func (p *DnfPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []DnfItem, settings DnfSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -508,7 +511,7 @@ func (p *DnfPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 	if err := sdk.ExecCommandWithContext(ctx, false, "dnf", append([]string{"search"}, terms...)...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 // handleList prints installed packages in DNF's human-readable format.

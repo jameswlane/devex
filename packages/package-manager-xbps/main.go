@@ -350,6 +350,9 @@ func (p *XbpsPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, i
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "xbps", Status: sdk.StatusPlanned}}, nil
 	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
+	}
 	fmt.Println("Updating package repositories...")
 	if err := p.run(ctx, cc.Request, "xbps-install", "--sync"); err != nil {
 		return nil, err
@@ -371,7 +374,7 @@ func (p *XbpsPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, i
 	if err := p.run(ctx, cc.Request, "xbps-query", "-R", "--search", searchTerm); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *XbpsPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []XbpsItem, _ XbpsSettings) ([]sdk.Result, error) {

@@ -61,4 +61,31 @@ var _ = Describe("Provider package queries", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("pacman")).To(ContainElement(sdktest.Call{Args: []string{"-Rs", "--noconfirm", "--", "unused"}, ElevationRequested: true}))
 	})
+
+	Describe("security-updates", func() {
+		It("treats exit 1 with empty stderr as no updates", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pacman")
+			recorder.Script("pacman", []string{"-Qu", "git"}, sdktest.Response{ExitCode: 1})
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewPacmanPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			result, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(string(result.Data)).To(Equal(`[]`))
+		})
+
+		It("reports a failure issue when pacman -Qu exits nonzero with stderr", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pacman")
+			recorder.Script("pacman", []string{"-Qu", "git"}, sdktest.Response{
+				ExitCode: 1,
+				Stderr:   "error: could not open file /var/lib/pacman/sync/core.db: No such file or directory\n",
+			})
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewPacmanPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			result, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(string(result.Data)).To(Equal(`["Failed to check updates for git"]`))
+		})
+	})
 })

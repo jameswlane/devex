@@ -372,7 +372,7 @@ func (p *NixpkgsPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext
 	if err := p.run(ctx, cc.Request, "nix-env", append([]string{"--query", "--available"}, terms...)...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: strings.Join(terms, " "), Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(strings.Join(terms, " "), sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 // handleUpdate refreshes the user's channels. nix-env installs from
@@ -406,6 +406,9 @@ func (p *NixpkgsPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext
 			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusPlanned})
 		}
 		return results, nil
+	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
 	}
 	if len(channels) == 0 {
 		fmt.Println("Updating Nix channels...")

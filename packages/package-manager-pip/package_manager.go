@@ -461,7 +461,7 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 // handleSearch searches for Python packages.
-func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
+func (p *PipPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -495,10 +495,18 @@ func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 	p.logger.Printf("Searching for: %s\n", searchTerm)
 	p.logger.Printf("Note: pip search is no longer available. Try searching at https://pypi.org/search/?q=%s\n", strings.ReplaceAll(searchTerm, " ", "+"))
 
-	if err := sdk.ExecCommandWithContext(ctx, false, "pip", "index", "versions", searchTerm); err != nil {
-		p.logger.Printf("Search online at: https://pypi.org/search/?q=%s\n", strings.ReplaceAll(searchTerm, " ", "+"))
+	// pip index versions looks up one exact package name at a time.
+	var failures []error
+	for _, term := range terms {
+		if err := sdk.ExecCommandWithContext(ctx, false, "pip", "index", "versions", term); err != nil {
+			p.logger.Printf("Search online at: https://pypi.org/search/?q=%s\n", strings.ReplaceAll(term, " ", "+"))
+			failures = append(failures, fmt.Errorf("failed to look up %s: %w", term, err))
+		}
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	if len(failures) > 0 {
+		return nil, errors.Join(failures...)
+	}
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 // handleList lists installed Python packages.

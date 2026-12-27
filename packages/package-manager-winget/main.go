@@ -322,13 +322,16 @@ func (p *WingetPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext,
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "winget", Status: sdk.StatusPlanned}}, nil
 	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
+	}
 	if err := p.run(ctx, sdk.ScopeUser, "source", "update", "--disable-interactivity"); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "winget", Status: sdk.StatusUpgraded}}, nil
 }
 
-func (p *WingetPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []WingetItem, settings WingetSettings) ([]sdk.Result, error) {
+func (p *WingetPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []WingetItem, settings WingetSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -366,7 +369,7 @@ func (p *WingetPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, 
 	if err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: query, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(query, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *WingetPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []WingetItem, _ WingetSettings) ([]sdk.Result, error) {

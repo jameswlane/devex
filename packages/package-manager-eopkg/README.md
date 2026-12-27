@@ -41,7 +41,7 @@ Solus commands. Mutating operations run with system privileges; queries run as t
 | `install` | `eopkg install --yes-all <packages>` | system |
 | `uninstall` | `eopkg remove --yes-all <packages>` | system |
 | `is-installed` | `eopkg list-installed`, matched against requested package names | user |
-| `update` | `eopkg update-repo` (refreshes repository indexes only) | system |
+| `update` | `eopkg update-repo` (refreshes repository indexes only; fails with `--offline`, dry runs still plan) | system |
 | `upgrade` | `eopkg upgrade --yes-all [packages]` | system |
 | `search` | `eopkg search <phrase>` | user |
 | `list` | `eopkg list-installed` | user |

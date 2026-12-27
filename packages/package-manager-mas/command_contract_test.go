@@ -231,6 +231,16 @@ var _ = Describe("Mac App Store command contracts", func() {
 		Expect(recorder.Calls("mas")).To(BeEmpty())
 	})
 
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq("search", appItems("xcode", "tools")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "xcode", Status: sdk.StatusInstalled},
+			{Item: "tools", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("mas")).To(Equal([]sdktest.Call{{Args: []string{"search", "xcode", "tools"}}}))
+	})
+
 	It("rejects an unknown command", func() {
 		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("unknown"))
 		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))

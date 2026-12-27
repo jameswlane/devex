@@ -63,7 +63,7 @@ names the package and keeps winget's exit status.
 | `install` | `winget install --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --no-upgrade [--scope <scope>]` | user; system with `--scope=machine` |
 | `is-installed` | `winget list --id <id> --exact [--scope <scope>] --accept-source-agreements --disable-interactivity`, once for each identifier; reports missing packages with `not_installed` result status | user; system with `--scope=machine` |
 | `uninstall` | `winget uninstall --id <id> --exact --silent --accept-source-agreements --disable-interactivity [--scope <scope>]` | user; system with `--scope=machine` |
-| `update` | `winget source update --disable-interactivity`: refreshes source metadata, changes no packages | user |
+| `update` | `winget source update --disable-interactivity`: refreshes source metadata, changes no packages; fails with `--offline` (dry runs still plan) | user |
 | `upgrade` | `winget upgrade --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity [--scope <scope>]`; only the given packages, never every outdated package | user; system with `--scope=machine` |
 | `search` | `winget search --query "<term>..." --accept-source-agreements --disable-interactivity` | user |
 | `list` | `winget list --accept-source-agreements --disable-interactivity` | user |

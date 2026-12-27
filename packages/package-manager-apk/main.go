@@ -300,16 +300,21 @@ func (p *APKPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(packages, ", ")), 10)
 	fmt.Printf("Installing packages: %s\n", strings.Join(packages, ", "))
 
-	// Refresh repositories first. A failed refresh is a warning only: the
-	// following `apk add --no-cache` fetches the repository indexes itself,
-	// so a transient refresh failure can still recover. If it cannot, apk add
-	// fails and that unrecovered error is returned.
-	fmt.Println("Updating package repositories...")
-	if err := sdk.ExecCommandWithContext(ctx, true, "apk", "update"); err != nil {
-		fmt.Printf("Warning: failed to update repositories (continuing; apk add --no-cache refreshes indexes itself): %v\n", err)
-	}
+	var cmdArgs []string
+	if cc.Options.Offline {
+		cmdArgs = []string{"--no-interactive", "--no-network", "add"}
+	} else {
+		// Refresh repositories first. A failed refresh is a warning only: the
+		// following `apk add --no-cache` fetches the repository indexes itself,
+		// so a transient refresh failure can still recover. If it cannot, apk add
+		// fails and that unrecovered error is returned.
+		fmt.Println("Updating package repositories...")
+		if err := sdk.ExecCommandWithContext(ctx, true, "apk", "update"); err != nil {
+			fmt.Printf("Warning: failed to update repositories (continuing; apk add --no-cache refreshes indexes itself): %v\n", err)
+		}
 
-	cmdArgs := []string{"--no-interactive", "add", "--no-cache"}
+		cmdArgs = []string{"--no-interactive", "add", "--no-cache"}
+	}
 	if settings.Virtual != "" {
 		cmdArgs = append(cmdArgs, "--virtual", settings.Virtual)
 	}
@@ -411,6 +416,9 @@ func (p *APKPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ 
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "apk", Status: sdk.StatusPlanned}}, nil
 	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
+	}
 	fmt.Println("Updating package repositories...")
 	if err := sdk.ExecCommandWithContext(ctx, true, "apk", "update"); err != nil {
 		return nil, err
@@ -427,11 +435,16 @@ func (p *APKPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, _
 	}
 	fmt.Println("Upgrading installed packages...")
 
-	if err := sdk.ExecCommandWithContext(ctx, true, "apk", "update"); err != nil {
-		return nil, fmt.Errorf("failed to update repositories: %w", err)
-	}
+	var cmdArgs []string
+	if cc.Options.Offline {
+		cmdArgs = []string{"--no-interactive", "--no-network", "upgrade"}
+	} else {
+		if err := sdk.ExecCommandWithContext(ctx, true, "apk", "update"); err != nil {
+			return nil, fmt.Errorf("failed to update repositories: %w", err)
+		}
 
-	cmdArgs := []string{"--no-interactive", "upgrade"}
+		cmdArgs = []string{"--no-interactive", "upgrade"}
+	}
 	if settings.Available {
 		cmdArgs = append(cmdArgs, "--available")
 	}
@@ -441,7 +454,7 @@ func (p *APKPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, _
 	return []sdk.Result{{Item: "apk", Status: sdk.StatusUpgraded}}, nil
 }
 
-func (p *APKPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []APKItem, settings APKSettings) ([]sdk.Result, error) {
+func (p *APKPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []APKItem, settings APKSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -470,10 +483,10 @@ func (p *APKPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 	if err := sdk.ExecCommandWithContext(ctx, false, "apk", "search", searchTerm); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
-func (p *APKPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []APKItem, settings APKSettings) ([]sdk.Result, error) {
+func (p *APKPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []APKItem, settings APKSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -492,7 +505,7 @@ func (p *APKPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items
 	if err := sdk.ExecCommandWithContext(ctx, false, "apk", cmdArgs...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: "apk", Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults("apk", sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *APKPlugin) handleInfo(ctx context.Context, _ *sdk.CommandContext, items []APKItem, _ APKSettings) ([]sdk.Result, error) {

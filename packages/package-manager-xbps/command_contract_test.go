@@ -188,6 +188,27 @@ var _ = Describe("XBPS command contracts", func() {
 		Entry("list with arguments", sdk.CommandList, pkgItems("git"), "list takes no arguments"),
 	)
 
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq("search", pkgItems("web", "server")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "web", Status: sdk.StatusInstalled},
+			{Item: "server", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("xbps-query")).To(Equal([]sdktest.Call{{Args: []string{"-R", "--search", "web server"}}}))
+	})
+
+	It("rejects offline update without invoking xbps, while dry-run still plans", func() {
+		dryResp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{DryRun: true, Offline: true}).Build())
+		Expect(err).To(Succeed())
+		Expect(dryResp.Results).To(Equal([]sdk.Result{{Item: "xbps", Status: sdk.StatusPlanned}}))
+		expectNoNativeCalls()
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Options(sdk.RequestOptions{Offline: true}).Build())
+		Expect(err).To(MatchError("update needs the network; run it without --offline"))
+		expectNoNativeCalls()
+	})
+
 	It("rejects an unknown command", func() {
 		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("unknown"))
 		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
