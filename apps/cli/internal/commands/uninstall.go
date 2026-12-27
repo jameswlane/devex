@@ -831,7 +831,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
 			if remaining := remainingDockerEngine(ctx); remaining != "" {
 				failures = append(failures, fmt.Errorf("%s: Docker data was kept: %s after the uninstall, so another Docker engine (such as docker.io or a manual install) may own /var/lib/docker; remove it, then delete /var/lib/docker yourself, and /var/lib/containerd too if nothing else uses containerd", app.Name, remaining))
-			} else if !installed || !removedDockerEngine(app.InstallMethod, uninstallResp, target.present) {
+			} else if !installed || !target.removedDockerEngine(uninstallResp) {
 				fmt.Fprintln(out, "  Docker data was kept because this uninstall did not remove a Docker Engine package. To delete it manually, run sudo rm -rf -- /var/lib/docker and, if nothing else uses containerd, sudo rm -rf -- /var/lib/containerd.")
 			} else {
 				dirs := []string{"/var/lib/docker"}
@@ -1193,9 +1193,14 @@ var dockerEnginePackages = []string{"docker-ce", "docker", "docker.io", "moby-en
 // removedDockerEngine reports whether a plugin response says a Docker Engine
 // package was removed. package-manager-apt reports every package of an item as
 // removed when any one was, so present, when known, must name it too.
-func removedDockerEngine(method string, resp sdk.Response, present map[string]bool) bool {
+func (target removalTarget) removedDockerEngine(resp sdk.Response) bool {
 	// npm's or snap's docker package does not own /var/lib/docker.
-	if policy := providers.Policy(method); method != types.InstallMethodPlugin && !policy.Dependents && policy.Resource == "" {
+	policy := providers.Policy(target.app.InstallMethod)
+	system := policy.Dependents || policy.Resource != ""
+	if target.app.InstallMethod == types.InstallMethodPlugin {
+		system = strings.HasPrefix(target.command, "package-manager-docker")
+	}
+	if !system {
 		return false
 	}
 	for _, result := range resp.Results {
@@ -1208,7 +1213,7 @@ func removedDockerEngine(method string, resp sdk.Response, present map[string]bo
 			}
 			// package-manager-docker names all its packages in one change.
 			for _, name := range strings.Fields(change.Name) {
-				if slices.Contains(dockerEnginePackages, name) && (present == nil || present[name]) {
+				if slices.Contains(dockerEnginePackages, name) && (target.present == nil || target.present[name]) {
 					return true
 				}
 			}

@@ -627,6 +627,9 @@ var _ = Describe("Docker application catalog", func() {
 		DeferCleanup(commands.SetProcNetUnixPathForTest(unix))
 		repo := mocks.NewMockRepository()
 		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: method, UninstallCommand: "package-manager-docker remove-engine"}
+		if strings.HasPrefix(method, "package-manager-") {
+			app.InstallMethod, app.UninstallCommand = "plugin", method
+		}
 		pkgs := []string{"containerd.io", "docker-ce"}
 		recorder := &recordingProviderItemInstaller{installedPackage: present, uninstallResp: resp}
 		if present != "" {
@@ -663,6 +666,8 @@ var _ = Describe("Docker application catalog", func() {
 		Entry("containerd alone", "plugin", "", dockerRemoved("containerd.io"), false),
 		Entry("add-ons alone", "plugin", "", dockerRemoved("docker-buildx-plugin docker-ce-cli docker-compose-plugin"), false),
 		Entry("another provider's docker package", "npm", "", dockerRemoved("docker"), false),
+		Entry("another plugin's docker package", "package-manager-npm uninstall docker", "", dockerRemoved("docker"), false),
+		Entry("package-manager-docker removes Docker", "plugin", "", dockerRemoved("docker docker-compose"), true),
 		Entry("source cleanup alone", "apt", "absent", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "apt-source", Action: "removed", Name: "docker"}, {Kind: "apt-keyring", Action: "removed", Name: "docker"}}}}}, false),
 		Entry("apt over-reports Docker", "apt", "containerd.io", dockerRemoved("containerd.io docker-ce"), false),
 		Entry("apt removes Docker", "apt", "docker-ce", dockerRemoved("docker-ce"), true),
